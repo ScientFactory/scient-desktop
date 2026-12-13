@@ -196,6 +196,7 @@ import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ThreadRoomService from "./scient/room/ThreadRoomService.ts";
 import { RoomInviteError } from "@t3tools/contracts";
 import {
+  SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
@@ -267,6 +268,7 @@ import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -443,6 +445,7 @@ import { FetchHttpClient } from "effect/http";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient WhatsApp link.
 import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "./scient/whatsapp/WhatsAppTalk.ts";
 // SCIENT-FORK:END
 import * as ComputeSessionService from "./scient/compute/ComputeSessionService.ts";
 import * as ScientSkillManagement from "./scient/skills/ScientSkillManagement.ts";
@@ -1778,8 +1781,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
-const SHELL_EVENT_BATCH_SIZE = 512;
-
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
     readonly afterSequence?: number;
@@ -2220,6 +2221,22 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const threadMcpStatus = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
+      const withMcpFailures = (
+        providers: ReadonlyArray<ServerProvider>,
+        failures: Effect.Success<typeof mcpSessions.startupFailures>,
+      ) =>
+        failures.length === 0
+          ? providers
+          : providers.map((provider) => {
+              const mcpStartupFailures = failures.flatMap(({ instanceId, ...failure }) =>
+                instanceId === provider.instanceId ? [failure] : [],
+              );
+              return mcpStartupFailures.length === 0
+                ? provider
+                : { ...provider, mcpStartupFailures };
+            });
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
@@ -2333,6 +2350,7 @@ export const layerWsRpc = (
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient WhatsApp link.
       const whatsapp = yield* WhatsAppService;
+      const whatsappTalk = yield* WhatsAppTalk;
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient extensions services.
       const extensionServices = {
@@ -2755,7 +2773,13 @@ export const layerWsRpc = (
             keybindingsConfig: options.omitKeybindings
               ? Effect.succeed({ keybindings: [], issues: [] })
               : keybindings.loadConfigState,
-            allProviders: providerRegistry.getProviders,
+            allProviders: canManageProviders
+              ? Effect.zipWith(
+                  providerRegistry.getProviders,
+                  mcpSessions.startupFailures,
+                  withMcpFailures,
+                )
+              : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
@@ -3482,61 +3506,64 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
-                    Effect.tap((workspaceStrategy) =>
-                      threadLaunch.checkWorktreeBase({
-                        commandId: input.commandId,
-                        projectId: input.projectId,
-                        workspaceStrategy,
-                      }),
-                    ),
-                    Effect.flatMap((workspaceStrategy) =>
-                      ThreadMessageIntake.launchThread({
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.selectedScientSkillNames === undefined
-                                  ? {}
-                                  : {
-                                      selectedScientSkillNames:
-                                        input.initialMessage.selectedScientSkillNames,
-                                    }),
-                                // SCIENT-FORK: retain the extracted draft's source plan.
-                                ...(input.initialMessage.sourcePlanRef === undefined
-                                  ? {}
-                                  : { sourcePlanRef: input.initialMessage.sourcePlanRef }),
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      }),
-                    ),
-                    Effect.provide(intakeContext),
-                  ),
+                  Effect.gen(function* () {
+                    const projectCheckStartedAt =
+                      input.workspaceStrategy.type === "worktree" &&
+                      input.workspaceStrategy.baseRef === undefined
+                        ? DateTime.formatIso(yield* DateTime.now)
+                        : undefined;
+                    const workspaceStrategy =
+                      yield* threadLaunch.resolveClientWorkspaceStrategy(input);
+                    yield* threadLaunch.checkWorktreeBase({
+                      commandId: input.commandId,
+                      projectId: input.projectId,
+                      workspaceStrategy,
+                    });
+                    return yield* ThreadMessageIntake.launchThread({
+                      ...(projectCheckStartedAt && { projectCheckStartedAt }),
+                      commandId: input.commandId,
+                      ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                      ...(input.reuseExistingThread === undefined
+                        ? {}
+                        : { reuseExistingThread: input.reuseExistingThread }),
+                      projectId: input.projectId,
+                      title: input.title,
+                      ...(input.generateTitle === undefined
+                        ? {}
+                        : { generateTitle: input.generateTitle }),
+                      modelSelection: input.modelSelection,
+                      runtimeMode: input.runtimeMode,
+                      interactionMode: input.interactionMode,
+                      workspaceStrategy,
+                      ...(input.group === undefined ? {} : { group: input.group }),
+                      ...(input.initialMessage === undefined
+                        ? {}
+                        : {
+                            initialMessage: {
+                              ...(input.initialMessage.selectedScientSkillNames === undefined
+                                ? {}
+                                : {
+                                    selectedScientSkillNames:
+                                      input.initialMessage.selectedScientSkillNames,
+                                  }),
+                              // SCIENT-FORK: retain the extracted draft's source plan.
+                              ...(input.initialMessage.sourcePlanRef === undefined
+                                ? {}
+                                : { sourcePlanRef: input.initialMessage.sourcePlanRef }),
+                              ...(input.initialMessage.messageId === undefined
+                                ? {}
+                                : { messageId: input.initialMessage.messageId }),
+                              text: input.initialMessage.text,
+                              attachments: input.initialMessage.attachments,
+                              ...(input.initialMessage.context === undefined
+                                ? {}
+                                : { context: input.initialMessage.context }),
+                            },
+                          }),
+                      createdBy: "user",
+                      creationSource: input.creationSource ?? "web",
+                    });
+                  }).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.
@@ -3599,6 +3626,13 @@ export const layerWsRpc = (
                         cause,
                       }),
                     ThreadLaunchBaseRefError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
+                    ThreadLaunchBaseRefRequiredError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
@@ -4379,6 +4413,7 @@ export const layerWsRpc = (
       });
       const handlers3 = WsRepositoryRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
+        [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
         [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
@@ -4933,7 +4968,7 @@ export const layerWsRpc = (
         [WS_METHODS.vcsRefreshBranch]: (input) =>
           vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
         [WS_METHODS.subscribeVcsStatus]: (input) => vcsStatusBroadcaster.streamStatus(input),
-        [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input.threadId),
+        [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input),
         [WS_METHODS.worktreeSetupCancel]: (input) =>
           worktreeSetupTracker
             .cancel(input.threadId)
@@ -5150,7 +5185,9 @@ export const layerWsRpc = (
         [WS_METHODS.whatsappSubscribeStatus]: () => whatsapp.changes,
         [WS_METHODS.whatsappStartLink]: () => whatsapp.startLink,
         [WS_METHODS.whatsappCancelLink]: () => whatsapp.cancelLink,
-        [WS_METHODS.whatsappUnlink]: () => whatsapp.unlink,
+        [WS_METHODS.whatsappTalk]: (input) => whatsappTalk.command(input),
+        [WS_METHODS.whatsappUnlink]: () =>
+          whatsappTalk.disable.pipe(Effect.ignore, Effect.andThen(whatsapp.unlink)),
         // SCIENT-FORK:END
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
         [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
@@ -5290,6 +5327,14 @@ export const layerWsRpc = (
                     : currentProviders;
                 },
               ).pipe(
+                (updates) =>
+                  canManageProviders
+                    ? Stream.zipLatestWith(
+                        updates,
+                        mcpSessions.startupFailureChanges,
+                        withMcpFailures,
+                      )
+                    : updates,
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
                 Stream.mapEffect((commandProviders) =>
                   workspaceSnapshotsOnDemand

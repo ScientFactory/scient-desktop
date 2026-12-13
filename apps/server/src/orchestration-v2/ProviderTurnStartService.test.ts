@@ -435,7 +435,8 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
     };
     const failed = yield* restore(retry).pipe(Effect.flip);
     expect(failed._tag).toBe("WorktreeRecreateError");
-    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    expect(pendingSetupMarkers.size).toBe(1);
     // The kept checkout is reused, never removed or created again.
     yield* restore(retry);
     expect(createWorktree).toHaveBeenCalledTimes(1);
@@ -1351,7 +1352,7 @@ function makeLocalCommandHarness(input: {
       lastError: null,
     },
     events: Stream.never,
-    subscribeEvents: Effect.suspend(subscribeEvents),
+    subscribeEvents,
     ensureThread: () => Effect.succeed(providerThread),
     resumeThread: () => Effect.die("Unused resumeThread"),
     startTurn: nativeStartTurn,

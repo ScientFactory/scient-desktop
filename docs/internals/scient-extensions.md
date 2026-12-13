@@ -204,26 +204,34 @@ session actually received: delivered connectors and skipped ones with reasons
 ("needs sign-in", "transport unsupported by this agent", "disabled for this
 project", "name collides with native server").
 
-Extension images share one bundled name-based resolver across shelves, stores,
-Installed, details and avatars. An item's own inline icon takes precedence; a
-missing image falls back to Scient's bundled brand pack, independently of any
-provider installation, configuration or sign-in. Normalization removes a leading
+The six built-in plugins use local SVGs keyed by plugin ID. Bundles cannot
+claim these icons by name. For services and store entries, a bundled brand
+match takes precedence over the provider's inline image across shelves, stores,
+Installed, details and avatars. Normalization removes a leading
 `claude.ai ` and marketplace suffix, replaces hyphens and underscores with spaces,
 and folds case and whitespace. Only exact names and explicit aliases match.
-Images stay outside provider snapshots and reach clients through the read-only
+For listings with generic names such as Data or Sales, the source list can specify
+`codexRemoteId`. These tiles match only that exact ID in `openai-curated-remote`
+and never enter the shared name lookup. A name alone cannot supply these tiles
+to avatars or chat links. Images stay outside provider snapshots and reach
+clients through the read-only
 `extensions.brandIcon` RPC (up to 50 names of 200 characters), cached for an hour
-in the client. Non-Codex items never fetch images at runtime. Codex store images
-use strict egress to `files.openai.com`, a 64 KiB limit and matching PNG, JPEG,
+in the client. Antigravity and Codex can also supply store images. Codex downloads
+use strict egress to `files.openai.com` or `chatgpt.com/images/ecosystem/apps/`,
+a 64 KiB limit and matching PNG, JPEG,
 WebP or SVG signatures; SVG additionally requires `image/svg+xml`.
 
 The checked-in source list is `scripts/scient-extension-brands.json`. Run
 `pnpm --dir scripts extensions:icons:generate` to rebuild the pack and aliases
-from its recorded sources and license notes. Both the brand pack and the existing
-`discover/curatedIcons.json` keys are regenerated as opaque 256×256 WebP tiles
+from its recorded sources and license notes. To rebuild only selected artwork, run
+`node scripts/generate-extension-brand-icons.mjs --only=figma,boltz`, then format
+the source list with `vp fmt scripts/scient-extension-brands.json`. Aliases for
+curated keys outside the list are preserved. The optical audit and failure logs
+cover the selected keys for that run. The generator creates opaque 256×256 WebP tiles
 at quality 90, with a 25 KiB per-icon and 4 MB combined JSON budget. Raster inputs
 below 128 pixels on either side are rejected; SVG inputs are rendered at high
 resolution. Brand tiles retain their backgrounds; transparent marks are trimmed
-and centred at 68% on an opaque brand background or white. Recorded sources are
+and centred at 70% on an opaque brand background or white. Recorded sources are
 pinned during regeneration; discovery only supplies uncatalogued brands.
 
 The generator writes `.logs/extension-brand-icons.html` and
@@ -233,7 +241,7 @@ committing; record rejected marks with `omitted` in the source list. Images fill
 the frame without padding when opaque. Runtime inline images use one cached,
 local canvas corner sample per URL; transparent marks retain white backing and
 padding. Generic and personal
-skills packs retain monograms; their inventory is `brandIcons/excluded.json`.
+skills packs without artwork use the plug symbol; their inventory is `brandIcons/excluded.json`.
 The official vendor marks identify third-party services without affiliation or
 endorsement. The source URLs are development inputs only.
 

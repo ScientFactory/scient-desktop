@@ -105,6 +105,7 @@ import type { EventNdjsonLogger } from "@t3tools/provider-core/server/ProviderEv
 import {
   decodeOmpModelSlug,
   encodeOmpModelSlug,
+  ompReportedThinkingLevel,
   ompThinkingLevel,
   ompModelThinkingLevels,
 } from "../../provider/omp/OmpModel.ts";
@@ -2102,7 +2103,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 yield* client
                   .setModel(previous.model.provider, previous.model.id)
                   .pipe(Effect.ignore);
-                const oldLevel = ompThinkingLevel(previous.thinkingLevel);
+                const oldLevel = ompReportedThinkingLevel(previous.thinkingLevel);
                 if (oldLevel) yield* client.setThinkingLevel(oldLevel).pipe(Effect.ignore);
                 const actual = yield* client.getState();
                 const actualSlug =
@@ -2152,7 +2153,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                       candidate.provider === previous.model?.provider &&
                       candidate.id === previous.model.id,
                   )?.reasoning === true;
-                if (!unchanged && previousReasoning && !ompThinkingLevel(previous.thinkingLevel))
+                if (
+                  !unchanged &&
+                  previousReasoning &&
+                  !ompReportedThinkingLevel(previous.thinkingLevel)
+                )
                   return yield* new NativeSessionOperationError({
                     detail: `${target.name} did not report its current reasoning level; the selection was not changed.`,
                     breaksSession: false,
@@ -2175,7 +2180,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   const desiredLevel =
                     level ??
                     (turnInput.modelSelection.model === "default"
-                      ? ompThinkingLevel(previous.thinkingLevel)
+                      ? ompReportedThinkingLevel(previous.thinkingLevel)
                       : undefined);
                   if (desiredLevel !== undefined && desiredLevel !== afterModel.thinkingLevel) {
                     mutated = true;

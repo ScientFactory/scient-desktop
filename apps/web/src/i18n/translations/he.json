@@ -6367,7 +6367,6 @@
   "18d0859c32816438": "יש לפתור את הבדיקה.",
   "2e9782e6a67d7ee3": "יש להשתמש במפתח הגישה (passkey)",
   "b2b8cd3225369224": "יש להשלים את ההתחברות.",
-  "47dd587fb31ff30b": "הסיסמה נדחתה. יש להקליד אותה שוב.",
   "abbd1e34082a34ea": "הדף לא נטען.",
   "98822117e639193a": "יש לבחור חשבון.",
   "a1902d60ac686a98": ["יש לאשר בטלפון · ⁨", ["number"], "⁩"],
@@ -12920,7 +12919,9 @@
     },
     ", ולאחר מכן לבחור ב״רענון״."
   ],
-  "dda73321942b5d52": "ניסיון חוזר של Scient Connect",
+  "6fc2d6bf8f646a2d": "Scient Connect עדיין פעיל במחשב הזה.",
+  "47babb20650b2da3": "לא ניתן לטעון את חשבון Scient שלך. ניסיון חוזר",
+  "737c7f38874fb804": "התחברות לחשבון Scient שלך",
   "cda5b6fd4f22cb6b": "התחברות ל־Scient Connect",
   "f9c4c1dfd1505e1f": "ניסיון חוזר של Scient Connect",
   "91d67b91520348cc": "התחברות ל־Scient Connect",
@@ -15265,19 +15266,6 @@
   "9864e63ca4ff358a": "סגירת שדה ההודעה",
   "29fb3b6df867952f": "תגובה",
   "3b15f9504d621ef8": "לא ניתן לשלוח את הסקירה",
-  "30f9faf608c0b074": [
-    "ה־",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " אושר"
-  ],
   "ea920c951eb5d3d8": "פתרון קונפליקטים",
   "d5c847f276c0b2f0": ["⁨", ["label"], "⁩: המארח ימזג זאת אוטומטית ברגע שכל הדרישות יתקיימו"],
   "4e4c2216dece760d": "מפעיל…",
@@ -22467,7 +22455,6 @@
   "e63d54d19bfab6c5": ["⁨", ["server"], "⁩ הוסר"],
   "3945df5ce3096fc9": ["התנתקות מ־⁨", ["server"], "⁩"],
   "ca1bdac0c5379462": ["בדיקה חוזרת של ⁨", ["server"], "⁩"],
-  "4f9386d0bebc066a": ["עוד עבור ⁨", ["server"], "⁩"],
   "68175de4e6df4d1d": ["להסיר את ⁨", ["server"], "⁩?"],
   "dc58470bd286fa15": ["הפעלה מחדש של ⁨", ["server"], "⁩ עבור הסוכנים ב־Scient"],
   "ed16b7112186fcee": "נמצאו אצל הסוכנים",
@@ -22498,13 +22485,10 @@
   "e0f1789c4964d62c": "כתובת או פקודה",
   "27e7ad8e58037a82": "ה־MCP gateway כבוי, ולכן אי אפשר להתחבר כאן.",
   "19eb5d33bba23381": "ה־MCP gateway כבוי, ולכן הסוכנים לא משתמשים בהתחברויות האלה.",
-  "412211be51fc42c1": "ה־MCP gateway כבוי. יש להפעיל אותו במעבדה כדי להשתמש כאן בהתחברויות.",
-  "96a93da2b0cbb58c": "פתיחת המעבדה",
   "1513719fec2eab1c": "מחובר",
   "09699211838572a5": "נדרשת התחברות",
   "4cfc9c05b5b568d7": "שרתים אחרים",
   "ce3e67b64d87bb9c": "מתנתק…",
-  "ad35e43764feb2bd": "הסוכנים יפסיקו לקבל אותו מ־Scient, ו־Scient יתנתק ממנו.",
   "71cc9b919808a205": "הסוכנים יפסיקו לקבל אותו מ־Scient.",
   "6e033e6754f40bdd": "הפעלה",
   "efd7fbea2c099611": "שרתים שהסוכנים טוענים מההגדרות שלהם. שרת שנוסף ל־Scient זמין לכל סוכן, עם התחברות אחת ש־Scient שומר. ההגדרות של הסוכן עצמו נשארות כפי שהן.",
@@ -24771,6 +24755,7 @@
   "a91d4362c01c9c8c": "תפריט החשבון",
   "da28aeb8bf27f527": "זמין ב־",
   "9eda62107551fc6d": "כל הפרויקטים",
+  "5df3ff22d75d2d30": "ערך סודי",
   "a4d040271f1bc6d9": "מפתח 2FA",
   "cb5400b97c940500": "קודי גיבוי",
   "2e3a69842fa4d03a": "מפתח",
@@ -24813,14 +24798,17 @@
   "b7c593dacb677167": "הוספת חשבון",
   "203ce539ca3a230f": "חיפוש חשבון",
   "b48f692ba4774f61": "חיפוש או הזנת כתובת אתר",
+  "ae7c3a6fab6beef3": "שמירת ערך לשימוש בסקריפטים",
   "894fe27d98ce3b01": ["מחובר בפרופיל ⁨", ["profile"], "⁩"],
   "d212d0663a8d2326": "ב־Keychain",
   "ca790c6ba3af3cb7": "כל אתר",
   "68975eca31a235bf": "כל מפתח API",
   "32b3507a584fc205": "פתיחה בדפדפן של Scient",
   "b714039bd031b40d": ["חיפוש ״⁨", ["query"], "⁩״ באינטרנט"],
+  "c2f6e98c2983c2c7": "מזהה (אופציונלי)",
   "422b8945ce0dd195": "שימוש בזה",
   "795f6b613f378165": "הסרה",
+  "99cd5a3b949b87ee": "הערה (אופציונלית, אינה סודית)",
   "9de2f5eacdbf5b7f": "יש להזין ערך",
   "b242b18b1e0292fd": "אפשרויות נוספות",
   "004a3934ccc82611": "ספריית האוניברסיטה",
@@ -24843,6 +24831,7 @@
     }
   ],
   "aae00280842c495e": "הסיסמה הוסרה",
+  "c056ab1ea7418a18": "סוכנים מורשים יכולים לקרוא את הערך הזה בקובץ פרטי בשם המשתנה SCIENT_SECRET.",
   "da010f12da286ee6": "לא ניתן לפתוח את מנהל הסיסמאות",
   "f1e64b09ab757f14": "פתיחה ב־1Password",
   "5531c24bf16a26e1": "פתיחת Keychain Access",
@@ -24919,6 +24908,7 @@
   "21182646b77ce226": ["באיזה חשבון Main משתמש ב־⁨", ["site"], "⁩"],
   "f3d39ca50cdc2419": "פתיחת המודלים המותאמים אישית",
   "a15d1114b9706ec4": ["פתיחת ההגדרות של ⁨", ["label"], "⁩"],
+  "a8b9ac8ffb919997": "חיפוש מפתחות API",
   "937948f01934a0e1": ["בשימוש על ידי ⁨", ["consumers"], "⁩"],
   "2faa33a40786d3f1": ["נדחה על ידי ⁨", ["uses"], "⁩"],
   "b2cf7dc7796d2320": ["מתוך ⁨", ["files"], "⁩"],
@@ -24945,6 +24935,7 @@
   "e3d169c8cba2908c": "מתן אפשרות לסוכנים להשתמש בחשבונות שלי",
   "5945595049df77f3": "חידוש התחברויות אוטומטית",
   "6db68c8488c4233f": "אין חשבונות",
+  "f554ee7972b35d55": "חיפוש חשבונות, מפתחות וסודות שמורים",
   "d2031f79fee07b71": "הצגת סיסמאות שמורות",
   "26370267db5dfa6d": [
     "מייבא… ",
@@ -25037,6 +25028,7 @@
       "v": "v"
     }
   ],
+  "e082466cc5345dcf": "לא נמצאו התאמות",
   "7587337f838a5b64": [
     "הפסקת השימוש ב־",
     {
@@ -25051,6 +25043,7 @@
   "98fd71f7d413ae04": "הוספת חשבון…",
   "478c08675a0dc830": "ייבוא סיסמאות…",
   "42a2449bcecc69d8": "הוספת חשבון",
+  "8a5249b56b3d6eee": "לא נמצאו חשבונות, מפתחות או סודות שמורים התואמים לחיפוש",
   "644edc77b09ac50d": "ניהול חשבונות",
   "b15edf4444d9c255": ["לא ניתן לטעון את החשבונות ב־⁨", ["computer"], "⁩"],
   "d28722845b0056e7": "לא ניתן לטעון את החשבונות",
@@ -25440,77 +25433,7 @@
   "8da2cb2319c96a81": "ביטול",
   "6df030df225b5a28": "שמירת הקיימת",
   "34859ca9bed228a4": "האתר לא קיבל אותה",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד ממתין",
-        "other": ["⁨", ["count"], "⁩ מאמרים ממתינים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים ממתינים"]
-      }
-    ],
-    " לאוניברסיטה."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד ממתין",
-        "other": ["⁨", ["count"], "⁩ מאמרים ממתינים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים ממתינים"]
-      }
-    ],
-    " להתחברות ל־⁨",
-    ["site"],
-    "⁩."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד ממתין",
-        "other": ["⁨", ["count"], "⁩ מאמרים ממתינים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים ממתינים"]
-      }
-    ],
-    " למעבר הבדיקה של ⁨",
-    ["site"],
-    "⁩."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד ממתין",
-        "other": ["⁨", ["count"], "⁩ מאמרים ממתינים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים ממתינים"]
-      }
-    ],
-    " לקריאה ולאישור של התנאים של ⁨",
-    ["site"],
-    "⁩."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד ממתין",
-        "other": ["⁨", ["count"], "⁩ מאמרים ממתינים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים ממתינים"]
-      }
-    ],
-    ": ייתכן שהשיחה הזו לא רשאית להשתמש ב־⁨",
-    ["site"],
-    "⁩."
-  ],
   "32ddc4259729c0cf": "חיבור האוניברסיטה",
-  "0ed17cf7067faef0": "פתיחה",
-  "41f5894e95e9b9c7": "פתיחה",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -25521,54 +25444,6 @@
         "two": ["לא ניתן היה להגיע ל־⁨", ["count"], "⁩ מאמרים."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "מוריד ",
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד",
-        "other": ["⁨", ["count"], "⁩ מאמרים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים"]
-      }
-    ],
-    ", ⁨",
-    ["saved"],
-    "⁩ נשמרו. ⁨",
-    ["sites"],
-    "⁩ ביקשו מ־Scient להאט"
-  ],
-  "d4fde70e2348bb99": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "מוריד מאמר אחד",
-        "other": ["מוריד ⁨", ["count"], "⁩ מאמרים"],
-        "two": ["מוריד ⁨", ["count"], "⁩ מאמרים"]
-      }
-    ],
-    ", ⁨",
-    ["saved"],
-    "⁩ נשמרו דרך ⁨",
-    ["university"],
-    "⁩"
-  ],
-  "2ca6f1c47e8855b3": [
-    "מוריד ",
-    [
-      "count",
-      "plural",
-      {
-        "one": "מאמר אחד",
-        "other": ["⁨", ["count"], "⁩ מאמרים"],
-        "two": ["⁨", ["count"], "⁩ מאמרים"]
-      }
-    ],
-    ", ⁨",
-    ["saved"],
-    "⁩ נשמרו"
   ],
   "85dce58cc95211df": "הצגה",
   "d95c0ec500affcbd": "הסתרה",
@@ -25683,8 +25558,6 @@
   "e55915482ad0987f": "מולא עם",
   "18f3fe6c41a000db": "מילוי",
   "1bb08f4b5facc40b": "עריכה בחשבונות",
-  "12e4fc1447270f1e": "הסיסמאות השמורות מוגנות רק באמצעות קובץ",
-  "6c09e33483ec8e12": "בזמן הגדרת החשבונות לא היה מחזיק מפתחות זמין, ולכן המפתח שמצפין את הסיסמאות השמורות נשמר בקובץ רגיל. כל מי שיכול לקרוא את קובצי המשתמש יכול לפענח אותן.",
   "4afc427dca93868c": "מפתח שהוסר",
   "1b7fe9c03d5ec322": "מפתח בחשבונות",
   "7c3567bda4816537": "הקלדת מפתח",
@@ -32608,11 +32481,6 @@
   "e208a786a0f92040": "ל־Oh My Pi אין עדיין מודלים. יש להוסיף מודל מותאם אישית, או להתחבר לספק מודלים ב־Oh My Pi.",
   "20d7e00212e21868": "יהיה זמין כשהסביבה הזו תתחבר מחדש.",
   "623742aa7c2eb4d9": "עדכון של ספק אחר נמצא בהכנה.",
-  "110d08cbe7745719": "מעדכן את הספק…",
-  "74068c891f69ff47": ["⁨", ["provider"], "⁩ מתעדכן."],
-  "38547928dd8642e4": "הספק מתעדכן.",
-  "780e9dc7f83b60a1": ["עדכון ⁨", ["provider"], "⁩ מתבצע"],
-  "480ceea3d1c17cc1": "עדכון הספק מתבצע",
   "1d4ed7b19f389559": "כדי להמשיך, יש לפתוח את דף ההתחברות.",
   "0107d298c7f7b49e": "פותח את דף ההתחברות בדפדפן…",
   "1d83cd0ea6c6baf8": "לא ניתן היה להכין את ההקשר של ההקלטה.",
@@ -34136,7 +34004,6 @@
   "149ba1ed9afbb5e1": "השורה לא נסגרה",
   "5cb292beb1ec8c97": "המקור הזה השתנה מאז שנפתח. יש לבדוק את הגרסה העדכנית ולנסות שוב.",
   "c3ec93af7a11ea11": "לא ניתן היה להעביר את המקור לאשפה",
-  "38220835c392a579": "השגת המאמרים דורשת פעולה",
   "3f52041cca3206f7": [
     [
       "count",
@@ -34265,7 +34132,6 @@
   "8d89a04a87152709": "קישור",
   "942af9fbf02b9322": "פתיחת קישור המקור",
   "e15cfdf6b8cc744b": "לרענן את המטא־נתונים?",
-  "9a2916a41ccdd94f": "ייתכן ששדות שנערכו יוחלפו.",
   "a07b8038da6f3980": "ספרייה",
   "41010d18285b3f82": "עריכה",
   "7fb4e1ebad3a4252": "השגת PDF",
@@ -37826,5 +37692,197 @@
   "a4d4493a55cabc22": "פג תוקף",
   "52b719b657758475": ["עוד ⁨", ["days"], "⁩ ימ׳"],
   "3e1bcc9fd9c2e5e5": "לא ניתן היה להגיע לשרת. יש לנסות שוב.",
-  "88eaa4025361c250": "ניהול התוסף"
+  "88eaa4025361c250": "ניהול התוסף",
+  "07666d7c51844529": "ראשי",
+  "079efdd248f0181e": "כניסה ידנית",
+  "0ea0ef2e09b7a0df": "חיפוש האוניברסיטאות אינו זמין. נסו שוב או הדביקו קישור מהספרייה.",
+  "1cd9a485faf62471": "פעולה זו מבטלת את גישת הסוכנים לפרטי הכניסה השמורים ולכל האתרים בפרופילים האלה. תוכניות פועלות עשויות לשמור ערכים שכבר קראו.",
+  "1e290d6c1e07b0dd": ["הגישה שונתה עבור ", ["count"], " מתוך ", ["total"], " פריטים"],
+  "210ca40fc7def7e4": "כיבוי הגישה",
+  "21bb599b96f3ddf9": "בדקו את שם המשתמש והסיסמה בדף הכניסה.",
+  "2284e7f509776880": "סוכנים יכולים להשתמש בחיבורים קיימים בפרופילים מורשים גם כשהשימוש בסיסמה כבוי.",
+  "22942b9942375098": "המשך כניסה",
+  "397dd94c9734eccc": ["נדרש אימות באתר ⁨", ["site"], "⁩"],
+  "39dc524cf670e680": "לא נמצאו תוצאות. נסו את סיומת כתובת הדוא״ל או הדביקו קישור מהספרייה.",
+  "3b599db736884bc5": "אימות",
+  "57f3452056f36e23": "עריכת פרטי הכניסה השמורים",
+  "611043191e32a517": "עדכון פרטי הכניסה",
+  "6335d67159203505": "התקבלו כמה קודים. יש לבחור את הקוד לכניסה הזו.",
+  "67800116bf24f279": "הזינו קישור לספרייה שמתחיל ב־⁨https://⁩",
+  "6efd88fcda64d74e": "כניסה ידנית",
+  "71fed2617b6c7667": "אחד ממקורות הקודים אינו זמין. אפשר להזין את הקוד או לבדוק את קודי הכניסה בחשבונות.",
+  "746e8fc1f664deb8": "אחד ממקורות הקודים לא הגיב בזמן. אפשר להזין את הקוד כאן.",
+  "7533df99c3eacae3": ["שוחזרו ", ["count"], " מתוך ", ["total"], " עותקים"],
+  "7fa0f347d930bcc0": "המשך כניסה",
+  "86457a2812589dfb": "נדרשת גישה דרך האוניברסיטה",
+  "8c8d898d18157a59": "לאפשר לסוכנים לסמן תיבות אימות",
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["⁨", ["waiting"], "⁩ מאמר בתהליך"],
+        "two": ["⁨", ["waiting"], "⁩ מאמרים בתהליך"],
+        "other": ["⁨", ["waiting"], "⁩ מאמרים בתהליך"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": ["נשמרו: ⁨", ["saved"], "⁩"],
+  "9e9a3d1fcc87fe34": "מפתח ההצפנה שמור בצרור המפתחות של המערכת",
+  "a4ee7789df60b26d": "השינויים שלך יישמרו.",
+  "a8660d5b23ef2297": "רק הפעם",
+  "b2566be09db9c85a": "העברת ההגנה לצרור המפתחות",
+  "b6e03a128d551345": "נדרש אימות אצל המוציא לאור",
+  "ba7e3d5bd20b0e03": "בדיקת המפתח",
+  "bf3ba0170d614675": "לעדכן את פרטי הכניסה השמורים לאוניברסיטה?",
+  "c2c2024df9833aa0": "עדיין לא נמצא קוד מתאים. אפשר להזין אותו כאן.",
+  "c6b5b60cd92dbf40": "עיון בתנאי המוציא לאור",
+  "cd3361cdece794c5": ["כניסה אל ⁨", ["site"], "⁩"],
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["⁨", ["count"], "⁩ מאמר בהמתנה"],
+        "two": ["⁨", ["count"], "⁩ מאמרים בהמתנה"],
+        "other": ["⁨", ["count"], "⁩ מאמרים בהמתנה"]
+      }
+    ]
+  ],
+  "db0c77917ab29132": "מפתח ההצפנה שמור בקובץ מקומי",
+  "dcad6cede0e0fe91": ["עיון בתנאים של ⁨", ["site"], "⁩"],
+  "e3cba2baaf71a8c7": "כיבוי הגישה לכניסה ולפרופילים",
+  "f103cbde964ea11c": "לסוכן נדרשת גישה לדפדפן",
+  "f681cf5b59111b30": "עיון בתנאים",
+  "fadae63d02b89470": "הורדות מאמרים",
+  "fdeb8debb460d4f9": ["לסוכן נדרשת גישה אל ⁨", ["site"], "⁩"],
+  "fee8544263caa20a": ["הוסרו ", ["count"], " מתוך ", ["total"], " עותקים של ", ["name"]],
+  "ff20ee2f57de4955": ["האתרים ⁨", ["sites"], "⁩ ביקשו מ־Scient להאט את הקצב"],
+  "f398801cdffd7c63": "אישרת",
+  "7a05b13179a956f4": "האישור שלך גלוי, אך ללא הרשאת כתיבה הוא לא נספר במניין האישורים הנדרשים.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " שרת MCP דורש טיפול"], "other": [["count"], " שרתי MCP דורשים טיפול"] }
+    ]
+  ],
+  "7acaee18e3a7470e": ["נדרשת כניסה לחשבון ב־⁨", ["provider"], "⁩"],
+  "30a9a76e5bc07697": ["ההפעלה נכשלה ב־⁨", ["provider"], "⁩"],
+  "86339a80a4d50672": ["הסרת ⁨", ["server"], "⁩ מ־Scient"],
+  "4bdc02176bd7b1f4": "סוכנים ב־Scient יפסיקו לטעון את השרת הזה. ההגדרות המקוריות יישמרו. אפשר להפעיל אותו שוב תחת ״נמצאו אצל הסוכנים שלך״.",
+  "0e455940ce415bdc": "‏Scient תצא מהחשבון אלא אם הגדרה אחרת משתמשת באותה כניסה.",
+  "d168aa43f84324d6": "בדיקת הפרויקט ו־branch הבסיס",
+  "49bebc42afdc9546": "שם התיקייה מסתיים ברווח, ונתיבי פרויקט לא יכולים לשמור אותו. יש לשנות את שם התיקייה ולבחור אותה שוב.",
+  "7fb7ec3e37bcad13": "השמירה נכשלה. יש לנסות שוב.",
+  "6a1d62b29c4562f0": "התכונות במעבדה עדיין לא יציבות",
+  "d35a2f7b216acf35": "כל מה שבמעבדה עדיין בפיתוח. התכונות כאן עשויות להשתנות, להישבר או להיעלם בכל עדכון, וחלקן פועלות על השיחות והמחשבים שלך.",
+  "66825eec862c9c1c": "כדאי להפעיל רק את מה שרוצים לנסות. אפשר לכבות כל אחת מהן כאן בהמשך.",
+  "454bb336dd9f898e": "חזרה",
+  "0cba1f5dd57f69fe": "הבנתי",
+  "e6c4131b2426f825": "Send to WhatsApp",
+  "6497ddf52748fa24": ["Sent to ", ["name"], " on WhatsApp"],
+  "aef383d847585266": "WhatsApp chat",
+  "0acd6ee8b3fb042c": ["Send to ", ["name"]],
+  "85784de47122d1ff": "Groups",
+  "06cf764069508464": "Direct",
+  "3e6ff7976c9d6b56": "Other threads",
+  "32eb4273c43a5e00": "Choose…",
+  "f9b51d4ca6b54567": "Search conversations",
+  "f73e32b034c0e0d5": "Recent conversations",
+  "27aeeda1d738efe4": "WhatsApp (dedicated)",
+  "d2aba1476290f043": "Verification code",
+  "b1cc58e7159dd88d": "Dedicated WhatsApp group",
+  "0c42a0b60184e600": "Choose a conversation",
+  "6aa1f3200ddebd18": "Verify WhatsApp",
+  "6d711885f843fb4d": "Talk to Scient",
+  "6a0041ee0ecc9570": "WhatsApp assistant",
+  "ecbff26c0813e7e5": "@scient anywhere",
+  "57e66e2724b519a7": "Solo group",
+  "23010467b6ed0fb1": ["Remove ", ["title"]],
+  "20375d5919c58093": "Use an existing conversation",
+  "103a434a93d4de2c": "Add another conversation",
+  "cff83f587a9f214b": "Customize",
+  "7ad2883152efce48": "Send verification code",
+  "e0612fc4821e8b55": "Create group and turn on",
+  "686dd341c9e96c37": "WhatsApp group",
+  "8e539dacc0fb785b": "Message Yourself",
+  "848e07bb9189d78f": "Change WhatsApp chat",
+  "aa39c8d4b0caedfb": "Previous",
+  "77970bbb6c1a1f71": "No conversations found in this project.",
+  "256b4c364c7b6d6b": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " in any chat. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+  ],
+  "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
+  "7636e9a52c29e8f9": "New Scient group",
+  "d783e040261293dc": "Starts with only you. Ask and get replies here.",
+  "b9781978874cd31f": "WhatsApp project",
+  "5574c20e473ddb5b": "Full access",
+  "ed77c9f964037f57": "Notifications on",
+  "911121e4cddaa0af": "Get scheduled results where you asked and alerts in your Scient chat.",
+  "4803d92ed646a7ba": "@scient anywhere",
+  "0b56776bc1ebb5cc": "This conversation keeps its current permissions.",
+  "26fc4cc1b3ee9ad4": "With Full access, the assistant can edit files and run commands without asking you first.",
+  "bb361070ef3ca139": "Anyone using your WhatsApp can give it instructions.",
+  "84443a2ee446874b": "Where to talk",
+  "853ac44669c20708": "Use an existing solo group",
+  "ebee89af33e3d1ef": "Message Yourself",
+  "b00a0ba1449eac93": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to a Scient message."
+  ],
+  "adabb0a8ceaa160a": "After verification, Scient creates a group with only you in it. Just send a message there to get a reply.",
+  "259c056ca9e0eb12": "Every new message you send in this group goes to Scient.",
+  "7d136f2731118e54": "New WhatsApp assistant",
+  "569f789f544ec1c1": "Choose an agent that supports Full access or use an existing conversation.",
+  "b61962a57c5168d4": "Connected conversations",
+  "03e504c748964ca8": "Unavailable conversations will be removed when you save.",
+  "affaa9baf4210546": "Default",
+  "01a07a3e26c3af43": "Make default",
+  "2a6bcae74800747a": "Create a new assistant",
+  "87ff2a59e13f8485": "Notifications",
+  "e83b562284b70a32": "Only groups with you as the sole member appear here. If one is missing, send a message in it from your phone and try again.",
+  "3c6143718ac541f7": "No solo groups found.",
+  "3724fa96d3098d9a": "Enter the code from Message Yourself within five minutes.",
+  "b613a426309ffc3f": "The last digit creates your group and turns on Scient.",
+  "dacc8614f0577556": "The last digit saves your changes.",
+  "54df561c05239b28": "The last digit turns on Scient.",
+  "96093a1dc13439ef": "Send a new code",
+  "53a7322f23d586c6": "Talk to Scient needs permission to change settings, read conversations and run tasks.",
+  "cf4c6083b9506b72": "Group · Ask and get replies here",
+  "45d50fd0c555d8c8": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to Scient."
+  ],
+  "b268395bb8f4a08c": "Scient answers in that chat from your number. Reply or follow up within 3 minutes to continue.",
+  "88f5d5f5bc073532": "How to use Scient on WhatsApp",
+  "633a880a9e689b07": "Send a request",
+  "ba82e2bef77f3450": "Send a message, voice note, photo or file in your Scient group. If you add people, they see answers and updates. Only you can start a task.",
+  "ade3aeb724cb86a3": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to Scient with a message, voice note or file."
+  ],
+  "c77ec8f8b79b3143": "Other chats",
+  "70b24840ba3ee503": "Conversations and updates",
+  "b5ff8dad64cbee87": [
+    "Ask about a project or thread by name. Edit ",
+    { "t": "code", "i": 1, "c": "AGENTS.md" },
+    " in the WhatsApp project to personalize your assistant."
+  ],
+  "247e01eafe3587a8": [
+    "Use ",
+    { "t": "code", "i": 1, "c": "@scient /threads" },
+    " to list conversations and",
+    " ",
+    { "t": "code", "i": 2, "c": "@scient /use 2" },
+    " to switch."
+  ],
+  "7ee78a3f74bf035c": "Each group and direct chat gets its own conversation in the WhatsApp project.",
+  "049c12918ebf4035": "Notifications bring scheduled results back to the chat where you asked. Requests for your attention go to your Scient chat. Desktop replies stay in Scient unless you share them.",
+  "f98a9ed43f13d5f7": "Send messages, voice notes and files to Scient from WhatsApp."
 }

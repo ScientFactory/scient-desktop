@@ -7,6 +7,9 @@ import { extensionsInventory } from "~/scient/extensions/extensionsState";
 import { useEnvironmentQuery } from "~/state/query";
 import {
   ACCOUNTS_PROTOCOL_2,
+  ACCOUNTS_PROTOCOL_7,
+  defaultAccountControls,
+  type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
   AccountSaveInput,
   PROVIDER_DISPLAY_NAMES,
@@ -54,11 +57,13 @@ import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list"
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { ACCESS_LABELS } from "./AccountControls";
 import { NativeSelect } from "~/components/ui/select";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readLocalApi } from "~/localApi";
 import { ExtensionIcon } from "../extensions/ExtensionRow";
+import { passwordFindingLabel } from "@t3tools/shared/scientSignInPage";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { AccountLogo } from "./AccountLogo";
 import { UniversityPicker } from "./University";
@@ -114,6 +119,7 @@ export function AccountField({
 }
 
 const FIELD_LABELS: Readonly<Record<string, string | Msg>> = {
+  SCIENT_SECRET: msg("Secret value"),
   password: msg("Password"),
   totp: msg("2FA key"),
   recovery: msg("Backup codes"),
@@ -662,6 +668,9 @@ export function AccountDialog({
     first?.focus();
   });
   const [query, setQuery] = useState("");
+  const [secretAccess, setSecretAccess] = useState<AccountAccess>(
+    defaultAccountControls("cli-login").access,
+  );
   const [details, setDetails] = useState<AccountDetails | null>(
     account?.details ??
       (initialApiKey
@@ -691,6 +700,10 @@ export function AccountDialog({
   const messages = useMessages();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const inventory = useEnvironmentQuery(extensionsInventory({ environmentId, input: {} }));
+  const universityFinding =
+    account && universityDetails(account.details)
+      ? snapshot.passwordHealth?.find((entry) => entry.accountId === account.accountId)?.finding
+      : undefined;
   const usedBy = account
     ? (referencedKeyUses(
         {
@@ -759,6 +772,9 @@ export function AccountDialog({
       if (input.value) fieldSecrets[field] = { type: "scient", value: input.value };
     }
     const input = decodeSave({
+      ...(!account && details.kind === "cli-login" && details.simpleSecret
+        ? { controls: { ...defaultAccountControls("cli-login"), access: secretAccess } }
+        : {}),
       ...(account ? { accountId: account.accountId } : {}),
       name,
       details,
@@ -845,6 +861,28 @@ export function AccountDialog({
                   }}
                 />
                 <DiscoveryList>
+                  {(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_7 ? (
+                    <DiscoveryListRow
+                      icon={
+                        <ExtensionIcon
+                          name="Secret"
+                          glyph={KeyRoundIcon}
+                          environmentId={environmentId}
+                        />
+                      }
+                      title={gt`Secret`}
+                      description={gt`Save a value for use in scripts`}
+                      onClick={() => {
+                        setName("");
+                        setDetails({
+                          kind: "cli-login",
+                          tool: "other",
+                          simpleSecret: {},
+                          variables: [{ name: "SCIENT_SECRET", secret: true }],
+                        });
+                      }}
+                    />
+                  ) : null}
                   {accountCatalogueGroups.map((group) => {
                     const entries = accountCatalogue.filter(
                       (entry) =>
@@ -1075,6 +1113,21 @@ export function AccountDialog({
                   />
                 </AccountField>
                 <DetailsFields details={details} onChange={setDetails} />
+                {details.kind === "cli-login" && details.simpleSecret ? (
+                  <AccountField label={gt`Identifier (optional)`}>
+                    <Input
+                      autoComplete="off"
+                      maxLength={256}
+                      value={details.simpleSecret.identifier ?? ""}
+                      onChange={(event) =>
+                        setDetails({
+                          ...details,
+                          simpleSecret: { ...details.simpleSecret, identifier: event.target.value },
+                        })
+                      }
+                    />
+                  </AccountField>
+                ) : null}
                 {usedBy.length ? (
                   <p className="text-xs text-muted-foreground">
                     <T>
@@ -1130,7 +1183,8 @@ export function AccountDialog({
                         secretInputs.current.set(field, node);
                       }}
                       onKeyPaste={
-                        details.kind === "api-key" || details.kind === "cli-login"
+                        details.kind === "api-key" ||
+                        (details.kind === "cli-login" && !details.simpleSecret)
                           ? recognizePaste
                           : undefined
                       }
@@ -1145,6 +1199,12 @@ export function AccountDialog({
                         })
                       }
                     />
+                    {field === "password" && universityFinding ? (
+                      <p className="text-xs text-muted-foreground">
+                        {messages(FIELD_LABELS.password!)} ·{" "}
+                        {passwordFindingLabel(universityFinding, messages)}
+                      </p>
+                    ) : null}
                     {field === "password" &&
                     account &&
                     (account.secrets.password?.history ||
@@ -1242,7 +1302,42 @@ export function AccountDialog({
                     ) : null}
                   </Fragment>
                 ))}
-                {details.kind === "api-key" && details.speechOnly ? null : (
+                {details.kind === "cli-login" && details.simpleSecret ? (
+                  <>
+                    <AccountField label={gt`Note (optional, not secret)`}>
+                      <Input
+                        autoComplete="off"
+                        maxLength={1000}
+                        value={details.simpleSecret.note ?? ""}
+                        onChange={(event) =>
+                          setDetails({
+                            ...details,
+                            simpleSecret: { ...details.simpleSecret, note: event.target.value },
+                          })
+                        }
+                      />
+                    </AccountField>
+                    {!account ? (
+                      <AccountField label={gt`Agent access`}>
+                        <NativeSelect
+                          value={secretAccess}
+                          onChange={(event) => setSecretAccess(event.target.value as AccountAccess)}
+                        >
+                          {(["allowed", "ask", "off"] as const).map((access) => (
+                            <option key={access} value={access}>
+                              {messages(ACCESS_LABELS[access])}
+                            </option>
+                          ))}
+                        </NativeSelect>
+                      </AccountField>
+                    ) : null}
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        With access, agents can read this value in a private file as SCIENT_SECRET.
+                      </T>
+                    </p>
+                  </>
+                ) : details.kind === "api-key" && details.speechOnly ? null : (
                   <MoreOptionsFields details={details} onChange={setDetails} />
                 )}
                 {secretFields(details).length > 0 &&
@@ -1272,6 +1367,8 @@ export function AccountDialog({
                   disabled={busy}
                   onClick={() => {
                     setDetails(null);
+                    setSecretAccess(defaultAccountControls("cli-login").access);
+                    setSaveTo([{ type: "scient" }]);
                     setSecrets({});
                     setError(false);
                   }}

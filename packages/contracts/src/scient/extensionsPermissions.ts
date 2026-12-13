@@ -22,5 +22,6 @@ export const SCIENT_EXTENSION_GUARDED_RPC_SCOPES = {
   [whatsapp.whatsappSubscribeStatus]: AuthSettingsWriteScope,
   [whatsapp.whatsappStartLink]: AuthSettingsWriteScope,
   [whatsapp.whatsappCancelLink]: AuthSettingsWriteScope,
+  [whatsapp.whatsappTalk]: AuthSettingsWriteScope,
   [whatsapp.whatsappUnlink]: AuthSettingsWriteScope,
 } as const;

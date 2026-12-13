@@ -31,6 +31,7 @@ import { ScientAgentBackgroundRuntime } from "../scient/providerLifecycle/Scient
 import * as ComputeResults from "../scient/results/ComputeResults.ts";
 import * as ThreadRoomService from "../scient/room/ThreadRoomService.ts";
 import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../scient/whatsapp/WhatsAppTalk.ts";
 import * as Speech from "../speech/SpeechService.ts";
 import * as SpeechCloud from "../transcription/CloudEngines.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
@@ -71,6 +72,7 @@ export const layerScientRpcUnusedDependencies = Layer.mergeAll(
   Layer.mock(ThreadMcpStatusRegistry.ThreadMcpStatusRegistry)({}),
   Layer.mock(BrowserHistory)({}),
   Layer.mock(WhatsAppService)({}),
+  Layer.mock(WhatsAppTalk)({}),
   Layer.mock(ThreadRoomService.ThreadRoomService)({}),
 );
 

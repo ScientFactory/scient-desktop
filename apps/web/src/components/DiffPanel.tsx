@@ -1454,7 +1454,7 @@ export default function DiffPanel({
                                 closeOnClick
                               />
                             }
-                            label={commit.subject}
+                            label={<div dir={textDirection(commit.subject)}>{commit.subject}</div>}
                             side="inline-end"
                             className="max-w-80"
                           >

@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,6 +12,19 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerOwnership from "../serverOwnership.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as Sqlite from "./Sqlite.ts";
+
+// A server run that accepts a Settings repair request, then waits to be stopped for it.
+const requestRepair = (request: {
+  readonly file: FileSystem.File.Info;
+  readonly requestedAt: number;
+  readonly restart: Effect.Effect<void>;
+}) =>
+  Effect.gen(function* () {
+    const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+    if (!pending) return yield* Effect.die("Missing restart handler");
+    yield* Deferred.succeed(pending, request);
+    return yield* Effect.never;
+  });
 
 // A repair interrupted part-way, or raced by another server, must not lose or corrupt data.
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -80,27 +95,82 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-reclaim-owner-" });
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
         const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-        const files = DatabaseMaintenance.reclaimFiles(path, dbPath);
+        const failure = DatabaseMaintenance.reclaimFailurePath(path, dbPath);
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`PRAGMA auto_vacuum = NONE`;
           yield* sql`VACUUM`;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-        yield* fs.writeFileString(files.request, "");
-        yield* DatabaseMaintenance.markReclaimRestartRequested;
+        const restarted = yield* Deferred.make<void>();
+        const clock = yield* Clock.Clock;
+        const file = yield* fs.stat(dbPath);
+        const requestedAt = yield* Clock.currentTimeMillis;
         yield* Effect.gen(function* () {
           // A successor server owns the home before the repair starts.
           yield* ServerOwnership.holdServerOwnershipForMaintenance(statePath);
-          yield* DatabaseMaintenance.runRequestedReclaim(dbPath, statePath);
+          yield* DatabaseMaintenance.withReclaimOnExit(
+            { dbPath, serverRuntimeStatePath: statePath },
+            requestRepair({
+              file,
+              requestedAt,
+              restart: Deferred.succeed(restarted, undefined).pipe(Effect.asVoid),
+            }),
+          ).pipe(Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }));
         }).pipe(Effect.scoped);
-        assert.include(yield* fs.readFileString(files.failure), "started again");
-        assert.isFalse(yield* fs.exists(files.request));
+        assert.include(yield* fs.readFileString(failure), "kept the database open");
+        assert.isTrue(yield* Deferred.isDone(restarted), "the restart still follows");
         const mode = yield* Effect.flatMap(
           SqlClient.SqlClient,
           (sql) => sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`,
         ).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
         assert.equal(mode[0]?.auto_vacuum, 0);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("holds the maintenance lock while the requested repair runs", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-reclaim-lock-" });
+        const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
+        const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+        // A server launched meanwhile sees this and waits for the repair instead of failing.
+        const maintenanceMarker = path.join(path.dirname(statePath), "maintenance-in-progress");
+        yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA auto_vacuum = NONE`;
+          yield* sql`VACUUM`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        const file = yield* fs.stat(dbPath);
+        const requestedAt = yield* Clock.currentTimeMillis;
+        const clock = yield* Clock.Clock;
+        const markerSeen: boolean[] = [];
+        yield* DatabaseMaintenance.withReclaimOnExit(
+          { dbPath, serverRuntimeStatePath: statePath },
+          requestRepair({ file, requestedAt, restart: Effect.void }),
+        ).pipe(
+          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }),
+          Effect.provideService(Layer.CurrentMemoMap, yield* Layer.makeMemoMap),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) =>
+              (path.basename(target) === "statev2.sqlite"
+                ? fs
+                    .exists(maintenanceMarker)
+                    .pipe(Effect.tap((seen) => Effect.sync(() => markerSeen.push(seen))))
+                : Effect.void
+              ).pipe(Effect.andThen(fs.stat(target))),
+          }),
+        );
+        assert.isTrue(markerSeen.length > 0 && markerSeen.every(Boolean));
+        assert.isFalse(yield* fs.exists(maintenanceMarker), "released once the repair ends");
+        assert.isFalse(yield* fs.exists(DatabaseMaintenance.reclaimFailurePath(path, dbPath)));
+        const mode = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`,
+        ).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+        assert.equal(mode[0]?.auto_vacuum, 2);
       }).pipe(Effect.scoped),
     );
   },

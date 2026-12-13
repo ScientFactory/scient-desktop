@@ -196,6 +196,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pullRequestsLabelCandidates]: "pull-requests",
   [WS_METHODS.pullRequestsSetLabels]: "pull-requests",
   [WS_METHODS.issuesList]: "issues",
+  [WS_METHODS.issuesSummaries]: "issues",
   [WS_METHODS.issuesDetail]: "issues",
   [WS_METHODS.issuesComments]: "issues",
   [WS_METHODS.issuesTemplates]: "issues",
@@ -302,6 +303,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.whatsappSubscribeStatus]: "subscribe",
   [WS_METHODS.whatsappStartLink]: "extensions",
   [WS_METHODS.whatsappCancelLink]: "extensions",
+  [WS_METHODS.whatsappTalk]: "extensions",
   [WS_METHODS.whatsappUnlink]: "extensions",
   // SCIENT-FORK:END
   [WS_METHODS.subscribePreviewEvents]: "preview",
@@ -455,6 +457,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsUnlinkKey]: "accounts",
   [WS_METHODS.accountsRestoreKeptKeys]: "accounts",
   [WS_METHODS.accountsSetControls]: "accounts",
+  [WS_METHODS.accountsMoveVaultToKeychain]: "accounts",
   [WS_METHODS.accountsSetAgentAccess]: "accounts",
   [WS_METHODS.accountsSetRenewAutomatically]: "accounts",
   [WS_METHODS.accountsProfileUpdate]: "accounts",

@@ -259,6 +259,31 @@ const layerBeforeUnchangedWriteEventSink = (
     }),
   ).pipe(Layer.provide(layerTestEventSink));
 
+interface ToolCallSweepGate {
+  readonly arrivals: Queue.Queue<ThreadId>;
+  readonly gate: Deferred.Deferred<void>;
+}
+
+// Holds every released-tool-call sweep at its first read so a test can count concurrent sweeps.
+const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const delegate = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...delegate,
+        getThreadRecords: (threadId, fields, filter) =>
+          filter?.turnItemTypes?.includes("dynamic_tool") === true &&
+          !filter.turnItemTypes.includes("subagent")
+            ? Queue.offer(sweeps.arrivals, threadId).pipe(
+                Effect.andThen(Deferred.await(sweeps.gate)),
+                Effect.andThen(delegate.getThreadRecords(threadId, fields, filter)),
+              )
+            : delegate.getThreadRecords(threadId, fields, filter),
+      });
+    }),
+  ).pipe(Layer.provide(layerTestStores));
+
 const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilitiesV2;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
@@ -786,6 +811,7 @@ function layerTest(input: {
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly toolCallSweepGate?: ToolCallSweepGate;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -918,6 +944,9 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.toolCallSweepGate === undefined
+            ? []
+            : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
         ),
       ),
     ),
@@ -1977,7 +2006,7 @@ const idleReleaseAroundRun = (start: "compactThread" | "resumeTurn") =>
         modelSelection,
         runtimePolicy,
       });
-      const subscriber = yield* runtime.subscribeEvents!;
+      const subscriber = yield* runtime.subscribeEvents!();
       const terminal = yield* subscriber.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.runHead,
@@ -2077,7 +2106,7 @@ it.effect.each(["session metadata", "session status changes", "provider work"] a
           modelSelection,
           runtimePolicy,
         });
-        const subscriber = yield* runtime.subscribeEvents!;
+        const subscriber = yield* runtime.subscribeEvents!();
         const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         yield* subscriber.events.pipe(
           Stream.runForEach((event) => Queue.offer(observed, event)),
@@ -2239,8 +2268,8 @@ it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shu
         modelSelection,
         runtimePolicy,
       });
-      const bufferedSubscription = yield* runtime.subscribeEvents!;
-      const activeSubscription = yield* runtime.subscribeEvents!;
+      const bufferedSubscription = yield* runtime.subscribeEvents!();
+      const activeSubscription = yield* runtime.subscribeEvents!();
       const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
       assert.isDefined(adapterQueue);
       yield* Queue.offer(adapterQueue!, {
@@ -2283,7 +2312,7 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
         modelSelection,
         runtimePolicy,
       });
-      const subscription = yield* runtime.subscribeEvents!;
+      const subscription = yield* runtime.subscribeEvents!();
       const collected = yield* subscription.events.pipe(Stream.runCollect, Effect.forkScoped);
       const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
       assert.isDefined(adapterQueue);
@@ -2363,7 +2392,7 @@ it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resu
         modelSelection,
         runtimePolicy,
       });
-      const subscription = yield* runtime.subscribeEvents!;
+      const subscription = yield* runtime.subscribeEvents!();
       const published = yield* Queue.unbounded<void>();
       // The pump updates the stall watch before it publishes a turn item.
       const collected = yield* subscription.events.pipe(
@@ -2518,6 +2547,78 @@ it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resu
       ),
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 sweeps a released thread's cut-off tool calls once, not once per subscriber",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const sweeps: ToolCallSweepGate = {
+        arrivals: yield* Queue.unbounded<ThreadId>(),
+        gate: yield* Deferred.make<void>(),
+      };
+      const subscriberCount = 4;
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-release-sweep");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+            },
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const consumers = yield* Effect.forEach(Array.from({ length: subscriberCount }), () =>
+          runtime.subscribeEvents!().pipe(
+            Effect.flatMap((subscription) =>
+              subscription.events.pipe(Stream.runDrain, Effect.exit, Effect.forkScoped),
+            ),
+          ),
+        );
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        yield* Queue.offer(adapterQueue!, {
+          type: "provider_session.updated",
+          driver: CODEX_DRIVER,
+          providerSession: { ...runtime.providerSession, status: "stopped", updatedAt: now },
+        });
+        yield* Queue.end(adapterQueue!);
+        yield* Effect.forEach(consumers, Fiber.join, { discard: true });
+        // Every subscriber has closed, so each post-drain sweep has been started.
+        yield* Effect.yieldNow;
+
+        // One sweep for the release records and one post-drain sweep for the single thread.
+        const sweepsStarted = yield* Queue.size(sweeps.arrivals);
+        yield* Deferred.succeed(sweeps.gate, undefined);
+        assert.isAtMost(sweepsStarted, 2);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, toolCallSweepGate: sweeps })),
+      );
+    }),
 );
 
 it.effect(
@@ -3457,7 +3558,7 @@ it.effect.each(["detach", "stream failure", "provider stop", "early close"] as c
           cutOffNodeStatus,
         } = yield* openSessionWithBackgroundCommand("provider-session-manager-detach-roster");
         const runtime = Option.getOrThrow(yield* manager.get(providerSessionId));
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         const consuming = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
         const consumer = yield* subscription.events.pipe(
@@ -4514,7 +4615,7 @@ it.effect.each([
             modelSelection: selection,
             runtimePolicy,
           });
-          const subscription = yield* secondRuntime.subscribeEvents!;
+          const subscription = yield* secondRuntime.subscribeEvents!();
           const terminal = yield* subscription.events.pipe(
             Stream.filter((event) => event.type === "turn.terminal"),
             Stream.runHead,
@@ -4549,8 +4650,8 @@ it.effect.each([
         const subscribe = firstRuntime.subscribeEvents;
         assert.isDefined(subscribe);
         if (subscribe === undefined) return;
-        const firstSubscription = yield* subscribe;
-        const secondSubscription = yield* subscribe;
+        const firstSubscription = yield* subscribe();
+        const secondSubscription = yield* subscribe();
         const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         assert.isDefined(queue);
         yield* Queue.offer(queue!, {
@@ -4855,7 +4956,7 @@ it.effect(
         const publish = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterV2Event,
         ) {
-          const subscription = yield* failed.runtime.subscribeEvents!;
+          const subscription = yield* failed.runtime.subscribeEvents!();
           yield* Queue.offer(queue!, event);
           // Observing the exact event ensures the manager has handled it before resuming.
           assert.deepEqual(yield* subscription.events.pipe(Stream.runHead), Option.some(event));
@@ -4972,7 +5073,7 @@ it.effect.each([{ childAttached: false }] as const)(
           modelSelection,
           runtimePolicy,
         });
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
           driver: CODEX_DRIVER,
@@ -5119,7 +5220,7 @@ it.effect.each([
             runtimePolicy,
           });
           // The pump marks the thread idle before subscribers see its terminal.
-          const subscription = yield* runtime.subscribeEvents!;
+          const subscription = yield* runtime.subscribeEvents!();
           yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
             type: "turn.terminal",
             driver: CODEX_DRIVER,
@@ -5305,7 +5406,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
         yield* Queue.offer(adapterQueue, {
           type: "turn.terminal",
@@ -5325,7 +5426,7 @@ it.effect(
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-idle-detach"]);
 
         // The pump persists a session update before it publishes it to subscribers.
-        const updates = yield* runtime.subscribeEvents!;
+        const updates = yield* runtime.subscribeEvents!();
         yield* Queue.offer(adapterQueue, {
           type: "provider_session.updated",
           driver: CODEX_DRIVER,
@@ -5793,7 +5894,7 @@ it.effect(
           runtimePolicy,
         });
 
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
           driver: CODEX_DRIVER,

@@ -5914,7 +5914,6 @@
   "18d0859c32816438": "Löse die Prüfung.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Passwort abgelehnt. Gib es erneut ein.",
   "abbd1e34082a34ea": "Seite nicht geladen.",
   "98822117e639193a": "Wähle ein Konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -11581,7 +11580,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     " und wähle dann „Aktualisieren“."
   ],
-  "dda73321942b5d52": "Scient Connect erneut versuchen",
+  "6fc2d6bf8f646a2d": "Dieser Computer ist weiterhin in Scient Connect.",
+  "47babb20650b2da3": "Dein Scient-Konto konnte nicht geladen werden. Erneut versuchen",
+  "737c7f38874fb804": "Bei deinem Scient-Konto anmelden",
   "cda5b6fd4f22cb6b": "Bei Scient Connect anmelden",
   "f9c4c1dfd1505e1f": "Scient Connect erneut versuchen",
   "91d67b91520348cc": "Bei Scient Connect anmelden",
@@ -13593,17 +13594,6 @@
   "9864e63ca4ff358a": "Eingabefeld schließen",
   "29fb3b6df867952f": "Kommentar",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage genehmigt",
-        "mr": "Merge Request genehmigt",
-        "other": "Pull Request genehmigt"
-      }
-    ]
-  ],
   "ea920c951eb5d3d8": "Konflikte auflösen",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -19484,7 +19474,6 @@
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
-  "4f9386d0bebc066a": ["Mehr zu ", ["server"]],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
   "dc58470bd286fa15": [["server"], " für Agenten in Scient wieder aktivieren"],
   "ed16b7112186fcee": "In deinen Agenten gefunden",
@@ -19515,13 +19504,10 @@
   "e0f1789c4964d62c": "Adresse oder Befehl",
   "27e7ad8e58037a82": "Das MCP-Gateway ist aus, daher kannst du dich hier nicht anmelden.",
   "19eb5d33bba23381": "Das MCP-Gateway ist aus, daher nutzen Agenten diese Anmeldungen nicht.",
-  "412211be51fc42c1": "Das MCP-Gateway ist aus. Schalte es unter Labs ein, um Anmeldungen hier zu nutzen.",
-  "96a93da2b0cbb58c": "Labs öffnen",
   "1513719fec2eab1c": "Angemeldet",
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "ad35e43764feb2bd": "Agenten erhalten ihn nicht mehr über Scient, und Scient meldet sich von ihm ab.",
   "71cc9b919808a205": "Agenten erhalten ihn nicht mehr über Scient.",
   "6e033e6754f40bdd": "Aktivieren",
   "efd7fbea2c099611": "Server, die deine Agenten aus ihren eigenen Konfigurationen laden. Füge einen zu Scient hinzu, dann erhält ihn jeder Agent, mit einer Anmeldung, die Scient verwaltet. Die eigene Konfiguration des Agenten bleibt unverändert.",
@@ -21390,6 +21376,7 @@
   "a91d4362c01c9c8c": "Kontomenü",
   "da28aeb8bf27f527": "Verfügbar in",
   "9eda62107551fc6d": "Alle Projekte",
+  "5df3ff22d75d2d30": "Geheimer Wert",
   "a4d040271f1bc6d9": "2FA-Schlüssel",
   "cb5400b97c940500": "Backup codes",
   "2e3a69842fa4d03a": "Schlüssel",
@@ -21432,14 +21419,17 @@
   "b7c593dacb677167": "Konto hinzufügen",
   "203ce539ca3a230f": "Konto suchen",
   "b48f692ba4774f61": "Suche oder gib eine Webadresse ein",
+  "ae7c3a6fab6beef3": "Wert für Skripte speichern",
   "894fe27d98ce3b01": ["Angemeldet in ", ["profile"]],
   "d212d0663a8d2326": "In deinem Schlüsselbund",
   "ca790c6ba3af3cb7": "Beliebige Website",
   "68975eca31a235bf": "Beliebiger API-Schlüssel",
   "32b3507a584fc205": "Im Scient-Browser öffnen",
   "b714039bd031b40d": ["Im Web nach „", ["query"], "“ suchen"],
+  "c2f6e98c2983c2c7": "Kennung (optional)",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Entfernen",
+  "99cd5a3b949b87ee": "Notiz (optional, nicht geheim)",
   "9de2f5eacdbf5b7f": "Wert eingeben",
   "b242b18b1e0292fd": "Weitere Optionen",
   "004a3934ccc82611": "Universitätsbibliothek",
@@ -21448,6 +21438,7 @@
   "51973cf3bef4cc77": ["Verwendet von", " ", { "i": 1, "v": "v" }],
   "b4865efd40d28d65": ["Previous password ·", " ", { "i": 1, "v": "v" }],
   "aae00280842c495e": "Passwort entfernt",
+  "c056ab1ea7418a18": "Mit Zugriff können Agenten diesen Wert in einer privaten Datei als SCIENT_SECRET lesen.",
   "da010f12da286ee6": "Der Passwortspeicher konnte nicht geöffnet werden",
   "f1e64b09ab757f14": "In 1Password öffnen",
   "5531c24bf16a26e1": "Schlüsselbundverwaltung öffnen",
@@ -21507,6 +21498,7 @@
   "21182646b77ce226": ["Wen Main auf ", ["site"], " verwendet"],
   "f3d39ca50cdc2419": "Benutzerdefinierte Modelle öffnen",
   "a15d1114b9706ec4": ["Einstellungen für ", ["label"], " öffnen"],
+  "a8b9ac8ffb919997": "API-Schlüssel suchen",
   "937948f01934a0e1": ["Used by ", ["consumers"]],
   "2faa33a40786d3f1": ["Refused by ", ["uses"]],
   "b2cf7dc7796d2320": ["From ", ["files"]],
@@ -21533,6 +21525,7 @@
   "e3d169c8cba2908c": "Agenten deine Konten verwenden lassen",
   "5945595049df77f3": "Anmeldungen automatisch erneuern",
   "6db68c8488c4233f": "Keine Konten",
+  "f554ee7972b35d55": "Gespeicherte Konten, Schlüssel und Geheimnisse suchen",
   "d2031f79fee07b71": "Gespeicherte Passwörter anzeigen",
   "26370267db5dfa6d": [
     "Wird importiert… ",
@@ -21575,6 +21568,7 @@
   "e6531b817c56c9ed": ["Verwendet ", { "i": 1, "v": "v" }],
   "a18736f1777cc02b": "Aus einem Browser importieren…",
   "5a9483aad56f80a9": ["Aus ", { "i": 1, "v": "v" }, " kopieren"],
+  "e082466cc5345dcf": "Keine Treffer",
   "7587337f838a5b64": ["Nicht mehr in ", { "i": 1, "v": "v" }, " verwenden"],
   "b6de85e36c77c72f": "In Konten behalten",
   "69d8a686f074e085": "Could not check everything that uses this key. Try again before removing it.",
@@ -21583,6 +21577,7 @@
   "98fd71f7d413ae04": "Konto hinzufügen…",
   "478c08675a0dc830": "Passwörter importieren…",
   "42a2449bcecc69d8": "Konto hinzufügen",
+  "8a5249b56b3d6eee": "Keine passenden gespeicherten Konten, Schlüssel oder Geheimnisse",
   "644edc77b09ac50d": "Konten verwalten",
   "b15edf4444d9c255": ["Konten auf ", ["computer"], " konnten nicht geladen werden"],
   "d28722845b0056e7": "Konten konnten nicht geladen werden",
@@ -21890,57 +21885,7 @@
   "8da2cb2319c96a81": "Verwerfen",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " auf deine Universität."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " darauf, dass du dich bei ",
-    ["site"],
-    " anmeldest."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " darauf, dass du die Prüfung von ",
-    ["site"],
-    " bestehst."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " darauf, dass du die Bedingungen von ",
-    ["site"],
-    " prüfst und akzeptierst."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    ": Diese Unterhaltung darf ",
-    ["site"],
-    " nicht verwenden."
-  ],
   "32ddc4259729c0cf": "Universität verbinden",
-  "0ed17cf7067faef0": "Öffnen",
-  "41f5894e95e9b9c7": "Öffnen",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -21950,42 +21895,6 @@
         "other": [["count"], " Paper konnten nicht erreicht werden."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Paper wird abgerufen"],
-        "other": [["count"], " Paper werden abgerufen"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " gespeichert. ",
-    ["sites"],
-    " hat Scient gebeten, langsamer zu werden"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Paper wird abgerufen"],
-        "other": [["count"], " Paper werden abgerufen"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " gespeichert"
   ],
   "85dce58cc95211df": "Anzeigen",
   "d95c0ec500affcbd": "Ausblenden",
@@ -22091,8 +22000,6 @@
   "e55915482ad0987f": "Ausgefüllt mit",
   "18f3fe6c41a000db": "Ausfüllen",
   "1bb08f4b5facc40b": "In Konten bearbeiten",
-  "12e4fc1447270f1e": "Gespeicherte Passwörter sind nur durch eine Datei geschützt",
-  "6c09e33483ec8e12": "Beim Einrichten der Konten war kein Schlüsselbund verfügbar, daher liegt der Schlüssel, der gespeicherte Passwörter verschlüsselt, in einer einfachen Datei. Wer deine Benutzerdateien lesen kann, kann sie entschlüsseln.",
   "4afc427dca93868c": "Removed key",
   "1b7fe9c03d5ec322": "Key in Accounts",
   "7c3567bda4816537": "Type a key",
@@ -28233,11 +28140,6 @@
   "e208a786a0f92040": "Oh My Pi hat noch keine Modelle. Füge ein benutzerdefiniertes Modell hinzu oder melde dich in Oh My Pi bei einem Modellanbieter an.",
   "20d7e00212e21868": "Verfügbar, sobald sich diese Umgebung wieder verbindet.",
   "623742aa7c2eb4d9": "Ein anderes Anbieter-Update wird vorbereitet.",
-  "110d08cbe7745719": "Anbieter wird aktualisiert…",
-  "74068c891f69ff47": [["provider"], " wird aktualisiert."],
-  "38547928dd8642e4": "Anbieter wird aktualisiert.",
-  "780e9dc7f83b60a1": ["Update von ", ["provider"], " läuft"],
-  "480ceea3d1c17cc1": "Anbieter-Update läuft",
   "1d4ed7b19f389559": "Öffne die Anmeldeseite, um fortzufahren.",
   "0107d298c7f7b49e": "Anmeldeseite wird in deinem Browser geöffnet…",
   "1d83cd0ea6c6baf8": "Could not prepare recording context.",
@@ -29533,7 +29435,6 @@
   "149ba1ed9afbb5e1": "Die Zeile wurde nicht geschlossen",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Die Quelle konnte nicht in den Papierkorb verschoben werden",
-  "38220835c392a579": "Das Abrufen von Papern braucht dich",
   "3f52041cca3206f7": [
     [
       "count",
@@ -29663,7 +29564,6 @@
   "8d89a04a87152709": "Verknüpfen",
   "942af9fbf02b9322": "Quelllink öffnen",
   "e15cfdf6b8cc744b": "Metadaten aktualisieren?",
-  "9a2916a41ccdd94f": "Edited fields may be replaced.",
   "a07b8038da6f3980": "Bibliothek",
   "41010d18285b3f82": "Bearbeiten",
   "7fb4e1ebad3a4252": "PDF abrufen",
@@ -32872,5 +32772,195 @@
   "a4d4493a55cabc22": "Abgelaufen",
   "52b719b657758475": ["Noch ", ["days"], " T."],
   "3e1bcc9fd9c2e5e5": "Der Server konnte nicht erreicht werden. Versuche es erneut.",
-  "88eaa4025361c250": "Plugin verwalten"
+  "88eaa4025361c250": "Plugin verwalten",
+  "07666d7c51844529": "Hauptprofil",
+  "079efdd248f0181e": "Manuell anmelden",
+  "0ea0ef2e09b7a0df": "Hochschulsuche nicht verfügbar. Versuche es erneut oder füge einen Bibliothekslink ein.",
+  "1cd9a485faf62471": "Damit verlieren Agenten den Zugriff auf die gespeicherte Anmeldung und alle Websites in diesen Profilen. Laufende Programme können bereits gelesene Werte behalten.",
+  "1e290d6c1e07b0dd": ["Zugriff für ", ["count"], " von ", ["total"], " Einträgen geändert"],
+  "210ca40fc7def7e4": "Zugriff deaktivieren",
+  "21bb599b96f3ddf9": "Prüfe deinen Benutzernamen und dein Passwort auf der Anmeldeseite.",
+  "2284e7f509776880": "Agenten können bestehende Sitzungen in erlaubten Profilen auch bei deaktiviertem Passwort verwenden.",
+  "22942b9942375098": "Anmeldung fortsetzen",
+  "397dd94c9734eccc": [["site"], " erfordert eine Bestätigung"],
+  "39dc524cf670e680": "Keine Treffer. Versuche es mit deiner E-Mail-Domain oder füge einen Bibliothekslink ein.",
+  "3b599db736884bc5": "Bestätigen",
+  "57f3452056f36e23": "Gespeicherte Anmeldedaten bearbeiten",
+  "611043191e32a517": "Anmeldedaten aktualisieren",
+  "6335d67159203505": "Mehrere Codes erhalten. Wähle den für diese Anmeldung aus.",
+  "67800116bf24f279": "Gib einen Bibliothekslink mit https:// ein.",
+  "6efd88fcda64d74e": "Manuell anmelden",
+  "71fed2617b6c7667": "Eine Codequelle ist nicht verfügbar. Gib den Code ein oder prüfe die Anmeldecodes unter Konten.",
+  "746e8fc1f664deb8": "Eine Codequelle hat zu lange gebraucht. Du kannst den Code hier eingeben.",
+  "7533df99c3eacae3": [["count"], " von ", ["total"], " Kopien wiederhergestellt"],
+  "7fa0f347d930bcc0": "Anmeldung fortsetzen",
+  "86457a2812589dfb": "Hochschulzugang erforderlich",
+  "8c8d898d18157a59": "Agenten dürfen Verifizierungskästchen anklicken",
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " Artikel in Bearbeitung"],
+        "other": [["waiting"], " Artikel in Bearbeitung"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": [["saved"], " gespeichert"],
+  "9e9a3d1fcc87fe34": "Schlüssel im Systemschlüsselbund",
+  "a4ee7789df60b26d": "Deine Änderungen bleiben erhalten.",
+  "a8660d5b23ef2297": "Nur dieses Mal",
+  "b2566be09db9c85a": "Schutz auf Schlüsselbund umstellen",
+  "b6e03a128d551345": "Bestätigung beim Verlag erforderlich",
+  "ba7e3d5bd20b0e03": "Schlüssel überprüfen",
+  "bf3ba0170d614675": "Gespeicherte Anmeldedaten für die Hochschule aktualisieren?",
+  "c2c2024df9833aa0": "Noch kein passender Code. Du kannst ihn hier eingeben.",
+  "c6b5b60cd92dbf40": "Bedingungen des Verlags prüfen",
+  "cd3361cdece794c5": ["Bei ", ["site"], " anmelden"],
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Artikel wartet"], "other": [["count"], " Artikel warten"] }
+    ]
+  ],
+  "db0c77917ab29132": "Schlüssel in lokaler Datei",
+  "dcad6cede0e0fe91": ["Bedingungen von ", ["site"], " prüfen"],
+  "e3cba2baaf71a8c7": "Zugriff auf Anmeldung und Profile deaktivieren",
+  "f103cbde964ea11c": "Ein Agent benötigt Browserzugriff",
+  "f681cf5b59111b30": "Bedingungen prüfen",
+  "fadae63d02b89470": "Artikel-Downloads",
+  "fdeb8debb460d4f9": ["Ein Agent benötigt Zugriff auf ", ["site"]],
+  "fee8544263caa20a": [["count"], " von ", ["total"], " Kopien von ", ["name"], " entfernt"],
+  "ff20ee2f57de4955": [["sites"], " haben Scient gebeten, langsamer abzurufen"],
+  "f398801cdffd7c63": "Von dir genehmigt",
+  "7a05b13179a956f4": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server erfordert Aufmerksamkeit"],
+        "other": [["count"], " MCP-Server erfordern Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
+  "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
+  "86339a80a4d50672": [["server"], " aus Scient entfernen"],
+  "4bdc02176bd7b1f4": "Agenten in Scient laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
+  "0e455940ce415bdc": "Scient meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
+  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
+  "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
+  "6a1d62b29c4562f0": "Labs-Funktionen sind nicht stabil",
+  "d35a2f7b216acf35": "Alles in Labs ist noch in Arbeit. Die Funktionen hier können sich mit jedem Update ändern, kaputtgehen oder verschwinden, und manche wirken sich auf deine Threads und Rechner aus.",
+  "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
+  "454bb336dd9f898e": "Zurück",
+  "0cba1f5dd57f69fe": "Verstanden",
+  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
+  "e6c4131b2426f825": "Send to WhatsApp",
+  "6497ddf52748fa24": ["Sent to ", ["name"], " on WhatsApp"],
+  "aef383d847585266": "WhatsApp chat",
+  "0acd6ee8b3fb042c": ["Send to ", ["name"]],
+  "85784de47122d1ff": "Groups",
+  "06cf764069508464": "Direct",
+  "3e6ff7976c9d6b56": "Other threads",
+  "32eb4273c43a5e00": "Choose…",
+  "f9b51d4ca6b54567": "Search conversations",
+  "f73e32b034c0e0d5": "Recent conversations",
+  "27aeeda1d738efe4": "WhatsApp (dedicated)",
+  "d2aba1476290f043": "Verification code",
+  "b1cc58e7159dd88d": "Dedicated WhatsApp group",
+  "0c42a0b60184e600": "Choose a conversation",
+  "6aa1f3200ddebd18": "Verify WhatsApp",
+  "6d711885f843fb4d": "Talk to Scient",
+  "6a0041ee0ecc9570": "WhatsApp assistant",
+  "ecbff26c0813e7e5": "@scient anywhere",
+  "57e66e2724b519a7": "Solo group",
+  "23010467b6ed0fb1": ["Remove ", ["title"]],
+  "20375d5919c58093": "Use an existing conversation",
+  "103a434a93d4de2c": "Add another conversation",
+  "cff83f587a9f214b": "Customize",
+  "7ad2883152efce48": "Send verification code",
+  "e0612fc4821e8b55": "Create group and turn on",
+  "686dd341c9e96c37": "WhatsApp group",
+  "8e539dacc0fb785b": "Message Yourself",
+  "848e07bb9189d78f": "Change WhatsApp chat",
+  "aa39c8d4b0caedfb": "Previous",
+  "77970bbb6c1a1f71": "No conversations found in this project.",
+  "256b4c364c7b6d6b": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " in any chat. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+  ],
+  "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
+  "7636e9a52c29e8f9": "New Scient group",
+  "d783e040261293dc": "Starts with only you. Ask and get replies here.",
+  "b9781978874cd31f": "WhatsApp project",
+  "5574c20e473ddb5b": "Full access",
+  "ed77c9f964037f57": "Notifications on",
+  "911121e4cddaa0af": "Get scheduled results where you asked and alerts in your Scient chat.",
+  "4803d92ed646a7ba": "@scient anywhere",
+  "0b56776bc1ebb5cc": "This conversation keeps its current permissions.",
+  "26fc4cc1b3ee9ad4": "With Full access, the assistant can edit files and run commands without asking you first.",
+  "bb361070ef3ca139": "Anyone using your WhatsApp can give it instructions.",
+  "84443a2ee446874b": "Where to talk",
+  "853ac44669c20708": "Use an existing solo group",
+  "ebee89af33e3d1ef": "Message Yourself",
+  "b00a0ba1449eac93": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to a Scient message."
+  ],
+  "adabb0a8ceaa160a": "After verification, Scient creates a group with only you in it. Just send a message there to get a reply.",
+  "259c056ca9e0eb12": "Every new message you send in this group goes to Scient.",
+  "7d136f2731118e54": "New WhatsApp assistant",
+  "569f789f544ec1c1": "Choose an agent that supports Full access or use an existing conversation.",
+  "b61962a57c5168d4": "Connected conversations",
+  "03e504c748964ca8": "Unavailable conversations will be removed when you save.",
+  "affaa9baf4210546": "Default",
+  "01a07a3e26c3af43": "Make default",
+  "2a6bcae74800747a": "Create a new assistant",
+  "87ff2a59e13f8485": "Notifications",
+  "e83b562284b70a32": "Only groups with you as the sole member appear here. If one is missing, send a message in it from your phone and try again.",
+  "3c6143718ac541f7": "No solo groups found.",
+  "3724fa96d3098d9a": "Enter the code from Message Yourself within five minutes.",
+  "b613a426309ffc3f": "The last digit creates your group and turns on Scient.",
+  "dacc8614f0577556": "The last digit saves your changes.",
+  "54df561c05239b28": "The last digit turns on Scient.",
+  "96093a1dc13439ef": "Send a new code",
+  "53a7322f23d586c6": "Talk to Scient needs permission to change settings, read conversations and run tasks.",
+  "cf4c6083b9506b72": "Group · Ask and get replies here",
+  "45d50fd0c555d8c8": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to Scient."
+  ],
+  "b268395bb8f4a08c": "Scient answers in that chat from your number. Reply or follow up within 3 minutes to continue.",
+  "88f5d5f5bc073532": "How to use Scient on WhatsApp",
+  "633a880a9e689b07": "Send a request",
+  "ba82e2bef77f3450": "Send a message, voice note, photo or file in your Scient group. If you add people, they see answers and updates. Only you can start a task.",
+  "ade3aeb724cb86a3": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to Scient with a message, voice note or file."
+  ],
+  "c77ec8f8b79b3143": "Other chats",
+  "70b24840ba3ee503": "Conversations and updates",
+  "b5ff8dad64cbee87": [
+    "Ask about a project or thread by name. Edit ",
+    { "t": "code", "i": 1, "c": "AGENTS.md" },
+    " in the WhatsApp project to personalize your assistant."
+  ],
+  "247e01eafe3587a8": [
+    "Use ",
+    { "t": "code", "i": 1, "c": "@scient /threads" },
+    " to list conversations and",
+    " ",
+    { "t": "code", "i": 2, "c": "@scient /use 2" },
+    " to switch."
+  ],
+  "7ee78a3f74bf035c": "Each group and direct chat gets its own conversation in the WhatsApp project.",
+  "049c12918ebf4035": "Notifications bring scheduled results back to the chat where you asked. Requests for your attention go to your Scient chat. Desktop replies stay in Scient unless you share them.",
+  "f98a9ed43f13d5f7": "Send messages, voice notes and files to Scient from WhatsApp."
 }

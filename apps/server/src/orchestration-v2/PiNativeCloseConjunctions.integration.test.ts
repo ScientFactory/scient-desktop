@@ -394,7 +394,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
             const sourceOwner = yield* manager.get(session.id);
             assert.isTrue(Option.isSome(sourceOwner));
             if (Option.isNone(sourceOwner)) return yield* Effect.die("Source owner missing");
-            const subscription = yield* sourceOwner.value.subscribeEvents!;
+            const subscription = yield* sourceOwner.value.subscribeEvents!();
             yield* manager.shutdown;
             const subscriptionExit = yield* subscription.events.pipe(
               Stream.runCollect,

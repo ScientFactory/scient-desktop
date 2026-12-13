@@ -10315,7 +10315,6 @@
   "18d0859c32816438": "Löse die Prüfung.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Passwort abgelehnt. Gib es erneut ein.",
   "abbd1e34082a34ea": "Seite nicht geladen.",
   "98822117e639193a": "Wähle ein Konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13645,5 +13644,63 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "21bb599b96f3ddf9": "Prüfe deinen Benutzernamen und dein Passwort auf der Anmeldeseite.",
+  "6335d67159203505": "Mehrere Codes erhalten. Wähle den für diese Anmeldung aus.",
+  "71fed2617b6c7667": "Eine Codequelle ist nicht verfügbar. Gib den Code ein oder prüfe die Anmeldecodes unter Konten.",
+  "746e8fc1f664deb8": "Eine Codequelle hat zu lange gebraucht. Du kannst den Code hier eingeben.",
+  "7fa0f347d930bcc0": "Anmeldung fortsetzen",
+  "aeb26bf6fcbadb8b": "Schlüssel ersetzen",
+  "c2c2024df9833aa0": "Noch kein passender Code. Du kannst ihn hier eingeben.",
+  "e0d262ca956be956": "Schlüssel konnte nicht ersetzt werden",
+  "4ae50f4e814f3569": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Drücke lange auf einen Thread, um ihn einer Gruppe hinzuzufügen, oder auf die Überschrift einer Gruppe, um sie umzubenennen oder aufzulösen.",
+  "e383e5fef833243b": "Gruppe umbenennen",
+  "016a8894ec3445da": "Gruppierung aufheben",
+  "47cd1f3aafc890ef": [
+    ["count", "plural", { "one": [["shown"], " Thread"], "other": [["shown"], " Threads"] }]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Zeigt die Threads der Gruppe.",
+  "5de57696f3ecc2e5": "Blendet die Threads der Gruppe aus.",
+  "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
+  "e94e473de6830d10": "Gruppe",
+  "f5abe37d221769d7": "Neue Gruppe…",
+  "78b96e6088c4cb45": "Aus Gruppe entfernen",
+  "f5deed8066f7edd5": "In Gruppe verschieben",
+  "56b266bf0bdd0a1c": "Zu Gruppe hinzufügen",
+  "a65290b28738cfdc": "Gruppe konnte nicht aktualisiert werden",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht aktualisiert werden"],
+        "other": [["count"], " Threads konnten nicht aktualisiert werden"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "Neue Gruppe",
+  "1055bdbfa8f7525f": "Threads einer Gruppe stehen zusammen, auch über Projekte und Rechner hinweg.",
+  "1d712cbfb1c36bc6": "Gruppenname",
+  "2cec26b48868bb17": "Erstellen",
+  "24f4b84c739c460f": ["Gruppierung von ", ["name"], " aufheben?"],
+  "3399ff8d8652ca56": "Die Threads bleiben in ihren aktuellen Listen.",
+  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
+  "dea49c81fa97b424": "Labs-Funktionen sind nicht stabil",
+  "1e238b283c385d38": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
+  "2d4a87c5a5983b82": "Verstanden",
+  "73620f3c287e81a6": "Noch in Arbeit",
+  "0c4be7438a3bdded": "Die Funktionen hier können sich mit jedem Update ändern oder verschwinden.",
+  "7d2f836f6eff012a": "Es kann etwas kaputtgehen",
+  "a5c40a364c408a84": "Manche wirken sich auf deine Threads und Rechner aus, also rechne mit Ecken und Kanten.",
+  "d0a912f64f4ba86f": "Du behältst die Kontrolle"
 }

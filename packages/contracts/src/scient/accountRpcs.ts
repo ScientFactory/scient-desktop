@@ -158,6 +158,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsUnlinkKey: "accounts.keys.unlink",
   accountsRestoreKeptKeys: "accounts.keys.restoreKept",
   accountsSetControls: "accounts.setControls",
+  accountsMoveVaultToKeychain: "accounts.moveVaultToKeychain",
   accountsSetAgentAccess: "accounts.setAgentAccess",
   accountsSetRenewAutomatically: "accounts.setRenewAutomatically",
   accountsProfileUpdate: "accounts.profiles.update",
@@ -339,7 +340,11 @@ export const WsAccountsPapersRequestRpc = Rpc.make(
 
 export const WsAccountsPapersContinueRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsPapersContinue,
-  { payload: PaperQueueContinueInput, success: Schema.Struct({}), error: AccountsRpcError },
+  {
+    payload: PaperQueueContinueInput,
+    success: Schema.Struct({ tabId: Schema.optional(PreviewTabId) }),
+    error: AccountsRpcError,
+  },
 );
 
 export const WsAccountsPapersListRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsPapersList, {
@@ -351,7 +356,12 @@ export const WsAccountsPapersListRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
 const signInAsPerson = {
   payload: AccountSignInAsPersonInput,
   /** `threadId` is where the tab opened; older servers leave it out. */
-  success: Schema.Struct({ tabId: PreviewTabId, threadId: Schema.optional(ThreadId) }),
+  success: Schema.Struct({
+    tabId: PreviewTabId,
+    threadId: Schema.optional(ThreadId),
+    /** A quiet sign-in finished without a tab for the person to use. */
+    finished: Schema.optional(Schema.Literal(true)),
+  }),
   error: AccountsRpcError,
 };
 
@@ -441,6 +451,11 @@ export const WsAccountsSetControlsRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accou
   success: Empty,
   error: AccountsRpcError,
 });
+
+export const WsAccountsMoveVaultToKeychainRpc = Rpc.make(
+  SCIENT_ACCOUNT_WS_METHODS.accountsMoveVaultToKeychain,
+  { payload: Empty, success: Empty, error: AccountsRpcError },
+);
 
 export const WsAccountsSetAgentAccessRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsSetAgentAccess,

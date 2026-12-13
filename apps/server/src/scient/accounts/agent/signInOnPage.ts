@@ -3,6 +3,7 @@ import {
   type PreviewAutomationStatus,
   type PreviewTabId,
 } from "@t3tools/contracts";
+import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import { signInsForPage } from "@t3tools/shared/scientAccountSignIn";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
@@ -76,6 +77,8 @@ export const signInOnPage = Effect.fn("AccountsAgent.signInOnPage")(function* (
           : ""
       }`,
     };
+  const { browserSignIns } = yield* accounts.signInAttempts;
+  if (browserSignIns) yield* Queue.offer(browserSignIns, allowed.accountId);
   const tabId = result.tabId;
   const broker = yield* PreviewAutomationBroker;
   const invocation = yield* AgentInvocationContext;

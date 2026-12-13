@@ -181,6 +181,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.accountsUnlinkKey]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRestoreKeptKeys]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetControls]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsMoveVaultToKeychain]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetAgentAccess]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetRenewAutomatically]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileUpdate]: AuthSettingsWriteScope,
@@ -318,6 +319,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsLinkedThreads]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.issuesSummaries]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesComments]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesTemplates]: AuthOrchestrationReadScope,
@@ -539,6 +541,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.whatsappSubscribeStatus]: AuthSettingsWriteScope,
   [WS_METHODS.whatsappStartLink]: AuthSettingsWriteScope,
   [WS_METHODS.whatsappCancelLink]: AuthSettingsWriteScope,
+  [WS_METHODS.whatsappTalk]: AuthSettingsWriteScope,
   [WS_METHODS.whatsappUnlink]: AuthSettingsWriteScope,
   // SCIENT-FORK:END
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,

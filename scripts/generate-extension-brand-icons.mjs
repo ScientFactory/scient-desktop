@@ -131,19 +131,28 @@ const siteIcons = async (website) => {
   ];
 };
 const refreshSources = process.argv.includes("--refresh-sources");
-const svgl = JSON.parse((await fetchResource("https://api.svgl.app")).toString());
-const vectorLogos = JSON.parse(
-  (
-    await fetchResource("https://raw.githubusercontent.com/gilbarbara/logos/main/logos.json")
-  ).toString(),
+if (process.argv.includes("--only")) throw new Error("Supply --only=key1,key2");
+const only = process.argv
+  .find((arg) => arg.startsWith("--only="))
+  ?.slice(7)
+  .split(",");
+const active = new Set(brands.filter((brand) => !brand.omitted).map((brand) => brand.key));
+for (const key of only ?? []) {
+  if (!active.has(key)) throw new Error(`Unknown or omitted brand: ${key}`);
+}
+const discover =
+  refreshSources ||
+  brands.some(
+    (brand) => !brand.omitted && (!only || only.includes(brand.key)) && !brand.source?.rendering,
+  );
+const registry = async (url) => (discover ? JSON.parse((await fetchResource(url)).toString()) : []);
+const svgl = await registry("https://api.svgl.app");
+const vectorLogos = await registry(
+  "https://raw.githubusercontent.com/gilbarbara/logos/main/logos.json",
 );
 const simpleVersion = "16.36.0";
-const simple = JSON.parse(
-  (
-    await fetchResource(
-      `https://cdn.jsdelivr.net/npm/simple-icons@${simpleVersion}/data/simple-icons.json`,
-    )
-  ).toString(),
+const simple = await registry(
+  `https://cdn.jsdelivr.net/npm/simple-icons@${simpleVersion}/data/simple-icons.json`,
 );
 const slug = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 const simpleNames = {
@@ -401,8 +410,35 @@ const render = async (bytes, source, brand) => {
   };
 };
 const audit = [];
-const icons = {};
-const aliases = {};
+const icons = only
+  ? JSON.parse(await NodeFSP.readFile(new URL("brandIcons.json", pack), "utf8"))
+  : {};
+for (const key of Object.keys(icons)) if (!active.has(key)) delete icons[key];
+// Some curated entries are maintained directly in curatedIcons.json, outside this list.
+const previous = JSON.parse(await NodeFSP.readFile(new URL("aliases.json", pack), "utf8"));
+const aliases = Object.fromEntries(
+  Object.entries(previous).filter(([, key]) => Object.hasOwn(curated, key) && !active.has(key)),
+);
+for (const brand of brands) {
+  if (brand.omitted) continue;
+  // Keep generic names such as Data and Sales out of the global name lookup.
+  const keys = brand.codexRemoteId
+    ? ["codex:" + brand.codexRemoteId]
+    : [brand.key, ...brand.names].map(normalize);
+  for (const key of keys) {
+    if (aliases[key] && aliases[key] !== brand.key) throw new Error(`Ambiguous alias: ${key}`);
+    aliases[key] = brand.key;
+  }
+
+  if (
+    only &&
+    !only.includes(brand.key) &&
+    !Object.hasOwn(curated, brand.key) &&
+    !Object.hasOwn(icons, brand.key)
+  ) {
+    throw new Error(`No existing tile for ${brand.key}`);
+  }
+}
 const missing = [];
 const failures = {};
 let cursor = 0;
@@ -413,7 +449,7 @@ await Promise.all(
   Array.from({ length: 8 }, async () => {
     while (cursor < brands.length) {
       const brand = brands[cursor++];
-      if (brand.omitted) continue;
+      if (brand.omitted || (only && !only.includes(brand.key))) continue;
       const si = simple.find((item) => item.slug === (simpleNames[brand.key] ?? slug(brand.key)));
       let candidates = [];
       const add = (url, extra = {}) =>
@@ -511,13 +547,10 @@ await Promise.all(
         fill,
         flagged: fill < 0.55 || fill > 0.92,
       });
-      if (Object.hasOwn(curated, brand.key)) curated[brand.key] = result.data;
-      else icons[brand.key] = result.data;
-      for (const name of [brand.key, ...brand.names]) {
-        const key = normalize(name);
-        if (aliases[key] && aliases[key] !== brand.key) throw new Error(`Ambiguous alias: ${key}`);
-        aliases[key] = brand.key;
-      }
+      if (Object.hasOwn(curated, brand.key)) {
+        curated[brand.key] = result.data;
+        delete icons[brand.key];
+      } else icons[brand.key] = result.data;
       console.log(brand.key, brand.source.kind, result.mode, `${result.width}×${result.height}`);
     }
   }),
@@ -546,7 +579,7 @@ await NodeFSP.writeFile(
 );
 await NodeFSP.writeFile(
   new URL("../discover/curatedIcons.json", pack),
-  JSON.stringify(sorted(curated), null, 2) + "\n",
+  JSON.stringify(curated, null, 2) + "\n",
 );
 await NodeFSP.writeFile(
   new URL("aliases.json", pack),
@@ -554,7 +587,7 @@ await NodeFSP.writeFile(
 );
 const escape = (value) =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
-const shipped = brands.filter((brand) => aliases[normalize(brand.key)]);
+const shipped = brands.filter((brand) => active.has(brand.key));
 const examples = new Set([
   "hex",
   "motherduck",
@@ -579,7 +612,7 @@ for (const [file, entries] of [
 ]) {
   const html = `<!doctype html><meta charset="utf-8"><title>Scient extension brand icons</title>
 <style>*{box-sizing:border-box}body{margin:0;font:12px system-ui;background:#eee;color:#111}main{display:grid;grid-template-columns:repeat(6,180px)}figure{margin:0;padding:8px;text-align:center;overflow-wrap:anywhere}section{display:flex;align-items:center;justify-content:space-evenly;padding:12px;background:#fff}section.dark{background:#191919}img{display:block;width:40px;height:40px;object-fit:cover;border-radius:25%;border:1px solid #dedede}section.dark img{border-color:#ffffff1a}img.large{width:64px;height:64px}img.avatar{border-radius:50%}figcaption{height:34px;padding-top:4px}</style>
-<h1>${entries.length} bundled brands · 2× capture · row / large / avatar</h1><main>${entries.map((brand) => `<figure>${["light", "dark"].map((theme) => `<section class="${theme}">${["row", "large", "avatar"].map((size) => `<img class="${size}" src="${curated[brand.key] ?? icons[brand.key]}">`).join("")}</section>`).join("")}<figcaption>${escape(brand.key)}</figcaption></figure>`).join("\n")}</main>`;
+<h1>${entries.length} bundled brands · 2× capture · row / large / avatar</h1><main>${entries.map((brand) => `<figure>${["light", "dark"].map((theme) => `<section class="${theme}">${["row", "large", "avatar"].map((size) => `<img class="${size}" src="${icons[brand.key] ?? curated[brand.key]}">`).join("")}</section>`).join("")}<figcaption>${escape(brand.key)}</figcaption></figure>`).join("\n")}</main>`;
   await NodeFSP.writeFile(new URL(`.logs/${file}.html`, root), html);
 }
 console.log(`${shipped.length} brands; ${bytes} bytes including curated pack`);

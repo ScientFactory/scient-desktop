@@ -600,7 +600,7 @@ const paperDependencies = [
 ];
 const AddToLibrary = Schema.Boolean.annotate({
   description:
-    "For the user's Library: file the PDF on the Source with its DOI, adding a missing Source from its registry record, credited to you.",
+    "Defaults to true. File the PDF in the Library. Set false for a file only, even if sourceId is supplied.",
 });
 const LibrarySourceId = TrimmedNonEmptyString.annotate({
   description: "Attach the PDF to this Library source instead of finding one by DOI.",
@@ -610,7 +610,7 @@ const paperGet = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Fetch a paper's PDF by DOI or link (find a DOI/link for a title first) and save it in the project from open access or the user's university access, preferring the published version. Returns its path or why it can't arrive yet. Set addToLibrary for the Library; use scient_papers_queue for many papers.",
+      "Fetch a paper's PDF by DOI or link (find a DOI/link for a title first) and save it in the project from open access or the user's university access, preferring the published version. Returns its path or why it can't arrive yet. Adds to the Library by default when permitted. Use scient_papers_queue for many papers.",
     parameters: Schema.Struct({
       doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
       url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
@@ -654,7 +654,7 @@ const paperQueue = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Queue any number of papers, each by DOI or link, and keep working. Scient fetches them in the background into the project's papers folder, one at a time per publisher, and they continue after this turn. If a sign-in is needed Scient asks the user once and every paper waiting continues. Read results with scient_papers_status.",
+      "Queue any number of papers, each by DOI or link, and keep working. Scient saves PDFs in papers/ and adds them to the Library by default when permitted. Downloads continue in the background, one at a time per publisher. If a sign-in is needed Scient asks the user once and every paper waiting continues. Read results with scient_papers_status.",
     parameters: Schema.Struct({
       papers: Schema.Array(
         Schema.Struct({

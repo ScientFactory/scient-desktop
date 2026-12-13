@@ -37,7 +37,7 @@ it("keeps a task's own entry only while its pin waits for this computer or a che
     needsYou: [task, other],
     taskPins: [{ ...pin, environmentId: "env", username: "u", ...more }],
   });
-  for (const waitingFor of ["computer", "check"])
+  for (const waitingFor of ["computer", "check", "identity"])
     expect(withNeedsYouSettled(state({ waiting: at, waitingFor })).needsYou).toEqual([task, other]);
   // Settled, now a sign-in's wait (its own entry asks), or unpinned: the entry goes.
   expect(withNeedsYouSettled(state({})).needsYou).toEqual([other]);

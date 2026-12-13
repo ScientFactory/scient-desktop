@@ -24,6 +24,7 @@ import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -152,6 +153,7 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK:START — Scient WhatsApp link.
 import * as WacliInstallLive from "./scient/whatsapp/WacliInstallLive.ts";
+import * as WhatsAppTalk from "./scient/whatsapp/WhatsAppTalk.ts";
 import * as WhatsAppServiceLive from "./scient/whatsapp/WhatsAppServiceLive.ts";
 // SCIENT-FORK:END
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
@@ -923,6 +925,31 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      // A removed or disabled server won't start again to report recovery.
+      const changes = yield* settings.subscribeChanges;
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      yield* changes.pipe(
+        Stream.runForEach((current) => {
+          const before = previous;
+          previous = current;
+          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
+            if (before === undefined) return false;
+            const config = (value: typeof current) =>
+              projectId === null
+                ? value.mcpServers[name]
+                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
+          });
+        }),
+        Effect.forkScoped,
+      );
+    }),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // SCIENT-FORK:START — Scient extensions: provider sessions read connectors and record receipts.
@@ -1238,24 +1265,30 @@ export const layerMakeRoutes = Layer.mergeAll(
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
-    Layer.mergeAll(
-      TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
-      SpeechSynthesisStreams.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
-            MathSpeech.layer,
+    // SCIENT-FORK:START — one WhatsApp listener per server, sharing voice services.
+    WhatsAppTalk.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
+          SpeechSynthesisStreams.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
+                MathSpeech.layer,
+              ),
+            ),
+          ),
+        ).pipe(
+          Layer.provideMerge(
+            SpeechService.layer.pipe(
+              Layer.provide(layerServerSettings),
+              Layer.provide(SpeechCleanupTagger.layer),
+            ),
           ),
         ),
       ),
-    ).pipe(
-      Layer.provideMerge(
-        SpeechService.layer.pipe(
-          Layer.provide(layerServerSettings),
-          Layer.provide(SpeechCleanupTagger.layer),
-        ),
-      ),
     ),
+    // SCIENT-FORK:END
   ),
   Layer.provide(
     Layer.merge(

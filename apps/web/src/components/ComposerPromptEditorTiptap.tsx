@@ -148,10 +148,10 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
-  type ComposerEditorMode,
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "./chat/composerDraftHistory";
+import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
@@ -2471,7 +2471,7 @@ function ComposerPromptEditorTiptapInner(
                 // SCIENT-FORK: the ghost text's direction follows its parsed blocks, like a prompt.
                 dir={placeholderDirection}
                 className={cn(
-                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed text-placeholder",
+                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed wrap-break-word text-placeholder",
                   placeholderClassName,
                 )}
               >

@@ -1525,6 +1525,8 @@ export interface ThreadSearchMatch {
   readonly groupQuality: number;
   /** Linked to the pull request or issue the query names; see `rankSearchGroups`. */
   readonly linked?: boolean;
+  /** Settled threads yield equal-score ties to active ones; see `rankSearchGroups`. */
+  readonly settled?: boolean;
   /** Use past the cap; breaks ties between equal scores. */
   readonly use: number;
 }
@@ -1732,6 +1734,7 @@ export function scoreThreadSearch(
     ...(pick ? { pickedAt: pick.at } : {}),
     ...(pick?.query === pickedQuery(normalizedQuery) ? { pickedExactly: true } : {}),
     ...(linkedHint ? { linked: true } : {}),
+    ...(thread.settled ? { settled: true } : {}),
   };
 }
 
@@ -1836,6 +1839,7 @@ export function rankSearchGroups<
     readonly pickedExactly?: boolean;
     readonly groupQuality?: number;
     readonly wholeWords?: boolean;
+    readonly settled?: boolean;
     readonly use?: number;
     readonly linked?: boolean;
   },
@@ -1877,6 +1881,7 @@ export function rankSearchGroups<
           (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
           wholeWord(right.match) - wholeWord(left.match) ||
           right.match.score - left.match.score ||
+          Number(left.match.settled ?? false) - Number(right.match.settled ?? false) ||
           (right.match.use ?? 0) - (left.match.use ?? 0),
       );
       const best = Math.max(

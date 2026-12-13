@@ -316,11 +316,19 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                 })),
               execute: (input) =>
                 Effect.gen(function* () {
+                  const gitPaths = [
+                    "index",
+                    "rebase-merge",
+                    "rebase-apply",
+                    "MERGE_HEAD",
+                    "MERGE_AUTOSTASH",
+                    "BISECT_LOG",
+                  ];
                   if (input.operation === "StorageCleanup.branchChanged") {
                     assert.deepEqual(
                       input.args,
                       input.args[0] === "rev-parse"
-                        ? ["rev-parse", "--git-path", "index"]
+                        ? ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])]
                         : ["symbolic-ref", "--quiet", "HEAD"],
                     );
                   }
@@ -336,7 +344,9 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                     stdout:
                       input.operation === "StorageCleanup.branchChanged"
                         ? input.args[0] === "rev-parse"
-                          ? path.join(config.baseDir, "fixture-index")
+                          ? gitPaths
+                              .map((file) => path.join(config.baseDir, `fixture-${file}`))
+                              .join("\n")
                           : "refs/heads/feature\n"
                         : "",
                     stderr: "",

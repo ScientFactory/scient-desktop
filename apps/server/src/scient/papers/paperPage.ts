@@ -76,8 +76,25 @@ export function pageState(page: PaperPage): PageState {
   if (page.terms) return { state: "terms" };
   if (page.pdf) return { state: "pdf" };
   if (page.challenge) return { state: "bot-check" };
+  // JAMA returns an ordinary HTML 200 here, including through a library proxy.
+  if (URL.canParse(page.url)) {
+    const url = new URL(page.url);
+    if (
+      /^\/crawlprevention\/governor\/?$/iu.test(url.pathname) &&
+      (/(?:^|\.)jamanetwork\.com$/iu.test(url.hostname) ||
+        /^validate user$/iu.test(page.title.trim()))
+    )
+      return { state: "bot-check" };
+  }
   if (page.login) return { state: "sign-in" };
-  if (page.pdfUrl) return { state: "pdf-link", url: page.pdfUrl };
+  if (page.pdfUrl) {
+    // A study preregistration can be the first PDF linked in the article text.
+    const preregistration =
+      URL.canParse(page.pdfUrl) &&
+      /(?:^|\.)aspredicted\.org$/iu.test(new URL(page.pdfUrl).hostname);
+    const url = preregistration ? pdfAddressFor(page.url) : page.pdfUrl;
+    if (url) return { state: "pdf-link", url };
+  }
   if (URL.canParse(page.url)) {
     const url = new URL(page.url);
     if (isIdentityPage(url) || isLoginPlace(url)) return { state: "sign-in" };

@@ -387,7 +387,7 @@ it.live(
             replayTranscript.entries.length,
             "The portable terminal must consume the complete strict transcript",
           );
-        }).pipe(Effect.provide(layer));
+        }).pipe(Effect.scoped, Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
 );

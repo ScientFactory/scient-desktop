@@ -1168,12 +1168,18 @@ it.effect(
             .nodeId,
           ordinary.rootNodeId,
         );
-        assert.deepEqual(restarted.attempts[0], adopted.attempts[0]);
+        assert.deepEqual(
+          restarted.attempts.find((entry) => entry.id === adopted.attempts[0]!.id),
+          adopted.attempts[0],
+        );
         assert.deepEqual(
           restarted.nodes.find((node) => node.id === initial.runs[0]!.rootNodeId),
           adopted.nodes.find((node) => node.id === initial.runs[0]!.rootNodeId),
         );
-        assert.deepEqual(restarted.providerTurns[0], adopted.providerTurns[0]);
+        assert.deepEqual(
+          restarted.providerTurns.find((entry) => entry.id === adopted.providerTurns[0]!.id),
+          adopted.providerTurns[0],
+        );
         assert.deepEqual(
           restarted.messages.find((candidate) => candidate.id === message.id),
           rebound,

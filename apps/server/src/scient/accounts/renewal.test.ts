@@ -223,6 +223,7 @@ describe("which sign-in Scient renews next", () => {
       waiting,
       waitingFor,
     });
+    expect(pinWaitsOf([pin("identity", daysAgo(0.001))], [task("task:identity")])).toEqual({});
     // A sign-in wait is the person's to answer; the latest computer or check wait counts.
     const pinWaits = pinWaitsOf(
       [pin("sign-in", daysAgo(0.001)), pin("computer", daysAgo(0.02)), pin("check", daysAgo(0.01))],

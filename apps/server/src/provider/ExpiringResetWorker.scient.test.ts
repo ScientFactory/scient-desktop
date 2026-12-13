@@ -246,8 +246,7 @@ it.effect(
       expect(requests).toEqual(["first"]);
       expect(polled).toEqual([]);
     }).pipe(
-      // Dispatch can precede the receipt write. Stop the worker before
-      // ServerConfig removes the temporary state directory.
+      // Stop the worker and its receipt writer before ServerConfig removes the fixture.
       Effect.scoped,
       Effect.provide(
         Layer.merge(

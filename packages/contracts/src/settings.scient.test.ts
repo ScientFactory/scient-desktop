@@ -11,7 +11,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   AntigravitySettings,
   ClaudeSettings,
-  ClientSettingsPatch,
+  type ClientSettingsPatch,
   ClientSettingsSchema,
   CodexSettings,
   DEFAULT_CLIENT_SETTINGS,
@@ -27,7 +27,6 @@ import {
 
 // Scient settings contracts, kept beside upstream's settings.test.ts.
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
@@ -49,17 +48,17 @@ describe("ClientSettings typography defaults", () => {
 
 describe("ClientSettings voice language", () => {
   it("stores new languages alongside an automatic fallback for older apps", () => {
-    const patch = decodeClientSettingsPatch({
+    const patch: ClientSettingsPatch = {
       voiceLanguagePreference: "auto",
       voiceExtendedLanguagePreference: "yue",
-    });
+    };
     const readLegacy = Schema.decodeUnknownSync(
       Schema.Struct({ voiceLanguagePreference: LegacyVoiceLanguagePreference }),
     );
     expect(decodeClientSettings(patch).voiceExtendedLanguagePreference).toBe("yue");
     expect(readLegacy(patch)).toEqual({ voiceLanguagePreference: "auto" });
     expect(
-      decodeClientSettingsPatch({
+      decodeClientSettings({
         voiceLanguagePreference: "he",
         voiceExtendedLanguagePreference: null,
       }).voiceExtendedLanguagePreference,

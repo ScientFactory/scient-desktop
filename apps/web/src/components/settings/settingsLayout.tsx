@@ -1,4 +1,5 @@
 import { SettingsGroup } from "./SettingsGroup";
+import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
@@ -251,7 +252,9 @@ export function SettingsSection({
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <h2 className="flex min-h-7 items-center gap-2 text-sm font-normal tracking-subtle text-foreground/70">
               {icon}
-              {title}
+              <span dir={typeof title === "string" ? textDirection(title) : undefined}>
+                {title}
+              </span>
             </h2>
             {titleAction}
           </div>

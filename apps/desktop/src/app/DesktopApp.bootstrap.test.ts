@@ -231,7 +231,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopLifecycle.DesktopLifecycle, { register: Effect.void }),
       Layer.mock(DesktopClerk.DesktopClerk, {
         isPrimaryInstance: true,
-        configure: Effect.void,
+        configure: () => Effect.void,
       }),
       Layer.mock(DesktopApplicationMenu.DesktopApplicationMenu, { configure: Effect.void }),
       Layer.mock(DesktopUpdates.DesktopUpdates, {

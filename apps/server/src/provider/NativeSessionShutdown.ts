@@ -49,16 +49,19 @@ const guardRuntime = (
     events: runtime.events.pipe(Stream.interruptWhen(Deferred.await(closed))),
     ...(subscribeEvents
       ? {
-          subscribeEvents: Effect.suspend(() =>
-            isRetired()
-              ? Effect.succeed({ events: Stream.empty, close: Effect.void })
-              : subscribeEvents.pipe(
-                  Effect.map((subscription) => ({
-                    ...subscription,
-                    events: subscription.events.pipe(Stream.interruptWhen(Deferred.await(closed))),
-                  })),
-                ),
-          ),
+          subscribeEvents: (accept) =>
+            Effect.suspend(() =>
+              isRetired()
+                ? Effect.succeed({ events: Stream.empty, close: Effect.void })
+                : subscribeEvents(accept).pipe(
+                    Effect.map((subscription) => ({
+                      ...subscription,
+                      events: subscription.events.pipe(
+                        Stream.interruptWhen(Deferred.await(closed)),
+                      ),
+                    })),
+                  ),
+            ),
         }
       : {}),
     ensureThread: (input) => guard(() => runtime.ensureThread(input)),

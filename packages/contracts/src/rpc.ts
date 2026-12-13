@@ -76,6 +76,9 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
+  // SCIENT-FORK:START — literal folder paths.
+  NonBlankString,
+  // SCIENT-FORK:END
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
@@ -234,7 +237,7 @@ import {
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
   McpGatewayServerInput,
-  McpGatewaySignOutInput, // SCIENT-FORK
+  McpGatewaySignOutInput,
   McpGatewayServers,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
@@ -261,6 +264,8 @@ import {
   IssueReactionInput,
   IssueScopeRef,
   IssueSetStateInput,
+  IssueSummariesInput,
+  IssueSummary,
   IssueTemplateList,
   IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
@@ -679,6 +684,7 @@ import {
   WsAccountsRemoveRpc,
   WsAccountsRestoreRpc,
   WsAccountsSaveRpc,
+  WsAccountsMoveVaultToKeychainRpc,
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
@@ -750,6 +756,7 @@ import {
   WsWhatsAppStartLinkRpc,
   WsWhatsAppStatusRpc,
   WsWhatsAppSubscribeStatusRpc,
+  WsWhatsAppTalkRpc,
   WsWhatsAppUnlinkRpc,
 } from "./scient/whatsapp.ts";
 // SCIENT-FORK:END
@@ -1127,6 +1134,7 @@ export const WS_METHODS = {
   // Issue tracking methods
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
+  issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
@@ -1993,6 +2001,12 @@ const WsIssuesListRpc = Rpc.make(WS_METHODS.issuesList, {
   error: IssueRpcError,
 });
 
+const WsIssuesSummariesRpc = Rpc.make(WS_METHODS.issuesSummaries, {
+  payload: IssueSummariesInput,
+  success: Schema.Array(IssueSummary),
+  error: IssueRpcError,
+});
+
 const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
   payload: IssueDetailInput,
   success: IssueDetail,
@@ -2289,7 +2303,9 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
-  Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
+  // SCIENT-FORK:START — a picked folder moves the thread to that exact folder.
+  Schema.Struct({ type: Schema.Literal("directory"), path: NonBlankString }),
+  // SCIENT-FORK:END
   Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
@@ -2299,7 +2315,9 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
   }),
-  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  // SCIENT-FORK:START — report the folder the thread now works in, as is.
+  success: Schema.Struct({ projectId: ProjectId, cwd: NonBlankString }),
+  // SCIENT-FORK:END
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
@@ -2472,7 +2490,7 @@ const WsMcpGatewaySignInCompleteRpc = Rpc.make(WS_METHODS.mcpGatewaySignInComple
 });
 
 const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
-  payload: McpGatewaySignOutInput, // SCIENT-FORK
+  payload: McpGatewaySignOutInput,
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
@@ -3365,6 +3383,7 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
 
 export const WsRepositoryRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
+  WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
@@ -3567,6 +3586,7 @@ export const WsInteractiveRpcGroup = RpcGroup.make(
   WsWhatsAppSubscribeStatusRpc,
   WsWhatsAppStartLinkRpc,
   WsWhatsAppCancelLinkRpc,
+  WsWhatsAppTalkRpc,
   WsWhatsAppUnlinkRpc,
   // SCIENT-FORK:END
   WsSubscribePreviewEventsRpc,
@@ -3682,6 +3702,7 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsRemoveRpc,
   WsAccountsRestoreRpc,
   WsAccountsSaveRpc,
+  WsAccountsMoveVaultToKeychainRpc,
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,

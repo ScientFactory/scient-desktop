@@ -88,6 +88,25 @@ export const heldSteerStopCancellation = {
   reason: "Stop invalidated the held Droid admission.",
 };
 
+interface StopCancellation {
+  readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+  readonly reason: string;
+}
+
+/** Stop's own cancellation, such as an interrupted run's unanswered steers, plus the held admission's. */
+export const withHeldSteerStopCancellation = (
+  cancellation: StopCancellation | undefined,
+  heldSteer: StopCancellation | undefined,
+): StopCancellation | undefined =>
+  cancellation === undefined
+    ? heldSteer
+    : heldSteer === undefined
+      ? cancellation
+      : {
+          effectTypes: [...cancellation.effectTypes, ...heldSteer.effectTypes],
+          reason: `${cancellation.reason} ${heldSteer.reason}`,
+        };
+
 /** SCIENT: held user rows are accepted intents, not previously delivered native history.
  * Keep the source's actual input, but do not replay older or current held intents. */
 export const isReplayableBesideAdmittedSteer = (

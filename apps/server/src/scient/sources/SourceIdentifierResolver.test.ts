@@ -24,7 +24,158 @@ function respond(status: number, body: unknown, finalUrl?: string): MetadataRequ
 const doi = [{ scheme: "doi", value: "https://doi.org/10.1000/ABC.123" }];
 const pmid = [{ scheme: "pmid", value: "31452104" }];
 
+const baseCandidate: ScientSourceCandidate = {
+  sourceKey: "agent_key",
+  type: "other",
+  customType: "Guess",
+  title: "Agent title",
+  creators: [],
+  issuedRaw: null,
+  issuedYear: null,
+  identifiers: [{ scheme: "doi", value: "10.1000/abc" }],
+  abstract: "Agent abstract.",
+  containerTitle: null,
+  publisher: null,
+  volume: null,
+  issue: null,
+  pages: null,
+  language: "de",
+  url: null,
+  tags: ["reading"],
+  externalReferences: [],
+  fieldProvenance: [
+    { field: "title", origin: "agent", sourceField: null },
+    { field: "abstract", origin: "agent", sourceField: null },
+  ],
+  pdfAvailable: false,
+  pdfFileName: null,
+  pdfAttachmentCount: 0,
+};
+
 describe("resolveSourceIdentifier", () => {
+  it("uses the matching Crossref work when DOI negotiation fails and keeps collective authors and eLocators", async () => {
+    const request: MetadataRequest = async (url, headers) => {
+      if (url.hostname === "doi.org") throw new Error("upstream timed out");
+      expect(url.hostname).toBe("api.crossref.org");
+      return respond(200, {
+        message: {
+          DOI: "10.1000/ABC.123",
+          type: "journal-article",
+          title: ["Trial report"],
+          author: [{ family: "Day" }, { name: "Study Group" }],
+          "container-title": ["Journal"],
+          "article-number": "e308",
+        },
+      })(url, headers);
+    };
+    const result = await resolveSourceIdentifier(doi, { request, now });
+    if (result?.status !== "found") throw new Error("Expected DOI metadata");
+    expect(applyResolvedSourceMetadata(baseCandidate, result).fieldProvenance).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "creators",
+          origin: "crossref",
+          sourceField: "works/{doi}/author",
+        }),
+        expect.objectContaining({
+          field: "pages",
+          origin: "crossref",
+          sourceField: "works/{doi}/article-number",
+        }),
+      ]),
+    );
+    expect(result).toMatchObject({
+      status: "found",
+      metadata: {
+        title: "Trial report",
+        creators: [{ familyName: "Day" }, { literalName: "Study Group" }],
+        containerTitle: "Journal",
+        pages: "e308",
+      },
+    });
+  });
+
+  it("stops after a complete response, definitive absence or denied send", async () => {
+    for (const [status, expected] of [
+      [200, "found"],
+      [404, "not-found"],
+      [0, "unavailable"],
+    ] as const) {
+      const request = vi.fn(
+        respond(status, {
+          title: "Title",
+          type: "journal-article",
+          author: [{ name: "Team" }],
+          "container-title": "Journal",
+        }),
+      );
+      const result = await resolveSourceIdentifier(doi, { request });
+      expect(result?.status).toBe(expected);
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("keeps a titled DOI response at the deadline while the optional lookup is pending", async () => {
+    const result = await resolveSourceIdentifier(doi, {
+      deadlineMs: 50,
+      request: async (url, headers) =>
+        url.hostname === "doi.org"
+          ? respond(200, { title: "Known", type: "journal-article" })(url, headers)
+          : new Promise<never>(() => {}),
+    });
+    expect(result).toMatchObject({ status: "found", metadata: { title: "Known" } });
+  });
+  it("does not verify a different DOI returned by either registry", async () => {
+    const other = { DOI: "10.1000/other", title: "Another work" };
+    const result = await resolveSourceIdentifier(doi, {
+      request: respond(200, { ...other, message: other }),
+    });
+    expect(result?.status).toBe("unavailable");
+  });
+
+  it("keeps a DOI's page range and fills only missing article fields from the same work", async () => {
+    const base = {
+      DOI: "10.1000/abc.123",
+      type: "journal-article",
+      title: "Trial report",
+      page: "2-5",
+      "article-number": "e2",
+    };
+    const request: MetadataRequest = async (url, headers) =>
+      respond(
+        200,
+        url.hostname === "doi.org"
+          ? base
+          : {
+              message: {
+                ...base,
+                page: "2",
+                author: [{ name: "Study Group" }],
+                "container-title": ["Journal"],
+              },
+            },
+      )(url, headers);
+    const result = await resolveSourceIdentifier(doi, { request });
+    if (result?.status !== "found") throw new Error("Expected DOI metadata");
+    expect(applyResolvedSourceMetadata(baseCandidate, result).fieldProvenance).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "containerTitle",
+          origin: "crossref",
+          sourceField: "works/{doi}/container-title",
+        }),
+        expect.objectContaining({ field: "pages", origin: "doi", sourceField: "page" }),
+      ]),
+    );
+    expect(result).toMatchObject({
+      status: "found",
+      metadata: {
+        pages: "2-5",
+        creators: [{ literalName: "Study Group" }],
+        containerTitle: "Journal",
+      },
+    });
+  });
+
   it("maps doi.org CSL-JSON into source metadata", async () => {
     const request = vi.fn<MetadataRequest>(
       respond(200, {
@@ -281,34 +432,38 @@ describe("titlesAgree", () => {
 });
 
 describe("applyResolvedSourceMetadata", () => {
-  it("keeps the agent's language, tags and abstract where the registry has none", () => {
+  it("drops conflicting catalogue pagination and respects registry locators", async () => {
     const candidate: ScientSourceCandidate = {
-      sourceKey: "agent_key",
-      type: "other",
-      customType: "Guess",
-      title: "Agent title",
-      creators: [],
-      issuedRaw: null,
-      issuedYear: null,
-      identifiers: [{ scheme: "doi", value: "10.1000/abc" }],
-      abstract: "Agent abstract.",
-      containerTitle: null,
-      publisher: null,
-      volume: null,
-      issue: null,
-      pages: null,
-      language: "de",
-      url: null,
-      tags: ["reading"],
-      externalReferences: [],
-      fieldProvenance: [
-        { field: "title", origin: "agent", sourceField: null },
-        { field: "abstract", origin: "agent", sourceField: null },
-      ],
-      pdfAvailable: false,
-      pdfFileName: null,
-      pdfAttachmentCount: 0,
+      ...baseCandidate,
+      identifiers: doi,
+      title: "History of urban architecture",
+      pages: "357-362",
+      fieldProvenance: [{ field: "pages", origin: "openalex", sourceField: "biblio" }],
     };
+    const apply = async (fields: Record<string, string>, source = candidate) => {
+      const result = await resolveSourceIdentifier(doi, {
+        request: respond(200, {
+          DOI: "10.1000/abc.123",
+          title: candidate.title,
+          author: [{ family: "Ahmed" }],
+          "container-title": "History",
+          ...fields,
+        }),
+      });
+      if (result?.status !== "found") throw new Error("Missing registry record");
+      return applyResolvedSourceMetadata(source, result);
+    };
+    const conflict = await apply({ title: "Geology of the western Andes" });
+    expect(conflict.pages).toBeNull();
+    expect(conflict.fieldProvenance.some((entry) => entry.field === "pages")).toBe(false);
+    expect((await apply({ page: "401" })).pages).toBe("401");
+    expect((await apply({ "article-number": "e352" })).pages).toBe("e352");
+    const imported = { ...candidate, pages: "1-8", fieldProvenance: [] };
+    expect((await apply({ "article-number": "e352" }, imported)).pages).toBe("e352");
+  });
+
+  it("keeps the agent's language, tags and abstract where the registry has none", () => {
+    const candidate = baseCandidate;
     const identifier = { scheme: "doi", value: "10.1000/abc" };
     const applied = applyResolvedSourceMetadata(candidate, {
       status: "found",

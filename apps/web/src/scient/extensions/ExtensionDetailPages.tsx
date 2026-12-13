@@ -1,3 +1,4 @@
+import { pluginGlyph, type ExtensionGlyph } from "./builtInPluginIcons";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { ConnectorToolsList } from "./ConnectorToolsList";
 import { PluginContents } from "./PluginContents";
@@ -96,7 +97,6 @@ import {
   entryTagline,
   isCatalogOnlyEntry,
   MCP_SERVER_STATUS_TEXT,
-  pluginGlyph,
   providerAvailable,
   TEST_OUTCOME_LABELS,
   urlHost,
@@ -175,7 +175,7 @@ export function DetailHeader({
   readonly name: string;
   readonly iconUrl?: string | undefined;
   readonly providerPlugin?: Extract<ExtensionTarget, { kind: "provider-plugin" }> | undefined;
-  readonly glyph?: LucideIcon | undefined;
+  readonly glyph?: ExtensionGlyph | undefined;
   readonly tagline?: string | undefined;
   readonly developer?: string | undefined;
   readonly actions: ReactNode;
@@ -256,11 +256,13 @@ export function DetailSection({
   title,
   count,
   status,
+  action,
   children,
 }: {
   readonly title: string;
   readonly count?: number;
   readonly status?: ReactNode;
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
@@ -268,20 +270,23 @@ export function DetailSection({
       className="grid min-w-0 grid-cols-1 gap-3"
       aria-label={count === undefined ? title : `${title} ${count}`}
     >
-      <h2 className={cn(SECTION_HEADING_CLASS, count !== undefined && "border-b pb-3")}>
-        {title}
-        {count !== undefined ? (
-          <>
-            {" "}
-            <span className="font-normal text-muted-foreground">{count}</span>
-          </>
-        ) : null}
-        {status ? (
-          <span role="status" className="ms-3 font-normal text-muted-foreground">
-            {status}
-          </span>
-        ) : null}
-      </h2>
+      <div className={action ? "flex items-center justify-between gap-3" : "contents"}>
+        <h2 className={cn(SECTION_HEADING_CLASS, count !== undefined && "border-b pb-3")}>
+          {title}
+          {count !== undefined ? (
+            <>
+              {" "}
+              <span className="font-normal text-muted-foreground">{count}</span>
+            </>
+          ) : null}
+          {status ? (
+            <span role="status" className="ms-3 font-normal text-muted-foreground">
+              {status}
+            </span>
+          ) : null}
+        </h2>
+        {action}
+      </div>
       {children}
     </section>
   );

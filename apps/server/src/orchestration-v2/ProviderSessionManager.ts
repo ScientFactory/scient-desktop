@@ -73,6 +73,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -93,6 +94,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -376,6 +378,15 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  // SCIENT-FORK:START — a runtime switch stops only sessions it cannot interrupt.
+  /**
+   * Closes the instance's sessions that own no turn, as an idle release would. False when a
+   * session was kept because a turn is running on it or about to start.
+   */
+  readonly closeIdleInstance: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
+  // SCIENT-FORK:END
   readonly release: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly reason: ProviderSessionReleaseReason;
@@ -452,9 +463,7 @@ interface LiveSessionEntry {
   readonly supportsMultipleProviderThreads: boolean;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
-  readonly eventSubscribers: Ref.Ref<
-    ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
-  >;
+  readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
@@ -509,6 +518,11 @@ interface ReleaseEntryInput {
   readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
   readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly onFirstRecordsAttempt?: (exit: Exit.Exit<void, unknown>) => Effect.Effect<void>;
+}
+
+interface SessionSubscriber {
+  readonly queue: Queue.Queue<ProviderSessionEventSignal, Cause.Done>;
+  readonly accept: ((event: ProviderAdapter.ProviderAdapterV2Event) => boolean) | undefined;
 }
 
 type ProviderSessionEventSignal =
@@ -649,6 +663,7 @@ export const layerWithOptions = (
       // SCIENT-FORK:END
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const prepareRtfText = yield* DocumentText.makeRtfAttachmentPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       // SCIENT-FORK:START — expiry and external/global credential revocation clear plugin secrets too.
       if (Option.isSome(pluginKeyBindings) && mcpSessionRegistry.onRevoke)
@@ -747,6 +762,7 @@ export const layerWithOptions = (
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
             return {
+              mcpProject: undefined,
               browser: true,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -756,6 +772,14 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            const mcpProject = {
+              id: thread.projectId,
+              servers: new Set(
+                Object.entries(
+                  settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
+                ).flatMap(([name, config]) => (config.transport ? [name] : [])),
+              ),
+            };
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -769,6 +793,7 @@ export const layerWithOptions = (
                 : Option.none();
               if (Option.isNone(project))
                 return {
+                  mcpProject,
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
                   device:
                     settings.enableDeviceSupport &&
@@ -783,6 +808,7 @@ export const layerWithOptions = (
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
+              mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
@@ -817,6 +843,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  mcpProject: undefined,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
@@ -889,6 +916,7 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      const releaseCleanups = yield* FiberSet.make();
       const releasingRuntimes = new WeakSet<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
       // SCIENT-FORK:START — running-fork text capture owners live in their owned module.
       const textSnapshotRegistry = yield* makeProviderTextSnapshots({
@@ -1107,6 +1135,7 @@ export const layerWithOptions = (
             }
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
+              mcpProject,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
@@ -1272,6 +1301,7 @@ export const layerWithOptions = (
                 yield* Effect.gen(function* () {
                   yield* mcpSessions.set({
                     ...existing,
+                    mcpProject,
                     ...gatewaySignInRequiredFor(threadId),
                     capabilities: manifest,
                     // SCIENT-FORK:START Scient Extensions: follows the settings servers sent now.
@@ -1350,6 +1380,7 @@ export const layerWithOptions = (
               // Adapters amend this runtime's receipts.
               yield* mcpSessions.set({
                 ...credential.config,
+                mcpProject,
                 ...gatewaySignInRequiredFor(threadId),
                 tools: yield* routeThroughGateway(
                   threadId,
@@ -1492,19 +1523,22 @@ export const layerWithOptions = (
         Effect.Effect<void>
       >();
 
-      const publishToSubscribers = (
-        subscribers: Ref.Ref<
-          ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
-        >,
-        signal: ProviderSessionEventSignal,
-      ) =>
-        Ref.get(subscribers).pipe(
-          Effect.flatMap((current) =>
-            Effect.forEach(current.values(), (queue) => Queue.offer(queue, signal), {
-              discard: true,
-            }),
-          ),
-        );
+      // Queued events can persist tool calls after the release-time scan, so sweep once the last subscriber drains.
+      const shareAfterDrain = (afterDrain: Effect.Effect<void>, subscriberCount: number) => {
+        let remaining = subscriberCount;
+        return Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
+      };
+
+      // The pump sees every text chunk. Reject unrelated snapshots before waking other runs.
+      const publishToSubscribers = Effect.fnUntraced(function* (
+        subscribers: LiveSessionEntry["eventSubscribers"],
+        event: ProviderAdapter.ProviderAdapterV2Event,
+      ) {
+        const signal = { type: "event", event } as const;
+        for (const { queue, accept } of (yield* Ref.get(subscribers)).values()) {
+          if (accept === undefined || accept(event)) yield* Queue.offer(queue, signal);
+        }
+      });
 
       const failSubscribers = Effect.fn("ProviderSessionManager.failSubscribers")(function* (
         entry: LiveSessionEntry,
@@ -1521,10 +1555,11 @@ export const layerWithOptions = (
           cause: detail,
         });
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
-          (queue) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+          ({ queue }) => {
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.offer(queue, {
               type: "failure",
               cause: cause ?? Cause.fail(error),
@@ -1542,7 +1577,7 @@ export const layerWithOptions = (
           const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
           yield* Effect.forEach(
             subscribers.values(),
-            (queue) => Queue.clear(queue).pipe(Effect.andThen(Queue.interrupt(queue))),
+            ({ queue }) => Queue.clear(queue).pipe(Effect.andThen(Queue.interrupt(queue))),
             { discard: true },
           );
         },
@@ -1555,10 +1590,11 @@ export const layerWithOptions = (
         afterDrain: Effect.Effect<void>,
       ) {
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
-          (queue) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+          ({ queue }) => {
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.end(queue);
           },
           { discard: true },
@@ -3373,9 +3409,8 @@ export const layerWithOptions = (
 
       const makeEventSubscription = Effect.fn("ProviderSessionManager.makeEventSubscription")(
         function* (
-          subscribers: Ref.Ref<
-            ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
-          >,
+          subscribers: LiveSessionEntry["eventSubscribers"],
+          accept: SessionSubscriber["accept"],
           // SCIENT-FORK:START — bind the running-fork text consumer to this exact runtime.
           runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
           // SCIENT-FORK:END
@@ -3384,7 +3419,7 @@ export const layerWithOptions = (
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);
-            updated.set(subscriberId, queue);
+            updated.set(subscriberId, { queue, accept });
             return updated;
           });
           // SCIENT-FORK:START — close below ends the text consumer before this removal.
@@ -3407,7 +3442,7 @@ export const layerWithOptions = (
               Effect.suspend(() => {
                 const cleanup = subscriberReleaseCleanup.get(queue);
                 subscriberReleaseCleanup.delete(queue);
-                return cleanup === undefined ? Effect.void : Effect.forkDetach(cleanup);
+                return cleanup === undefined ? Effect.void : FiberSet.run(releaseCleanups, cleanup);
               }),
             ),
           );
@@ -3431,14 +3466,13 @@ export const layerWithOptions = (
       const decorateRuntime = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         mcpSessionInjection: boolean,
-        eventSubscribers: Ref.Ref<
-          ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
-        >,
+        eventSubscribers: LiveSessionEntry["eventSubscribers"],
         sessionScope: Scope.Closeable,
       ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         // SCIENT-FORK:START — subscribers never see the native event consumer or text-snapshot owner.
-        const subscribeEvents = makeEventSubscription(eventSubscribers, runtime);
+        const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
+          makeEventSubscription(eventSubscribers, accept, runtime);
         const subscriberRuntime = { ...runtime };
         delete subscriberRuntime.eventConsumer;
         delete subscriberRuntime.textSnapshots;
@@ -3542,14 +3576,14 @@ export const layerWithOptions = (
           ...subscriberRuntime,
           mcpSessionInjection,
           subscribeTextSnapshotEvents: subscribeEvents,
-          subscribeEvents: plainEventSubscription(subscribeEvents),
+          subscribeEvents: (accept) => plainEventSubscription(subscribeEvents(accept)),
           // SCIENT-FORK:END
           // Pi replaces its session snapshot as metadata changes.
           get providerSession() {
             return runtime.providerSession;
           },
           events: Stream.unwrap(
-            subscribeEvents.pipe(Effect.map((subscription) => subscription.events)),
+            subscribeEvents().pipe(Effect.map((subscription) => subscription.events)),
           ),
           ensureThread: (input) =>
             observeActivity(
@@ -3677,7 +3711,8 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              agentFeedbackMode.pipe(
+              prepareRtfText(input.message.attachments).pipe(
+                Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) =>
                   runtime.startTurn({
                     ...input,
@@ -3713,6 +3748,7 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(prepareRtfText(input.message.attachments)),
               Effect.andThen(
                 runtime
                   .steerTurn({
@@ -4205,7 +4241,7 @@ export const layerWithOptions = (
                       yield* releaseLiveOutput;
                       return;
                     }
-                    yield* publishToSubscribers(entry.eventSubscribers, { type: "event", event });
+                    yield* publishToSubscribers(entry.eventSubscribers, event);
                     yield* releaseLiveOutput;
                   }),
                 ),
@@ -4411,12 +4447,21 @@ export const layerWithOptions = (
                     }
                   }
                   const key = sessionKey(input.providerSessionId);
-                  const retiring = [...closingSessions.values()].find(
-                    (owner) =>
-                      sessionKey(owner.entry.runtime.providerSessionId) === key ||
-                      (owner.entry.runtime.instanceId === input.modelSelection.instanceId &&
-                        owner.entry.attachedThreadIds.has(input.threadId)),
-                  );
+                  const findRetiring = () =>
+                    [...closingSessions.values()].find(
+                      (owner) =>
+                        sessionKey(owner.entry.runtime.providerSessionId) === key ||
+                        (owner.entry.runtime.instanceId === input.modelSelection.instanceId &&
+                          owner.entry.attachedThreadIds.has(input.threadId)),
+                    );
+                  let retiring = findRetiring();
+                  // SCIENT-FORK:START — a runtime switch closes idle sessions while it holds the
+                  // gate. A message sent meanwhile waits for the switch, not for a retry.
+                  if (retiring !== undefined && retiring.state !== "failed") {
+                    yield* installationGate.execute(input.modelSelection.instanceId, Effect.void);
+                    retiring = findRetiring();
+                  }
+                  // SCIENT-FORK:END
                   if (retiring)
                     return yield* new ProviderSessionOpenError({
                       instanceId: input.modelSelection.instanceId,
@@ -4557,6 +4602,10 @@ export const layerWithOptions = (
                     }
                   }
 
+                  // SCIENT-FORK:START — a runtime switch rebuilds the instance. An open that
+                  // arrives during one waits here, then starts on the replacement's adapter.
+                  yield* installationGate.execute(target.instanceId, Effect.void);
+                  // SCIENT-FORK:END
                   const adapter = yield* lookupAdapter(target);
                   yield* checkDriver(target, adapter.driver);
                   // SCIENT-FORK:START provider-enabled-at-open
@@ -4732,7 +4781,7 @@ export const layerWithOptions = (
                         Effect.gen(function* () {
                           if (consumer) yield* consumer.retain;
                           const eventSubscribers = yield* Ref.make<
-                            ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
+                            ReadonlyMap<number, SessionSubscriber>
                           >(new Map());
                           const exposedRuntime = decorateRuntime(
                             runtime,
@@ -4954,6 +5003,52 @@ export const layerWithOptions = (
               ),
             ),
         ),
+        // SCIENT-FORK:START — see the service's `closeIdleInstance`.
+        closeIdleInstance: Effect.fn("ProviderSessionManager.closeIdleInstance")(
+          function* (instanceId) {
+            const ownedByInstance = (entry: LiveSessionEntry) =>
+              entry.runtime.instanceId === instanceId;
+            // A session already closing ignores the idle condition and is waited for.
+            const candidates = [
+              ...new Map(
+                [
+                  ...(yield* Ref.get(sessions)).values(),
+                  ...[...closingSessions.values()].map((owner) => owner.entry),
+                ].map((entry) => [entry.runtime, entry] as const),
+              ).values(),
+            ].filter(ownedByInstance);
+            const outcomes = yield* Effect.forEach(
+              candidates,
+              (entry) =>
+                releaseEntry({
+                  providerSessionId: entry.runtime.providerSessionId,
+                  expectedRuntime: entry.runtime,
+                  reason: "manual_shutdown",
+                  detail: `Provider instance ${instanceId} is changing its runtime.`,
+                  onlyIfIdleGeneration: entry.idleGeneration,
+                }).pipe(Effect.exit),
+              { concurrency: "unbounded" },
+            );
+            const failure = outcomes.find(Exit.isFailure);
+            if (failure !== undefined && Exit.isFailure(failure)) {
+              return yield* Effect.failCause(failure.cause);
+            }
+            return ![...(yield* Ref.get(sessions)).values()].some(ownedByInstance);
+          },
+          (effect, instanceId) =>
+            effect.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSessionCloseError({
+                    providerSessionId: ProviderSessionId.make(
+                      `provider-session:provider-instance:${instanceId}`,
+                    ),
+                    cause,
+                  }),
+              ),
+            ),
+        ),
+        // SCIENT-FORK:END
         release: releaseEntry,
         holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
           input: {

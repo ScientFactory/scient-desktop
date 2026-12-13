@@ -1382,7 +1382,7 @@ export function ProviderInstanceCard({
           {titleIconNode}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-baseline gap-2">
-              <span className="min-w-0 truncate text-sm font-medium text-foreground">
+              <span dir="auto" className="min-w-0 truncate text-sm font-medium text-foreground">
                 {displayName}
               </span>
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -1568,7 +1568,9 @@ export function ProviderInstanceCard({
       <SettingsSection
         title={
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className="min-w-0 truncate">{displayName}</span>
+            <span dir="auto" className="min-w-0 truncate">
+              {displayName}
+            </span>
             <span className="flex min-w-0 flex-1">{versionCodeNode}</span>
           </span>
         }
@@ -1625,6 +1627,7 @@ export function ProviderInstanceCard({
                   id={`provider-instance-${instanceId}-display-name`}
                   size="sm"
                   className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
+                  dir="auto"
                   value={instance.displayName ?? ""}
                   onCommit={updateDisplayName}
                   placeholder={driverOption?.label ?? gt`Instance label`}

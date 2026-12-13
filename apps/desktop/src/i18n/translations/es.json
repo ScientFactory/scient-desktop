@@ -24,13 +24,6 @@
     " %). Scient se reinicia cuando termina la descarga."
   ],
   "3805a962e42f625b": ["Instalando ", ["version"], ". Scient se reiniciará al terminar."],
-  "bf2b26aeee1552f1": [
-    "La versión ",
-    ["version"],
-    " se inició correctamente en este ordenador. Descárgala e instálala para volver a ella."
-  ],
-  "518893f91e445430": ["Descargar ", ["version"]],
-  "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "a6971a3309e3a4da": "La política gestionada de tu organización impidió que Scient se iniciara. Envía los detalles siguientes a tu administrador de TI.",
   "35a56e9d556a56de": "Scient no pudo arrancar",
@@ -231,5 +224,24 @@
   "3dc72d36f773ee32": "Salir",
   "21da1557b49dac2b": "Permanecer",
   "91e43e48467582a4": "¿Salir de esta página?",
-  "024cc23f99870bbd": "Es posible que los cambios que hiciste no se guarden."
+  "024cc23f99870bbd": "Es posible que los cambios que hiciste no se guarden.",
+  "a296e790f9a214aa": ["¿Cambiar a ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Al cambiar, se cerrará ",
+    ["runningApp"],
+    ". Los comandos de los terminales locales se detendrán y los agentes en ejecución podrían interrumpirse."
+  ],
+  "ca6445ddae9080f7": ["Cambiar a ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["No se puede cambiar a ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Comprueba que la aplicación siga instalada y que tengas permiso para abrirla.",
+  "bc6141a0927f0417": [
+    "Después de este mensaje, se cerrará ",
+    ["runningApp"],
+    ". Abre ",
+    ["requestedApp"],
+    " manualmente para continuar."
+  ],
+  "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
+  "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
+  "6c3f08d4b41e1e24": "Esta versión de Scient no admite el historial de migraciones de la base de datos. Usa la compilación que escribió por última vez en la base de datos o instala una actualización compatible."
 }

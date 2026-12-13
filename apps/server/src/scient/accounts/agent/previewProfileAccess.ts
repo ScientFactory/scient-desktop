@@ -10,6 +10,7 @@ import {
   PreviewAutomationOperation,
   DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
+  verificationCheckboxEnabled,
   type PreviewTabId,
   type PreviewAutomationOpenInput,
   type PreviewAutomationStatus,
@@ -166,7 +167,8 @@ export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfi
   scope: AccountSessionScope,
   status: PreviewAutomationStatus,
 ) {
-  const allowed = yield* visibleProfiles(scope, profileIds(status));
+  const session = yield* (yield* AccountsService).forSession(scope, profileIds(status));
+  const allowed = profileVisible(session);
   const hidden = yield* privateTabs([status.tabId, ...(status.tabs ?? []).map((tab) => tab.tabId)]);
   const profiles = status.profiles?.filter((profile) => allowed(profile.id));
   const tabs = status.tabs?.filter((tab) => allowed(tab.profileId) && !hidden(tab));
@@ -176,6 +178,26 @@ export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfi
   const shown =
     status.tabId === null ||
     (allowed(current?.profileId) && !hidden({ tabId: status.tabId, url: status.url }));
+  const profile = session.profiles.find((row) => row.profileId === current?.profileId);
+  const consent =
+    shown &&
+    status.available &&
+    status.visible &&
+    !status.loading &&
+    !status.loadError &&
+    !scope.unattended &&
+    scope.scheduledTaskId === undefined &&
+    !status.profileWarning &&
+    current?.visible &&
+    current.ownedByCaller &&
+    current.owner === "agent" &&
+    status.control?.owner === "agent" &&
+    status.control.ownedByCaller &&
+    status.url?.startsWith("https://") &&
+    current.url === status.url &&
+    profile &&
+    verificationCheckboxEnabled(profile) &&
+    authorizationDecision(session.agentAccess, profile, scope).decision === "allowed";
   return {
     ...(shown
       ? rest
@@ -187,6 +209,16 @@ export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfi
           title: null,
           loading: false,
         }),
+    ...(consent
+      ? {
+          accountsNote: [
+            status.accountsNote,
+            "While this tab is visible and yours, this browser profile allows one simple verification checkbox click if the site and your rules allow it. Leave human-only checks, puzzles, repeats, terms and sign-in approvals to the user.",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        }
+      : {}),
     ...(tabs === undefined ? {} : { tabs }),
     ...(profiles === undefined ? {} : { profiles }),
     ...(defaultProfileId !== undefined && allowed(defaultProfileId) ? { defaultProfileId } : {}),

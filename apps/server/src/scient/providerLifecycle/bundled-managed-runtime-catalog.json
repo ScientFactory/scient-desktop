@@ -4,280 +4,280 @@
     "codex": {
       "contractRevision": 5,
       "channel": "stable",
-      "version": "0.172.0",
+      "version": "0.174.0",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "codex-package-aarch64-apple-darwin.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-aarch64-apple-darwin.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "0970016d48209a09c4039139629ed79b4a31c5e3d864e792c043419d98fa6466"
+            "digest": "60613f4f92d319ffc3065b8c07bb1339069eaec7b8e29050c69aed1f59224ef5"
           },
-          "size": 179280925
+          "size": 167025079
         },
         "darwin-x64": {
           "artifactName": "codex-package-x86_64-apple-darwin.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-apple-darwin.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "b5e94828f45171f13d81de2b96cae05c0b7e6a7f2f7d3c9d4e748be3d3906c02"
+            "digest": "e42d50f29bdc504ea98813f3057a03a56b806b1ad972a389b27bd86a528bfa2b"
           },
-          "size": 194297241
+          "size": 180824859
         },
         "linux-arm64-glibc": {
           "artifactName": "codex-package-aarch64-unknown-linux-musl.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "faf17b8071927f33346a805dc8cb45de4e08c0d75cf0e5e68cecddca28b8861e"
+            "digest": "9f1bb312a958178ac3e08a1cadb39a9f1a7eaa8db49de69108e53c4500a5e90a"
           },
-          "size": 201917755
+          "size": 189665556
         },
         "linux-arm64-musl": {
           "artifactName": "codex-package-aarch64-unknown-linux-musl.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "faf17b8071927f33346a805dc8cb45de4e08c0d75cf0e5e68cecddca28b8861e"
+            "digest": "9f1bb312a958178ac3e08a1cadb39a9f1a7eaa8db49de69108e53c4500a5e90a"
           },
-          "size": 201917755
+          "size": 189665556
         },
         "linux-x64-glibc": {
           "artifactName": "codex-package-x86_64-unknown-linux-musl.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991"
+            "digest": "c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013"
           },
-          "size": 200434347
+          "size": 187892105
         },
         "linux-x64-musl": {
           "artifactName": "codex-package-x86_64-unknown-linux-musl.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991"
+            "digest": "c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013"
           },
-          "size": 200434347
+          "size": 187892105
         },
         "win32-arm64": {
           "artifactName": "codex-package-aarch64-pc-windows-msvc.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "6aa686d9ac16cc171b8207273ac20eb9321bf3963f2801722045e906c00ea804"
+            "digest": "14be25935b91298592df93b5396a534f4881abf9afea99fde44280fcd4ae909a"
           },
-          "size": 201213323
+          "size": 182547682
         },
         "win32-x64": {
           "artifactName": "codex-package-x86_64-pc-windows-msvc.tar.gz",
-          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "b723674d7caf26a3f55121a02d6cad8f3ac8ddf5860747a6edde1c904cf593af"
+            "digest": "046e192bf216ee99937a2fbfec376446a1aa3fc4983099e5f7b2f037c76b7bee"
           },
-          "size": 218274372
+          "size": 197655995
         }
       }
     },
     "claudeAgent": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "2.1.332",
+      "version": "2.1.337",
       "artifacts": {
         "darwin-arm64": {
-          "artifactName": "claude-2.1.332-darwin-arm64",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/darwin-arm64/claude",
+          "artifactName": "claude-2.1.337-darwin-arm64",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/darwin-arm64/claude",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f"
+            "digest": "75b51a9f6ec341865954479a8ea2096e4831222816712b51bb32ace1ee45657f"
           },
-          "size": 383795280
+          "size": 412399232
         },
         "darwin-x64": {
-          "artifactName": "claude-2.1.332-darwin-x64",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/darwin-x64/claude",
+          "artifactName": "claude-2.1.337-darwin-x64",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/darwin-x64/claude",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "3ceb285194091d45b150561ac5d58ab5a58cddcdc6d086f883039a652c037cfa"
+            "digest": "c42fbaf51be2563b983cc7ec7926688fa1dc994857c1c550220b0099fcdf4d8f"
           },
-          "size": 397278064
+          "size": 426648368
         },
         "linux-arm64-glibc": {
-          "artifactName": "claude-2.1.332-linux-arm64",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/linux-arm64/claude",
+          "artifactName": "claude-2.1.337-linux-arm64",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/linux-arm64/claude",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0"
+            "digest": "1159d8c5981163c3c988f8f543f0314ae2decee19d9c97926bad203ce93fb5ca"
           },
-          "size": 385475840
+          "size": 411100672
         },
         "linux-arm64-musl": {
-          "artifactName": "claude-2.1.332-linux-arm64-musl",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/linux-arm64-musl/claude",
+          "artifactName": "claude-2.1.337-linux-arm64-musl",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/linux-arm64-musl/claude",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "122dd3751257a9e769d8c08b19d16e45f3e86c43a09e18d7182fc01c81143246"
+            "digest": "7ba572ed08c0ff12023ac1e21a5f774b2a6b07b092594514b7e6ba03c53b017d"
           },
-          "size": 373170864
+          "size": 398553000
         },
         "linux-x64-glibc": {
-          "artifactName": "claude-2.1.332-linux-x64",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/linux-x64/claude",
+          "artifactName": "claude-2.1.337-linux-x64",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/linux-x64/claude",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
+            "digest": "e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282"
           },
-          "size": 402325736
+          "size": 428306920
         },
         "linux-x64-musl": {
-          "artifactName": "claude-2.1.332-linux-x64-musl",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/linux-x64-musl/claude",
+          "artifactName": "claude-2.1.337-linux-x64-musl",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/linux-x64-musl/claude",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "81f466623d672aed9504ad29b8bb2f240b24f3cc05c255054649250720a1900f"
+            "digest": "cd423eaa2cbb6d52e20439213bb2c8828676bd4caad652f824b8b931f157470e"
           },
-          "size": 386855640
+          "size": 412561368
         },
         "win32-arm64": {
-          "artifactName": "claude-2.1.332-win32-arm64",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/win32-arm64/claude.exe",
+          "artifactName": "claude-2.1.337-win32-arm64",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/win32-arm64/claude.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "3e5f5a60279364592f2be7b35a7812f8474e5c8ac809203ceb0a4b12bcd02f32"
+            "digest": "09e6e34667b9e6454ae6fb09c36c133a93f2253182f649c3e7951d16abb785ff"
           },
-          "size": 389167264
+          "size": 416032928
         },
         "win32-x64": {
-          "artifactName": "claude-2.1.332-win32-x64",
-          "url": "https://downloads.claude.ai/claude-code-releases/2.1.332/win32-x64/claude.exe",
+          "artifactName": "claude-2.1.337-win32-x64",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.337/win32-x64/claude.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "e6652f9170a07df45f1db3e0520f1df0f7b385181ff74f70f49398a67b5fd320"
+            "digest": "22c67de30d21ccd540329b9c81d045f023338be79ebfbce700be8656bae44a9a"
           },
-          "size": 403083424
+          "size": 381035680
         }
       }
     },
     "antigravity": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "1.5.17",
+      "version": "1.5.25",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "cli_mac_arm64.tar.gz",
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/darwin-arm/cli_mac_arm64.tar.gz",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-arm/cli_mac_arm64.tar.gz",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "209e6d2e938f2c2eb908d6d4ffd6a130a058b32e97aa16cf4e7e29cc0cd3a08867c6af4522bd41eb762a7e505eee418409a8887c2ce2d24d8abd66e246b6b972"
+            "digest": "e007426b67a3fbff14bd954c1061cb839b3229562731a5a4968448bddcf4a68c0d6d55e5ed6de0bbf049673e31a4fd3b50522848b6e0c142996ed79352c2e40a"
           },
-          "size": 85162736
+          "size": 90615429
         },
         "darwin-x64": {
           "artifactName": "cli_mac_x64.tar.gz",
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/darwin-x64/cli_mac_x64.tar.gz",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-x64/cli_mac_x64.tar.gz",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "6206eaef8296920839769db7a842f959b7d58b4751929e80f27cfb087dd90ba4896ccfec4157a4e05e3b9de51e963f4c344cd00a77c7de31c08627dbb47a6308"
+            "digest": "243220c0275aa4349300cbbe9e59da3ed0eb60c753d0acaada777aa5bfe5862a03cc883df19e2cd126ed3e537d10faf1d38681ec61cb0e4edf278fb6300ccac5"
           },
-          "size": 90729669
+          "size": 96716938
         },
         "linux-arm64-glibc": {
           "artifactName": "cli_linux_arm64.tar.gz",
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/linux-arm/cli_linux_arm64.tar.gz",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-arm/cli_linux_arm64.tar.gz",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "e4f086d0730b325cfd438ea90396ee78eb23a3110ef7f792824c8817b8d0432462b7b5f91b3d933fc1932a6f4ba73de505e2e96f44448c9fb2427292ead716f7"
+            "digest": "dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446"
           },
-          "size": 93662528
+          "size": 99467579
         },
         "linux-x64-glibc": {
           "artifactName": "cli_linux_x64.tar.gz",
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/linux-x64/cli_linux_x64.tar.gz",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "71a967aa16e0ab5d87196bcd6772130bdab55b2fd768cd24d21b1da401ff9f60280b976cad3dc14a2d646233b0eaf8caf87c490eed73044d54550cbb3d8d67d2"
+            "digest": "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a"
           },
-          "size": 102886235
+          "size": 108905425
         },
         "win32-arm64": {
           "artifactName": "cli_windows_arm64.exe",
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/windows-arm/cli_windows_arm64.exe",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/windows-arm/cli_windows_arm64.exe",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "0be5aca848bbb84663e7037263972058425b64d438d9437f22780c8f66d28ff79272af0773234883da7e99f1f0f25245cd39b2d0891caff63dfa2623011e1933"
+            "digest": "c8483184c71401b8dd8aff99e4fa5cefe0b927cc0cae5e872a023ca2628ed6e6d886f1884a307dab6e824c4cd4dbe01a36176135d72aebed717d48da15f1d401"
           },
-          "size": 230463256
+          "size": 266103648
         },
         "win32-x64": {
           "artifactName": "cli_windows_x64.exe",
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.17-4823843970351104/windows-x64/cli_windows_x64.exe",
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/windows-x64/cli_windows_x64.exe",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "7b468fb7b83f0dbd5be39afebc5ce71570de4d1020e248cf1d2461d338f5d0f6eb689500e0f68a36d26179be6632f74a2d96a34f37d6ef20f62b28b87d7c55b2"
+            "digest": "e1fed5a7e87a1235822a3714f898481bffa0597be98fa72bc6b1fce7e31930daf1b0d47c1d6ba949202d8853862551b3c9ab382d7c935a7af0e1d0bbc646f2e5"
           },
-          "size": 243373976
+          "size": 281153824
         }
       }
     },
     "cursor": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "2026.11.22-e9042b2",
+      "version": "2026.12.04-3564be9",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "cursor-agent-darwin-arm64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.11.22-e9042b2/darwin/arm64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.04-3564be9/darwin/arm64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "92f39e448218897538bd801cdb01d69106ab37a86aaf3dc0e6b55159c79b75e2"
+            "digest": "9a4e9409f1c7505827289229a8c8327c2ab5796226402f094e1a8cc8e9c5d91d"
           },
-          "size": 175371496
+          "size": 176059360
         },
         "darwin-x64": {
           "artifactName": "cursor-agent-darwin-x64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.11.22-e9042b2/darwin/x64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.04-3564be9/darwin/x64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "16cc7314128243b24d74575cae5f7e1a215656d48115d55084e2d6725ef7c542"
+            "digest": "8277f3e9690321c01152dbd2afaa6ae42e03bf5164409b89b6f23aac8d74088c"
           },
-          "size": 183043905
+          "size": 183761641
         },
         "linux-arm64-glibc": {
           "artifactName": "cursor-agent-linux-arm64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/arm64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/arm64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "7b7dd0020fb9a2a9e1e7e3f39e2f9f512d1dd9577174ecda8aa82ac31dbc9565"
+            "digest": "53792978c23e6fdd50f7153908a3e0a4afa41d861026c16fd745959eaaf5ee44"
           },
-          "size": 175834612
+          "size": 176600020
         },
         "linux-x64-glibc": {
           "artifactName": "cursor-agent-linux-x64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/x64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e411f0f97b3"
+            "digest": "49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68"
           },
-          "size": 177332730
+          "size": 178078613
         },
         "win32-arm64": {
           "artifactName": "cursor-agent-win32-arm64.zip",
-          "url": "https://downloads.cursor.com/lab/2026.11.22-e9042b2/windows/arm64/agent-cli-package.zip",
+          "url": "https://downloads.cursor.com/lab/2026.12.04-3564be9/windows/arm64/agent-cli-package.zip",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "e920523e611c8568a9b137e0e156861d5f6a5781a58a782f0025c311b3093d7f"
+            "digest": "83516a5f4eb3233c78e4edb3e37f855fc47a905af6374b0664d314e2d465fd29"
           },
-          "size": 77301792
+          "size": 77747788
         },
         "win32-x64": {
           "artifactName": "cursor-agent-win32-x64.zip",
-          "url": "https://downloads.cursor.com/lab/2026.11.22-e9042b2/windows/x64/agent-cli-package.zip",
+          "url": "https://downloads.cursor.com/lab/2026.12.04-3564be9/windows/x64/agent-cli-package.zip",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "4bf0afdadaa41c2cb58508cb50984656a35b9d494fc92944ed1132a8a067086f"
+            "digest": "5283233b102e2e03062aae863cf93f94a036666aa449940e76980107cdfa7b6b"
           },
-          "size": 80038169
+          "size": 80530993
         }
       }
     },
@@ -345,61 +345,61 @@
     "grok": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "1.0.92",
+      "version": "1.0.104",
       "artifacts": {
         "darwin-arm64": {
-          "artifactName": "grok-1.0.92-macos-aarch64",
-          "url": "https://x.ai/cli/grok-1.0.92-macos-aarch64",
+          "artifactName": "grok-1.0.104-macos-aarch64",
+          "url": "https://x.ai/cli/grok-1.0.104-macos-aarch64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "d31e51c6b7d6f196bb674a3924b5a66dea1e6ec340947f62648b2f21ae834839eae146fd39c91b12c832cc345211cf2d17ac291d71f23f7d548f87cd1cbe346c"
+            "digest": "332719d0fb7d8d2cce5568f8dd4c8a62b9ca68fd87d42b1df7a78c45e1309991a632a54bdebbcf790aeae4acc88aea0adab10c141ae82a33150a0a79828aaf86"
           },
-          "size": 190640272
+          "size": 191948560
         },
         "darwin-x64": {
-          "artifactName": "grok-1.0.92-macos-x86_64",
-          "url": "https://x.ai/cli/grok-1.0.92-macos-x86_64",
+          "artifactName": "grok-1.0.104-macos-x86_64",
+          "url": "https://x.ai/cli/grok-1.0.104-macos-x86_64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "faa2a2fb1338da20de7a90a8a970adedb312aef4e4e91089fa43bd03f6e800e45d7e63b9683c21bf8effea057e072bc025fa1248e70c29c7c279ad2552d49c26"
+            "digest": "373c6b70276dc8e0e4e14462bab2dbdbd43ee079d09641c43a08e917abf75679bece6721d8f710e8df1d5c46215478c2036fdde4ef027bf1218c09fa976ad028"
           },
-          "size": 205385984
+          "size": 207564848
         },
         "linux-arm64-glibc": {
-          "artifactName": "grok-1.0.92-linux-aarch64",
-          "url": "https://x.ai/cli/grok-1.0.92-linux-aarch64",
+          "artifactName": "grok-1.0.104-linux-aarch64",
+          "url": "https://x.ai/cli/grok-1.0.104-linux-aarch64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "e545bafc5ceafaf4d1a6dcbe532a535ad619330b129772f57f998a1020e281a28e6d7230cd8cfa3995cdebd24ad5175af7a4324ef3cc35e4fbe51974f13a10f3"
+            "digest": "5232be358498fdcc6c05a036a31898b1ce6b020286f3f794652a64301709d6dd54d99f98d832d3c2c2aefd0f9f9e660d5c9e37cba006f8c98a8aed4f63f7c616"
           },
-          "size": 178160184
+          "size": 177204480
         },
         "linux-x64-glibc": {
-          "artifactName": "grok-1.0.92-linux-x86_64",
-          "url": "https://x.ai/cli/grok-1.0.92-linux-x86_64",
+          "artifactName": "grok-1.0.104-linux-x86_64",
+          "url": "https://x.ai/cli/grok-1.0.104-linux-x86_64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "b6afc8a995255b6dcb24963bdcce6139ad07c1a6ce30c2ec90bb1f959324ed46027645686832f5324ab480e0e1dddcd29b92929417524940fe2b705d2f914032"
+            "digest": "cbe86b7bb37dca819e98667aafec605ddffc68e474ae5a6d3c648f0121e5b263803601c9001dc99111bb28e68a6f8aa2d67a99d73eeee89d8413595f0a43fa0b"
           },
-          "size": 208487936
+          "size": 207626248
         },
         "win32-arm64": {
-          "artifactName": "grok-1.0.92-windows-aarch64.exe",
-          "url": "https://x.ai/cli/grok-1.0.92-windows-aarch64.exe",
+          "artifactName": "grok-1.0.104-windows-aarch64.exe",
+          "url": "https://x.ai/cli/grok-1.0.104-windows-aarch64.exe",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "c9669f142ec93eb48ff2d276937082540807d84653473b7e2a8450f5ab4d5161a5add44b7b9ebbe168ab8962fc7b33d402cd65b4a25d8d819b4f57a06e745f0f"
+            "digest": "991d4043d086faec9505e2eecfc141f253fa4b33c6de9d070b740d913beb8f6f84e1094b7aaee14b538b2a5b5a691afa1f4f4e53c2eccb293b2559f88f66d826"
           },
-          "size": 159494800
+          "size": 158497424
         },
         "win32-x64": {
-          "artifactName": "grok-1.0.92-windows-x86_64.exe",
-          "url": "https://x.ai/cli/grok-1.0.92-windows-x86_64.exe",
+          "artifactName": "grok-1.0.104-windows-x86_64.exe",
+          "url": "https://x.ai/cli/grok-1.0.104-windows-x86_64.exe",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "2e8bbca54406c8da471212912f63baf316d2db75830396c2420365bb684a0828a1221a41be37c2ef077667352f4d3fe1359f5fb81f441a1d115eca6688cb25bd"
+            "digest": "7e2cdcdff8def02662085b1109a97c5c4c5c0a7c2acc579ac231ae761c2fa4c2b0f9065cb99fdb6df87eedd74bdd6923cfd599c3c82fabf1e1722c5681aeb9d4"
           },
-          "size": 187417232
+          "size": 186507920
         }
       }
     },
@@ -483,61 +483,61 @@
     "pi": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "1.6.1",
+      "version": "1.8.0",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "pi-darwin-arm64.tar.gz",
-          "url": "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-darwin-arm64.tar.gz",
+          "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-darwin-arm64.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "d8fd8e24c2a5054ae383d83b26f6eb6f950edf613917e434a52394f44cd4d933"
+            "digest": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4"
           },
-          "size": 48153395
+          "size": 48179247
         },
         "darwin-x64": {
           "artifactName": "pi-darwin-x64.tar.gz",
-          "url": "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-darwin-x64.tar.gz",
+          "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-darwin-x64.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "5c2df5744c7828cc8b78c5665a3a785cc073130005c711d35017c6a5c419169a"
+            "digest": "54f3bfabcac202c0787aa80e5948798e4d35afeed8e492dab8e11e1cad21eccb"
           },
-          "size": 50662371
+          "size": 50688734
         },
         "linux-arm64-glibc": {
           "artifactName": "pi-linux-arm64.tar.gz",
-          "url": "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-linux-arm64.tar.gz",
+          "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-linux-arm64.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "afde641d6c5904d26960ddb4223bf563b0860cf1a0ebc443b85deff67d048753"
+            "digest": "028f26cc2d025091b994193660d5dc08ad50a71b4ec14928661ae3c9ab6e2f9e"
           },
-          "size": 58864370
+          "size": 58892743
         },
         "linux-x64-glibc": {
           "artifactName": "pi-linux-x64.tar.gz",
-          "url": "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-linux-x64.tar.gz",
+          "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-linux-x64.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "3c7f00715eb512e165c0da8cad314d73c83b54d5bf7748be4adc618fc8357b68"
+            "digest": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0"
           },
-          "size": 59001855
+          "size": 59026468
         },
         "win32-arm64": {
           "artifactName": "pi-windows-arm64.zip",
-          "url": "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-windows-arm64.zip",
+          "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-windows-arm64.zip",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "1d573e8b02f92d3cc3d386481710144f9091a93775d211663919da9ed4c9d31d"
+            "digest": "d7360bf2c005df7c263385b7de5673f3cdc0cf3ec82aa4f19715f3ab8631f44c"
           },
-          "size": 56693926
+          "size": 56721719
         },
         "win32-x64": {
           "artifactName": "pi-windows-x64.zip",
-          "url": "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-windows-x64.zip",
+          "url": "https://github.com/earendil-works/pi/releases/download/v1.8.0/pi-windows-x64.zip",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "dbb007c8c50782de1642382fed777c60252aab080f36eef7823324c574c1f3e4"
+            "digest": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879"
           },
-          "size": 62017479
+          "size": 62045181
         }
       }
     },

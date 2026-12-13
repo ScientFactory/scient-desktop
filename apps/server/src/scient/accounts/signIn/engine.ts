@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque hand-off ids use the operating system CSPRNG.
+import { universityEntry } from "../universityNames.ts";
 import {
   AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -86,6 +87,7 @@ export interface SignInOptions {
     }) => Effect.Effect<{
       readonly automatic: CodeCandidate | undefined;
       readonly offered: ReadonlyArray<CodeCandidate>;
+      readonly codeIssue?: AccountHandoff["codeIssue"];
     }>;
     readonly used: (candidate: CodeCandidate) => Effect.Effect<void>;
     /** Whether the source a code came from is still on: one turned off stops its codes alone. */
@@ -126,6 +128,8 @@ export interface SignInOptions {
     readonly waitMs: number;
     readonly lookGapMs: number;
     readonly learnOrigins: boolean;
+    /** Keep the new tab private until the first actionable handoff. */
+    readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
   };
   /** Continues a pending attempt in its own tab, from what it already submitted. */
   readonly resume?: {
@@ -172,8 +176,11 @@ export interface SignInOptions {
    * "Use saved" in this hand-off: an agent's add while "Renew sign-ins automatically" is off.
    */
   readonly handsOff?: boolean;
+  readonly onPasswordReturn?: (refused: boolean) => Effect.Effect<void, AccountsError>;
   /** Whether the site refused the password the person last submitted in the tab. */
   readonly personRefused?: () => boolean;
+  /** The person may have corrected the form before the next look. */
+  readonly personSubmitted?: () => boolean;
   /**
    * Only the code step of a sign-in the person makes in their own tab: anything else ends the run
    * where the tab is, never navigating or typing elsewhere. `codeTaken` when a code Scient typed
@@ -295,7 +302,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const reuse =
     options.resume !== undefined ||
     (options.personTab === true && tabId !== undefined && onSite) ||
-    (current?.ownedByCaller === true && (sameProfile || (tabId !== undefined && onSite)));
+    (!options.person?.onInteraction &&
+      current?.ownedByCaller === true &&
+      (sameProfile || (tabId !== undefined && onSite)));
   const firstSite = details.sites[0];
   const siteUrl =
     firstSite && (firstSite.startsWith("https://") ? firstSite : `https://${firstSite}`);
@@ -305,7 +314,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     options.resume || (reuse && onSite)
       ? undefined
       : university
-        ? universitySignInLink(university)
+        ? options.person?.onInteraction
+          ? yield* universityEntry(university)
+          : universitySignInLink(university)
         : (details.loginUrl ?? (onSite ? current?.url : siteUrl));
   const otherAddresses = (university ? [] : [...new Set([details.loginUrl, siteUrl])]).filter(
     (url): url is string => url !== undefined && url !== destination,
@@ -315,7 +326,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     ...(details.profileId === undefined ? {} : { profileId: details.profileId }),
     reuseExistingTab: reuse,
     ...(reuse && current ? { tabId: current.tabId } : {}),
-    open: options.person !== undefined && options.codeOnly !== true,
+    open:
+      options.person !== undefined && !options.person.onInteraction && options.codeOnly !== true,
   };
   if (details.loginUrl && !anySiteMatches(details.sites, details.loginUrl))
     return yield* new AccountsError({
@@ -367,6 +379,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   });
   /** The person pressed "Use saved" in this sign-in: what they chose may go in. */
   let savedByPerson = false;
+  let correcting = false;
   /**
    * The code box on screen when they pressed it, if any: the saved key may go there, and only
    * there. A choice made at the password never lets the key into a later code box.
@@ -457,7 +470,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
     });
     // Hands off: nothing goes in or out, the username included, until the person acts here.
-    if (options.handsOff === true && !savedByPerson && decision.type === "fill")
+    if (
+      decision.type === "fill" &&
+      ((options.handsOff === true && !savedByPerson) || (correcting && !asksOnlyCode(decision)))
+    )
       return {
         type: "needs-user" as const,
         kind: "other" as const,
@@ -537,6 +553,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   ) {
     const field = kind === "password" ? "password" : "otp";
     if (!submissions.some(({ fields }) => fields.includes(field))) return true;
+    if (university && kind === "password") return false;
     if (kind === "code" && submissions.some(({ unanswered }) => unanswered)) return false;
     if (fallbackSpent) return false;
     if (options.fallback && !(yield* options.fallback(kind))) return false;
@@ -572,6 +589,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       : {};
   // Cleared unless the sign-in succeeded or the user takes over, including on interruption.
   let clearFilled = true;
+  let filledPassword: Typed | undefined;
   let cleanupFailed = false;
   let codeHeld = false;
   /** Empties each field that still holds what Scient typed; returns those it couldn't. */
@@ -698,11 +716,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       for (
         let wait = 0;
         wait < REJECTION_SETTLE_CHECKS &&
-        (continuation.type === "password-rejected" || continuation.type === "code-rejected") &&
+        (continuation.type === "password-returned" ||
+          continuation.type === "password-rejected" ||
+          continuation.type === "code-rejected") &&
         !page.signedIn &&
         !page.limited;
         wait++
       ) {
+        if (university && options.person && continuation.type === "password-rejected") break;
         yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
         ({ page, timestamp, otpPeriod, continuation } = yield* inspect(step));
       }
@@ -718,12 +739,42 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       // A limit is decided first: a form still showing after a 429 says nothing about the password.
       if (page.limited && !page.signedIn && !options.person)
         return { outcome: "limited" as const, message: SITE_LIMITED, tabId: target };
-      if (continuation.type !== "continue" && !page.signedIn && !page.limited)
+      // A federated login can return the same form on a different host.
+      if (
+        university &&
+        options.person &&
+        passwordSent() &&
+        page.password &&
+        !page.signedIn &&
+        !page.limited &&
+        !page.challenge
+      ) {
+        if (!correcting) {
+          correcting = true;
+          password = undefined;
+          clearFilled = false;
+          if (
+            filledPassword &&
+            filledPassword.origin === page.origin &&
+            filledPassword.selector === page.password
+          )
+            yield* clearTyped([filledPassword]);
+          filledPassword = undefined;
+          // Another host can return the form silently. Hold the submitted value
+          // even then, without calling it a rejection.
+          if (options.onPasswordReturn)
+            yield* options.onPasswordReturn(
+              page.refused === true || continuation.type === "password-rejected",
+            );
+        }
+      } else if (continuation.type !== "continue" && !page.signedIn && !page.limited)
         return {
           outcome:
-            continuation.type === "code-rejected" && !continuation.saved
+            continuation.type === "password-returned" ||
+            (continuation.type === "code-rejected" && !continuation.saved)
               ? ("failed" as const)
               : continuation.type,
+          ...(continuation.type === "password-returned" ? { passwordReturned: true as const } : {}),
           message: continuation.message,
           tabId: target,
         };
@@ -986,6 +1037,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               )
             : Effect.never;
         /** The codes offered for Insert, by the id the person's click sends; digits stay here. */
+        let codeIssue: AccountHandoff["codeIssue"];
         let offered = new Map<string, CodeCandidate>();
         const codeIds = new Map<string, string>();
         /** The offer the person's click claimed, read once from the hand-off, and the switch then. */
@@ -1033,7 +1085,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               options.personRefused?.() === true;
             const notLoaded = "notLoaded" in action && action.notLoaded;
             // A new box on screen is a new card revision: a click on the old one counts for nothing.
-            const offering = offersSaved && password === undefined;
+            const offering = !correcting && offersSaved && password === undefined;
             if (offering && savedRevision?.box !== shownBox(page))
               savedRevision = { id: `r${++revisions}`, box: shownBox(page) };
             const via =
@@ -1042,7 +1094,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ? page.via
                 : undefined;
             const savedKey = action.kind === "code" && keyOffered(page);
-            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
+            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${codeIssue ?? ""}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
             if (signature === published) return;
             yield* accounts.setHandoff(
               {
@@ -1057,6 +1109,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ...(via === undefined ? {} : { via }),
                 ...(options.reason === undefined ? {} : { reason: options.reason }),
                 ...(codes.length ? { codes } : {}),
+                ...(action.kind === "code" && codeIssue ? { codeIssue } : {}),
                 ...(action.kind === "code" &&
                 options.backupCode &&
                 (account.secrets["recovery"]?.left ?? 0) > 0
@@ -1080,13 +1133,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           });
           // The card shows this tab live in the conversation; "Open browser" reveals it elsewhere.
           yield* update();
+          if (options.person?.onInteraction) yield* options.person.onInteraction(target);
           yield* noteCodeNeeded;
           for (let poll = 0; poll < waitFor.waitMs / waitFor.lookGapMs; poll++) {
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;
             // Only while the card offers it, read once, and only for the card revision on screen
             // whose box is still the one shown: a click on a replaced card or box counts for nothing.
             const pressed =
-              offersSaved && password === undefined && options.saved
+              !correcting && offersSaved && password === undefined && options.saved
                 ? yield* accounts.savedRequested(handoffId)
                 : undefined;
             const bound =
@@ -1185,6 +1239,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 requestedAt,
                 host: new URL(codeOrigin ?? page.origin).host,
               });
+              codeIssue = look.codeIssue;
               const previous = offered;
               offered = new Map(
                 look.offered.map((candidate) => {
@@ -1342,6 +1397,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           expected: text,
           ...(field.field === "otp" ? identity(page) : {}),
         });
+        if (field.field === "password") filledPassword = filled.at(-1);
         const typing = invoke(
           "accountType",
           {
@@ -1493,6 +1549,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           early.value.document === undefined || early.value.document !== submittedDocument;
         if (
           early.value.signedIn ||
+          (university && options.person && early.value.refused && early.value.password) ||
           (fresh && (early.value.password !== null || early.value.username !== null))
         )
           break;
@@ -1582,8 +1639,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     Effect.map((result) => ({
       ...result,
       ...(result.outcome === "signed-in" &&
+      !correcting &&
+      !options.personSubmitted?.() &&
       submissions.some(({ fields }) => fields.includes("password"))
-        ? { savedPasswordUsed: true as const }
+        ? {
+            savedPasswordUsed: true as const,
+            ...(submissions.some(({ fields }) => fields.includes("username"))
+              ? { savedUsernameUsed: true as const }
+              : {}),
+          }
         : {}),
       ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
     })),

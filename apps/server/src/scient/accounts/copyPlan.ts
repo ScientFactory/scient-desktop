@@ -17,6 +17,7 @@ export function planSecretStores(
   old: AccountSecretSummary | undefined,
   requested: ReadonlyArray<AccountWriteStore> | undefined,
   pending: ReadonlyArray<AccountWriteStore> = [],
+  accountName?: string,
 ): ReadonlyArray<CopyDestination> {
   const prior = old
     ? [old.source, ...(old.copies ?? [])].filter(
@@ -36,13 +37,17 @@ export function planSecretStores(
       ? (details.sites[0] ?? "Account")
       : details.kind === "database"
         ? details.host
-        : details.tool;
+        : details.simpleSecret
+          ? "Secret"
+          : details.tool;
   const username =
     details.kind === "website"
       ? (details.username ?? "")
       : details.kind === "database"
         ? details.user
-        : field;
+        : details.kind === "cli-login" && details.simpleSecret
+          ? (accountName ?? field)
+          : field;
   const destinations: CopyDestination[] = [];
   for (const target of selected) {
     const destination: CopyDestination =

@@ -60,6 +60,7 @@ it.effect(
       ).toBe(1);
       const before = blobs.size;
       const writes = [
+        reader[WS_METHODS.accountsMoveVaultToKeychain]({}),
         reader[WS_METHODS.accountsKeychainCandidates]({}),
         reader[WS_METHODS.accountsSave](website()),
         reader[WS_METHODS.accountsRemove]({ accountId }),
@@ -109,6 +110,9 @@ it.effect(
       const writer = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(layer, RpcAuthorization.layer([AuthSettingsWriteScope]))),
       );
+      expect(
+        yield* writer[WS_METHODS.accountsMoveVaultToKeychain]({}).pipe(Effect.flip),
+      ).toMatchObject({ reason: "denied" });
       const saved = yield* writer[WS_METHODS.accountsSave](website());
       expect((yield* service.snapshot).accounts[0]?.accountId).toBe(saved.accountId);
       expect(yield* writer[WS_METHODS.accountsSnapshot]({}).pipe(Effect.flip)).toMatchObject({

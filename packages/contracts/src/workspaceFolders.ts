@@ -86,7 +86,9 @@ export type TaskFolder = typeof TaskFolder.Type;
 
 export const WorkspaceTaskFolderInput = Schema.Struct({
   /** A thread's `worktreePath`, or any path inside its task folder. */
-  worktreePath: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — look up the literal path, so a sibling with edge whitespace never matches.
+  worktreePath: NonBlankString,
+  // SCIENT-FORK:END
 });
 export type WorkspaceTaskFolderInput = typeof WorkspaceTaskFolderInput.Type;
 

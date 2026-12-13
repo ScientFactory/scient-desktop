@@ -2,6 +2,8 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   AccountsError,
   type AccountId,
+  type AccountSummary,
+  type AutomaticSignInBlock,
   type EnvironmentId,
   type PreviewAutomationStatus,
   type PreviewTabId,
@@ -13,8 +15,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import type { AccountsService } from "../accounts/AccountsService.ts";
+import { isUniversityPage } from "../accounts/signInTabs.ts";
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
 import { BrowserTabNotes, type BrowserBlock } from "../../telemetry/BrowserTabNotes.ts";
+import type { pdfVerdict } from "./pdfCheck.ts";
 import { isPdf } from "./paperLookup.ts";
 import { PaperPage, pageState, paperPageScript, pdfAddressFor } from "./paperPage.ts";
 
@@ -39,17 +45,99 @@ const STOP_BLOCKS: Partial<
   refused: "refused",
 };
 
-const termsTabs = new Map<PreviewTabId, { environmentId: EnvironmentId; profileId: string }>();
+// A batch can span hundreds of publishers. Keep a bounded number of idle pages.
+const MAX_IDLE_PUBLISHER_TABS = 6;
+const publisherTabs = new Map<
+  PreviewTabId,
+  {
+    environmentId: EnvironmentId;
+    profileId: string;
+    kind: "terms" | "check";
+    route: string;
+    origin: string;
+    scienceDirectPii: string | undefined;
+    observed: boolean;
+    close: Effect.Effect<void>;
+  }
+>();
 
 /** A persisted queue cannot grant control over an unrelated browser tab. */
-export function ownsPaperTermsTab(
+export function ownsPublisherTab(
   tabId: PreviewTabId,
   environmentId: EnvironmentId,
   profileId: string,
+  kind: "terms" | "check" = "terms",
+  route?: string,
 ) {
-  const owner = termsTabs.get(tabId);
-  return owner?.environmentId === environmentId && owner.profileId === profileId;
+  const owner = publisherTabs.get(tabId);
+  return (
+    owner?.environmentId === environmentId &&
+    owner.profileId === profileId &&
+    owner.kind === kind &&
+    (route === undefined || route === owner.route)
+  );
 }
+
+/** Inspect only a server-owned publisher tab. A disappearing challenge alone proves nothing. */
+export const publisherProgress = Effect.fn("Papers.publisherProgress")(function* (
+  scope: AgentInvocationContext["Service"],
+  tabId: PreviewTabId,
+  site: string,
+) {
+  const owner = publisherTabs.get(tabId);
+  if (!owner || owner.environmentId !== scope.environmentId) return "gone" as const;
+  owner.observed = true;
+  const broker = yield* PreviewAutomationBroker;
+  const target = { scope, tabId, updateCurrentTab: false };
+  const status = yield* broker
+    .invoke<PreviewAutomationStatus>({ ...target, operation: "status", input: {} })
+    .pipe(Effect.option);
+  if (Option.isNone(status)) return "unavailable" as const;
+  const tab = status.value.tabs?.find((row) => row.tabId === tabId);
+  if (!tab || tab.profileId !== owner.profileId || status.value.tabId !== tabId)
+    return "gone" as const;
+  if (status.value.loading || status.value.loadError) return "waiting" as const;
+  const page = yield* broker
+    .invoke<unknown>({ ...target, operation: "evaluate", input: { expression: paperPageScript } })
+    .pipe(
+      Effect.map(decodePage),
+      Effect.orElseSucceed(() => Option.none<PaperPage>()),
+    );
+  if (Option.isNone(page)) return "waiting" as const;
+  const url = URL.parse(page.value.url);
+  if (!url || url.protocol !== "https:") return "waiting" as const;
+  const state = pageState(page.value).state;
+  if (state === "bot-check" || state === "terms") return "waiting" as const;
+  // ScienceDirect can finish a check directly in its PDF viewer on a separate file host.
+  if (url.origin === "https://pdf.sciencedirectassets.com" && owner.scienceDirectPii) {
+    return state === "pdf" && url.pathname.endsWith(`/1-s2.0-${owner.scienceDirectPii}/main.pdf`)
+      ? ("ready" as const)
+      : ("waiting" as const);
+  }
+  const publisher = url.hostname === site || url.hostname.endsWith("." + site);
+  // An institutional prompt is progress too. A blank page or unrelated navigation isn't.
+  const route = URL.parse(owner.route);
+  const returnedToArticle =
+    route &&
+    url.origin === route.origin &&
+    url.pathname === route.pathname &&
+    url.pathname !== "/" &&
+    page.value.title.trim().length > 0 &&
+    page.value.status >= 200 &&
+    page.value.status < 300;
+  const article =
+    state === "pdf" ||
+    state === "pdf-link" ||
+    state === "paywall" ||
+    state === "institution" ||
+    state === "sign-in" ||
+    (state === "unclear" && returnedToArticle);
+  return article && (publisher || url.origin === owner.origin || url.origin === route?.origin)
+    ? ("ready" as const)
+    : ("waiting" as const);
+});
+
+export const forgetPublisherTab = (id: PreviewTabId) => publisherTabs.delete(id);
 
 /**
  * Fetches inside the page, so the site's own session applies, and saves the result as a download.
@@ -88,6 +176,8 @@ export type FetchResult =
         | "refused"
         | "paywall"
         | "institution"
+        | "preview"
+        | "unavailable"
         | "not-a-paper"
         | "timed-out"
         | "unclear";
@@ -100,6 +190,9 @@ export type FetchResult =
       readonly institutionUrl?: string;
       /** The saved sign-in that didn't sign in here, for the person to sign in to. */
       readonly signInAccountId?: AccountId;
+      readonly universityPrompt?: AccountId;
+      /** The login was identified but automatic sign-in stopped before a new session check. */
+      readonly signInBlock?: AutomaticSignInBlock;
     };
 
 export interface PageRequest {
@@ -109,7 +202,10 @@ export interface PageRequest {
   readonly termsTabId?: PreviewTabId;
   /** Who the sign-in on a page that asks for one is for. */
   readonly caller: Extract<SignInCaller, { kind: "paper" }>;
-  readonly accept: (bytes: Uint8Array) => Effect.Effect<boolean>;
+  readonly university?: AccountSummary;
+  readonly verifiedRetry?: boolean;
+  readonly admitSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
+  readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
 
 /** The profile a page opens in when no university names one: the browser's default. */
@@ -162,7 +258,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       );
   const { profileId } = request;
   const heldTermsTab =
-    request.termsTabId && ownsPaperTermsTab(request.termsTabId, invocation.environmentId, profileId)
+    request.termsTabId && ownsPublisherTab(request.termsTabId, invocation.environmentId, profileId)
       ? yield* invoke<unknown>(
           "evaluate",
           { expression: paperPageScript },
@@ -208,6 +304,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       yield* Effect.sleep("2 seconds");
     }
   });
+  let preview = false;
   /** The newest download's bytes, when it is the paper. */
   const arrived = Effect.fn("Papers.fetchFromPage.arrived")(function* (waitMs: number) {
     const deadline = (yield* Clock.currentTimeMillis) + waitMs;
@@ -217,7 +314,10 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       if (fresh) {
         known.add(fresh.path);
         const bytes = yield* fs.readFile(fresh.path).pipe(Effect.orElseSucceed(() => undefined));
-        return bytes && isPdf(bytes) && (yield* accept(bytes)) ? bytes : undefined;
+        if (!bytes || !isPdf(bytes)) return undefined;
+        const verdict = yield* accept(bytes);
+        if (verdict === "preview") preview = true;
+        return verdict === "the-paper" ? bytes : undefined;
       }
       const inPage = yield* invoke<unknown>(
         "evaluate",
@@ -251,14 +351,43 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   });
 
   let kept = false;
+  const retain = (kind: "terms" | "check", address: string) => {
+    kept = true;
+    const source = URL.parse(address);
+    publisherTabs.set(tab, {
+      environmentId: invocation.environmentId,
+      profileId,
+      kind,
+      route: url,
+      observed: false,
+      close: invoke("close", {}, tab).pipe(Effect.ignore),
+      origin: source?.origin ?? "",
+      scienceDirectPii:
+        source &&
+        (source.origin === "https://www.sciencedirect.com" ||
+          source.origin === "https://sciencedirect.com")
+          ? source.pathname.match(/^\/science\/article\/(?:abs\/)?pii\/([a-z0-9]+)(?:\/|$)/iu)?.[1]
+          : undefined,
+    });
+  };
   const run = Effect.gen(function* () {
     const tried = new Set<string>();
     let signedIn = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
       yield* invoke("accountWaitForLoad", { settleMs: SETTLE_MS }, tab);
       const page = yield* afterBotCheck;
-      if (page === undefined) break;
+      if (page === undefined) {
+        yield* Effect.annotateCurrentSpan({ [`paper.page.${step}`]: "unreadable" });
+        break;
+      }
       const state = pageState(page);
+      yield* Effect.annotateCurrentSpan({
+        [`paper.page.${step}`]: state.state,
+        [`paper.status.${step}`]: page.status,
+        [`paper.redirected.${step}`]: page.url !== url,
+        [`paper.blank.${step}`]: page.url === "about:blank",
+        [`paper.buy.${step}`]: page.buy,
+      });
       /** A stop on this page; a check that stopped the paper is noted with the page's address. */
       const stop: typeof stopped = (outcome, reason, message) => {
         const block = STOP_BLOCKS[reason];
@@ -270,6 +399,8 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         case "pdf": {
           const bytes = yield* copyInPage(page.url).pipe(Effect.orElseSucceed(() => undefined));
           if (bytes) return { status: "saved" as const, bytes };
+          if (preview)
+            return stop("no-access", "preview", "The publisher provided only a preview.");
           return stop("no-access", "not-a-paper", "The PDF on the page wasn't this paper.");
         }
         case "pdf-link": {
@@ -285,7 +416,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         }
         case "terms":
           kept = heldTermsTab === undefined;
-          if (kept) termsTabs.set(tab, { environmentId: invocation.environmentId, profileId });
+          if (kept) retain("terms", page.url);
           return {
             ...stop(
               "blocked",
@@ -295,28 +426,47 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             tabId: heldTermsTab ?? tab,
           };
         case "bot-check":
-          return stop(
-            "blocked",
-            "bot-check",
-            `${new URL(page.url).hostname} wants a person to pass its check.`,
-          );
+          retain("check", page.url);
+          return {
+            ...stop(
+              "blocked",
+              "bot-check",
+              `${new URL(page.url).hostname} wants a person to pass its check.`,
+            ),
+            tabId: tab,
+          };
         case "sign-in": {
           const asks = `${new URL(page.url).hostname} asks for a sign-in.`;
           if (signedIn) return stop("needs-sign-in", "sign-in", asks);
+          const details = request.university && universityDetails(request.university.details);
+          const expected =
+            details && isUniversityPage(details, page.url)
+              ? request.university?.accountId
+              : undefined;
+          // Only another prompt at the university itself can hold the university.
+          if (request.admitSignIn && !(yield* request.admitSignIn))
+            return {
+              ...stop("needs-sign-in", "sign-in", asks),
+              ...(request.verifiedRetry && expected ? { universityPrompt: expected } : {}),
+            };
           const result = yield* guardedSignIn({
             page: { tabId: tab, url: page.url },
             profileId,
-            signIn: { find: page.url },
+            signIn: { find: page.url, ...(expected ? { expected } : {}) },
             caller,
           });
           if (result.outcome === "none" || result.outcome === "choose")
-            return stop("needs-sign-in", "sign-in", asks);
+            return {
+              ...stop("needs-sign-in", "sign-in", asks),
+              ...(expected ? { universityPrompt: expected } : {}),
+            };
           // A sign-in waiting at a second factor keeps this tab, for the person to finish there.
           if (result.pending) kept = true;
           if (result.outcome !== "signed-in")
             return {
               ...stop("needs-sign-in", "sign-in", result.message ?? "The sign-in did not finish."),
               ...(result.accountId ? { signInAccountId: result.accountId } : {}),
+              ...(result.block ? { signInBlock: result.block } : {}),
             };
           signedIn = true;
           continue;
@@ -347,11 +497,35 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
           }
         : state.state === "paywall"
           ? stop("no-access", "paywall", "The publisher offers it for sale here.")
-          : stop("no-access", "unclear", "The page has no PDF.");
+          : stop("no-access", "unclear", "Couldn't find a PDF on this page.");
     }
-    return stopped("no-access", "unclear", "The page has no PDF.");
+    if (preview) return stopped("no-access", "preview", "The publisher provided only a preview.");
+    return stopped("no-access", "unclear", "Couldn't find a PDF on this page.");
   });
   return yield* run.pipe(
+    Effect.tap((result) =>
+      Effect.gen(function* () {
+        const owner = publisherTabs.get(tab);
+        if (!owner || !("tabId" in result) || result.tabId !== tab) return;
+        const idle = [...publisherTabs].filter(([, entry]) => !entry.observed);
+        if (idle.length > MAX_IDLE_PUBLISHER_TABS) {
+          const first = idle[0]!;
+          publisherTabs.delete(first[0]);
+          yield* first[1].close.pipe(Effect.forkDetach);
+        }
+        // Abandoned hidden tabs must not keep a browser alive indefinitely.
+        yield* Effect.sleep("30 minutes").pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (publisherTabs.get(tab) !== owner) return Effect.void;
+              publisherTabs.delete(tab);
+              return owner.close;
+            }),
+          ),
+          Effect.forkDetach,
+        );
+      }),
+    ),
     Effect.ensuring(
       Effect.suspend(() => (kept ? Effect.void : invoke("close", {}, tab).pipe(Effect.ignore))),
     ),

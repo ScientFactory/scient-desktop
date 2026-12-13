@@ -3,7 +3,7 @@ const READABLE_MODEL_NAME_PX = 48;
 
 /** On an icon wrapper only while it renders a provider icon. */
 const ICON = "[data-model-trigger-icon]";
-/** The model name, cost and effort; status text such as an update in progress never carries it. */
+/** The model name, cost and effort. */
 const TEXT = "[data-model-trigger-text]";
 const NAME = `[data-chat-provider-model-picker-label="true"]${TEXT}`;
 /** A status shown only while the name is hidden, which the text trigger does not take. */

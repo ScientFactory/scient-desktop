@@ -295,6 +295,15 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+/**
+ * The thread and request message an agent scheduled a task from. Server-only: clients cannot set
+ * it, and it stays when the user rebinds the task's thread.
+ */
+export interface ScheduledTaskOrigin {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+}
+
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
@@ -307,6 +316,8 @@ export class ScheduledTaskService extends Context.Service<
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
+      /** Recorded only when the task is first created; later saves keep the stored one. */
+      origin?: ScheduledTaskOrigin,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
@@ -758,6 +769,7 @@ export const layer = Layer.effect(
         readonly secret: string | null;
         readonly secretChanged: boolean;
       },
+      origin: ScheduledTaskOrigin | undefined,
     ) =>
       sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
@@ -784,7 +796,9 @@ export const layer = Layer.effect(
           run_count,
           gate_script,
           webhook_token,
-          webhook_secret
+          webhook_secret,
+          origin_thread_id,
+          origin_message_id
         )
         SELECT
           ${task.id},
@@ -810,7 +824,9 @@ export const layer = Layer.effect(
           ${task.runCount},
           ${task.gateScript ?? null},
           ${webhook.token},
-          ${webhook.secret}
+          ${webhook.secret},
+          ${origin?.threadId ?? null},
+          ${origin?.messageId ?? null}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -1200,12 +1216,12 @@ export const layer = Layer.effect(
             : null;
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
-      const shell = (yield* HostProcess.isWindows)
-        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
-        : { command: "/bin/sh", args: ["-c", script] };
+      const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
       const runIn = (folder: string) =>
         processRunner.value.run({
-          ...shell,
+          command: shell,
+          args: [script],
+          shell: true,
           cwd: folder,
           timeout: GATE_TIMEOUT,
           timeoutBehavior: "timedOutResult",
@@ -1883,7 +1899,7 @@ export const layer = Layer.effect(
 
     const upsertNow: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input) {
+    )(function* (input, origin) {
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -2058,17 +2074,18 @@ export const layer = Layer.effect(
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
+        origin,
       );
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
     // SCIENT-FORK:START — Scient Accounts: a trigger edit and a pin of the same task never cross.
-    const upsert: ScheduledTaskService["Service"]["upsert"] = (input) => {
+    const upsert: ScheduledTaskService["Service"]["upsert"] = (input, origin) => {
       const id =
         input.id ?? (input.commandId ? scheduledTaskIdForCommand(input.commandId) : undefined);
       return id !== undefined && Option.isSome(runGate) && runGate.value.withTaskEdit !== undefined
-        ? runGate.value.withTaskEdit(id, upsertNow(input))
-        : upsertNow(input);
+        ? runGate.value.withTaskEdit(id, upsertNow(input, origin))
+        : upsertNow(input, origin);
     };
     // SCIENT-FORK:END
 
