@@ -530,25 +530,35 @@ const LatexMathEditingContext = createContext<{
   deactivate: (id: string) => void;
 } | null>(null);
 
-function mathFieldSource(tex: string, environment: string | null): string {
-  const inner = environment?.startsWith("align")
+/** The environment the math field draws an outer display's rows in. */
+function mathFieldEnvironment(
+  environment: string | null,
+): { readonly opening: string; readonly closing: string } | null {
+  const inner = /^(?:align|flalign|alignat)\*?$/u.test(environment ?? "")
     ? "aligned"
     : environment?.startsWith("gather")
       ? "gathered"
-      : null;
-  return inner ? `\\begin{${inner}}${tex}\\end{${inner}}` : tex;
+      : environment?.startsWith("multline")
+        ? "multline"
+        : environment?.startsWith("eqnarray")
+          ? "array"
+          : null;
+  if (!inner) return null;
+  return {
+    opening: `\\begin{${inner}}${inner === "array" ? "{rcl}" : ""}`,
+    closing: `\\end{${inner}}`,
+  };
+}
+
+function mathFieldSource(tex: string, environment: string | null): string {
+  const inner = mathFieldEnvironment(environment);
+  return inner ? `${inner.opening}${tex}${inner.closing}` : tex;
 }
 
 function mathEnvironmentBody(tex: string, environment: string | null): string {
-  const inner = environment?.startsWith("align")
-    ? "aligned"
-    : environment?.startsWith("gather")
-      ? "gathered"
-      : null;
-  const opening = `\\begin{${inner}}`;
-  const closing = `\\end{${inner}}`;
-  return inner && tex.startsWith(opening) && tex.endsWith(closing)
-    ? tex.slice(opening.length, -closing.length).trim()
+  const inner = mathFieldEnvironment(environment);
+  return inner && tex.startsWith(inner.opening) && tex.endsWith(inner.closing)
+    ? tex.slice(inner.opening.length, -inner.closing.length).trim()
     : tex;
 }
 
@@ -630,7 +640,8 @@ function LatexMathView({
   );
   const controls = useRef<ActiveMathEditor | null>(null);
   const display = node.type.name === "latexDisplayMath";
-  const editable = useEditorEditable(editor);
+  // A locked display is drawn like any other but only Source can change it.
+  const editable = useEditorEditable(editor) && !node.attrs.lockedSource;
   const mathField = useRef<LatexMathFieldHandle>(null);
   const sourceEditor = useRef<HTMLTextAreaElement>(null);
   const activationId = useId();
@@ -1229,7 +1240,11 @@ function LatexMathView({
     });
   }, [sourceOpen, editing, editor, setShortcutHint]);
 
-  const numbered = Boolean(attributes.environment && !attributes.environment.endsWith("*"));
+  const numbered = Boolean(
+    attributes.environment &&
+    !attributes.environment.endsWith("*") &&
+    attributes.environment !== "displaymath",
+  );
   const equationSource = latexVisualMathSource(attributes, display);
   const referenceLabel = display ? singleMathReferenceLabel(equationSource) : null;
   const structureRestriction =
@@ -1258,9 +1273,9 @@ function LatexMathView({
       // Existing align/gather blocks retain their row structure and numbering scope.
       const environment = attributes.environment;
       changeType(
-        environment === "align" || environment === "gather"
+        environment && /^(?:align|gather|multline|flalign)$/u.test(environment)
           ? `environment:${environment}*`
-          : environment === "align*" || environment === "gather*"
+          : environment && /^(?:align|gather|multline|flalign)\*$/u.test(environment)
             ? `environment:${environment.slice(0, -1)}`
             : numbered
               ? "display-bracket"
@@ -4908,6 +4923,7 @@ const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
       sourceId: { default: null, rendered: false },
       numbering: { default: null, rendered: false },
       numberingSource: { default: null, rendered: false },
+      lockedSource: { default: null, rendered: false },
     };
   },
   parseHTML() {

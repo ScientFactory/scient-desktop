@@ -1,0 +1,238 @@
+/**
+ * Display maths beyond equation, align and gather: `multline`, `flalign` and `displaymath` edit
+ * like the others; `alignat`, `eqnarray` and `subequations` render with their numbering and stay
+ * locked. None of them falls back to raw source, and saving keeps every untouched byte.
+ */
+import type { JSONContent } from "@tiptap/core";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { latexEquationReferences, latexEquationReferencesKey } from "./latexEquationReferences";
+import {
+  applyLatexVisualDocumentChange,
+  latexVisualMathSource,
+  projectLatexVisualDocument,
+} from "./latexVisualDocument";
+
+const r = String.raw;
+const document = (body: string) =>
+  `\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n${body}\n\\end{document}\n`;
+
+function edited(source: string, action: (content: JSONContent) => void) {
+  const projection = projectLatexVisualDocument(source);
+  const content = structuredClone(projection.content) as JSONContent;
+  action(content);
+  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
+  if (changed)
+    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
+  return changed?.source ?? null;
+}
+
+const math = (content: JSONContent) =>
+  content.content!.find((node) => node.type === "latexDisplayMath")!;
+
+const multline = r`\begin{multline}\label{eq:long}
+a + b + c \\
+  + d + e
+\end{multline}`;
+const flalign = r`\begin{flalign*}
+x &= 1 & y &= 2
+\end{flalign*}`;
+const displaymath = r`\begin{displaymath}
+  \int_0^1 f(x)\, dx
+\end{displaymath}`;
+const alignat = r`\begin{alignat}{2}
+x &= 1 &\qquad y &= 2 \nonumber\\
+z &= 3 & w &= 4 \label{eq:w}
+\end{alignat}`;
+const eqnarray = r`\begin{eqnarray}
+x &=& 1 \nonumber \\
+y &=& 2 \label{eq:y}
+\end{eqnarray}`;
+// From the RevTeX sample in the review corpus.
+const subequations = r`\begin{subequations}\label{eq:spin}
+\begin{align}
+\omega_0(\bm{q}) &= 0, \label{eq:w0}\\
+\omega_\pm(\bm{q}) &= JS\sqrt{3 \pm \sqrt{1+8\cos q_1 \cos q_2 \cos q_3}}. \label{eq:wpm}
+\end{align}
+\end{subequations}`;
+
+describe("more display maths environments", () => {
+  const all = { multline, flalign, displaymath, alignat, eqnarray, subequations };
+
+  const cases = Object.entries(all).flatMap(([name, body]) => {
+    const starred = body.replace(/\{(alignat|eqnarray|multline)\}/gu, "{$1*}");
+    return starred === body
+      ? [{ name, variant: body }]
+      : [
+          { name, variant: body },
+          { name: `${name} (starred)`, variant: starred },
+        ];
+  });
+
+  it.each(cases)("opens $name without raw source and saves it unchanged", ({ variant }) => {
+    const source = document(`Before.\n\n${variant}\n\nAfter.`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(math(projection.content).attrs?.tex).not.toMatch(
+      /\\(?:label|nonumber|begin\{(?:multline|alignat|eqnarray|subequations))/u,
+    );
+    expect(edited(source, () => {})).toBe(source);
+    // A neighbouring paragraph edit leaves the display byte for byte.
+    expect(
+      edited(source, (content) => {
+        content.content!.at(-1)!.content![0]!.text = "After that.";
+      }),
+    ).toBe(source.replace("After.", "After that."));
+  });
+
+  it("edits multline, flalign and displaymath bodies, changing only the edited bytes", () => {
+    for (const [body, from, to] of [
+      [multline, "+ d + e", "+ d + f"],
+      [flalign, "y &= 2", "y &= 3"],
+      [displaymath, "f(x)", "g(x)"],
+    ] as const) {
+      const source = document(body);
+      expect(
+        edited(source, (content) => {
+          const node = math(content);
+          node.attrs!.tex = String(node.attrs!.tex).replace(from, to);
+        }),
+      ).toBe(source.replace(from, to));
+    }
+  });
+
+  it("keeps a multline label and starred form outside the editable body", () => {
+    const node = math(projectLatexVisualDocument(document(multline)).content);
+    expect(node.attrs).toMatchObject({
+      environment: "multline",
+      numbering: [["\\label{eq:long}"], []],
+    });
+    expect(node.attrs?.lockedSource ?? null).toBeNull();
+    expect(math(projectLatexVisualDocument(document(flalign)).content).attrs?.environment).toBe(
+      "flalign*",
+    );
+  });
+
+  it("locks alignat, eqnarray and subequations and refuses a body change", () => {
+    for (const body of [alignat, eqnarray, subequations]) {
+      const source = document(body);
+      const node = math(projectLatexVisualDocument(source).content);
+      expect(node.attrs?.lockedSource).toBe(body);
+      expect(latexVisualMathSource(node.attrs as never, true)).toBe(body);
+      expect(
+        edited(source, (content) => {
+          math(content).attrs!.tex = "changed";
+        }),
+      ).toBeNull();
+    }
+    const nested = math(projectLatexVisualDocument(document(subequations)).content);
+    expect(nested.attrs).toMatchObject({ environment: "align" });
+    expect(nested.attrs?.numbering).toEqual([["\\label{eq:w0}"], ["\\label{eq:wpm}"]]);
+  });
+
+  it("keeps displays with comments, unknown wrappers or a missing column count as source", () => {
+    for (const body of [
+      r`\begin{alignat}x&=1\end{alignat}`,
+      r`\begin{eqnarray}x&=&1 % note
+\end{eqnarray}`,
+      r`\begin{subequations}Text\end{subequations}`,
+    ])
+      expect(projectLatexVisualDocument(document(body)).rawBlocks).toBe(1);
+  });
+});
+
+describe("numbering of the new environments", () => {
+  const schema = new Schema({
+    nodes: {
+      doc: { content: "block+" },
+      paragraph: { content: "inline*", group: "block" },
+      text: { group: "inline" },
+      latexDisplayMath: {
+        group: "block",
+        atom: true,
+        attrs: {
+          tex: { default: "" },
+          environment: { default: null },
+          numbering: { default: null },
+          lockedSource: { default: null },
+        },
+      },
+    },
+  });
+
+  function numbers(body: string) {
+    const source = document(body);
+    const projection = projectLatexVisualDocument(source);
+    const nodes = projection.content.content!.map((node) =>
+      node.type === "latexDisplayMath"
+        ? schema.node("latexDisplayMath", {
+            tex: node.attrs?.tex,
+            environment: node.attrs?.environment ?? null,
+            numbering: node.attrs?.numbering ?? null,
+            lockedSource: node.attrs?.lockedSource ?? null,
+          })
+        : schema.node("paragraph"),
+    );
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, nodes),
+      plugins: [latexEquationReferences(() => source)],
+    });
+    const references = latexEquationReferencesKey.getState(state)!;
+    return {
+      rows: [...references.equations.values()].map((rows) => rows.map((row) => row.number)),
+      labels: Object.fromEntries(
+        [...references.labels].map(([label, target]) => [label, target.number]),
+      ),
+    };
+  }
+
+  it("numbers multline once on its last row and per row elsewhere", () => {
+    expect(numbers(`${multline}\n\n${flalign}\n\n${alignat}\n\n${eqnarray}`)).toEqual({
+      rows: [[null, "1"], [null], [null, "2"], [null, "3"]],
+      labels: { "eq:long": "1", "eq:w": "2", "eq:y": "3" },
+    });
+  });
+
+  it("letters subequation rows under one shared number", () => {
+    expect(
+      numbers(
+        r`\begin{equation}a\end{equation}` +
+          `\n\n${subequations}\n\n` +
+          r`\begin{equation}b\end{equation}`,
+      ),
+    ).toEqual({
+      rows: [["1"], ["2a", "2b"], ["3"]],
+      labels: { "eq:spin": "2", "eq:w0": "2a", "eq:wpm": "2b" },
+    });
+  });
+
+  it("leaves starred forms and displaymath unnumbered", () => {
+    expect(
+      numbers(
+        `${multline.replaceAll("{multline}", "{multline*}").replace("\\label{eq:long}", "")}\n\n${displaymath}`,
+      ).rows,
+    ).toEqual([[null, null], [null]]);
+  });
+});
+
+describe("interjected text", () => {
+  it("draws \\intertext as text and keeps the command when saved", async () => {
+    const { mathSymbolMacros } = await import("./mathSymbolPresentation");
+    expect(mathSymbolMacros().intertext).toEqual({ def: "\\text{#1}", args: 1, expand: false });
+    const source = document(r`\begin{align}
+a &= b \tag{A}\\
+\intertext{and}
+c &= d
+\end{align}`);
+    expect(projectLatexVisualDocument(source).rawBlocks).toBe(0);
+    expect(
+      edited(source, (content) => {
+        const node = math(content);
+        node.attrs!.tex = String(node.attrs!.tex).replace("c &= d", "c &= e");
+      }),
+    ).toBe(source.replace("c &= d", "c &= e"));
+  });
+});

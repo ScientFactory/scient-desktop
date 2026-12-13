@@ -552,7 +552,8 @@ const SOURCE_ONLY_INLINE_COMMANDS = new Set([
 export function isSupportedLatexInlineCommand(name: string): boolean {
   return INLINE_ATOMS.has(name) && !SOURCE_ONLY_INLINE_COMMANDS.has(name);
 }
-const DISPLAY_MATH_ENVIRONMENTS = /^(equation\*?|align\*?|gather\*?)$/u;
+const DISPLAY_MATH_ENVIRONMENTS =
+  /^(equation\*?|align\*?|gather\*?|multline\*?|flalign\*?|displaymath)$/u;
 const STRUCTURED_MATH_ENVIRONMENTS = [
   "matrix",
   "bmatrix",
@@ -1261,12 +1262,15 @@ export interface LatexVisualMathAttributes {
   readonly wrapper?: "paren" | "dollar" | "bracket" | "double-dollar";
   readonly numbering?: readonly (readonly string[])[] | null;
   readonly numberingSource?: string | null;
+  /** Exact source of a display the math field draws but cannot edit; it is saved unchanged. */
+  readonly lockedSource?: string | null;
 }
 
 export function latexVisualMathSource(
   attributes: LatexVisualMathAttributes,
   display: boolean,
 ): string {
+  if (display && attributes.lockedSource) return attributes.lockedSource;
   if (display && attributes.numberingSource)
     return (
       patchNumberedMathSource(attributes.numberingSource, attributes.tex) ??
@@ -1388,8 +1392,53 @@ function displayMathTexRange(source: string, tex: string): { from: number; to: n
   return source.slice(from, from + tex.length) === tex ? { from, to: from + tex.length } : null;
 }
 
+/**
+ * Displays whose wrappers the editing path cannot keep byte for byte: `alignat` (its column
+ * count), `eqnarray`, and `subequations` around one display. They render with their rows and
+ * numbering, stay locked, and their source is written back unchanged.
+ */
+const LOCKED_DISPLAY_MATH = /^\\begin\{(alignat\*?|eqnarray\*?|subequations)\}/u;
+
+export function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
+  const trimmed = source.trim();
+  const opening = LOCKED_DISPLAY_MATH.exec(trimmed);
+  if (!opening || /\\(?:newcommand|renewcommand|def|catcode)\b/u.test(trimmed)) return null;
+  const name = opening[1]!;
+  if (matchingEnvironmentEnd(trimmed, 0) !== trimmed.length) return null;
+  const columns = name.startsWith("alignat")
+    ? /^[\t ]*\{[\t ]*[1-9]\d?[\t ]*\}/u.exec(trimmed.slice(opening[0].length))
+    : null;
+  if (name.startsWith("alignat") && !columns) return null;
+  const body = trimmed.slice(
+    opening[0].length + (columns?.[0].length ?? 0),
+    -`\\end{${name}}`.length,
+  );
+  if (name === "subequations") {
+    // One labelled display; its rows take the letters of the shared number.
+    const label = /^\s*(?:\\label\{[^{}\\%\s]+\}\s*)?/u.exec(body)![0];
+    const inner = body.slice(label.length).trim();
+    const display = /^\\begin\{subequations\}/u.test(inner)
+      ? null
+      : (parseLatexVisualMathSource(inner, true) ?? parseLockedDisplayMath(inner));
+    if (!display?.environment) return null;
+    return { ...display, numberingSource: null, lockedSource: trimmed };
+  }
+  const tex = body.trim();
+  // The drawing does not read comments; such a display stays source.
+  if (tex.includes("%")) return null;
+  const commands = /\\(?:label|tag|notag|nonumber)\b/u.test(tex);
+  const numbered = commands ? projectMathNumbering(tex) : null;
+  if (commands && numbered === null) return null;
+  return {
+    tex: numbered?.tex ?? tex,
+    environment: name,
+    ...(numbered ? { numbering: numbered.commands } : {}),
+    lockedSource: trimmed,
+  };
+}
+
 function parseDisplayMath(source: string): JSONContent | null {
-  const attributes = parseLatexVisualMathSource(source, true);
+  const attributes = parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
   return attributes === null ? null : { type: "latexDisplayMath", attrs: attributes };
 }
 
@@ -5534,6 +5583,10 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     return `\\begin{quote}\n${blocks.join("\n\n")}\n\\end{quote}`;
   }
   if (node.type === "latexDisplayMath") {
+    if (typeof node.attrs?.lockedSource === "string")
+      return parseLockedDisplayMath(node.attrs.lockedSource)?.tex === node.attrs.tex
+        ? node.attrs.lockedSource
+        : null;
     if (typeof node.attrs?.numberingSource === "string")
       return serializeNumberedMath(
         { ...node.attrs, tex: String(node.attrs.tex ?? "") },
@@ -8075,6 +8128,7 @@ export function applyLatexVisualDocumentChange(
         previousBlock?.node.type === "latexDisplayMath" &&
         node.type === "latexDisplayMath" &&
         !previousBlock.node.attrs?.numberingSource &&
+        !previousBlock.node.attrs?.lockedSource &&
         !node.attrs?.numberingSource &&
         previousBlock.node.attrs?.wrapper === node.attrs?.wrapper &&
         (previousBlock.node.attrs?.environment ?? null) === (node.attrs?.environment ?? null) &&

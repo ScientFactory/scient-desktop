@@ -128,16 +128,17 @@ export function mathRowSourceRange(
   let to = source.trimEnd().length;
   for (let depth = 0; depth < 8; depth++) {
     const raw = source.slice(from, to);
-    const opening = /^\\begin\{(align\*?|gather\*?|aligned|gathered|split|equation\*?)\}/u.exec(
-      raw,
-    );
+    const opening =
+      /^\\begin\{(align\*?|flalign\*?|gather\*?|multline\*?|aligned|gathered|split|equation\*?|displaymath)\}/u.exec(
+        raw,
+      );
     const head =
       opening?.[0] ?? (raw.startsWith("\\[") ? "\\[" : raw.startsWith("$$") ? "$$" : null);
     const tail = opening ? `\\end{${opening[1]}}` : head === "\\[" ? "\\]" : "$$";
     if (!head || !raw.endsWith(tail)) return null;
     from += head.length;
     to -= tail.length;
-    const displayed = opening?.[1]?.startsWith("align")
+    const displayed = /^(?:align|flalign)/u.test(opening?.[1] ?? "")
       ? "aligned"
       : opening?.[1]?.startsWith("gather")
         ? "gathered"

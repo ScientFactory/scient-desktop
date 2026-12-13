@@ -881,7 +881,7 @@ function equationReferences(
     if (node.type.name !== "latexDisplayMath") return;
     const environment = String(node.attrs.environment ?? "");
     const projected = projectMathNumbering(String(node.attrs.tex ?? ""));
-    const commands: readonly (readonly string[])[] =
+    const rowCommands: readonly (readonly string[])[] =
       Array.isArray(node.attrs.numbering) &&
       node.attrs.numbering.every(
         (row: unknown) =>
@@ -889,14 +889,37 @@ function equationReferences(
       )
         ? node.attrs.numbering
         : (projected?.commands ?? [[]]);
+    // `multline` numbers the whole display once, on its last row.
+    const single = /^multline$/u.test(environment);
+    const commands = single
+      ? [...rowCommands.slice(0, -1).map(() => []), rowCommands.flat()]
+      : rowCommands;
     if (!projected || (environment === "equation" && commands.length !== 1)) reliable = false;
-    const numbered = /^(?:equation|align|gather)$/u.test(environment);
+    const numbered = /^(?:equation|align|gather|multline|flalign|alignat|eqnarray)$/u.test(
+      environment,
+    );
     const prefix =
       scope === "chapter"
         ? chapterPrefix()
         : scope === "section"
           ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}.`
           : "";
+    // `subequations` takes one number and letters its rows: (2a), (2b).
+    const subequations = /^\\begin\{subequations\}/u.exec(String(node.attrs.lockedSource ?? ""));
+    let letters = 0;
+    if (subequations) {
+      counter++;
+      const label = /^\\begin\{subequations\}\s*\\label\{([^{}\\%\s]+)\}/u.exec(
+        String(node.attrs.lockedSource),
+      )?.[1];
+      if (label)
+        addLabel(label, {
+          position,
+          row: 0,
+          number: reliable ? prefix + counter : null,
+          kind: "equation",
+        });
+    }
     const rows = commands.map((row, rowIndex) => {
       const tags = row.filter((command) => /^\\tag\b/u.test(command));
       const tag = tags[0];
@@ -904,11 +927,14 @@ function equationReferences(
         tags.length === 1 && tag ? /^\\tag(\*)?\s*\{([^{}\\%#$&_^~]+)\}$/u.exec(tag) : null;
       if (tags.length > 1) reliable = false;
       const suppressed = row.some((command) => /^\\(?:notag|nonumber)\b/u.test(command));
-      if (numbered && !suppressed && !tag) counter++;
+      const counted =
+        numbered && !suppressed && !tag && !(single && rowIndex < commands.length - 1);
+      if (counted && !subequations) counter++;
+      if (counted && subequations) letters++;
       const number = tag
         ? (tagValue?.[2] ?? null)
-        : numbered && !suppressed && reliable
-          ? prefix + counter
+        : counted && reliable
+          ? prefix + counter + (subequations ? latexCounterLabel(letters, "alph") : "")
           : null;
       const display = number === null ? null : tagValue?.[1] === "*" ? number : `(${number})`;
       for (const command of row) {
@@ -981,7 +1007,16 @@ function referenceInput(node: DocumentNode): string {
       )
         ? node.attrs.numbering
         : (projected?.commands ?? [[]]);
-    value = JSON.stringify([type, node.attrs.environment, projected !== null, commands]);
+    const shared = /^\\begin\{subequations\}\s*(?:\\label\{[^{}]*\})?/u.exec(
+      String(node.attrs.lockedSource ?? ""),
+    )?.[0];
+    value = JSON.stringify([
+      type,
+      node.attrs.environment,
+      projected !== null,
+      commands,
+      ...(shared ? [shared] : []),
+    ]);
   } else if (type === "latexRichPreview" && node.attrs.kind === "table") {
     const raw = latexWithoutComments(String(node.attrs.raw ?? ""));
     const captions = [...raw.matchAll(/\\caption\b/gu)];
