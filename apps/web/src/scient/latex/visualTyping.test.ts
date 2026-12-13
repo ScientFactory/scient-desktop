@@ -194,6 +194,26 @@ describe("reopened typing ownership", () => {
     );
   });
 
+  it("binds a recovered moved item by its origin, or keeps the draft when that is unproved", () => {
+    // The review's probe: [X] Beta moves first; Z is typed into it.
+    const source = "\\begin{enumerate}\n\\item Beta\n\\item[X] Beta\n\\end{enumerate}";
+    const recover = (typed: string) => {
+      const input = structuredClone(projectLatexVisualDocument(source).content);
+      const list = input.content![0]!;
+      list.content!.reverse();
+      list.content![0]!.content![0]!.content![0]!.text = `${typed}Beta`;
+      const draft = parseTypingDraft(
+        `{"baseSource":${JSON.stringify(source)},"content":${serializedVisualDocument(schema.nodeFromJSON(input))}}`,
+      )!;
+      const native = projectLatexVisualDocument(draft.baseSource);
+      const rebound = rebindVisualTypingContent(draft.content, native.content);
+      return rebound && applyLatexVisualDocumentChange(source, native, rebound)?.source;
+    };
+    expect(recover("")).toBe("\\begin{enumerate}\n\\item[X] Beta\n\\item Beta\n\\end{enumerate}");
+    // Z never lands in the other item: unproved, the draft stays for Compare and Copy.
+    expect(recover("Z")).toBeNull();
+  });
+
   it("refuses a recovered split whose hint points to another real item's valid offset", () => {
     const source =
       "\\begin{itemize}\r\n  \\item   First words\r\n\r\n    \\item Keep these bytes\r\n\\end{itemize}";

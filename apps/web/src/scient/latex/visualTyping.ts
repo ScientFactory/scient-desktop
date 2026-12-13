@@ -148,7 +148,15 @@ function listItemOrigins(
     // A live transaction already identifies its item, even when text repeats.
     // Only recovered input needs to rediscover ownership from its semantics.
     let owner = live ? original.findIndex((item) => identity(item) === hint) : -1;
-    if (!live)
+    // A draft stores no item markers: an item moved whole is its origin's when its
+    // content still reads the same.
+    if (!live && group.items.length === 1) {
+      const body = (item: JSONContent) =>
+        latexVisualNodeSignature({ type: item.type!, content: item.content ?? [] });
+      const hinted = original.findIndex((item) => visualNodeOrigin(item) === hint);
+      if (hinted >= 0 && body(original[hinted]!) === body(group.items[0]!)) owner = hinted;
+    }
+    if (!live && owner === -1)
       for (const [index, item] of original.entries()) {
         if (!matchesItemFragments(item, group.items)) continue;
         if (owner !== -1) return null;
@@ -213,11 +221,19 @@ export function rebindVisualTypingContent(
   const baselineList = baseline.type === "bulletList" || baseline.type === "orderedList";
   const originalItems = before ?? baseline;
   // A live edit binds items by origin, so a reorder or a move between lists
-  // keeps each item's own source; recovered input binds by position unless split.
+  // keeps each item's own source; recovered input binds by position unless split or moved.
+  const moved = content.content?.some((item, index) => {
+    const origin = visualNodeOrigin(item);
+    return (
+      typeof origin === "number" &&
+      origin !== visualNodeOrigin(originalItems.content?.[index] ?? {}) &&
+      (originalItems.content ?? []).some((original) => visualNodeOrigin(original) === origin)
+    );
+  });
   const splitOrigins =
     list &&
     baselineList &&
-    (before !== undefined || content.content?.length !== originalItems.content?.length)
+    (before !== undefined || moved || content.content?.length !== originalItems.content?.length)
       ? listItemOrigins(content, originalItems, before !== undefined)
       : undefined;
   if (
