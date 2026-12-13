@@ -29,6 +29,7 @@ import { setLatexEnvironmentOption } from "./latexObjectProperties";
 import {
   latexTableColumns,
   latexTableColumnTypes,
+  latexTableMultirow,
   latexTableWrapper,
   latexTableRowPrefix,
   latexTableRowTerminator,
@@ -2491,9 +2492,17 @@ export function latexVisualTableFormatting(node: JSONContent) {
           );
         if (!command) break;
         let value = requiredArgument(raw, command[0].length);
-        if (command[1] === "multicolumn" || command[1] === "multirow") {
+        if (command[1] === "multicolumn") {
           value = value && requiredArgument(raw, value.next);
           value = value && requiredArgument(raw, value.next);
+        } else if (command[1] === "multirow") {
+          const span = latexTableMultirow(raw, command[0].length - "\\multirow".length);
+          value = span && {
+            source: raw.slice(span.from, span.to),
+            from: span.from,
+            to: span.to,
+            next: span.end,
+          };
         }
         if (!value || raw.slice(value.next).trim()) break;
         if (command[1] === "textbf") format.bold = true;
@@ -2815,8 +2824,18 @@ function parseSpannedTable(
       const rawOffset = prefix + cell.from + cell.source.indexOf(raw);
       const occupied = layout[rowIndex]![column];
       if (occupied) {
-        if (raw || occupied.row === rowIndex) return null;
-        column++;
+        // A row under a span holds an empty cell, or an empty `\multicolumn` placeholder.
+        const placeholder = /^\\multicolumn\s*\{\s*(\d+)\s*\}/u.exec(raw);
+        const format = placeholder && requiredArgument(raw, placeholder[0].length);
+        const content = format && requiredArgument(raw, format.next);
+        const skip =
+          content && !content.source.trim() && !raw.slice(content.next).trim()
+            ? Number(placeholder![1])
+            : raw
+              ? 0
+              : 1;
+        if (!skip || occupied.row === rowIndex || column + skip > width) return null;
+        column += skip;
         continue;
       }
       let from = 0;
@@ -2836,61 +2855,76 @@ function parseSpannedTable(
         const span = requiredArgument(raw, "\\multicolumn".length);
         const format = span && requiredArgument(raw, span.next);
         const content = format && requiredArgument(raw, format.next);
+        // The span's own column format is any single column of the table grammar.
+        const own = format ? latexTableColumns(format.source, types) : null;
         if (
           !span ||
-          !format ||
           !content ||
+          own?.length !== 1 ||
           raw.slice(content.next).trim() ||
-          !/^\d+$/u.test(span.source) ||
-          !/^\|?[lcr]\|?$/u.test(format.source)
+          !/^\s*\d+\s*$/u.test(span.source)
         )
           return null;
         colSpan = Number(span.source);
-        justified = false;
-        alignment = format.source.replace(/\|/gu, "");
-        left = format.source.startsWith("|");
-        right = format.source.endsWith("|");
+        justified = own[0]!.justified;
+        alignment =
+          own[0]!.alignment === "center" ? "c" : own[0]!.alignment === "right" ? "r" : "l";
+        left = own[0]!.left;
+        right = own[0]!.right;
         from = content.from;
         to = content.to;
       }
-      const content = raw.slice(from, to);
-      if (/^\s*\\multirow\b/u.test(content)) {
-        const command = /^\s*\\multirow\b/u.exec(content)!;
-        const span = requiredArgument(raw, from + command[0].length);
-        const size = span && requiredArgument(raw, span.next);
-        const value = size && requiredArgument(raw, size.next);
-        if (
-          !span ||
-          !size ||
-          !value ||
-          raw.slice(value.next, to).trim() ||
-          !/^\d+$/u.test(span.source) ||
-          size.source !== "*"
-        )
-          return null;
-        rowSpan = Number(span.source);
-        from = value.from;
-        to = value.to;
-      }
-      if (colSpan < 1 || column + colSpan > width || rowSpan < 1 || rowIndex + rowSpan > count)
-        return null;
       let background =
         colors[rowIndex] ??
         (columns[column]!.background
           ? latexColorCss(columns[column]!.background, documentColors)
           : null);
-      const cellColor = /^\s*\\cellcolor\b/u.exec(raw.slice(from, to));
-      if (cellColor) {
-        const color = requiredArgument(raw, from + cellColor[0].length);
-        if (!color || !latexColorCss(color.source, documentColors)) return null;
-        background = latexColorCss(color.source, documentColors);
-        from = color.next;
+      let upward = false;
+      for (let prefixes = 0; prefixes < 3; prefixes++) {
+        [from, to] = trimSourceRange(raw, from, to);
+        const cellColor = /^\\cellcolor\b/u.exec(raw.slice(from, to));
+        if (cellColor) {
+          const option = latexSourceArgument(raw, from + cellColor[0].length, "[", "]");
+          const color = requiredArgument(raw, option?.end ?? from + cellColor[0].length);
+          if (!color || !latexColorCss(color.source, documentColors)) return null;
+          background = latexColorCss(color.source, documentColors);
+          from = color.next;
+          continue;
+        }
+        const multirow = rowSpan === 1 ? latexTableMultirow(raw, from) : null;
+        if (!multirow) break;
+        if (raw.slice(multirow.end, to).trim()) return null;
+        rowSpan = Math.abs(multirow.rows);
+        upward = multirow.rows < 0;
+        from = multirow.from;
+        to = multirow.to;
       }
+      // `\multirow{-n}` writes its text in the last row of the span it draws upward.
+      const ownerRow = upward ? rowIndex - rowSpan + 1 : rowIndex;
+      if (upward) {
+        if (ownerRow < 0) return null;
+        for (let r = ownerRow; r < rowIndex; r++)
+          for (let c = column; c < column + colSpan; c++) {
+            const above = layout[r]![c];
+            if (
+              !above ||
+              above.rowSpan !== 1 ||
+              above.column < column ||
+              above.column + above.colSpan > column + colSpan ||
+              rows[r]![above.column] !== ""
+            )
+              return null;
+            layout[r]![c] = null;
+            ranges[r]![above.column] = null;
+            locked[r]![above.column] = null;
+          }
+      }
+      if (colSpan < 1 || column + colSpan > width || ownerRow + rowSpan > count) return null;
       const editable =
         editableTableCell(raw.slice(from, to), from, true) ??
         ({ display: raw.slice(from, to).trim(), from, to, locked: true } as const);
       const geometry: LatexTableCellLayout = {
-        row: rowIndex,
+        row: ownerRow,
         column,
         rowSpan,
         colSpan,
@@ -2903,22 +2937,22 @@ function parseSpannedTable(
         ruleColor,
         justified,
       };
-      for (let r = rowIndex; r < rowIndex + rowSpan; r++) {
+      for (let r = ownerRow; r < ownerRow + rowSpan; r++) {
         for (let c = column; c < column + colSpan; c++) {
           if (layout[r]![c]) return null;
           layout[r]![c] = geometry;
         }
       }
-      rows[rowIndex]![column] = editable.display;
+      rows[ownerRow]![column] = editable.display;
       const offset = body.from + slice.from + rawOffset;
-      if ("locked" in editable) locked[rowIndex]![column] = editable.display;
+      if ("locked" in editable) locked[ownerRow]![column] = editable.display;
       else
-        ranges[rowIndex]![column] = {
+        ranges[ownerRow]![column] = {
           from: offset + editable.from,
           to: offset + editable.to,
           original: editable.display,
         };
-      sources[rowIndex]![column] = {
+      sources[ownerRow]![column] = {
         raw,
         display: editable.display,
         from: editable.from,
@@ -2951,19 +2985,9 @@ function parseSpannedTable(
     for (const [column, cell] of row.entries()) {
       if (!cell) return null;
       if (cell.row !== rowIndex || cell.column !== column) continue;
+      // A rule TeX draws through part of a span is shown only where it covers the whole span.
       const top = rules[rowIndex]!.slice(column, column + cell.colSpan);
       const bottom = rules[rowIndex + cell.rowSpan]!.slice(column, column + cell.colSpan);
-      if (
-        (top.some(Boolean) && !top.every(Boolean)) ||
-        (bottom.some(Boolean) && !bottom.every(Boolean))
-      )
-        return null;
-      for (let r = rowIndex + 1; r < rowIndex + cell.rowSpan; r++)
-        if (
-          rules[r]!.slice(column, column + cell.colSpan).some(Boolean) ||
-          colors[r] !== colors[rowIndex]
-        )
-          return null;
       cell.top = top.every(Boolean);
       cell.bottom = bottom.every(Boolean);
       cell.topColor = ruleColors[rowIndex]!;

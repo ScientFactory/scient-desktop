@@ -447,3 +447,82 @@ describe("column specifications", () => {
     );
   });
 });
+
+describe("spans", () => {
+  const preamble = "\\usepackage{multirow,booktabs,array}";
+  const spanned = [
+    [
+      "\\multicolumn with a decorated format",
+      "\\begin{tabular}{|l|c|r|}\n\\hline\n\\multicolumn{2}{|>{\\bfseries}c||}{Both} & Right\\\\\n\\hline\nA & B & C\\\\\n\\hline\n\\end{tabular}",
+      { row: 0, column: 0, rowSpan: 1, colSpan: 2, alignment: "center" },
+      "Both",
+    ],
+    [
+      "\\multicolumn with a paragraph format",
+      "\\begin{tabular}{lll}\n\\multicolumn{3}{p{4cm}}{Wide text} \\\\\nA & B & C\\\\\n\\end{tabular}",
+      { row: 0, column: 0, rowSpan: 1, colSpan: 3, alignment: "left" },
+      "Wide text",
+    ],
+    [
+      "\\multirow with options and a width",
+      "\\begin{tabular}{ll}\n\\multirow[t]{2}{3cm}[1pt]{Group} & One\\\\\n & Two\\\\\n\\end{tabular}",
+      { row: 0, column: 0, rowSpan: 2, colSpan: 1, alignment: "left" },
+      "Group",
+    ],
+    [
+      "\\multirow inside \\multicolumn",
+      "\\begin{tabular}{lll}\n\\multicolumn{2}{c}{\\multirow{2}{*}{Block}} & One\\\\\n\\multicolumn{2}{c}{} & Two\\\\\n\\end{tabular}",
+      { row: 0, column: 0, rowSpan: 2, colSpan: 2, alignment: "center" },
+      "Block",
+    ],
+    [
+      "an upward \\multirow",
+      "\\begin{tabular}{ll}\n & One\\\\\n\\multirow{-2}{*}{Group} & Two\\\\\n\\end{tabular}",
+      { row: 0, column: 0, rowSpan: 2, colSpan: 1, alignment: "left" },
+      "Group",
+    ],
+    [
+      "a colored \\multirow crossed by a partial rule",
+      "\\begin{tabular}{lll}\n\\toprule\n\\cellcolor{blue!10}\\multirow{2}{*}{Group} & A & B\\\\\n\\cmidrule(l){2-3}\n & C & D\\\\\n\\bottomrule\n\\end{tabular}",
+      { row: 0, column: 0, rowSpan: 2, colSpan: 1, alignment: "left" },
+      "Group",
+    ],
+  ] as const;
+  it.each(spanned)("opens %s as a merged, editable cell", (_name, body, geometry, text) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document(
+        body.replaceAll("\n", eol),
+        `${preamble}\n\\usepackage[table]{xcolor}`,
+        eol,
+      );
+      const { table } = open(source);
+      expect(table.attrs?.sourceMeta.tableLayout[geometry.row][geometry.column]).toMatchObject(
+        geometry,
+      );
+      expect(table.attrs?.rows[geometry.row][geometry.column]).toBe(text);
+      expect(typeInCell(source, geometry.row, geometry.column)).toBe(
+        source.replace(`{${text}}`, `{${text}X}`),
+      );
+    }
+  });
+
+  it("merges and splits with multirow options kept as written", () => {
+    const source = document(
+      "\\begin{tabular}{lll}\nA & B & C\\\\\nD & E & F\\\\\n\\end{tabular}",
+      preamble,
+    );
+    const merged = control(
+      source,
+      { kind: "merge" },
+      {
+        firstRow: 0,
+        lastRow: 1,
+        firstColumn: 0,
+        lastColumn: 1,
+      },
+    );
+    expect(merged).toContain("\\multicolumn{2}{c}{\\multirow{2}{*}{A B D E}}");
+    const withOptions = merged.replace("\\multirow{2}{*}", "\\multirow[t]{2}{*}");
+    expect(control(withOptions, { kind: "split" })).toContain("A B D E & & C\\\\\n & & F");
+  });
+});

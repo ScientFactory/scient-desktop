@@ -409,6 +409,33 @@ export function latexTableRowTerminator(source: string, at: number): number | nu
   return end;
 }
 
+/**
+ * `\multirow[vpos]{rows}[struts]{width}[move]{text}` starting at `at`. A
+ * negative row count spans upward from the row that holds the text.
+ */
+export function latexTableMultirow(source: string, at: number) {
+  if (!/^\\multirow(?![A-Za-z@])/u.test(source.slice(at, at + 10))) return null;
+  let end = at + "\\multirow".length;
+  const option = () => {
+    const value = arg(source, end, "[", "]");
+    if (value) end = value.end;
+  };
+  const required = () => {
+    const value = arg(source, end);
+    if (value) end = value.end;
+    return value;
+  };
+  option();
+  const rows = required();
+  option();
+  const width = rows && required();
+  option();
+  const body = width && arg(source, end);
+  const count = Number(rows?.value.trim());
+  if (!body || !Number.isInteger(count) || count === 0 || Math.abs(count) > 1000) return null;
+  return { rows: count, from: body.from, to: body.to, end: body.end };
+}
+
 export type LatexTableRowRule =
   | { kind: "full"; rule: LatexTableRule }
   | { kind: "partial"; rule: LatexTableRule; first: number; last: number }
@@ -772,16 +799,22 @@ export function editLatexTable(
       const start = from;
       let colSpan = 1,
         rowSpan = 1;
-      for (const name of ["multicolumn", "multirow"]) {
-        if (!source.startsWith(`\\${name}`, from)) continue;
-        const count = arg(source, from + name.length + 1);
+      if (source.startsWith("\\multicolumn", from)) {
+        const count = arg(source, from + "\\multicolumn".length);
         const format = count && arg(source, count.end);
         const body = format && arg(source, format.end);
-        if (!count || !body || body.end !== to || !/^\d+$/u.test(count.value)) return null;
-        if (name === "multicolumn") colSpan = Number(count.value);
-        else rowSpan = Number(count.value);
-        from = body.from;
-        to = body.to;
+        if (!count || !body || body.end !== to || !/^\s*\d+\s*$/u.test(count.value)) return null;
+        colSpan = Number(count.value);
+        from = body.from + /^\s*/u.exec(body.value)![0].length;
+        to = body.to - /\s*$/u.exec(body.value)![0].length;
+      }
+      const multirow = latexTableMultirow(source, from);
+      if (multirow) {
+        // An upward span is kept as written; its rows cannot be regrouped here.
+        if (multirow.end !== to || multirow.rows < 0) return null;
+        rowSpan = multirow.rows;
+        from = multirow.from;
+        to = multirow.to;
       }
       const result = { ...cell, bodyFrom: from, bodyTo: to, start, column, colSpan, rowSpan };
       column += colSpan;
