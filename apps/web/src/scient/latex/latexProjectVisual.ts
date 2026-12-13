@@ -11,6 +11,7 @@ import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPl
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   latexDocumentBoundary,
+  latexOpensConditional,
   latexUncertainLiterals,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -155,15 +156,6 @@ function groupEnd(source: string, from: number): number | null {
 }
 
 /**
- * A TeX conditional opener. Control words beginning with `if` that take a braced
- * argument (`\ifthenelse{`, etoolbox's `\ifdef{`) are ordinary macros, and `\iff` is a
- * relation symbol; neither is closed by `\fi`.
- */
-function opensConditional(name: string, following: string): boolean {
-  return /^if[A-Za-z]*$/u.test(name) && name !== "iff" && !/^\s*\{/u.test(following);
-}
-
-/**
  * Assemble a root and the files it reads, as TeX reads them, with a source map to each file.
  * Only provable include paths are followed; any other include stays in place as the including
  * file's own source, which Visual shows protected.
@@ -189,6 +181,8 @@ export function assembleVisualProject(
   // Literal macro values by name; null once a definition is not provably literal.
   const macros = new Map<string, string | null>();
   let includeOnly: Set<string> | null = null;
+  // Conditionals declared with `\newif` so far.
+  const conditionals = new Set<string>();
   let occurrences = 0;
   const append = (text: string, path: string | null, sourceFrom: number, occurrence: number) => {
     if (text.length === 0) return;
@@ -336,8 +330,11 @@ export function assembleVisualProject(
         continue;
       const rest = clean.slice(after, Math.min(end, after + 4096));
       if (name === "newif") {
-        const declaration = /^\s*\\if[A-Za-z]+/u.exec(rest);
-        if (declaration) skipTo = after + declaration[0].length;
+        const declaration = /^\s*\\(if[A-Za-z]+)/u.exec(rest);
+        if (declaration) {
+          skipTo = after + declaration[0].length;
+          conditionals.add(declaration[1]!);
+        }
         continue;
       }
       if (name === "csname") {
@@ -372,7 +369,7 @@ export function assembleVisualProject(
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
-      if (opensConditional(name, rest)) {
+      if (latexOpensConditional(name, rest, conditionals)) {
         conditional++;
         continue;
       }

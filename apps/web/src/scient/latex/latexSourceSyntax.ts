@@ -132,3 +132,56 @@ export function composeLatexSourcePatches(
     result.push({ start: from, end: source.length, replacement, expected: source.slice(from) });
   return result;
 }
+
+// TeX's own conditionals, and the engine tests packages define with `\newif` or `\let`. Each is
+// closed by `\fi`, whatever follows it.
+const TEX_CONDITIONALS = new Set([
+  "if",
+  "ifcat",
+  "ifnum",
+  "ifdim",
+  "ifodd",
+  "ifvmode",
+  "ifhmode",
+  "ifmmode",
+  "ifinner",
+  "ifvoid",
+  "ifhbox",
+  "ifvbox",
+  "ifx",
+  "ifeof",
+  "iftrue",
+  "iffalse",
+  "ifcase",
+  "ifdefined",
+  "ifcsname",
+  "iffontchar",
+  "ifincsname",
+  "ifpdfprimitive",
+  "ifpdfabsnum",
+  "ifpdfabsdim",
+  "ifabsnum",
+  "ifabsdim",
+  "ifpdf",
+  "ifxetex",
+  "ifluatex",
+  "ifPDFTeX",
+  "ifXeTeX",
+  "ifLuaTeX",
+]);
+
+/**
+ * Whether the control word `\name` opens a conditional closed by `\fi`. TeX's own conditionals
+ * and names declared with `\newif` do, whatever follows them. Another `\if…` name followed by a
+ * brace group is a macro reading arguments (`\ifthenelse{`, etoolbox's `\ifdef{`), and `\iff` is
+ * a relation symbol.
+ */
+export function latexOpensConditional(
+  name: string,
+  following: string,
+  declared?: ReadonlySet<string>,
+): boolean {
+  if (!/^if[A-Za-z@]*$/u.test(name) || name === "iff") return false;
+  if (TEX_CONDITIONALS.has(name) || declared?.has(name)) return true;
+  return !/^\s*\{/u.test(following);
+}

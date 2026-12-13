@@ -1,6 +1,7 @@
 import { latexPackageInventory } from "./latexPackages";
 import {
   latexCommands,
+  latexOpensConditional,
   latexSourceArgument as argument,
   latexWithoutComments,
 } from "./latexSourceSyntax";
@@ -92,6 +93,7 @@ export function latexEnvironmentDeclarations(source: string) {
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
   let depth = 0;
   let conditional = 0;
+  const conditionals = new Set<string>();
   let style: string = "plain";
   let token: RegExpExecArray | null;
   const resolveTitle = (value: string): string | null => {
@@ -165,15 +167,20 @@ export function latexEnvironmentDeclarations(source: string) {
     }
     if (depth !== 0) continue;
     if (command === "newif") {
-      const name = /^\s*\\[A-Za-z]+/u.exec(preamble.slice(tokens.lastIndex));
-      if (name) tokens.lastIndex += name[0].length;
+      const name = /^\s*\\([A-Za-z]+)/u.exec(preamble.slice(tokens.lastIndex));
+      if (name) {
+        tokens.lastIndex += name[0].length;
+        conditionals.add(name[1]!);
+      }
       continue;
     }
-    // `\ifthenelse{` and etoolbox's `\ifdef{` take arguments and no `\fi`; `\iff` is a symbol.
     if (
-      command?.startsWith("if") &&
-      command !== "iff" &&
-      !/^\s*\{/u.test(preamble.slice(tokens.lastIndex, tokens.lastIndex + 64))
+      command &&
+      latexOpensConditional(
+        command,
+        preamble.slice(tokens.lastIndex, tokens.lastIndex + 64),
+        conditionals,
+      )
     ) {
       conditional++;
       continue;

@@ -1074,6 +1074,21 @@ describe("include resolution as TeX reads it", () => {
     expect(projection.blocks.some((block) => block.source === "Last.")).toBe(true);
   });
 
+  it("keeps an include in a skipped branch in place, whatever follows the condition", () => {
+    // The review's probe: `\iffalse{}` is TeX's own condition, not a macro reading `{}`.
+    const root = document(
+      "\\iffalse{}\n\n\\input{a}\n\n\\fi\n\n\\newif\\ifshow\n\\ifshow{\\input{a}}\\fi\n\n\\input{b}",
+    );
+    const { assembled } = assemble("main.tex", {
+      "main.tex": root,
+      "a.tex": "Start.\n",
+      "b.tex": "Shown.\n",
+    });
+    expect(assembled.paths).toEqual(["main.tex", "b.tex"]);
+    expect(assembled.incomplete).toBe(true);
+    expect(assembled.source).not.toContain("Start.");
+  });
+
   it("keeps a missing file's include in place once the file is known not to exist", () => {
     const root = document("Before.\n\n\\include{gone}\n\nAfter.");
     const waiting = assembleVisualProject("main.tex", files({ "main.tex": root }));

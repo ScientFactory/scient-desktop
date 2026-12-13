@@ -22,6 +22,15 @@ describe("theorem-like declarations Visual reads", () => {
     expect(environments.get("remark")).toMatchObject({ style: "remark", counter: null });
   });
 
+  it("reads TeX's own and \\newif conditions as conditions, whatever follows them", () => {
+    const { environments } = declarations(
+      "\\iffalse{}\\newtheorem{claim}{Claim}\\fi\n\\newif\\ifdraft\n\\ifdraft{}\\newtheorem{note}{Note}\\fi\n\\ifthenelse{\\boolean{x}}{}{}\\newtheorem{fact}{Fact}",
+    );
+    expect(environments.has("claim")).toBe(false);
+    expect(environments.has("note")).toBe(false);
+    expect(environments.get("fact")).toMatchObject({ title: "Fact" });
+  });
+
   it("keeps counters it can follow", () => {
     const { environments } = declarations(
       "\\newtheorem{thm}{Theorem}[section]\n\\newtheorem{lemma}[thm]{Lemma}\n\\newtheorem*{claim}{Claim}",

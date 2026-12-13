@@ -5,7 +5,12 @@ import {
   type VisualProjectDocument,
   type VisualProjectFile,
 } from "./latexProjectVisual";
-import { latexDocumentBoundary, latexPreambleEnd, maskLatexSource } from "./latexSourceSyntax";
+import {
+  latexDocumentBoundary,
+  latexOpensConditional,
+  latexPreambleEnd,
+  maskLatexSource,
+} from "./latexSourceSyntax";
 
 /** Declarations a document's other files make for it, read as data and never executed. */
 export interface VisualProjectContext {
@@ -69,6 +74,7 @@ export function readablePackageDeclarations(text: string): string {
   const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
   let depth = 0;
   let conditional = 0;
+  const conditionals = new Set<string>();
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(clean))) {
     if (token[0] === "{" || token[1] === "begingroup") {
@@ -82,15 +88,14 @@ export function readablePackageDeclarations(text: string): string {
     const name = token[1] ?? "";
     const after = token.index + token[0].length;
     if (name === "newif") {
-      const declared = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(after, after + 256));
-      if (declared) tokens.lastIndex = after + declared[0].length;
+      const declared = /^\s*\\([A-Za-z@]+)/u.exec(clean.slice(after, after + 256));
+      if (declared) {
+        tokens.lastIndex = after + declared[0].length;
+        conditionals.add(declared[1]!);
+      }
       continue;
     }
-    if (
-      /^if[A-Za-z@]*$/u.test(name) &&
-      name !== "iff" &&
-      !/^\s*\{/u.test(clean.slice(after, after + 64))
-    ) {
+    if (latexOpensConditional(name, clean.slice(after, after + 64), conditionals)) {
       conditional++;
       continue;
     }

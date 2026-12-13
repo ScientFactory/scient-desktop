@@ -46,6 +46,20 @@ describe("declarations other files make for a document", () => {
   const root =
     "\\documentclass{book}\n\\usepackage{amsmath}\n\\usepackage{notes}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n";
 
+  it("gives no statement heading for a declaration in a package's skipped branch", () => {
+    // The review's probe: the theorem is never declared; the environment is the package's own.
+    const { context, projection } = open("main.tex", {
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\n\\begin{myclaim}Start.\\end{myclaim}\n\\end{document}\n",
+      "notes.sty": "\\iffalse{}\\newtheorem{myclaim}{Claim}\\fi\\newenvironment{myclaim}{}{}\n",
+    });
+    expect(readablePackageDeclarations("\\iffalse{}\\newtheorem{myclaim}{Claim}\\fi")).toBe("");
+    expect(context.paths).toEqual(["notes.sty"]);
+    const claim = projection.blocks.find((block) => block.source.startsWith("\\begin{myclaim}"));
+    // Drawn as the plain environment it is, with no statement heading.
+    expect(claim?.node.attrs?.layout).toMatchObject({ kind: "environment" });
+  });
+
   it("reads a local package's declarations and routes edits only to the file that owns them", () => {
     const { files, document, context, projection } = open("main.tex", {
       "main.tex": root,
