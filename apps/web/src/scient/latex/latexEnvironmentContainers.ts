@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexBlockSwitchRun } from "./latexBlockSwitches";
 import { latexContentWrapper } from "./latexContentLayouts";
+import type { LatexExamSetup } from "./latexExamLists";
 import { latexLanguageDirection } from "./latexLanguage";
 import { inlineLatexLiteral, LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
@@ -63,13 +64,6 @@ const OWNED_ENVIRONMENTS = new Set([
   "lrbox",
   "alltt",
   "comment",
-  "answer",
-  "answers",
-  "solution",
-  "solutions",
-  "sol",
-  "soln",
-  "ans",
   "hide",
   "hidden",
   "ignore",
@@ -119,13 +113,29 @@ const OWNED_ENVIRONMENTS = new Set([
 
 /**
  * Name fragments that announce mathematics, alignments, pictures, floats or literal text, or
- * answers a class may print, replace with blank lines or a box, or leave out (exam's
- * `solutionorlines` prints lines and drops its body without `answers`).
+ * answers a class may print, replace with blank lines or a box, or leave out. The solutions
+ * `solutionContainer` knows are drawn as solution boxes instead.
  */
 const OWNED_NAME =
   /solution|answer|verbatim|listing|minted|code|comment|filecontents|tabular|tabu$|tblr|array|matrix|table|figure|float|picture|tikz|pgf|plot|axis|circuit|equation|eqn|align|gather|multline|math|split|cases|dmath|dgroup|dseries|ieee|sage|python|luacode|^lua|^py|frame$/iu;
 
-type DefinitionKind = "plain" | "opaque" | "statement";
+/**
+ * `elsewhere`: a wrapper whose body TeX writes to a file or skips (`\Newassociation`,
+ * `\excludecomment`), so it does not print where it stands.
+ */
+type DefinitionKind = "plain" | "opaque" | "statement" | "elsewhere";
+
+/** The exam class's solutions: printed with answers, otherwise blank space, lines, a box or a grid. */
+const EXAM_SOLUTIONS = new Set([
+  "solution",
+  "solutionorlines",
+  "solutionorbox",
+  "solutionordottedlines",
+  "solutionorgrid",
+]);
+
+/** Names books and classes give solutions and answers. */
+const ANSWER_NAMES = new Set(["solution", "solutions", "answer", "answers", "sol", "soln", "ans"]);
 
 /** An opening argument: `o` an optional `[…]`, `m` a mandatory braced group. */
 type ArgumentKind = "o" | "m";
@@ -173,7 +183,7 @@ const DEFINITIONS: Readonly<
   renewtcblisting: "opaque",
   NewTCBListing: "opaque",
   DeclareTCBListing: "opaque",
-  excludecomment: "opaque",
+  excludecomment: "elsewhere",
   specialcomment: "opaque",
   generalcomment: "opaque",
   includecomment: "none",
@@ -317,7 +327,7 @@ export function latexEnvironmentContainerDefinitions(
   for (const match of source.matchAll(
     /\\[Nn]ewassociation\s*\{([A-Za-z@]+\*?)\}\s*\{([A-Za-z@]+\*?)\}/gu,
   )) {
-    collected.set(match[1]!, opaque);
+    collected.set(match[1]!, { ...opaque, kind: "elsewhere" });
     collected.set(match[2]!, opaque);
   }
   // \def\name or \let\name together with \endname defines an environment by hand.
@@ -498,6 +508,8 @@ function ordinaryBody(body: string): boolean {
 
 export interface LatexEnvironmentContainerRange {
   readonly environment: string;
+  /** A solution or answer, and whether it prints here: null when that is unknown. */
+  readonly solution?: { readonly printed: boolean | null };
   /** Body start: the opening line and its arguments end here. */
   readonly from: number;
   /** Body end: the `\end{…}` line starts here. */
@@ -593,12 +605,14 @@ function boundOpening(
 export function latexEnvironmentContainer(
   source: string,
   definitions?: ReadonlyMap<string, LatexEnvironmentDefinition>,
+  exam?: LatexExamSetup | null,
 ): LatexEnvironmentContainerRange | null {
   const opening = /^\\begin\{([A-Za-z@]+\*?)\}/u.exec(source);
   if (!opening) return null;
   const environment = opening[1]!;
-  if (latexEnvironmentIsOwned(environment)) return null;
-  const definition = definitions?.get(environment);
+  const solution = solutionContainer(environment, definitions, exam);
+  if (!solution && latexEnvironmentIsOwned(environment)) return null;
+  const definition = solution?.definition ?? definitions?.get(environment);
   if (definition && definition.kind !== "plain") return null;
   const closing = `\\end{${environment}}`;
   if (!source.endsWith(closing) || environmentEnd(source, 0) !== source.length) return null;
@@ -611,10 +625,36 @@ export function latexEnvironmentContainer(
   if (!ordinaryBody(body)) return null;
   return {
     environment,
+    ...(solution ? { solution: { printed: solution.printed } } : {}),
     from,
     to,
     arguments: latexWithoutComments(source.slice(opening[0].length, from)).trim(),
   };
+}
+
+/**
+ * A solution or answer Visual can draw as a box: exam's solutions, which print only with
+ * answers and take the space they leave; or a common answer name the document declares as a
+ * plain wrapper, sends elsewhere, or leaves to its class or a package.
+ */
+function solutionContainer(
+  environment: string,
+  definitions: ReadonlyMap<string, LatexEnvironmentDefinition> | undefined,
+  exam: LatexExamSetup | null | undefined,
+): { definition: LatexEnvironmentDefinition; printed: boolean | null } | null {
+  const declared = definitions?.get(environment);
+  if (exam && EXAM_SOLUTIONS.has(environment) && !declared)
+    return {
+      definition: { kind: "plain", signature: ["o"], spacedOptional: true },
+      printed: exam.answers,
+    };
+  if (!ANSWER_NAMES.has(environment)) return null;
+  if (!declared)
+    return { definition: { kind: "plain", signature: null, spacedOptional: true }, printed: null };
+  if (declared.kind === "plain") return { definition: declared, printed: true };
+  if (declared.kind === "elsewhere")
+    return { definition: { ...declared, kind: "plain" }, printed: false };
+  return null;
 }
 
 const SIZE_COMMAND =
@@ -654,6 +694,10 @@ export function latexEnvironmentContainerLayout(
   return {
     kind: LATEX_ENVIRONMENT_CONTAINER,
     ...(size && size !== "normalsize" ? { size } : {}),
+    // A solution is its own kind of box; one the document does not print here is muted.
+    ...(range.solution
+      ? { solution: true, ...(range.solution.printed === false ? { hidden: true } : {}) }
+      : {}),
     // Lengths of the wrapper source, which body edits never change.
     opening: range.from,
     closing: source.length - range.to,

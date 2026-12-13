@@ -291,3 +291,115 @@ describe("exam questions, parts and choices", () => {
     }
   });
 });
+
+const boxes = (node: JSONContent): JSONContent[] =>
+  (node.type === "latexScientific" && node.attrs?.layout?.kind === "environment"
+    ? [node]
+    : []
+  ).concat((node.content ?? []).flatMap(boxes));
+
+describe("solutions and answers", () => {
+  it("edits a solution inside a question or part, with a list of its own", () => {
+    const body = `\\begin{questions}
+\\question Describe each.
+\\begin{parts}
+\\part $x+y=1$
+\\begin{solution}[1.5in]
+This is a line.
+\\end{solution}
+\\end{parts}
+\\begin{solution}
+\\begin{parts}
+\\item Leading is $x$.
+\\part Free is $y$.
+\\end{parts}
+\\end{solution}
+\\end{questions}`;
+    for (const [options, documentClass] of [
+      ["answers", "exam"],
+      ["noanswers", "exam"],
+      ["answers", "examjh"],
+    ] as const) {
+      const source = exam(body, options, "", documentClass);
+      expectUnchanged(source);
+      expectNarrow(source, "a line", "a straight line");
+      expectNarrow(source, "Free is", "Free are");
+    }
+  });
+
+  const QUESTION = `\\begin{questions}
+\\question Prove that $\\sqrt{2}$ is irrational.
+\\begin{solutionorlines}[4cm]
+Suppose $\\sqrt2=p/q$ in lowest terms.
+\\end{solutionorlines}
+\\question Name a prime.
+\\begin{solution}
+Two.
+\\end{solution}
+\\end{questions}`;
+
+  it("draws exam's solutions as boxes, muted when answers do not print", () => {
+    for (const [options, preamble, hidden] of [
+      ["noanswers", "", true],
+      ["", "", true],
+      ["answers", "", false],
+      ["answers", "\\noprintanswers\n", true],
+      ["", "\\printanswers\n", false],
+    ] as const) {
+      const projection = expectUnchanged(exam(QUESTION, options, preamble));
+      expect(raws(projection.content)).toEqual([]);
+      expect(
+        boxes(projection.content).map((box) => [box.attrs?.environment, box.attrs?.layout]),
+      ).toEqual([
+        [
+          "solutionorlines",
+          {
+            kind: "environment",
+            solution: true,
+            ...(hidden ? { hidden: true } : {}),
+            opening: "\\begin{solutionorlines}[4cm]".length,
+            closing: "\\end{solutionorlines}".length,
+            label: "[4cm]",
+          },
+        ],
+        [
+          "solution",
+          {
+            kind: "environment",
+            solution: true,
+            ...(hidden ? { hidden: true } : {}),
+            opening: "\\begin{solution}".length,
+            closing: "\\end{solution}".length,
+            label: "",
+          },
+        ],
+      ]);
+    }
+  });
+
+  it("edits a solution's text narrowly and keeps its space argument", () => {
+    const source = exam(QUESTION, "noanswers");
+    expectNarrow(source, "lowest terms", "least terms");
+    expectNarrow(source, "Two.", "Three.");
+  });
+
+  it("draws a common answer name as a solution box by what the document says of it", () => {
+    const body = "\\begin{answer}\nIt is $4$.\n\\end{answer}";
+    const layout = (preamble: string) =>
+      boxes(projectLatexVisualDocument(exam(body, "", preamble, "article")).content)[0]?.attrs
+        ?.layout;
+    expect(layout("")).toMatchObject({ solution: true });
+    expect(layout("")).not.toHaveProperty("hidden");
+    expect(layout("\\newenvironment{answer}{\\par\\textbf{Answer.} }{}\n")).not.toHaveProperty(
+      "hidden",
+    );
+    expect(layout("\\usepackage{answers}\n\\Newassociation{answer}{Ans}{ans}\n")).toMatchObject({
+      solution: true,
+      hidden: true,
+    });
+    expect(layout("\\usepackage{comment}\n\\excludecomment{answer}\n")).toMatchObject({
+      hidden: true,
+    });
+    expectNarrow(exam(body, "", "", "article"), "It is", "That is");
+  });
+});

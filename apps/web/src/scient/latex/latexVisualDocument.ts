@@ -2422,8 +2422,15 @@ function patchedDisplayMathBody(
  * in place; a formula whose text cannot be located refuses the edit (null)
  * rather than rewriting its wrapper.
  */
-function patchedChildBlock(block: LatexVisualSourceBlock, child: JSONContent): string | null {
+function patchedChildBlock(
+  block: LatexVisualSourceBlock,
+  child: JSONContent,
+  setup?: LatexVisualSetup,
+): string | null {
   if (latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child)) return block.source;
+  // A box in a list reads its body with the document's declarations, as projection did.
+  if (setup && block.node.type === "latexScientific" && child.attrs?.layout)
+    return patchPageLayoutStructure(block.source, child, setup, null);
   if (block.node.type === "latexDisplayMath" && child.type === "latexDisplayMath") {
     if (block.node.attrs?.numberingSource)
       return serializeNumberedMath(
@@ -2479,7 +2486,7 @@ function patchedBlockquote(
     return undefined;
   const patches: { from: number; to: number; value: string }[] = [];
   for (const [index, child] of projected.blocks.entries()) {
-    const value = patchedChildBlock(child, after[index]!);
+    const value = patchedChildBlock(child, after[index]!, setup);
     if (value === null) return null;
     if (value !== child.source) patches.push({ from: child.from, to: child.to, value });
   }
@@ -6083,7 +6090,7 @@ function parseEnvironmentContainer(
   setup: LatexVisualSetup,
 ): JSONContent | null {
   if (depth >= 32) return null;
-  const range = latexEnvironmentContainer(source, setup.environmentDefinitions);
+  const range = latexEnvironmentContainer(source, setup.environmentDefinitions, setup.exam);
   if (
     !range ||
     SCIENTIFIC_ENVIRONMENTS.has(range.environment) ||
@@ -6112,12 +6119,14 @@ function patchEnvironmentContainer(
   setup: LatexVisualSetup,
   rootSource: string | null,
 ): string | null {
-  const range = latexEnvironmentContainer(raw, setup.environmentDefinitions);
+  const range = latexEnvironmentContainer(raw, setup.environmentDefinitions, setup.exam);
+  // Whether a solution prints is read from the whole document, which a block in a list is
+  // written without; it changes no bytes.
+  const shape = (layout: unknown) => JSON.stringify({ ...(layout as object), hidden: undefined });
   if (
     !range ||
     next.attrs?.environment !== range.environment ||
-    JSON.stringify(next.attrs.layout) !==
-      JSON.stringify(environmentContainerLayout(raw, range, setup))
+    shape(next.attrs.layout) !== shape(environmentContainerLayout(raw, range, setup))
   )
     return null;
   const body = raw.slice(range.from, range.to);
@@ -10868,6 +10877,7 @@ function serializeLosslessList(
   node: JSONContent,
   original?: JSONContent,
   onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  setup?: LatexVisualSetup,
 ): string | null {
   const meta = (original?.attrs?.sourceMeta ?? node.attrs?.sourceMeta) as
     | LatexListSource
@@ -11021,9 +11031,11 @@ function serializeLosslessList(
             : display !== undefined
               ? display
               : block && ["bulletList", "orderedList"].includes(child.type ?? "")
-                ? serializeLosslessList(child, block.node)
+                ? serializeLosslessList(child, block.node, undefined, setup)
                 : (joinedListParagraphSource(authoredParagraphs, child, claimedUnits) ??
-                  (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
+                  (block
+                    ? patchedChildBlock(block, child, setup)
+                    : serializeLatexVisualBlock(child)));
       if (value === null) return null;
       const previousBlock = range?.blocks[before - 1];
       const gap =
@@ -12822,6 +12834,7 @@ function planLatexVisualDocumentChange(
                 listPatches = patches;
               }
             : undefined,
+          setup,
         );
       if (
         node.type === "latexRichPreview" &&

@@ -20,10 +20,13 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
   const letter = node.attrs.layout?.letter as
     | { address: string | null; date: string | null; recipient: string }
     | undefined;
+  const solution = node.attrs.layout?.solution === true;
   return (
     <NodeViewWrapper
       className="scient-latex-environment-container"
       data-environment={environment}
+      data-latex-solution={solution ? "" : undefined}
+      data-latex-hidden={solution && node.attrs.layout?.hidden === true ? "" : undefined}
       style={
         size
           ? ({

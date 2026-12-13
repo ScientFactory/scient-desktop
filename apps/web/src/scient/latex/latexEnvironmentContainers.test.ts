@@ -153,7 +153,6 @@ describe("generic environment containers", () => {
       "\\begin{myverbatim}\n#include <x>\n\\end{myverbatim}",
       "\\begin{odd}\nunbalanced { group\n\\end{odd}",
       "\\begin{odd}\n\\catcode`\\@=11 text\n\\end{odd}",
-      "\\begin{answer}\nHidden here.\n\\end{answer}",
       "\\begin{circuitikz}\n\\draw (0,0) -- (1,1);\n\\end{circuitikz}",
     ]) {
       const projection = projectLatexVisualDocument(document(body));
@@ -188,7 +187,7 @@ describe("generic environment containers", () => {
       tabbox: "opaque",
       collected: "opaque",
       snippet: "opaque",
-      solutionx: "opaque",
+      solutionx: "elsewhere",
       grab: "opaque",
       note: "plain",
     });
@@ -578,18 +577,26 @@ describe("bodies Visual cannot read as text", () => {
 });
 
 describe("answers a class may hide", () => {
-  it("keeps exam solution variants and lists as source", () => {
+  it("shows exam's solutions as muted solution boxes when answers do not print", () => {
     for (const environment of [
+      "solution",
       "solutionorlines",
       "solutionorbox",
       "solutionordottedlines",
       "solutionorgrid",
-      "TheSolution",
-      "solutionbox",
-      "myanswer",
-      "questions",
-      "choices",
     ]) {
+      const source = `\\documentclass[noanswers]{exam}\n\\begin{document}\n\\begin{${environment}}[2in]\nSecret.\n\\end{${environment}}\n\\end{document}\n`;
+      const [box] = containers(projectLatexVisualDocument(source).content);
+      expect(box?.attrs?.layout, environment).toMatchObject({
+        solution: true,
+        hidden: true,
+        label: "[2in]",
+      });
+    }
+  });
+
+  it("keeps other answer-like names and exam's lists without items as source", () => {
+    for (const environment of ["TheSolution", "solutionbox", "myanswer", "questions", "choices"]) {
       const source = `\\documentclass[noanswers]{exam}\n\\begin{document}\n\\begin{${environment}}[2in]\nSecret.\n\\end{${environment}}\n\\end{document}\n`;
       const projection = projectLatexVisualDocument(source);
       expect(containers(projection.content), environment).toHaveLength(0);

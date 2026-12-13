@@ -6,6 +6,17 @@
   padding-inline-start: 0.7em;
   border-inline-start: 1px solid rgb(99 117 138 / 0.32);
 }
+/* A solution or answer: a box of its own, so it never reads as the paper's ordinary text. */
+.scient-latex-environment-container[data-latex-solution] {
+  padding: 0.35em 0.7em 0.5em;
+  border: 1px dashed rgb(47 133 90 / 0.5);
+  border-radius: 4px;
+  background: rgb(47 133 90 / 0.05);
+}
+/* One the document does not print here (no answers, written to a file) is muted. */
+.scient-latex-environment-container[data-latex-hidden] {
+  opacity: 0.6;
+}
 .scient-latex-environment-label {
   font: 10px/1.4 var(--font-sans);
   color: #7a8899;
