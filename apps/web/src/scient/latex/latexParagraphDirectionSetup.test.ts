@@ -82,6 +82,28 @@ describe("paragraph direction setup", () => {
       expect(prepareLatexParagraphDirectionSetup(source)).toEqual({ source, patches: [] });
     },
   );
+  it("sets up direction with insertions, never a replacement of existing bytes", () => {
+    const source = document("\\usepackage{hyperref}\n");
+    const body = "Body. % !TEX program = pdflatex";
+    const projection = projectLatexVisualDocument(source);
+    const next = projectLatexVisualDocument(
+      source.replace(body, `\\begin{RTL}\n${body}\n\\end{RTL}`),
+    ).content;
+    const result = applyLatexVisualDocumentChange(source, projection, next)!;
+    expect(result.source).toBe(
+      "% !TEX program = xelatex\n" +
+        source
+          .replace("\\begin{document}", "\\usepackage{bidi}\n\\begin{document}")
+          .replace(body, `\\begin{RTL}\n${body}\n\\end{RTL}`),
+    );
+    expect(result.edit.patches.every((patch) => patch.start === patch.end)).toBe(true);
+    expect(result.edit.patches.map((patch) => patch.replacement)).toEqual([
+      "% !TEX program = xelatex\n",
+      "\\usepackage{bidi}\n",
+      "\\begin{RTL}\n",
+      "\n\\end{RTL}",
+    ]);
+  });
   it("requests setup only for new or changed directions, rather than ordinary text edits", () => {
     const before = projectLatexVisualDocument("\\begin{LTR}\nBefore.\n\\end{LTR}").content.content!;
     const typed = projectLatexVisualDocument("\\begin{LTR}\nTyped.\n\\end{LTR}").content.content!;

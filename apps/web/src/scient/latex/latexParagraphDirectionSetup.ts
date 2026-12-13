@@ -1,10 +1,9 @@
 import type { JSONContent } from "@tiptap/core";
-import type { DocumentSourcePatch } from "@scientfactory/scient-document";
 import {
-  declaredLatexCompiler,
-  latexCompilerDeclaration,
-  updateLatexCompilerSource,
-} from "./latexCompiler";
+  applyDocumentSourcePatches,
+  type DocumentSourcePatch,
+} from "@scientfactory/scient-document";
+import { declaredLatexCompiler, latexCompilerDeclaration } from "./latexCompiler";
 import { latexDocumentLanguage } from "./latexLanguage";
 import { latexPackageInventory } from "./latexPackages";
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
@@ -35,7 +34,12 @@ export function introducesLatexParagraphDirection(
   return [...count(next)].some(([direction, total]) => total > (before.get(direction) ?? 0));
 }
 
-/** Direction uses the matching Unicode engine without changing language or fonts. */
+/**
+ * Direction uses the matching Unicode engine without changing language or fonts. Setup is
+ * two insertions: the package before `\begin{document}` and, only where no engine is
+ * named, an engine line at the top. A named engine is the author's: pdfLaTeX, which cannot
+ * set bidi, and any engine Scient does not recognise refuse the change instead.
+ */
 export function prepareLatexParagraphDirectionSetup(source: string): {
   source: string;
   patches: readonly DocumentSourcePatch[];
@@ -49,21 +53,29 @@ export function prepareLatexParagraphDirectionSetup(source: string): {
   );
   const declared = latexCompilerDeclaration(source);
   const compiler = declaredLatexCompiler(source);
-  // A declared engine is the author's: Visual writes one only where none is named, and
-  // refuses rather than switch pdfLaTeX, which cannot set bidi, or an engine it does not know.
   if (!boundary || (declared !== null && (compiler === null || compiler === "pdflatex")))
     return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
-  const preamble = source.slice(0, boundary.from);
-  // bidi patches packages already loaded, so add it after the existing preamble.
-  let prepared =
-    preamble +
-    (preamble.endsWith("\n") ? "" : eol) +
-    (compiler === "lualatex" ? "\\usepackage{luabidi}" : "\\usepackage{bidi}") +
-    eol;
-  if (compiler === null) prepared = updateLatexCompilerSource(prepared, "xelatex");
-  return {
-    source: prepared + source.slice(boundary.from),
-    patches: [{ start: 0, end: boundary.from, expected: preamble, replacement: prepared }],
-  };
+  const patches: DocumentSourcePatch[] = [];
+  if (declared === null) {
+    const top = source.startsWith("\uFEFF") ? 1 : 0;
+    patches.push({
+      start: top,
+      end: top,
+      expected: "",
+      replacement: `% !TEX program = xelatex${eol}`,
+    });
+  }
+  // bidi patches packages already loaded, so it goes after the existing preamble.
+  const at = boundary.from;
+  patches.push({
+    start: at,
+    end: at,
+    expected: "",
+    replacement:
+      (at === 0 || source[at - 1] === "\n" ? "" : eol) +
+      (compiler === "lualatex" ? "\\usepackage{luabidi}" : "\\usepackage{bidi}") +
+      eol,
+  });
+  return { source: applyDocumentSourcePatches(source, patches), patches };
 }

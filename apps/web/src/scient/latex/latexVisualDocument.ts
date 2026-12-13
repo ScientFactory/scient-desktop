@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { latexWrappingPatches } from "./latexWrappingPatches";
 import {
   introducesLatexParagraphDirection,
   latexParagraphDirectionSupported,
@@ -13880,9 +13881,7 @@ function planLatexVisualDocumentChange(
           const patch = latexOwnedSourcePatch(source, block.from, block.to, value);
           return patch ? [patch] : [];
         })
-      : bodyPatch
-        ? [bodyPatch]
-        : [];
+      : (latexWrappingPatches(source, from, to, replacement) ?? (bodyPatch ? [bodyPatch] : []));
   const edit: LatexSourceEdit = {
     source,
     patches: [...preamblePatches, ...bodyPatches],
