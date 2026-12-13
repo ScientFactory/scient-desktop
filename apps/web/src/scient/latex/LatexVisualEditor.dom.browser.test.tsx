@@ -751,6 +751,49 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body));
   });
 
+  it("allows list changes that keep every referenced number, and no others", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: a label on A blocked Bullet list and No list for Alpha alone.
+    const body =
+      "\\begin{enumerate}\n\\item A\\label{a}\n\\item Alpha\n\\item C\n\\end{enumerate}\n\nSee \\ref{a}.";
+    await mount(_fixture, body, "\\usepackage{enumitem}\n");
+    const alpha = textPosition(_fixture, "Alpha");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: alpha, to: alpha + 5 }));
+    for (const choice of ["Bullet list", "No list"]) {
+      const row = await openMenu(_fixture, "List: Numbered", [choice]);
+      expect(row.getAttribute("aria-disabled"), choice).not.toBe("true");
+    }
+    // The whole list, with A in it, would lose A's number.
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "A") + 1));
+    const bullets = await openMenu(_fixture, "List: Numbered", ["Bullet list"]);
+    expect(bullets.getAttribute("aria-disabled")).toBe("true");
+    await chooseMenu(_fixture, "List: Numbered", ["No list"]);
+    expect(current).toBe(
+      tex(body).replace("\\begin{document}", "\\usepackage{enumitem}\n\\begin{document}"),
+    );
+  });
+
+  it("keeps a referenced heading numbered", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: switching numbering off wrote \section* with the label kept.
+    const body = "\\section{Alpha}\\label{s}\n\nSee \\ref{s}.";
+    await mount(_fixture, body);
+    await act(() =>
+      editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha") + 1),
+    );
+    const numbered = await openMenu(_fixture, "Text", ["Paragraph style", "Numbered headings"]);
+    expect(numbered.getAttribute("aria-disabled")).toBe("true");
+    await act(() => numbered.click());
+    await advance();
+    expect(current).toBe(tex(body));
+  });
+
   it("disables a paragraph style it cannot write exactly, and leaves that prefix literal", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

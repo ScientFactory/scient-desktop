@@ -450,7 +450,7 @@ import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
 import { latexPastedTableSlice } from "./latexPastedTables";
 import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
-import { latexNumbersReferencedLabel } from "./latexNumberedLabels";
+import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -8703,6 +8703,18 @@ function LatexVisualEditorReady(
         : findController.configureFind({ query: "", caseSensitive: false, wholeWord: false }),
     onLeave: () => editor?.commands.focus(undefined, { scrollIntoView: false }),
   };
+  // Whether Visual would write `doc` as an edit of the document: its plan, without writing it.
+  const plans = (doc: ProseMirrorNode) =>
+    applyLatexVisualDocumentChange(
+      currentSource.current,
+      projection.current,
+      visualDocumentJson(doc),
+      {
+        rootSource: currentSnapshot.current.rootSource ?? null,
+        setupSource: currentSetupSource.current,
+        allowRootUpdates: props.canEditRoot === true,
+      },
+    ) !== null;
   const textStyle = useEditorState({
     editor,
     selector: ({ editor: current }) => ({
@@ -8714,6 +8726,20 @@ function LatexVisualEditorReady(
       numbered: current?.isActive("heading")
         ? current.getAttributes("heading").unnumbered !== true
         : null,
+      // The numbering switch for the selected heading, as its plan allows.
+      switchable: (() => {
+        const $from = current?.state.selection.$from;
+        const heading = $from?.parent;
+        if (!current || !$from || heading?.type.name !== "heading") return true;
+        if (!currentSource.current.includes("\\label")) return true;
+        const unnumbered = heading.attrs.unnumbered !== true;
+        return plans(
+          current.state.tr.setNodeMarkup($from.before(), undefined, {
+            ...heading.attrs,
+            unnumbered,
+          }).doc,
+        );
+      })(),
     }),
   });
 
@@ -8729,20 +8755,20 @@ function LatexVisualEditorReady(
     editor,
     selector: ({ editor: current }) => {
       if (!current) return current;
-      // Bullets or no list would drop the number a reference prints.
+      // A list change can move a label only in a list that holds one: there its plan decides.
       const block = current.state.doc.maybeChild(current.state.selection.$from.index(0));
-      const numbered = latexNumbersReferencedLabel(
-        projection.current,
-        projection.current.blocks.findIndex((entry) => entry.id === block?.attrs.sourceId),
-      );
+      const labelled = projection.current.blocks
+        .find((entry) => entry.id === block?.attrs.sourceId)
+        ?.source.includes("\\label");
+      const check = labelled ? plans : false;
       return {
         type: selectedLatexListType(current.state),
         available: {
-          bulletList: !numbered && changeLatexList(current, "bulletList", false),
-          orderedList: changeLatexList(current, "orderedList", false),
-          description: changeLatexList(current, "description", false),
+          bulletList: changeLatexList(current, "bulletList", check),
+          orderedList: changeLatexList(current, "orderedList", check),
+          description: changeLatexList(current, "description", check),
         },
-        canRemove: !numbered && changeLatexList(current, null, false),
+        canRemove: changeLatexList(current, null, check),
         canIndent: current.can().sinkListItem("listItem"),
         canOutdent: current.can().liftListItem("listItem"),
       };
@@ -9387,6 +9413,11 @@ function LatexVisualEditorReady(
     }
     if (!edit.patches.length && !edit.root?.patches.length) return true;
     const source = applyDocumentSourcePatches(edit.source, edit.patches);
+    // A referenced label that stays keeps what numbers it, whatever wrote the edit.
+    if (latexMovesReferencedLabel(edit.source, source, edit.patches)) {
+      if (!quiet) setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
     const setup = currentSetupSource.current === edit.source ? source : currentSetupSource.current;
     const projected = projectLatexVisualDocument(source, 0, setup);
     const content = editor.schema.nodeFromJSON(projected.content).content;
@@ -11359,6 +11390,7 @@ function LatexVisualEditorReady(
     if (editor) return registerLatexSourcePieceApply(editor, applySourcePiece);
   }, [editor, applySourcePiece]);
   const headingNumbered = textStyle?.numbered ?? newHeadingNumbered;
+  const headingSwitchable = textStyle?.switchable ?? true;
   // Icons follow the depth of the heading in this document class, as in the Markdown bar.
   const headingIcons = [Heading1, Heading2, Heading3, Heading4, Heading5, Heading6];
   const headingIcon = (level: number) => {
@@ -11418,7 +11450,7 @@ function LatexVisualEditorReady(
       <MenuCheckboxItem
         variant="switch"
         checked={headingNumbered}
-        disabled={textReadOnly}
+        disabled={textReadOnly || !headingSwitchable}
         closeOnClick={false}
         onCheckedChange={(numbered) => {
           if (textReadOnly) return;

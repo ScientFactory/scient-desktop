@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { JSONContent } from "@tiptap/core";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { latexBlockUnwrapEdit } from "./latexBlockConversion";
+import { latexMovesReferencedLabel } from "./latexLabelOwners";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+const document = (body: string, preamble = "") =>
+  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+
+function change(body: string, edit: (blocks: JSONContent[]) => JSONContent[]) {
+  const source = document(body);
+  const projection = projectLatexVisualDocument(source);
+  const content = edit(structuredClone(projection.content.content ?? []));
+  return applyLatexVisualDocumentChange(source, projection, { type: "doc", content })?.source;
+}
+/** Paragraph on block `index`, as the menu writes it. */
+function paragraph(body: string, index = 0, preamble = "") {
+  const source = document(body, preamble);
+  const projection = projectLatexVisualDocument(source);
+  const edit = latexBlockUnwrapEdit({ projection, setup: source }, { index, count: 1 });
+  return edit ? applyDocumentSourcePatches(edit.source, edit.patches) : null;
+}
+const isLabel = (node: JSONContent) => node.attrs?.name === "label";
+/** Item `at` of the list's inline content. */
+const itemText = (list: JSONContent, at: number) => list.content![at]!.content![0]!.content!;
+
+describe("a referenced label keeps what numbers it", () => {
+  const listed = "\\begin{enumerate}\n\\item A\n\\item Alpha\\label{s}\n\\end{enumerate}";
+
+  it("refuses a move of the label away from its item, and the lift of its item", () => {
+    // The review's probe: dropped after Next., the label printed the section's number.
+    const moved = change(`\\section{First}\n${listed}\n\nNext. See \\ref{s}.`, (blocks) => {
+      const [, list, next] = blocks;
+      const text = itemText(list!, 1);
+      const label = text.splice(text.findIndex(isLabel), 1)[0]!;
+      next!.content!.splice(1, 0, label);
+      return blocks;
+    });
+    expect(moved).toBeUndefined();
+    const lift = ([list, ...rest]: JSONContent[]) => [
+      { ...list!, content: list!.content!.slice(0, 1) },
+      ...list!.content![1]!.content!,
+      ...rest,
+    ];
+    expect(change(`${listed}\n\nSee \\ref{s}.`, lift)).toBeUndefined();
+    // With other files unknown, any label may be referenced.
+    expect(change(`${listed}\n\n\\input{other}`, lift)).toBeUndefined();
+    expect(change(`${listed}\n\nNext.`, lift)).toBe(
+      document("\\begin{enumerate}\n\\item A\n\\end{enumerate}\n\nAlpha\\label{s}\n\nNext."),
+    );
+  });
+
+  it("leaves removing the label itself, and typing beside it, to the person", () => {
+    const body = `${listed}\n\nNext. See \\ref{s}.`;
+    const cut = change(body, (blocks) => {
+      const text = itemText(blocks[0]!, 1);
+      text.splice(text.findIndex(isLabel), 1);
+      return blocks;
+    });
+    expect(cut).toBe(document(body.replace("\\label{s}", "")));
+    expect(
+      change(body, (blocks) => {
+        itemText(blocks[0]!, 1)[0]!.text = "Alphas";
+        return blocks;
+      }),
+    ).toBe(document(body.replace("Alpha", "Alphas")));
+  });
+
+  it("lifts or converts another item while the labelled one keeps its number", () => {
+    // The review's probe: a label on A blocked changes to Alpha alone.
+    const body = "\\begin{enumerate}\n\\item A\\label{a}\n\\item Alpha\n\\item C\n\\end{enumerate}";
+    const referenced = `${body}\n\nSee \\ref{a}.`;
+    const bullets = change(referenced, ([list, ...rest]) => [
+      { ...list!, content: list!.content!.slice(0, 1) },
+      { type: "bulletList", content: list!.content!.slice(1, 2) },
+      {
+        ...list!,
+        attrs: { ...list!.attrs, sourceId: null, start: 3 },
+        content: list!.content!.slice(2),
+      },
+      ...rest,
+    ]);
+    expect(bullets).toContain("\\begin{itemize}\n\\item Alpha\n\\end{itemize}");
+    expect(
+      change(referenced, ([list, ...rest]) => [{ ...list!, type: "bulletList" }, ...rest]),
+    ).toBeUndefined();
+  });
+
+  it("refuses an unnumbered heading or Paragraph where the label belongs to the heading", () => {
+    const unnumbered = (body: string) =>
+      change(body, ([heading, ...rest]) => [
+        { ...heading!, attrs: { ...heading!.attrs, unnumbered: true } },
+        ...rest,
+      ]);
+    // The review's probes: \section* and Paragraph left the reference without a number.
+    expect(unnumbered("\\section{Alpha}\\label{s}\n\nSee \\ref{s}.")).toBeUndefined();
+    expect(unnumbered("\\section{Alpha}\\label{s}\n\nNo reference.")).toBe(
+      document("\\section*{Alpha}\\label{s}\n\nNo reference."),
+    );
+    expect(paragraph("\\section{Alpha} % note\n\\label{s}\n\nSee \\ref{s}.")).toBeNull();
+    expect(paragraph("\\section{Alpha}\n\\label{s}Body.\n\nSee \\ref{s}.")).toBeNull();
+    expect(
+      paragraph(
+        "\\section{Alpha}\\label{s}\n\n\\section{Beta}\\label{t}\n\nSee \\crefrange{s}{t}.",
+        0,
+        "\\usepackage{cleveref}\n",
+      ),
+    ).toBeNull();
+    expect(paragraph("\\section{Alpha}\\label{s}\n\nNo reference.")).toBe(
+      document("Alpha\\label{s}\n\nNo reference."),
+    );
+  });
+
+  it("reads what TeX attaches a label to", () => {
+    const moves = (before: string, after: string) => {
+      let start = 0;
+      while (before[start] === after[start]) start += 1;
+      let end = 0;
+      while (before.at(-1 - end) === after.at(-1 - end) && end < before.length - start) end += 1;
+      const patch = {
+        start,
+        end: before.length - end,
+        replacement: after.slice(start, after.length - end),
+      };
+      return latexMovesReferencedLabel(document(before), document(after), [
+        { ...patch, start: patch.start, end: patch.end },
+      ]);
+    };
+    // A starred heading numbers nothing; a marker item steps no counter.
+    expect(moves("\\section{A}\n\\label{s}\\ref{s}", "\\section*{A}\n\\label{s}\\ref{s}")).toBe(
+      true,
+    );
+    expect(
+      moves(
+        "\\begin{enumerate}\\item A\\label{s}\\end{enumerate}\\ref{s}",
+        "\\begin{enumerate}\\item[x] A\\label{s}\\end{enumerate}\\ref{s}",
+      ),
+    ).toBe(true);
+    // Text before what numbers it moves the step, not the owner.
+    expect(moves("X \\section{A}\\label{s}\\ref{s}", "XY \\section{A}\\label{s}\\ref{s}")).toBe(
+      false,
+    );
+    // An equation keeps its label when its text changes.
+    expect(
+      moves(
+        "\\begin{equation}a\\label{e}\\end{equation}\\eqref{e}",
+        "\\begin{equation}b\\label{e}\\end{equation}\\eqref{e}",
+      ),
+    ).toBe(false);
+  });
+});

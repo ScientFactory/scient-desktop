@@ -175,13 +175,13 @@ function asDescription(items: ProseMirrorNode[], state: EditorState): ProseMirro
 export function changeLatexList(
   editor: Editor,
   target: LatexListType | null,
-  apply = true,
+  apply: boolean | ((doc: ProseMirrorNode) => boolean) = true,
 ): boolean {
   if (!editor.isEditable) return false;
   const state = editor.state;
   const range = listRange(state);
   if (target !== null && range && listType(range.node) === target) {
-    if (apply) editor.commands.focus(undefined, { scrollIntoView: false });
+    if (apply === true) editor.commands.focus(undefined, { scrollIntoView: false });
     return true;
   }
   let from: number;
@@ -242,6 +242,8 @@ export function changeLatexList(
     return false;
   if (!apply) return true;
   const tr = state.tr.replaceWith(from, to, content);
+  // A dry run: whether the change can be written.
+  if (typeof apply === "function") return apply(tr.doc);
   const start = from + before.reduce((size, node) => size + node.nodeSize, 0);
   tr.setSelection(
     replacement[0]?.type.name === "latexRichPreview"

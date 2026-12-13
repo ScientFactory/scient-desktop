@@ -1,9 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
 import { latexHeadingSource } from "./latexHeadingSource";
 import { latexListOptionsSource } from "./latexListOptions";
-import { latexStrandsReferencedLabel, latexWithoutLabels } from "./latexNumberedLabels";
+import { latexMovesReferencedLabel, latexWithoutLabels } from "./latexLabelOwners";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import {
   LATEX_HEADING_STYLES,
@@ -205,7 +206,18 @@ export function latexMemoizedEdit(
 ): LatexSourceEdit | null {
   const entries = memo.get(projection) ?? new Map<string, LatexSourceEdit | null>();
   memo.set(projection, entries);
-  if (!entries.has(key)) entries.set(key, compute());
+  if (!entries.has(key)) {
+    const edit = compute();
+    // A referenced label that stays keeps what numbers it.
+    const moves =
+      edit &&
+      latexMovesReferencedLabel(
+        edit.source,
+        applyDocumentSourcePatches(edit.source, edit.patches),
+        edit.patches,
+      );
+    entries.set(key, moves ? null : edit);
+  }
   return entries.get(key)!;
 }
 
@@ -528,19 +540,7 @@ function blockUnwrapEdit(
         : same(node, want);
     });
   if (!proved) return null;
-  const edit = latexBlockReplacement(source, block.from, block.to, replacement);
-  const numbered = source.slice(block.from, blocks[target.index + 1]?.to ?? block.to);
-  return numbered.includes("\\label") &&
-    latexStrandsReferencedLabel(
-      context.projection,
-      projectLatexVisualDocument(
-        source.slice(0, block.from) + replacement + source.slice(block.to),
-        0,
-        context.setup,
-      ),
-    )
-    ? null
-    : edit;
+  return latexBlockReplacement(source, block.from, block.to, replacement);
 }
 
 /** Which formats the selected top-level paragraphs can take exactly; null for other selections. */

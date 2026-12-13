@@ -23,6 +23,13 @@ export function latexLabelInventory(source: string) {
   return inventoryCache.inventory;
 }
 
+const REFERENCES = new Set(
+  "ref eqref pageref autoref nameref cref Cref subref cpageref Cpageref labelcref namecref nameCref lcnamecref vref Vref vpageref fullref".split(
+    " ",
+  ),
+);
+const RANGES = new Set("crefrange Crefrange cpagerefrange Cpagerefrange vrefrange".split(" "));
+
 function readLabelInventory(source: string) {
   const targets: { key: string; from: number; to: number; uses: number; duplicate: boolean }[] = [];
   const references: { from: number; to: number; keys: string[] }[] = [];
@@ -47,20 +54,21 @@ function readLabelInventory(source: string) {
     const label = command.name === "label" ? arg(source, command.to) : null;
     if (label)
       targets.push({ key: label.value, from: label.from, to: label.to, uses: 0, duplicate: false });
-    const reference =
+    const first =
       command.name === "hyperref"
         ? arg(source, command.to, "[", "]")
-        : ["ref", "eqref", "pageref", "autoref", "nameref", "cref", "Cref", "subref"].includes(
-              command.name,
-            )
+        : REFERENCES.has(command.name) || RANGES.has(command.name)
           ? arg(source, command.to + (source[command.to] === "*" ? 1 : 0))
           : null;
-    if (reference)
-      references.push({
-        from: reference.from,
-        to: reference.to,
-        keys: reference.value.split(",").map((key) => key.trim()),
-      });
+    // A range names its first and last label.
+    const last = first && RANGES.has(command.name) ? arg(source, first.end) : null;
+    for (const reference of [first, last])
+      if (reference)
+        references.push({
+          from: reference.from,
+          to: reference.to,
+          keys: reference.value.split(",").map((key) => key.trim()),
+        });
   }
   const uses = new Map<string, number>();
   for (const reference of references)
