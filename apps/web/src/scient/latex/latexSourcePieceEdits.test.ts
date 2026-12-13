@@ -191,3 +191,80 @@ Later.`,
     );
   });
 });
+
+const contents = (source: string) =>
+  projectLatexVisualDocument(source).blocks.flatMap((block) =>
+    block.node.attrs?.kind === "toc"
+      ? (block.node.attrs.tocEntries as { number: string; title: string }[])
+      : [],
+  );
+const types = (source: string) =>
+  projectLatexVisualDocument(source).blocks.map((block) => block.node.type);
+
+describe("calls whose effect reaches past them", () => {
+  it("keeps a call that runs a counter change as source, and numbers nothing after it", () => {
+    // The review's probes: \pass and \mbox run \setcounter without a group.
+    for (const call of [
+      String.raw`\pass{\setcounter{section}{9}}`,
+      String.raw`\mbox{\setcounter{section}{9}}`,
+    ]) {
+      const source = document(String.raw`\tableofcontents
+
+\newcommand{\pass}[1]{#1}
+
+A ${call}.
+
+\section{Next}`);
+      expect(types(source)[2], call).toBe("latexRawBlock");
+      expect(contents(source), call).toEqual([
+        expect.objectContaining({ number: "", title: "Next" }),
+      ]);
+    }
+    // A definer Visual does not read keeps the rest of the paper as source.
+    const provided = document(String.raw`\tableofcontents
+
+\providecommand{\pass}{\setcounter{section}{9}}
+
+\pass
+
+\section{Next}`);
+    expect(types(provided).slice(1)).toEqual(["latexRawBlock", "latexRawBlock", "latexRawBlock"]);
+    expect(contents(provided)).toEqual([]);
+  });
+
+  it("refuses an alias that reads the text after its call", () => {
+    // The review's probe: \strong{Next} prints Next in bold.
+    const source = document(String.raw`\newcommand{\strong}{\textbf}
+
+A \strong{Next} B.`);
+    expect(types(source)).toEqual(["latexRawBlock", "latexRawBlock"]);
+    for (const definition of [
+      String.raw`\newcommand{\twice}[1]{\frac{#1}}`,
+      String.raw`\newcommand{\hatted}{\'}`,
+    ])
+      expect(types(document(`${definition}\n\nA.`))[0], definition).toBe("latexRawBlock");
+    // Complete replacements and argument-free symbols still change only their uses.
+    for (const definition of [
+      String.raw`\newcommand{\R}{\mathbb{R}}`,
+      String.raw`\newcommand{\eps}{\varepsilon}`,
+      String.raw`\newcommand{\pair}[2]{\frac{#1}{#2}}`,
+      String.raw`\newcommand{\cafe}{caf\'e}`,
+    ])
+      expect(types(document(`${definition}\n\nA.`)), definition).toEqual([
+        "latexRichPreview",
+        "paragraph",
+      ]);
+  });
+
+  it("keeps units and lengths as pieces", () => {
+    const source = document(
+      String.raw`A \SI{3}{\metre\per\second} and \hspace{0.5\textwidth} x.`,
+      String.raw`\usepackage{siunitx}
+`,
+    );
+    expect(atomRaws(source)).toEqual([
+      String.raw`\SI{3}{\metre\per\second}`,
+      String.raw`\hspace{0.5\textwidth}`,
+    ]);
+  });
+});

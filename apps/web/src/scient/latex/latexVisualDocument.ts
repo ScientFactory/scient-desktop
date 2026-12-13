@@ -1354,6 +1354,12 @@ function sourcePieceNode(
   };
 }
 
+// Calls whose arguments are units or lengths: argument-free names there are units or
+// registers the package reads, not commands that run.
+const UNIT_ARGUMENT_COMMANDS = new Set(
+  "SI si num unit ang qty numrange qtyrange SIrange hspace vspace".split(" "),
+);
+
 const preambleDefinitions = new WeakMap<object, ReadonlyMap<string, LatexBodyDefinition | null>>();
 
 /**
@@ -1428,6 +1434,17 @@ function sourcePieceAt(
   // Comments and verbatim text inside arguments change how their braces read.
   if (maskLatexSource(raw, { literals: true }) !== raw || /\\verb|\\(?:begin|end)\b/u.test(raw))
     return null;
+  // A call runs its arguments: they must be as inert as a definition's replacement. Unit
+  // and length arguments may also name units and registers, never a call with arguments.
+  const opaque = setup.opaque?.commands ?? new Map<string, LatexBodyDefinition | null>();
+  const measured =
+    UNIT_ARGUMENT_COMMANDS.has(call[1]!) &&
+    !opaque.has(call[1]!) &&
+    !preambleLiteralDefinitions(setup).has(call[1]!);
+  const argumentsSource = raw
+    .slice(call[0].length)
+    .replace(measured ? /\\[A-Za-z]+(?![A-Za-z])(?!\s*[{[])/gu : /(?!)/u, "");
+  if (!inertReplacement(argumentsSource, setup, opaque)) return null;
   return { end, node: sourcePieceNode(raw, call[0], args, marks) };
 }
 
@@ -5531,6 +5548,12 @@ function changesFollowingSyntax(source: string): boolean {
         "let",
         "newcommand",
         "renewcommand",
+        "providecommand",
+        "DeclareRobustCommand",
+        "NewDocumentCommand",
+        "RenewDocumentCommand",
+        "ProvideDocumentCommand",
+        "DeclareDocumentCommand",
         "newenvironment",
         "renewenvironment",
       ].includes(command.name) &&
@@ -5598,6 +5621,55 @@ const INERT_REPLACEMENT_COMMANDS = new Set(
   ).split(" "),
 );
 
+// Inert commands that read braced arguments, and how many.
+const INERT_ARGUMENT_COUNTS: Readonly<Record<string, number>> = {
+  ...Object.fromEntries(
+    (
+      "mathbb mathcal mathbf mathrm mathit mathsf mathtt mathfrak mathscr boldsymbol bm " +
+      "operatorname ensuremath text mbox ref eqref cref Cref autoref pageref cite citep " +
+      "citet url sqrt"
+    )
+      .split(" ")
+      .map((name) => [name, 1]),
+  ),
+  frac: 2,
+  dfrac: 2,
+  tfrac: 2,
+};
+
+/** Whether the command used at `after` finds the arguments it reads within `masked`. */
+function suppliesArguments(
+  masked: string,
+  after: number,
+  name: string,
+  setup: LatexVisualSetup,
+  definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
+): boolean {
+  const rest = masked.slice(after).trimStart();
+  // An accent or a delimiter reads the next token.
+  if (Object.hasOwn(TEXT_ACCENTS, name) || ["left", "right", "middle"].includes(name))
+    return rest.length > 0;
+  const count =
+    definitions.get(name)?.args ??
+    (Object.hasOwn(LATEX_INLINE_MARKS, name) ? 1 : INERT_ARGUMENT_COUNTS[name]) ??
+    preambleLiteralDefinitions(setup).get(name)?.args ??
+    0;
+  let at = after;
+  for (let index = 0; index < count; index++) {
+    at += /^\s*/u.exec(masked.slice(at))![0].length;
+    if (index === 0 && masked[at] === "[") {
+      const close = masked.indexOf("]", at);
+      if (close < 0) return false;
+      at = close + 1 + /^\s*/u.exec(masked.slice(close + 1))![0].length;
+    }
+    if (masked[at] !== "{") return false;
+    const close = closingBrace(masked, at);
+    if (close === null) return false;
+    at = close + 1;
+  }
+  return true;
+}
+
 /** Whether a replacement only produces output at its call, with no lasting effect. */
 function inertReplacement(
   body: string,
@@ -5609,6 +5681,10 @@ function inertReplacement(
   if ((masked.match(/(?<!\\)\$/gu)?.length ?? 0) % 2) return false;
   for (const use of masked.matchAll(/\\([A-Za-z]+|[^\r\n])/gu)) {
     const name = use[1]!;
+    // A command must find its arguments inside the replacement, or it reads the text
+    // after the call: `\newcommand{\strong}{\textbf}` makes `\strong{Next}` bold.
+    if (!suppliesArguments(masked, use.index + use[0].length, name, setup, definitions))
+      return false;
     if (!/^[A-Za-z]/u.test(name)) {
       // Opening display or inline math reaches past the call.
       if ("()[]".includes(name)) return false;
@@ -6032,7 +6108,16 @@ export function projectLatexVisualDocument(
   let appendix = false;
   const chapters =
     /\\documentclass(?:\[[^\]]*\])?\{(?:book|report|memoir|scrbook|scrreprt)\}/u.test(source);
+  // A counter changed in source Visual does not read makes every later number unknown.
+  let countersKnown = true;
   const numberedContents = blocks.flatMap((block) => {
+    if (
+      block.node.type === "latexRawBlock" &&
+      /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z])/u.test(
+        withoutVisualComments(block.source),
+      )
+    )
+      countersKnown = false;
     if (
       block.node.type === "latexRichPreview" &&
       block.node.attrs?.kind === "documentCommand" &&
@@ -6049,7 +6134,7 @@ export function projectLatexVisualDocument(
         {
           from: block.from,
           level: 0,
-          number: latexRomanNumber(part),
+          number: countersKnown ? latexRomanNumber(part) : "",
           title: String(block.node.attrs.title ?? ""),
         },
       ];
@@ -6090,7 +6175,14 @@ export function projectLatexVisualDocument(
             : String(child.attrs?.argument ?? ""),
       )
       .join("");
-    return [{ from: block.from, level: level === 6 ? 0 : level, number, title }];
+    return [
+      {
+        from: block.from,
+        level: level === 6 ? 0 : level,
+        number: countersKnown ? number : "",
+        title,
+      },
+    ];
   });
   const tocEntries = [...numberedContents, ...manualContents]
     .sort((left, right) => left.from - right.from)
