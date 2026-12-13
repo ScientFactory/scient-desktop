@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
+import { observeResize } from "~/lib/observeResize";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import { matchingMathCommands, MATH_GROUP_LABELS } from "./catalog";
 import type { MathInputController } from "./controller";
@@ -26,6 +27,20 @@ const MATRIX_ACTION_LABELS = {
   addColumn: msg("add Column"),
   deleteColumn: msg("delete Column"),
 } as const;
+
+/** Scrolls the palette so its focused control shows, also as the palette shrinks with its panel. */
+function revealFocused(palette: HTMLElement) {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || !palette.contains(focused)) return;
+  const box = palette.getBoundingClientRect();
+  const control = focused.getBoundingClientRect();
+  if (control.bottom > box.bottom) palette.scrollTop += control.bottom - box.bottom;
+  else if (control.top < box.top) palette.scrollTop -= box.top - control.top;
+}
+
+function keepFocusedInView(palette: HTMLElement | null) {
+  return palette ? observeResize(palette, () => revealFocused(palette)) : undefined;
+}
 
 /**
  * The math palette. With `anchor`, it has no button of its own and opens next
@@ -131,8 +146,10 @@ export function MathInputTools({
             aria-label={gt`Math and symbols`}
           >
             <span
+              ref={keepFocusedInView}
               id={panelId}
               className="scient-math-palette"
+              onFocus={(event) => revealFocused(event.currentTarget)}
               data-at-caret={atCaret || undefined}
               onKeyDown={(event) => {
                 event.stopPropagation();

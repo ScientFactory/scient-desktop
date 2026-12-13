@@ -401,6 +401,40 @@ describe("keyboard popups with the formatting row hidden", () => {
     expect(document.querySelector("button[aria-label='Insert math or symbol']")).toBeNull();
   });
 
+  // Shrinking a narrow panel left the focused search below the palette's visible part: the
+  // controls above it filled the height. The palette scrolls the focused field into view.
+  // Shrinking the pane under an open palette left its focused search field below the
+  // palette's edge (field at y=236, popup ending at 235). The palette scrolls to it.
+  it("keeps the focused maths search in view as the panel shrinks", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view, caretAt } = await mountDocumentPane(
+      resources,
+      { width: 200, height: 580 },
+      manyParagraphs("A paragraph of plain notes"),
+    );
+    const starts: number[] = [];
+    view.state.doc.forEach((_node, offset) => starts.push(offset + 1));
+    await caretAt(starts[7]!);
+    await act(() => controller.mathInput.execute("math.palette"));
+    const field = "input[aria-label='Find a math symbol or command']";
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+    await userEvent.keyboard("alp");
+    await act(() => {
+      area.style.height = "170px";
+    });
+    await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(field)!;
+      expect(document.activeElement).toBe(input);
+      const bounds = area.getBoundingClientRect();
+      const shown = input.closest(".scient-math-palette")!.getBoundingClientRect();
+      expect(shown.top).toBeGreaterThanOrEqual(bounds.top - 0.5);
+      expect(shown.bottom).toBeLessThanOrEqual(bounds.bottom + 0.5);
+      const box = input.getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(shown.top - 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(shown.bottom + 0.5);
+    });
+  });
+
   // In a short, narrow panel the palette's column was capped and its scrolling symbol list
   // shrank to nothing: 186 symbols, none visible. The list keeps at least a row.
   it("keeps a row of maths symbols in a short, narrow document area", async () => {
