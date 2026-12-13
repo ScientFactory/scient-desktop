@@ -559,6 +559,26 @@ it("pastes a table at its place, on its logical grid, between the text around it
   expect(blocks()[1]).toEqual({ rows: [["x", "y"]], caption: "" });
 });
 
+it("keeps the spaces where the text around a pasted table joins the destination", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  // The review's probe: the outer paragraphs joined A and B as ASee and hereB.
+  const editor = await mount(_fixture, "AB.");
+  const original = source;
+  editor.commands.setTextSelection(2);
+  const transfer = new DataTransfer();
+  transfer.setData("text/plain", " See \na\tb\nc\td\n here ");
+  transfer.setData(
+    "text/html",
+    "<p> See </p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table><p> here </p>",
+  );
+  clipboard(editor, "paste", transfer);
+  await expect.poll(() => source).not.toBe(original);
+  expect(source).toContain("A See\n");
+  expect(source).toContain("\nhere B.");
+});
+
 it("leaves the gaps a paste does not touch", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

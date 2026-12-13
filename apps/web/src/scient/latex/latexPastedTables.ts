@@ -5,7 +5,7 @@ import {
   type Node as ProseMirrorNode,
   type Schema,
 } from "@tiptap/pm/model";
-import { latexPastedLinksHtml } from "./latexClipboard";
+import { latexPastedLinksHtml, latexPastedSliceWithSpaces } from "./latexClipboard";
 import { latexHrefNode } from "./latexInsertion";
 import {
   escapeText,
@@ -55,7 +55,8 @@ export function latexPastedTableSlice(
       content = (parser ?? ProseMirrorDOMParser.fromSchema(schema)).parseSlice(read.body).content;
     }
   }
-  if (!tables.length) {
+  const read = tables.length > 0;
+  if (!read) {
     const table = tabSeparated(plain);
     if (!table || table === "ambiguous") return table;
     tables.push(table);
@@ -80,7 +81,11 @@ export function latexPastedTableSlice(
     });
     return Fragment.fromArray(nodes);
   };
-  return Slice.maxOpen(place(content, true));
+  const slice = Slice.maxOpen(place(content, true));
+  // Parsing HTML drops the spaces where the text around a table joins the destination.
+  return read && /\S/u.test(plain)
+    ? latexPastedSliceWithSpaces(slice, /^[\t ]*/u.exec(plain)![0], /[\t ]*$/u.exec(plain)![0])
+    : slice;
 }
 
 /** The table its pasted source reads as, when that is exactly the pasted rows and caption. */
