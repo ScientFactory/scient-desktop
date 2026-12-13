@@ -1474,17 +1474,60 @@ function mathDrawingSource(source: string): string {
   return result + source.slice(cursor);
 }
 
+/**
+ * amsmath's `\intertext{…}` ends a row and sets its prose between rows. The drawing gives the
+ * prose its own unnumbered row, so the rows around it keep their numbers. Null: none present.
+ */
+function interjectedRowsSource(source: string): string | null {
+  if (!/\\(?:short)?intertext\b/u.test(source)) return null;
+  let result = "";
+  let cursor = 0;
+  let depth = 0;
+  let environments = 0;
+  for (let at = 0; at < source.length; at++) {
+    const char = source[at];
+    if (char === "{") depth++;
+    else if (char === "}") depth--;
+    if (char !== "\\") continue;
+    const rest = source.slice(at);
+    const environment = /^\\(begin|end)\s*\{[^{}]*\}/u.exec(rest);
+    if (environment) {
+      environments += environment[1] === "begin" ? 1 : -1;
+      at += environment[0].length - 1;
+      continue;
+    }
+    const command = /^\\(?:short)?intertext\b\s*/u.exec(rest);
+    if (!command) {
+      at++;
+      continue;
+    }
+    if (depth !== 0 || environments !== 1) return null;
+    const argument = at + command[0].length;
+    const end = source[argument] === "{" ? closingBrace(source, argument) : null;
+    if (end === null) return null;
+    const before = source.slice(cursor, at);
+    const broken = /\\\\\*?(?:\s*\[[^[\]]*\])?\s*$/u.test(before);
+    result += `${before.trimEnd()}${broken ? "" : " \\\\"}\n\\text${source.slice(argument, end + 1)}\\notag \\\\\n`;
+    cursor = end + 1;
+    while (/\s/u.test(source[cursor] ?? "")) cursor++;
+    at = cursor - 1;
+  }
+  return result + source.slice(cursor);
+}
+
 /** Any display maths source: editable when Visual can keep its bytes, locked otherwise. */
 export function parseLatexVisualDisplayMath(source: string): LatexVisualMathAttributes | null {
-  if (latexCommentRanges(source).length) return parseLockedDisplayMath(source);
+  if (latexCommentRanges(source).length || /\\(?:short)?intertext\b/u.test(source))
+    return parseLockedDisplayMath(source);
   return parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
 }
 
 export function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
   const trimmed = source.trim();
-  const plain = mathDrawingSource(trimmed);
+  const uncommented = mathDrawingSource(trimmed);
+  const plain = interjectedRowsSource(uncommented) ?? uncommented;
   if (plain !== trimmed) {
-    // Comments inside a display: draw it without them and keep its source as written.
+    // Comments or interjected text: draw it without them and keep its source as written.
     const display = parseLatexVisualMathSource(plain, true) ?? parseLockedDisplayMath(plain);
     return display && { ...display, numberingSource: null, lockedSource: trimmed };
   }

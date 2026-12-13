@@ -231,21 +231,36 @@ describe("numbering of the new environments", () => {
 });
 
 describe("interjected text", () => {
-  it("draws \\intertext as text and keeps the command when saved", async () => {
-    const { mathSymbolMacros } = await import("./mathSymbolPresentation");
-    expect(mathSymbolMacros().intertext).toEqual({ def: "\\text{#1}", args: 1, expand: false });
-    const source = document(r`\begin{align}
+  it("numbers rows on both sides of \\intertext and draws the prose on its own row", () => {
+    const align = r`\begin{align}a &=b \intertext{and} c &=d\label{c}\end{align}`;
+    const body = `${align}\n\n${r`\begin{equation}g\label{last}\end{equation}`}`;
+    expect(numbers(body)).toEqual({
+      rows: [["1", null, "2"], ["3"]],
+      labels: { c: "2", last: "3" },
+    });
+    expect(math(projectLatexVisualDocument(document(body)).content).attrs).toMatchObject({
+      tex: "a &=b \\\\\n\\text{and} \\\\\nc &=d",
+      numbering: [[], [r`\notag`], [r`\label{c}`]],
+      lockedSource: align,
+    });
+  });
+
+  it("keeps an explicit break before \\intertext and saves the display unchanged", () => {
+    const align = r`\begin{align}
 a &= b \tag{A}\\
 \intertext{and}
 c &= d
-\end{align}`);
+\end{align}`;
+    const source = document(align);
     expect(projectLatexVisualDocument(source).rawBlocks).toBe(0);
+    expect(numbers(align).rows).toEqual([["A", null, "1"]]);
+    expect(edited(source, () => {})).toBe(source);
     expect(
       edited(source, (content) => {
         const node = math(content);
         node.attrs!.tex = String(node.attrs!.tex).replace("c &= d", "c &= e");
       }),
-    ).toBe(source.replace("c &= d", "c &= e"));
+    ).toBeNull();
   });
 });
 
