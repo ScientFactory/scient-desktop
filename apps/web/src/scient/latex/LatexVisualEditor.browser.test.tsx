@@ -523,7 +523,7 @@ Body.
       "12px",
       "0px",
     ]);
-    expect(box()!.getAttribute("title")).toBeTruthy();
+    expect(pre.getAttribute("aria-description")).toBeTruthy();
     expect(box()!.querySelectorAll(":scope > p")).toHaveLength(0);
   });
 });

@@ -2583,7 +2583,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
     ? messages(node.attrs.reason as string | Msg)
     : gt`This block needs LaTeX source editing.`;
   return (
-    <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false} title={reason}>
+    <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false}>
       <div className="scient-latex-visual-raw-label">
         <span>
           {active ? gt`Source only · editing LaTeX` : gt`Source only · click to edit LaTeX`}
@@ -2623,6 +2623,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
           ref={sourceField}
           autoFocus
           aria-label={gt`Block LaTeX source`}
+          aria-description={reason}
           rows={Math.min(12, Math.max(1, raw.split(/\r?\n/u).length))}
           value={source?.active?.draft ?? raw}
           disabled={source?.disabled}
@@ -2641,21 +2642,25 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
           }}
         />
       ) : (
-        <pre
-          role="button"
-          tabIndex={0}
-          aria-label={gt`Edit this block’s LaTeX`}
-          onClick={open}
-          onFocus={selectBlock}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              open();
-            }
-          }}
-        >
-          {raw}
-        </pre>
+        // The reason shows on hover and on keyboard focus, and is read as the control's description.
+        <ScientTooltip content={reason}>
+          <pre
+            role="button"
+            tabIndex={0}
+            aria-label={gt`Edit this block’s LaTeX`}
+            aria-description={reason}
+            onClick={open}
+            onFocus={selectBlock}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                open();
+              }
+            }}
+          >
+            {raw}
+          </pre>
+        </ScientTooltip>
       )}
     </NodeViewWrapper>
   );
