@@ -6971,8 +6971,13 @@ function projectWithSetup(
       });
       cursor += end;
     };
-    // A use of a body definition whose effect Visual cannot bound changes what follows it.
-    if (!dynamicSyntax && usesLeakyName(raw, blockSetup)) dynamicSyntax = true;
+    // A use of a body definition whose effect Visual cannot bound changes what follows it;
+    // a definition that copies or mentions the name does not run it.
+    const statements =
+      raw.search(BODY_STATEMENT_LINE) === 0
+        ? (latexBodyStatementRun(maskLatexSource(raw))?.end ?? 0)
+        : 0;
+    if (!dynamicSyntax && usesLeakyName(raw.slice(statements), blockSetup)) dynamicSyntax = true;
     // A leading declaration would hold the rest of the paper, title and headings too, as one
     // group in which the title cannot be edited; it stays a piece in front of ordinary blocks.
     const layoutEnd =

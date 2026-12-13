@@ -529,6 +529,9 @@ Three.`),
 });
 
 describe("what a body definition can reach", () => {
+  const kinds = (source: string) =>
+    projectLatexVisualDocument(source).blocks.map((block) => block.node.type);
+
   it("reads a quotation with the definitions in force where it stands", () => {
     const source = document(
       String.raw`\let\qtynum\othernum
@@ -546,5 +549,21 @@ Now \qtynum{} cases.
     expect(
       applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
     ).toEqual([]);
+  });
+
+  it("keeps drawing past a copy of a command until the copy is used", () => {
+    expect(
+      kinds(
+        document(String.raw`\let\mybold\bfseries
+
+Middle.
+
+\let\other\mybold
+
+More.
+
+\other Here.`),
+      ),
+    ).toEqual(["latexRichPreview", "paragraph", "latexRichPreview", "paragraph", "latexRawBlock"]);
   });
 });
