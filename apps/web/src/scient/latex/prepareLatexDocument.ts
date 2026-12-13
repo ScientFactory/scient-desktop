@@ -12,6 +12,7 @@ import { createMarkdownPersistenceTransport } from "../markdownEditor/persistenc
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
+import { documentCurrentMissingReview } from "../markdownEditor/persistence/documentFailureReason";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
@@ -70,6 +71,8 @@ export async function prepareLatexDocument(
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const files = new Map<string, VisualProjectFile>();
+      // Included paths with no file: TeX reports them, the document keeps their commands.
+      const absent = new Set<string>();
       const load = async (path: string) => {
         const file = { ...target, relativePath: path };
         // A watcher hint may still be in flight when an outside edit introduces
@@ -95,7 +98,15 @@ export async function prepareLatexDocument(
             truncated: false,
           });
         } else {
-          const disk = await read(file);
+          let disk: Awaited<ReturnType<typeof read>>;
+          try {
+            disk = await read(file);
+          } catch (error) {
+            if (path === target.relativePath || !documentCurrentMissingReview(error, file))
+              throw error;
+            absent.add(path);
+            return;
+          }
           const pending = optimistic(file);
           if (pending !== null && pending !== disk.source)
             throw new Error(`Save ${path} in its editor before continuing.`);
@@ -105,10 +116,10 @@ export async function prepareLatexDocument(
         }
       };
       await load(target.relativePath);
-      let document = assembleVisualProject(target.relativePath, files);
+      let document = assembleVisualProject(target.relativePath, files, { absent });
       while (document.missing.length > 0) {
         await Promise.all(document.missing.map(load));
-        document = assembleVisualProject(target.relativePath, files);
+        document = assembleVisualProject(target.relativePath, files, { absent });
       }
       const paths = new Set(document.paths);
       if (options.selected && !paths.has(options.selected.target.relativePath)) {
@@ -119,6 +130,7 @@ export async function prepareLatexDocument(
       // require TeX/recorder evidence; they cannot establish complete ownership.
       const incomplete =
         document.errors.length > 0 ||
+        document.incomplete ||
         [...files.values()].some((file) =>
           /\\(?:bibliography|addbibresource|includegraphics|lstinputlisting|verbatiminput|inputminted|openin)\b/u.test(
             latexWithoutComments(file.contents),

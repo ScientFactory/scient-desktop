@@ -785,3 +785,207 @@ describe("PDF page anchors in a multi-file document", () => {
     expect(placeBuildPageAnchors(pages, saved.assembled, saved.files)?.anchors).toHaveLength(1);
   });
 });
+
+describe("include resolution as TeX reads it", () => {
+  const files = (entries: Record<string, string>) =>
+    new Map(Object.entries(entries).map(([path, contents]) => [path, nativeFile(contents, path)]));
+  const absentUnless = (map: ReadonlyMap<string, VisualProjectFile>) => ({
+    has: (path: string) => !map.has(path),
+  });
+  const assemble = (root: string, entries: Record<string, string>) => {
+    const map = files(entries);
+    return { map, assembled: assembleVisualProject(root, map, { absent: absentUnless(map) }) };
+  };
+  const ownerOf = (assembled: ReturnType<typeof assembleVisualProject>, needle: string) => {
+    const offset = assembled.source.indexOf(needle);
+    const span = assembled.spans.find((item) => item.from <= offset && offset < item.to);
+    return span ? { path: span.path, at: span.sourceFrom + offset - span.from } : null;
+  };
+
+  it("resolves nested \\subimport and \\import* relative to the importing file", () => {
+    const { assembled } = assemble("book/main.tex", {
+      "book/main.tex": document("\\subimport*{parts/one/}{part}\n\\import{shared/}{note}"),
+      "book/parts/one/part.tex": "Part.\n\\subimport{sections/}{intro}\n\\input{local}\n",
+      "book/parts/one/sections/intro.tex": "Intro.\n",
+      "book/parts/one/local.tex": "Local.\n",
+      "book/shared/note.tex": "Note.\n",
+    });
+    expect(assembled.paths).toEqual([
+      "book/main.tex",
+      "book/parts/one/part.tex",
+      "book/parts/one/sections/intro.tex",
+      "book/parts/one/local.tex",
+      "book/shared/note.tex",
+    ]);
+    expect(assembled.errors).toEqual([]);
+    expect(assembled.incomplete).toBe(false);
+    expect(assembled.source).toContain("Part.\nIntro.\n\nLocal.\n");
+    expect(ownerOf(assembled, "Intro.")).toEqual({
+      path: "book/parts/one/sections/intro.tex",
+      at: 0,
+    });
+  });
+
+  it("reads a subfile's inputs from where TeX runs, not a doubled subfile path", () => {
+    const { assembled } = assemble("main.tex", {
+      "main.tex": document("\\subfile{chapters/one}"),
+      "chapters/one.tex":
+        "\\documentclass[../main]{subfiles}\n\\begin{document}\n\\input{chapters/figure}\n\\end{document}\n",
+      "chapters/figure.tex": "Figure text.\n",
+    });
+    expect(assembled.paths).toContain("chapters/figure.tex");
+    expect(assembled.paths).not.toContain("chapters/chapters/figure.tex");
+    expect(assembled.source).toContain("Figure text.");
+  });
+
+  it("finds paths with spaces, Unicode, dots, ./ and ../ segments and explicit extensions", () => {
+    const { assembled } = assemble("src/main.tex", {
+      "src/main.tex": document(
+        '\\input{"my chapter"}\n\\input{./内容/第一章.tex}\n\\input{../shared/0.3-notes}\n\\input{style.sty}\n\\input plain\n',
+      ),
+      "src/my chapter.tex": "Spaced.\n",
+      "src/内容/第一章.tex": "Unicode.\n",
+      "shared/0.3-notes.tex": "Dotted.\n",
+      "src/style.sty": "% style\n",
+      "src/plain.tex": "Bare.\n",
+    });
+    expect(assembled.missing).toEqual([]);
+    expect(assembled.absent).toEqual([]);
+    for (const text of ["Spaced.", "Unicode.", "Dotted.", "% style", "Bare."])
+      expect(assembled.source).toContain(text);
+  });
+
+  it("tries name.tex before the bare name, as \\input does", () => {
+    const first = assembleVisualProject(
+      "main.tex",
+      files({ "main.tex": document("\\input{notes}") }),
+    );
+    expect(first.missing).toEqual(["notes.tex"]);
+    const map = files({ "main.tex": document("\\input{notes}"), notes: "Bare file.\n" });
+    const second = assembleVisualProject("main.tex", map, { absent: new Set(["notes.tex"]) });
+    expect(second.missing).toEqual([]);
+    expect(second.source).toContain("Bare file.");
+  });
+
+  it("follows a path built from a literal macro defined earlier, in another file too", () => {
+    const { assembled } = assemble("main.tex", {
+      "main.tex":
+        "\\documentclass{book}\n\\newcommand{\\base}{.}\n\\input{setup}\n\\begin{document}\n\\input{\\chapdir intro}\n\\input{\\base/\\chapdir/two}\n\\end{document}",
+      "setup.tex": "\\def\\chapdir{chapters/}\n",
+      "chapters/intro.tex": "Intro.\n",
+      "chapters/two.tex": "Two.\n",
+    });
+    expect(assembled.source).toContain("Intro.");
+    expect(assembled.source).toContain("Two.");
+    expect(assembled.paths).toContain("chapters/two.tex");
+  });
+
+  it("keeps an include with an unprovable macro path in place as the parent's source", () => {
+    const root =
+      "\\documentclass{book}\n\\newcommand{\\dir}{a}\n\\ifdraft\\renewcommand{\\dir}{b}\\fi\n\\newcommand{\\file}[1]{#1}\n\\begin{document}\n\\input{\\dir/x}\n\n\\input{\\file{y}}\n\n\\input{\\unknown/z}\n\n\\input{ok}\n\\end{document}";
+    const { map, assembled } = assemble("main.tex", { "main.tex": root, "ok.tex": "Fine.\n" });
+    expect(assembled.errors).toEqual([]);
+    expect(assembled.incomplete).toBe(true);
+    expect(assembled.source).toBe(root.replace("\\input{ok}", "Fine.\n"));
+    expect(ownerOf(assembled, "\\input{\\dir/x}")).toEqual({
+      path: "main.tex",
+      at: root.indexOf("\\input{\\dir/x}"),
+    });
+    // The kept command is protected source, and an edit beside it routes to its owner.
+    const patch = replacement(assembled.source, "Fine.", "Finer.");
+    const plan = planVisualProjectEdit(
+      assembled,
+      { source: assembled.source, patches: [patch] },
+      map,
+      "main.tex",
+    );
+    expect(applyDocumentSourcePatches("Fine.\n", plan.edits.get("ok.tex")!.patches)).toBe(
+      "Finer.\n",
+    );
+  });
+
+  it("assembles everything else around an include inside a group or condition", () => {
+    const root = document(
+      "\\input{first}\n\n{\\small\\input{grouped}}\n\n\\ifanswers\n\\input{answers}\n\\fi\n\n\\iftoggle{x}{\\input{toggled}}{}\n\n$a \\iff b$\n\n\\input{last}",
+    );
+    const { assembled } = assemble("main.tex", {
+      "main.tex": root,
+      "first.tex": "First.\n",
+      "grouped.tex": "Grouped.\n",
+      "answers.tex": "Answers.\n",
+      "toggled.tex": "Toggled.\n",
+      "last.tex": "Last.\n",
+    });
+    expect(assembled.errors).toEqual([]);
+    expect(assembled.paths).toEqual(["main.tex", "first.tex", "last.tex"]);
+    expect(assembled.incomplete).toBe(true);
+    expect(assembled.source).toBe(
+      root.replace("\\input{first}", "First.\n").replace("\\input{last}", "Last.\n"),
+    );
+    const projection = projectLatexVisualDocument(assembled.source);
+    const raw = projection.blocks.filter((block) => block.node.type === "latexRawBlock");
+    expect(raw.some((block) => block.source.includes("\\input{answers}"))).toBe(true);
+    expect(projection.blocks.some((block) => block.source === "First.")).toBe(true);
+    expect(projection.blocks.some((block) => block.source === "Last.")).toBe(true);
+  });
+
+  it("keeps a missing file's include in place once the file is known not to exist", () => {
+    const root = document("Before.\n\n\\include{gone}\n\nAfter.");
+    const waiting = assembleVisualProject("main.tex", files({ "main.tex": root }));
+    expect(waiting.missing).toEqual(["gone.tex"]);
+    const { assembled } = assemble("main.tex", { "main.tex": root });
+    expect(assembled.missing).toEqual([]);
+    expect(assembled.absent).toEqual(["gone.tex"]);
+    expect(assembled.paths).toEqual(["main.tex"]);
+    expect(assembled.incomplete).toBe(false);
+    expect(assembled.source).toBe(root);
+  });
+
+  it("respects \\includeonly with or without .tex and keeps the page break of an excluded include", () => {
+    const { assembled } = assemble("main.tex", {
+      "main.tex":
+        "\\documentclass{book}\n\\includeonly{one.tex,three}\n\\begin{document}\n\\include{one}\n\\include{two}\n\\include{three}\n\\end{document}",
+      "one.tex": "One.\n",
+      "two.tex": "Two.\n",
+      "three.tex": "Three.\n",
+    });
+    expect(assembled.source).toContain("One.");
+    expect(assembled.source).not.toContain("Two.");
+    expect(assembled.source).toContain("Three.");
+    expect(assembled.paths).toEqual(["main.tex", "one.tex", "three.tex"]);
+  });
+
+  it("does not treat an include inside a macro definition as read there", () => {
+    const root =
+      "\\documentclass{book}\n\\newcommand{\\fig}[1]{\\subimport*{figures/}{#1.pdf_t}}\n\\begin{document}\nText.\n\\end{document}";
+    const { assembled } = assemble("main.tex", { "main.tex": root });
+    expect(assembled.source).toBe(root);
+    expect(assembled.absent).toEqual([]);
+    expect(assembled.incomplete).toBe(true);
+  });
+
+  // A backtracking literal check never finished on this body.
+  it("reads a long definition body that is not literal", () => {
+    const body = `${"\\relax".repeat(40)}\\^`;
+    const root = document(`\\def\\lines{${body}}\n\\input{\\lines}\nText.`);
+    const { assembled } = assemble("main.tex", { "main.tex": root });
+    expect(assembled.source).toBe(root);
+    expect(assembled.incomplete).toBe(true);
+  });
+
+  it("opens a project with hundreds of includes, keeping a circular one in place", () => {
+    const entries: Record<string, string> = {
+      "main.tex": document(
+        Array.from({ length: 600 }, (_, index) => `\\input{part${index}}`).join("\n"),
+      ),
+    };
+    for (let index = 0; index < 600; index++) entries[`part${index}.tex`] = `Part ${index}.\n`;
+    entries["part7.tex"] = "Part 7.\n\\input{main}\n";
+    const { assembled } = assemble("main.tex", entries);
+    expect(assembled.errors).toEqual([]);
+    expect(assembled.paths).toHaveLength(601);
+    expect(assembled.incomplete).toBe(false);
+    expect(assembled.source).toContain("Part 599.");
+    expect(assembled.source).toContain("Part 7.\n\\input{main}\n");
+  });
+});

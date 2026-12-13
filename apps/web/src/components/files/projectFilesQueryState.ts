@@ -95,6 +95,8 @@ export interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFile
   /** The operating system's own error code for a failed read, when the server gave one. */
   readonly failureOsErrorCode: string | null;
   readonly isFile: boolean;
+  /** The server reported that nothing exists at this path. */
+  readonly isMissing?: boolean;
 }
 
 function getProjectEntriesQueryAtom(
@@ -375,6 +377,7 @@ export function useProjectFileQuery(
     isPending: isQueryEnabled && (fileAccess.isPending || result.waiting),
     readError,
     isNotFile,
+    isMissing: isMissing && !optimisticFile,
     // A folder error overrides cached contents retained across failed refreshes.
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
     // The file as last read, which your unsaved draft in `data` must not hide.

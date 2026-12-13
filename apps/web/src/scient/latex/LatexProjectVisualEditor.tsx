@@ -45,6 +45,8 @@ import { m } from "~/scient/bidi/englishInterfaceMessages";
 interface FileState {
   data: VisualProjectFile | null;
   error: string | null;
+  /** Nothing exists at this path; an include of it stays in place as source. */
+  absent: boolean;
   /** The file's working source right now, or null while it cannot take an edit. */
   live: () => VisualProjectFile | null;
   /** Whether the file has unsaved work right now, read from its session, not from a render. */
@@ -77,6 +79,13 @@ interface Props extends Omit<LatexVisualEditorProps, "pageAnchors"> {
     error: string | null;
     sourceKey?: string;
   }) => void;
+}
+
+/** Paths whose files are known not to exist, as their sessions last reported. */
+function absentPaths(states: ReadonlyMap<string, FileState>): ReadonlySet<string> {
+  const result = new Set<string>();
+  for (const [path, state] of states) if (state.absent && !state.data) result.add(path);
+  return result;
 }
 
 const notLive = () => null;
@@ -253,6 +262,8 @@ function ProjectFileSession(props: {
             : gt`Could not open ${{ path }}.`))
         : query.error;
 
+  // A session's own draft of a deleted file still counts as its text.
+  const absent = !selected && snapshot === null && query.isMissing === true;
   const { pending, failure, reported, update } = props;
   const isPending = snapshot?.pending ?? false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports this file pending state into the parent registry until unmount
@@ -340,6 +351,7 @@ function ProjectFileSession(props: {
                 : { owner: { documentId: ownerId, editVersion: ownerVersion } }),
             },
       error,
+      absent,
       live,
       unsaved,
       applyEdit,
@@ -354,6 +366,7 @@ function ProjectFileSession(props: {
     ownerId,
     ownerVersion,
     error,
+    absent,
     live,
     unsaved,
     applyEdit,
@@ -410,6 +423,7 @@ export function LatexProjectVisualEditor(props: Props) {
         current?.data?.owner?.documentId === file.data?.owner?.documentId &&
         current?.data?.owner?.editVersion === file.data?.owner?.editVersion &&
         current?.error === file.error &&
+        current?.absent === file.absent &&
         current?.applyEdit === file.applyEdit
       )
         return previous;
@@ -466,7 +480,8 @@ export function LatexProjectVisualEditor(props: Props) {
     props.sourceSnapshot.id,
   );
   const root = props.rootRelativePath;
-  const document = root ? assembleVisualProject(root, files) : null;
+  const absent = absentPaths(states);
+  const document = root ? assembleVisualProject(root, files, { absent }) : null;
   const visualNavigation =
     document && props.sourceNavigation
       ? projectVisualNavigation(document, files, props.sourceNavigation)
@@ -504,7 +519,11 @@ export function LatexProjectVisualEditor(props: Props) {
       ? null
       : (bibliography.authoritativeData?.contents ?? null));
   const paths = document?.paths ?? [];
-  const readError = paths.map((path) => states.get(path)?.error).find(Boolean) ?? null;
+  const readError =
+    paths
+      .map((path) => states.get(path))
+      .map((state) => (state?.absent ? null : state?.error))
+      .find(Boolean) ?? null;
   const saveError = saveErrors.values().next().value ?? null;
   const error = saveError ?? readError ?? document?.errors[0] ?? null;
   const isPending = pendingPaths.size > 0 || props.selectedPending;
@@ -701,7 +720,7 @@ export function LatexProjectVisualEditor(props: Props) {
         );
     }
     const nextDocument = plan.edits.size
-      ? assembleVisualProject(root, nextFiles)
+      ? assembleVisualProject(root, nextFiles, { absent: absentPaths(nextStates) })
       : current.document;
     const nextSnapshot = plan.edits.size
       ? createLatexEditorSourceSnapshot(
@@ -814,22 +833,28 @@ export function LatexProjectVisualEditor(props: Props) {
   useEffect(() => {
     if (observingOpen && preparationFailure) reportPreparationResult(preparationFailure);
   }, [observingOpen, preparationFailure]);
+  const sessionPaths = new Set([
+    ...paths,
+    // Watched, so a file created later joins the document.
+    ...(document?.absent ?? []),
+    ...pendingPaths,
+    ...saveErrors.keys(),
+    ...includePaths,
+  ]);
   return (
     <>
-      {[...new Set([...paths, ...pendingPaths, ...saveErrors.keys(), ...includePaths])].map(
-        (path) => (
-          <ProjectFileSession
-            key={path}
-            owner={props}
-            path={path}
-            update={update}
-            pending={pending}
-            failure={failure}
-            reported={reported}
-            detach={detach}
-          />
-        ),
-      )}
+      {[...sessionPaths].map((path) => (
+        <ProjectFileSession
+          key={path}
+          owner={props}
+          path={path}
+          update={update}
+          pending={pending}
+          failure={failure}
+          reported={reported}
+          detach={detach}
+        />
+      ))}
       {ready && document ? (
         <LatexVisualEditor
           {...props}
@@ -875,7 +900,9 @@ export function LatexProjectVisualEditor(props: Props) {
                 confirmed.set(path, file.data);
               }
             }
-            const published = assembleVisualProject(root!, confirmed);
+            const published = assembleVisualProject(root!, confirmed, {
+              absent: absentPaths(snapshot.current?.states ?? new Map()),
+            });
             return published.missing.length || published.errors.length ? null : published.source;
           }}
           documentPersistence={[
