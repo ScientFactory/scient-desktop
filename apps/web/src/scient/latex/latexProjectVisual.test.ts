@@ -1166,6 +1166,21 @@ describe("include resolution as TeX reads it", () => {
     expect(open.incomplete).toBe(true);
   });
 
+  it("reads a root-relative \\input inside nested imports where TeX finds it", () => {
+    // The tester's shape: TeX tries part1/sec/part1/sec/species.tex, then part1/part1/sec/…,
+    // then part1/sec/species.tex from where it runs.
+    const { assembled, map } = assemble("main.tex", {
+      "main.tex": document("\\import{part1/}{baseline}"),
+      "part1/baseline.tex": "\\subimport{sec/}{vegetation}\n",
+      "part1/sec/vegetation.tex": "\\input{part1/sec/species}\n",
+      "part1/sec/species.tex": "Species.\n",
+    });
+    expect(map.has("part1/sec/part1/sec/species.tex")).toBe(false);
+    expect(assembled.source).toContain("Species.");
+    expect(assembled.paths).toContain("part1/sec/species.tex");
+    expect(assembled.absent).toContain("part1/sec/part1/sec/species.tex");
+  });
+
   it("names a file TeX tries first even when it reads a later one", () => {
     // Inside \subimport{d/}, \input{a} tries d/a.tex before a.tex: created later, it is read.
     const { assembled } = assemble("main.tex", {
