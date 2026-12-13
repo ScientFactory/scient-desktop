@@ -478,6 +478,7 @@ import {
 } from "./latexPendingParagraphs";
 import { LatexPendingMarks, latexPendingMarksAfter } from "./latexPendingMarks";
 import { createLatexRestoredBytes } from "./latexRestoredBytes";
+import { isLatexEmptyBlockRemark } from "./latexEmptyBlockRemark";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -8134,6 +8135,17 @@ function LatexVisualEditorReady(
       transaction.step(new LatexSourceStep(0, 0, Slice.empty, history));
       sourceHistory.current.set(transaction.doc, history);
       queuedSourceHistory.current.push(history);
+      ordinaryDocuments.current.add(transaction.doc);
+      return true;
+    }
+    // Resetting an emptied block after unpublished typing (Tiptap clearing a selected document) is published with it.
+    const typing = sourceHistory.current.get(transaction.before);
+    if (
+      typing &&
+      ordinaryDocuments.current.has(transaction.before) &&
+      isLatexEmptyBlockRemark(transaction)
+    ) {
+      sourceHistory.current.set(transaction.doc, typing);
       ordinaryDocuments.current.add(transaction.doc);
       return true;
     }

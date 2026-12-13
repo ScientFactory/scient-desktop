@@ -177,14 +177,22 @@ describe("a new empty paragraph is written only once it has content", () => {
 
 describe("a paragraph the user empties is a deletion, and its place stays editable", () => {
   it.each([
-    ["Backspace over the only paragraph", "X", "{Backspace}"],
-    ["clearing a selected sentence", "One sentence here.", "{Shift>}{Home}{/Shift}{Backspace}"],
-  ])("%s, then typing", async (_case, body, clear) => {
+    ["Backspace over the only paragraph", "X", false],
+    // Selected from its end back to its start, as Shift+Home does on Linux and Windows.
+    ["clearing a selected sentence", "One sentence here.", true],
+  ])("%s, then typing", async (_case, body, selected) => {
     await using stack = new AsyncDisposableStack();
     const original = doc(body);
     const { editor } = await mount(stack, original);
     caretAfter(editor, body);
-    await userEvent.keyboard(clear);
+    const end = editor.state.selection.from;
+    if (selected)
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.create(editor.state.doc, end, end - body.length),
+        ),
+      );
+    await userEvent.keyboard("{Backspace}");
     await vi.waitFor(() => expect(latest).not.toBe(original));
     expect(latest).not.toContain(body);
     await userEvent.keyboard("Hello");
