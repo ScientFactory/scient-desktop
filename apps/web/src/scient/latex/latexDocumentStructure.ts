@@ -1,27 +1,5 @@
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
-import { latexSourceArgument } from "./latexSourceSyntax";
-
-/**
- * Where TeX reads the next argument from `at`: past spaces, one line end and comments with
- * their line ends. A blank line is a paragraph break, so reading stops before it.
- */
-function argumentGap(source: string, at: number): number {
-  let end = at;
-  let lineStart = false;
-  for (;;) {
-    while (source[end] === " " || source[end] === "\t") end++;
-    if (source[end] === "%") {
-      const newline = source.indexOf("\n", end);
-      if (newline < 0) return source.length;
-      end = newline + 1;
-      lineStart = true;
-    } else if (source[end] === "\n" || (source[end] === "\r" && source[end + 1] === "\n")) {
-      if (lineStart) return end;
-      end += source[end] === "\r" ? 2 : 1;
-      lineStart = true;
-    } else return end;
-  }
-}
+import { latexSourceArgument, latexSpacesEnd } from "./latexSourceSyntax";
 
 /** Literal document controls. Ranges always refer to the original source. */
 export function latexDocumentCommand(source: string, from = 0) {
@@ -36,14 +14,14 @@ export function latexDocumentCommand(source: string, from = 0) {
   let end = from + match[0].length;
   if (name === "appendix" || name === "noaffiliation")
     return { name, from: end, to: end, end, value: "", option: null };
-  end = argumentGap(source, end);
+  end = latexSpacesEnd(source, end);
   let option: string | null = null;
   if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {
     // `\title[Short]{…}`, authblk's `\author[1]{…}` and `\affil[1]{…}`.
     const argument = latexSourceArgument(source, end, "[", "]");
     if (!argument || /[%\r\n]/u.test(argument.value)) return null;
     option = argument.value;
-    end = argumentGap(source, argument.end);
+    end = latexSpacesEnd(source, argument.end);
   }
   if (source[end] !== "{") return null;
   const start = ++end;
