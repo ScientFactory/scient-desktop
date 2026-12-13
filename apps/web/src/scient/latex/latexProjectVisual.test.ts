@@ -284,6 +284,36 @@ describe("owned physical LaTeX edits", () => {
     expect(applyDocumentSourcePatches("aa.", plain.edits.get("a.tex")!.patches)).toBe("aa!");
   });
 
+  it("refuses a run of equal letters too long to see where it ends", () => {
+    // The review's probe: 4,097 letters in the shared chapter, one more in the parent.
+    const run = "a".repeat(4097);
+    const { files, assembled } = project(document("a\\input{a}\n\n\\input{a}"), [
+      ["a.tex", `${run}.`],
+    ]);
+    const projection = projectLatexVisualDocument(assembled.source);
+    const next = JSON.parse(
+      JSON.stringify(projection.content).replace(`"text":"a${run}."`, `"text":"${run}."`),
+    ) as JSONContent;
+    const change = applyLatexVisualDocumentChange(assembled.source, projection, next);
+    const plan = planVisualProjectEdit(assembled, change!.edit, files, "main.tex");
+    expect(plan.error).not.toBeNull();
+    expect([...plan.edits]).toEqual([]);
+    // A short run inside one file stays editable.
+    const short = project(document("\\input{b}"), [["b.tex", "bbb."]]);
+    const shortProjection = projectLatexVisualDocument(short.assembled.source);
+    const shortNext = JSON.parse(
+      JSON.stringify(shortProjection.content).replace(`"text":"bbb."`, `"text":"bb."`),
+    ) as JSONContent;
+    const shortChange = applyLatexVisualDocumentChange(
+      short.assembled.source,
+      shortProjection,
+      shortNext,
+    );
+    expect(
+      planVisualProjectEdit(short.assembled, shortChange!.edit, short.files, "main.tex").error,
+    ).toBeNull();
+  });
+
   it("still adds a paragraph at a chapter's end where only line breaks repeat", () => {
     const root = document("\\input{chapter}\n\nAfter.");
     const { files, assembled } = project(root, [["chapter.tex", "Chap.\n"]]);

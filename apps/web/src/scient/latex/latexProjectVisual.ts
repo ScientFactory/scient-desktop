@@ -725,7 +725,13 @@ function equivalentRange(
   let left = 0;
   while (left < SLIDE_LIMIT && end - 1 - left >= 0 && backward(left) === source[end - 1 - left])
     left += 1;
-  return { from: start - left, start, end, to: end + right };
+  // Equal text past the cap is not known to end: the edit may belong anywhere beyond it.
+  return {
+    from: left === SLIDE_LIMIT ? 0 : start - left,
+    start,
+    end,
+    to: right === SLIDE_LIMIT ? source.length : end + right,
+  };
 }
 
 /** Map already-owned original-coordinate patches; never infer an edit from a text diff. */
