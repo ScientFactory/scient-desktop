@@ -56,6 +56,8 @@ export interface LatexBeamerSetup {
   /** `frame` and plain wrappers around it. */
   readonly frames: ReadonlyMap<string, LatexFrameWrapper | null>;
   readonly titlePage: LatexBeamerTitlePage;
+  /** Statement environments the class already defines. */
+  readonly statements: ReadonlySet<string>;
 }
 
 export interface LatexBeamerHooks {
@@ -72,6 +74,20 @@ export interface LatexBeamerHooks {
   ) => string | null;
   readonly signature: (node: JSONContent) => string;
 }
+
+/** Theorem-like environments the Beamer class declares unless given `notheorems`. */
+const BEAMER_STATEMENTS = [
+  "theorem",
+  "corollary",
+  "definition",
+  "definitions",
+  "example",
+  "examples",
+  "fact",
+  "lemma",
+  "problem",
+  "solution",
+];
 
 const ASPECT_RATIOS: Readonly<Record<string, string>> = {
   "2013": "2.013 / 1",
@@ -259,6 +275,11 @@ export function latexBeamerSetup(
     top: classOptions.includes("t"),
     frames,
     titlePage,
+    statements: new Set(
+      beamerClass && !classOptions.includes("notheorems")
+        ? [...BEAMER_STATEMENTS, ...(classOptions.includes("noamsthm") ? [] : ["proof"])]
+        : [],
+    ),
   };
 }
 

@@ -8597,8 +8597,11 @@ function ensureScientificEnvironmentDeclarations(
     literals: true,
   });
   const declarations: string[] = [];
+  const predefined = latexBeamerSetup(
+    setupSource.slice(0, latexPreambleEnd(setupSource)),
+  ).statements;
   for (const environment of environments) {
-    if (environment === "abstract") continue;
+    if (environment === "abstract" || predefined.has(environment)) continue;
     const declared = new RegExp(
       `\\\\(?:newtheorem|newenvironment)\\*?\\s*\\{${environment}\\}`,
       "u",

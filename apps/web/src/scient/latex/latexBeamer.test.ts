@@ -410,3 +410,33 @@ describe("posters", () => {
     fidelity(source, ["We measure.", "We count."], ["Result", "Outcome"]);
   });
 });
+
+describe("statements in a deck", () => {
+  const statement = (environment: string) => {
+    const article = `\\documentclass{article}\n\\newtheorem{${environment}}{X}\n\\begin{document}\n\\begin{${environment}}\nNew claim.\n\\end{${environment}}\n\\end{document}\n`;
+    const node = project(article).content.content!.find(
+      (item) => item.attrs?.environment === environment,
+    )!;
+    return { ...node, attrs: { ...node.attrs, sourceId: null } };
+  };
+  const insert = (source: string, environment: string) =>
+    save(source, (content) => {
+      const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
+      slide.content!.push(statement(environment));
+    });
+
+  it("uses Beamer's own theorem environments without declaring them again", () => {
+    const source = deck("\\begin{frame}{Claims}\nIntro.\n\\end{frame}");
+    const changed = insert(source, "theorem");
+    expect(changed).toContain("\\begin{theorem}\nNew claim.\n\\end{theorem}");
+    expect(changed).not.toContain("\\newtheorem");
+  });
+
+  it("declares them when the class turns its theorems off", () => {
+    const source = deck("Intro.", "", "[notheorems]");
+    const changed = save(source, (content) => {
+      content.content!.push(statement("theorem"));
+    });
+    expect(changed).toContain("\\newtheorem{theorem}{Theorem}");
+  });
+});
