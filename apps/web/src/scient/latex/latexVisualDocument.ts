@@ -33,7 +33,12 @@ import {
 } from "./latexTableAuthoring";
 import { latexGraphicsOptions, latexGraphicsLength } from "./latexGraphics";
 import { isLatexTikz, latexTikzEnd } from "./latexTikz";
-import { parseLatexAlgorithm, algorithmLineSource } from "./latexAlgorithm";
+import {
+  parseLatexAlgorithm,
+  algorithmLineSource,
+  type AlgorithmDialect,
+  type AlgorithmSegment,
+} from "./latexAlgorithm";
 import {
   expandLatexDocumentLoop,
   documentLoopSourceRange,
@@ -4011,7 +4016,7 @@ function parsePageLayoutStructure(
     };
   }
   if (algorithm) {
-    const content = algorithmContent(algorithm);
+    const content = algorithmContent(algorithm, source);
     const title = algorithm.caption ? metadataText(algorithm.caption.value) : "";
     if (!content || title === null) return null;
     return {
@@ -4176,7 +4181,7 @@ function patchPageLayoutStructure(
   }
   if (next.attrs?.layout?.kind === "algorithm") {
     const algorithm = parseLatexAlgorithm(raw);
-    const original = algorithm && algorithmContent(algorithm);
+    const original = algorithm && algorithmContent(algorithm, raw);
     const layout = next.attrs.layout;
     if (
       !algorithm ||
@@ -4190,12 +4195,16 @@ function patchPageLayoutStructure(
       layout.interval < 0 ||
       layout.interval > 100 ||
       typeof layout.placement !== "string" ||
-      !/^[htbpH!]*$/u.test(layout.placement)
+      !/^[htbpH!]*$/u.test(layout.placement) ||
+      (layout.dialect ?? "algpseudocode") !== algorithm.dialect ||
+      // algorithm2e numbering is a declaration inside the body.
+      (algorithm.dialect === "algorithm2e" && layout.interval !== algorithm.layout.interval)
     )
       return null;
     const content = next.content ?? [];
-    const rows = content.map(serializeAlgorithmLine);
-    if (!rows.length || rows.some((row) => row === null)) return null;
+    if (!content.length) return null;
+    const regenerated = (index: number) =>
+      serializeAlgorithmLine(content[index]!, algorithm.dialect);
     const patches: { from: number; to: number; value: string }[] = [];
     const title = String(next.attrs.title ?? "");
     const label = safeLatexLabel(layout.label ?? "");
@@ -4262,27 +4271,76 @@ function patchPageLayoutStructure(
       group.indices.push(index);
       originalRows.set(signature, group);
     });
-    const retainedRows = content.map((node, index) => {
+    const retainedRows = content.map((node) => {
       const group = originalRows.get(roundTripSignature(node));
       const matching = group?.indices[group.next++];
-      if (matching === undefined) return rows[index]!;
+      if (matching === undefined) return null;
       return raw.slice(algorithm.rows[matching]!.from, algorithm.rows[matching]!.to);
     });
     if (content.length === original.length) {
-      content.forEach((node, index) => {
-        if (roundTripSignature(node) !== roundTripSignature(original[index]!))
-          patches.push({
-            from: algorithm.rows[index]!.from,
-            to: algorithm.rows[index]!.to,
-            value: retainedRows[index]!,
-          });
+      for (const [index, node] of content.entries()) {
+        if (roundTripSignature(node) === roundTripSignature(original[index]!)) continue;
+        // Edited text patches only its own bytes; otherwise the row is regenerated.
+        const narrow = algorithmRowPatches(raw, algorithm.rows[index]!, node);
+        if (narrow) {
+          patches.push(...narrow);
+          continue;
+        }
+        const value =
+          algorithm.dialect === "algorithm2e" ? null : (retainedRows[index] ?? regenerated(index));
+        if (value === null) return null;
+        patches.push({ from: algorithm.rows[index]!.from, to: algorithm.rows[index]!.to, value });
+      }
+    } else {
+      // algorithm2e structure lives in braces; adding or removing its rows is not modelled.
+      if (algorithm.dialect === "algorithm2e") return null;
+      // Rewrite only the rows between the unchanged start and end, in the neighbours' indentation.
+      const same = (a: number, b: number) =>
+        roundTripSignature(content[b]!) === roundTripSignature(original[a]!);
+      let prefix = 0,
+        suffix = 0;
+      while (prefix < Math.min(content.length, original.length) && same(prefix, prefix)) prefix++;
+      while (
+        suffix < Math.min(content.length, original.length) - prefix &&
+        same(original.length - 1 - suffix, content.length - 1 - suffix)
+      )
+        suffix++;
+      const added = content.slice(prefix, content.length - suffix).map((_, offset) => {
+        const index = prefix + offset;
+        return retainedRows[index] ?? regenerated(index);
       });
-    } else
-      patches.push({
-        from: algorithm.from,
-        to: algorithm.to,
-        value: `${eol}${retainedRows.join(eol)}${eol}`,
-      });
+      if (added.some((line) => line === null)) return null;
+      const rows = algorithm.rows;
+      const lineStart = (at: number) => {
+        let start = at;
+        while (start > 0 && /[\t ]/u.test(raw[start - 1]!)) start--;
+        return start;
+      };
+      const anchor = rows[prefix] ?? rows[prefix - 1]!;
+      const indent = raw.slice(lineStart(anchor.from), anchor.from);
+      const removedTo = rows[original.length - suffix - 1]?.to;
+      if (prefix < original.length - suffix) {
+        // Replace the changed rows, or remove them with their own line break.
+        const first = rows[prefix]!;
+        let from = first.from;
+        if (!added.length) {
+          from = lineStart(first.from);
+          if (raw[from - 1] === "\n") from -= raw[from - 2] === "\r" ? 2 : 1;
+        }
+        patches.push({ from, to: removedTo!, value: added.join(`${eol}${indent}`) });
+      } else if (prefix > 0)
+        patches.push({
+          from: rows[prefix - 1]!.to,
+          to: rows[prefix - 1]!.to,
+          value: added.map((line) => `${eol}${indent}${line}`).join(""),
+        });
+      else
+        patches.push({
+          from: rows[0]!.from,
+          to: rows[0]!.from,
+          value: added.map((line) => `${line}${eol}${indent}`).join(""),
+        });
+    }
     const result = applyPatches(raw, patches);
     return parseLatexAlgorithm(result) ? result : null;
   }
@@ -5170,21 +5228,119 @@ function serializeInline(nodes: readonly JSONContent[] | undefined): string {
     .join("");
 }
 
-function algorithmContent(
-  algorithm: NonNullable<ReturnType<typeof parseLatexAlgorithm>>,
-): JSONContent[] | null {
-  const rows: JSONContent[] = [];
-  for (const row of algorithm.rows) {
-    const content = parseInline(row.body);
-    const comment = row.comment === null ? null : parseInline(row.comment);
-    if (!content || (row.comment !== null && !comment)) return null;
-    if (comment) content.push({ type: "latexAlgorithmComment", content: comment });
-    rows.push({ type: "latexAlgorithmLine", attrs: { command: row.command }, content });
+/** Keywords and text the mapper cannot edit exactly are locked atoms that keep their source. */
+const ALGORITHM_ATOM = "algorithmKeyword";
+const algorithmAtom = (node: JSONContent | undefined) =>
+  node?.type === "latexInlineCommand" &&
+  node.attrs?.name === "proseMacro" &&
+  node.attrs.argument === ALGORITHM_ATOM;
+
+/** Text segments between atoms, including empty insertion points at the edges. */
+function algorithmTextSlots(segments: readonly AlgorithmSegment[]) {
+  const slots: { from: number; to: number; display?: string }[] = [];
+  for (const segment of segments) {
+    const afterText = slots.length > 0 && slots.at(-1)!.display === undefined;
+    if (segment.display !== undefined && !afterText)
+      slots.push({ from: segment.from, to: segment.from });
+    slots.push(segment);
   }
-  return rows;
+  const last = slots.at(-1);
+  if (last?.display !== undefined && last) slots.push({ from: last.to, to: last.to });
+  return slots;
 }
 
-function serializeAlgorithmLine(node: JSONContent): string | null {
+function algorithmRowContent(source: string, segments: readonly AlgorithmSegment[]) {
+  return algorithmTextSlots(segments).flatMap((segment): JSONContent[] => {
+    const text = source.slice(segment.from, segment.to);
+    const parsed = segment.display === undefined ? parseInline(text) : null;
+    return (
+      parsed ?? [
+        {
+          type: "latexInlineCommand",
+          attrs: {
+            name: "proseMacro",
+            argument: ALGORITHM_ATOM,
+            raw: text,
+            linkText: segment.display ?? text,
+          },
+        },
+      ]
+    );
+  });
+}
+
+function algorithmContent(
+  algorithm: NonNullable<ReturnType<typeof parseLatexAlgorithm>>,
+  source: string,
+): JSONContent[] {
+  return algorithm.rows.map((row) => {
+    const content = algorithmRowContent(source, row.segments);
+    if (row.commentRange)
+      content.push({
+        type: "latexAlgorithmComment",
+        content: algorithmRowContent(source, [row.commentRange]),
+      });
+    return { type: "latexAlgorithmLine", attrs: { command: row.command }, content };
+  });
+}
+
+/** Patches inside one row's text and comment ranges, or null when its structure changed. */
+function algorithmRowPatches(
+  raw: string,
+  row: NonNullable<ReturnType<typeof parseLatexAlgorithm>>["rows"][number],
+  next: JSONContent,
+) {
+  if (next.type !== "latexAlgorithmLine" || next.attrs?.command !== row.command) return null;
+  const content = next.content ?? [];
+  const comment = content.at(-1)?.type === "latexAlgorithmComment" ? content.at(-1)! : null;
+  const body = comment ? content.slice(0, -1) : content;
+  if (body.some((node) => node.type === "latexAlgorithmComment")) return null;
+  if (!comment !== !row.commentRange) return null;
+  const patches: { from: number; to: number; value: string }[] = [];
+  const patch = (segments: readonly AlgorithmSegment[], nodes: readonly JSONContent[]) => {
+    let index = 0;
+    for (const slot of algorithmTextSlots(segments)) {
+      const original = raw.slice(slot.from, slot.to);
+      const parsed = slot.display === undefined ? parseInline(original) : null;
+      if (!parsed) {
+        if (!algorithmAtom(nodes[index]) || nodes[index]!.attrs!.raw !== original) return false;
+        index++;
+        continue;
+      }
+      const group: JSONContent[] = [];
+      while (index < nodes.length && !algorithmAtom(nodes[index])) group.push(nodes[index++]!);
+      if (
+        roundTripSignature({ type: "paragraph", content: group }) ===
+        roundTripSignature({ type: "paragraph", content: parsed })
+      )
+        continue;
+      const value = original
+        ? minimallyPatchedBlock(
+            {
+              id: "algorithm-row",
+              from: 0,
+              to: original.length,
+              source: original,
+              editable: true,
+              node: { type: "paragraph", content: parsed },
+            },
+            { type: "paragraph", content: group },
+          )
+        : serializeInline(group);
+      if (value === null) return false;
+      patches.push({ from: slot.from, to: slot.to, value });
+    }
+    return index === nodes.length;
+  };
+  if (!patch(row.segments, body)) return null;
+  if (comment && row.commentRange && !patch([row.commentRange], comment.content ?? [])) return null;
+  return patches;
+}
+
+function serializeAlgorithmLine(
+  node: JSONContent,
+  dialect: AlgorithmDialect = "algpseudocode",
+): string | null {
   if (node.type !== "latexAlgorithmLine") return null;
   const content = node.content ?? [];
   const comments = content.filter((child) => child.type === "latexAlgorithmComment");
@@ -5193,6 +5349,7 @@ function serializeAlgorithmLine(node: JSONContent): string | null {
     String(node.attrs?.command),
     serializeInline(content.filter((child) => child.type !== "latexAlgorithmComment")),
     comments[0] ? serializeInline(comments[0].content) : null,
+    dialect,
   );
 }
 
@@ -6598,7 +6755,8 @@ function ensureScientificEnvironmentDeclarations(
 function requiredObjectPackages(nodes: readonly JSONContent[]): Set<string> {
   const packages = new Set<string>();
   for (const node of nodes) {
-    if (node.attrs?.layout?.kind === "algorithm") {
+    // Other pseudocode dialects arrive with their own packages; algorithm would clash with algorithm2e.
+    if (node.attrs?.layout?.kind === "algorithm" && !node.attrs.layout.dialect) {
       if (node.attrs.layout.floating !== false) packages.add("algorithm");
       packages.add("algpseudocode");
     }

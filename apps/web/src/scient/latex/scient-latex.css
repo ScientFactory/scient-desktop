@@ -2899,6 +2899,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-algorithm-comment::before {
   content: "▷ ";
 }
+.scient-latex-algorithm[data-dialect="algorithm2e"] .scient-latex-algorithm-comment::before {
+  content: "// ";
+}
+.scient-latex-algorithm-line[data-command="KwComment"] .scient-latex-algorithm-comment {
+  float: none;
+  margin-left: 0;
+}
 
 .scient-latex-subfigure-caption,
 .scient-latex-figure-preview .scient-latex-figure-numbered-caption {

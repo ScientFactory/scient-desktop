@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties } from "react";
-import { Node as TiptapNode } from "@tiptap/core";
+import { Node as TiptapNode, type Editor } from "@tiptap/core";
 import { splitBlockAs } from "@tiptap/pm/commands";
 import {
   NodeViewContent,
@@ -58,6 +58,7 @@ export function LatexAlgorithmView({
       ref={root}
       className="scient-latex-algorithm"
       data-floating={floating || undefined}
+      data-dialect={node.attrs.layout.dialect ?? undefined}
     >
       {floating && (captioned || captionEditing) && (
         <div className="scient-latex-algorithm-caption" contentEditable={false}>
@@ -139,6 +140,7 @@ function AlgorithmLineView({ node, editor, getPos }: NodeViewProps) {
   return (
     <NodeViewWrapper
       className="scient-latex-algorithm-line"
+      data-command={String(node.attrs.command)}
       style={{ "--algorithm-indent": layout?.indent ?? 0 } as CSSProperties}
     >
       <span className="scient-latex-algorithm-number" contentEditable={false}>
@@ -147,9 +149,29 @@ function AlgorithmLineView({ node, editor, getPos }: NodeViewProps) {
       <div className="scient-latex-algorithm-line-body">
         {keyword.prefix && <strong contentEditable={false}>{keyword.prefix} </strong>}
         <NodeViewContent<"span"> as="span" className="scient-latex-algorithm-line-content" />
-        {keyword.suffix && <strong contentEditable={false}> {keyword.suffix}</strong>}
+        {keyword.suffix === ";" ? (
+          <span contentEditable={false}>;</span>
+        ) : (
+          keyword.suffix && <strong contentEditable={false}> {keyword.suffix}</strong>
+        )}
       </div>
     </NodeViewWrapper>
+  );
+}
+
+/**
+ * algorithm2e rows are pieces of brace structure, so Visual edits their text but never
+ * splits, joins or adds rows. A key that would do so is consumed.
+ */
+function fixedAlgorithmRows(editor: Editor, edge: "start" | "end" | null) {
+  const { selection } = editor.state;
+  const { $from, $to } = selection;
+  if ($from.parent.type.name !== "latexAlgorithmLine") return false;
+  if ($from.node($from.depth - 1).attrs.layout?.dialect !== "algorithm2e") return false;
+  if (edge === null || $from.parent !== $to.parent) return true;
+  return (
+    selection.empty &&
+    (edge === "start" ? $from.parentOffset === 0 : $from.parentOffset === $from.parent.content.size)
   );
 }
 
@@ -172,10 +194,13 @@ export const LatexAlgorithmLine = TiptapNode.create({
   },
   addKeyboardShortcuts() {
     return {
-      Backspace: () => deleteEmptyAlgorithmStructure(this.editor),
-      Delete: () => deleteEmptyAlgorithmStructure(this.editor),
+      Backspace: () =>
+        fixedAlgorithmRows(this.editor, "start") || deleteEmptyAlgorithmStructure(this.editor),
+      Delete: () =>
+        fixedAlgorithmRows(this.editor, "end") || deleteEmptyAlgorithmStructure(this.editor),
       Enter: () => {
         if (this.editor.state.selection.$from.parent.type.name !== this.name) return false;
+        if (fixedAlgorithmRows(this.editor, null)) return true;
         return splitBlockAs(() => ({ type: this.type, attrs: { command: "State" } }))(
           this.editor.state,
           this.editor.view.dispatch,
