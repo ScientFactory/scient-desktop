@@ -373,6 +373,17 @@ it("keeps typing over a wrapper's last letters inside the wrapper", async () => 
   }
 });
 
+// Typing between two equal colour boxes side by side saves.
+it("types between two equal colour boxes side by side", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = overlayDeck(`A \\colorbox{red}{AX}\\colorbox{red}{YB} tail`);
+  const editor = await mount(_fixture, input);
+  await select(editor, textRange(editor, "AX").from + 2);
+  await userEvent.keyboard("Q");
+  await expect.poll(() => source).toBe(input.replace("{AX}", "{AX}Q"));
+});
+
 /** Focus is deferred: keys go only once the editor has it, with this selection. */
 async function select(editor: Editor, range: number | { from: number; to: number }) {
   editor.chain().focus().setTextSelection(range).run();

@@ -1617,6 +1617,52 @@ export function latexInlineWrapper(
     : wrapper;
 }
 
+type WrapperMark = NonNullable<JSONContent["marks"]>[number];
+const WRAPPER_MARKS = new Set(["latexColor", "latexBackground", LATEX_BEAMER_MARK]);
+const sameWrapper = (a: WrapperMark, b: WrapperMark, ignoreRun: boolean) => {
+  if (a.type !== b.type) return false;
+  const { run: left, ...rest } = a.attrs ?? {};
+  const { run: right, ...other } = b.attrs ?? {};
+  return (
+    (ignoreRun || (left ?? null) === (right ?? null)) &&
+    JSON.stringify(rest) === JSON.stringify(other)
+  );
+};
+
+/**
+ * `content` with each wrapper's `run` as reading its source gives it: 1 only where a wrapper
+ * starts right after an equal one without it. Text typed between two such wrappers leaves the
+ * second its old `run`, which its source no longer gives.
+ */
+export function latexWrapperRuns(content: JSONContent): JSONContent {
+  if (!content.content?.length) return content;
+  let changed = false;
+  let previous: { marks: readonly WrapperMark[]; written: readonly WrapperMark[] } = {
+    marks: [],
+    written: [],
+  };
+  const children = content.content.map((child) => {
+    const node = latexWrapperRuns(child);
+    const marks = node.marks ?? [];
+    const written = marks.map((mark) => {
+      if (!WRAPPER_MARKS.has(mark.type)) return mark;
+      const continued = previous.marks.findIndex((other) => sameWrapper(mark, other, false));
+      if (continued >= 0) return previous.written[continued]!;
+      const equal = previous.written.find((other) => sameWrapper(mark, other, true));
+      const { run: _run, ...attrs } = mark.attrs ?? {};
+      const run = equal && equal.attrs?.run !== 1 ? 1 : undefined;
+      return (mark.attrs?.run ?? undefined) === run
+        ? mark
+        : { ...mark, attrs: run ? { ...attrs, run } : attrs };
+    });
+    previous = { marks, written };
+    if (node === child && written.every((mark, index) => mark === marks[index])) return child;
+    changed = true;
+    return { ...node, ...(node.marks ? { marks: written } : {}) };
+  });
+  return changed ? { ...content, content: children } : content;
+}
+
 export function latexInlineWrapperMark(attrs: { readonly command: string }): string {
   return "prefix" in attrs
     ? LATEX_BEAMER_MARK

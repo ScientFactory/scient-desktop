@@ -1030,6 +1030,23 @@ describe("locked overlays survive every edit", () => {
     fidelity(source, ["YB", "ZB"]);
   });
 
+  // Text typed between two equal colour boxes side by side: the second keeps its mark, `run` too.
+  it("saves typing between two equal colour boxes side by side", () => {
+    for (const pair of [
+      "\\colorbox{red}{AX}\\colorbox{red}{YB}",
+      "\\textcolor{red}{AX}\\textcolor{red}{YB}",
+    ]) {
+      const source = inFrame(`A ${pair} tail`);
+      expect(
+        editSlide(source, (nodes) => {
+          const paragraph = firstParagraph(nodes).content!;
+          paragraph.splice(paragraph.findIndex((node) => node.text === "AX") + 1, 0, text("Q"));
+        }),
+        pair,
+      ).toBe(source.replace("{AX}", "{AX}Q"));
+    }
+  });
+
   it("refuses moving an overlay command past text in its paragraph", () => {
     for (const atom of ["\\pause", "\\onslide<2>", "\\alt<2>{X}{Y}"]) {
       const source = inFrame(`A${atom} B`);

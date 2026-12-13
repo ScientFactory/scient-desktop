@@ -141,6 +141,7 @@ import {
   latexBeamerLocksRetained,
   latexBeamerSetup,
   latexInlineWrapper,
+  latexWrapperRuns,
   latexItemOpeningEnd,
   latexItemSpecificationEnd,
   latexListOverlayShown,
@@ -13096,6 +13097,7 @@ function planLatexVisualDocumentChange(
   },
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
+  nextContent = latexWrapperRuns(nextContent);
   if (projection.generated) {
     if (latexVisualNodeSignature(projection.content) === latexVisualNodeSignature(nextContent))
       return { source, edit: { source, patches: [] }, structural: false, projection };
