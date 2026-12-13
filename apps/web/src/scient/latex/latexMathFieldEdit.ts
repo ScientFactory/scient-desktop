@@ -9,6 +9,8 @@ interface MathToken {
   readonly key: string;
   readonly from: number;
   readonly to: number;
+  /** A brace TeX implies around a one-character script argument (`x^2` reads as `x^{2}`). */
+  readonly virtual?: true;
 }
 
 const TEXT_COMMANDS = new Set([
@@ -35,6 +37,15 @@ function mathTokens(source: string): { tokens: MathToken[]; comments: [number, n
   const text: number[] = [];
   let depth = 0;
   let textNext = false;
+  // After `^` or `_`, a single character is the argument as if it were braced.
+  let script = false;
+  const push = (token: MathToken) => {
+    const braced = script && !["{", "}", " "].includes(token.key) && !token.key.startsWith("\\");
+    if (braced) tokens.push({ key: "{", from: token.from, to: token.from, virtual: true });
+    tokens.push(token);
+    if (braced) tokens.push({ key: "}", from: token.to, to: token.to, virtual: true });
+    script = token.key === "^" || token.key === "_";
+  };
   for (let at = 0; at < source.length;) {
     const char = source[at]!;
     if (char === "%") {
@@ -47,7 +58,7 @@ function mathTokens(source: string): { tokens: MathToken[]; comments: [number, n
     if (/\s/u.test(char)) {
       let to = at + 1;
       while (to < source.length && /\s/u.test(source[to]!)) to++;
-      if (text.length) tokens.push({ key: " ", from: at, to });
+      if (text.length) push({ key: " ", from: at, to });
       at = to;
       continue;
     }
@@ -55,7 +66,7 @@ function mathTokens(source: string): { tokens: MathToken[]; comments: [number, n
       const word = /^\\[A-Za-z]+/u.exec(source.slice(at, at + 64));
       const to = word ? at + word[0].length : Math.min(source.length, at + 2);
       const key = source.slice(at, to);
-      tokens.push({ key, from: at, to });
+      push({ key, from: at, to });
       textNext = word !== null && TEXT_COMMANDS.has(key.slice(1));
       at = to;
       continue;
@@ -70,7 +81,7 @@ function mathTokens(source: string): { tokens: MathToken[]; comments: [number, n
       depth--;
     }
     textNext = false;
-    tokens.push({ key: source.slice(at, to), from: at, to });
+    push({ key: source.slice(at, to), from: at, to });
     at = to;
   }
   return { tokens, comments };
@@ -167,7 +178,11 @@ function alignBeforeCaret(
 ): number[] | null {
   if (!next.endsWith(rest)) return null;
   const caret = next.length - rest.length;
-  const tail = after.filter((token) => token.from >= caret).length;
+  // A script argument's implied closing brace at the caret stays before it.
+  const tail = after.filter(
+    (token) =>
+      token.from > caret || (token.from === caret && !(token.virtual && token.key === "}")),
+  ).length;
   if (tail > before.length) return null;
   const matched = Array.from<number>({ length: before.length }).fill(-1);
   for (let index = 1; index <= tail; index++) {
@@ -242,15 +257,28 @@ function mappedRuns(
     }
     const replaced = a.slice(first, last);
     if (!balanced(replaced) || !balanced(inserted)) return null;
-    const from =
+    let from =
       first < last ? a[first]!.from : left >= 0 ? a[left]!.to : (a[right]?.from ?? authored.length);
     let to = first < last ? a[last - 1]!.to : from;
+    let value = inserted.length ? next.slice(inserted[0]!.from, inserted.at(-1)!.to) : "";
+    // Anything but one token in place of an unbraced script argument needs its brace written.
+    const script = a[first - 1]?.virtual && a[first - 1]!.key === "{" ? first : first - 1;
+    if (
+      a[script - 1]?.virtual &&
+      a[script - 1]!.key === "{" &&
+      last <= script + 1 &&
+      inserted.length !== last - first
+    ) {
+      const token = a[script]!;
+      value = `{${authored.slice(token.from, from)}${value}${authored.slice(to, token.to)}}`;
+      from = token.from;
+      to = token.to;
+    }
     // A deleted token takes the spaces after it, as it took them in the drawing.
-    if (!inserted.length && first < last && a[last]?.key !== " ")
+    else if (!inserted.length && first < last && a[last]?.key !== " ")
       to += /^[\t ]*/u.exec(authored.slice(to))![0].length;
     // A comment between edited tokens would be lost with them.
     if (original.comments.some(([start, stop]) => start < to && stop > from)) return null;
-    let value = inserted.length ? next.slice(inserted[0]!.from, inserted.at(-1)!.to) : "";
     // Keep control words from running into the letters beside them.
     const previous = a.filter((token) => token.to <= from).at(-1);
     if (previous && previous.to === from && /^\\[A-Za-z]+$/u.test(previous.key)) {

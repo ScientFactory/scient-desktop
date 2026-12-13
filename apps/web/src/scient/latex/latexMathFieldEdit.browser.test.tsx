@@ -100,10 +100,12 @@ describe("an edit in the mounted math field", () => {
     expect(_fixture.source).toBe(original.replace("a + b + c", "a + b + d"));
   });
 
-  // Re-check BD9: ordinary typing at the end saves, a repeated term before it notwithstanding.
+  // Re-check BD9 and BD10: ordinary typing at the end saves, a repeated term or a braced
+  // exponent before it notwithstanding.
   it.each([
     ["a + b", "+b", "a + b+b"],
     ["a + a", "+a", "a + a+a"],
+    ["x^{2}", "+1", "x^{2}+1"],
   ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

@@ -91,6 +91,18 @@ describe("mapping a field edit onto the authored formula", () => {
     expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "+b+b")).toBeNull();
   });
 
+  // Re-check BD10: `x^2` reads as `x^{2}`, so the author's brace is matched, not crossed.
+  it("writes beside or inside a script argument, braced or not", () => {
+    expect(narrowMathFieldEdit("x^{2}", "x^2", "x^2+1")).toBe("x^{2}+1");
+    expect(narrowMathFieldEdit("x^{2}", "x^2", "x^2+1", "")).toBe("x^{2}+1");
+    expect(narrowMathFieldEdit("x^2", "x^2", "x^2+1")).toBe("x^2+1");
+    expect(narrowMathFieldEdit("x^{2}", "x^2", "x^{23}")).toBe("x^{23}");
+    expect(narrowMathFieldEdit("x^2 + c", "x^2+c", "x^{23}+c")).toBe("x^{23} + c");
+    expect(narrowMathFieldEdit("x_i + c", "x_i+c", "x_{ij}+c")).toBe("x_{ij} + c");
+    expect(narrowMathFieldEdit("x^2 + c", "x^2+c", "x^3+c")).toBe("x^3 + c");
+    expect(narrowMathFieldEdit("x^2 + c", "x^2+c", "x^{}+c")).toBe("x^{} + c");
+  });
+
   it("refuses an edit inside a construct MathLive spelled differently", () => {
     // `\frac12` has no authored brace to anchor the edited denominator to.
     expect(narrowMathFieldEdit(r`\frac12`, r`\frac{1}{2}`, r`\frac{1}{3}`)).toBeNull();
