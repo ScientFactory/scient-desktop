@@ -109,8 +109,8 @@ export function patchLatexHeadingSource(
     if (heading.label && change.label !== null)
       patches.push({ ...heading.label.argument, value: change.label });
     else if (heading.label)
-      // Remove the label with the gap that joined it to the title.
-      patches.push({ from: heading.title.to + 1, to: heading.label.to, value: "" });
+      // Remove only the label; the line break or spaces before it stay.
+      patches.push({ from: heading.label.from, to: heading.label.to, value: "" });
     else
       patches.push({
         from: heading.title.to + 1,

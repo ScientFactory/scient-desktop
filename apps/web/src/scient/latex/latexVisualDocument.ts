@@ -9064,6 +9064,19 @@ function minimallyPatchedBlock(
   const right = oldUnits[oldEnd];
   const starts = prefix < oldEnd ? [oldUnits[prefix]!.from] : [left?.to ?? from, right?.from ?? to];
   const ends = prefix < oldEnd ? [oldUnits[oldEnd - 1]!.to] : [...starts];
+  // Formatting text that contains a comment would rewrite the text and move
+  // the comment after it: refuse rather than move the author's comment.
+  const unmarked = (node: JSONContent) =>
+    node.type === "text" ? (node.text ?? "") : latexVisualNodeSignature({ ...node, marks: [] });
+  if (
+    prefix < oldEnd &&
+    hasLatexComment(block.source.slice(starts[0], ends[0])) &&
+    oldUnits
+      .slice(prefix, oldEnd)
+      .map((unit) => unmarked(unit.node))
+      .join("") === changed.map(unmarked).join("")
+  )
+    return null;
   // A style change on all of a legacy `{\bf …}` group replaces just that group.
   const group = prefix < oldEnd ? legacyFontGroup(block.source, starts[0]!, ends[0]!) : null;
   if (group) {

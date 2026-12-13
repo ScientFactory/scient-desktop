@@ -115,7 +115,7 @@ describe("headings", () => {
       edit(source, (heading) => {
         heading.attrs!.referenceLabel = null;
       }),
-    ).toBe(document("\\section{Methods}"));
+    ).toBe(document("\\section{Methods}\n"));
     expect(
       edit(document("\\section[S]{Methods}"), (heading) => {
         heading.attrs!.referenceLabel = "sec:m";
@@ -483,5 +483,28 @@ describe("unnumbered headings with a short title", () => {
     const source = document(r`\section*[Short]{Long}`);
     expect(blocks(source)[0]?.type).toBe("latexRawBlock");
     expect(edit(source, () => {})).toBe(source);
+  });
+});
+
+describe("heading label removal and formatting", () => {
+  it("removes exactly the label command and keeps the gap before it", () => {
+    bothEndings("\\section[S]{Beta}\n  \\label{s}\n\nNext.", (body) => {
+      expect(
+        edit(document(body), (heading) => {
+          heading.attrs!.referenceLabel = null;
+        }),
+      ).toBe(document(body.replace("\\label{s}", "")));
+    });
+  });
+
+  it("refuses to format a title across a comment instead of moving the comment", () => {
+    bothEndings("\\section[S]{Abc %keep\nXyz}\n\\label{s}", (body) => {
+      expect(
+        edit(document(body), (heading) => {
+          for (const run of nodes(heading).filter((node) => node.type === "text"))
+            run.marks = [{ type: "bold" }];
+        }),
+      ).toBeNull();
+    });
   });
 });
