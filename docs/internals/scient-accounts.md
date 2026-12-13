@@ -781,6 +781,19 @@ consumer's project. Activity names the plugin, variable and agent.
   existing account, and plain-file keys by name that no account's `envName` matches.
 - Server sign-in and session-signing material is never moved.
 
+## Existing Chrome tabs
+
+Settings → Accounts & secrets → Browser profiles lists local Scient Agent extension
+connections on demand. Desktop requests only a sharing label and a handle for
+the current browser run. Selecting a row opens Chrome's own options page.
+Only the extension can grant or revoke sharing. Desktop refreshes when focus
+returns. Discovery does not enumerate tabs or copy sign-ins into Scient.
+
+Ordinary preview calls stay in Scient. An agent may select shared Chrome when
+requested or when a task needs a tab's sign-in or current state. The explicit
+`browser: "chrome"` request and returned tab handles select Chrome.
+Existing profile permissions, task scope and tab ownership still apply.
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by
