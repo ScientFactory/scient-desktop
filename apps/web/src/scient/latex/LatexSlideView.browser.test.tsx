@@ -324,6 +324,32 @@ it("saves typing after a contents or title command in a slide", async () => {
   }
 });
 
+// Re-check BD4: equal colour wrappers side by side stay two wrappers.
+it("keeps two equal colour wrappers side by side as two", async () => {
+  for (const command of ["\\colorbox{red}", "\\textcolor{red}"]) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`${command}{AX}${command}{YB} tail`);
+    const editor = await mount(_fixture, input);
+    expect(_fixture.host.querySelectorAll("[data-latex-color]")).toHaveLength(2);
+    const first = textRange(editor, "AXYB").from;
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from: first, to: first + 1 })
+      .run();
+    await userEvent.keyboard("W");
+    await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}"));
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from: first + 2, to: first + 3 })
+      .run();
+    await userEvent.keyboard("Z");
+    await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
+  }
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

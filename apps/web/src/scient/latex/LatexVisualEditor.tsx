@@ -6118,6 +6118,8 @@ const LatexColor = Mark.create({
       command: { default: "textcolor" },
       color: { default: "black" },
       background: { default: "" },
+      // Parts a wrapper from an equal one right before it; see `latexInlineWrapper`.
+      run: { default: null, rendered: false },
     };
   },
   parseHTML() {

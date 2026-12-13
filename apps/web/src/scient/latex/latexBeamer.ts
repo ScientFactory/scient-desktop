@@ -1574,19 +1574,10 @@ function beamerWrapperAt(source: string, at: number) {
 
 /**
  * `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the source around it exact.
- * A wrapper that starts where an equal one ends gets the other `run`: ProseMirror joins text with
- * equal marks, which would make the two one wrapper.
  */
-function latexBeamerInlineWrapper(
-  source: string,
-  at: number,
-  previous: { readonly body: { readonly end: number }; readonly attrs: object } | null,
-) {
+function latexBeamerInlineWrapper(source: string, at: number) {
   const wrapper = beamerWrapperAt(source, at);
   if (!wrapper || !shownSpecifications(wrapper.specifications)) return null;
-  const attrs = { command: wrapper.name, prefix: wrapper.prefix, suffix: wrapper.suffix };
-  const before = previous?.body.end === at ? (previous.attrs as Record<string, unknown>) : null;
-  const adjacent = before?.prefix === attrs.prefix && before.suffix === attrs.suffix;
   return {
     body: {
       from: wrapper.body.from,
@@ -1594,17 +1585,27 @@ function latexBeamerInlineWrapper(
       end: wrapper.end,
       value: wrapper.body.value,
     },
-    attrs: adjacent && before.run !== 1 ? { ...attrs, run: 1 } : attrs,
+    attrs: { command: wrapper.name, prefix: wrapper.prefix, suffix: wrapper.suffix },
   };
 }
 
-/** A color wrapper or a Beamer wrapper at `at`; `previous` is the wrapper read before it. */
+/**
+ * A color wrapper or a Beamer wrapper at `at`; `previous` is the wrapper read before it. A
+ * wrapper that starts where an equal one ends gets the other `run`: ProseMirror joins text with
+ * equal marks, which would make the two one wrapper.
+ */
 export function latexInlineWrapper(
   source: string,
   at: number,
   previous: { readonly body: { readonly end: number }; readonly attrs: object } | null = null,
 ) {
-  return latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at, previous);
+  const wrapper = latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at);
+  if (!wrapper) return null;
+  const before = previous?.body.end === at ? (previous.attrs as Record<string, unknown>) : null;
+  const { run, ...attrs } = before ?? {};
+  return before && run !== 1 && JSON.stringify(attrs) === JSON.stringify(wrapper.attrs)
+    ? { ...wrapper, attrs: { ...wrapper.attrs, run: 1 } }
+    : wrapper;
 }
 
 export function latexInlineWrapperMark(attrs: { readonly command: string }): string {
