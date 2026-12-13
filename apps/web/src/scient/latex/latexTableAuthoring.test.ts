@@ -961,6 +961,23 @@ describe("repeating a longtable header", () => {
   });
 });
 
+describe("adding a repeated header to a longtable", () => {
+  it.each(["\n", "\r\n"])("writes the new bands on their own lines (%j)", (eol) => {
+    const table = (...lines: string[]) =>
+      document(
+        ["\\begin{longtable}{ll}", ...lines, "\\end{longtable}"].join(eol),
+        "\\usepackage{longtable}",
+        eol,
+      );
+    expect(control(table("A&B\\\\", "C&D\\\\"), { kind: "repeat-header", rows: 1 })).toBe(
+      table("A&B\\\\", "\\endfirsthead", "A&B\\\\", "\\endhead", "C&D\\\\"),
+    );
+    expect(control(table("A&B\\\\ % top", "C&D\\\\"), { kind: "repeat-header", rows: 1 })).toBe(
+      table("A&B\\\\ % top", "\\endfirsthead", "A&B\\\\", "\\endhead", "C&D\\\\"),
+    );
+  });
+});
+
 describe("a caption beside a scaled grid", () => {
   const box = r`\resizebox{\linewidth}{!}{\begin{tabular}{ll}A&B\\\end{tabular}}`;
   const graphicx = "\\usepackage{graphicx}";

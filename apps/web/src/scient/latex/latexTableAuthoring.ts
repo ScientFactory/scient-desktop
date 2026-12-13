@@ -1213,12 +1213,18 @@ export function editLatexTable(
     }
     const last = rows[action.rows - 1]!;
     if (last.next === last.to) return fail("The header needs a terminating row break.");
-    const at = last.next;
-    const header = source.slice(rows[0]!.from, at);
-    return {
-      source:
-        source.slice(0, at) + "\n\\endfirsthead\n" + header + "\n\\endhead\n" + source.slice(at),
-    };
+    // The bands go on their own lines after the header's line, in the table's
+    // line ending; the line break before the first row is not copied.
+    const lineEnd = /^[\t ]*(?:%[^\r\n]*)?(\r?\n)/u.exec(source.slice(last.next));
+    const eol = lineEnd?.[1] ?? (source.includes("\r\n") ? "\r\n" : "\n");
+    const header = source.slice(rows[0]!.from, last.next).replace(/^\s+/u, "");
+    const bands = `\\endfirsthead${eol}${header}${eol}\\endhead`;
+    if (!lineEnd)
+      return {
+        source: source.slice(0, last.next) + eol + bands + eol + source.slice(last.next),
+      };
+    const at = last.next + lineEnd[0].length;
+    return { source: source.slice(0, at) + bands + eol + source.slice(at) };
   }
   if (
     bounds.firstRow < 0 ||
