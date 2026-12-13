@@ -2692,14 +2692,40 @@ function editableTableCell(
   }
 
   const core = source.slice(from, to);
-  const display = allowMath ? (latexTableInlineContent(core) ? core : null) : metadataText(core);
+  const display = allowMath
+    ? latexTableInlineContent(core)
+      ? foldedInlineSource(core)
+      : null
+    : metadataText(core);
   if (display === null || (!allowMath && display.includes("\n"))) return null;
   return {
-    // Collapse source whitespace, not decoded nonbreaking spaces (`~`).
-    display: display.replace(/[\t\n\v\f\r ]+/gu, " ").trim(),
+    // Collapse source whitespace only. The range is already trimmed, so a
+    // space left at an edge is decoded content (\quad, \,, ~, a control
+    // space) that an edit must keep.
+    display: allowMath ? display : display.replace(/[\t\n\v\f\r ]+/gu, " "),
     from: offset + from,
     to: offset + to,
   };
+}
+
+/**
+ * Inline source for a nested rich field: runs of ordinary whitespace become
+ * one space, as they display. Literal text, commands' own arguments and
+ * everything else keep their exact bytes.
+ */
+function foldedInlineSource(source: string): string | null {
+  const units = inlineSourceUnits(source);
+  if (!units) return null;
+  let result = "";
+  let cursor = 0;
+  for (const unit of units) {
+    const raw = source.slice(unit.from, unit.to);
+    if (unit.node.type !== "text" || unit.node.text !== " " || raw === " ") continue;
+    if (!/^[\t\n\v\f\r ]+$/u.test(raw)) continue;
+    result += source.slice(cursor, unit.from) + " ";
+    cursor = unit.to;
+  }
+  return result + source.slice(cursor);
 }
 
 /** File arguments are literal paths, not prose with math/underscore syntax. */

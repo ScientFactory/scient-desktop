@@ -801,7 +801,64 @@ describe("enumitem spacing options", () => {
   });
 });
 
+const graphicx = "\\usepackage{graphicx}";
+const simpleFigure = (caption: string) =>
+  `\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{${caption}}\n\\end{figure}`;
+const descriptionItem = (body: string) =>
+  `\\begin{description}\n\\item[A] ${body}\n\\end{description}`;
 const oneCellTable = (cell: string) => `\\begin{tabular}{ll}\n${cell} & B\\\\\n\\end{tabular}`;
+
+describe("literal text, spacing and references inside fields", () => {
+  it("keeps spacing commands at a field's edges", () => {
+    for (const text of ["Beta\\quad{}", "Beta\\,", "~Beta", "Beta~"]) {
+      const typed = text.replace("Beta", "BetaX");
+      expect(
+        edit(document(simpleFigure(text), graphicx), (node) => {
+          node.attrs!.caption = node.attrs!.caption.replace("Beta", "BetaX");
+        }),
+      ).toBe(document(simpleFigure(typed), graphicx));
+      expect(
+        edit(document(descriptionItem(text)), (node) => {
+          node.attrs!.items[0].body = node.attrs!.items[0].body.replace("Beta", "BetaX");
+        }),
+      ).toBe(document(descriptionItem(typed)));
+    }
+  });
+
+  it("keeps the spaces inside literal text in a cell", () => {
+    const body = oneCellTable("Beta \\verb|a  b|");
+    expect(firstBlock(document(body)).attrs?.rows[0][0]).toBe("Beta \\verb|a  b|");
+    expect(
+      edit(document(body), (node) => {
+        node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) => `X${text}`);
+      }),
+    ).toBe(document(body.replace("Beta", "XBeta")));
+  });
+
+  it("keeps a reference or citation beside the typed text as written", () => {
+    const cleveref = "\\usepackage{hyperref}\n\\usepackage{cleveref}";
+    const natbib = "\\usepackage{natbib}";
+    for (const [cell, preamble] of [
+      ["Beta--one \\cref {a}", cleveref],
+      ["Beta--one \\citep* [see]  {key}", natbib],
+    ] as const) {
+      const body = oneCellTable(cell);
+      expect(
+        edit(document(body, preamble), (node) => {
+          node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) => `X${text}`);
+        }),
+      ).toBe(document(body.replace("Beta", "XBeta"), preamble));
+      const note = document(`Note\\footnote{${cell}}.`, preamble);
+      expect(
+        edit(note, (block) => {
+          const attrs = nodes(block).find((node) => node.attrs?.name === "footnote")!.attrs!;
+          attrs.argument = fieldValue(attrs.argument, (text) => `X${text}`);
+          attrs.raw = latexFootnoteSource(attrs.raw, attrs.argument);
+        }),
+      ).toBe(document(`Note\\footnote{X${cell}}.`, preamble));
+    }
+  });
+});
 
 describe("fields whose source shows nothing", () => {
   it("keeps an empty formatting command when text is typed beside it", () => {
