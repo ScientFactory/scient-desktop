@@ -1,0 +1,299 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { algorithmBlockPairs, algorithmKeywords } from "./latexAlgorithm";
+import { LATEX_FRONT_MATTER_FIELD_NAMES } from "./latexFrontMatterFields";
+import { LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
+import { LATEX_INLINE_MARKS } from "./latexTextFormatting";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+const document = (body: string, preamble = "") =>
+  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+const kinds = (source: string) =>
+  projectLatexVisualDocument(source).blocks.map((block) => block.node.type);
+const replaceText = (content: JSONContent, from: string, to: string): JSONContent =>
+  JSON.parse(JSON.stringify(content).replace(from, to)) as JSONContent;
+
+/** Text Visual draws for a word outside its source: text nodes, and fields that dropped the call. */
+function drawnWords(source: string, call: string): string[] {
+  const found: string[] = [];
+  const visit = (node: JSONContent) => {
+    if (node.type === "text" && node.text) found.push(node.text);
+    for (const [key, value] of Object.entries(node.attrs ?? {}))
+      if (typeof value === "string" && !["raw", "lockedSource", "source"].includes(key))
+        if (!value.includes(call)) found.push(value);
+    for (const child of node.content ?? []) visit(child);
+  };
+  for (const block of projectLatexVisualDocument(source).blocks)
+    if (block.node.type !== "latexRawBlock") visit(block.node);
+  return found;
+}
+
+describe("a name the text may define is the document's own everywhere (Rule T)", () => {
+  // The re-check's probes: each made \section a copy of \subsection; the heading after
+  // them must not be drawn with the built-in meaning.
+  const secret = (body: string, preamble = "") =>
+    kinds(document(`${body}\n\n\\section{Secret.}`, preamble)).at(-1);
+
+  it("keeps a heading as source after a copy made inside a definition (R1–R6)", () => {
+    const demote = "\\newcommand{\\demote}{\\global\\let\\section\\subsection}\n";
+    for (const [body, preamble] of [
+      [`\\renewcommand{\\sectionmark}[1]{\\demote}\n${demote}\n\\section{A}`, ""],
+      ["\\title{A\\later}\n\n\\let\\later\\demote\n\n\\maketitle", demote],
+      [
+        "\\newcommand{\\badge}{\\begin{tikzpicture}\\node[badge]{A};\\end{tikzpicture}}\n\n\\badge",
+        `\\usepackage{tikz}\n${demote}\\tikzset{badge/.style={execute at begin node=\\demote}}\n`,
+      ],
+      [`${demote}\n\\UseName{demote}`, ""],
+      [
+        "\\setcounter{section}{\\startnum}",
+        "\\newcommand{\\startnum}{1\\global\\let\\section\\subsection}\n",
+      ],
+      [
+        "\\forversion1%\n{\\let\\section\\subsection}",
+        "\\newcommand{\\forversion}[2]{\\ifnum#1=1 #2\\fi}\n",
+      ],
+    ] as const)
+      expect(secret(body, preamble), body).toBe("latexRawBlock");
+  });
+
+  it("draws the text around a command that only defines literal names (S1)", () => {
+    const source = document(
+      String.raw`\newcommand{\figcap}[1]{\def\kind{figure}\caption{#1}}
+
+Middle words.
+
+\begin{figure}
+\figcap{One}
+\end{figure}`,
+      "\\newcommand{\\getcounter}[1]{\\csname the#1\\endcsname}\n",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.blocks[1]!.node.type).toBe("paragraph");
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
+        .patches,
+    ).toEqual([]);
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        replaceText(projection.content, "Middle words.", "Middle words, typed."),
+      )?.source,
+    ).toBe(source.replace("Middle words.", "Middle words, typed."));
+  });
+
+  it("knows a name defined in a hook, a style, a mark or a counter value", () => {
+    for (const preamble of [
+      "\\AtBeginDocument{\\renewcommand{\\emph}[1]{}}\n",
+      "\\usepackage{tikz}\n\\tikzset{x/.style={execute at begin node={\\gdef\\emph##1{}}}}\n",
+      "\\markboth{\\gdef\\emph#1{}}{}\n",
+      "\\setcounter{page}{1\\gdef\\emph#1{}}\n",
+    ])
+      expect(
+        drawnWords(document("A \\emph{Secret} word.", preamble), "\\emph").join(" "),
+        preamble,
+      ).not.toContain("Secret");
+  });
+
+  it("knows every name a built name with a literal part can make", () => {
+    const preamble =
+      "\\newcommand{\\setformat}[2]{\\expandafter\\def\\csname the#1\\endcsname{#2}}\n";
+    expect(
+      drawnWords(document("Now \\thesection{} here.", preamble), "\\thesection").join(" "),
+    ).not.toMatch(/\d/u);
+    expect(kinds(document("\\setformat{section}{X}\n\n\\section{A}", preamble))).toEqual([
+      "latexRawBlock",
+      "heading",
+    ]);
+  });
+
+  it("stops drawing at a redefinition whose name has no literal part (Rule U)", () => {
+    // Standing in the preamble, it may define any name: the body is source.
+    expect(
+      kinds(document("Words.", "\\expandafter\\def\\csname\\jobname\\endcsname{X}\n")),
+    ).toEqual(["latexRawBlock"]);
+    // Standing in the body, drawing stops where it stands.
+    expect(
+      kinds(document("Before.\n\n\\expandafter\\def\\csname\\jobname\\endcsname{X}\n\nAfter.")),
+    ).toEqual(["paragraph", "latexRawBlock", "latexRawBlock"]);
+    // A new command that holds one stops drawing at its first body use.
+    expect(
+      kinds(
+        document(
+          "Before.\n\n\\defname{x}\n\nAfter.",
+          "\\newcommand{\\defname}[1]{\\expandafter\\def\\csname#1\\endcsname{X}}\n",
+        ),
+      ),
+    ).toEqual(["paragraph", "latexRawBlock", "latexRawBlock"]);
+    // So does an input the project could not read.
+    expect(kinds(document("Words.", "\\input{settings}\n"))).toEqual(["latexRawBlock"]);
+  });
+
+  it("reads a counter format set as a body statement from where it stands", () => {
+    const projection = projectLatexVisualDocument(
+      document(String.raw`\section{One}
+
+\renewcommand{\thesection}{\Alph{section}}
+
+\section{Two}`),
+    );
+    expect(projection.blocks.map((block) => block.node.type)).toEqual([
+      "heading",
+      "latexRichPreview",
+      "heading",
+    ]);
+  });
+});
+
+describe("a built-in reader draws a name only where its meaning is the built-in one", () => {
+  it("draws a heading before an override and after an intact restore, never between (C1)", () => {
+    const preamble = "\\let\\savedsection\\section\n\\renewcommand{\\section}[1]{Hidden}\n";
+    expect(
+      kinds(
+        document("\\section{Hello}\n\n\\let\\section\\savedsection\n\n\\section{Back}", preamble),
+      ),
+    ).toEqual(["latexRawBlock", "latexRichPreview", "heading"]);
+    // A copy taken again after the override holds the override: no restore.
+    expect(
+      kinds(
+        document(
+          "\\let\\savedsection\\section\n\n\\let\\section\\savedsection\n\n\\section{Hello}",
+          preamble,
+        ),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+    // A figure's caption reads the same way.
+    const figure =
+      "\\begin{figure}\n\\includegraphics{f}\n\\caption{\\textbf{Hello}}\n\\end{figure}";
+    expect(
+      kinds(
+        document(
+          `${figure}\n\n\\let\\textbf\\savedbf`,
+          "\\usepackage{graphicx}\n\\let\\savedbf\\textbf\n\\renewcommand{\\textbf}[1]{Hidden}\n",
+        ),
+      )[0],
+    ).toBe("latexRawBlock");
+  });
+
+  it("still draws headings through the common saved-copy template", () => {
+    expect(
+      kinds(
+        document(
+          "\\section{Hello}",
+          "\\let\\oldsection\\section\n\\renewcommand{\\section}{\\clearpage\\oldsection}\n",
+        ),
+      ),
+    ).toEqual(["heading"]);
+  });
+
+  it("keeps a redefined date as written and locked (R3)", () => {
+    const source = document(
+      "\\maketitle",
+      "\\renewcommand{\\today}{March 2025}\n\\title{Study}\n\\author{Ada}\n\\date{\\today}\n",
+    );
+    const title = projectLatexVisualDocument(source).blocks[0]!.node.attrs!;
+    expect([title.date, title.sourceMeta.dateEditable]).toEqual(["\\today", false]);
+  });
+
+  it("drops an earlier reading when a later definition of any form changes the name (R4)", () => {
+    for (const later of ["\\csdef{draftnote}#1{}", "\\let\\draftnote\\hidenote"])
+      expect(
+        drawnWords(
+          document(
+            "\\draftnote{Hello}",
+            `\\usepackage{etoolbox}\n\\newcommand{\\hidenote}[1]{}\n\\newcommand{\\draftnote}[1]{#1}\n${later}\n`,
+          ),
+          "\\draftnote",
+        ).join(" "),
+        later,
+      ).not.toContain("Hello");
+    expect(
+      drawnWords(
+        document(
+          "A \\textcolor{red}{Hello} b.",
+          "\\usepackage{xcolor}\n\\usepackage{etoolbox}\n\\renewcommand{\\textcolor}[2]{#2}\n\\csdef{textcolor}#1#2{Hidden}\n",
+        ),
+        "\\textcolor",
+      ).join(" "),
+    ).not.toContain("Hello");
+  });
+
+  it("never draws an overridden environment with its built-in layout (R5)", () => {
+    for (const [preamble, body] of <[string, string][]>[
+      ["\\RenewDocumentEnvironment{quote}{+b}{Hidden}{}\n", "\\begin{quote}\nHello\n\\end{quote}"],
+      [
+        "\\let\\itemize\\enumerate\n\\let\\enditemize\\endenumerate\n",
+        "\\begin{itemize}\n\\item Hello\n\\end{itemize}",
+      ],
+      [
+        "\\renewenvironment{itemize}{\\begin{enumerate}}{\\end{enumerate}}\n",
+        "\\begin{itemize}\n\\item Hello\n\\end{itemize}",
+      ],
+    ])
+      expect(kinds(document(body, preamble)), preamble).toEqual(["latexRawBlock"]);
+  });
+
+  it("keeps an algorithm comment the document redefines as source (R6)", () => {
+    const source = document(
+      "\\begin{algorithmic}\n\\State Run\\Comment{Hello}\n\\end{algorithmic}",
+      "\\usepackage{algpseudocode}\n\\def\\Comment#1{}\n",
+    );
+    expect(drawnWords(source, "\\Comment").join(" ")).not.toContain("Hello");
+  });
+
+  it("lists no contents entry whose command the document redefines (R7)", () => {
+    const projection = projectLatexVisualDocument(
+      document(
+        "\\tableofcontents\n\\addcontentsline{toc}{section}{Hello}",
+        "\\renewcommand{\\addcontentsline}[3]{}\n",
+      ),
+    );
+    expect(JSON.stringify(projection.blocks[0]!.node.attrs?.tocEntries ?? [])).not.toContain(
+      "Hello",
+    );
+  });
+
+  it("covers every name a reader knows, commands and environments alike", () => {
+    // Names from the readers' own tables, and the structure every paper uses.
+    const commands = new Set([
+      ...Object.keys(LATEX_INLINE_MARKS).filter((name) => /^[A-Za-z]+$/u.test(name)),
+      ...Object.keys(algorithmKeywords),
+      ...Object.entries(algorithmBlockPairs).flat(),
+      ...LATEX_FRONT_MATTER_FIELD_NAMES,
+      ..."part chapter section subsection subsubsection paragraph caption footnote item title author date thanks textcolor colorbox href url label includegraphics today maketitle".split(
+        " ",
+      ),
+    ]);
+    const environments = new Set([
+      ...LATEX_LITERAL_BLOCK_ENVIRONMENTS,
+      ..."itemize enumerate description quote quotation verse center flushleft flushright figure table abstract minipage algorithmic theorem proof".split(
+        " ",
+      ),
+    ]);
+    const packages =
+      "\\usepackage{graphicx}\n\\usepackage{xcolor}\n\\usepackage{hyperref}\n\\usepackage{algpseudocode}\n\\usepackage{amsthm}\n\\newtheorem{theorem}{Theorem}\n";
+    for (const name of commands)
+      for (const body of [
+        `A \\${name}{Probe} b.`,
+        `\\${name}{Probe}`,
+        `\\begin{figure}\n\\caption{\\${name}{Probe}}\n\\end{figure}`,
+        `\\begin{itemize}\n\\item \\${name}{Probe}\n\\end{itemize}`,
+        `\\begin{algorithmic}\n\\State \\${name}{Probe}\n\\end{algorithmic}`,
+      ])
+        expect(
+          drawnWords(document(body, `${packages}\\def\\${name}#1{}\n`), `\\${name}`).join(" "),
+          body,
+        ).not.toContain("Probe");
+    for (const name of environments)
+      expect(
+        drawnWords(
+          document(
+            `\\begin{${name}}\nProbe\n\\end{${name}}`,
+            `${packages}\\RenewDocumentEnvironment{${name}}{+b}{}{}\n`,
+          ),
+          `\\begin{${name}}`,
+        ).join(" "),
+        name,
+      ).not.toContain("Probe");
+  });
+});
