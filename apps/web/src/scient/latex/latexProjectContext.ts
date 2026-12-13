@@ -1,6 +1,8 @@
+import { latexArgumentTest, latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
   assembleVisualProject,
   latexPathDirectory,
+  latexProjectText,
   resolveLatexPath,
   type VisualProjectAssemblyOptions,
   type VisualProjectDocument,
@@ -9,7 +11,6 @@ import {
 import {
   latexDocumentBoundary,
   latexLoopEnd,
-  latexOpensConditional,
   latexPreambleEnd,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -243,18 +244,19 @@ export function readablePackageDeclarations(
   text: string,
   declared: Set<string> = new Set(),
 ): string {
-  return readDeclarations(text, declared, false);
+  return readDeclarations(text, declared, false, () => text);
 }
 
 /**
  * Read `text` in order, a package's or the document's own (`own`: kept whole), noting what it
  * declares. Each package it loads is read at its load statement, so what it declares is known
- * to the statements after it.
+ * to the statements after it. `project` is the project's own text.
  */
 function readDeclarations(
   text: string,
   declared: Set<string>,
   own: boolean,
+  project: () => string,
   load: LoadAt = () => "",
 ): string {
   const clean = maskLatexSource(text, { literals: true });
@@ -280,8 +282,10 @@ function readDeclarations(
     const after = token.index + token[0].length;
     if (name === "newif") {
       // The flag it declares is not opened here.
-      const flag = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(after, after + 256));
+      const flag = /^\s*\\([A-Za-z@]+)/u.exec(clean.slice(after, after + 256));
       if (flag) tokens.lastIndex = after + flag[0].length;
+      // A package's flag named as an argument test: the document's setup declares it too.
+      if (flag && !own && latexArgumentTest(flag[1]!)) kept.push(`\\newif\\${flag[1]}`);
       continue;
     }
     if (name === "loop") {
@@ -290,7 +294,7 @@ function readDeclarations(
       else tokens.lastIndex = loopEnd;
       continue;
     }
-    if (latexOpensConditional(name)) {
+    if (latexOpensConditional(name, clean.slice(after, after + 64), project)) {
       conditional++;
       continue;
     }
@@ -317,6 +321,9 @@ function readDeclarations(
     const star = /^\s*\*/u.exec(clean.slice(end, end + 64));
     if (star) end += star[0].length;
     const touched = touchedNames(name, clean.slice(end, end + 256));
+    // A package's own argument test: the document's setup lets it to something unknown.
+    const test = own ? undefined : touched.find((key) => latexArgumentTest(key.slice(2)));
+    if (test) kept.push(`\\let\\${test.slice(2)}\\relax`);
     const defined = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(end, end + 256));
     // An exam setting names no command: `\printanswers\fi` is two statements.
     if (defined && name !== "theoremstyle" && !EXAM_SETTINGS.includes(name))
@@ -441,6 +448,8 @@ export function visualProjectContext(
   const absent = new Set<string>();
   const owned = new Set<string>();
   let changesIncludes = false;
+  let projectText: string | undefined;
+  const project = () => (projectText ??= latexProjectText(files));
   /** The first candidate that exists; unknown candidates before it are read first. */
   const find = (candidates: readonly (string | null)[]): string | null => {
     for (const candidate of candidates) {
@@ -577,6 +586,7 @@ export function visualProjectContext(
           files.get(path)!.contents,
           certain ? declared : new Set(declared),
           false,
+          project,
           loadIn(owner && certain),
         ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
         if (certain) inserted += text;
@@ -585,8 +595,8 @@ export function visualProjectContext(
       return inserted;
     };
   const setupPreamble =
-    (prefix ? `${readDeclarations(prefix, declared, true, loadIn(false))}\n` : "") +
-    readDeclarations(ownPreamble, declared, true, loadIn(true));
+    (prefix ? `${readDeclarations(prefix, declared, true, project, loadIn(false))}\n` : "") +
+    readDeclarations(ownPreamble, declared, true, project, loadIn(true));
   const own = new Set(document.paths);
   return {
     setupSource: setupPreamble + document.source.slice(preambleEnd),

@@ -1,8 +1,8 @@
 import { latexPackageInventory } from "./latexPackages";
+import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
   latexCommands,
   latexLoopEnd,
-  latexOpensConditional,
   latexSourceArgument as argument,
   latexWithoutComments,
 } from "./latexSourceSyntax";
@@ -183,7 +183,8 @@ export function latexEnvironmentDeclarations(source: string) {
       else tokens.lastIndex = loopEnd;
       continue;
     }
-    if (command && latexOpensConditional(command)) {
+    const following = preamble.slice(tokens.lastIndex, tokens.lastIndex + 64);
+    if (command && latexOpensConditional(command, following, () => source)) {
       conditional++;
       continue;
     }

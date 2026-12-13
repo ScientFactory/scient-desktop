@@ -135,15 +135,6 @@ export function composeLatexSourcePatches(
 }
 
 /**
- * Whether the control word `\name` may open a conditional closed by `\fi`. Every `\if…` name
- * may, whether it is a TeX condition, a flag or a macro that takes its branches as arguments: a
- * name does not show which. `\iff` is a relation symbol.
- */
-export function latexOpensConditional(name: string): boolean {
-  return /^if[A-Za-z@]*$/u.test(name) && name !== "iff";
-}
-
-/**
  * The end of a `\loop … \repeat` whose body starts at `from`, in source with comments masked.
  * `\loop` reads its body up to `\repeat` as one argument, so a condition in the body is not
  * open where it stands. Null when no `\repeat` closes the loop.

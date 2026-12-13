@@ -1072,17 +1072,22 @@ describe("include resolution as TeX reads it", () => {
       locked(assembled, "\\input{a}");
       expect(assembled.source).not.toContain("Shared.");
     }
-    // Any `\if…`, a flag a package declares or a macro that may take its branches as
-    // arguments: what it covers, up to its `\fi` or else the end of the file, is not proved.
+    // Any `\if…`, a flag a package declares, a macro that may take its branches as arguments
+    // or an argument test the document declares: what it covers, up to its `\fi` or else the
+    // end of the file, is not proved.
     for (const body of [
       "\\usepackage{flags}\n\\ifdraft{}\n\n\\input{a}\n\n\\fi",
-      "\\ifthenelse{\\boolean{draft}}{}{}\n\\input{a}",
+      "\\newif\\ifthenelse\\ifthenelse{\\boolean{draft}}{}{}\n\\input{a}",
       "\\ifoot{Page}\n\\input{a}",
     ])
       locked(
         opened({ "main.tex": document(body), "flags.sty": "\\newif\\ifdraft\n" }),
         "\\input{a}",
       );
+    // A documented argument test before its arguments is a command: no `\fi` closes it.
+    expect(
+      opened({ "main.tex": document("\\ifthenelse{\\boolean{draft}}{}{}\n\\input{a}") }).source,
+    ).toContain("Start.");
     // Neighbours that stay as they were: a bare \input outside an import, a package that sets
     // no search path, and a condition closed before the include.
     for (const body of [
@@ -1165,18 +1170,19 @@ describe("include resolution as TeX reads it", () => {
       }),
     );
     // 2. A condition is read by what TeX does, not by its name: a flag a package declares, one
-    // the root declares, and a name let to one.
+    // the root declares, and a name let to one, with a brace group after it or not.
     for (const [preamble, open] of [
       ["\\usepackage{flags}", "\\ifblank"],
       ["\\newif\\ifblank", "\\ifblank"],
       ["\\newif\\ifdraft\\let\\draftmode\\ifdraft", "\\draftmode"],
     ] as const)
-      locked(
-        opened("main.tex", {
-          "main.tex": article(preamble, `${open}\n\n\\input{a}\n\n\\fi`),
-          "flags.sty": "\\newif\\ifblank\n",
-        }),
-      );
+      for (const braces of ["", "{x}"])
+        locked(
+          opened("main.tex", {
+            "main.tex": article(preamble, `${open}${braces}\n\n\\input{a}\n\n\\fi`),
+            "flags.sty": "\\newif\\ifblank\n",
+          }),
+        );
     // 3. A package that replaces \input or \include, or a class that sets the search path.
     // (`\includeonly` only chooses what is printed: the file `\include` names is the same.)
     for (const [preamble, body, notes] of [

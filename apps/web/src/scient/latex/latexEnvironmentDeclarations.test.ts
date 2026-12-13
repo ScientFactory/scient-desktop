@@ -22,14 +22,27 @@ describe("theorem-like declarations Visual reads", () => {
     expect(environments.get("remark")).toMatchObject({ style: "remark", counter: null });
   });
 
-  it("reads every \\if… name as a condition, whatever follows it", () => {
+  it("reads every \\if… name as a condition but an argument test before its arguments", () => {
     const { environments } = declarations(
-      "\\iffalse{}\\newtheorem{claim}{Claim}\\fi\n\\newif\\ifdraft\n\\ifdraft{}\\newtheorem{note}{Note}\\fi\n\\ifthenelse{\\boolean{x}}{}{}\\newtheorem{fact}{Fact}",
+      "\\iffalse{}\\newtheorem{claim}{Claim}\\fi\n\\newif\\ifdraft\n\\ifdraft{}\\newtheorem{note}{Note}\\fi\n\\ifthenelse{\\boolean{x}}{}{}\\newtheorem{fact}{Fact}\n\\ifdef{\\x}{}{}\\newtheorem{rule}{Rule}",
     );
     expect(environments.has("claim")).toBe(false);
     expect(environments.has("note")).toBe(false);
-    // A name does not show whether `\ifthenelse` takes its branches as arguments.
-    expect(environments.has("fact")).toBe(false);
+    // `\ifthenelse` and `\ifdef` take their branches as arguments: no `\fi` closes them.
+    expect(environments.has("fact")).toBe(true);
+    expect(environments.has("rule")).toBe(true);
+    const declared = (preamble: string) => declarations(preamble).environments.has("fact");
+    // `\ifdefined` is TeX's own condition; `\ifdef` not before a brace group reads as one.
+    expect(declared("\\ifdefined\\x\\newtheorem{fact}{Fact}\\fi")).toBe(false);
+    expect(declared("\\ifdef\\x{}{}\\newtheorem{fact}{Fact}")).toBe(false);
+    // An argument test the document declares, defines or lets is a condition again.
+    expect(
+      declared(
+        "\\renewcommand{\\ifthenelse}[1]{\\iffalse}\\ifthenelse{x}\\newtheorem{fact}{Fact}\\fi",
+      ),
+    ).toBe(false);
+    expect(declared("\\newif\\ifblank\\ifblank{x}\\newtheorem{fact}{Fact}\\fi")).toBe(false);
+    expect(declared("\\let\\ifblank\\iffalse\\ifblank{x}\\newtheorem{fact}{Fact}\\fi")).toBe(false);
   });
 
   it("reads past a closed \\loop and not past an unclosed one", () => {
@@ -129,8 +142,8 @@ describe("theorem-like declarations Visual reads", () => {
     expect(unsupported.has("draft")).toBe(true);
     expect(unsupported.has("fancy")).toBe(true);
     expect(environments.has("late")).toBe(false);
-    // An `\if…` macro may be a condition still open: what follows it is not read.
-    expect(environments.has("after")).toBe(false);
+    // `\ifthenelse` takes its branches as arguments: what follows it is read.
+    expect(environments.has("after")).toBe(true);
   });
 });
 

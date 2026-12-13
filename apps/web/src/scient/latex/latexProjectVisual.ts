@@ -9,10 +9,10 @@ import {
 } from "@scientfactory/scient-document";
 import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
+import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
   latexDocumentBoundary,
   latexLoopEnd,
-  latexOpensConditional,
   latexUncertainLiterals,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -169,6 +169,11 @@ const INSPECTED = new Set([
 ]);
 const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
 
+/** The project's own text: every file it has, where the document declares its own names. */
+export function latexProjectText(files: ReadonlyMap<string, VisualProjectFile>): string {
+  return [...files.values()].map((file) => file.contents).join("\n");
+}
+
 export const latexPathDirectory = (path: string) => path.split("/").slice(0, -1).join("/");
 const directory = latexPathDirectory;
 /** A workspace path for a TeX path relative to `base`, or null outside the workspace. */
@@ -251,6 +256,8 @@ export function assembleVisualProject(
     entry ? resolveLatexPath(rootDirectory, entry) : rootDirectory;
   const visited = new Set<string>();
   const absent = new Set<string>();
+  let projectText: string | undefined;
+  const own = () => (projectText ??= latexProjectText(files));
   // TeX may already have read text Visual did not, or stopped where Visual cannot tell: what
   // that text did to later includes is not known, so none is proved.
   let unread = false;
@@ -426,8 +433,7 @@ export function assembleVisualProject(
       }
       const name = token[1]!;
       const after = at + token[0].length;
-      if (!(latexOpensConditional(name) || INCLUDE_COMMANDS.has(name) || INSPECTED.has(name)))
-        continue;
+      if (!(name.startsWith("if") || INCLUDE_COMMANDS.has(name) || INSPECTED.has(name))) continue;
       const rest = clean.slice(after, Math.min(end, after + 4096));
       const skipped = conditions.includes("skip");
       if (name === "newif") {
@@ -457,7 +463,7 @@ export function assembleVisualProject(
         if (patched && MACHINERY.has(patched[1]!)) result.changesIncludes = true;
         continue;
       }
-      if (latexOpensConditional(name)) {
+      if (latexOpensConditional(name, rest, own)) {
         conditions.push(name === "iffalse" ? "skip" : name === "iftrue" ? "read" : "unknown");
         continue;
       }

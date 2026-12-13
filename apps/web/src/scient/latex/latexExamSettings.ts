@@ -1,4 +1,5 @@
-import { latexOpensConditional, latexSourceArgument } from "./latexSourceSyntax";
+import { latexOpensConditional } from "./latexDocumentOwnCommands";
+import { latexSourceArgument } from "./latexSourceSyntax";
 
 /**
  * Where the exam class's answer, point and label settings hold, read in source order. A
@@ -64,7 +65,7 @@ function nestedRanges(
       // `\newif\iffoo` declares a conditional; it opens none.
       const declared = /^\s*\\[A-Za-z@]+/u.exec(masked.slice(after, after + 256));
       if (declared) tokens.lastIndex = after + declared[0].length;
-    } else if (latexOpensConditional(name)) {
+    } else if (latexOpensConditional(name, masked.slice(after, after + 64), () => masked)) {
       change = 1;
       conditional = true;
     }

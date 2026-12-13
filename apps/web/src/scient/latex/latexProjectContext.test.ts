@@ -156,6 +156,37 @@ describe("declarations other files make for a document", () => {
     ).toBe("\\newtheorem{claim}{Claim}\n");
   });
 
+  it("reads the declarations after an argument test in a preamble input", () => {
+    // `\ifthenelse` reads its branches as arguments: no `\fi` closes it, and what the root
+    // declares after the input that uses it holds.
+    const opened = (mine: string) =>
+      open("main.tex", {
+        "main.tex":
+          "\\documentclass{article}\n\\usepackage{ifthen,amsthm,mine}\n\\input{config}\n\\usepackage{notes}\n\\newtheorem{claim}{Claim}\n\\begin{document}\n\\begin{claim}Start.\\end{claim}\n\\begin{mylemma}Next.\\end{mylemma}\n\\end{document}\n",
+        "config.tex":
+          "\\newboolean{backrefs}\n\\ifthenelse{\\boolean{backrefs}}%\n{\\relax}{\\relax}\n",
+        "notes.sty": "\\newtheorem{mylemma}{Lemma}\n",
+        "mine.sty": mine,
+      });
+    const statements = (assembled: ReturnType<typeof opened>) =>
+      ["claim", "mylemma"].map(
+        (name) =>
+          assembled.projection.blocks.find((block) => block.source.startsWith(`\\begin{${name}}`))
+            ?.node.type,
+      );
+    const plain = opened("% nothing\n");
+    expect(plain.document.paths).toContain("config.tex");
+    expect(plain.context.setupSource).toContain("\\newtheorem{mylemma}{Lemma}");
+    expect(statements(plain)).toEqual(["latexScientific", "latexScientific"]);
+    // A local package that declares or redefines the name makes it a condition again: what
+    // follows it is not certain.
+    for (const mine of ["\\newif\\ifthenelse\n", "\\let\\ifthenelse\\iffalse\n"]) {
+      const conditional = opened(mine);
+      expect(conditional.context.setupSource).not.toContain("\\newtheorem{mylemma}");
+      expect(statements(conditional)[0]).toBe("latexRawBlock");
+    }
+  });
+
   it("names the package files it looked for that are not there", () => {
     // The review's probe: a package created later must be read, so its lookup stays known.
     const { context } = open("main.tex", {
