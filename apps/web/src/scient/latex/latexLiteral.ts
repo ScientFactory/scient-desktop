@@ -466,14 +466,23 @@ const ACTIVE_KEYS = {
 /** Keys that print only some lines: the drawing would differ, so the code opens as source. */
 const LINE_KEYS = /^(?:firstline|lastline|linerange)$/u;
 /** Either kind written anywhere Visual does not read as settings. */
-const UNREAD_ACTIVE_KEYS = {
-  listings:
-    /\b(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|moredelim|firstline|lastline|linerange)\b/u,
-  fancyvrb:
-    /\b(?:commandchars|codes|firstline|lastline)\b|\\(?:Recustom|Define)VerbatimEnvironment\b/u,
-  minted:
-    /\b(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes|firstline|lastline)\b|\\(?:newminted|newmint|newmintedfile)\b/u,
+const UNREAD_KEYS = {
+  listings: {
+    locked: /\b(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|moredelim)\b/u,
+    source: /\b(?:firstline|lastline|linerange)\b/u,
+  },
+  fancyvrb: {
+    locked: /\b(?:commandchars|codes)\b|\\(?:Recustom|Define)VerbatimEnvironment\b/u,
+    source: /\b(?:firstline|lastline)\b/u,
+  },
+  minted: {
+    locked:
+      /\b(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes)\b|\\(?:newminted|newmint|newmintedfile)\b/u,
+    source: /\b(?:firstline|lastline)\b/u,
+  },
 };
+const unreadState = (keys: { locked: RegExp; source: RegExp }, text: string) =>
+  keys.source.test(text) ? "source" : keys.locked.test(text) ? "locked" : null;
 const set = (value: string) => !["", "false", "{}"].includes(value.trim());
 /** "source" when only some lines print, "locked" when TeX is active, else null. */
 const optionState = (pattern: RegExp, key: string, value: string) =>
@@ -542,13 +551,14 @@ function literalSettings(preamble: string) {
 const BODY_SETTINGS =
   /\\(?:lstset|lstdefinestyle|lstdefinelanguage|setminted|setmintedinline|fvset|newminted|newmint|newmintinline|newmintedfile|(?:Define|Recustom)Verbatim(?:Environment|Command)|CustomVerbatimCommand)(?![A-Za-z])/gu;
 
+/** Each code setting in a document body, read on its own, with where it stands. */
 function bodySettings(body: string) {
+  const result: { at: number; settings: ReturnType<typeof literalSettings> }[] = [];
   if (
     !/\\(?:lst|setminted|fvset|newmint|DefineVerbatim|RecustomVerbatim|CustomVerbatim)/u.test(body)
   )
-    return "";
+    return result;
   const clean = latexWithoutComments(activeLatexSource(body));
-  let text = "";
   for (const match of clean.matchAll(BODY_SETTINGS)) {
     let at = match.index + match[0].length;
     for (let count = 0; count < 4; count++) {
@@ -559,9 +569,9 @@ function bodySettings(body: string) {
       else if (/^[[{]/u.test(clean.slice(at))) at = clean.length;
       if (!argument) break;
     }
-    text += `${clean.slice(match.index, at)}\n`;
+    result.push({ at: match.index, settings: literalSettings(clean.slice(match.index, at)) });
   }
-  return text;
+  return result;
 }
 
 /** The code settings of the document being read; inline readers do not carry the setup. */
@@ -569,13 +579,13 @@ let reading: {
   preamble: string;
   body: string;
   settings?: ReturnType<typeof literalSettings>;
-  bodySettings?: string;
+  bodySettings?: ReturnType<typeof bodySettings>;
 } | null = null;
 
 /**
- * Reads with a document's code settings: its `preamble` in order, and a setting anywhere
- * in its `body` as if it held for all code, since a block's place in the body is not known
- * to every reader. An outer read keeps its own settings.
+ * Reads with a document's code settings: its `preamble` in order, and each setting in its
+ * `body` before the code, as if it held there, since groups in the body are not followed.
+ * An outer read keeps its own settings.
  */
 export function withLatexLiteralSettings<T>(preamble: string, body: string, read: () => T): T {
   if (reading) return read();
@@ -591,23 +601,29 @@ export function withLatexLiteralSettings<T>(preamble: string, body: string, read
  * How code must be shown: "source" when it prints only some of its lines, "locked" when TeX
  * is active in it or the settings in force cannot be read, else null. Local options, the
  * document's defaults (minted ones for the code's language too) and listings styles count.
+ * Settings in the body count before `raw`'s last place there, all of them when it is not found.
  */
 function literalState(
   family: "listings" | "fancyvrb" | "minted",
   local: ReadonlyMap<string, { value: string }> | null,
   language: string,
   inline: boolean,
+  raw: string,
 ): "source" | "locked" | null {
   if (!local) return "locked";
   const context = reading;
-  const settings = context
+  const preamble = context
     ? (context.settings ??= literalSettings(context.preamble))
     : literalSettings("");
-  const unread = `${settings.unread}\n${context ? (context.bodySettings ??= bodySettings(context.body)) : ""}`;
+  const place = context && raw ? context.body.lastIndexOf(raw) : -1;
+  const layers = [
+    preamble,
+    ...(context ? (context.bodySettings ??= bodySettings(context.body)) : [])
+      .filter((entry) => place < 0 || entry.at < place)
+      .map((entry) => entry.settings),
+  ];
   const own = [...local].map(([key, entry]) => [key, entry.value] as const);
   if (family === "listings") {
-    const defaults = settings.read.get("lstset");
-    if (!defaults || UNREAD_ACTIVE_KEYS.listings.test(unread)) return "locked";
     const state = (
       entries: Iterable<readonly [string, string]>,
       depth: number,
@@ -616,52 +632,71 @@ function literalState(
       for (const [key, value] of entries) {
         result = worse(result, optionState(ACTIVE_KEYS.listings, key, value));
         if (key !== "style") continue;
-        const style = settings.styles.get(value.trim());
-        result = worse(result, !style || depth > 8 ? "locked" : state(style, depth + 1));
+        const styles = layers.flatMap((layer) =>
+          layer.styles.has(value.trim()) ? [layer.styles.get(value.trim())] : [],
+        );
+        if (!styles.length || depth > 8) result = worse(result, "locked");
+        for (const style of styles)
+          result = worse(result, style ? state(style, depth + 1) : "locked");
       }
       return result;
     };
-    return worse(state(defaults, 0), state(own, 0));
+    return layers.reduce<"source" | "locked" | null>(
+      (result, layer) => {
+        const defaults = layer.read.get("lstset");
+        const unread = unreadState(UNREAD_KEYS.listings, layer.unread);
+        return worse(result, worse(unread, defaults ? state(defaults, 0) : "locked"));
+      },
+      state(own, 0),
+    );
   }
   const minted = family === "minted";
-  if (
-    UNREAD_ACTIVE_KEYS.fancyvrb.test(unread) ||
-    (minted && UNREAD_ACTIVE_KEYS.minted.test(unread))
-  )
-    return "locked";
   const name = language.toLowerCase();
   // minted: a language's settings override the global ones, inline ones override both.
-  const layers = [
+  const keys = [
     "fvset",
     ...(minted ? ["setminted", `setminted[${name}]`] : []),
     ...(minted && inline ? ["setmintedinline", `setmintedinline[${name}]`] : []),
-  ].map((key) => (settings.read.has(key) ? settings.read.get(key)! : new Map<string, string>()));
-  if (layers.some((layer) => !layer)) return "locked";
-  const resolved = new Map([...layers.flatMap((layer) => [...layer!]), ...own]);
+  ];
   const pattern = minted ? ACTIVE_KEYS.minted : ACTIVE_KEYS.fancyvrb;
-  return [...resolved].reduce<"source" | "locked" | null>(
-    (result, [key, value]) => worse(result, optionState(pattern, key, value)),
-    null,
-  );
+  // The preamble's settings resolve in order under the local options; a body one may hold too.
+  return layers.reduce<"source" | "locked" | null>((result, layer, index) => {
+    const unread = worse(
+      unreadState(UNREAD_KEYS.fancyvrb, layer.unread),
+      minted ? unreadState(UNREAD_KEYS.minted, layer.unread) : null,
+    );
+    const maps = keys.map((key) =>
+      layer.read.has(key) ? layer.read.get(key)! : new Map<string, string>(),
+    );
+    if (maps.some((map) => !map)) return worse(result, worse(unread, "locked"));
+    const entries = maps.flatMap((map) => [...map!]);
+    const resolved = index === 0 ? new Map([...entries, ...own]) : entries;
+    return [...resolved].reduce<"source" | "locked" | null>(
+      (state, [key, value]) => worse(state, optionState(pattern, key, value)),
+      worse(result, unread),
+    );
+  }, null);
 }
 
 /** Whether inline code must stay locked: TeX may be active in it; see `literalState`. */
 export function latexInlineLiteralLocked(
   literal: NonNullable<ReturnType<typeof inlineLatexLiteral>>,
+  raw: string,
 ) {
   if (literal.name === "verb") return false;
   const local = literal.options
     ? literalOptions(literal.options, 0, literal.options.length, true)
     : new Map<string, { value: string }>();
   const family = literal.name === "lstinline" ? "listings" : "minted";
-  return literalState(family, local, literal.language, true) !== null;
+  return literalState(family, local, literal.language, true, raw) !== null;
 }
 
 /** How a code block's body must be shown; see `literalState`. */
 export function latexLiteralBlockState(
   environment: string,
   options: ReadonlyMap<string, { value: string }>,
-  language = "",
+  language: string,
+  raw: string,
 ) {
   if (environment === "verbatim" || environment === "verbatim*") return null;
   const family =
@@ -670,7 +705,7 @@ export function latexLiteralBlockState(
       : environment === "minted"
         ? "minted"
         : "fancyvrb";
-  return literalState(family, options, language, false);
+  return literalState(family, options, language, false, raw);
 }
 
 const colors: Record<string, readonly number[]> = {

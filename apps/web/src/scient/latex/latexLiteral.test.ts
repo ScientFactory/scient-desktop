@@ -374,6 +374,72 @@ describe("review findings", () => {
     lockedCode(document(body), blocks);
   });
 
+  // Re-check BD1: a style selected in the body is resolved like one in the preamble.
+  it("locks code whose style is selected in the body", () => {
+    const preamble = "\\usepackage{listings}\n\\lstdefinestyle{demo}{escapechar=@}";
+    const blocks = (content: JSONContent) =>
+      walk(content).find((node) => node.attrs?.sourceMeta?.literal === true)!;
+    lockedCode(
+      document(
+        "\\lstset{style=demo}\n\n\\begin{lstlisting}\n@\\textbf{hi}@\n\\end{lstlisting}",
+        preamble,
+      ),
+      blocks,
+    );
+    const inline = document("\\lstset{style=demo}\n\nA \\lstinline|@\\textbf{hi}@| B.", preamble);
+    expect(
+      save(inline, (content) => {
+        walk(content).find((node) => node.attrs?.name === "verb")!.attrs!.argument =
+          "@\\textbf{hi@";
+      }),
+    ).toBeNull();
+    // A style defined in the body counts too.
+    lockedCode(
+      document(
+        "\\lstdefinestyle{body}{mathescape}\\lstset{style=body}\n\n\\begin{lstlisting}\n$x$\n\\end{lstlisting}",
+        "\\usepackage{listings}",
+      ),
+      blocks,
+    );
+  });
+
+  // Re-check BD7: a line filter in the body keeps the code as source, as in the preamble.
+  it.each([
+    ["\\lstset{firstline=2}", "lstlisting", ""],
+    ["\\lstset{style=cut}", "lstlisting", "\\lstdefinestyle{cut}{firstline=2}"],
+    ["\\setminted{firstline=2}", "minted}{python", ""],
+    ["\\fvset{firstline=2}", "Verbatim", ""],
+    ["", "Verbatim", "\\newcommand\\cut{\\fvset{firstline=2}}"],
+  ])("opens as source code filtered by %s %s %s", (setting, environment, preamble) => {
+    const source = document(
+      `${setting}\n\n\\begin{${environment}}\nhidden\nshown\n\\end{${environment.split("}")[0]}}`,
+      `\\usepackage{minted,listings,fancyvrb}\n${preamble}`,
+    );
+    const nodes = walk(project(source).content);
+    expect(nodes.some((node) => node.attrs?.sourceMeta?.literal === true)).toBe(false);
+    expect(
+      nodes.some(
+        (node) => node.type === "latexRawBlock" && /hidden/u.test(String(node.attrs?.raw)),
+      ),
+    ).toBe(true);
+    expect(save(source, () => {})).toBe(source);
+  });
+
+  // Re-check BD12: a body setting holds for the code after it, not before it.
+  it("scopes a body setting to the code after it", () => {
+    const source = document(
+      "\\begin{lstlisting}\nhello\n\\end{lstlisting}\n\n\\lstset{escapechar=@}\n\n\\begin{lstlisting}\n@\\textbf{hi}@\n\\end{lstlisting}",
+      "\\usepackage{listings}",
+    );
+    expect(codeBlock(project(source).content).attrs!.sourceMeta.codeLocked).toBeUndefined();
+    expect(
+      save(source, (content) => {
+        codeBlock(content).attrs!.body = "bye";
+      }),
+    ).toBe(source.replace("hello", "bye"));
+    lockedCode(source, (content) => content.content![2]!);
+  });
+
   it("resolves minted settings for the code's own language", () => {
     const settings =
       "\\usepackage{minted}\n\\setminted[python]{mathescape=true}\\setminted[ruby]{mathescape=false}";

@@ -1300,7 +1300,9 @@ function inlinePiece(
           name: "verb",
           argument: literal.text,
           raw: source.slice(at, literal.end),
-          ...(latexInlineLiteralLocked(literal) ? { linkText: LATEX_LOCKED_LITERAL } : {}),
+          ...(latexInlineLiteralLocked(literal, source.slice(at, literal.end))
+            ? { linkText: LATEX_LOCKED_LITERAL }
+            : {}),
         },
       },
     };
@@ -3088,7 +3090,12 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
     const range = literal ?? latexLiteralObject(source);
     if (!range) return null;
     // Code in which TeX is active, or whose settings cannot be read, is shown but locked.
-    const state = latexLiteralBlockState(environment, range.options, range.language?.value);
+    const state = latexLiteralBlockState(
+      environment,
+      range.options,
+      range.language?.value ?? "",
+      source,
+    );
     if (state === "source") return null;
     const codeLocked = state === "locked";
     const presentation =
