@@ -1427,7 +1427,9 @@ describe("writing editor source transactions", () => {
       editor(_fixture).commands.splitBlock();
     });
     await advance();
-    expect(current).toContain("Hello world\n\n\\par");
+    // The new paragraph is written once it has text.
+    expect(current).toBe(tex("Hello world"));
+    expect(editor(_fixture).state.doc.childCount).toBe(2);
     published = nextWriteReceipt(_fixture, (source) => source.includes("Hello world\n\nNext"));
     await act(async () => {
       editor(_fixture).commands.insertContent("Next");

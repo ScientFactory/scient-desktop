@@ -464,6 +464,11 @@ import { useLatexPinchZoom } from "./useLatexPinchZoom";
 import { isLatexSmallPiece } from "./latexLockedPieces";
 import { latexUrlAddressFits } from "./latexUrlAddress";
 import { latexListLabelStyle } from "./latexListLabels";
+import {
+  latexProjectionBlockIndex,
+  withLatexPendingParagraphs,
+  withoutLatexPendingParagraphs,
+} from "./latexPendingParagraphs";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -7443,6 +7448,7 @@ function LatexVisualEditorReady(
 
   const installProjection = useStableCallback(
     (next: LatexVisualDocument, resetEditor: boolean, acceptedRepair: boolean = false) => {
+      const previous = projection.current;
       projection.current = next;
       setDisplayedTitle(next.blocks.some((block) => block.node.attrs?.kind === "title"));
       const editor = editorRef.current;
@@ -7450,7 +7456,17 @@ function LatexVisualEditorReady(
       // A projection replaces the partial document; loading and its opening
       // plan end here, so nothing derived later reads the old document.
       endLoading();
-      const transaction = latexProjectionTransaction(editor.state, next, acceptedRepair);
+      // A pending empty paragraph stays where it was, outside the source.
+      const shown = withLatexPendingParagraphs(
+        next,
+        visualDocumentJson(editor.state.doc),
+        previous,
+      );
+      const transaction = latexProjectionTransaction(
+        editor.state,
+        shown === next.content ? next : { ...next, content: shown },
+        acceptedRepair,
+      );
       if (!transaction) {
         editRanges.current = latexEditsAccepted(editor.state.doc);
         return;
@@ -7683,13 +7699,23 @@ function LatexVisualEditorReady(
     };
   }, [props.draftKey]);
 
+  /** The projection block of a live top-level index; none for a pending paragraph. */
+  const projectedBlockAt = useStableCallback((doc: ProseMirrorNode, index: number) => {
+    const children: ProseMirrorNode[] = [];
+    doc.forEach((child) => children.push(child));
+    const at = latexProjectionBlockIndex(children, projection.current.content.content ?? [], index);
+    return at < 0 ? undefined : projection.current.blocks[at];
+  });
   const pendingVisualContent = useStableCallback(
     (document: ProseMirrorNode, before?: ProseMirrorNode): JSONContent | null => {
       const repair = acceptedProjectionRepair.current;
       const canvas =
         before ?? (repair?.snapshotId === currentSnapshot.current.id ? repair.document : undefined);
-      const content = visualDocumentJson(document);
-      const baseline = canvas ? visualDocumentJson(canvas) : undefined;
+      // A pending empty paragraph is not written, so neither side carries it.
+      const written = (node: ProseMirrorNode) =>
+        withoutLatexPendingParagraphs(visualDocumentJson(node), projection.current.content);
+      const content = written(document);
+      const baseline = canvas ? written(canvas) : undefined;
       const reconciled = baseline
         ? reconcileVisualPendingContent(content, baseline, projection.current.content)
         : content;
@@ -7717,12 +7743,19 @@ function LatexVisualEditorReady(
       )
         changed = cached.change;
       else {
-        const content = retainLiveText ? pendingVisualContent(doc) : visualDocumentJson(doc);
+        // What the editor changed is read on the whole document, before a pending empty
+        // paragraph is left out of what is written.
+        const content = retainLiveText
+          ? pendingVisualContent(doc)
+          : withoutLatexPendingParagraphs(
+              latexEditedContent(editRanges.current, doc, visualDocumentJson(doc)),
+              projection.current.content,
+            );
         changed = content
           ? applyDocumentChange.current(
               expected,
               projection.current,
-              latexEditedContent(editRanges.current, doc, content),
+              retainLiveText ? latexEditedContent(editRanges.current, doc, content) : content,
             )
           : null;
       }
@@ -7983,7 +8016,18 @@ function LatexVisualEditorReady(
         !editorRef.current?.view.composing
       ) {
         acceptedProjectionRepair.current = null;
-        const transaction = latexProjectionTransaction(nextState, repair.projection, true);
+        const shown = withLatexPendingParagraphs(
+          repair.projection,
+          visualDocumentJson(nextState.doc),
+          repair.projection,
+        );
+        const transaction = latexProjectionTransaction(
+          nextState,
+          shown === repair.projection.content
+            ? repair.projection
+            : { ...repair.projection, content: shown },
+          true,
+        );
         if (transaction)
           return transaction.setMeta("scientLatexAcceptedProjection", repair.snapshotId);
       }
@@ -8037,7 +8081,7 @@ function LatexVisualEditorReady(
       !deferredSource.current &&
       isSourceOwnedTyping(
         transaction,
-        (index) => projection.current.blocks[index]?.editable === true,
+        (index) => projectedBlockAt(transaction.before, index)?.editable === true,
       )
     ) {
       const history: LatexSourceHistory = { edit: null, inverse: null };
@@ -8065,7 +8109,13 @@ function LatexVisualEditorReady(
     let change =
       sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
-          ? explicitSourceChange.current(nativeEdit, visualDocumentJson(transaction.doc))
+          ? explicitSourceChange.current(
+              nativeEdit,
+              withoutLatexPendingParagraphs(
+                visualDocumentJson(transaction.doc),
+                projection.current.content,
+              ),
+            )
           : null
         : content
           ? applyDocumentChange.current(
@@ -10939,11 +10989,9 @@ function LatexVisualEditorReady(
     }
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
     if (!editor) return;
-    const blocks = projection.current.blocks;
     // Source IDs reflect the previous projection until the next renderer install.
     // The node view's live position follows insertions and deletions immediately.
-    const index = editor.state.doc.resolve(position).index(0);
-    const block = blocks[index];
+    const block = projectedBlockAt(editor.state.doc, editor.state.doc.resolve(position).index(0));
     const node = editor.state.doc.nodeAt(position);
     if (
       !block ||
@@ -11024,7 +11072,7 @@ function LatexVisualEditorReady(
       }
       if (position < 0 || position >= editor.state.doc.content.size) return;
       const current = editor.state.doc.nodeAt(position);
-      const block = projection.current.blocks[editor.state.doc.resolve(position).index(0)];
+      const block = projectedBlockAt(editor.state.doc, editor.state.doc.resolve(position).index(0));
       const expected = currentSource.current;
       if (
         !block ||
