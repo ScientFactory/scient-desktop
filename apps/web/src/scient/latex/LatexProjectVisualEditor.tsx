@@ -535,7 +535,7 @@ export function LatexProjectVisualEditor(props: Props) {
     props.sourceSnapshot.id,
   );
   // With no document found to include this file, it opens alone, as a fragment.
-  const fragment =
+  const alone =
     props.rootRelativePath === null && !props.rootResolutionPending && !props.onRetryRootResolution;
   const absent = absentPaths(states);
   // A chapter that is there but cannot be read stays in place; the rest of the document opens.
@@ -546,8 +546,18 @@ export function LatexProjectVisualEditor(props: Props) {
     sameAssembly(editorProjection, path, files, absent, unreadable)
       ? { document: editorProjection.document, context: editorProjection.context! }
       : assembleLatexProject(path, files, { absent, unreadable, fragment });
-  const root = props.rootRelativePath ?? (fragment ? props.relativePath : null);
-  const project = root === null ? null : projectAt(root, fragment);
+  const chosenRoot = props.rootRelativePath ?? (alone ? props.relativePath : null);
+  const chosen = chosenRoot === null ? null : projectAt(chosenRoot, alone);
+  // A document whose assembly never shows the open file: the file opens alone instead.
+  const unreached =
+    chosen !== null &&
+    chosenRoot !== props.relativePath &&
+    chosen.document.missing.length === 0 &&
+    chosen.context.missing.length === 0 &&
+    !chosen.document.spans.some((span) => span.path === props.relativePath);
+  const fragment = alone || unreached;
+  const root = unreached ? props.relativePath : chosenRoot;
+  const project = unreached ? projectAt(props.relativePath, true) : chosen;
   const document = project?.document ?? null;
   // Declarations other files make for this document, read and never written.
   const context = project?.context ?? null;

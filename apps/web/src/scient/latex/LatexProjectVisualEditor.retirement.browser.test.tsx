@@ -1457,6 +1457,21 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.source).not.toMatch(/Wrong\.|Right\./u);
   });
 
+  it("opens a file on its own when the document chosen for it never reaches it", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: a bare `\input a` in skipped text named main.tex as the document.
+    disk.set(path, { source: tex("Other book.\n\\iffalse\n\\input a\n\\fi"), revision: "r1" });
+    disk.set("a.tex", { source: "My chapter.\n", revision: "a1" });
+    const selected = acquire("a.tex");
+    await mount(_fixture, <Surface lease={selected} root={path} />);
+    await settle(20);
+    expect(visual.props?.source).toBe("My chapter.\n");
+    expect(visual.props?.disabled).toBe(false);
+  });
+
   it("still saves and builds after an include is removed", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
