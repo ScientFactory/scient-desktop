@@ -6539,14 +6539,19 @@ function citationKeySpans(argument: string): { key: string; from: number; to: nu
 }
 
 /**
- * The citation's key argument after the person adds or removes keys. Existing
- * keys and their separators keep their spelling; a new key copies the last
- * separator. Null for any other change, such as a new order.
+ * The citation's key argument after the person adds, removes or reorders keys.
+ * Existing keys and their separators keep their spelling; a new key copies the
+ * last separator, and a new order moves only the keys. Null for any other change.
  */
 function patchedCitationKeys(argument: string, keys: readonly string[]): string | null {
   const spans = citationKeySpans(argument);
   const old = spans.map((span) => span.key);
   if (old.join(",") === keys.join(",")) return argument;
+  if (keys.length === old.length && [...keys].toSorted().join(",") === old.toSorted().join(","))
+    return applyPatches(
+      argument,
+      spans.map((span, index) => ({ from: span.from, to: span.to, value: keys[index]! })),
+    );
   const kept = spans.filter((span) => keys.includes(span.key));
   const added = keys.slice(kept.length);
   if (
@@ -6719,12 +6724,8 @@ export function latexInlineCommandSource(
       .split(",")
       .map((key) => key.trim())
       .filter(Boolean);
-    return (
-      latexCitationSource(raw, { keys }) ??
-      raw.slice(0, citation.argumentFrom) +
-        argument +
-        raw.slice(citation.argumentFrom + citation.argument.length, citation.end)
-    );
+    // Keys the narrow writer cannot place keep the source, which the planner then refuses.
+    return latexCitationSource(raw, { keys }) ?? raw.slice(0, citation.end);
   }
   if (
     LATEX_REFERENCE_COMMANDS.has(name) &&

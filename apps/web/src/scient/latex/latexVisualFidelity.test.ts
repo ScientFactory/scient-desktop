@@ -678,6 +678,14 @@ describe("citation controls", () => {
       document("Beta \\citep*{a}.", natbib),
     );
   });
+
+  it("moves a key earlier by swapping only the two keys", () => {
+    // The review's probe: Move earlier wrote \citep{b,a,c}.
+    expect(
+      citationEdit("Beta \\citep{a, b,  c}.", (attrs) => setKeys(attrs, ["b", "a", "c"])),
+    ).toBe(document("Beta \\citep{b, a,  c}.", natbib));
+    expect(latexInlineCommandSource("citep", "a,a", "", "\\citep{a, b}")).toBe("\\citep{a, b}");
+  });
 });
 
 describe("reference targets", () => {
