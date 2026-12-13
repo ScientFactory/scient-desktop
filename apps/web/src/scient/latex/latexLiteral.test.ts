@@ -511,6 +511,77 @@ describe("review findings", () => {
     expect(save(cycle, () => {})).toBe(cycle);
   });
 
+  // Round 4 rule: a setting proves itself only where it stands as a statement.
+  const listing = "\\begin{lstlisting}\n$x$\nshown\n\\end{lstlisting}";
+  const literal = (content: JSONContent) =>
+    walk(content).find((node) => node.attrs?.sourceMeta?.literal === true)!;
+  it.for([
+    // Re-check R19 as written: a group and an uncalled body definition.
+    ["{\\lstset{mathescape=false}Plain.}"],
+    ["\\newcommand{\\plain}{\\lstset{mathescape=false}}"],
+    ["\\begingroup\\lstset{mathescape=false}\\endgroup"],
+    ["\\def\\plain{\\lstset{mathescape=false}}"],
+    ["\\begin{minipage}{3cm}\\lstset{mathescape=false}\\end{minipage}"],
+    ["\\textbf{\\lstset{mathescape=false}}"],
+    ["{\\lstdefinestyle{esc}{mathescape=false}}\\lstset{style=esc}"],
+    ["\\begingroup\\lstdefinestyle{esc}{mathescape=false}\\endgroup\\lstset{style=esc}"],
+  ])("keeps a proved active setting despite %s", ([local]) => {
+    const preamble =
+      "\\usepackage{listings}\\lstdefinestyle{esc}{mathescape=true}\\lstset{mathescape=true}";
+    lockedCode(document(`${local}\n\n${listing}`, preamble), literal);
+  });
+
+  it.for([
+    ["{\\lstset{escapechar=@}}", "locked"],
+    ["\\newcommand{\\cut}{\\lstset{firstline=2}}", "source"],
+    ["{\\lstdefinestyle{plain}{mathescape}}\\lstset{style=plain}", "locked"],
+    ["{\\lstset{language=Python}}", null],
+  ])("lets an unproved %s only make the code stricter", ([local, state]) => {
+    const preamble = "\\usepackage{listings}\\lstdefinestyle{plain}{basicstyle=\\small}";
+    const source = document(`${local}\n\n${listing}`, preamble);
+    if (state === "locked") return lockedCode(source, literal);
+    if (state === "source") {
+      expect(walk(project(source).content).some((node) => node.attrs?.sourceMeta?.literal)).toBe(
+        false,
+      );
+      return expect(save(source, () => {})).toBe(source);
+    }
+    expect(literal(project(source).content).attrs!.sourceMeta.codeLocked).toBeUndefined();
+    expect(
+      save(source, (content) => {
+        literal(content).attrs!.body = "$y$\nshown";
+      }),
+    ).toBe(source.replace("$x$", "$y$"));
+  });
+
+  // Re-check R20 as written: a macro's style is the one in force where the macro is used.
+  it.for([
+    ["firstline=2", "source"],
+    ["mathescape=true", "locked"],
+  ])("resolves a macro's style redefined before its call as %s", ([setting, state]) => {
+    const source = document(
+      `\\lstdefinestyle{demo}{${setting}}\n\\activate\n\n${listing}`,
+      "\\usepackage{listings}\n\\lstdefinestyle{demo}{basicstyle=\\small}\n\\newcommand{\\activate}{\\lstset{style=demo}}",
+    );
+    if (state === "locked") return lockedCode(source, literal);
+    const nodes = walk(project(source).content);
+    expect(nodes.some((node) => node.attrs?.sourceMeta?.literal)).toBe(false);
+    expect(
+      nodes.some((node) => node.type === "latexRawBlock" && /shown/u.test(String(node.attrs?.raw))),
+    ).toBe(true);
+    expect(save(source, () => {})).toBe(source);
+  });
+
+  // A style defined more than once whose order of use cannot be read: the strictest holds.
+  it("takes the strictest definition of a style a macro names", () => {
+    // The macro may run between the two definitions: the active one counts.
+    const source = document(
+      `\\lstdefinestyle{demo}{mathescape=true}\n\\activate\n\n\\lstdefinestyle{demo}{basicstyle=\\large}\n\n${listing}`,
+      "\\usepackage{listings}\n\\lstdefinestyle{demo}{basicstyle=\\small}\n\\newcommand{\\activate}{\\lstset{style=demo}}",
+    );
+    lockedCode(source, literal);
+  });
+
   it("resolves minted settings for the code's own language", () => {
     const settings =
       "\\usepackage{minted}\n\\setminted[python]{mathescape=true}\\setminted[ruby]{mathescape=false}";

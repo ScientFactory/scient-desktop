@@ -554,13 +554,17 @@ const BODY_SETTINGS =
   /\\(?:lstset|lstdefinestyle|lstdefinelanguage|setminted|setmintedinline|fvset|newminted|newmint|newmintinline|newmintedfile|(?:Define|Recustom)Verbatim(?:Environment|Command)|CustomVerbatimCommand)(?![A-Za-z])/gu;
 
 /** Each code setting in a document body, read on its own, with where it stands. */
+/** Settings read from one place; `proved: false` when they stand in a group or an argument. */
+type LiteralLayer = ReturnType<typeof literalSettings> & { proved?: boolean };
+
 function bodySettings(body: string) {
-  const result: { at: number; settings: ReturnType<typeof literalSettings> }[] = [];
+  const result: { at: number; settings: LiteralLayer }[] = [];
   if (
     !/\\(?:lst|setminted|fvset|newmint|DefineVerbatim|RecustomVerbatim|CustomVerbatim)/u.test(body)
   )
     return result;
   const clean = latexWithoutComments(activeLatexSource(body));
+  const depths = statementDepths(clean);
   for (const match of clean.matchAll(BODY_SETTINGS)) {
     let at = match.index + match[0].length;
     for (let count = 0; count < 4; count++) {
@@ -571,9 +575,32 @@ function bodySettings(body: string) {
       else if (/^[[{]/u.test(clean.slice(at))) at = clean.length;
       if (!argument) break;
     }
-    result.push({ at: match.index, settings: literalSettings(clean.slice(match.index, at)) });
+    // Inside a group or an argument a setting is not known to hold: it can only be stricter.
+    const settings = literalSettings(clean.slice(match.index, at));
+    result.push({ at: match.index, settings: { ...settings, proved: depths(match.index) === 0 } });
   }
   return result;
+}
+
+/** How deep in groups, arguments and environments each place of `clean` is; 0 is a statement. */
+function statementDepths(clean: string) {
+  const changes: [number, number][] = [];
+  let depth = 0;
+  for (const match of clean.matchAll(
+    /\\(?:(begingroup|bgroup)|(endgroup|egroup))(?![A-Za-z])|\\(begin|end)\s*\{\s*([^{}]*?)\s*\}|\\[^\r\n]|[{}]/gu,
+  )) {
+    const opens = match[0] === "{" || match[1] || (match[3] === "begin" && match[4] !== "document");
+    const closes = match[0] === "}" || match[2] || (match[3] === "end" && match[4] !== "document");
+    if (opens || closes) changes.push([match.index, (depth += opens ? 1 : -1)]);
+  }
+  return (at: number) => {
+    let found = 0;
+    for (const [index, value] of changes) {
+      if (index >= at) break;
+      found = value;
+    }
+    return found;
+  };
 }
 
 /** The code settings of the document being read; inline readers do not carry the setup. */
@@ -589,7 +616,7 @@ let reading: {
 
 /**
  * Reads with a document's code settings: its `preamble` in order, and each setting in its
- * `body` before the code, as if it held there, since groups in the body are not followed.
+ * `body` before the code; one in a group or an argument can only make the code stricter.
  * An outer read keeps its own settings.
  */
 export function withLatexLiteralSettings<T>(
@@ -680,24 +707,43 @@ function literalState(
  * unreadable one locks it, as does a style named where Visual does not read settings.
  */
 function listingsState(
-  layers: readonly ReturnType<typeof literalSettings>[],
+  layers: readonly LiteralLayer[],
   own: readonly (readonly [string, string])[],
 ): "source" | "locked" | null {
-  const styles = new Map<string, Map<string, string> | null>();
+  type Style = Map<string, string> | null;
+  // A definition not known to hold (in a group or a macro) may hold anywhere after it.
+  const styles = new Map<string, Style>();
+  const unproved = new Map<string, Style[]>();
+  const every = new Map<string, Style[]>();
+  const inForce = (name: string) => [
+    styles.has(name) ? styles.get(name)! : null,
+    ...(unproved.get(name) ?? []),
+  ];
+  const anyDefinition = (name: string) => every.get(name) ?? [null];
   let result: "source" | "locked" | null = null;
   let budget = 1000;
   const apply = (
     entries: Iterable<readonly [string, string]>,
     into: Map<string, string>,
     chain: readonly string[],
+    lookup: (name: string) => readonly Style[],
   ) => {
     for (const [key, value] of entries) {
+      const name = value.trim();
       if (key !== "style") into.set(key, value);
-      else if (chain.includes(value.trim()) || --budget < 0) result = worse(result, "source");
+      else if (chain.includes(name) || --budget < 0) result = worse(result, "source");
       else {
-        const style = styles.get(value.trim());
-        if (style) apply(style, into, [...chain, value.trim()]);
-        else result = worse(result, "locked");
+        const found = lookup(name);
+        if (found.some((style) => !style)) result = worse(result, "locked");
+        if (found.length === 1 && found[0]) apply(found[0], into, [...chain, name], lookup);
+        // Which definition holds is not known: each counts only where it is stricter.
+        else
+          for (const style of found) {
+            const reached = new Map<string, string>();
+            if (style) apply(style, reached, [...chain, name], lookup);
+            for (const [option, set] of reached)
+              if (optionState(ACTIVE_KEYS.listings, option, set)) into.set(option, set);
+          }
       }
     }
   };
@@ -707,20 +753,29 @@ function listingsState(
       null,
     );
   const options = new Map<string, string>();
+  const anywhere: (readonly (readonly [string, string])[])[] = [];
   for (const layer of layers) {
+    const proved = layer.proved !== false;
     for (const entry of layer.listings)
-      if (entry.style !== null) styles.set(entry.style, entry.values);
-      else if (entry.values) apply(entry.values, options, []);
-      else result = worse(result, "locked");
+      if (entry.style !== null) {
+        every.set(entry.style, [...(every.get(entry.style) ?? []), entry.values]);
+        if (proved) styles.set(entry.style, entry.values);
+        else unproved.set(entry.style, [...(unproved.get(entry.style) ?? []), entry.values]);
+      } else if (!entry.values) result = worse(result, "locked");
+      else if (proved) apply(entry.values, options, [], inForce);
+      else anywhere.push([...entry.values]);
     result = worse(result, unreadState(UNREAD_KEYS.listings, layer.unread));
     // A style named in text not read as settings, such as a macro's body, may apply.
-    for (const named of layer.unread.matchAll(/\bstyle\s*=\s*\{?\s*([^,{}\s]+)/gu)) {
-      const reached = new Map<string, string>();
-      apply([["style", named[1]!]], reached, []);
-      result = worse(result, stateOf(reached));
-    }
+    for (const named of layer.unread.matchAll(/\bstyle\s*=\s*\{?\s*([^,{}\s]+)/gu))
+      anywhere.push([["style", named[1]!]]);
   }
-  apply(own, options, []);
+  // Those may act anywhere up to the code, with any definition seen: only the stricter counts.
+  for (const entries of anywhere) {
+    const reached = new Map<string, string>();
+    apply(entries, reached, [], anyDefinition);
+    result = worse(result, stateOf(reached));
+  }
+  apply(own, options, [], inForce);
   return worse(result, stateOf(options));
 }
 
