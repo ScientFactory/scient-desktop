@@ -6,7 +6,7 @@ export function latexDocumentCommand(source: string, from = 0) {
   const generated = latexGeneratedListCommand(source, from);
   if (generated) return generated;
   const match =
-    /^\\(?:(author)\*|(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle)(?![A-Za-z@*]))/u.exec(
+    /^\\(?:(author)\*|(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|curraddr|urladdr|dedicatory|subjclass|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle)(?![A-Za-z@*]))/u.exec(
       source.slice(from),
     );
   if (!match) return null;
@@ -99,6 +99,7 @@ const AUTHOR_BLOCK_OPTIONS = new Set([
   "thanks",
   "ccsdesc",
   "received",
+  "subjclass",
 ]);
 
 /** Ignore comments and grouped macro definitions; the last declaration before maketitle wins. */
@@ -130,7 +131,7 @@ export function latexTitleDeclarationList(
     else if (source[at] === "\\") {
       if (depth === 0 && /^\\maketitle\b/u.test(source.slice(at))) break;
       const command = depth === 0 ? latexClassCommand(latexDocumentCommand(source, at), own) : null;
-      if (command && TITLE_BLOCK_COMMANDS.has(command.name)) {
+      if (command && FRONT_MATTER_DECLARATIONS.has(command.name)) {
         if (["title", "author", "date"].includes(command.name))
           declarations.set(command.name, command);
         // Repeated declarations are the author's: each one is kept.
@@ -170,7 +171,19 @@ const TITLE_BLOCK_COMMANDS = new Set([
   "cortext",
   "fntext",
   "authornote",
+  "curraddr",
+  "urladdr",
+  "dedicatory",
+  "subjclass",
 ]);
+
+/** Declarations read as front-matter fields: title-block lines, keywords and CCS concepts. */
+const FRONT_MATTER_DECLARATIONS = new Set([...TITLE_BLOCK_COMMANDS, "keywords", "ccsdesc"]);
+
+/** Whether a declaration is a front-matter field of some class, drawn only where it is one. */
+export function isLatexFrontMatterDeclaration(name: string): boolean {
+  return FRONT_MATTER_DECLARATIONS.has(name);
+}
 
 /** Whether a declaration prints in the title block (title, authors and their lines). */
 export function isLatexTitleBlockCommand(name: string): boolean {

@@ -8,22 +8,17 @@ import {
 } from "./latexParagraphDirectionSetup";
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
-import { latexClassColumns, latexFrontMatterLayout } from "./latexFrontMatterLayout";
-import { placeLatexTopMatterLines } from "./latexTopMatterLines";
-import { latexTitleAnchorPlan } from "./latexTitleAnchor";
+import {
+  latexClassColumns,
+  latexFrontMatterFields,
+  type LatexFrontMatterFields,
+} from "./latexFrontMatterFields";
+import { latexFrontMatterRegion } from "./latexFrontMatterRegion";
 import {
   declaresLetterValue,
   latexLetterDeclarations,
   type LatexLetterValues,
 } from "./latexLetterValues";
-import {
-  frontMatterMark,
-  frontMatterMarks,
-  frontMatterVerified,
-  MARKED_FRONT_MATTER,
-  printedFrontMatter,
-  usesAuthblk,
-} from "./latexFrontMatterLines";
 import {
   latexSourceArgument,
   latexSourceCommands,
@@ -96,6 +91,7 @@ import {
   latexContentCallCounts,
 } from "./latexContentLayouts";
 import {
+  isLatexFrontMatterDeclaration,
   isLatexTitleBlockCommand,
   latexCounterLabel,
   latexDocumentCommand,
@@ -3090,17 +3086,22 @@ export function metadataText(value: string): string | null {
   return nodes.map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? ""))).join("");
 }
 
-/**
- * The author block as printed. Setup repeats a root's own declarations, so
- * those count once. Unless authors add up (authblk, AMS, Elsevier, REVTeX),
- * a later declaration replaces an earlier one of the same name.
- */
 /** The names a document defines itself, read the same way by a fragment's view and writer. */
 function frontMatterOwnNames(source: string, setup = ""): ReadonlySet<string> {
   return new Set([...latexDocumentOwnNames(setup), ...latexDocumentOwnNames(source)]);
 }
 
-function authorBlockDeclarations(source: string, setupPreamble: string) {
+/**
+ * The class's front-matter fields declared before `\maketitle`, in source order, apart from
+ * the title and date. Setup repeats a root's own declarations, so those count once. Unless
+ * authors add up, a later declaration replaces an earlier one of the same name. A field with
+ * a place of its own (keywords, CCS concepts) is here only when it stands in the preamble.
+ */
+function authorBlockDeclarations(
+  source: string,
+  setupPreamble: string,
+  fields: LatexFrontMatterFields,
+) {
   const text = (value: string) => latexDisplayWithoutComments(value).replace(/\s+/gu, " ").trim();
   const key = (command: { name: string; option: string | null; value: string }) =>
     `${command.name}\u0000${command.option ?? ""}\u0000${text(command.value)}`;
@@ -3120,16 +3121,14 @@ function authorBlockDeclarations(source: string, setupPreamble: string) {
         })
         .map((command) => ({ command, index: -1 }))
     : [];
+  const begin = findDelimiter(source, "\\begin{document}", 0);
   const all = [...inherited, ...own].filter(
-    ({ command }) => !["title", "date"].includes(command.name),
+    ({ command, index }) =>
+      !["title", "date"].includes(command.name) &&
+      (fields.titleBlock.has(command.name) ||
+        (fields.ownPlace.has(command.name) && (index < 0 || command.from < begin))),
   );
-  const setup = maskLatexSource(`${setupPreamble}\n${source}`, { literals: true });
-  const additive =
-    usesAuthblk(setup) ||
-    /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:amsart|amsproc|amsbook|elsarticle|revtex4(?:-\d)?|cas-sc|cas-dc|acmart)\s*\}/u.test(
-      setup,
-    );
-  return additive
+  return fields.additive
     ? all
     : all.filter(
         ({ command }, index) =>
@@ -3137,50 +3136,41 @@ function authorBlockDeclarations(source: string, setupPreamble: string) {
       );
 }
 
-/** Lines a class prints under the title, one per declaration, in reading order. */
+/** One declared front-matter field, drawn under the title in source order. */
 export interface LatexFrontMatterEntry {
   readonly name: string;
   readonly text: string;
   readonly editable: boolean;
   /** The declaration's place among the document's own, or -1 for one another file makes. */
   readonly index: number;
-  /** An affiliation mark printed with the line, apart from its text. */
+  /** authblk's label, printed as written beside the text and never part of it. */
   readonly mark?: string;
   /** The mark follows the text (an author's), instead of leading it (an affiliation's). */
   readonly markAfter?: boolean;
 }
 
-/** Commands that print nothing in the title block itself. */
-const SILENT_FRONT_MATTER = new Set(["orcid", "noaffiliation"]);
+/** Fields whose argument may be an address in parts (`\institution{…}`, `city={…}`). */
+const ADDRESS_FIELDS = new Set(["affil", "affiliation", "address"]);
 
 function frontMatterEntry(
   { command, index }: ReturnType<typeof authorBlockDeclarations>[number],
-  marks: ReadonlyMap<string, string>,
-  verified: boolean,
+  fields: LatexFrontMatterFields,
 ): LatexFrontMatterEntry | null {
-  if (SILENT_FRONT_MATTER.has(command.name)) return null;
-  // A mark stands apart from the text: a plain name or address with one is still edited.
-  const mark = frontMatterMark(command, marks);
+  // An optional argument is never drawn, except authblk's label, which prints as written.
+  const mark =
+    fields.literalLabels && ["author", "affil"].includes(command.name) ? command.option : null;
   const line = {
     name: command.name,
     index,
     ...(mark ? { mark, markAfter: command.name === "author" } : {}),
   };
-  // An address in parts (`organization={…}`, `\institution{…}`) is never plain text.
-  const parts = MARKED_FRONT_MATTER.has(command.name)
+  // An address in parts is never plain text.
+  const parts = ADDRESS_FIELDS.has(command.name)
     ? latexAffiliationParts(command.value)
     : command.value;
-  const plain =
-    (mark || command.option === null) && index >= 0 && parts === command.value
-      ? metadataText(command.value)
-      : null;
-  if (plain !== null) return { ...line, text: plain, editable: verified };
-  const text = MARKED_FRONT_MATTER.has(command.name)
-    ? parts
-    : command.option !== null && command.name === "altaffiliation"
-      ? `${command.option}${command.value}`
-      : command.value;
-  const printed = latexFrontMatterText(text);
+  const plain = index >= 0 && parts === command.value ? metadataText(command.value) : null;
+  if (plain !== null) return { ...line, text: plain, editable: true };
+  const printed = latexFrontMatterText(parts, fields.journal);
   return printed || mark ? { ...line, text: printed, editable: false } : null;
 }
 
@@ -3193,34 +3183,18 @@ function titleMetadata(source: string, setupPreamble = "") {
   const title = declarations.get("title")?.value ?? null;
   const author = declarations.get("author")?.value ?? null;
   const date = declarations.get("date")?.value ?? null;
-  // Several authors (authblk), a subtitle, or affiliation, email and note declarations
-  // print as lines under the title, one per declaration; a plain title block keeps its
-  // one author field.
-  // A journal class's lines are those it prints there, as its class file lays them out.
-  const layout = latexFrontMatterLayout(setupPreamble || preamble);
-  const declared = printedFrontMatter(authorBlockDeclarations(source, setupPreamble), layout);
-  const verified = frontMatterVerified(
-    declared,
-    layout,
-    usesAuthblk(maskLatexSource(`${setupPreamble}\n${preamble}`, { literals: true })),
-  );
-  const marks = frontMatterMarks(declared, layout);
+  // Several authors, or affiliation, email and note declarations, are lines under the title,
+  // one per declaration, as declared; a plain title block keeps its one author field.
+  const fields = latexFrontMatterFields(setupPreamble || preamble);
+  const declared = authorBlockDeclarations(source, setupPreamble, fields);
   const frontMatter =
     declared.length > 1 || (declared.length > 0 && author === null)
-      ? declared.flatMap((declaration) => frontMatterEntry(declaration, marks, verified) ?? [])
+      ? declared.flatMap((declaration) => frontMatterEntry(declaration, fields) ?? [])
       : [];
-  // A class layout Visual has not read keeps who wrote it and when locked; an anonymous one
-  // shows no author, and a class that prints no date shows none.
-  const locked = layout !== null && !layout.verified;
-  const anonymous = layout?.anonymous === true;
-  // Journal classes print a date only when one is declared.
-  const undated =
-    /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:acmart|llncs|IEEEtran|elsarticle|cas-sc|cas-dc|revtex4(?:-\d)?|amsart|amsproc|svjour3|sn-jnl)\s*\}/u.test(
-      maskLatexSource(setupPreamble || preamble, { literals: true }),
-    );
   const dateMode =
-    date === null || (layout !== null && !layout.date)
-      ? undated || layout !== null
+    date === null
+      ? // Journal classes print a date only when one is declared.
+        fields.journal
         ? "hidden"
         : "default"
       : date.trim() === "\\today"
@@ -3228,62 +3202,49 @@ function titleMetadata(source: string, setupPreamble = "") {
         : date.trim() === ""
           ? "hidden"
           : "explicit";
+  const shown = (value: string) =>
+    metadataText(value) ?? latexFrontMatterText(value, fields.journal);
   return {
-    title: title === null ? "" : (metadataText(title) ?? latexFrontMatterText(title)),
-    author:
-      frontMatter.length || anonymous
-        ? ""
-        : author === null || !author.trim()
-          ? hiddenAuthor(preamble)
-          : (metadataText(author) ?? latexFrontMatterText(author)),
-    authorEnabled:
-      !anonymous && (frontMatter.length > 0 || (author !== null && author.trim() !== "")),
-    date:
-      dateMode === "default" || dateMode === "today"
-        ? currentDateLabel()
-        : (metadataText(date ?? "") ?? latexFrontMatterText(date ?? "")),
+    title: title === null ? "" : shown(title),
+    author: frontMatter.length
+      ? ""
+      : author === null || !author.trim()
+        ? hiddenAuthor(preamble)
+        : shown(author),
+    authorEnabled: frontMatter.length > 0 || (author !== null && author.trim() !== ""),
+    date: dateMode === "default" || dateMode === "today" ? currentDateLabel() : shown(date ?? ""),
     dateEnabled: dateMode !== "hidden",
     dateMode,
     frontMatter,
+    // A field is edited exactly when its writer can patch it: plain text Visual has read.
     sourceMeta: {
       titleEditable: !unread.has("title") && (title === null || metadataText(title) !== null),
       authorEditable:
-        !locked &&
-        !anonymous &&
         !unread.has("author") &&
         !frontMatter.length &&
         (author === null || metadataText(author) !== null),
       dateEditable:
-        !locked &&
-        (layout === null || layout.date) &&
-        !unread.has("date") &&
-        (dateMode !== "explicit" || metadataText(date ?? "") !== null),
+        !unread.has("date") && (dateMode !== "explicit" || metadataText(date ?? "") !== null),
     },
   };
 }
 
 /**
- * The title block is drawn at its first declaration in the body, so an abstract declared
- * before `\maketitle` (REVTeX, acmart) reads after it and Elsevier's `frontmatter` has one;
- * `\maketitle` then prints nothing more. Every block keeps its own source.
+ * The title block is drawn at the start of the front matter that ends at `\maketitle`
+ * (`latexFrontMatterRegion`), or at the start of Elsevier's `frontmatter`; `\maketitle` then
+ * prints nothing more. Every other block keeps its own source and place.
  */
 function anchorTitleBlock(blocks: LatexVisualSourceBlock[], source: string, setupPreamble: string) {
+  const begin = findDelimiter(source, "\\begin{document}", 0);
+  const fields = latexFrontMatterFields(
+    setupPreamble || (begin < 0 ? source : source.slice(0, begin)),
+  );
   const isDeclaration = (block: LatexVisualSourceBlock) =>
     block.node.type === "latexRichPreview" &&
     block.node.attrs?.kind === "documentCommand" &&
     isLatexTitleBlockCommand(String(block.node.attrs.environment));
-  const first = blocks.findIndex(isDeclaration);
-  const titles = blocks.flatMap((block, index) =>
-    block.node.type === "latexRichPreview" && block.node.attrs?.kind === "title" ? [index] : [],
-  );
-  const begin = findDelimiter(source, "\\begin{document}", 0);
-  const plan = latexTitleAnchorPlan(
-    blocks,
-    first,
-    titles.length === 1 ? titles[0]! : -1,
-    latexFrontMatterLayout(setupPreamble || (begin < 0 ? source : source.slice(0, begin))),
-  );
-  for (const index of plan.sourceAbstracts) {
+  const region = latexFrontMatterRegion(blocks, fields.collectsAbstract);
+  for (const index of region.sourceAbstracts) {
     const block = blocks[index]!;
     blocks[index] = {
       ...block,
@@ -3293,28 +3254,39 @@ function anchorTitleBlock(blocks: LatexVisualSourceBlock[], source: string, setu
       },
     };
   }
-  if (first < 0) return;
-  const maketitle = plan.move ? titles[0]! : -1;
   const frontmatter =
-    titles.length === 0 &&
-    /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:elsarticle|cas-sc|cas-dc)\s*\}/u.test(
-      maskLatexSource(setupPreamble, { literals: true }),
-    ) &&
+    region.maketitle < 0 &&
+    ["elsarticle", "cas-sc", "cas-dc"].includes(fields.documentClass) &&
     blocks.some((block) => isDeclaration(block) && block.node.attrs?.environment === "title");
-  if (maketitle < 0 && !frontmatter) return;
-  const anchor = blocks[first]!;
-  const attrs =
-    maketitle >= 0
-      ? blocks[maketitle]!.node.attrs!
-      : { kind: "title", ...titleMetadata(source, setupPreamble), editable: true };
-  blocks[first] = {
-    ...anchor,
-    node: {
-      type: "latexRichPreview",
-      attrs: { ...attrs, raw: anchor.source, sourceId: anchor.id },
-    },
-  };
-  if (maketitle < 0) return;
+  const start = frontmatter ? 0 : region.start;
+  if (start < 0 || (!frontmatter && start === region.maketitle)) return;
+  const attrs = frontmatter
+    ? { kind: "title", ...titleMetadata(source, setupPreamble), editable: true }
+    : blocks[region.maketitle]!.node.attrs!;
+  const anchor = blocks[start]!;
+  // A declaration that prints nothing where it stands hosts the title block; otherwise the
+  // block is drawn before the region, from no source of its own.
+  if (isDeclaration(anchor))
+    blocks[start] = {
+      ...anchor,
+      node: {
+        type: "latexRichPreview",
+        attrs: { ...attrs, raw: anchor.source, sourceId: anchor.id },
+      },
+    };
+  else {
+    const id = `latex-title-${anchor.from}`;
+    blocks.splice(start, 0, {
+      id,
+      from: anchor.from,
+      to: anchor.from,
+      source: "",
+      editable: true,
+      node: { type: "latexRichPreview", attrs: { ...attrs, raw: "", sourceId: id } },
+    });
+  }
+  if (frontmatter) return;
+  const maketitle = region.maketitle + (isDeclaration(anchor) ? 0 : 1);
   const made = blocks[maketitle]!;
   blocks[maketitle] = {
     ...made,
@@ -3332,18 +3304,18 @@ function anchorTitleBlock(blocks: LatexVisualSourceBlock[], source: string, setu
   };
 }
 
-/** A keyword list or acmart CCS concept as printed: separators as the classes set them. */
-function latexKeywordsText(value: string, name: string): string {
-  const separated = value
-    .replace(/\\and(?![A-Za-z@])/gu, "\u0000")
-    .replace(/\\sep(?![A-Za-z@])/gu, "\u0002")
-    .replace(/\\(MSC|PACS|JEL)(?![A-Za-z@])(?:\[[^\]]*\])?/gu, "\u0002$1:")
-    .replace(/~/gu, name === "ccsdesc" ? "\u0001" : "~");
-  const text = latexFrontMatterText(separated)
-    .replace(/\s*\u0000\s*/gu, " · ")
+/**
+ * A keyword list or CCS concept as declared: its own text, elsarticle's `\sep` and llncs's
+ * `\and` as what they print, and class commands such as `\MSC[2020]` as their source.
+ */
+function latexKeywordsText(value: string, fields: LatexFrontMatterFields): string {
+  const and = fields.documentClass === "llncs" ? /\\and(?![A-Za-z@])/gu : /(?!)/gu;
+  return latexFrontMatterText(
+    value.replace(/\\sep(?![A-Za-z@])/gu, "\u0002").replace(and, "\u0003"),
+    fields.journal,
+  )
     .replace(/\s*\u0002\s*/gu, ", ")
-    .replace(/\s*\u0001\s*/gu, " → ");
-  return name === "ccsdesc" ? `• ${text}` : text;
+    .replace(/\s*\u0003\s*/gu, " · ");
 }
 
 /** A keyword environment's text, without the space around it: the range an edit may change. */
@@ -3355,7 +3327,7 @@ function latexKeywordEnvironment(source: string) {
   if (inner.includes(closing) || inner.includes(`\\begin{${opening[1]}}`)) return null;
   const from = opening[0].length + /^\s*/u.exec(inner)![0].length;
   const to = opening[0].length + inner.trimEnd().length;
-  return from <= to ? { from, to, value: source.slice(from, to) } : null;
+  return from <= to ? { from, to, value: source.slice(from, to), environment: opening[1]! } : null;
 }
 
 function latexKeywordsSource(raw: string, text: string): string | null {
@@ -3538,8 +3510,18 @@ function parseDocumentFrontMatter(
     latexDocumentCommand(source.trim()),
     frontMatterOwnNames(documentSource, setupPreamble),
   );
-  if (command && command.end === source.trim().length) {
-    const keywords = command.name === "keywords" ? metadataText(command.value) : null;
+  // A front-matter declaration is drawn only where the class declares that field.
+  const begin = findDelimiter(documentSource, "\\begin{document}", 0);
+  const fields = latexFrontMatterFields(
+    setupPreamble || (begin < 0 ? documentSource : documentSource.slice(0, begin)),
+  );
+  const field = (name: string) =>
+    !isLatexFrontMatterDeclaration(name) ||
+    fields.titleBlock.has(name) ||
+    fields.ownPlace.has(name);
+  if (command && command.end === source.trim().length && field(command.name)) {
+    const list = command.name === "keywords" || command.name === "ccsdesc";
+    const plain = list ? metadataText(command.value) : null;
     return {
       type: "latexRichPreview",
       attrs: {
@@ -3548,17 +3530,17 @@ function parseDocumentFrontMatter(
         environment: command.name,
         body: ["pagenumbering", "thispagestyle"].includes(command.name)
           ? command.value
-          : command.name === "keywords" || command.name === "ccsdesc"
-            ? (keywords ?? latexKeywordsText(command.value, command.name))
+          : list
+            ? (plain ?? latexKeywordsText(command.value, fields))
             : "",
-        ...(keywords !== null ? { sourceMeta: { bodyEditable: true } } : {}),
+        ...(plain !== null ? { sourceMeta: { bodyEditable: true } } : {}),
         editable: true,
       },
     };
   }
-  // Elsevier's and IEEE's keyword environments print a keyword line, like `\keywords`.
+  // Keyword environments (Elsevier's, IEEE's) print a keyword line, like `\keywords`.
   const keywordList = latexKeywordEnvironment(source.trim());
-  if (keywordList) {
+  if (keywordList && fields.keywordEnvironments.has(keywordList.environment)) {
     const plain = metadataText(keywordList.value);
     return {
       type: "latexRichPreview",
@@ -3566,7 +3548,7 @@ function parseDocumentFrontMatter(
         kind: "documentCommand",
         raw: source,
         environment: "keywords",
-        body: plain ?? latexKeywordsText(keywordList.value, "keywords"),
+        body: plain ?? latexKeywordsText(keywordList.value, fields),
         ...(plain !== null ? { sourceMeta: { bodyEditable: true } } : {}),
         editable: true,
       },
@@ -7779,7 +7761,6 @@ function projectWithSetup(
     };
   }
   anchorTitleBlock(blocks, source, setup.math.packages.preamble);
-  placeLatexTopMatterLines(blocks, source, setup.math.packages.preamble, latexKeywordsText);
   if (depth === 0) resolveLetterValues(blocks, setup, source);
   if (blocks.length === 0) {
     const id = sourceId(0);
@@ -7800,11 +7781,9 @@ function projectWithSetup(
       blocks.some((block) => /^\\(?:onecolumn|twocolumn)\b/u.test(block.source)))
   ) {
     let columns: number = classColumns;
-    // A verified class sets its whole title block, frontmatter included, across the columns.
-    const layout = latexFrontMatterLayout(source.slice(0, bodyFrom));
+    // The title block, and an environment that holds it (`frontmatter`), spans the columns.
     const header = (node: JSONContent): boolean =>
-      node.attrs?.kind === "title" ||
-      (layout?.verified === true && layout.fullWidth && (node.content ?? []).some(header));
+      node.attrs?.kind === "title" || (node.content ?? []).some(header);
     const composed: LatexVisualSourceBlock[] = [];
     let group: LatexVisualSourceBlock[] = [];
     const flush = () => {
@@ -10929,7 +10908,9 @@ function updateTitleMetadata(
       ) ||
       !entry?.editable ||
       after[at]!.name !== entry.name ||
-      declaration?.name !== entry.name
+      declaration?.name !== entry.name ||
+      // The declaration at that place is the one the line showed.
+      metadataText(declaration.value) !== entry.text
     )
       return null;
     const value = argumentSource(entry.name, after[at]!.text, declaration.value);

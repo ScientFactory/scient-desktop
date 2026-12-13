@@ -511,11 +511,6 @@ describe("front matter", () => {
         "",
         "Ann Lee\nUni A\nann@a.org",
       ],
-      [
-        "\\title{T}\n\\author{Ann$^{1}$ and Bo$^{2}$}\n\\institute{Uni}\n\\email{a@b.c}\n\\maketitle",
-        "",
-        "Ann¹ and Bo²\nUni\na@b.c",
-      ],
     ] as const) {
       bothEndings(`${body}\n\nNext.`, (body) => {
         const source = document(body, preamble);

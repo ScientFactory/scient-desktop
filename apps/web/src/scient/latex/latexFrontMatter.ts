@@ -82,13 +82,46 @@ function replaceCommand(
 }
 
 /**
+ * Commands a journal class prints from its options, counters or other declarations (note and
+ * affiliation marks, classification codes): shown as their source, never as a guessed mark.
+ */
+const CLASS_PIECES =
+  /\\(?:thanks|footnote|footnotemark|footnotetext|corref|fnref|tnoteref|cormark|fnmark|authornotemark|IEEEauthorrefmark|MSC|PACS|JEL)(?![A-Za-z@])\*?/gu;
+
+/** `text` with each class piece replaced by a placeholder, and the pieces' source. */
+function holdPieces(text: string, pieces: RegExp | null): { text: string; held: string[] } {
+  const held: string[] = [];
+  if (!pieces) return { text, held };
+  let result = "";
+  let cursor = 0;
+  for (const match of text.matchAll(pieces)) {
+    if (match.index < cursor) continue;
+    let end = match.index + match[0].length;
+    for (const [open, close] of [
+      ["[", "]"],
+      ["{", "}"],
+    ] as const)
+      if (text[end] === open) end = latexSourceArgument(text, end, open, close)?.end ?? end;
+    result += `${text.slice(cursor, match.index)}\uE000${held.length}\uE001`;
+    held.push(text.slice(match.index, end));
+    cursor = end;
+  }
+  return { text: result + text.slice(cursor), held };
+}
+
+/**
  * Plain text that roughly matches how a class prints a title, author or date
- * field it cannot edit: names, line breaks, note and affiliation marks.
+ * field it cannot edit: names, line breaks, and the standard classes' note marks.
+ * In a journal class (`journal`), its mark and note commands show as source.
  * Display only: it is never written back to the source.
  */
-export function latexFrontMatterText(source: string): string {
+export function latexFrontMatterText(source: string, journal = false): string {
   // A single line break in source is a space; printed breaks come from commands.
-  let text = latexDisplayWithoutComments(source).replace(/\s+/gu, " ");
+  const { text: withHeld, held } = holdPieces(
+    latexDisplayWithoutComments(source).replace(/\s+/gu, " "),
+    journal ? CLASS_PIECES : null,
+  );
+  let text = withHeld;
   // \texorpdfstring{TeX}{PDF} prints its first argument.
   text = replaceCommand(text, "texorpdfstring", (argument) => argument, 2);
   // Spacing and pictures print no text: their lengths and file names never show.
@@ -106,7 +139,7 @@ export function latexFrontMatterText(source: string): string {
   text = text.replace(/\\footnotemark(?![A-Za-z@])(?:\s*\[[^\]]*\])?/gu, "*");
   for (const name of ["thanks", "footnote", "corref", "fnref", "tnoteref"])
     text = replaceCommand(text, name, () => "*");
-  for (const name of ["textsuperscript", "IEEEauthorrefmark", "inst"])
+  for (const name of ["textsuperscript", "inst"])
     text = replaceCommand(text, name, (argument) => superscript(argument));
   text = text.replace(/\$\s*\^\s*\{([^{}$]*)\}\s*\$|\$\s*\^\s*([^{}$\s])\s*\$/gu, (_, group, one) =>
     superscript(group ?? one),
@@ -133,7 +166,8 @@ export function latexFrontMatterText(source: string): string {
     .map((line) => line.replace(/[\t ]+/gu, " ").trim())
     .join("\n")
     .replace(/\n{3,}/gu, "\n\n")
-    .trim();
+    .trim()
+    .replace(/\uE000(\d+)\uE001/gu, (_, index: string) => held[Number(index)]!);
 }
 
 const ADDRESS_PARTS =

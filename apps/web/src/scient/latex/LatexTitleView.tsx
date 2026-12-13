@@ -4,6 +4,7 @@ import {
   latexContextRoot,
 } from "./latexContextEvents";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useId,
@@ -19,8 +20,8 @@ import { focusNextFrame } from "../writing/heldKeys";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
-import { LatexTopMatterLinesView } from "./LatexTopMatterLinesView";
-import { isLatexTopMatterLine } from "./latexTopMatterLines";
+import { LatexLanguageContext } from "./LatexLanguageContext";
+import { latexLanguageLabels } from "./latexLanguage";
 import { useGT } from "gt-react";
 
 type Props = Pick<NodeViewProps, "node" | "editor" | "updateAttributes" | "selected" | "getPos"> & {
@@ -38,6 +39,7 @@ export function LatexTitleView({
   draftKey,
 }: Props) {
   const gt = useGT();
+  const labels = latexLanguageLabels(useContext(LatexLanguageContext));
   const root = useRef<HTMLDivElement>(null);
   const id = useId();
   const [active, setActive] = useState(false);
@@ -222,7 +224,6 @@ export function LatexTitleView({
         onRemoveEmpty={removeEmptyTitle}
       />
       {frontMatter.map((entry, index) => {
-        if (isLatexTopMatterLine(entry)) return null;
         const field = (
           <LatexTextField
             // oxlint-disable-next-line react/no-array-index-key -- entries are the declarations in source order; an edit never adds or removes one
@@ -244,8 +245,23 @@ export function LatexTitleView({
             }
           />
         );
+        // Keywords and CCS concepts declared in the preamble are named, like their own lines.
+        const label =
+          entry.name === "keywords"
+            ? labels.keywords
+            : entry.name === "ccsdesc"
+              ? labels.concepts
+              : null;
+        if (label)
+          return (
+            // oxlint-disable-next-line react/no-array-index-key -- as above
+            <div key={index} className="scient-latex-keywords">
+              <strong>{label}</strong>
+              {field}
+            </div>
+          );
         if (!entry.mark) return field;
-        // An affiliation mark prints beside the line's text and is never part of the field.
+        // authblk's label prints beside the line's text and is never part of the field.
         const mark = <sup className="scient-latex-front-matter-mark">{entry.mark}</sup>;
         return (
           // oxlint-disable-next-line react/no-array-index-key -- as above
@@ -256,7 +272,7 @@ export function LatexTitleView({
           </span>
         );
       })}
-      {showAuthor && !frontMatter.some((entry) => !isLatexTopMatterLine(entry)) ? (
+      {showAuthor && !frontMatter.length ? (
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document author"
@@ -289,7 +305,6 @@ export function LatexTitleView({
           }}
         />
       ) : null}
-      <LatexTopMatterLinesView lines={frontMatter.filter(isLatexTopMatterLine)} />
     </NodeViewWrapper>
   );
 }

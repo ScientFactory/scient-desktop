@@ -1184,8 +1184,8 @@ describe("writing editor source transactions", () => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
-    // revtex4-2.dtx: keywords print only with an explicit showkeys.
-    documentClass = "[showkeys]{revtex4-2}";
+    // Keywords are drawn whatever the printing switches, here without showkeys.
+    documentClass = "revtex4-2";
 
     const body =
       "\\title{Gap}\n\\author{Ann}\n\\affiliation{Lab % room 2\n}\n\\author{Bo}\n\\keywords{spin, gap}\n\\maketitle\nBody.";

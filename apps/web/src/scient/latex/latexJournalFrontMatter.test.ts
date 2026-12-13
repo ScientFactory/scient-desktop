@@ -7,8 +7,9 @@ import {
   type LatexFrontMatterEntry,
 } from "./latexVisualDocument";
 
-// Journal front matter (REVTeX, Elsevier, acmart, LNCS) draws as one title block in reading
-// order, and each line of it changes only its own declaration's bytes.
+// Front matter is a view of what the document declares: one title block at the start of the
+// declarations, each declaration once, in source order, as written, with nothing the class
+// would add. Each line changes only its own declaration's bytes.
 
 const document = (body: string, documentClass: string, preamble = "") =>
   `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
@@ -68,7 +69,7 @@ We find a gap.
 Body.`;
 
 describe("REVTeX front matter", () => {
-  it("draws the title block where it is declared, above the abstract, with no source boxes", () => {
+  it("draws every declaration once, in source order, above the abstract", () => {
     bothEndings(revtex, (body) => {
       const source = document(body, "revtex4-2");
       const kinds = blocks(source).map((node) =>
@@ -76,22 +77,25 @@ describe("REVTeX front matter", () => {
           ? `${node.attrs?.kind}:${node.attrs?.environment ?? ""}`
           : node.type,
       );
-      expect(kinds.slice(0, 3)).toEqual([
-        "documentCommand:preprint",
-        "title:",
-        "documentCommand:thanks",
-      ]);
+      // The title block opens the declarations; the abstract follows it, before \maketitle.
+      expect(kinds.slice(0, 2)).toEqual(["title:", "documentCommand:preprint"]);
+      expect(kinds.indexOf("latexScientific")).toBeGreaterThan(0);
       expect(kinds.indexOf("latexScientific")).toBeLessThan(
         kinds.indexOf("documentCommand:maketitle"),
       );
       expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
-      // ltxfront.dtx: notes, other affiliations and emails print as footnotes, not here.
-      expect(entries(source).map(({ name, text, editable }) => [name, text, editable])).toEqual([
-        ["author", "Ann Author", true],
-        ["author", "Bo Author", true],
-        // A comment in the argument keeps the line as printed but locked.
-        ["affiliation", "First institution\nSecond line", false],
-        ["collaboration", "MUSO Collaboration", true],
+      expect(
+        entries(source).map(({ name, text, editable, mark }) => [name, text, editable, mark]),
+      ).toEqual([
+        ["thanks", "Funded by the council.", true, undefined],
+        ["author", "Ann Author", true, undefined],
+        // The optional argument is neither drawn nor edited.
+        ["altaffiliation", "Physics Department, XYZ University.", true, undefined],
+        ["author", "Bo Author", true, undefined],
+        ["email", "bo@example.org", true, undefined],
+        // A comment in the argument keeps the line as written but locked.
+        ["affiliation", "First institution\nSecond line", false, undefined],
+        ["collaboration", "MUSO Collaboration", true, undefined],
       ]);
     });
   });
@@ -99,22 +103,25 @@ describe("REVTeX front matter", () => {
   it("changes only the bytes of the line that was edited", () => {
     bothEndings(revtex, (body) => {
       const source = document(body, "revtex4-2");
-      expect(edit(source, editEntry(1, "Bo B. Author"))).toBe(
+      expect(edit(source, editEntry(3, "Bo B. Author"))).toBe(
         document(body.replace("{Bo Author}", "{Bo B. Author}"), "revtex4-2"),
       );
-      expect(edit(source, editEntry(3, "MUSE Collaboration"))).toBe(
+      expect(edit(source, editEntry(6, "MUSE Collaboration"))).toBe(
         document(body.replace("MUSO", "MUSE"), "revtex4-2"),
+      );
+      expect(edit(source, editEntry(2, "Physics Department, ABC University."))).toBe(
+        document(body.replace("XYZ", "ABC"), "revtex4-2"),
       );
     });
   });
 
   it("refuses a locked line and a second line changed at once", () => {
     const source = document(revtex, "revtex4-2");
-    expect(edit(source, editEntry(2, "Elsewhere"))).toBeNull();
+    expect(edit(source, editEntry(5, "Elsewhere"))).toBeNull();
     expect(
       edit(source, (doc) => {
-        editEntry(0, "Ann B. Author")(doc);
-        editEntry(1, "Bo B. Author")(doc);
+        editEntry(1, "Ann B. Author")(doc);
+        editEntry(3, "Bo B. Author")(doc);
       }),
     ).toBeNull();
   });
@@ -155,43 +162,41 @@ Classifiers are overconfident.
 \end{frontmatter}
 Body.`;
 
-  it("draws a title block from the frontmatter environment, with marks as letters", () => {
+  it("draws the frontmatter environment's declarations as written, with no marks", () => {
     const source = document(body, "elsarticle");
     expect(title(source).attrs?.title).toBe("Heartbeat classification");
     expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
-    // elsarticle.dtx: authors, then addresses; emails and notes are footnotes.
     expect(
-      entries(source).map(({ name, text, mark, markAfter, editable }) => [
-        name,
-        text,
-        markAfter ? `after ${mark}` : `before ${mark}`,
-        editable,
-      ]),
+      entries(source).map(({ name, text, mark, editable }) => [name, text, mark, editable]),
     ).toEqual([
-      ["author", "Fatima El Idrissi*", "after a", false],
-      ["author", "Jonas Becker", "after a,b", true],
-      ["address", "Mohammed V University, Rabat", "before a", true],
-      ["affiliation", "University of Freiburg, Freiburg, Germany", "before b", false],
+      // A note reference is a locked piece of source.
+      ["author", "Fatima El Idrissi\\corref{c1}", undefined, false],
+      ["ead", "fz@example.ma", undefined, true],
+      ["author", "Jonas Becker", undefined, true],
+      ["cortext", "Corresponding author", undefined, true],
+      ["address", "Mohammed V University, Rabat", undefined, true],
+      ["affiliation", "University of Freiburg, Freiburg, Germany", undefined, false],
     ]);
   });
 
-  it("letters marks in the order addresses are declared, after the authors' names", () => {
-    const source = document(
-      "\\begin{frontmatter}\n\\title{T}\n\\author[2]{Ann}\n\\author[1]{Bo}\n\\address[2]{East}\n\\address[1]{West}\n\\end{frontmatter}",
-      "elsarticle",
-    );
-    expect(entries(source).map(({ text, mark }) => `${text} ${mark}`)).toEqual([
-      "Ann a",
-      "Bo b",
-      "East a",
-      "West b",
-    ]);
-    // A label no address declares is not drawn as a mark.
-    const unknown = document(
-      "\\begin{frontmatter}\n\\title{T}\n\\author[x]{Ann}\n\\address[a]{East}\n\\end{frontmatter}",
-      "elsarticle",
-    );
-    expect(entries(unknown).every((entry) => !entry.editable)).toBe(true);
+  it("edits a labelled author or address and leaves its label as written", () => {
+    const labelled =
+      "\\begin{frontmatter}\n\\title{T}\n\\author[2]{Ann}\n\\author[1]{Bo}\n\\address[2]{East}\n\\address[1]{West}\n\\end{frontmatter}";
+    bothEndings(labelled, (body) => {
+      const source = document(body, "elsarticle");
+      expect(entries(source).map(({ text, mark }) => [text, mark])).toEqual([
+        ["Ann", undefined],
+        ["Bo", undefined],
+        ["East", undefined],
+        ["West", undefined],
+      ]);
+      expect(edit(source, editEntry(0, "Ann Lee"))).toBe(
+        document(body.replace("{Ann}", "{Ann Lee}"), "elsarticle"),
+      );
+      expect(edit(source, editEntry(3, "North West"))).toBe(
+        document(body.replace("{West}", "{North West}"), "elsarticle"),
+      );
+    });
   });
 
   it("saves typing in a lone author inside the frontmatter environment", () => {
@@ -218,10 +223,10 @@ Body.`;
     bothEndings(body, (body) => {
       const source = document(body, "elsarticle");
       // The mark stays as written; only the name's or the address's own text changes.
-      expect(edit(source, editEntry(1, "Jonas M. Becker"))).toBe(
+      expect(edit(source, editEntry(2, "Jonas M. Becker"))).toBe(
         document(body.replace("{Jonas Becker}", "{Jonas M. Becker}"), "elsarticle"),
       );
-      expect(edit(source, editEntry(2, "Mohammed V University, Rabat, Morocco"))).toBe(
+      expect(edit(source, editEntry(4, "Mohammed V University, Rabat, Morocco"))).toBe(
         document(body.replace("Rabat}", "Rabat, Morocco}"), "elsarticle"),
       );
       expect(edit(source, editEntry(0, "Fatima Idrissi"))).toBeNull();
@@ -253,33 +258,36 @@ We study sessions.
 \maketitle
 Body.`;
 
-  it("shows the subtitle, the address in parts, CCS concepts and keywords where they stand", () => {
+  it("reads title, authors, abstract, CCS concepts and keywords, each as written", () => {
     const source = document(acmart, "acmart");
     const [first] = blocks(source);
     expect(first?.attrs?.kind).toBe("title");
     expect(entries(source).map(({ name, text, editable }) => [name, text, editable])).toEqual([
       ["subtitle", "A Log Study", true],
       ["author", "Naledi Dlamini", true],
+      ["orcid", "0000-0002-1825-0097", true],
       ["affiliation", "University of Cape Town, Cape Town, South Africa", false],
       ["email", "nd@example.ac.za", true],
     ]);
+    const order = blocks(source).map((node) =>
+      node.type === "latexScientific" ? "abstract" : String(node.attrs?.environment ?? ""),
+    );
+    expect(order.indexOf("abstract")).toBeLessThan(order.indexOf("ccsdesc"));
     const commands = blocks(source).filter((node) => node.attrs?.kind === "documentCommand");
-    expect(commands.map((node) => [node.attrs?.environment, node.attrs?.body])).toEqual([
-      ["subtitle", ""],
-      ["author", ""],
-      ["orcid", ""],
-      ["affiliation", ""],
-      ["email", ""],
-      ["CCSXML", ""],
-      ["ccsdesc", "• Software and its engineering → Software evolution"],
-      ["ccsdesc", "• Software and its engineering → Maintenance"],
+    // No bullet or arrow the class would print: each concept's own text.
+    expect(
+      commands
+        .filter((node) => node.attrs?.body)
+        .map((node) => [node.attrs?.environment, node.attrs?.body.replace(/\u00a0/gu, " ")]),
+    ).toEqual([
+      ["ccsdesc", "Software and its engineering Software evolution"],
+      ["ccsdesc", "Software and its engineering Maintenance"],
       ["keywords", "continuous integration, debugging"],
-      ["maketitle", ""],
     ]);
     expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
   });
 
-  it("edits the subtitle and the keywords, and nothing else", () => {
+  it("edits the subtitle, the keywords and a CCS concept narrowly", () => {
     bothEndings(acmart, (body) => {
       const source = document(body, "acmart");
       expect(edit(source, editEntry(0, "A Large Log Study"))).toBe(
@@ -291,12 +299,13 @@ Body.`;
             "continuous integration, debugging, logs";
         }),
       ).toBe(document(body.replace("debugging}", "debugging, logs}"), "acmart"));
-      // A CCS concept is drawn but locked.
+      // The concept's weight and its separator survive byte for byte.
       expect(
         edit(source, (doc) => {
-          nodes(doc).find((node) => node.attrs?.environment === "ccsdesc")!.attrs!.body = "• X";
+          const concept = nodes(doc).find((node) => node.attrs?.environment === "ccsdesc")!;
+          concept.attrs!.body = `${concept.attrs!.body} control`;
         }),
-      ).toBeNull();
+      ).toBe(document(body.replace("evolution}", "evolution control}"), "acmart"));
     });
   });
 
@@ -409,7 +418,8 @@ describe("abstract and keyword forms", () => {
       "\\begin{keyword}\nECG \\sep calibration \\MSC[2020] 92C55 \\sep 68T07\n\\end{keyword}",
       "elsarticle",
     );
-    expect(keywordsOf(elsevier).attrs?.body).toBe("ECG, calibration, MSC: 92C55, 68T07");
+    // \\sep prints a comma; a classification command is a locked piece of source.
+    expect(keywordsOf(elsevier).attrs?.body).toBe("ECG, calibration \\MSC[2020] 92C55, 68T07");
     expect(keywordsOf(elsevier).attrs?.sourceMeta).toBeUndefined();
     const body =
       "\\begin{IEEEkeywords}\n  energy harvesting, duty cycling\n\\end{IEEEkeywords}\nBody.";
@@ -531,97 +541,142 @@ describe("split title declarations", () => {
   });
 });
 
-describe("class layouts", () => {
-  const plainBlock =
-    "\\title{T}\n\\author{Real Name}\n\\email{real@example.com}\n\\maketitle\nBody.";
-  const shown = (source: string) => JSON.stringify(title(source).attrs);
+describe("front matter by class", () => {
+  const unchanged = (source: string) => {
+    const projection = projectLatexVisualDocument(source);
+    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+      source,
+    );
+  };
+  const lines = (source: string) =>
+    entries(source).map(({ name, text, mark }) =>
+      mark ? `${name}:${mark}:${text}` : `${name}:${text}`,
+    );
 
-  it("shows no identity a class hides for anonymous review", () => {
-    for (const options of ["anonymous,sigconf", "sigconf, anonymous=true"]) {
-      const source = document(plainBlock, `acmart`).replace(
+  it("shows every declaration whatever the class's printing switches", () => {
+    const block = "\\title{T}\n\\author{Real Name}\n\\email{real@example.com}\n\\maketitle\nBody.";
+    for (const options of ["anonymous,sigconf", "sigconf, anonymous=true", "mystery"]) {
+      const source = document(block, "acmart").replace(
         "\\documentclass{acmart}",
         `\\documentclass[${options}]{acmart}`,
       );
-      expect(shown(source), options).not.toMatch(/Real Name|real@example/u);
-      expect(title(source).attrs?.sourceMeta?.authorEditable).toBe(false);
-      expect(title(source).attrs?.title).toBe("T");
+      expect(lines(source), options).toEqual(["author:Real Name", "email:real@example.com"]);
+      expect(
+        entries(source).every((entry) => entry.editable),
+        options,
+      ).toBe(true);
     }
+    const settings = document(block, "acmart", "\\settopmatter{printccs=false,authorsperrow=2}");
+    expect(lines(settings)).toEqual(["author:Real Name", "email:real@example.com"]);
     const elsevier = document(
       "\\begin{frontmatter}\n\\title{T}\n\\author[a]{Real Name}\n\\ead{real@example.com}\n\\address[a]{Lab}\n\\end{frontmatter}",
       "elsarticle",
-    )
-      .replace("{elsarticle}", "{elsarticle}")
-      .replace("\\documentclass{", "\\documentclass[doubleblind]{");
-    expect(shown(elsevier)).not.toMatch(/Real Name|real@example|Lab/u);
-    // Without the option the identity is drawn.
-    expect(shown(document(plainBlock, "acmart").replace("{acmart}", "{acmart}"))).toMatch(
-      /Real Name/u,
-    );
+    ).replace("\\documentclass{", "\\documentclass[doubleblind]{");
+    expect(lines(elsevier)).toEqual(["author:Real Name", "ead:real@example.com", "address:Lab"]);
   });
 
-  it("locks the title block for an option or a definition it has not read", () => {
-    for (const source of [
-      document(plainBlock, "acmart").replace("\\documentclass{", "\\documentclass[mystery]{"),
-      document(plainBlock, "acmart", "\\settopmatter{authorsperrow=2,mystery=1}"),
-      document(plainBlock, "revtex4-2", "\\makeatletter\\def\\@maketitle{x}\\makeatother"),
-      document(plainBlock, "cas-sc"),
-    ]) {
-      const block = title(source);
-      expect(block.attrs?.sourceMeta?.authorEditable, source).toBe(false);
-      expect(
-        ((block.attrs?.frontMatter ?? []) as LatexFrontMatterEntry[]).every(
-          (entry) => !entry.editable,
-        ),
-        source,
-      ).toBe(true);
-    }
-    // A known topmatter setting keeps it drawn.
-    const known = title(document(plainBlock, "acmart", "\\settopmatter{printacmref=false}"));
-    expect(((known.attrs?.frontMatter ?? []) as LatexFrontMatterEntry[])[0]?.editable).toBe(true);
-  });
-
-  it("locks REVTeX authors that share an affiliation or use another address style", () => {
+  it("edits REVTeX authors whatever their address style", () => {
     const shared =
       "\\title{T}\n\\author{A}\n\\affiliation{Lab}\n\\author{B}\n\\affiliation{Lab}\n\\maketitle";
-    const distinct = shared.replace("{Lab}\n\\maketitle", "{Other}\n\\maketitle");
-    const editable = (source: string) => entries(source).map((entry) => entry.editable);
-    expect(editable(document(shared, "revtex4-2"))).toEqual([false, false, false, false]);
-    expect(editable(document(distinct, "revtex4-2"))).toEqual([true, true, true, true]);
-    const superscript = document(distinct, "revtex4-2").replace(
-      "\\documentclass{",
-      "\\documentclass[aps,superscriptaddress]{",
-    );
-    expect(editable(superscript)).toEqual([false, false, false, false]);
+    for (const options of ["", "[aps,superscriptaddress]", "[aip]"])
+      bothEndings(shared, (body) => {
+        const source = document(body, "revtex4-2").replace(
+          "\\documentclass{",
+          `\\documentclass${options}{`,
+        );
+        expect(lines(source), options).toEqual([
+          "author:A",
+          "affiliation:Lab",
+          "author:B",
+          "affiliation:Lab",
+        ]);
+        expect(edit(source, editEntry(3, "Other Lab")), options).toBe(
+          source.replace(/\{Lab\}(\r?\n\\maketitle)/u, "{Other Lab}$1"),
+        );
+      });
   });
 
-  it("shows no date where the class prints none, and keeps AMS end matter out of the title", () => {
+  it("shows a declared date and AMS addresses where they are declared", () => {
     const lncs = title(document("\\title{T}\n\\author{A}\n\\date{2021}\n\\maketitle", "llncs"));
-    expect(lncs.attrs?.dateMode).toBe("hidden");
-    expect(lncs.attrs?.sourceMeta?.dateEditable).toBe(false);
-    const ams = title(
-      document(
-        "\\title{T}\n\\author{Ann}\n\\address{Dept}\n\\email{a@b.org}\n\\author{Bo}\n\\maketitle",
-        "amsart",
-      ),
+    expect(lncs.attrs?.date).toBe("2021");
+    expect(lncs.attrs?.sourceMeta?.dateEditable).toBe(true);
+    const body =
+      "\\title{T}\n\\author{Ann}\n\\address{Dept}\n\\email{a@b.org}\n\\author{Bo}\n\\subjclass[2020]{11A11}\n\\maketitle";
+    bothEndings(body, (body) => {
+      const source = document(body, "amsart");
+      expect(lines(source)).toEqual([
+        "author:Ann",
+        "address:Dept",
+        "email:a@b.org",
+        "author:Bo",
+        "subjclass:11A11",
+      ]);
+      expect(edit(source, editEntry(1, "Dept of Maths"))).toBe(
+        document(body.replace("{Dept}", "{Dept of Maths}"), "amsart"),
+      );
+      expect(edit(source, editEntry(4, "11A12"))).toBe(
+        document(body.replace("{11A11}", "{11A12}"), "amsart"),
+      );
+    });
+  });
+
+  it("draws authblk's labels as written and edits around them", () => {
+    const body =
+      "\\title{T}\n\\author[1]{Ann}\n\\author[1,2]{Bo}\n\\affil[1]{Lab}\n\\affil[2]{Uni}\n\\maketitle";
+    bothEndings(body, (body) => {
+      const source = document(body, "article", "\\usepackage{authblk}");
+      expect(lines(source)).toEqual([
+        "author:1:Ann",
+        "author:1,2:Bo",
+        "affil:1:Lab",
+        "affil:2:Uni",
+      ]);
+      expect(edit(source, editEntry(1, "Bo Lee"))).toBe(
+        document(body.replace("{Bo}", "{Bo Lee}"), "article", "\\usepackage{authblk}"),
+      );
+    });
+  });
+
+  it("shows IEEE and LNCS class marks as written or as their fixed print", () => {
+    const ieee = document(
+      "\\title{T}\n\\author{\\IEEEauthorblockN{Ann\\IEEEauthorrefmark{1}}}\n\\maketitle",
+      "IEEEtran",
     );
-    expect(JSON.stringify(ams.attrs?.frontMatter)).not.toMatch(/Dept|a@b\.org/u);
-    expect(
-      ((ams.attrs?.frontMatter ?? []) as LatexFrontMatterEntry[]).map((entry) => entry.text),
-    ).toEqual(["Ann", "Bo"]);
+    expect(title(ieee).attrs?.author).toBe("Ann\\IEEEauthorrefmark{1}");
+    expect(title(ieee).attrs?.sourceMeta?.authorEditable).toBe(false);
+    unchanged(ieee);
+    const lncs = document(
+      "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{East \\and West}\n\\maketitle",
+      "llncs",
+    );
+    expect(lines(lncs)).toEqual(["author:Ann¹\n\nBo²", "institute:East\n\nWest"]);
+    unchanged(lncs);
+  });
+
+  it("reads only the standard fields in a class it does not know", () => {
+    const body = "\\title{T}\n\\author{Ann}\n\\date{2021}\n\\maketitle\nBody.";
+    bothEndings(body, (body) => {
+      const source = document(body, "mystery");
+      expect(title(source).attrs?.author).toBe("Ann");
+      expect(title(source).attrs?.date).toBe("2021");
+      expect(
+        edit(source, (doc) => {
+          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.author = "Ann Lee";
+        }),
+      ).toBe(document(body.replace("{Ann}", "{Ann Lee}"), "mystery"));
+    });
+    // A class line the class may not declare stays in source.
+    const keywords = document("\\title{T}\n\\keywords{k}\n\\maketitle", "mystery");
+    expect(all(keywords).some((node) => node.attrs?.raw === "\\keywords{k}")).toBe(true);
+    unchanged(keywords);
   });
 });
 
-describe("keywords and CCS concepts where the class prints them", () => {
+describe("keywords and CCS concepts", () => {
   const environments = (source: string) =>
     blocks(source)
       .filter((node) => node.attrs?.kind === "documentCommand")
       .map((node) => node.attrs?.environment);
-  const printedAt = (source: string) =>
-    blocks(source).flatMap((node) =>
-      ((node.attrs?.frontMatter ?? []) as LatexFrontMatterEntry[])
-        .filter((entry) => entry.index === -1)
-        .map((entry) => `${node.attrs?.kind}:${entry.name}:${entry.text}:${entry.editable}`),
-    );
   const unchanged = (source: string) => {
     const projection = projectLatexVisualDocument(source);
     expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
@@ -629,53 +684,72 @@ describe("keywords and CCS concepts where the class prints them", () => {
     );
   };
 
-  it("draws nothing for keywords or concepts the class does not print", () => {
+  it("draws keywords and concepts whatever the class's printing switches", () => {
     const revtex = document(
-      "\\title{T}\n\\author{A}\n\\keywords{silent}\n\\maketitle\nBody.",
+      "\\title{T}\n\\author{A}\n\\keywords{shown}\n\\maketitle\nBody.",
       "revtex4-2",
     );
-    expect(environments(revtex)).not.toContain("keywords");
-    expect(JSON.stringify(blocks(revtex))).not.toContain('silent"');
+    expect(environments(revtex)).toContain("keywords");
     unchanged(revtex);
-    const shown = revtex.replace("\\documentclass{", "\\documentclass[showkeys]{");
-    expect(environments(shown)).toContain("keywords");
     const acm = document(
       "\\title{T}\n\\author{A}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\ccsdesc{Foo~Bar}\n\\keywords{k}\n\\maketitle",
       "acmart",
       "\\settopmatter{printccs=false}",
     );
-    expect(environments(acm)).not.toContain("ccsdesc");
-    expect(environments(acm)).toContain("keywords");
+    expect(environments(acm)).toEqual(expect.arrayContaining(["ccsdesc", "keywords"]));
     unchanged(acm);
   });
 
-  it("draws preamble and early declarations where \\maketitle prints them, locked", () => {
+  it("draws preamble declarations in the title block and body ones where they stand", () => {
     const body =
       "\\title{T}\n\\author{A}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\maketitle\nBody.";
     bothEndings(body, (body) => {
       const preamble = document(body, "acmart", "\\keywords{K1, K2}\n\\ccsdesc{Foo~Bar}");
-      expect(printedAt(preamble)).toEqual([
-        "documentCommand:ccsdesc:• Foo → Bar:false",
-        "documentCommand:keywords:K1, K2:false",
+      expect(
+        entries(preamble).map(({ name, text, editable }) => [
+          name,
+          text.replace(/\u00a0/gu, " "),
+          editable,
+        ]),
+      ).toEqual([
+        ["keywords", "K1, K2", true],
+        ["ccsdesc", "Foo Bar", true],
+        ["author", "A", true],
       ]);
       unchanged(preamble);
+      expect(edit(preamble, editEntry(0, "K1, K2, K3"))).toBe(
+        document(body, "acmart", "\\keywords{K1, K2, K3}\n\\ccsdesc{Foo~Bar}"),
+      );
     });
-    // Declared before the abstract: drawn nothing there, printed after it.
+    // Declared before the abstract: drawn there, and editable.
     const early = document(
       "\\title{T}\n\\author{A}\n\\keywords{K}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\maketitle",
       "acmart",
     );
-    expect(environments(early)).toContain("unprinted");
-    expect(printedAt(early)).toEqual(["documentCommand:keywords:K:false"]);
-    unchanged(early);
-    // With the title declared in the preamble, the lines follow the title block's authors.
-    const titled = document(
-      "\\maketitle\nBody.",
-      "acmart",
-      "\\title{T}\n\\author{A}\n\\keywords{K}",
+    const order = blocks(early).map((node) =>
+      node.type === "latexScientific"
+        ? "abstract"
+        : String(node.attrs?.environment ?? node.attrs?.kind),
     );
-    expect(printedAt(titled)).toEqual(["title:keywords:K:false"]);
-    expect(title(titled).attrs?.author).toBe("A");
+    expect(order.indexOf("keywords")).toBeLessThan(order.indexOf("abstract"));
+    expect(
+      edit(early, (doc) => {
+        nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body = "K, L";
+      }),
+    ).toBe(early.replace("{K}", "{K, L}"));
+  });
+
+  it("reads only declarations that stand as statements", () => {
+    const source = document(
+      "\\title{T}\n\\author{A}\n\\newcommand{\\draftkeys}{\\keywords{x}}\n\\keywords{a}\n\\keywords{b}\n\\maketitle",
+      "acmart",
+    );
+    const bodies = blocks(source)
+      .filter((node) => node.attrs?.environment === "keywords")
+      .map((node) => node.attrs?.body);
+    // Each declaration once, in source order; the one in a definition is not a declaration.
+    expect(bodies).toEqual(["a", "b"]);
+    unchanged(source);
   });
 });
 
@@ -693,16 +767,33 @@ describe("where the title block is drawn", () => {
     );
   };
 
-  it("keeps an abstract the class prints after the title in source when it is declared first", () => {
-    for (const documentClass of ["amsart", "acmart"]) {
-      const source = document(
-        "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\maketitle\nBody.",
+  it("draws the title before an abstract the class collects, and the abstract editable", () => {
+    for (const documentClass of ["amsart", "acmart", "revtex4-2"]) {
+      const body =
+        "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\keywords{k}\n\\maketitle\nBody.";
+      const source = document(body, documentClass, "\\title{T}\n\\author{Jane}");
+      expect(order(source).slice(0, 4), documentClass).toEqual([
+        "title",
+        "latexScientific",
+        "keywords",
+        "maketitle",
+      ]);
+      expect(
+        edit(source, (doc) => {
+          const run = nodes(doc).find((node) => node.text === "Summary.")!;
+          run.text = "Short summary.";
+        }),
         documentClass,
-        "\\title{T}\n\\author{Jane}",
-      );
-      expect(order(source).slice(0, 2), documentClass).toEqual(["latexRawBlock", "title"]);
-      unchanged(source);
+      ).toBe(source.replace("Summary.", "Short summary."));
     }
+    // Printed text between a collected abstract and \maketitle keeps the abstract in source.
+    const apart = document(
+      "\\begin{abstract}\nSummary.\n\\end{abstract}\n\nA preface.\n\n\\maketitle\nBody.",
+      "amsart",
+      "\\title{T}\n\\author{Jane}",
+    );
+    expect(order(apart)[0]).toBe("latexRawBlock");
+    unchanged(apart);
     // In article the abstract prints where it stands.
     const article = document(
       "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\maketitle\nBody.",
