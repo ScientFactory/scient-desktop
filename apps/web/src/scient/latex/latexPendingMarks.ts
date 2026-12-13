@@ -27,8 +27,9 @@ const textblocks = (doc: ProseMirrorNode) => {
 };
 
 /**
- * The empty paragraphs `tr` made by Enter: a split adds a textblock whose boundary it
- * inserted, and leaving a list lifts an empty item's paragraph out. A paragraph the user
+ * The empty paragraphs `tr` made by Enter, at any depth: a split adds a textblock whose boundary
+ * it inserted, and leaving a list lifts an empty item's paragraph out. An empty list item is a
+ * real list change, so its paragraph is not one. A paragraph the user
  * empties, or the one a cleared document keeps, is not made: its deletion is written.
  */
 function madeByEnter(tr: Transaction): number[] {
@@ -58,8 +59,9 @@ function madeByEnter(tr: Transaction): number[] {
     if (node.type.name !== "paragraph") return true;
     if (
       !node.content.size &&
+      parent?.type.name !== "listItem" &&
       ((split && !existing.has(pos) && (covered(pos, pos + 1) || covered(pos + 1, pos + 2))) ||
-        (lifted.has(pos) && parent?.type.name !== "listItem"))
+        lifted.has(pos))
     )
       made.push(pos);
     return false;

@@ -17,6 +17,8 @@ import "./scient-latex.css";
 
 const draftKey = "browser-paragraphs";
 let latest = "";
+/** Replaces the file as another writer would. */
+let outside: (source: string) => void = () => {};
 
 async function mount(stack: AsyncDisposableStack, initial: string, width = 1200) {
   latest = initial;
@@ -24,6 +26,10 @@ async function mount(stack: AsyncDisposableStack, initial: string, width = 1200)
   function Harness() {
     const [source, setSource] = useState(initial);
     const owner = useLatexVisualTestOwner(source);
+    outside = (next) => {
+      latest = next;
+      setSource(next);
+    };
     return (
       <LatexVisualEditor
         sourceSnapshot={owner.snapshot}
@@ -184,5 +190,57 @@ describe("a paragraph the user empties is a deletion, and its place stays editab
     await userEvent.keyboard("Hello");
     await vi.waitFor(() => expect(latest).toBe(doc("Hello")));
     expect(editor.isEditable).toBe(true);
+  });
+});
+
+describe("a new empty paragraph keeps its place", () => {
+  it.each([
+    ["a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
+    ["a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
+  ])("inside %s, as at the top level", async (_case, body) => {
+    await using stack = new AsyncDisposableStack();
+    const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
+    const { editor } = await mount(stack, original);
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}");
+    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+    await userEvent.keyboard("{Backspace}");
+    expect(await settle(editor, "y")).toBe(original.replace("Lead.", "yzLead."));
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}Hi");
+    await vi.waitFor(() =>
+      expect(latest).toBe(original.replace("Lead.", "yzLead.").replace("First.", "First.\n\nHi")),
+    );
+  });
+
+  it.each([
+    [
+      "its paragraph changes",
+      "First.\n\n  Second.",
+      "First!\n\n  Second.",
+      "First!\n\nHere\n\n  Second.",
+    ],
+    [
+      "a paragraph with the same text follows",
+      "First.\n\nOther.\n\nFirst.\n\n  Second.",
+      "First!\n\nOther.\n\nFirst.\n\n  Second.",
+      "First!\n\nHere\n\nOther.\n\nFirst.\n\n  Second.",
+    ],
+    [
+      "a paragraph is added above",
+      "First.\n\n  Second.",
+      "Top.\n\nFirst.\n\n  Second.",
+      "Top.\n\nFirst.\n\nHere\n\n  Second.",
+    ],
+  ])("when another writer changes the file and %s", async (_case, body, changed, typed) => {
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, doc(body));
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}");
+    outside(doc(changed));
+    const shown = changed.replace(/\s/gu, "");
+    await vi.waitFor(() => expect(editor.state.doc.textContent.replace(/\s/gu, "")).toBe(shown));
+    await userEvent.keyboard("Here");
+    await vi.waitFor(() => expect(latest).toBe(doc(typed)));
   });
 });
