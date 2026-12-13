@@ -461,7 +461,6 @@ import {
   PDF_FIT_WIDTH_PADDING,
 } from "../pdf/pdfReaderModel";
 import { useLatexPinchZoom } from "./useLatexPinchZoom";
-import { LatexNumberRanges } from "./latexNumberRanges";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -8156,7 +8155,6 @@ function LatexVisualEditorReady(
     LatexInputPriority,
     LatexPageMarkers,
     LatexPagedPresentation.configure({ source: readSetupSource, screenPage: readScreenPage }),
-    LatexNumberRanges,
     Extension.create({
       name: "latexBlockNeighbours",
       addProseMirrorPlugins: () => [latexBlockNeighbours()],

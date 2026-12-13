@@ -585,10 +585,8 @@ an enumitem `label` setting turns that kind off. Per-list labels and
 `\item[…]` keep precedence. Description terms use logical padding, so the
 `\labelsep` gap follows the text direction.
 
-`latexNumberRanges.ts` draws digit–dash–digit runs (`18–65`, `0.35–0.49`) in an
-LTR isolate (`dir="ltr"` inline decoration). Unicode bidi would otherwise put the
-en dash on the right-to-left side; TeX keeps the order. The plugin recomputes
-only text blocks a transaction touched.
+Number ranges get no forced order: XeTeX's bidi sets `18--65` in a Hebrew line as
+65–18, the same as Unicode bidi in the browser.
 
 Lists read `\item[label]` in `itemize` and `enumerate`: the label stays in the
 item's retained prefix bytes and its plain-text form is `sourceMeta.itemLabel`,

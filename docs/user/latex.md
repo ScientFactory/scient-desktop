@@ -399,8 +399,8 @@ including after you have written in the body. Apply preserves the body and
 explicit language passages, updates the root preamble, and can be undone with
 the document's Undo command. Existing Hebrew fonts are retained; first enabling
 Hebrew uses Times New Roman and selects a Unicode compiler when needed.
-Number ranges such as `18--65` read left to right in right-to-left lines, as the
-PDF prints them. An article's bibliography is headed in the document's language,
+Number ranges such as `18--65` follow the text's own direction, as in the PDF.
+An article's bibliography is headed in the document's language,
 as Figure and Table are.
 Babel and custom language setups show their current language but stay controlled
 in Source. Compiler and font configuration can also be edited there. Changing a
