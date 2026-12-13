@@ -648,7 +648,11 @@ copies its target's), or opaque and leaky (`setup.opaque.leaky`) when the
 replacement is not inert. A replacement that defines, copies, changes category
 codes, counters or registers, directly or through a readable macro it calls
 (`leavesStateAlone`, `STATE_COMMANDS`), refuses the run whatever its name, since the
-class may call it. Names Visual interprets, TeX primitives and kernel registers
+class may call it; a name `\newcommand` creates (`createdName`) is called by nothing
+written before, so it turns leaky instead. An unreadable replacement of a command
+without arguments that is only TikZ pictures, boxes and brace groups, numbering
+nothing (`boundedReplacement`), stays opaque but not leaky: only the blocks using it
+are source. Names Visual interprets, TeX primitives and kernel registers
 refuse the run unless `PRESENTATION_NAMES` lists them (`\the…`, `\p@…`, `…name`,
 running heads, `ps@…`, `toclevel@…`, page breaks); a presentation name also needs
 every macro it calls to be readable. An `@` name outside that list must be saved by a
@@ -1038,8 +1042,9 @@ reading leaves the block as source. An edit to the block after a switch is
 refused when the switch would no longer end where it did. A declaration-led block that would make the rest of the
 document source keeps its switch as a piece too, so the blocks after it stay open
 until the command that really changes syntax. A style declaration that runs from its
-block to `\end{document}` over a `\maketitle` or a sectioning command is kept as a
-switch piece as well instead of one declaration group over the whole paper, so
+block to `\end{document}`, or to the end of a container body, over a `\maketitle`
+or a sectioning command is kept as a switch piece as well (container edits read
+the body back as a top level) instead of one declaration group over the whole paper, so
 the title and headings after it project on their own, unstyled. A shape
 declaration (`\itshape`, `\slshape`, `\upshape`) keeps its group: unstyled text
 around `\emph` would show the emphasis inverted. A size is shown only where its

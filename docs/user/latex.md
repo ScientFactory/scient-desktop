@@ -696,13 +696,16 @@ can change or delete it. Names that only shape the printed page, such as
 `\thesection`, `\chaptername`, running heads or page styles, change nothing in
 Visual. A name defined as plain text or an operator shows as a piece where it is
 used; from the first use of any other name it defines, such as
-`\newcommand{\strong}{\bfseries}`, the rest of the paper shows as source. A use
+`\newcommand{\strong}{\bfseries}`, the rest of the paper shows as source. A
+command without arguments that only draws a picture or a box makes just the
+passage that uses it source. A use
 counts wherever the name runs: inside another of your macros, through
 `\csname`, or as an environment's `\begin` and `\end`. After a counter change or
 a redefined `\the…` number, Visual numbers no later headings or equations; the PDF
 shows them. Definitions that change TeX syntax, such as `\catcode`, an unclosed
 `\makeatletter`, a definition inside a `\begingroup` or inside an argument, a
-definition whose replacement itself defines, copies or changes a counter, an
+definition whose replacement itself defines, copies or changes a counter (from
+its first use when `\newcommand` creates the name), an
 internal `@` command the run does not save and restore, or one that redefines a
 command Visual reads, such as `\section`, still show everything after them as
 source. So do `\obeylines` and `\obeyspaces` outside a
