@@ -257,6 +257,54 @@ describe("owned physical LaTeX edits", () => {
     ).toBe(String.raw`An \zoo{Keep} B.`);
   });
 
+  it("refuses an edit whose run of equal letters spans the parent and a shared child", () => {
+    // The review's probe: `aa` of the root and `aa.` of a.tex read `aaaa.`; deleting the first
+    // letter must not take a letter from a.tex, which the second paragraph also shows.
+    const root =
+      "\\documentclass{article}\n\\def\\pa{a}\n\\begin{document}\naa\\input{\\pa}\n\n\\input{a}\n\\end{document}";
+    const { files, assembled } = project(root, [["a.tex", "aa."]]);
+    const projection = projectLatexVisualDocument(assembled.source);
+    const edit = (from: string, to: string) => {
+      const next = JSON.parse(
+        JSON.stringify(projection.content).replace(`"text":"${from}"`, `"text":"${to}"`),
+      ) as JSONContent;
+      const change = applyLatexVisualDocumentChange(assembled.source, projection, next);
+      return planVisualProjectEdit(assembled, change!.edit, files, "main.tex");
+    };
+    const shared = edit("aaaa.", "aaa.");
+    expect(shared.error).not.toBeNull();
+    expect([...shared.edits]).toEqual([]);
+    // Inside one file the run is that file's own: the edit goes through.
+    const own = edit("aa.", "a.");
+    expect(own.error).toBeNull();
+    expect(applyDocumentSourcePatches("aa.", own.edits.get("a.tex")!.patches)).toBe("a.");
+    // A letter that is not part of a run stays editable next to the boundary.
+    const plain = edit("aaaa.", "aaaa!");
+    expect(plain.error).toBeNull();
+    expect(applyDocumentSourcePatches("aa.", plain.edits.get("a.tex")!.patches)).toBe("aa!");
+  });
+
+  it("still adds a paragraph at a chapter's end where only line breaks repeat", () => {
+    const root = document("\\input{chapter}\n\nAfter.");
+    const { files, assembled } = project(root, [["chapter.tex", "Chap.\n"]]);
+    const start = assembled.source.indexOf("Chap.") + "Chap.".length;
+    const plan = planVisualProjectEdit(
+      assembled,
+      {
+        source: assembled.source,
+        patches: [
+          { start, end: start, expected: "", replacement: "\n\nNew.", insertionAffinity: "before" },
+        ],
+      },
+      files,
+      "main.tex",
+    );
+    expect(plan.error).toBeNull();
+    expect(applyDocumentSourcePatches("Chap.\n", plan.edits.get("chapter.tex")!.patches)).toBe(
+      "Chap.\n\nNew.\n",
+    );
+  });
+
   it("refuses contradictory edits to two appearances of the same native range", () => {
     const { files, assembled } = project(document("\\input{chapter}\\input{chapter}"), [
       ["chapter.tex", "Original.\n"],

@@ -485,6 +485,20 @@ export type VisualProjectEditPlan = {
   readonly error: string | null;
 };
 
+/** Whether consecutive spans are one unbroken stretch of one appearance of one file. */
+function oneOwner(spans: readonly SourceSpan[]): boolean {
+  return spans.every((after, index) => {
+    const before = spans[index - 1];
+    return (
+      !before ||
+      (after.path === before.path &&
+        after.occurrence === before.occurrence &&
+        after.from === before.to &&
+        after.sourceFrom === before.sourceFrom + before.to - before.from)
+    );
+  });
+}
+
 function insertionSpan(
   document: VisualProjectDocument,
   offset: number,
@@ -501,6 +515,58 @@ function insertionSpan(
   );
   // Empty includes can share an assembled offset. Never guess which occurrence owns it.
   return spans.length === 1 ? spans[0] : undefined;
+}
+
+// How far an edit is followed through a run of equal characters.
+const SLIDE_LIMIT = 4096;
+
+/**
+ * Where else an edit could sit with the same result. Removing or inserting text inside a run of
+ * equal characters (`aaaa` → `aaa`) gives the same text at any place in the run, so the edit's
+ * own offsets do not show which of the run's characters the writer changed.
+ */
+function equivalentRange(
+  source: string,
+  patch: DocumentSourcePatch,
+): { from: number; start: number; end: number; to: number } {
+  // The edit's smallest form first: text it rewrites unchanged is not part of it.
+  let { start, end, replacement } = patch;
+  let same = 0;
+  while (
+    start + same < end &&
+    same < replacement.length &&
+    source[start + same] === replacement[same]
+  )
+    same += 1;
+  start += same;
+  replacement = replacement.slice(same);
+  same = 0;
+  while (
+    end - same > start &&
+    same < replacement.length &&
+    source[end - 1 - same] === replacement[replacement.length - 1 - same]
+  )
+    same += 1;
+  end -= same;
+  replacement = replacement.slice(0, replacement.length - same);
+  // The edited text, read rightwards from `start` and leftwards from its end.
+  const forward = (index: number) =>
+    index < replacement.length ? replacement[index] : source[end + index - replacement.length];
+  const backward = (index: number) =>
+    index < replacement.length
+      ? replacement[replacement.length - 1 - index]
+      : source[start - 1 - (index - replacement.length)];
+  let right = 0;
+  while (
+    right < SLIDE_LIMIT &&
+    start + right < source.length &&
+    forward(right) === source[start + right]
+  )
+    right += 1;
+  let left = 0;
+  while (left < SLIDE_LIMIT && end - 1 - left >= 0 && backward(left) === source[end - 1 - left])
+    left += 1;
+  return { from: start - left, start, end, to: end + right };
 }
 
 /** Map already-owned original-coordinate patches; never infer an edit from a text diff. */
@@ -545,20 +611,27 @@ export function planVisualProjectEdit(
           (item) => item.from < patch.end && item.to > patch.start,
         );
         span = spans[0];
-        for (let index = 1; index < spans.length; index += 1) {
-          const before = spans[index - 1]!;
-          const after = spans[index]!;
-          if (
-            after.path !== before.path ||
-            after.occurrence !== before.occurrence ||
-            after.from !== before.to ||
-            after.sourceFrom !== before.sourceFrom + before.to - before.from
-          )
-            return refused(
-              "This edit crosses included-file boundaries. Edit each file's content separately.",
-            );
-        }
+        if (!oneOwner(spans))
+          return refused(
+            "This edit crosses included-file boundaries. Edit each file's content separately.",
+          );
       }
+      // An edit that could equally sit in text of another file or appearance changes whatever
+      // the offsets name, not necessarily what the writer touched. Moving only line breaks or
+      // spaces between files changes no text.
+      const range = equivalentRange(document.source, patch);
+      const moved = (left: number, right: number) =>
+        /\S/u.test(document.source.slice(left, right)) &&
+        document.spans.some(
+          (item) =>
+            item.from < right &&
+            item.to > left &&
+            (item.path !== span?.path || item.occurrence !== span.occurrence),
+        );
+      if (span && (moved(range.from, range.start) || moved(range.end, range.to)))
+        return refused(
+          "This edit crosses included-file boundaries. Edit each file's content separately.",
+        );
       if (!span?.path || patch.start < span.from || patch.end > document.source.length)
         return refused(
           "This boundary belongs to an include command. Change that command in Source.",
