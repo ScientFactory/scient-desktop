@@ -731,16 +731,29 @@ describe("owned native source operations", () => {
       "\\documentclass{article}\r\n\\title {Old}\r\n% unrelated declaration trivia 😀\r\n\\author {Author}\r\n\\date{}\r\n\\begin{document}\r\n\\maketitle\r\n\r\nBody.\r\n\\end{document}";
     const projection = projectLatexVisualDocument(source);
     const content = structuredClone(projection.content);
-    Object.assign(content.content![0]!.attrs!, { title: "New", author: "Writer" });
-    const change = applyLatexVisualDocumentChange(source, projection, content)!;
+    Object.assign(content.content![0]!.attrs!, { title: "New" });
+    const titled = applyLatexVisualDocumentChange(source, projection, content)!;
+    const next = structuredClone(titled.projection.content);
+    Object.assign(next.content![0]!.attrs!, { author: "Writer" });
+    const change = applyLatexVisualDocumentChange(titled.source, titled.projection, next)!;
     expect(change.source).toBe(source.replace("{Old}", "{New}").replace("{Author}", "{Writer}"));
-    expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
+    expect(applyDocumentSourcePatches(titled.source, change.edit.patches)).toBe(change.source);
     expect(
       applyDocumentSourcePatches(
         change.source,
-        invertLatexSourcePatches(source, change.edit.patches),
+        invertLatexSourcePatches(titled.source, change.edit.patches),
       ),
-    ).toBe(source);
+    ).toBe(titled.source);
+  });
+
+  it("never writes back a field a stale title node still holds", () => {
+    // The review's probe: changing the date on the node from before Ann became Bo wrote Ann back.
+    const source =
+      "\\documentclass{article}\n\\title{T}\n\\author{Bo}\n\\date{D}\n\\begin{document}\n\\maketitle\n\\end{document}";
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    Object.assign(content.content![0]!.attrs!, { author: "Ann", date: "E" });
+    expect(applyLatexVisualDocumentChange(source, projection, content)).toBeNull();
   });
 
   it("converts a title paragraph using original deletion and insertion coordinates", () => {

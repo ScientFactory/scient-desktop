@@ -9282,6 +9282,13 @@ function updateTitleMetadata(
     !["default", "today", "explicit", "hidden"].includes(String(node.attrs?.dateMode))
   )
     return null;
+  // Each field publishes alone; a second changed field is stale, and writing it would restore it.
+  const changedFields = [
+    ["title"],
+    ["author", "authorEnabled"],
+    ["date", "dateEnabled", "dateMode"],
+  ].filter((keys) => keys.some((key) => node.attrs?.[key] !== previous.attrs?.[key]));
+  if (changedFields.length > 1) return null;
   // A locked declaration holds source the field cannot show, such as a comment.
   const locked = previous.attrs?.sourceMeta ?? {};
   if (
