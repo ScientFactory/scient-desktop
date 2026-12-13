@@ -217,6 +217,7 @@ import {
   MenuRadioGroup,
   MenuCheckboxItem,
   MenuSeparator,
+  MenuShortcut,
 } from "~/components/ui/menu";
 import "../markdownEditor/scient-markdown-editor.css";
 import { LatexReferenceDialog } from "./LatexReferenceDialog";
@@ -11368,8 +11369,16 @@ function LatexVisualEditorReady(
         <T>References</T>
       </DockCommandItem>
       {readOnly ? null : (
-        <DockCommandItem onClick={find.show}>
-          <T>Find and replace</T>
+        <DockCommandItem
+          aria-keyshortcuts={menuShortcut("pdf.find")?.ariaKeyShortcuts}
+          onClick={find.show}
+        >
+          <span>
+            <T>Find & Replace</T>
+          </span>
+          <MenuShortcut aria-hidden="true" dir="ltr">
+            {menuShortcut("pdf.find")?.display}
+          </MenuShortcut>
         </DockCommandItem>
       )}
       {readerHost?.documentActions}

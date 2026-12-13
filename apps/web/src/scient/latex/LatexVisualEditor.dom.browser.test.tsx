@@ -135,7 +135,7 @@ describe("writing editor source transactions", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
-  // Find and replace is in the writing row's Document menu.
+  // Find & Replace is in the writing row's Document menu, named and keyed as in Markdown.
   async function openFindAndReplace(_fixture: _Fixture, _headerSlot: HTMLElement) {
     await act(() =>
       _fixture.container
@@ -145,9 +145,10 @@ describe("writing editor source transactions", () => {
         .click(),
     );
     const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (element) => element.textContent?.trim() === "Find and replace",
+      (element) => element.textContent?.trim().startsWith("Find & Replace"),
     )!;
     expect(item).toBeDefined();
+    expect(item.getAttribute("aria-keyshortcuts")).toMatch(/F$/u);
     await act(() => item.click());
   }
   function editor(_fixture: _Fixture): Editor {
