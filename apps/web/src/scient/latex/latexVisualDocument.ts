@@ -10147,20 +10147,31 @@ function roundTripSignature(node: JSONContent): string {
                       value.attrs?.kind === "figure" &&
                       !latexVisualFloatHasCaption(value)
                     ? "below"
-                    : ["title", "author", "date", "caption", "body"].includes(key) &&
-                        typeof item === "string"
-                      ? key === "author" && value.attrs?.authorEnabled === false
-                        ? ""
-                        : value.attrs?.kind === "simple" &&
-                            (value.attrs.environment === "alltt" ||
-                              LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(String(value.attrs.environment)))
-                          ? value.attrs?.sourceMeta?.literal === true && key === "body"
-                            ? item.replace(/\r\n/gu, "\n")
-                            : key === "caption"
-                              ? prose(item).trim()
-                              : item
-                          : prose(item).trim()
-                      : item,
+                    : // A rich caption is inline source: `{a}b` and `{ab}` typeset the same.
+                      key === "caption" &&
+                        value.attrs?.kind === "figure" &&
+                        value.attrs.sourceMeta?.captionRich === true &&
+                        typeof item === "string" &&
+                        latexTableInlineContent(item)
+                      ? comparableNode(
+                          normalize({ type: "paragraph", content: latexTableInlineContent(item)! }),
+                        )
+                      : ["title", "author", "date", "caption", "body"].includes(key) &&
+                          typeof item === "string"
+                        ? key === "author" && value.attrs?.authorEnabled === false
+                          ? ""
+                          : value.attrs?.kind === "simple" &&
+                              (value.attrs.environment === "alltt" ||
+                                LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(
+                                  String(value.attrs.environment),
+                                ))
+                            ? value.attrs?.sourceMeta?.literal === true && key === "body"
+                              ? item.replace(/\r\n/gu, "\n")
+                              : key === "caption"
+                                ? prose(item).trim()
+                                : item
+                            : prose(item).trim()
+                        : item,
               ]),
             ),
           }

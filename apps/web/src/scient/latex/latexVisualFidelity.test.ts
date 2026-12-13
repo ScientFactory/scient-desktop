@@ -1515,6 +1515,26 @@ describe("figures whose caption has maths, references or citations", () => {
     ).toBeNull();
   });
 
+  it("appends to a rich caption that ends in a brace group", () => {
+    // Corpus shape (2612.17340): the field shows `{..}`, typing at its end lands inside the
+    // group, which typesets the same; the round trip compares the caption's inline content.
+    const source = document(
+      "\\begin{figure}\n\\includegraphics{f}\n\\caption{{\\bf Accurate.} {\n\\textbf{(a)} Density data}\n}\n\\end{figure}",
+      graphicx,
+    );
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption += "Ж";
+      }),
+    ).toBe(source.replace("Density data}", "Density dataЖ}"));
+    // Text that would change what the caption shows is still refused.
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption += "%x";
+      }),
+    ).toBeNull();
+  });
+
   it("changes only the width's own bytes when the image options hold a comment", () => {
     // The re-check's probes: the comment moved after \end{figure}, or a second width appeared.
     const after = document(
