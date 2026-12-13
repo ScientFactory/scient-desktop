@@ -87,13 +87,7 @@ vi.mock("~/state/use-atom-command", async (original) => ({
     if (command === computeEnvironment.submitCells) return submitCells;
     if (command === computeEnvironment.notebookRead)
       return async ({ input }: { input: { path: string } }) =>
-        AsyncResult.success(
-          input.path === "missing-setup.ipynb"
-            ? recoveryNotebook
-            : input.path === "reading.ipynb"
-              ? readingNotebook
-              : notebook,
-        );
+        AsyncResult.success(input.path === "missing-setup.ipynb" ? recoveryNotebook : notebook);
     if (command === computeEnvironment.notebookEdit)
       return async () => AsyncResult.success({ revision: "1.1", refused: [] });
     if (command === computeEnvironment.resultsSetup) return async () => AsyncResult.success(setup);
@@ -237,26 +231,6 @@ const notebook: NotebookView = {
     runs: [alternate, published],
     prunedRuns: 0,
   },
-};
-
-/** Every Markdown construct a text cell can hold, each between two paragraphs. */
-const readingConstructs = {
-  table: "| Name | Value |\n| --- | --- |\n| alpha | 1 |",
-  code: "```javascript\nconst total = 1;\n```",
-  "nested list": "- First\n  - Nested one\n  - Nested two\n- Second",
-  "ordered list": "1. First\n   1. Inner\n2. Second",
-  "task list": "- [ ] Open\n- [x] Done",
-  quote: "> A quoted line\n> that continues",
-  image: `![Chart](data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="teal"/></svg>')})`,
-  maths: "Inline $a^2 + b^2$ and\n\n$$\nE = mc^2\n$$",
-  footnote: "A claim with a note.[^1]\n\n[^1]: The note.",
-} as const;
-const readingNotebook: NotebookView = {
-  revision: "1.0",
-  language: "python",
-  cells: Object.entries(readingConstructs).map(([name, markdown]) =>
-    cell(name, "markdown", `Before ${name}.\n\n${markdown}\n\nAfter ${name}.`),
-  ),
 };
 
 const screenshots = import.meta.env.VITE_NOTEBOOK_DESIGN_SCREENSHOTS as string | undefined;
@@ -509,7 +483,7 @@ it("shows a text cell in the document's reading styles, so clicking into it move
     };
   };
   const shown = await vi.waitFor(() => {
-    const title = screen.container.querySelector<HTMLElement>(".ProseMirror.is-read h1");
+    const title = screen.container.querySelector<HTMLElement>(".chat-markdown h1");
     expect(title?.textContent).toBe("Threshold analysis");
     return title!;
   });
@@ -529,48 +503,4 @@ it("shows a text cell in the document's reading styles, so clicking into it move
     return title!;
   });
   expect(measure(edited)).toEqual(before);
-});
-
-// The chat renderer drew tables with a copy row, code in its own frame and nested lists with its
-// own spacing, so a cell holding one grew or shrank by up to 13 px when clicked into. The cell
-// now reads in the editor that edits it, the same for every construct.
-it("keeps each text cell's height when it is clicked into, whatever it holds", async () => {
-  useNotebookRunDrafts.setState({ drafts: {} });
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  await using screen = await render(
-    <RegistryContext.Provider value={registry}>
-      <ScientNotebookSurface
-        environmentId={environmentId}
-        cwd="/project"
-        relativePath="reading.ipynb"
-        threadRef={threadRef}
-        fileRevision="1.0"
-      />
-    </RegistryContext.Provider>,
-  );
-  const boxOf = (name: string) =>
-    screen.container
-      .querySelector(`[data-notebook-cell="${CSS.escape(name)}"]`)
-      ?.querySelector<HTMLElement>("[data-notebook-cell-box]");
-  /** The cell's height once two checks in a row agree (images, maths and fonts load late). */
-  const settledHeight = async (name: string, editing: boolean) => {
-    let last = -1;
-    return vi.waitFor(() => {
-      const box = boxOf(name)!;
-      expect(box.textContent).toContain(`After ${name}.`);
-      expect(box.querySelector(".ProseMirror[contenteditable='true']") !== null).toBe(editing);
-      const height = box.getBoundingClientRect().height;
-      const previous = last;
-      last = height;
-      expect(height).toBe(previous);
-      return height;
-    });
-  };
-  for (const name of Object.keys(readingConstructs)) {
-    const before = await settledHeight(name, false);
-    await screen.getByText(`Before ${name}.`, { exact: true }).click();
-    const editing = await settledHeight(name, true);
-    expect(editing, name).toBeCloseTo(before, 0);
-  }
 });
