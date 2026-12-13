@@ -112,8 +112,8 @@ describe("source pieces", () => {
     expect(native.rawBlocks).toBe(0);
   });
 
-  it("refuses to move a piece even when every character stays in order", () => {
-    // The review's probe: A \foo. B. -> A . B\foo.
+  it("moves a piece whole even when every character stays in order", () => {
+    // The review's probe: A \foo. B. -> A . B\foo., the piece's bytes intact.
     for (const atom of [String.raw`\foo`, String.raw`\todo{x}`]) {
       const original = document(`A ${atom}. B.`);
       const projection = projectLatexVisualDocument(original);
@@ -123,9 +123,9 @@ describe("source pieces", () => {
         applyLatexVisualDocumentChange(original, projection, {
           type: "doc",
           content: [paragraph(text("A . B"), piece, text("."))],
-        }),
+        })?.source,
         atom,
-      ).toBeNull();
+      ).toBe(document(`A . B${atom}.`));
     }
   });
 
@@ -283,10 +283,92 @@ See \cref{sec:a} and \todo{x}.`);
       expect(retype(`One${note}. Two.`, ["One.", " Two."]), note).toBe(
         document(`One.${note} Two.`),
       );
-      // Past more text than itself, a note would be retyped elsewhere: refused both ways.
-      expect(retype(`One${note} two. Three.`, ["One two.", " Three."]), note).toBeNull();
-      expect(retype(`One two.${note} Three.`, ["One", " two. Three."]), note).toBeNull();
+      // Past more text than itself, the same note, bytes intact, both ways.
+      expect(retype(`One${note} two. Three.`, ["One two.", " Three."]), note).toBe(
+        document(`One two.${note} Three.`),
+      );
+      expect(retype(`One two.${note} Three.`, ["One", " two. Three."]), note).toBe(
+        document(`One${note} two. Three.`),
+      );
     }
+  });
+
+  it("moves a locked note whole across any text, and never changes one inside", () => {
+    /** The paragraph's nodes rebuilt by `edit`, planned as a drop when `pasted`. */
+    const change = (
+      body: string,
+      edit: (nodes: JSONContent[]) => JSONContent[],
+      pasted = false,
+    ) => {
+      const original = document(body);
+      const projection = projectLatexVisualDocument(original);
+      const content = structuredClone(projection.content);
+      const paragraph = content.content![0]!;
+      paragraph.content = edit(paragraph.content!);
+      return applyLatexVisualDocumentChange(original, projection, content, { pasted })?.source;
+    };
+    const text = (value: string): JSONContent => ({ type: "text", text: value });
+    // The review's probe: the note before the final period, and back after One.
+    for (const note of [
+      String.raw`\marginpar{R}`,
+      String.raw`\footnotemark`,
+      String.raw`\footnotemark[3]`,
+      String.raw`\footnotetext{N}`,
+      String.raw`\footnotetext[3]{N}`,
+    ]) {
+      expect(
+        change(`One${note} word end.`, ([, piece]) => [text("One word end"), piece!, text(".")]),
+        note,
+      ).toBe(document(`One word end${note}.`));
+      expect(
+        change(`One word end${note}.`, ([, piece]) => [text("One"), piece!, text(" word end.")]),
+        note,
+      ).toBe(document(`One${note} word end.`));
+      // Removed whole, as a cut or a deletion does.
+      expect(
+        change(`One${note} word end.`, ([one, , rest]) => [one!, rest!]),
+        note,
+      ).toBe(document("One word end."));
+      // A second copy comes only from a paste or a drop.
+      const twice = ([one, piece]: JSONContent[]) => [
+        one!,
+        piece!,
+        text(" word"),
+        piece!,
+        text(" end."),
+      ];
+      expect(change(`One${note} word end.`, twice), note).toBeUndefined();
+      expect(change(`One${note} word end.`, twice, true), note).toBe(
+        document(`One${note} word${note} end.`),
+      );
+      // Formatting one changes it inside.
+      expect(
+        change(`One${note} word end.`, ([one, piece, rest]) => [
+          one!,
+          { ...piece!, marks: [{ type: "bold" }] },
+          rest!,
+        ]),
+        note,
+      ).toBeUndefined();
+    }
+  });
+
+  it("still moves, deletes and types around an ordinary footnote", () => {
+    const original = document(String.raw`One\footnote{Body} word end.`);
+    const projection = projectLatexVisualDocument(original);
+    const plan = (edit: (nodes: JSONContent[]) => JSONContent[]) => {
+      const content = structuredClone(projection.content);
+      content.content![0]!.content = edit(content.content![0]!.content!);
+      return applyLatexVisualDocumentChange(original, projection, content)?.source;
+    };
+    const text = (value: string): JSONContent => ({ type: "text", text: value });
+    expect(plan(([, note]) => [text("One word end"), note!, text(".")])).toBe(
+      document(String.raw`One word end\footnote{Body}.`),
+    );
+    expect(plan(([one, , rest]) => [one!, rest!])).toBe(document("One word end."));
+    expect(plan(([, note]) => [text("ZOne"), note!, text(" word endY.")])).toBe(
+      document(String.raw`ZOne\footnote{Body} word endY.`),
+    );
   });
 
   it("never takes the second slash of a line break for a piece", () => {
@@ -320,20 +402,20 @@ Later.`,
         editText(projection.content, " two ", " 2 "),
       )?.source,
     ).toBe(document(String.raw`One \todo{x} 2 \todo{x} three.`));
-    // Deleting the first one (and its neighbour text) is refused, though one identical piece survives.
+    // Deleting the first one (and its neighbour text) removes it whole.
     expect(
       applyLatexVisualDocumentChange(original, projection, {
         type: "doc",
         content: [paragraph(text("One two "), second!, text(" three."))],
-      }),
-    ).toBeNull();
-    // Typing over a selection that contains a piece is refused.
+      })?.source,
+    ).toBe(document(String.raw`One two \todo{x} three.`));
+    // So does typing over a selection that holds one.
     expect(
       applyLatexVisualDocumentChange(original, projection, {
         type: "doc",
         content: [paragraph(text("One X"), second!, text(" three."))],
-      }),
-    ).toBeNull();
+      })?.source,
+    ).toBe(document(String.raw`One X\todo{x} three.`));
     expect(first).toEqual(second);
   });
 

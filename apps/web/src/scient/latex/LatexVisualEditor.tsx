@@ -7288,7 +7288,7 @@ function LatexVisualEditorReady(
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
       projectLatexSourceEdit(edit, content, currentSetupSource.current, projection.current);
-    applyDocumentChange.current = (source, document, content) => {
+    applyDocumentChange.current = (source, document, content, hint) => {
       // Backspace lifting a quote writes what Paragraph writes.
       const resolveOwner = props.resolveSourceOwner;
       const lift =
@@ -7315,6 +7315,7 @@ function LatexVisualEditorReady(
           setupSource: currentSetupSource.current,
           allowRootUpdates: canEditRoot,
           onMissingRequirement: (message) => setNotice(message),
+          ...(hint?.pasted ? { pasted: true } : {}),
         },
       );
     };
@@ -8145,6 +8146,7 @@ function LatexVisualEditorReady(
                 transaction.doc,
                 content,
               ),
+              { pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")) },
             )
           : null;
     const edit = nativeEdit ?? change?.edit;

@@ -146,6 +146,61 @@ it("cuts the selected command to the clipboard and undo restores exact source", 
   await expect.poll(() => source).toBe(original);
 });
 
+it("moves a locked note across words by cut and paste and by drag, both ways", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const after = (editor: Editor, text: string) => {
+    let at = -1;
+    editor.state.doc.descendants((node, position) => {
+      const index = node.isText ? node.text!.indexOf(text) : -1;
+      if (at < 0 && index >= 0) at = position + index + text.length;
+    });
+    expect(at).toBeGreaterThan(0);
+    return at;
+  };
+  const drag = (editor: Editor, to: number) => {
+    selectCommand(editor);
+    const { view } = editor;
+    const transfer = new DataTransfer();
+    const event = (type: string, position: number, offset: number) => {
+      const box = view.coordsAtPos(position);
+      view.dom.dispatchEvent(
+        new DragEvent(type, {
+          dataTransfer: transfer,
+          bubbles: true,
+          cancelable: true,
+          clientX: box.left + offset,
+          clientY: (box.top + box.bottom) / 2,
+        }),
+      );
+    };
+    event("dragstart", view.state.selection.from, 2);
+    event("drop", to, -1);
+  };
+  // The review's probe, and an ordinary note beside them.
+  for (const note of [
+    String.raw`\marginpar{R}`,
+    String.raw`\footnotemark`,
+    String.raw`\footnotemark[3]`,
+    String.raw`\footnotetext{N}`,
+    String.raw`\footnote{Body}`,
+  ]) {
+    const editor = await mount(_fixture, `One${note} word end.`);
+    selectCommand(editor);
+    const cut = clipboard(editor, "cut");
+    await expect.poll(() => source).toBe(document("One word end."));
+    editor.commands.setTextSelection(after(editor, "One word end"));
+    clipboard(editor, "paste", cut);
+    await expect.poll(() => source).toBe(document(`One word end${note}.`));
+    drag(editor, after(editor, "One"));
+    await expect.poll(() => source).toBe(document(`One${note} word end.`));
+    drag(editor, after(editor, " word end"));
+    await expect.poll(() => source).toBe(document(`One word end${note}.`));
+    await _cleanupFixture0(_fixture);
+  }
+});
+
 it("preserves existing formula and table copy events", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -213,7 +268,7 @@ it("copies whole paragraphs and a definition as their exact source", async () =>
   expect(edits).toBe(0);
 });
 
-it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock", async () => {
+it("pastes LaTeX into the text at the caret, a locked piece as its bytes", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
@@ -230,16 +285,19 @@ it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock"
     transfer.setData("text/plain", text);
     clipboard(editor, "paste", transfer);
   };
-  for (const text of [String.raw`\todo{X}`, String.raw`\mbox{x}`]) {
-    paste(text);
-    await expect
-      .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
-      .toBeVisible();
-    expect(source, text).toBe(original);
-  }
+  // A definition changes what follows: only Source adds one.
+  paste(String.raw`\setcounter{section}{3}`);
+  await expect
+    .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+    .toBeVisible();
+  expect(source).toBe(original);
   expect(edits).toBe(0);
   paste(String.raw`\textbf{x}`);
   await expect.poll(() => source).toBe(original.replace("Alpha", String.raw`A\textbf{x}lpha`));
+  paste(String.raw`\todo{X}`);
+  await expect
+    .poll(() => source)
+    .toBe(original.replace("Alpha", String.raw`A\todo{X}\textbf{x}lpha`));
   expect(editor.state.doc.childCount).toBe(1);
   paste("plain");
   await expect.poll(() => source).toContain("Aplain");

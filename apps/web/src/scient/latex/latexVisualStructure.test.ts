@@ -1038,7 +1038,7 @@ describe("locked note pieces", () => {
   const locked = (paragraph: JSONContent) =>
     paragraph.content!.findIndex((node) => node.type === "latexInlineCommand");
 
-  it("refuses a paste, cut or replacement that drops a locked piece", () => {
+  it("removes a locked piece whole by a cut or a paste over it", () => {
     for (const piece of pieces)
       bothEndings(`A${piece} B`, (body) => {
         const source = document(body);
@@ -1048,13 +1048,13 @@ describe("locked note pieces", () => {
             paragraph.content!.splice(locked(paragraph), 1);
           }),
           piece,
-        ).toBeNull();
+        ).toBe(document(body.replace(piece, "")));
         // Paste over it.
         expect(
           edit(source, (paragraph) => {
             paragraph.content!.splice(locked(paragraph), 1, { type: "text", text: "Hello" });
           }),
-        ).toBeNull();
+        ).toBe(document(body.replace(piece, "Hello")));
       });
   });
 
@@ -1067,7 +1067,7 @@ describe("locked note pieces", () => {
     ).toBeNull();
   });
 
-  it("refuses a paste or move that reorders or relocates a locked piece", () => {
+  it("refuses a reorder of locked pieces, and moves one whole", () => {
     const source = document("A\\footnotemark[3] B\\footnotemark[4] C");
     const paste = (paragraph: JSONContent) => {
       const marks = paragraph.content!.filter((node) => node.type === "latexInlineCommand");
@@ -1086,7 +1086,7 @@ describe("locked note pieces", () => {
         const note = paragraph.content!.find((node) => node.type === "latexInlineCommand")!;
         paragraph.content = [{ type: "text", text: "A B" }, note, { type: "text", text: " C" }];
       }),
-    ).toBeNull();
+    ).toBe(document("A B\\marginpar{R} C"));
   });
 
   it("still accepts typing beside a locked piece", () => {

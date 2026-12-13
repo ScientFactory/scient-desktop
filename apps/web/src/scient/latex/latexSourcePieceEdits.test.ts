@@ -292,14 +292,18 @@ describe("typing beside pieces whose bytes repeat", () => {
     expect(typed(source, " end.", " endX.")).toBe(source.replace(" end.", " endX."));
     // The formula's copy may be the piece, so it stays as it is.
     const projection = projectLatexVisualDocument(source);
-    const patched = source.replace(String.raw`$x\NCand$`, "$x$");
-    expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        projectLatexVisualDocument(patched).content,
-      ),
-    ).toBeNull();
+    for (const patched of [
+      source.replace(String.raw`$x\NCand$`, "$x$"),
+      // Nor can the text piece go: which copy it is stays unproved.
+      source.replace(String.raw`A \NCand{}`, "A {}"),
+    ])
+      expect(
+        applyLatexVisualDocumentChange(
+          source,
+          projection,
+          projectLatexVisualDocument(patched).content,
+        ),
+      ).toBeNull();
   });
 });
 

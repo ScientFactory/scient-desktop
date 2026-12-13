@@ -321,10 +321,23 @@ describe("pasted LaTeX written as its own bytes", () => {
     expect(paste(bytes, body, root, null)).toBeNull();
   });
 
-  it("refuses bytes the destination would read otherwise, and protected pieces", () => {
+  it("refuses bytes the destination would read otherwise, and a definition", () => {
     // A comment at the end would hide Y.
     expect(paste(String.raw`A \textit{word}. % note`)).toBeNull();
-    expect(latexClipboardBlocks(String.raw`\mbox{x}`, source)).toBe("source");
+    expect(latexClipboardBlocks(String.raw`\setcounter{section}{3}`, source)).toBe("source");
+  });
+
+  it("pastes a locked note or piece whole, as the bytes that were cut", () => {
+    // The review's probe: a cut note could not go back in.
+    for (const piece of [
+      String.raw`\marginpar{R}`,
+      String.raw`\footnotemark[3]`,
+      String.raw`\footnotetext{N}`,
+      String.raw`\mbox{x}`,
+    ])
+      expect(paste(piece), piece).toBe(source.replace("\nY\n", `\n${piece}Y\n`));
+    // Before a letter it would read as another command.
+    expect(paste(String.raw`\footnotemark`)).toBeNull();
   });
 });
 

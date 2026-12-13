@@ -325,19 +325,12 @@ function isLockedLatexNote(node: JSONContent): boolean {
   );
 }
 
-/**
- * Inline pieces Visual keeps locked, with their formatting: no edit may drop, replace or format
- * one.
- */
-function lockedInlineSources(nodes: readonly JSONContent[]): string[] {
-  return nodes.flatMap((node) =>
-    isLockedLatexNote(node)
-      ? [`${String(node.attrs?.raw ?? "")}\u0000${JSON.stringify(node.marks ?? [])}`]
-      : lockedInlineSources(node.content ?? []),
-  );
+/** A locked atom or note: cut, pasted and dragged whole, never changed inside. */
+export function isLatexMovablePiece(node: JSONContent): boolean {
+  return guardedAtom(node) || isLockedLatexNote(node);
 }
 
-/** A locked note or Beamer piece, which no edit may drop: a paste may not add one either. */
+/** A locked note or Beamer piece: an edit never changes one inside. */
 export function isLatexRetainedPiece(node: JSONContent): boolean {
   return isLockedLatexNote(node) || isProtectedLatexBeamerNode(node);
 }
@@ -12969,6 +12962,8 @@ interface LatexLockedSpan {
   /** Whether letters (`word`) or a token filling an empty slot (`open`) would join the call. */
   readonly word: boolean;
   readonly open: readonly LatexOpenSlot[];
+  /** A located atom, which an edit may remove whole. */
+  readonly atom?: boolean;
 }
 
 /** An algorithm's keywords go with their step; its own mapper keeps their source. */
@@ -13151,7 +13146,10 @@ function blockLockedSpans(
     setup,
     `${definitions}\u0001${block.source}`,
   );
-  return offsets && atoms.map((atom, index) => lockedSpan(atom, block.from + offsets[index]!));
+  return (
+    offsets &&
+    atoms.map((atom, index) => ({ ...lockedSpan(atom, block.from + offsets[index]!), atom: true }))
+  );
 }
 
 /** Notes and Beamer pieces in document order: no edit may drop, move or change one. */
@@ -13279,18 +13277,22 @@ function splitAroundLockedCaptions(
 /**
  * Whether a published edit leaves every locked span byte for byte, and still read as the
  * same call: no patch inside it, no letters joining a final control word, no new token
- * filling an empty optional slot and no backslash before it.
+ * filling an empty optional slot and no backslash before it. With `whole`, a located atom
+ * may also go whole; the planner reads back whatever the edit puts in its place.
  */
 function keepsLockedSpans(
   spans: readonly LatexLockedSpan[],
   patches: readonly { start: number; end: number; replacement: string }[],
   source: string,
   result: string,
+  whole = false,
 ): boolean {
   if (!patches.length) return true;
   return spans.every((span) => {
     let shift = 0;
     for (const patch of patches) {
+      const covers = patch.start < patch.end && patch.start <= span.from && span.to <= patch.end;
+      if (whole && span.atom && covers) return true;
       if (
         patch.start === patch.end
           ? patch.start > span.from && patch.start < span.to
@@ -13315,71 +13317,26 @@ function keepsLockedSpans(
 }
 
 /**
- * Whether an edit keeps every locked atom where it was: each lies in the unchanged start
- * or end of the changed blocks' inline content, read as one sequence across block
- * breaks, or between edits that leave it common to both in order. A moved, retyped,
- * reformatted or deleted atom changes its position or key.
+ * Whether an edit changes no locked atom or note inside: each one it leaves was there before,
+ * with the same bytes and formatting and in the same order, unless a paste or drop brings it.
+ * One may go whole, and text may move around one.
  */
-function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONContent[]): boolean {
-  // Note marks, separate note texts and margin notes keep their order and place too.
-  const held = (node: JSONContent) => guardedAtom(node) || isLockedLatexNote(node);
-  const units = (nodes: readonly JSONContent[]): JSONContent[] =>
+function keepsLockedAtoms(
+  previous: readonly JSONContent[],
+  next: readonly JSONContent[],
+  pasted: boolean,
+): boolean {
+  if (pasted) return true;
+  const keys = (nodes: readonly JSONContent[]): string[] =>
     nodes.flatMap((node) =>
-      node.type === "text"
-        ? inlineEditorUnits([node])
-        : node.content
-          ? [...units(node.content), { type: "break", attrs: { of: node.type } }]
-          : [node],
+      isLatexMovablePiece(node) ? [latexVisualNodeSignature(node)] : keys(node.content ?? []),
     );
-  const before = units(previous);
-  const after = units(next);
-  if (!before.some(held) && !after.some(held)) return true;
-  const beforeKeys = before.map(latexVisualNodeSignature);
-  const afterKeys = after.map(latexVisualNodeSignature);
-  let prefix = 0;
-  while (
-    prefix < beforeKeys.length &&
-    prefix < afterKeys.length &&
-    beforeKeys[prefix] === afterKeys[prefix]
-  )
-    prefix++;
-  let suffix = 0;
-  while (
-    suffix < beforeKeys.length - prefix &&
-    suffix < afterKeys.length - prefix &&
-    beforeKeys.at(-1 - suffix) === afterKeys.at(-1 - suffix)
-  )
-    suffix++;
-  const changedBefore = before.slice(prefix, before.length - suffix);
-  const changedAfter = after.slice(prefix, after.length - suffix);
-  if (!changedBefore.some(held) && !changedAfter.some(held)) return true;
-  // Separate edits on both sides of one: every held unit is common to both, in order.
-  const was = beforeKeys.slice(prefix, before.length - suffix);
-  const now = afterKeys.slice(prefix, after.length - suffix);
-  if (was.length * now.length > 250_000) return false;
-  const lengths = Array.from({ length: was.length + 1 }, () => new Uint32Array(now.length + 1));
-  for (let i = was.length - 1; i >= 0; i--)
-    for (let j = now.length - 1; j >= 0; j--)
-      lengths[i]![j] =
-        was[i] === now[j]
-          ? lengths[i + 1]![j + 1]! + 1
-          : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
-  for (let i = 0, j = 0; i < was.length || j < now.length;) {
-    if (i < was.length && j < now.length && was[i] === now[j]) {
-      i++;
-      j++;
-    } else if (
-      j >= now.length ||
-      (i < was.length &&
-        (lengths[i + 1]![j]! > lengths[i]![j + 1]! ||
-          // Of two equal alignments, the one that keeps a held unit: a move reads the same both ways.
-          (lengths[i + 1]![j]! === lengths[i]![j + 1]! &&
-            (held(changedAfter[j]!) || !held(changedBefore[i]!)))))
-    ) {
-      if (held(changedBefore[i++]!)) return false;
-    } else if (held(changedAfter[j++]!)) return false;
-  }
-  return true;
+  const was = keys(previous);
+  let at = 0;
+  return keys(next).every((key) => {
+    while (at < was.length && was[at] !== key) at++;
+    return at++ < was.length;
+  });
 }
 
 /**
@@ -13443,7 +13400,9 @@ export function applyLatexVisualDocumentChange(
             change.edit.source === projection.source
               ? splitAroundLockedCaptions(projection, change.edit.patches)
               : change.edit.patches;
-          if (!keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source))
+          if (
+            !keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source, true)
+          )
             return null;
           // A referenced label that stays keeps what numbers it.
           if (
@@ -13469,6 +13428,8 @@ function planLatexVisualDocumentChange(
     setupSource?: string | null;
     allowRootUpdates?: boolean;
     onMissingRequirement?: (message: string) => void;
+    /** A paste or drop: the locked pieces it brings may be new here. */
+    pasted?: boolean;
   },
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
@@ -13577,6 +13538,7 @@ function planLatexVisualDocumentChange(
     !keepsLockedAtoms(
       oldChanged.map((block) => block.node),
       newChanged,
+      context?.pasted === true,
     )
   )
     return null;
@@ -13590,11 +13552,8 @@ function planLatexVisualDocumentChange(
     )
   )
     return null;
-  const retainedLocked = [...lockedInlineSources(newChanged), ...lockedBeamerSources(newChanged)];
-  for (const raw of [
-    ...lockedInlineSources(oldChanged.map((block) => block.node)),
-    ...lockedBeamerSources(oldChanged.map((block) => block.node)),
-  ]) {
+  const retainedLocked = lockedBeamerSources(newChanged);
+  for (const raw of lockedBeamerSources(oldChanged.map((block) => block.node))) {
     const at = retainedLocked.indexOf(raw);
     if (at < 0) return null;
     retainedLocked.splice(at, 1);

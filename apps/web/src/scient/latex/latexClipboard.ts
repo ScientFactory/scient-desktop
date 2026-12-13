@@ -11,7 +11,7 @@ import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
 import {
   escapeText,
   isLatexBodyDefinition,
-  isLatexGuardedAtom,
+  isLatexMovablePiece,
   isLatexRetainedPiece,
   isSupportedLatexInlineCommand,
   latexAuthoredHeadingSource,
@@ -90,6 +90,8 @@ export function latexClipboardContent(
   if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
   const blocks = latexClipboardBlocks(source, setupSource);
   if (!Array.isArray(blocks)) return blocks;
+  // A locked piece goes in as the bytes that were copied.
+  if (blocks.some(holdsPiece)) return "source";
   const written = blocks.map((node) =>
     node.type === "heading" ? latexAuthoredHeadingSource(node) : serializeLatexVisualBlock(node),
   );
@@ -99,7 +101,8 @@ export function latexClipboardContent(
 
 /**
  * Pasted LaTeX as the destination reads it, however Visual would spell it. "source" when
- * something in it needs an explicit edit; null for text with no command in it.
+ * something in it needs an explicit edit; null for text with no command in it. A locked
+ * note or piece comes whole, as Visual would lock it.
  */
 export function latexClipboardBlocks(
   source: string,
@@ -213,10 +216,12 @@ export function latexPastedSliceWithSpaces(slice: Slice, lead: string, trail: st
   return new Slice(content, slice.openStart, slice.openEnd);
 }
 
+const holdsPiece = (node: JSONContent): boolean =>
+  isLatexMovablePiece(node) || (node.content ?? []).some(holdsPiece);
+
 function holdsProtectedSource(node: JSONContent): boolean {
   return (
-    isLatexGuardedAtom(node) ||
-    isLatexRetainedPiece(node) ||
+    (isLatexRetainedPiece(node) && !isLatexMovablePiece(node)) ||
     isLatexBodyDefinition(node) ||
     protectedSourceNode(node.type, node.attrs) ||
     (node.content ?? []).some(holdsProtectedSource)
