@@ -1179,11 +1179,29 @@ function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSO
 }
 
 /**
+ * The container's own source before its body, title text left out: where its overlay
+ * specifications are, a block's after its title too.
+ */
+function openingSource(source: string, shape: Container): string {
+  const end =
+    shape.slots.find((slot) => slot.type === "body")?.from ??
+    Math.min(...shape.slots.map((slot) => slot.from));
+  let opening = "";
+  let at = 0;
+  for (const slot of shape.slots) {
+    if (slot.type !== "title" || slot.from >= end) continue;
+    opening += source.slice(at, slot.from);
+    at = slot.to;
+  }
+  return opening + source.slice(at, end);
+}
+
+/**
  * A container with an overlay specification, or an overlay environment, carries its opening as
  * `lock`: the edit check keeps it, so the container cannot be removed, copied or moved.
  */
 function withLock(source: string, shape: Container): Record<string, unknown> {
-  const head = source.slice(0, Math.min(...shape.slots.map((slot) => slot.from)));
+  const head = openingSource(source, shape);
   return shape.layout.kind === "slideOverlay" ||
     /<[^<>{}\r\n]*>/u.test(maskLatexSource(head, { literals: true }))
     ? { ...shape.layout, lock: head }
@@ -1326,7 +1344,7 @@ export function parseLatexBeamerBlock(
   // What the deck's mode does not print, or might not, stays exact locked source.
   if (hiddenModeEnd(source, 0, beamer) !== null) return lockedPiece(source, "setup");
   const shape = container(source, beamer);
-  const head = shape && source.slice(0, Math.min(...shape.slots.map((slot) => slot.from)));
+  const head = shape && openingSource(source, shape);
   if (head && !shownInMode(maskLatexSource(head), beamer)) return lockedPiece(source, "setup");
   return shape ? project(source, shape, hooks) : beamerPiece(source, depth, beamer);
 }

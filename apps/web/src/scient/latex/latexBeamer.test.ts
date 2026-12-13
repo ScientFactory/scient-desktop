@@ -696,6 +696,11 @@ describe("modes", () => {
     );
     expect(pieces(block)).toEqual(["\\begin{block}<article>{Hi}One\\end{block}"]);
     fidelity(block, ["Two", "Three"]);
+    // A block reads its specification after the title too.
+    const trailing = deck(
+      "\\begin{frame}{F}\n\\begin{block}{Hi}<article>One\\end{block}\n\\end{frame}",
+    );
+    expect(pieces(trailing)).toEqual(["\\begin{block}{Hi}<article>One\\end{block}"]);
   });
 });
 
@@ -909,6 +914,7 @@ describe("locked overlays survive every edit", () => {
       "\\begin{overprint}One\\end{overprint}",
       "\\begin{onlyenv}<2>One\\end{onlyenv}",
       "\\begin{block}<2>{Hi}One\\end{block}",
+      "\\begin{block}{Hi}<2->One\\end{block}",
       "\\note<1>{One}",
     ]) {
       const source = inFrame(`First\n\n${middle}\n\nLast`);
