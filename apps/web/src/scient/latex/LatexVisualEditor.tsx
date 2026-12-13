@@ -477,6 +477,7 @@ import {
   keepLatexPendingShown,
 } from "./latexPendingParagraphs";
 import { LatexPendingMarks, latexPendingMarksAfter } from "./latexPendingMarks";
+import { createLatexRestoredBytes } from "./latexRestoredBytes";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -7222,6 +7223,10 @@ function LatexVisualEditorReady(
   // The ProseMirror plugins live for the editor's lifetime. Keep their source
   // adapter current across renderer hot updates without resetting user edits.
   const applyDocumentChange = useRef(applyLatexVisualDocumentChange);
+  // An edit undone by hand writes back the bytes this editor's own writes had there.
+  const [restoredBytes] = useState(createLatexRestoredBytes);
+  const projectAccepted = (source: string) =>
+    projectLatexVisualDocument(source, 0, currentSnapshot.current.setupSource);
   // What the edits since the source was accepted changed: the writer keeps everything else.
   const editRanges = useRef<LatexEditTracker | null>(null);
   const explicitSourceChange = useRef(projectLatexSourceEdit);
@@ -7305,7 +7310,7 @@ function LatexVisualEditorReady(
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
       projectLatexSourceEdit(edit, content, currentSetupSource.current, projection.current);
-    applyDocumentChange.current = (source, document, content, hint) => {
+    applyDocumentChange.current = restoredBytes.around((source, document, content, hint) => {
       // Backspace lifting a quote writes what Paragraph writes.
       const resolveOwner = props.resolveSourceOwner;
       const lift =
@@ -7335,7 +7340,7 @@ function LatexVisualEditorReady(
           ...(hint?.pasted ? { pasted: true } : {}),
         },
       );
-    };
+    }, projectAccepted);
   });
   const rawInputRecovery = useRef<LatexVisualRecovery | null>(null);
   const rawInputPersistedRecovery = useRef<LatexVisualRecovery | null>(null);
@@ -7988,7 +7993,12 @@ function LatexVisualEditorReady(
               );
               return;
             }
-            accepted.current = { doc, expected, snapshot, change: result.change };
+            accepted.current = {
+              doc,
+              expected,
+              snapshot,
+              change: restoredBytes.restore(document, result.change, projectAccepted)!,
+            };
             finish();
           },
           // Superseded typing cannot publish, but its bounded worker job can

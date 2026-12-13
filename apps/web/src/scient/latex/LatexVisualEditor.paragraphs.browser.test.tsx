@@ -244,3 +244,50 @@ describe("a new empty paragraph keeps its place", () => {
     await vi.waitFor(() => expect(latest).toBe(doc(typed)));
   });
 });
+
+describe("an edit undone by hand writes back the bytes that were there", () => {
+  const typeThenErase = async (editor: Editor, original: string) => {
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}Hi");
+    await vi.waitFor(() => expect(latest).toContain("Hi"));
+    await userEvent.keyboard("{Backspace}{Backspace}");
+    await vi.waitFor(() => expect(latest).not.toContain("H"));
+    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+  };
+  const splitThenJoin = async (editor: Editor, original: string, at: string) => {
+    caretAfter(editor, at);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(latest).not.toBe(original));
+    await userEvent.keyboard("{Backspace}");
+    expect(await settle(editor, "z")).toBe(original.replace("Lead.", "zLead."));
+  };
+
+  it.each([
+    ["at the top level", "First.\n\n  Second."],
+    ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
+  ])("typing a new paragraph then erasing it, %s", async (_case, body) => {
+    await using stack = new AsyncDisposableStack();
+    const original = doc(`Lead.\n\n${body}`);
+    const { editor } = await mount(stack, original);
+    await typeThenErase(editor, original);
+  });
+
+  it.each([
+    ["a formatting group", "A \\textbf{bright} day."],
+    ["a group inside a quote", "\\begin{quote}\nA \\textbf{bright} day.\n\\end{quote}"],
+    ["two authored groups side by side", "A \\textbf{bri}\\textbf{ght} day."],
+  ])("splitting %s then joining it", async (_case, body) => {
+    await using stack = new AsyncDisposableStack();
+    const original = doc(`Lead.\n\n${body}`);
+    const { editor } = await mount(stack, original);
+    await splitThenJoin(editor, original, "bri");
+  });
+
+  it("two authored groups side by side stay two when the paragraph changes", async () => {
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, doc("A \\textbf{bri}\\textbf{ght} day."));
+    caretAfter(editor, "day");
+    await userEvent.keyboard("s");
+    await vi.waitFor(() => expect(latest).toBe(doc("A \\textbf{bri}\\textbf{ght} days.")));
+  });
+});
