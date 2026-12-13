@@ -19,6 +19,9 @@ export const OmpThinkingLevel = Schema.Literals([
   "high",
   "xhigh",
   "max",
+  // Oh My Pi 19.6.0: long-running reasoning on models that offer it, such as GPT-6.3 Astra.
+  // It reaches Scient only as a level the agent already runs at; the reasoning menu never offers it.
+  "persistent",
 ]);
 export type OmpThinkingLevel = typeof OmpThinkingLevel.Type;
 
