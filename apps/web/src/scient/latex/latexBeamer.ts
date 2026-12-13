@@ -1067,9 +1067,84 @@ function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSO
   });
   return {
     type: "latexScientific",
-    attrs: { environment: shape.environment, title: "", raw: source, layout: shape.layout },
+    attrs: {
+      environment: shape.environment,
+      title: "",
+      raw: source,
+      layout: withLock(source, shape),
+    },
     content: content.length ? content : [{ type: "paragraph" }],
   };
+}
+
+/**
+ * A container with an overlay specification, or an overlay environment, carries its opening as
+ * `lock`: the edit check keeps it, so the container cannot be removed, copied or moved.
+ */
+function withLock(source: string, shape: Container): Record<string, unknown> {
+  const head = source.slice(0, Math.min(...shape.slots.map((slot) => slot.from)));
+  return shape.layout.kind === "slideOverlay" ||
+    /<[^<>{}\r\n]*>/u.test(maskLatexSource(head, { literals: true }))
+    ? { ...shape.layout, lock: head }
+    : shape.layout;
+}
+
+/** Locked overlay source in document order: pieces, atoms, wrappers and locked containers. */
+export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
+  const locks: string[] = [];
+  const visit = (node: JSONContent) => {
+    if (node.type === "latexRichPreview" && node.attrs?.kind === "beamer")
+      locks.push(`piece:${node.attrs.raw}`);
+    else if (node.type === "latexInlineCommand" && node.attrs?.name === LATEX_BEAMER_ATOM)
+      locks.push(`atom:${node.attrs.raw}`);
+    if (typeof node.attrs?.layout?.lock === "string")
+      locks.push(`container:${node.attrs.environment}:${node.attrs.layout.lock}`);
+    // Each run of text under one wrapper is one wrapper in the source.
+    let open = new Set<string>();
+    for (const child of node.content ?? []) {
+      const keys = new Set(
+        (child.marks ?? [])
+          .filter((mark) => mark.type === LATEX_BEAMER_MARK)
+          .map((mark) => `wrapper:${mark.attrs?.prefix}…${mark.attrs?.suffix ?? "}"}`),
+      );
+      for (const key of keys) if (!open.has(key)) locks.push(key);
+      open = keys;
+      visit(child);
+    }
+  };
+  nodes.forEach(visit);
+  return locks;
+}
+
+/**
+ * Whether an edit from `before` to `after` keeps every lock: the same locks in the same order and
+ * number, and no unchanged block moved across one. Typing, formatting and splitting that would
+ * drop, copy or reorder an overlay command, wrapper, piece or locked container are refused.
+ */
+export function latexBeamerLocksRetained(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): boolean {
+  const old = latexBeamerLocks(before);
+  const next = latexBeamerLocks(after);
+  if (old.length !== next.length || old.some((lock, index) => lock !== next[index])) return false;
+  if (!old.length) return true;
+  const sides = (nodes: readonly JSONContent[]) => {
+    const found = new Map<string, number[]>();
+    let side = 0;
+    for (const node of nodes) {
+      if (latexBeamerLocks([node]).length) side++;
+      else found.set(signature(node), [...(found.get(signature(node)) ?? []), side]);
+    }
+    return found;
+  };
+  const was = sides(before);
+  for (const [key, positions] of sides(after)) {
+    const original = was.get(key);
+    if (original && positions.some((side) => !original.includes(side))) return false;
+  }
+  return true;
 }
 
 /** A Beamer block: a frame, block, columns, note or locked piece; null when it is none. */
@@ -1124,7 +1199,7 @@ export function patchLatexBeamerBlock(
   if (!shape || String(shape.layout.kind) !== kind) return null;
   if (
     next.attrs?.environment !== shape.environment ||
-    ownLayout(next.attrs?.layout) !== ownLayout(shape.layout)
+    ownLayout(next.attrs?.layout) !== ownLayout(withLock(raw, shape))
   )
     return null;
   return patchSlots(raw, shape, project(raw, shape, hooks), next, beamer, hooks);

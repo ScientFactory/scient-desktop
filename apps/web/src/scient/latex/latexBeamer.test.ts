@@ -798,3 +798,137 @@ describe("overlay syntax Beamer reads", () => {
     fidelity(source, [" B ", " D "]);
   });
 });
+
+/** Saves a change to the first slide's content array. */
+const editSlide = (source: string, change: (nodes: JSONContent[]) => JSONContent[] | void) =>
+  save(source, (content) => {
+    const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
+    slide.content = change(slide.content!) ?? slide.content;
+  });
+const firstParagraph = (nodes: JSONContent[]) =>
+  nodes.flatMap(walk).find((node) => node.type === "paragraph")!;
+const text = (value: string, marks?: JSONContent["marks"]): JSONContent => ({
+  type: "text",
+  text: value,
+  ...(marks ? { marks } : {}),
+});
+
+describe("locked overlays survive every edit", () => {
+  const inFrame = (body: string) => deck(`\\begin{frame}\n${body}\n\\end{frame}`);
+
+  it("refuses typing, clearing or splitting that drops or copies a wrapper", () => {
+    const typed = inFrame("Before   \\only<2>{AB}  after.");
+    expect(
+      editSlide(typed, (nodes) => {
+        firstParagraph(nodes).content = [text("X after.")];
+      }),
+    ).toBeNull();
+    for (const wrapper of ["\\only<2>{", "\\uncover<3>{", "\\visible<4>{", "\\onslide<4>{"]) {
+      const source = inFrame(`A ${wrapper}B} tail`);
+      expect(
+        editSlide(source, (nodes) => {
+          firstParagraph(nodes).content = [text("A B tail")];
+        }),
+      ).toBeNull();
+    }
+    const split = inFrame("A \\only<2>{XYZ} tail");
+    expect(
+      editSlide(split, (nodes) => {
+        const [paragraph] = nodes;
+        const [before, marked, after] = paragraph!.content!;
+        return [
+          { type: "paragraph", content: [before!, { ...marked!, text: "X" }] },
+          { type: "paragraph", content: [{ ...marked!, text: "YZ" }, after!] },
+        ];
+      }),
+    ).toBeNull();
+    const pasted = inFrame("A \\only<2>{B} tail");
+    expect(
+      editSlide(pasted, (nodes) => {
+        const paragraph = firstParagraph(nodes);
+        paragraph.content = [...paragraph.content!, text(" "), { ...paragraph.content![1]! }];
+      }),
+    ).toBeNull();
+    fidelity(split, ["XYZ", "XY"], [" tail", " end"]);
+  });
+
+  it("formats next to a wrapper without rewriting the paragraph", () => {
+    const source = inFrame("Before   \\only<2>{AB}  after.");
+    const bold = editSlide(source, (nodes) => {
+      const paragraph = firstParagraph(nodes);
+      paragraph.content = paragraph.content!.map((node, index) =>
+        index < 2 ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node,
+      );
+    });
+    // Across the wrapper only a whole-paragraph rewrite could save it, which collapsed `}  after`.
+    expect(bold).toBeNull();
+    const inside = editSlide(source, (nodes) => {
+      const paragraph = firstParagraph(nodes);
+      paragraph.content = paragraph.content!.map((node, index) =>
+        index === 1 ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node,
+      );
+    });
+    expect(inside).toBe(source.replace("{AB}", "{\\textbf{AB}}"));
+    const commented = inFrame("Before   \\only<2>{AB} % hello\n C  after.");
+    expect(
+      editSlide(commented, (nodes) => {
+        firstParagraph(nodes).content = [text("X C after.")];
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses moving or copying an overlay command, piece or locked container", () => {
+    const atoms = inFrame("A \\pause B \\onslide<3> C \\alt<2>{H}{Y} D");
+    expect(
+      editSlide(atoms, (nodes) => {
+        const content = firstParagraph(nodes).content!;
+        [content[1], content[3]] = [content[3]!, content[1]!];
+      }),
+    ).toBeNull();
+    const copied = inFrame("A \\pause B \\onslide<2> C");
+    expect(
+      editSlide(copied, (nodes) => {
+        const content = firstParagraph(nodes).content!;
+        content.splice(1, 0, { ...content[1]! });
+      }),
+    ).toBeNull();
+    for (const middle of [
+      "\\titlepage",
+      "\\setbeamertemplate{navigation symbols}{}",
+      "\\pause",
+      "\\begin{overprint}One\\end{overprint}",
+      "\\begin{onlyenv}<2>One\\end{onlyenv}",
+      "\\begin{block}<2>{Hi}One\\end{block}",
+      "\\note<1>{One}",
+    ]) {
+      const source = inFrame(`First\n\n${middle}\n\nLast`);
+      expect(editSlide(source, ([first, locked, last]) => [locked!, first!, last!])).toBeNull();
+      expect(editSlide(source, (nodes) => [...nodes, { ...nodes[1]! }])).toBeNull();
+      expect(editSlide(source, ([first, , last]) => [first!, last!])).toBeNull();
+      expect(
+        editSlide(source, ([first, locked, last]) => [first!, locked!, locked!, last!]),
+      ).toBeNull();
+      expect(save(source, retype("Last", "Final"))).toBe(source.replace("Last", "Final"));
+      expect(editSlide(source, ([, locked, last]) => [locked!, last!])).toBe(
+        source.replace("First\n\n", ""),
+      );
+    }
+    const plain = inFrame("First\n\n\\begin{block}{Hi}One\\end{block}\n\nLast");
+    expect(editSlide(plain, ([first, , last]) => [first!, last!])).toBe(
+      plain.replace("\\begin{block}{Hi}One\\end{block}\n\n", ""),
+    );
+    fidelity(inFrame("First\n\n\\begin{onlyenv}<2>One\\end{onlyenv}\n\nLast"), ["One", "Two"]);
+  });
+
+  it("refuses deleting a frame with an overlay specification", () => {
+    const source = deck(
+      "\\begin{frame}<2->[t]{X}Body\\end{frame}\n\n\\begin{frame}Other\\end{frame}",
+    );
+    expect(
+      save(source, (content) => {
+        content.content = content.content!.slice(1);
+      }),
+    ).toBeNull();
+    fidelity(source, ["Body", "Text"], ["Other", "Else"]);
+  });
+});

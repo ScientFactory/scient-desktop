@@ -169,6 +169,64 @@ it("shows frames as slide cards with editable titles and moves between them by k
   await expect.poll(() => editor.state.selection.$from.parent.textContent).toBe(" Final line.");
 });
 
+/** The document range of `text` inside the first textblock whose text contains it. */
+function textRange(editor: Editor, text: string): { from: number; to: number } {
+  let range: { from: number; to: number } | null = null;
+  editor.state.doc.descendants((node, position) => {
+    if (range || !node.isTextblock) return !range;
+    const offsets: number[] = [];
+    let value = "";
+    node.forEach((child, offset) => {
+      const part = child.isText ? child.text! : "\uFFFC";
+      for (let index = 0; index < part.length; index++) offsets.push(position + 1 + offset + index);
+      value += part;
+    });
+    const at = value.indexOf(text);
+    if (at >= 0) range = { from: offsets[at]!, to: offsets[at + text.length - 1]! + 1 };
+    return false;
+  });
+  expect(range).not.toBeNull();
+  return range!;
+}
+
+const overlayDeck = (body: string) =>
+  `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{T}\n${body}\n\\end{frame}\n\\end{document}\n`;
+
+it("keeps overlay wrappers and pauses when typing, splitting, formatting or copying", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = overlayDeck("Before   \\only<2>{AB}  after.\n\nA \\pause B \\only<2>{XYZ} tail");
+  const editor = await mount(_fixture, input);
+  // Typing over text and the whole wrapper would drop \\only<2>.
+  editor.commands.setTextSelection(textRange(editor, "Before AB"));
+  await userEvent.keyboard("X");
+  await expect.poll(() => editor.state.doc.textContent).toContain("Before AB after.");
+  // Enter inside a wrapper would write it twice.
+  editor.commands.setTextSelection(textRange(editor, "XYZ").from + 1);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => textRange(editor, "XYZ").to - textRange(editor, "XYZ").from).toBe(3);
+  // Bold across the wrapper can only be saved by rewriting the paragraph.
+  editor.chain().setTextSelection(textRange(editor, "Before AB")).toggleMark("bold").run();
+  const bolded = () => {
+    let found = false;
+    editor.state.doc.descendants((node) => {
+      found ||= node.marks.some((mark) => mark.type.name === "bold");
+    });
+    return found;
+  };
+  await expect.poll(bolded).toBe(false);
+  // A copy of the pause after A.
+  const pause = textRange(editor, "\uFFFC");
+  editor.view.dispatch(
+    editor.state.tr.insert(pause.to, editor.state.doc.nodeAt(pause.from)!.copy()),
+  );
+  // A later ordinary edit saves alone, so none of the edits above reached the source.
+  editor.commands.focus(textRange(editor, "tail").to);
+  await userEvent.keyboard("!");
+  await expect.poll(() => source).toBe(input.replace("tail", "tail!"));
+  expect(editor.state.doc.textContent).toContain("Before AB after.");
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

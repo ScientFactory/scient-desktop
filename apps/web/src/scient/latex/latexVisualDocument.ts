@@ -105,6 +105,8 @@ import {
   LATEX_BEAMER_MARK,
   latexBeamerBlockEnd,
   latexBeamerInlineAtom,
+  latexBeamerLocks,
+  latexBeamerLocksRetained,
   latexBeamerSetup,
   latexInlineWrapper,
   latexItemOpening,
@@ -11082,6 +11084,14 @@ function planLatexVisualDocumentChange(
     retainedLocked.splice(at, 1);
   }
   if (
+    !latexBeamerLocksRetained(
+      oldChanged.map((block) => block.node),
+      newChanged,
+      latexVisualNodeSignature,
+    )
+  )
+    return null;
+  if (
     oldChanged.length === newChanged.length &&
     oldChanged.some(
       (block, index) =>
@@ -11259,6 +11269,8 @@ function planLatexVisualDocumentChange(
         return serializeLatexVisualBlock(node);
       const authored = minimal ?? joinedListParagraphSource(authoredParagraphs, node);
       if (authored !== null) return authored;
+      // Overlay commands keep their bytes only through the narrow patch, never a rewrite.
+      if (latexBeamerLocks([node]).length) return null;
       if (node.type === "heading") {
         // A short title has no place in the heading model: patch its source or refuse.
         const authoredHeading = oldChanged.find(
