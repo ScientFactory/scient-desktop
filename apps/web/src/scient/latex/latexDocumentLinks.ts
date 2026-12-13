@@ -41,7 +41,8 @@ export function latexDocumentLinkColors(source: string) {
     draft: false,
     unknown: false,
     colorlinks: false,
-    framed: true,
+    // pdfborder's width, which the frame takes in pixels.
+    border: 1,
     linkcolor: "red",
     citecolor: "green",
     urlcolor: "magenta",
@@ -65,10 +66,10 @@ export function latexDocumentLinkColors(source: string) {
       else if (global) continue;
       else if (name === "hidelinks" && flag === true) {
         settings.colorlinks = false;
-        settings.framed = false;
+        settings.border = 0;
       } else if (name === "colorlinks" && flag !== null) settings.colorlinks = flag;
       else if (name === "pdfborder" && /^\d*\.?\d+\s+\d*\.?\d+\s+\d*\.?\d+$/u.test(value))
-        settings.framed = Number(value.split(/\s+/u)[2]) > 0;
+        settings.border = Number(value.split(/\s+/u)[2]);
       else if (name === "linkcolor" || name === "citecolor" || name === "urlcolor")
         settings[name] = value;
       else if (name === "allcolors")
@@ -108,7 +109,7 @@ export function latexDocumentLinkColors(source: string) {
   const ink = (name: "linkcolor" | "citecolor" | "urlcolor") =>
     shown && settings.colorlinks ? (latexColorCss(settings[name], colors) ?? undefined) : undefined;
   const frame = (name: "linkbordercolor" | "citebordercolor" | "urlbordercolor") =>
-    shown && settings.framed && !settings.colorlinks ? borderColor(settings[name]) : undefined;
+    shown && settings.border > 0 && !settings.colorlinks ? borderColor(settings[name]) : undefined;
   return {
     link: ink("linkcolor"),
     citation: ink("citecolor"),
@@ -116,5 +117,7 @@ export function latexDocumentLinkColors(source: string) {
     linkFrame: frame("linkbordercolor"),
     citationFrame: frame("citebordercolor"),
     urlFrame: frame("urlbordercolor"),
+    frameWidth:
+      shown && settings.border > 0 && !settings.colorlinks ? `${settings.border}px` : undefined,
   };
 }

@@ -156,11 +156,12 @@ describe("hyperref frames references and citations as in the PDF", () => {
   const body =
     "\\section{Intro}\\label{sec:intro}\n\nSee \\ref{sec:intro}, \\ref{missing} and \\cite{knuth}.\n\n\\begin{thebibliography}{9}\n\\bibitem{knuth} D. Knuth. The TeXbook.\n\\end{thebibliography}";
   it.each([
-    ["", "rgb(255, 0, 0)", "rgb(0, 255, 0)"],
-    ["[draft]", null, null],
-    ["[colorlinks]", null, null],
-    ["[pdfborder = {0 0 0}]", null, null],
-  ])("with hyperref%s", async (options, linkFrame, citationFrame) => {
+    ["", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "1px"],
+    ["[pdfborder={0 0 4}]", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "4px"],
+    ["[draft]", null, null, null],
+    ["[colorlinks]", null, null, null],
+    ["[pdfborder = {0 0 0}]", null, null, null],
+  ])("with hyperref%s", async (options, linkFrame, citationFrame, width) => {
     await using stack = new AsyncDisposableStack();
     const { container } = await mount(stack, doc(body, `\\usepackage${options}{hyperref}\n`));
     const reference = await vi.waitFor(() => {
@@ -182,6 +183,11 @@ describe("hyperref frames references and citations as in the PDF", () => {
     };
     expect(frame(reference)).toBe(linkFrame);
     expect(frame(citation)).toBe(citationFrame);
+    if (width)
+      expect([reference, citation].map((e) => getComputedStyle(e).outlineWidth)).toEqual([
+        width,
+        width,
+      ]);
     // An unresolved reference is no link in the PDF.
     const missing = [
       ...container.querySelectorAll<HTMLElement>(".scient-latex-visual-command *"),

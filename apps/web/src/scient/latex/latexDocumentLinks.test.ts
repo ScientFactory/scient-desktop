@@ -39,7 +39,16 @@ describe("latexDocumentLinkColors", () => {
       linkFrame: undefined,
       citationFrame: undefined,
       urlFrame: undefined,
+      frameWidth: undefined,
     });
+  });
+
+  it.each([
+    ["\\usepackage{hyperref}", "1px"],
+    ["\\usepackage[pdfborder={0 0 4}]{hyperref}", "4px"],
+    ["\\usepackage{hyperref}\\hypersetup{pdfborder={0 0 0.5}}", "0.5px"],
+  ])("draws the frame as wide as pdfborder asks for %s", (preamble, width) => {
+    expect(latexDocumentLinkColors(doc(preamble)).frameWidth).toBe(width);
   });
 
   it("colours every link with allcolors, after the defaults colorlinks would give", () => {

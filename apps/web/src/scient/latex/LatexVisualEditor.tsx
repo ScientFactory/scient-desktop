@@ -10631,6 +10631,7 @@ function LatexVisualEditorReady(
     "--scient-latex-link-frame": documentLinks.linkFrame,
     "--scient-latex-url-frame": documentLinks.urlFrame,
     "--scient-latex-citation-frame": documentLinks.citationFrame,
+    "--scient-latex-link-frame-width": documentLinks.frameWidth,
     ...latexListLabelStyle(mathSetupSource),
     ...Object.fromEntries(
       Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(

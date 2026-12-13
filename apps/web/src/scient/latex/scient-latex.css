@@ -1832,21 +1832,25 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   color: var(--scient-latex-url-color, inherit);
   overflow-wrap: anywhere;
 }
-/* hyperref frames links in the PDF unless they are coloured or hidden. */
+/* hyperref frames links in the PDF unless they are coloured or hidden, as wide as pdfborder asks. */
 .scient-latex-visual-command[data-link="internal"] > button {
-  outline: 1px solid var(--scient-latex-link-frame, transparent);
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-link-frame, transparent);
   outline-offset: 1px;
 }
 .scient-latex-visual-command[data-link="url"] > button {
-  outline: 1px solid var(--scient-latex-url-frame, transparent);
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-url-frame, transparent);
   outline-offset: 1px;
 }
 .scient-latex-equation-reference[data-resolved] {
-  outline: 1px solid var(--scient-latex-link-frame, transparent);
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-link-frame, transparent);
   outline-offset: 1px;
 }
 .scient-latex-citation button[data-citation-target] {
-  outline: 1px solid var(--scient-latex-citation-frame, transparent);
+  outline: var(--scient-latex-link-frame-width, 1px) solid
+    var(--scient-latex-citation-frame, transparent);
   outline-offset: 1px;
 }
 .scient-latex-visual-command[data-anchor] > button {
