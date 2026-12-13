@@ -41,7 +41,9 @@ messages, and shared snapshot answers, marked `scient-reply-prose`) and Markdown
 documents use a 1.55 line-height ratio (`--scient-line-height-markdown-body`)
 instead of Tailwind's relaxed 1.625, and reply inline code uses 1.2 so code chips
 and colour swatches do not lengthen a line. The chat rules carry `.chat-markdown`
-weight, so theme CSS can override them. Headings keep 1.3, and paragraph and
+weight, so theme CSS can override them. Documents draw inline code as chat's
+filled chip (1.2 line height) and block quotes at full strength with chat's
+`--border` bar. Headings keep 1.3, and paragraph and
 list spacing is unchanged. User messages, plans, and other rendered Markdown keep
 the relaxed leading.
 

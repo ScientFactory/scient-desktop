@@ -102,6 +102,32 @@ describe("Markdown reading typography", () => {
     }
   });
 
+  it("draws inline code and quotes in documents as chat does", async () => {
+    const source = "Run `fit.py`.\n\n> A quote.\n";
+    await using screen = await render(<ChatMarkdown cwd={undefined} text={source} />, {
+      router: false,
+    });
+    using doc = documentElement(source);
+    const chat = screen.container.querySelector(".chat-markdown")!;
+    const look = (root: Element, selector: string, properties: readonly string[]) => {
+      const style = getComputedStyle(root.querySelector(selector)!);
+      return properties.map((property) => {
+        const value = style.getPropertyValue(property);
+        return property.includes("color") ? painted(value) : value;
+      });
+    };
+    const code = [
+      "background-color",
+      "border-top-color",
+      "border-radius",
+      "padding-left",
+      "color",
+    ] as const;
+    const quote = ["color", "border-inline-start-color", "border-inline-start-width"] as const;
+    expect(look(doc, ":not(pre) > code", code)).toEqual(look(chat, ":not(pre) > code", code));
+    expect(look(doc, "blockquote", quote)).toEqual(look(chat, "blockquote", quote));
+  });
+
   it("scales the body with the front-matter font size", () => {
     using plain = documentElement(SOURCE);
     using large = documentElement(`---\nfontsize: 12pt\n---\n\n${SOURCE}`);
