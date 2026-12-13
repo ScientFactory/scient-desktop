@@ -28,6 +28,8 @@ allowBuilds:
   "@parcel/watcher": false
   # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
   onnxruntime-node: false
+  # The package ships ready to use. Its postinstall only warns about version ranges.
+  "protobufjs@7.6.6": false
   "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz": true
   sharp: true
   # Its only install script asks for donations.
