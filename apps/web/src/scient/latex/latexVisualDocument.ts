@@ -9829,6 +9829,7 @@ function serializeLosslessList(
     const children: string[] = [];
     const oldChildren = oldItems[oldIndex]?.content ?? [];
     const usedChildren = new Set<number>();
+    const bound: number[] = [];
     for (const [childIndex, child] of (item.content ?? []).entries()) {
       let before = oldChildren.findIndex(
         (old, at) =>
@@ -9843,6 +9844,7 @@ function serializeLosslessList(
         before = childIndex;
       const block = range?.blocks[before];
       if (block) usedChildren.add(before);
+      bound.push(block ? before : -1);
       const display = block ? patchedDisplayMathBody(block, child) : undefined;
       const value =
         block && latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child)
@@ -9865,7 +9867,21 @@ function serializeLosslessList(
     }
     const prefix = range ? meta.raw.slice(range.from, range.bodyFrom) : authoredItemPrefix(item);
     const suffix = range ? meta.raw.slice(range.bodyTo, range.to) : eol;
-    values.push(prefix + children.join("") + suffix);
+    // A comment before the item's first child or after its last stays there
+    // while that child does; otherwise nothing shows where it belongs.
+    const blocks = range?.blocks ?? [];
+    const edge = (from: number, to: number, kept: boolean) => {
+      const text = range ? meta.raw.slice(range.bodyFrom + from, range.bodyFrom + to) : "";
+      return kept ? text : text.trim() ? null : "";
+    };
+    const leading = edge(0, blocks[0]?.from ?? 0, blocks.length > 0 && bound[0] === 0);
+    const trailing = edge(
+      blocks.at(-1)?.to ?? 0,
+      range ? range.bodyTo - range.bodyFrom : 0,
+      blocks.length > 0 && bound.at(-1) === blocks.length - 1,
+    );
+    if (leading === null || trailing === null) return null;
+    values.push(prefix + leading + children.join("") + trailing + suffix);
   }
   const optionRange = optionalArgumentRange(meta.raw, `\\begin{${meta.environment}}`.length);
   const originalOptions = parseLatexListOptions(optionRange?.source ?? "");

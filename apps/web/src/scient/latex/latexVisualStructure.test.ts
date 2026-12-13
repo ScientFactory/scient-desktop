@@ -834,6 +834,24 @@ describe("list item splits", () => {
   });
 });
 
+describe("a comment after a nested list", () => {
+  it("saves typing in the next item and keeps the comment", () => {
+    const body =
+      "\\begin{itemize}\n\\item A\n\\begin{itemize}\n\\item Hi\n\\end{itemize}\n% next\n\\item Beta\n\\end{itemize}";
+    bothEndings(body, (body) => {
+      expect(edit(document(body), append("Beta", ""), 0)).toBe(document(body));
+      const prepend = (node: JSONContent) => {
+        nodes(node).find((item) => item.text === "Beta")!.text = "ZBeta";
+      };
+      expect(edit(document(body), prepend)).toBe(document(body.replace("Beta", "ZBeta")));
+      expect(edit(document(body), append("Hi", "Z"))).toBe(document(body.replace("Hi", "HiZ")));
+      expect(edit(document(body), append("A", "Z"))).toBe(
+        document(body.replace("item A", "item AZ")),
+      );
+    });
+  });
+});
+
 describe("list item order", () => {
   it("saves a reorder of items with equal text but different markers", () => {
     bothEndings(
