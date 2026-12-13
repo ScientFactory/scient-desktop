@@ -9,6 +9,7 @@ import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persiste
 import { sha256 } from "@noble/hashes/sha2";
 import {
   EnvironmentId,
+  ProjectReadFileError,
   type ProjectReadFileResult,
   type ScientLatexManagedInstallState,
   type ScientLatexToolchainReport,
@@ -276,6 +277,16 @@ const revisionOf = (source: string) =>
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")}`;
 const BASE = "\\documentclass{article}\n\\begin{document}\nBase.\n\\end{document}\n";
+/** The workspace's answer for a path with no file, such as a class TeX finds elsewhere. */
+const notFound = (target: { readonly cwd: string; readonly relativePath: string }) =>
+  new ProjectReadFileError({
+    cwd: target.cwd,
+    relativePath: target.relativePath,
+    failure: "operation_failed",
+    operation: "realpath-target",
+    reason: "not_found",
+    osErrorCode: "ENOENT",
+  });
 
 /** This fixture owns one complete native file, not an assembled project. */
 function editVisualSource(
@@ -341,6 +352,19 @@ describe("the LaTeX surface on a document session", () => {
       truncated: false,
     };
     lease = registry.acquire({ environmentId, cwd, relativePath }, initial)!;
+    // Preparation reads disk itself before it reports the files current.
+    vi.mocked(createMarkdownPersistenceTransport).mockImplementation((target) => ({
+      read: async () => {
+        if (target.relativePath !== relativePath) throw notFound(target);
+        return disk;
+      },
+      write: async () => {
+        throw "terminal";
+      },
+      classifyFailure: () => "terminal",
+      subscribe: () => () => {},
+      project: () => {},
+    }));
     _fixture.container = document.createElement("div");
     document.body.append(_fixture.container);
     _fixture.root0 = _fixture.stack.use(
@@ -1132,7 +1156,7 @@ describe("document actions before Visual has ever mounted", () => {
     vi.mocked(createMarkdownPersistenceTransport).mockImplementation((target) => ({
       read: async () => {
         const source = disk.get(target.relativePath);
-        if (source === undefined) throw new Error(`Missing ${target.relativePath}`);
+        if (source === undefined) throw notFound(target);
         return { source, revision: revisionOf(source) };
       },
       write: async (intent) => {
