@@ -258,6 +258,12 @@ const readingConstructs = {
   "code after heading": "### Code\n\n```javascript\nconst total = 1;\n```",
   "list after heading": "### Steps\n\n- First\n- Second",
   "quote after heading": "### Quote\n\n> A quoted line.",
+  // A block right under a list item's text, which the display leaves bare and the editor wraps.
+  "table under list text":
+    "- Item\n  | Name | Value |\n  | --- | --- |\n  | alpha | 1 |\n\nFollowing.",
+  "code under list text": "- Item\n  ```javascript\n  const total = 1;\n  ```\n\nFollowing.",
+  "quote under list text": "- Item\n  > A quoted line.\n\nFollowing.",
+  "table first in list item": "- | Name | Value |\n  | --- | --- |\n  | alpha | 1 |\n\nFollowing.",
 } as const;
 const readingNotebook: NotebookView = {
   revision: "1.0",
