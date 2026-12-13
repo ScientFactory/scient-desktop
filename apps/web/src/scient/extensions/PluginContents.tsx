@@ -5,8 +5,13 @@ import { DialogFooter } from "../../components/ui/dialog";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { useProviderServerActions } from "./extensionActions";
 import { MCP_SERVER_STATUS_TEXT, providerLabel } from "./extensionsView";
-import { scientSkillsInventory } from "../skills/scientSkillsState";
+import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
+import { commandFailureMessage } from "./ExtensionsFeedback";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { toastManager } from "../../components/ui/toast";
+import { inspectPersonalSkills, scientSkillsInventory } from "../skills/scientSkillsState";
 import {
+  type PersonalSkillInspection,
   type ExtensionPluginContents,
   type ExtensionPluginContentsInput,
   type ExtensionPluginSkill,
@@ -53,7 +58,12 @@ function PluginSkillCard({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { environmentId, providers } = useExtensionsEnvironment();
+  const { environmentId, providers, canWrite } = useExtensionsEnvironment();
+  const inspect = useAtomCommand(inspectPersonalSkills, { reportFailure: false });
+  const [inspection, setInspection] = useState<Extract<
+    PersonalSkillInspection,
+    { kind: "skills" }
+  > | null>(null);
   const managed = useEnvironmentQuery(
     skill.releaseKey ? scientSkillsInventory({ environmentId, input: {} }) : null,
   );
@@ -81,19 +91,48 @@ function PluginSkillCard({
     native?.name ?? skill.name,
     input.cwd,
   );
+  // A personal copy uses the normal review step. Never install plugin hooks or copy its sign-in.
+  const path = provider?.driver === "antigravity" && canWrite ? skill.path : undefined;
+  const reviewCopy = async (file: string) => {
+    const result = await inspect({
+      environmentId,
+      input: { source: { type: "path", path: file } },
+    });
+    if (result._tag === "Success" && result.value.kind === "skills") {
+      setInspection(result.value);
+    } else {
+      toastManager.add({
+        type: "error",
+        title:
+          result._tag === "Success"
+            ? gt`That is no longer a skill.`
+            : commandFailureMessage(result),
+      });
+    }
+  };
+  if (inspection)
+    return (
+      <AddLocalConnectorDialog
+        open
+        entry={null}
+        kind="skills"
+        environmentId={environmentId}
+        inspectedSkill={inspection}
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      />
+    );
   return (
     <SkillCard
+      onImport={path ? () => void reviewCopy(path) : undefined}
       iconUrl={iconUrl}
       name={skill.name}
       displayName={skill.displayName}
       description={skill.description}
       environmentId={environmentId}
       instructions={document.data?.instructions ?? null}
-      error={
-        skill.documentAvailable
-          ? document.error
-          : gt`Install this plugin to read its skill document.`
-      }
+      error={skill.documentAvailable ? document.error : gt`The skill document is unavailable here.`}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

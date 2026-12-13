@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { useContext, useRef, useState } from "react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { Button } from "../../components/ui/button";
@@ -40,7 +40,7 @@ import {
   type StorePluginRoute,
 } from "./accountServices";
 import { useProviderPluginActions } from "./extensionActions";
-import { CardRow, DetailSection } from "./ExtensionDetailPages";
+import { DetailSection } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { ActionError } from "./ExtensionsFeedback";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
@@ -51,6 +51,12 @@ import {
 } from "./extensionsState";
 import { areStoreTwins } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
+import {
+  primaryServesRoute,
+  servedRouteIds,
+  storeInstallKey,
+  type StoreInstallKey,
+} from "./serviceAgentActions";
 import {
   needsAntigravityConnectionSignIn,
   StoreInstall,
@@ -164,7 +170,7 @@ function StoreRouteAction({
   const gt = useGT();
   const { target, allowed, lock, install } = useStoreInstall(provider, route.entry, refresh);
   return (
-    <span className="flex shrink-0 flex-col items-end gap-1">
+    <>
       <Button
         variant="ghost-primary"
         size="sm"
@@ -180,8 +186,50 @@ function StoreRouteAction({
               : gt`Add to Scient Agent`}
       </Button>
       <ActionFeedback feedback={lock.feedback} />
-    </span>
+    </>
   );
+}
+
+/**
+ * One agent's row: its logo, its name with the lines under it, and its action. When the name and
+ * its lines don't fit beside the action, as on a narrow window, the action moves under them
+ * instead of cutting the name off.
+ */
+function AgentRow({
+  route,
+  iconUrl,
+  lines,
+  action,
+}: {
+  readonly route: AccountServiceRoute;
+  readonly iconUrl: string | undefined;
+  readonly lines?: ReactNode;
+  readonly action: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <span className="flex min-w-0 flex-auto items-center gap-3">
+        <ProviderInstanceIcon
+          driverKind={route.driver}
+          displayName={route.label}
+          acpRegistryIconUrl={iconUrl}
+          iconClassName="size-6"
+          indicatorBackground="var(--card)"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium [overflow-wrap:anywhere]">{route.label}</span>
+          {lines}
+        </span>
+      </span>
+      {action ? (
+        <span className="ms-auto flex shrink-0 flex-col items-end gap-1">{action}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function StatusText({ children }: { readonly children: ReactNode }) {
+  return <span className="text-xs text-muted-foreground">{children}</span>;
 }
 
 /** How long after opening a provider's page returning to Scient re-reads the agents. */
@@ -209,6 +257,7 @@ function RouteAction({
   open,
   reread,
   onSignIn,
+  served,
 }: {
   readonly route: AccountServiceRoute;
   readonly provider: ServerProvider | undefined;
@@ -216,6 +265,8 @@ function RouteAction({
   readonly reread: () => void;
   /** Signs the agent in where it is, when it can be; otherwise Settings → Providers. */
   readonly onSignIn?: (() => void) | undefined;
+  /** Another Add on the page installs the same copy, so this row shows only its status. */
+  readonly served: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -225,7 +276,7 @@ function RouteAction({
         {route.family === "chatgpt" ? gt`Connect in ChatGPT` : gt`Connect on claude.ai`}
       </Button>
     );
-  if (route.state === "add" && provider)
+  if (route.state === "add" && provider && !served)
     return <StoreRouteAction route={route} provider={provider} refresh={reread} />;
   if (route.state === "sign-in" && onSignIn)
     return (
@@ -242,11 +293,11 @@ function RouteAction({
       </Button>
     );
   return (
-    <span className="shrink-0 text-xs text-muted-foreground">
+    <StatusText>
       {route.state === "off" && !isAccountRoute(route)
         ? gt`Turned off`
         : messages(ROUTE_STATE_TEXT[route.state])}
-    </span>
+    </StatusText>
   );
 }
 
@@ -262,10 +313,10 @@ function TurnOnInAntigravity({
   const gt = useGT();
   const actions = useProviderPluginActions(provider, label, plugin, undefined);
   return (
-    <span className="flex shrink-0 flex-col items-end gap-1">
-      <span className="text-xs text-muted-foreground">
+    <>
+      <StatusText>
         <T>Off in Antigravity</T>
-      </span>
+      </StatusText>
       <Button
         variant="ghost-primary"
         size="sm"
@@ -275,7 +326,7 @@ function TurnOnInAntigravity({
         {actions.busy ? gt`Turning on…` : gt`Turn on`}
       </Button>
       <ActionFeedback feedback={actions.feedback} />
-    </span>
+    </>
   );
 }
 
@@ -353,7 +404,7 @@ function AntigravityRuntimeStep({
   };
   const progress = step === "update" ? gt`Updating…` : gt`Installing…`;
   return (
-    <span className="flex shrink-0 flex-col items-end gap-1">
+    <>
       <Button
         variant="ghost-primary"
         size="sm"
@@ -371,7 +422,7 @@ function AntigravityRuntimeStep({
         {busy ? progress : ""}
       </span>
       <ActionError message={failed} />
-    </span>
+    </>
   );
 }
 
@@ -383,9 +434,12 @@ function AntigravityRuntimeStep({
 function AntigravityServiceRow({
   route,
   provider,
+  served,
 }: {
   readonly route: StorePluginRoute;
   readonly provider: ServerProvider;
+  /** The page's own Add installs this agent's copy, so the row shows only its status. */
+  readonly served: boolean;
 }) {
   const gt = useGT();
   const { environmentId, providers } = useExtensionsEnvironment();
@@ -408,16 +462,10 @@ function AntigravityServiceRow({
     const live = providers.find((item) => item.instanceId === route.instanceId) ?? provider;
     const step = antigravityRuntimeStep(live, entry.data.storeUnavailableStep);
     return (
-      <CardRow>
-        <ProviderInstanceIcon
-          driverKind={route.driver}
-          displayName={route.label}
-          acpRegistryIconUrl={provider.iconUrl}
-          iconClassName="size-6"
-          indicatorBackground="var(--card)"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{route.label}</span>
+      <AgentRow
+        route={route}
+        iconUrl={provider.iconUrl}
+        lines={
           <span className="block text-xs text-muted-foreground">
             {step === "update"
               ? gt`Update Antigravity to add its plugins`
@@ -425,15 +473,17 @@ function AntigravityServiceRow({
                 ? gt`Use Scient-managed Antigravity to add its plugins`
                 : entry.data.disabledReason}
           </span>
-        </span>
-        {step ? (
-          <AntigravityRuntimeStep provider={live} step={step} />
-        ) : (
-          <Button variant="ghost-muted" size="sm" render={<Link to="/settings/providers" />}>
-            <T>Open Settings</T>
-          </Button>
-        )}
-      </CardRow>
+        }
+        action={
+          step ? (
+            <AntigravityRuntimeStep provider={live} step={step} />
+          ) : (
+            <Button variant="ghost-muted" size="sm" render={<Link to="/settings/providers" />}>
+              <T>Open Settings</T>
+            </Button>
+          )
+        }
+      />
     );
   }
   // Antigravity can answer through its store before the provider scan has plugins.
@@ -451,17 +501,11 @@ function AntigravityServiceRow({
             ? "added"
             : "add";
   return (
-    <CardRow>
-      <ProviderInstanceIcon
-        driverKind={route.driver}
-        displayName={route.label}
-        acpRegistryIconUrl={provider.iconUrl}
-        iconClassName="size-6"
-        indicatorBackground="var(--card)"
-      />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{route.label}</span>
-        <span className="block truncate text-xs text-muted-foreground">
+    <AgentRow
+      route={route}
+      iconUrl={provider.iconUrl}
+      lines={
+        <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
           {state === "added"
             ? entry.data && needsAntigravityConnectionSignIn(entry.data)
               ? gt`Added · its connection signs in only in Antigravity’s own plugin manager`
@@ -470,42 +514,47 @@ function AntigravityServiceRow({
               ? entry.data.disabledReason
               : gt`Through its Antigravity Marketplace plugin`}
         </span>
-      </span>
-      {state === "unavailable" ? (
-        <Button variant="ghost-muted" size="sm" onClick={() => registry.refresh(atom)}>
-          <T>Retry</T>
-        </Button>
-      ) : state === "checking" ? (
-        <span className="shrink-0 text-xs text-muted-foreground">
-          <T>Checking…</T>
-        </span>
-      ) : state === "off" ? (
-        plugin?.canSetEnabled ? (
-          <TurnOnInAntigravity provider={provider} plugin={plugin} label={route.label} />
+      }
+      action={
+        state === "unavailable" ? (
+          <Button variant="ghost-muted" size="sm" onClick={() => registry.refresh(atom)}>
+            <T>Retry</T>
+          </Button>
+        ) : state === "checking" ? (
+          <StatusText>
+            <T>Checking…</T>
+          </StatusText>
+        ) : state === "off" ? (
+          plugin?.canSetEnabled ? (
+            <TurnOnInAntigravity provider={provider} plugin={plugin} label={route.label} />
+          ) : (
+            <StatusText>
+              <T>Off in Antigravity</T>
+            </StatusText>
+          )
+        ) : state === "added" ? null : entry.data?.disabledReason ? (
+          // The line above says why it can't be added; offer where to act, never a dead button.
+          <Button
+            variant="ghost-muted"
+            size="sm"
+            render={<Link to="/settings/extensions/installed" />}
+          >
+            <T>Open Installed</T>
+          </Button>
+        ) : served ? (
+          // The page's own Add installs this copy.
+          <StatusText>
+            <T>Not added</T>
+          </StatusText>
         ) : (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            <T>Off in Antigravity</T>
-          </span>
-        )
-      ) : state === "added" ? null : entry.data?.disabledReason ? (
-        // The line above says why it can't be added; offer where to act, never a dead button.
-        <Button
-          variant="ghost-muted"
-          size="sm"
-          render={<Link to="/settings/extensions/installed" />}
-        >
-          <T>Open Installed</T>
-        </Button>
-      ) : (
-        <span className="flex shrink-0 flex-col items-end gap-1">
           <StoreInstall
             provider={provider}
             entry={entry.data!}
             refresh={() => registry.refresh(atom)}
           />
-        </span>
-      )}
-    </CardRow>
+        )
+      }
+    />
   );
 }
 
@@ -513,14 +562,18 @@ function AntigravityServiceRow({
 export function ServiceAgents({
   service,
   showPluginLink = false,
+  primary,
 }: {
   readonly service: AccountService;
   readonly showPluginLink?: boolean;
+  /** The install the page's own Add runs; rows it serves show their status, not a second Add. */
+  readonly primary?: StoreInstallKey | undefined;
 }) {
   const gt = useGT();
   const { routes, open, environmentId, providers, expectReturn, reread, blocked, readDenied } =
     useAccountService(service);
   const [signingIn, setSigningIn] = useState<string | null>(null);
+  const served = servedRouteIds(routes, providers, primary);
   if (routes.length === 0)
     return (
       <MutedLine>
@@ -542,8 +595,8 @@ export function ServiceAgents({
       : route.state === "add" && route.driver === "scient"
         ? // Scient Agent loads another agent's plugins, so one Add serves both rows.
           route.family === "claude-store"
-          ? gt`Uses Claude Code’s plugins, so one Add serves both`
-          : gt`Uses Codex’s plugins, so one Add serves both`
+          ? gt`Shares plugins with Claude Code`
+          : gt`Shares plugins with Codex`
         : route.state === "add" || (route.state === "connect" && route.family === "chatgpt")
           ? undefined
           : route.reason;
@@ -565,7 +618,12 @@ export function ServiceAgents({
           const provider = providers.find((entry) => entry.instanceId === route.instanceId);
           if (route.family === "antigravity-store")
             return provider ? (
-              <AntigravityServiceRow key={route.instanceId} route={route} provider={provider} />
+              <AntigravityServiceRow
+                key={route.instanceId}
+                route={route}
+                provider={provider}
+                served={primaryServesRoute(route, primary)}
+              />
             ) : null;
           // Scient Agent signs in to ChatGPT right here; the agent runs the sign-in.
           const plugin =
@@ -573,46 +631,45 @@ export function ServiceAgents({
           const inline = route.driver === "scient" && provider?.connection?.accounts;
           return (
             <div key={route.instanceId}>
-              <CardRow>
-                <ProviderInstanceIcon
-                  driverKind={route.driver}
-                  displayName={route.label}
-                  acpRegistryIconUrl={provider?.iconUrl}
-                  iconClassName="size-6"
-                  indicatorBackground="var(--card)"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{route.label}</span>
-                  {plugin ? (
-                    <Link
-                      className="block truncate text-xs text-primary hover:underline"
-                      to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
-                      params={{ instanceId: route.instanceId, pluginId: plugin.id }}
-                    >
-                      <T>Manage plugin</T>
-                    </Link>
-                  ) : null}
-                  {note(route) ? (
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {note(route)}
-                    </span>
-                  ) : null}
-                </span>
-                <RouteAction
-                  route={route}
-                  provider={provider}
-                  open={open}
-                  reread={reread}
-                  onSignIn={
-                    inline
-                      ? () => {
-                          expectReturn();
-                          setSigningIn(signingIn === route.instanceId ? null : route.instanceId);
-                        }
-                      : undefined
-                  }
-                />
-              </CardRow>
+              <AgentRow
+                route={route}
+                iconUrl={provider?.iconUrl}
+                lines={
+                  <>
+                    {plugin ? (
+                      <Link
+                        className="block truncate text-xs text-primary hover:underline"
+                        to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
+                        params={{ instanceId: route.instanceId, pluginId: plugin.id }}
+                      >
+                        <T>Manage plugin</T>
+                      </Link>
+                    ) : null}
+                    {note(route) ? (
+                      <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                        {note(route)}
+                      </span>
+                    ) : null}
+                  </>
+                }
+                action={
+                  <RouteAction
+                    route={route}
+                    provider={provider}
+                    open={open}
+                    reread={reread}
+                    served={served.has(route.instanceId)}
+                    onSignIn={
+                      inline
+                        ? () => {
+                            expectReturn();
+                            setSigningIn(signingIn === route.instanceId ? null : route.instanceId);
+                          }
+                        : undefined
+                    }
+                  />
+                }
+              />
               {signingIn === route.instanceId && provider && route.state === "sign-in" ? (
                 <div className="px-4 pb-4">
                   <ScientAgentAccounts
@@ -645,7 +702,14 @@ const STORE_KINDS = ["shared", "codex", "antigravity"] as const;
  * A store plugin's page lists every agent, when other agents' stores have the same service: each
  * agent's row adds its own store's copy, as a service page does.
  */
-export function StoreEntryAgents({ entry }: { readonly entry: ProviderStoreEntry }) {
+export function StoreEntryAgents({
+  entry,
+  provider,
+}: {
+  readonly entry: ProviderStoreEntry;
+  /** The agent whose store the page shows; its Add is the page's own. */
+  readonly provider: ServerProvider;
+}) {
   const gt = useGT();
   const { environmentId, providers } = useExtensionsEnvironment();
   // Every agent reading another store, searched for this entry's name: instances can read
@@ -702,7 +766,7 @@ export function StoreEntryAgents({ entry }: { readonly entry: ProviderStoreEntry
   };
   return (
     <DetailSection title={gt`Your agents`}>
-      <ServiceAgents service={service} />
+      <ServiceAgents service={service} primary={storeInstallKey(provider, entry, providers)} />
     </DetailSection>
   );
 }

@@ -7,7 +7,7 @@ import type {
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { PlusIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
@@ -20,7 +20,6 @@ import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
 import { useEnvironment } from "../../state/environments";
 import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
-import { useCanAddSettingsServer } from "./extensionActions";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -179,8 +178,7 @@ function YoursTable({
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
   const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
-  const canAddServer = useCanAddSettingsServer();
-  // T3's full form, for adding and for what the one-line form can't keep: headers, sign-in
+  // T3's full form for what the one-line form can't keep: headers, sign-in
   // settings and environment values.
   const serverDialog = useMcpServerDialog({
     environmentId,
@@ -273,11 +271,6 @@ function YoursTable({
         title={gt({ context: "the user's own extensions" })`Yours`}
         action={
           <div className="flex items-center gap-2">
-            {canAddServer ? (
-              <SectionAction icon={PlusIcon} onClick={serverDialog.add}>
-                {gt`Add server`}
-              </SectionAction>
-            ) : null}
             <SectionAction icon={RefreshCwIcon} disabled={!canWrite} onClick={refreshAgents}>
               {gt`Refresh`}
             </SectionAction>
@@ -465,7 +458,7 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
       <ExtensionsTopBar tab="installed" kind={kind}>
         <span className="flex items-center gap-2">
           <AddYourOwn kind={kind} />
-          <span className="w-56">
+          <span className="min-w-0 w-56 max-w-full">
             <NativeSelect
               size="sm"
               aria-label={gt`Works with`}

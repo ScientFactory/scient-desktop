@@ -15,7 +15,7 @@ import {
   type ServerProviderMcpServer,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   ArrowRightIcon,
@@ -106,6 +106,8 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { accountName, canAddAnotherAccount, sameServiceConnections } from "./connectorAccounts";
+import { useConnectorProjectChoice } from "./connectorProjectChoice";
 import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 const isExtensionsError = Schema.is(ExtensionsError);
@@ -190,8 +192,8 @@ export function DetailHeader({
         size="large"
         providerPlugin={providerPlugin}
       />
-      <div className="min-w-0 flex-1">
-        <h1 className="truncate text-2xl font-medium tracking-[-0.02em] text-foreground">{name}</h1>
+      <div className="min-w-0 flex-[1_1_8rem] [overflow-wrap:anywhere]">
+        <h1 className="text-2xl font-medium tracking-[-0.02em] text-foreground">{name}</h1>
         {developer || tagline ? (
           <p className="text-sm text-muted-foreground">
             {developer ? gt`By ${{ developer }}` : null}
@@ -200,7 +202,7 @@ export function DetailHeader({
           </p>
         ) : null}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+      <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">{actions}</div>
     </header>
   );
 }
@@ -335,10 +337,16 @@ export const RELATED_EXTENSION_LINK_CLASS =
   "group -mx-2 inline-flex w-fit items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-foreground/[0.025] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** Inside a related extension's link: its icon and name, then an arrow. */
-export function RelatedExtension({ name }: { readonly name: string }) {
+export function RelatedExtension({
+  name,
+  iconName = name,
+}: {
+  readonly name: string;
+  readonly iconName?: string;
+}) {
   return (
     <>
-      <ExtensionIcon name={name} size="inline" />
+      <ExtensionIcon name={iconName} size="inline" />
       <span className="transition-colors group-hover:text-foreground/75">{name}</span>
       <ArrowRightIcon
         aria-hidden
@@ -569,8 +577,9 @@ function connectionDetail(
  * server refuses a list that names one, and dropping it only narrows where
  * the service is available.
  */
-function AvailabilityRows({
+export function AvailabilityRows({
   connector,
+  connections = [connector],
   name,
   locked,
   setAvailability,
@@ -578,21 +587,49 @@ function AvailabilityRows({
   readonly connector: ConnectorSummary;
   readonly name: string;
   readonly locked: boolean;
+  readonly connections?: ReadonlyArray<ConnectorSummary>;
   readonly setAvailability: ConnectorActionsState["setAvailability"];
 }) {
   const gt = useGT();
   const { projects, projectsKnown } = useExtensionsEnvironment();
+  const choose = useConnectorProjectChoice(connector);
   const availability = connector.availability;
   const selectedIds = availability.type === "projects" ? availability.projectIds : [];
   const existing = new Set(projects.map((project) => project.id));
   // Until the project list arrives, an id missing from it proves nothing.
   const deletedIds = projectsKnown ? selectedIds.filter((id) => !existing.has(id)) : [];
   const liveIds = selectedIds.filter((id) => !deletedIds.includes(id));
+  // Projects that use another account of this service: this one is off there, whatever it allows.
+  const withheld = new Set(connector.withheldIn ?? []);
+  const withheldProjects = projects.filter((project) => withheld.has(project.id));
   const sendProjects = (projectIds: ReadonlyArray<ProjectId>) =>
     void setAvailability({ type: "projects", projectIds });
   const toggle = (projectId: ProjectId, enabled: boolean) => {
+    // Turning it on where another account is used makes this one that project's account.
+    if (enabled && withheld.has(projectId)) return void choose(projectId);
     const others = liveIds.filter((id) => id !== projectId);
     sendProjects(enabled ? [...others, projectId] : others);
+  };
+  const projectRow = (project: { readonly id: ProjectId; readonly title: string }) => {
+    const enabled =
+      (availability.type === "all-projects" || liveIds.includes(project.id)) &&
+      !withheld.has(project.id);
+    return (
+      <NestedRow key={project.id}>
+        <span className="min-w-0 truncate text-foreground">{project.title}</span>
+        <Switch
+          size="sm"
+          checked={enabled}
+          disabled={locked}
+          aria-label={
+            enabled
+              ? gt`Turn off in ${{ project: project.title }}`
+              : gt`Turn on in ${{ project: project.title }}`
+          }
+          onCheckedChange={(checked) => toggle(project.id, Boolean(checked))}
+        />
+      </NestedRow>
+    );
   };
   return (
     <div role="group" aria-label={gt`Projects`} className="divide-y divide-border">
@@ -639,27 +676,7 @@ function AvailabilityRows({
               </span>
             </NestedRow>
           ) : null}
-          {projectsKnown
-            ? projects.map((project) => {
-                const enabled = liveIds.includes(project.id);
-                return (
-                  <NestedRow key={project.id}>
-                    <span className="min-w-0 truncate text-foreground">{project.title}</span>
-                    <Switch
-                      size="sm"
-                      checked={enabled}
-                      disabled={locked}
-                      aria-label={
-                        enabled
-                          ? gt`Turn off in ${{ project: project.title }}`
-                          : gt`Turn on in ${{ project: project.title }}`
-                      }
-                      onCheckedChange={(checked) => toggle(project.id, Boolean(checked))}
-                    />
-                  </NestedRow>
-                );
-              })
-            : null}
+          {projectsKnown ? projects.map(projectRow) : null}
           {deletedIds.map((projectId) => (
             <NestedRow key={projectId}>
               <span className="min-w-0 truncate text-muted-foreground">
@@ -677,8 +694,112 @@ function AvailabilityRows({
             </NestedRow>
           ))}
         </>
+      ) : (
+        // Every project, except those that use another account of this service.
+        withheldProjects.map(projectRow)
+      )}
+      {projectsKnown &&
+      projects.length > 0 &&
+      (connections.length > 1 || withheld.size || connector.chosenIn?.length) ? (
+        <Collapsible>
+          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-start text-sm hover:bg-foreground/[0.035]">
+            <T>Account by project</T>
+            <ChevronRightIcon
+              aria-hidden
+              className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100"
+            />
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div className="divide-y divide-border border-t">
+              {projects.map((project) => {
+                const chosen = connections.find((item) => item.chosenIn?.includes(project.id));
+                const missing = chosen
+                  ? chosen.availability.type === "projects" &&
+                    !chosen.availability.projectIds.includes(project.id)
+                  : withheld.has(project.id);
+                return (
+                  <div
+                    key={project.id}
+                    className="grid min-w-0 items-center gap-1.5 px-4 py-2 text-sm @min-[420px]/extensions:grid-cols-[minmax(0,1fr)_14rem] @min-[420px]/extensions:ps-8"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-foreground">{project.title}</span>
+                    <span className="min-w-0">
+                      <NativeSelect
+                        size="sm"
+                        aria-label={gt`Account for ${{ project: project.title }}`}
+                        disabled={locked}
+                        value={missing ? "missing" : (chosen?.connectorId ?? "")}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          const target = connections.find((item) => item.connectorId === value);
+                          if (target || !value) void choose(project.id, target ?? null);
+                        }}
+                      >
+                        <option value="">{gt`All available accounts`}</option>
+                        {missing ? (
+                          <option disabled value="missing">{gt`Account unavailable`}</option>
+                        ) : null}
+                        {connections.map((item) => (
+                          <option key={item.connectorId} value={item.connectorId}>
+                            {accountName(item)}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Which of a service's accounts this page shows, when there are several; choosing one opens its
+ * page. A single labelled account just shows its name.
+ */
+function AccountRow({
+  connector,
+  connections,
+}: {
+  readonly connector: ConnectorSummary;
+  readonly connections: ReadonlyArray<ConnectorSummary>;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  if (connections.length < 2 && connector.accountLabel === undefined) return null;
+  return (
+    <CardRow>
+      <span className="min-w-0 flex-1 text-sm text-foreground">
+        <T>Account</T>
+      </span>
+      {connections.length < 2 ? (
+        <span className="truncate text-sm text-muted-foreground">{accountName(connector)}</span>
+      ) : (
+        <span className="w-44">
+          <NativeSelect
+            size="sm"
+            aria-label={gt`Account`}
+            value={connector.connectorId}
+            onChange={(event) =>
+              void navigate({
+                to: "/settings/extensions/item/connector/$connectorId",
+                params: { connectorId: event.target.value },
+              })
+            }
+          >
+            {connections.map((item) => (
+              <option key={item.connectorId} value={item.connectorId}>
+                {accountName(item)}
+              </option>
+            ))}
+          </NativeSelect>
+        </span>
+      )}
+    </CardRow>
   );
 }
 
@@ -708,11 +829,15 @@ function ConnectorDetail({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { inventory, catalog, environmentId, canWrite } = useExtensionsEnvironment();
+  const { inventory, catalog, environmentId, canWrite, callbackOrigin } =
+    useExtensionsEnvironment();
   const actions = useConnectorActions(connector);
   const backToList = useBackToList();
+  const navigate = useNavigate();
   const allowed = connectorActions(connector);
   const [editing, setEditing] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const connections = sameServiceConnections(connector, inventory?.connectors ?? []);
   const startChat = useConnectorAgentChat(environmentId);
   const signInPerson = useSignIn(environmentId);
   const problem = connectorProblem(connector);
@@ -787,6 +912,11 @@ function ConnectorDetail({
               </PrimaryAction>
             ) : null}
             <MoreMenu label={gt`More for ${{ name }} connection`}>
+              {canAddAnotherAccount(connector) ? (
+                <MenuItem disabled={!canWrite} onClick={() => setAddingAccount(true)}>
+                  <T>Add another account</T>
+                </MenuItem>
+              ) : null}
               {connector.status === "connected" && connector.auth.type === "oauth" ? (
                 <MenuItem disabled={!actions.canSignIn} onClick={() => void actions.signIn()}>
                   <T>Sign in again</T>
@@ -811,6 +941,7 @@ function ConnectorDetail({
               ) : null}
             </MoreMenu>
           </CardRow>
+          <AccountRow connector={connector} connections={connections} />
           {connector.auth.type === "credential" ? (
             <CardRow>
               <span className="min-w-0 flex-1 text-sm">
@@ -861,6 +992,7 @@ function ConnectorDetail({
             setAgents={actions.setAgents}
           />
           <AvailabilityRows
+            connections={connections}
             connector={connector}
             name={name}
             locked={actions.locked}
@@ -950,6 +1082,23 @@ function ConnectorDetail({
             connector={{ ...connector, local: connector.local }}
             environmentId={environmentId}
             onClose={() => setEditing(false)}
+          />
+        ) : null}
+        {addingAccount ? (
+          <AddConnectorDialog
+            open
+            onOpenChange={(open) => setAddingAccount(open)}
+            environmentId={environmentId}
+            entry={entry ?? null}
+            callbackOrigin={callbackOrigin}
+            anotherAccountOf={connector}
+            agents={connector.agents}
+            onAdded={(added) =>
+              void navigate({
+                to: "/settings/extensions/item/connector/$connectorId",
+                params: { connectorId: added.connectorId },
+              })
+            }
           />
         ) : null}
         <div className="grid gap-1 empty:hidden">
