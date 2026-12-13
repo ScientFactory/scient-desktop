@@ -566,6 +566,15 @@ describe("bodies Visual cannot read as text", () => {
         command,
       ).toHaveLength(0);
   });
+  it("keeps what follows a line or space change at the top level as source", () => {
+    for (const command of ["\\obeylines", "\\obeyspaces", "\\everypar{x}"]) {
+      const source = document(`${command}\n\nKey\nBody.`);
+      expect(raws(projectLatexVisualDocument(source).content), command).toEqual([
+        command,
+        "Key\nBody.",
+      ]);
+    }
+  });
 });
 
 describe("answers a class may hide", () => {

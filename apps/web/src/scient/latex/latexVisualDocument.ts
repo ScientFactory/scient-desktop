@@ -5592,6 +5592,13 @@ function changesFollowingSyntax(source: string): boolean {
     if (
       [
         "catcode",
+        // Line ends, spaces and paragraph starts read differently from here on.
+        "obeylines",
+        "obeyspaces",
+        "obeycr",
+        "obeytabs",
+        "endlinechar",
+        "everypar",
         "def",
         "edef",
         "let",
