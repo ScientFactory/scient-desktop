@@ -427,6 +427,45 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
+    // regression: marked UTF-16, a binary image and damaged UTF-8 were shown as Windows-1252.
+    it.effect("shows a file as Windows-1252 only when it is plausibly that", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const doubtful = {
+          // "中文" in UTF-16 LE, after its byte order mark.
+          "utf16.txt": [0xff, 0xfe, 0x2d, 0x4e, 0x87, 0x65],
+          // A 2x1 PGM image, whose header is text.
+          "test.txt": [...new TextEncoder().encode("P5\n2 1\n255\n"), 0xff, 0xaa],
+          // UTF-8 "é", one bad byte, "é" again.
+          "damaged.txt": [0xc3, 0xa9, 0xff, 0xc3, 0xa9],
+        };
+        for (const [name, bytes] of Object.entries(doubtful)) {
+          yield* fs.writeFile(path.join(cwd, name), Uint8Array.from(bytes));
+          expect(
+            yield* service.viewFile({ cwd, relativePath: name }).pipe(Effect.flip),
+            name,
+          ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+        }
+        // Plain Latin-1 prose still opens.
+        yield* fs.writeFile(
+          path.join(cwd, "notes.txt"),
+          Uint8Array.from([
+            ...new TextEncoder().encode("Na"),
+            0xef,
+            ...new TextEncoder().encode("ve caf"),
+            0xe9,
+            0x0a,
+          ]),
+        );
+        expect((yield* service.viewFile({ cwd, relativePath: "notes.txt" })).contents).toBe(
+          "Naïve café\n",
+        );
+      }),
+    );
+
     // regression: a pending draft saved as UTF-8 over a Latin-1 file, turning é (E9) into C3 A9.
     it.effect("refuses a text save over a file that is not UTF-8, up to the last check", () =>
       Effect.gen(function* () {
