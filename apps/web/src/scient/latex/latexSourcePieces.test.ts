@@ -4,9 +4,11 @@ import { renameLatexLabel } from "./latexLabelAuthoring";
 import {
   applyLatexVisualDocumentChange,
   latexSourceEditKeepsLocks,
+  latexSourcePieceEdit,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
 const packages = String.raw`\usepackage{siunitx}
 \usepackage{todonotes}
@@ -559,5 +561,26 @@ describe("a project's own text macros", () => {
       document(String.raw`A \en{\todo{x}} b.`, `\\usepackage{todonotes}${preamble}`),
     );
     expect(drawn(piece.blocks[0]!.node)).toEqual([["source", String.raw`\en{\todo{x}}`, "m"]]);
+  });
+});
+
+describe("csquotes \\textquote", () => {
+  const preamble = "\\usepackage{csquotes}\n";
+
+  it("reads the citation and punctuation before the quote and leaves the prose after it", () => {
+    // The review's probe: deleting the piece took "[outside]" with it.
+    const source = document(String.raw`A \textquote{X} [outside] beta.`, preamble);
+    const projection = projectLatexVisualDocument(source);
+    expect(pieces(projection.blocks[0]!.node)).toEqual([String.raw`\textquote{X}`]);
+    const deleted = latexSourcePieceEdit(source, projection, 0, 0, String.raw`\textquote{X}`, "");
+    expect(deleted && applyDocumentSourcePatches(deleted.source, deleted.patches)).toBe(
+      document(String.raw`A  [outside] beta.`, preamble),
+    );
+    expect(
+      pieces(
+        projectLatexVisualDocument(document(String.raw`A \textquote*[Doe][.]{X} b.`, preamble))
+          .blocks[0]!.node,
+      ),
+    ).toEqual([String.raw`\textquote*[Doe][.]{X}`]);
   });
 });

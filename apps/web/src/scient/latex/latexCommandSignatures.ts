@@ -39,7 +39,7 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
     ...signatures("varioref", "sm", "vref Vref vpageref"),
     ...signatures("xspace", "", "xspace"),
     ...signatures("csquotes", "sm", "enquote"),
-    ...signatures("csquotes", "omoo", "textquote"),
+    ...signatures("csquotes", "soom", "textquote"),
     ...signatures("exam", "oo", "fillin"),
     ...signatures("", "o", "footnotemark linebreak nolinebreak pagebreak nopagebreak"),
     ...signatures("", "", "today allowbreak nobreak smallbreak medbreak bigbreak"),
