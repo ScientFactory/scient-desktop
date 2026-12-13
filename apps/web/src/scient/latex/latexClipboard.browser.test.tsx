@@ -146,38 +146,42 @@ it("cuts the selected command to the clipboard and undo restores exact source", 
   await expect.poll(() => source).toBe(original);
 });
 
+/** The position just after the first text match. */
+function after(editor: Editor, text: string) {
+  let at = -1;
+  editor.state.doc.descendants((node, position) => {
+    const index = node.isText ? node.text!.indexOf(text) : -1;
+    if (at < 0 && index >= 0) at = position + index + text.length;
+  });
+  expect(at).toBeGreaterThan(0);
+  return at;
+}
+
+/** Drags the first command chip to a position. */
+function drag(editor: Editor, to: number) {
+  selectCommand(editor);
+  const { view } = editor;
+  const transfer = new DataTransfer();
+  const event = (type: string, position: number, offset: number) => {
+    const box = view.coordsAtPos(position);
+    view.dom.dispatchEvent(
+      new DragEvent(type, {
+        dataTransfer: transfer,
+        bubbles: true,
+        cancelable: true,
+        clientX: box.left + offset,
+        clientY: (box.top + box.bottom) / 2,
+      }),
+    );
+  };
+  event("dragstart", view.state.selection.from, 2);
+  event("drop", to, -1);
+}
+
 it("moves a locked note across words by cut and paste and by drag, both ways", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-  const after = (editor: Editor, text: string) => {
-    let at = -1;
-    editor.state.doc.descendants((node, position) => {
-      const index = node.isText ? node.text!.indexOf(text) : -1;
-      if (at < 0 && index >= 0) at = position + index + text.length;
-    });
-    expect(at).toBeGreaterThan(0);
-    return at;
-  };
-  const drag = (editor: Editor, to: number) => {
-    selectCommand(editor);
-    const { view } = editor;
-    const transfer = new DataTransfer();
-    const event = (type: string, position: number, offset: number) => {
-      const box = view.coordsAtPos(position);
-      view.dom.dispatchEvent(
-        new DragEvent(type, {
-          dataTransfer: transfer,
-          bubbles: true,
-          cancelable: true,
-          clientX: box.left + offset,
-          clientY: (box.top + box.bottom) / 2,
-        }),
-      );
-    };
-    event("dragstart", view.state.selection.from, 2);
-    event("drop", to, -1);
-  };
   // The review's probe, and an ordinary note beside them.
   for (const note of [
     String.raw`\marginpar{R}`,
@@ -197,6 +201,48 @@ it("moves a locked note across words by cut and paste and by drag, both ways", a
     await expect.poll(() => source).toBe(document(`One${note} word end.`));
     drag(editor, after(editor, " word end"));
     await expect.poll(() => source).toBe(document(`One word end${note}.`));
+    await _cleanupFixture0(_fixture);
+  }
+});
+
+it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  // A drag moves only the chip: the words it crosses keep their spelling, spaces and comments.
+  for (const between of [String.raw`\textit{word}`, "two   words", "two % hidden\nwords"]) {
+    const editor = await mount(_fixture, `One\\todo{x} ${between} end.`, false, "todonotes");
+    drag(editor, after(editor, " end"));
+    await expect.poll(() => source).toBe(document(`One ${between} end\\todo{x}.`, "todonotes"));
+    await _cleanupFixture0(_fixture);
+  }
+  // A cut note takes its own comment along, and pasting it back writes the comment once.
+  const note = "\\marginpar{R % title\ntext}";
+  let editor = await mount(_fixture, `One${note} word end.`);
+  selectCommand(editor);
+  const cut = clipboard(editor, "cut");
+  await expect.poll(() => source).toBe(document("One word end."));
+  editor.commands.setTextSelection(after(editor, "One word end"));
+  clipboard(editor, "paste", cut);
+  await expect.poll(() => source).toBe(document(`One word end${note}.`));
+  await _cleanupFixture0(_fixture);
+  // A box cut from before a citation goes whole, and bold or italic text pastes before it.
+  editor = await mount(_fixture, String.raw`See\mbox{X}\cite{X} here.`);
+  selectCommand(editor);
+  clipboard(editor, "cut");
+  await expect.poll(() => source).toBe(document(String.raw`See\cite{X} here.`));
+  await _cleanupFixture0(_fixture);
+  for (const [tag, command] of [
+    ["strong", "textbf"],
+    ["em", "emph"],
+  ] as const) {
+    editor = await mount(_fixture, String.raw`See \mbox{X} here.`);
+    editor.commands.setTextSelection(after(editor, "See "));
+    const transfer = new DataTransfer();
+    transfer.setData("text/html", `<${tag}>Word</${tag}>`);
+    transfer.setData("text/plain", "Word");
+    clipboard(editor, "paste", transfer);
+    await expect.poll(() => source).toBe(document(`See \\${command}{Word}\\mbox{X} here.`));
     await _cleanupFixture0(_fixture);
   }
 });

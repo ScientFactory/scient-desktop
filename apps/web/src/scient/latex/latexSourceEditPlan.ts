@@ -65,13 +65,25 @@ export function createLatexEditorSourceSnapshot(
   };
 }
 
+const letter = (code: number) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+/** Whether the offset falls after a command's backslash or between letters of its name. */
+function insideCommandName(source: string, offset: number): boolean {
+  let start = offset;
+  while (start > 0 && letter(source.charCodeAt(start - 1))) start--;
+  let slashes = 0;
+  while (start - slashes > 0 && source[start - slashes - 1] === "\\") slashes++;
+  return slashes % 2 === 1 && (start === offset || letter(source.charCodeAt(offset)));
+}
+
 function safeBoundary(source: string, offset: number): boolean {
   if (offset <= 0 || offset >= source.length) return true;
   const before = source.charCodeAt(offset - 1);
   const after = source.charCodeAt(offset);
   return !(
     (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) ||
-    (before === 13 && after === 10)
+    (before === 13 && after === 10) ||
+    insideCommandName(source, offset)
   );
 }
 

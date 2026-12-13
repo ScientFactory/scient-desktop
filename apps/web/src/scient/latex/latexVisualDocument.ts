@@ -1,5 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
+import {
+  latexPatchesBesidePieces,
+  latexPieceMovePatches,
+  latexPieceOnlySource,
+} from "./latexPieceMoves";
 import { latexBlockInsertion, latexParagraphSplice } from "./latexParagraphSplice";
 import {
   introducesLatexParagraphDirection,
@@ -325,6 +330,13 @@ function isLockedLatexNote(node: JSONContent): boolean {
 /** A locked atom or note: cut, pasted and dragged whole, never changed inside. */
 export function isLatexMovablePiece(node: JSONContent): boolean {
   return guardedAtom(node) || isLockedLatexNote(node);
+}
+
+/** The source of every movable piece in the nodes. */
+function movablePieces(nodes: readonly JSONContent[]): string[] {
+  return nodes.flatMap((node) =>
+    isLatexMovablePiece(node) ? [String(node.attrs?.raw ?? "")] : movablePieces(node.content ?? []),
+  );
 }
 
 /** A locked note or Beamer piece: an edit never changes one inside. */
@@ -1301,7 +1313,14 @@ function preserveSourceComments(
   replacement: string,
   eol: string,
   following: string,
+  pieces: readonly string[] = [],
 ): string {
+  // A removed piece takes the comments inside it along.
+  for (const piece of new Set(pieces)) {
+    if (!piece.includes("%")) continue;
+    let extra = original.split(piece).length - replacement.split(piece).length;
+    while (extra-- > 0) original = original.replace(piece, "");
+  }
   if (!original.includes("%") && !replacement.includes("%")) return replacement;
   const existing = new Map<string, number>();
   const replacementRanges = latexCommentRanges(replacement);
@@ -12212,6 +12231,26 @@ function minimallyPatchedBlock(
   if (!oldUnits) return null;
   const nextUnits = inlineEditorUnits(next.content ?? []);
   const keys = nextUnits.map(latexVisualNodeSignature);
+  // A piece cut, pasted or dragged changes only its own bytes, or nothing is written.
+  const pieceOnly = latexPieceOnlySource(
+    block.source,
+    { from, to },
+    oldUnits,
+    nextUnits,
+    keys,
+    isLatexMovablePiece,
+    (candidate) =>
+      [false, true].some((literal) => {
+        const units = blockInlineSourceUnits(
+          block,
+          candidate.slice(from, to + candidate.length - block.source.length),
+          from,
+          literal,
+        );
+        return units?.length === keys.length && units.every((unit, i) => unit.key === keys[i]);
+      }),
+  );
+  if (pieceOnly !== undefined) return pieceOnly;
   let prefix = 0;
   while (prefix < oldUnits.length && prefix < keys.length && oldUnits[prefix]!.key === keys[prefix])
     prefix++;
@@ -12509,6 +12548,7 @@ function minimallyPatchedBlock(
             inserted,
             block.source.includes("\r\n") ? "\r\n" : "\n",
             block.source.slice(end),
+            movablePieces(oldUnits.slice(prefix, oldEnd).map((unit) => unit.node)),
           );
           const candidate = before + delimiter + preserved + block.source.slice(end);
           // The block classifier trims boundary whitespace when reopening source.
@@ -13288,7 +13328,7 @@ function splitAroundLockedCaptions(
  * Whether a published edit leaves every locked span byte for byte, and still read as the
  * same call: no patch inside it, no letters joining a final control word, no new token
  * filling an empty optional slot and no backslash before it. With `whole`, a located atom
- * may also go whole; the planner reads back whatever the edit puts in its place.
+ * may also go whole, when the patch does not write it back.
  */
 function keepsLockedSpans(
   spans: readonly LatexLockedSpan[],
@@ -13302,7 +13342,8 @@ function keepsLockedSpans(
     let shift = 0;
     for (const patch of patches) {
       const covers = patch.start < patch.end && patch.start <= span.from && span.to <= patch.end;
-      if (whole && span.atom && covers) return true;
+      // An atom that goes whole leaves; one written back inside a wider patch is refused.
+      if (whole && span.atom && covers && !patch.replacement.includes(span.raw)) return true;
       if (
         patch.start === patch.end
           ? patch.start > span.from && patch.start < span.to
@@ -13406,14 +13447,17 @@ export function applyLatexVisualDocumentChange(
         () => {
           const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
           if (!change) return null;
+          const spans = lockedSourceSpans(projection);
+          // A patch's edges never fall inside a locked piece.
           const patches =
             change.edit.source === projection.source
-              ? splitAroundLockedCaptions(projection, change.edit.patches)
+              ? latexPatchesBesidePieces(
+                  source,
+                  splitAroundLockedCaptions(projection, change.edit.patches),
+                  spans.filter((span) => span.atom),
+                )
               : change.edit.patches;
-          if (
-            !keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source, true)
-          )
-            return null;
+          if (!keepsLockedSpans(spans, patches, source, change.source, true)) return null;
           // A referenced label that stays keeps what numbers it.
           if (
             change.edit.source === source &&
@@ -13994,6 +14038,7 @@ function planLatexVisualDocumentChange(
     replacement,
     eol,
     source.slice(to),
+    movablePieces(oldChanged.map((block) => block.node)),
   );
   // A lifted or joined list item keeps its comments in place or not at all.
   if (!deletion && authoredParagraphs.length && withComments !== replacement) return null;
@@ -14182,11 +14227,14 @@ function planLatexVisualDocumentChange(
             serialized[index]!,
             eol,
             source.slice(block.to),
+            movablePieces([block.node]),
           );
           const patch = latexOwnedSourcePatch(source, block.from, block.to, value);
           return patch ? [patch] : [];
         })
-      : (latexWrappingPatches(source, from, to, replacement) ?? (bodyPatch ? [bodyPatch] : []));
+      : (latexPieceMovePatches(source, from, to, replacement, movablePieces(previousNodes)) ??
+        latexWrappingPatches(source, from, to, replacement) ??
+        (bodyPatch ? [bodyPatch] : []));
   const edit: LatexSourceEdit = {
     source,
     patches: [...preamblePatches, ...bodyPatches],
