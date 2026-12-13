@@ -1192,8 +1192,16 @@ function withLock(source: string, shape: Container): Record<string, unknown> {
 
 /** Locked overlay source in document order: pieces, atoms, wrappers and locked containers. */
 export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
+  return lockWalk(nodes).locks;
+}
+
+/** The locks, and the text between each lock and the next: `text[i]` follows `locks[i - 1]`. */
+function lockWalk(nodes: readonly JSONContent[]) {
   const locks: string[] = [];
+  const text: string[] = [];
   const visit = (node: JSONContent) => {
+    if (node.type === "text") text[locks.length] = (text[locks.length] ?? "") + node.text;
+    else if (node.content) text[locks.length] = (text[locks.length] ?? "") + "\n";
     if (node.type === "latexRichPreview" && node.attrs?.kind === "beamer")
       locks.push(`piece:${node.attrs.raw}`);
     else if (node.type === "latexInlineCommand" && node.attrs?.name === LATEX_BEAMER_ATOM)
@@ -1218,7 +1226,32 @@ export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
     }
   };
   nodes.forEach(visit);
-  return locks;
+  return { locks, text: Array.from({ length: locks.length + 1 }, (_, index) => text[index] ?? "") };
+}
+
+/** Whether text left one stretch between locks and came back in another: a lock moved past it. */
+function textCrossesLock(before: readonly string[], after: readonly string[]): boolean {
+  const changes = before.map((old, index) => {
+    const next = after[index] ?? "";
+    let start = 0;
+    while (start < old.length && start < next.length && old[start] === next[start]) start++;
+    let end = 0;
+    while (
+      end < old.length - start &&
+      end < next.length - start &&
+      old[old.length - 1 - end] === next[next.length - 1 - end]
+    )
+      end++;
+    return {
+      removed: old.slice(start, old.length - end).trim(),
+      inserted: next.slice(start, next.length - end),
+    };
+  });
+  return changes.some(
+    ({ removed }, index) =>
+      removed !== "" &&
+      changes.some((other, at) => at !== index && other.inserted.includes(removed)),
+  );
 }
 
 /**
@@ -1250,7 +1283,7 @@ function itemLocks(node: JSONContent): string[] {
 
 /**
  * Whether an edit from `before` to `after` keeps every lock: the same locks in the same order and
- * number, and no unchanged block moved across one. Typing, formatting and splitting that would
+ * number, and no unchanged block or surviving text moved across one. Typing, formatting and splitting that would
  * drop, copy or reorder an overlay command, wrapper, piece or locked container are refused.
  */
 export function latexBeamerLocksRetained(
@@ -1258,10 +1291,13 @@ export function latexBeamerLocksRetained(
   after: readonly JSONContent[],
   signature: (node: JSONContent) => string,
 ): boolean {
-  const old = latexBeamerLocks(before);
-  const next = latexBeamerLocks(after);
+  const walked = lockWalk(before);
+  const walk = lockWalk(after);
+  const old = walked.locks;
+  const next = walk.locks;
   if (old.length !== next.length || old.some((lock, index) => lock !== next[index])) return false;
   if (!old.length) return true;
+  if (textCrossesLock(walked.text, walk.text)) return false;
   const sides = (nodes: readonly JSONContent[]) => {
     const found = new Map<string, number[]>();
     let side = 0;

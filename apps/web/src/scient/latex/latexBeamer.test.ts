@@ -951,6 +951,21 @@ describe("locked overlays survive every edit", () => {
     fidelity(source, ["YB", "ZB"]);
   });
 
+  it("refuses moving an overlay command past text in its paragraph", () => {
+    for (const atom of ["\\pause", "\\onslide<2>", "\\alt<2>{X}{Y}"]) {
+      const source = inFrame(`A${atom} B`);
+      expect(
+        editSlide(source, (nodes) => {
+          const [before, command, after] = firstParagraph(nodes).content!;
+          firstParagraph(nodes).content = [{ ...before!, text: "A B" }, command!];
+          expect(after!.text).toBe(" B");
+        }),
+        atom,
+      ).toBeNull();
+      expect(save(source, retype(" B", " C")), atom).toBe(source.replace(" B", " C"));
+    }
+  });
+
   it("refuses deleting a frame with an overlay specification", () => {
     const source = deck(
       "\\begin{frame}<2->[t]{X}Body\\end{frame}\n\n\\begin{frame}Other\\end{frame}",
