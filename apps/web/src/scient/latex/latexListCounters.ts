@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { maskLatexSource } from "./latexSourceSyntax";
 
 /**
@@ -109,4 +110,28 @@ export function latexCounterStepStyle(change: LatexCounterChange, cssCounter: st
 /** The item's counter step, rendered as its inline style. */
 export function latexCounterStepAttributes(value: unknown): Record<string, string> {
   return typeof value === "string" && value ? { style: value } : {};
+}
+
+const LIST_PRESENTATION: Readonly<Record<string, readonly string[]>> = {
+  orderedList: ["latexExamList", "latexListNumbers"],
+  bulletList: ["latexExamList", "latexListNumbers"],
+  listItem: ["latexCounterStep", "latexExamItem"],
+};
+
+/**
+ * The attributes of a list or item that the parsed source decides and that differ from `node`'s:
+ * its exam kind and labels, number visibility, counter step and exam opening. Null when they agree.
+ */
+export function latexListPresentation(
+  node: JSONContent,
+  parsed: JSONContent,
+): Record<string, unknown> | null {
+  if (node.type !== parsed.type) return null;
+  let changed: Record<string, unknown> | null = null;
+  for (const key of LIST_PRESENTATION[node.type ?? ""] ?? []) {
+    const next = parsed.attrs?.[key] ?? null;
+    if (JSON.stringify(node.attrs?.[key] ?? null) !== JSON.stringify(next))
+      (changed ??= {})[key] = next;
+  }
+  return changed;
 }

@@ -101,14 +101,25 @@ function select(editor: Editor, from: number, to = from) {
 const exam = (body: string) =>
   `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n${body}\n\\end{questions}\n\\end{document}\n`;
 
-it("deletes a whole item after a counter command that numbers it", async () => {
+/** The inline counter style of the item that shows `text`. */
+const stepOf = (editor: Editor, text: string) =>
+  [...editor.view.dom.querySelectorAll("li")]
+    .find((item) => item.textContent?.includes(text))
+    ?.getAttribute("style") ?? null;
+
+it.each([
+  ["\\setcounter{question}{5}", /counter-set: \S+ 6/u],
+  ["\\addtocounter{question}{3}", /counter-increment: \S+ 4/u],
+])("deletes a whole item after %s and numbers the next from the source", async (command, step) => {
   await using stack = new AsyncDisposableStack();
-  const original = exam("\\setcounter{question}{5}\n\\question Beta\n\\question Gamma");
+  const original = exam(`${command}\n\\question Beta\n\\question Gamma`);
   const editor = await mount(stack, original);
   // From the start of Beta to the start of Gamma: the whole item.
   select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
   await userEvent.keyboard("{Delete}");
-  await vi.waitFor(() => expect(latest).toBe(exam("\\setcounter{question}{5}\n\\question Gamma")));
+  await vi.waitFor(() => expect(latest).toBe(exam(`${command}\n\\question Gamma`)));
+  // The counter now numbers Gamma, as a fresh reading of the saved source does.
+  await vi.waitFor(() => expect(stepOf(editor, "Gamma")).toMatch(step));
 });
 
 it("makes a new item on Enter after a counter command in the item before", async () => {
@@ -122,6 +133,9 @@ it("makes a new item on Enter after a counter command in the item before", async
       exam("\\question Alpha\\stepcounter{question}Beta\n\\question Z\n\\question Gamma"),
     ),
   );
+  // The step after Beta now numbers the new item; Gamma follows it by one.
+  await vi.waitFor(() => expect(stepOf(editor, "Z")).toMatch(/counter-increment: \S+ 2/u));
+  expect(stepOf(editor, "Gamma")).toBeNull();
 });
 
 it("deletes a selected counter piece inside a question as it does outside a list", async () => {
@@ -164,9 +178,15 @@ it.each([
   await using stack = new AsyncDisposableStack();
   const original = exam(body);
   const editor = await mount(stack, original);
-  select(editor, position(editor, body.includes("Two") ? "Two" : "Beta"));
+  const word = body.includes("Two") ? "Two" : "Beta";
+  select(editor, position(editor, word));
   await userEvent.keyboard("{Tab}");
   await vi.waitFor(() => expect(latest).toBe(exam(tabbed)));
+  // The new level is a list Visual can save typing into, key by key.
+  await userEvent.keyboard("Z");
+  await vi.waitFor(() => expect(latest).toBe(exam(tabbed.replace(word, `${word}Z`))));
+  await userEvent.keyboard("Y");
+  await vi.waitFor(() => expect(latest).toBe(exam(tabbed.replace(word, `${word}ZY`))));
 });
 
 it("deletes a selected counter piece outside a list", async () => {

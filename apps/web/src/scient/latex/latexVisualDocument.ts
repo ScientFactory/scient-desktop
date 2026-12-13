@@ -189,6 +189,7 @@ import {
   latexCounterChange,
   latexCounterChangeThen,
   latexCounterStepStyle,
+  latexListPresentation,
   latexEnumerateCounter,
   withinLatexEnumerate,
 } from "./latexListCounters";
@@ -10648,11 +10649,20 @@ export function adoptLatexVisualContent(
     const ownsListRanges =
       ["bulletList", "orderedList", "listItem"].includes(value.type ?? "") &&
       value.attrs?.sourceMeta !== native.attrs?.sourceMeta;
-    if (!children && !ownsListRanges) return value;
+    // What a list shows is read from the source with its ranges: an exam kind, counter steps,
+    // number visibility and an item's opening, never the value from before the edit.
+    const presentation = latexListPresentation(value, native);
+    if (!children && !ownsListRanges && !presentation) return value;
     return {
       ...value,
-      ...(ownsListRanges
-        ? { attrs: { ...value.attrs, sourceMeta: native.attrs?.sourceMeta } }
+      ...(ownsListRanges || presentation
+        ? {
+            attrs: {
+              ...value.attrs,
+              ...presentation,
+              ...(ownsListRanges ? { sourceMeta: native.attrs?.sourceMeta } : {}),
+            },
+          }
         : {}),
       ...(children ? { content: children } : {}),
     };
