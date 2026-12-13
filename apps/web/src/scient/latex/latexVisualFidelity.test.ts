@@ -385,12 +385,29 @@ describe("text next to a control word", () => {
           block.content![1]!.text = "Xtest";
         });
         expect(changed).toBe(document(typed, preamble));
-        // A typed space would be skipped too, so it is refused rather than lost.
-        expect(
-          edit(source, (block) => {
-            block.content![1]!.text = " test";
-          }),
-        ).toBeNull();
+      }
+      // The review's probe: a space typed after the skipped one is saved so that it prints,
+      // keeping the bytes already there.
+      for (const [body, typed, atom] of [
+        ["A \\foo test.", "A \\foo {} andtest.", "\\foo "],
+        ["A \\LaTeX test.", "A \\LaTeX {} andtest.", "\\LaTeX "],
+        ["A \\LaTeX\ttest.", "A \\LaTeX\t{} andtest.", "\\LaTeX\t"],
+        // Deleting the word before a space leaves that space printing.
+        ["A \\LaTeX and test.", "A \\LaTeX {} test.", "\\LaTeX "],
+      ] as const) {
+        const source = document(body, preamble);
+        const changed = edit(source, (block) => {
+          block.content![2]!.text = block.content![2]!.text!.replace(/^(?:and )?test/u, (word) =>
+            word === "test" ? " andtest" : " test",
+          );
+        });
+        expect(changed, body).toBe(document(typed, preamble));
+        // Reopened, the typed space is shown after the drawn macro.
+        expect(firstBlock(changed!).content!.map((node) => node.text ?? node.attrs?.raw)).toEqual([
+          "A ",
+          atom,
+          typed.slice(typed.indexOf("{}") + 2),
+        ]);
       }
       expect(firstBlock(document("\\foo\\ test", preamble)).content![1]!.text).toBe(" test");
       const changed = edit(document("\\foo{} test", preamble), (block) => {

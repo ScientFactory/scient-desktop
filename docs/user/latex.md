@@ -732,8 +732,8 @@ counts as loaded. `\figurename`, `\tablename` and the other English names show
 their text, or the text your preamble gives them; under another document language
 they stay pieces. `\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/` and `\-` print as they do
 in the PDF. As in the PDF, the space after a command name is skipped: with
-`\newcommand{\foo}{Foo}`, `\foo test` reads "Footest". Typing a space there is
-refused, since the PDF would skip it too; write `\foo{} test` in Source. A preamble command with arguments whose definition is plain text, such
+`\newcommand{\foo}{Foo}`, `\foo test` reads "Footest". A space typed there is
+saved as `\foo {} test`, so that it prints. A preamble command with arguments whose definition is plain text, such
 as `\newcommand{\en}[1]{\textenglish{#1}}`, shows its text in place, protected
 like a piece; `\lr{…}` and `\rl{…}` set their text left to right or right to left.
 A definition with an optional argument or one Visual cannot read keeps the call as

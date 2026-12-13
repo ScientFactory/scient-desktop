@@ -980,6 +980,9 @@ const LATEX_CONTROL_WORD = /^\\([A-Za-z]+)(?![\p{L}\p{M}])/u;
 const ENDS_WITH_CONTROL_WORD = /(?:^|[^\\])(?:\\\\)*\\[A-Za-z]+$/u;
 /** Text that would extend a control word written before it, or be eaten as its delimiter. */
 const CONTROL_WORD_CONTINUATION = /^[\p{L}\p{M}\t\r\n ]/u;
+/** Source ending in a control word and the spaces TeX skips after it. */
+const ENDS_WITH_SKIPPED_SPACE =
+  /(?:^|[^\\])(?:\\\\)*\\[A-Za-z]+(?:[\t ]+(?:\r?\n[\t ]*)?|\r?\n[\t ]*)$/u;
 
 function textNode(text: string, marks: readonly string[]): JSONContent | null {
   if (!text) return null;
@@ -11618,20 +11621,27 @@ function minimallyPatchedBlock(
           const renamed = /^(\\[A-Za-z]+)\{\}$/u.exec(inserted);
           if (commandPart && replaced && renamed) inserted = renamed[1]! + replaced[1]!;
           const before = block.source.slice(0, start);
+          // A space typed after the spaces TeX skips would be skipped too: {} makes it print
+          // (\LaTeX test with " and" typed before "test" becomes \LaTeX {} andtest).
+          const skippedSpace =
+            ENDS_WITH_SKIPPED_SPACE.test(before) &&
+            /^[\t ]/u.test(inserted + block.source.slice(end));
           // Inserted or remaining text must not extend a control word: \foo test
           // without its space would run \footest.
           // Deleting punctuation between a control word and a letter leaves the
           // space TeX expects ({\bf!Bold} becomes {\bf Bold}); elsewhere braces end the name.
-          const delimiter = !(
-            ENDS_WITH_CONTROL_WORD.test(before) &&
-            CONTROL_WORD_CONTINUATION.test(inserted + block.source.slice(end))
-          )
-            ? ""
-            : !inserted &&
-                /\S/u.test(block.source.slice(start, end)) &&
-                !/^\s/u.test(block.source.slice(end))
-              ? " "
-              : "{}";
+          const delimiter = skippedSpace
+            ? "{}"
+            : !(
+                  ENDS_WITH_CONTROL_WORD.test(before) &&
+                  CONTROL_WORD_CONTINUATION.test(inserted + block.source.slice(end))
+                )
+              ? ""
+              : !inserted &&
+                  /\S/u.test(block.source.slice(start, end)) &&
+                  !/^\s/u.test(block.source.slice(end))
+                ? " "
+                : "{}";
           if (delimiter && !delimit) continue;
           const preserved = preserveSourceComments(
             block.source.slice(start, end),

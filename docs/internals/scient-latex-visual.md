@@ -717,8 +717,9 @@ or the document's own literal `\renewcommand`) and `LATEX_KERNEL_TEXT`
 a non-English babel/polyglossia language or a localizing package the name is a
 source piece. Zero-argument prose macros and these kernel-text atoms hold the
 spaces and single line end TeX skips after a control word (`skippedSpacesEnd`,
-shared with `sourcePieceAt`), so the following text reads as printed; a typed
-space there no longer reprojects and is refused. `delimitedUrlAt` reads `\url|…|` as a piece when the `url`
+shared with `sourcePieceAt`), so the following text reads as printed. A typed
+space after such skipped spaces gets a `{}` delimiter after the kept bytes
+(`ENDS_WITH_SKIPPED_SPACE`), so it prints and reprojects. `delimitedUrlAt` reads `\url|…|` as a piece when the `url`
 package is loaded and the preamble does not define `\url`. Retained atoms in `inlineSourceUnits` are matched by raw
 bytes and then by the marks where they stand (`retainedAtom`), so `\/` in
 `{\it …}` and after it map to their own nodes. The `\lr`/`\rl` direction marks
