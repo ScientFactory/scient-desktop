@@ -11842,10 +11842,15 @@ function planLatexVisualDocumentChange(
         return latexAuthoredHeadingSource(node)?.replace(/\r?\n/gu, eol) ?? null;
       // No narrow patch: writing an edited block anew would respell its untouched source, and
       // a heading, quote or list made into other blocks would lose its label, marker or wrapper.
+      // A quote lifted to its one paragraph loses only the wrapper the lift removes.
+      const lifted =
+        previousBlock?.node.type === "blockquote" &&
+        previousBlock.node.content?.length === 1 &&
+        latexVisualNodeSignature(previousBlock.node.content[0]!) === latexVisualNodeSignature(node);
       if (
         previousBlock &&
         (SOURCE_WRAPPERS.has(previousBlock.node.type ?? "")
-          ? previousBlock.node.type !== node.type || respellsProse(previousBlock)
+          ? (previousBlock.node.type !== node.type && !lifted) || respellsProse(previousBlock)
           : respellsProse(previousBlock) &&
             (node.type === previousBlock.node.type ||
               nodeText(node).includes(nodeText(previousBlock.node))))
