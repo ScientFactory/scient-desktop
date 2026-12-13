@@ -11494,15 +11494,27 @@ function joinedListParagraphSource(
   blocks: readonly LatexVisualSourceBlock[],
   next: JSONContent,
   claimed: Set<number>,
+  join?: {
+    /** The paragraph's own item: its tokens may be used. */
+    readonly own: readonly LatexVisualSourceBlock[];
+    /** Items no longer in the list: a join takes at least one token from one of them. */
+    readonly gone: ReadonlySet<LatexVisualSourceBlock>;
+  },
 ): string | null {
   if (next.type !== "paragraph") return null;
   const desired = inlineEditorUnits(next.content ?? []);
-  if (!desired.length) return "\\par";
+  if (!desired.length) return join ? null : "\\par";
   const units = blocks.flatMap((block) =>
     block.node.type === "paragraph"
-      ? (blockInlineSourceUnits(block) ?? []).map((unit) => ({ ...unit, source: block.source }))
+      ? (blockInlineSourceUnits(block) ?? []).map((unit) => ({
+          ...unit,
+          source: block.source,
+          block,
+        }))
       : [],
   );
+  const usable = (unit: (typeof units)[number]) =>
+    !join || join.own.includes(unit.block) || join.gone.has(unit.block);
   const firstKey = latexVisualNodeSignature(desired[0]!);
   for (let start = 0; start < units.length; start++) {
     if (units[start]!.key !== firstKey || claimed.has(start)) continue;
@@ -11519,7 +11531,7 @@ function joinedListParagraphSource(
       )
         at++;
       const unit = units[at++];
-      if (!unit || unit.key !== key || claimed.has(at - 1)) {
+      if (!unit || unit.key !== key || claimed.has(at - 1) || !usable(unit)) {
         valid = false;
         break;
       }
@@ -11536,6 +11548,8 @@ function joinedListParagraphSource(
         unit.source.slice(unit.from, unit.to);
       wrappers = unit.wrappers;
     }
+    if (valid && join && !units.slice(start, at).some((unit) => join.gone.has(unit.block)))
+      valid = false;
     if (valid) {
       for (let index = start; index < at; index++) claimed.add(index);
       return value + "}".repeat(wrappers.length);
@@ -11649,6 +11663,12 @@ function serializeLosslessList(
   const sameOrigin = (item: JSONContent, other: JSONContent) =>
     other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from &&
     other.attrs?.sourceMeta?.source === item.attrs?.sourceMeta?.source;
+  // Paragraphs of items no longer in the list: what a join of two items takes its text from.
+  const gone = new Set(
+    meta.items
+      .filter((range) => !(node.content ?? []).some((item) => owns(item, range)))
+      .flatMap((range) => authoredListParagraphs(range.blocks)),
+  );
   for (const range of meta.items) {
     const descendants = (node.content ?? []).flatMap((item, index) =>
       owns(item, range) ? [{ item, index }] : [],
@@ -11772,7 +11792,14 @@ function serializeLosslessList(
               ? display
               : block && ["bulletList", "orderedList"].includes(child.type ?? "")
                 ? serializeLosslessList(child, block.node, undefined, setup)
-                : (joinedListParagraphSource(authoredParagraphs, child, claimedUnits) ??
+                : // Typed text changes its own paragraph: another item's equal text is
+                  // never its source, unless that item was joined into this one.
+                  (joinedListParagraphSource(
+                    authoredParagraphs,
+                    child,
+                    claimedUnits,
+                    block ? { own: authoredListParagraphs(range!.blocks), gone } : undefined,
+                  ) ??
                   (block
                     ? patchedChildBlock(block, child, setup)
                     : serializeLatexVisualBlock(child)));

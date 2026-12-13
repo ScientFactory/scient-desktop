@@ -327,6 +327,34 @@ describe("exam questions, parts and choices", () => {
     );
   });
 
+  it("types into its own paragraph, never taking another item's equal text", () => {
+    expect(
+      apply(
+        exam(
+          "\\begin{questions}\n\\question Alpha BetaZ\n\\question Alpha   Beta\n\\end{questions}",
+        ),
+        (content) => {
+          const paragraph = listOf(content).content![1]!.content![0]!;
+          paragraph.content = [{ type: "text", text: "Alpha BetaZ" }];
+        },
+      ),
+    ).toBe(
+      exam(
+        "\\begin{questions}\n\\question Alpha BetaZ\n\\question Alpha   BetaZ\n\\end{questions}",
+      ),
+    );
+    const marked = exam(
+      "\\begin{questions}\n\\question Alpha \\emph{Beta}Z\n\\question Alpha \\textit{Beta}X\n\\end{questions}",
+    );
+    expect(
+      apply(marked, (content) => {
+        const paragraph = listOf(content).content![1]!.content![0]!;
+        const last = paragraph.content!.at(-1)!;
+        last.text = last.text!.replace(/X$/u, "Z");
+      }),
+    ).toBe(marked.replace("\\textit{Beta}X", "\\textit{Beta}Z"));
+  });
+
   it("gives an item that opens with a formula an empty first line that writes nothing", () => {
     const source = exam(
       "\\begin{questions}\n\\question\n\\begin{equation*}\n  x=1\n\\end{equation*}\nSolve it.\n\\end{questions}",
