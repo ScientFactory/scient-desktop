@@ -740,6 +740,37 @@ describe("keyboard popups with the formatting row hidden", () => {
     });
   });
 
+  // After an outside edit, an undo whose change that edit had removed only moved the caret off
+  // the link, and Remove disappeared. Remove belongs to the link Cmd+K opened on, and removes it.
+  it("keeps Remove for Cmd+K's link when an undo only moves the caret", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { controller, view } = await mountDocumentPane(
+      resources,
+      { width: 800, height: 580 },
+      "See [old](https://old.io) today.",
+      { expanded: true },
+    );
+    await act(() => view.dispatch(view.state.tr.insertText("X", textAt(view, "today"))));
+    await applyAgentEdit(controller, (local) => local.replace("https://old.io", "https://new.io"));
+    const source = () => controller.session.session.draftSource.trimEnd();
+    expect(source()).toBe("See [old](https://new.io) Xtoday.");
+    await select(view, textAt(view, "old") + 1);
+    await act(() => controller.requestLinkEdit());
+    const field = "input[aria-label='Link destination']";
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+    const remove = () =>
+      [...popupOf(field)!.querySelectorAll("button")].find(
+        (button) => button.textContent === "Remove",
+      );
+    expect(remove()).toBeTruthy();
+    await act(() => undo(view.state, view.dispatch));
+    expect(source()).toBe("See [old](https://new.io) Xtoday.");
+    expect(view.state.selection.from).not.toBe(textAt(view, "old") + 1);
+    expect(remove()?.disabled).toBe(false);
+    await act(() => remove()!.click());
+    expect(source()).toBe("See old Xtoday.");
+  });
+
   // A selection taller than the panel put Cmd+K's field below the window, still taking keys.
   it("keeps Cmd+K's field in the panel for a selection taller than it", async () => {
     await using resources = new AsyncDisposableStack();

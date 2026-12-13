@@ -935,6 +935,9 @@ function LinkEditorPopup({
   const messages = useMessages();
   const [href, setHref] = useState("");
   const [open, setOpen] = useState(false);
+  // Remove acts on the text the editor opened on, so it shows while that is a link, even after
+  // an undo that only moves the caret away.
+  const [onLink, setOnLink] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFromEditorRef = useRef(false);
   const returnFocusRef = useRef(false);
@@ -974,6 +977,7 @@ function LinkEditorPopup({
           openedFromEditorRef.current = details.reason === "imperative-action";
           returnFocusRef.current = false;
           setHref(controller.currentLink()?.href ?? "");
+          setOnLink(active);
           return;
         }
         if (details.reason === "outside-press" || details.reason === "focus-out") {
@@ -1010,7 +1014,7 @@ function LinkEditorPopup({
           <form className="flex flex-col gap-2" onSubmit={submit}>
             <div className="flex items-center justify-between px-1">
               <PopoverTitle size="compact">{messages(WRITING_COMMAND_LABELS.link)}</PopoverTitle>
-              {active ? (
+              {onLink ? (
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline disabled:pointer-events-none disabled:opacity-64"
