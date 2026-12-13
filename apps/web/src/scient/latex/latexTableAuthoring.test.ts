@@ -788,3 +788,100 @@ describe("row break options after a comment", () => {
     expect(result).toBe(source.replace("\nA&B", "\nX&B"));
   });
 });
+/** A toolbar operation that must be refused, leaving the source as it was. */
+function refused(
+  source: string,
+  action: LatexTableAction,
+  bounds = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 },
+) {
+  const raw = String(tableOf(projectLatexVisualDocument(source).content).attrs!.raw);
+  const result = editLatexTable(raw, bounds, action);
+  expect(result).toHaveProperty("error");
+  return "error" in result ? result.error : "";
+}
+
+describe("structural changes TeX would read differently", () => {
+  const first = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 };
+  const secondRow = { firstRow: 1, lastRow: 1, firstColumn: 0, lastColumn: 0 };
+  it.each([
+    ["a bracket", r`\begin{tabular}{ll}A & B\\C & [West]\\\end{tabular}`],
+    ["a star", r`\begin{tabular}{ll}A & B\\C & *D\\\end{tabular}`],
+  ])("refuses to move or delete a column that puts %s after a row break", (_name, body) => {
+    const source = document(body);
+    refused(source, { kind: "column-structure", operation: "next" }, first);
+    refused(source, { kind: "column-structure", operation: "delete" }, first);
+  });
+
+  it("refuses to move a row that starts with a bracket after a row break", () => {
+    const source = document(r`\begin{tabular}{l}[x]\\A\\\end{tabular}`);
+    expect(open(source).table.attrs?.rows).toEqual([["[x]"], ["A"]]);
+    refused(source, { kind: "row", operation: "next" }, first);
+    refused(source, { kind: "row", operation: "previous" }, secondRow);
+  });
+
+  it("moves a column and keeps a comment after a separator in its slot", () => {
+    const source = document("\\begin{tabular}{ll}A & % next\n B\\\\C&D\\\\\\end{tabular}");
+    expect(control(source, { kind: "column-structure", operation: "next" }, first)).toBe(
+      document("\\begin{tabular}{ll}B & % next\n A\\\\D&C\\\\\\end{tabular}"),
+    );
+  });
+
+  it("refuses to recolor a cell holding literal code or a comment", () => {
+    const verb = document(r`\begin{tabular}{ll}\verb|x| & B\\\end{tabular}`);
+    refused(verb, { kind: "foreground", scope: "cell", color: "red" }, first);
+    refused(verb, { kind: "background", scope: "row", color: "red" }, first);
+    const comment = document("\\begin{tabular}{ll}A% note\n & B\\\\\\end{tabular}");
+    refused(comment, { kind: "foreground", scope: "cell", color: "red" }, first);
+  });
+
+  it("refuses to recolor a cell the caller shows locked", () => {
+    const source = document(
+      r`\begin{tabular}{ll}\makecell{a\\b} & B\\\end{tabular}`,
+      "\\usepackage{makecell}",
+    );
+    const raw = String(tableOf(projectLatexVisualDocument(source).content).attrs!.raw);
+    const locked = (cell: string) => cell.includes("makecell");
+    expect(
+      editLatexTable(raw, first, { kind: "background", scope: "cell", color: "red" }, { locked }),
+    ).toHaveProperty("error");
+    expect(
+      editLatexTable(
+        raw,
+        { ...first, firstColumn: 1, lastColumn: 1 },
+        { kind: "background", scope: "cell", color: "red" },
+        { locked },
+      ),
+    ).toEqual({ source: raw.replace("& B", "& \\cellcolor{red}B") });
+  });
+});
+
+describe("rules a structural change cannot rewrite", () => {
+  const first = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 };
+  it("refuses column changes under a per-column \\hhline", () => {
+    const source = document(
+      r`\begin{tabular}{ll}\hhline{--}A&B\\\end{tabular}`,
+      "\\usepackage{hhline}",
+    );
+    refused(source, { kind: "column-structure", operation: "delete" }, first);
+    refused(source, { kind: "column-structure", operation: "insert-after" }, first);
+  });
+
+  it("removes a booktabs rule together with its width", () => {
+    const source = document(
+      "\\begin{tabular}{ll}\n\\toprule[2pt]\nA&B\\\\\n\\end{tabular}",
+      "\\usepackage{booktabs}",
+    );
+    const row = { ...first, lastColumn: 1 };
+    expect(control(source, { kind: "rule", edge: "above", enabled: false }, row)).toBe(
+      source.replace("\\toprule[2pt]\n", ""),
+    );
+  });
+
+  it("refuses to change a rule row that holds \\cmidrule", () => {
+    const source = document(
+      r`\begin{tabular}{ll}\cmidrule(lr){1-1}A&B\\\end{tabular}`,
+      "\\usepackage{booktabs}",
+    );
+    refused(source, { kind: "rule", edge: "above", enabled: false }, first);
+  });
+});

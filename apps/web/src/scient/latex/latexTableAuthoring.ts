@@ -645,6 +645,65 @@ function skipRowPrefix(source: string, range: LatexSourceRange) {
   return latexTableRowPrefix(source, range.from, range.to)?.end ?? null;
 }
 
+/**
+ * A cell's text without the spaces and comments around it. Comments are found
+ * the way TeX reads them: `\\%` is text, and `%` inside `\\verb` is code.
+ */
+function cellCore(source: string, cell: LatexSourceRange): LatexSourceRange {
+  let first: number | null = null,
+    last = cell.from;
+  for (let at = cell.from; at < cell.to; at++) {
+    const ch = source[at]!;
+    if (ch === "%") {
+      const newline = source.indexOf("\n", at);
+      if (newline < 0 || newline >= cell.to) break;
+      at = newline;
+      continue;
+    }
+    if (/\s/u.test(ch)) continue;
+    let end = at + 1;
+    if (ch === "\\") {
+      const literal = literalEnd(source, at);
+      const word = /^\\(?:[A-Za-z@]+|[^])/u.exec(source.slice(at, at + 64));
+      end = literal !== null && literal > 0 ? literal : at + (word?.[0].length ?? 1);
+    }
+    first ??= at;
+    last = Math.min(end, cell.to);
+    at = end - 1;
+  }
+  return first === null ? { from: cell.from, to: cell.from } : { from: first, to: last };
+}
+
+/** Each row's cell texts and row ending, as TeX reads the table. */
+function readGrid(source: string) {
+  const shape = latexTableSourceShape(source);
+  const rows = shape && tableRows(source, shape);
+  return rows
+    ? rows.map((row) => ({
+        cells: row.cells.map((cell) => {
+          const core = cellCore(source, cell);
+          return source.slice(core.from, core.to);
+        }),
+        end: source.slice(row.to, row.next),
+      }))
+    : null;
+}
+
+/** Cells whose source Visual shows rather than edits: literal code and comments. */
+function defaultLocked(cell: string) {
+  return latexTableHasLiteral(cell) || hasComment(cell);
+}
+
+function hasComment(source: string) {
+  for (let at = 0; at < source.length; at++) {
+    if (source[at] === "%") return true;
+    if (source[at] !== "\\") continue;
+    const literal = literalEnd(source, at);
+    at = literal !== null && literal > 0 ? literal - 1 : at + 1;
+  }
+  return false;
+}
+
 export interface LatexTableBounds {
   firstRow: number;
   lastRow: number;
@@ -722,11 +781,55 @@ export function latexTableStructureEditable(source: string) {
   );
 }
 
+type StructureAction = Extract<LatexTableAction, { kind: "row" | "column-structure" }>;
+
+/** The grid a row or column operation must leave: every other cell and row ending unchanged. */
+function expectedGrid(
+  grid: NonNullable<ReturnType<typeof readGrid>>,
+  action: StructureAction,
+  row: number,
+  column: number,
+  width: number,
+) {
+  const rows = grid.map((entry) => ({ cells: [...entry.cells], end: entry.end }));
+  const swap = <T>(list: T[], a: number, b: number) => {
+    [list[a], list[b]] = [list[b]!, list[a]!];
+  };
+  const other = action.operation === "previous" ? -1 : 1;
+  if (action.kind === "row") {
+    if (action.operation === "delete") rows.splice(row, 1);
+    else if (action.operation === "previous" || action.operation === "next") {
+      const a = rows[row]!,
+        b = rows[row + other]!;
+      [a.cells, b.cells] = [b.cells, a.cells];
+    } else {
+      const empty = { cells: Array.from({ length: width }, () => ""), end: "\\\\" };
+      const at = action.operation === "insert-before" ? row : row + 1;
+      // A new row after an unterminated last row ends that row instead.
+      if (at === rows.length && !rows[row]!.end) {
+        rows[row]!.end = "\\\\";
+        empty.end = "";
+      }
+      rows.splice(at, 0, empty);
+    }
+    return rows;
+  }
+  for (const entry of rows) {
+    if (action.operation === "delete") entry.cells.splice(column, 1);
+    else if (action.operation === "previous" || action.operation === "next")
+      swap(entry.cells, column, column + other);
+    else entry.cells.splice(action.operation === "insert-before" ? column : column + 1, 0, "");
+  }
+  return rows;
+}
+
 /** Owned-range operations retain every unrelated cell, caption, option and comment. */
 export function editLatexTable(
   source: string,
   bounds: LatexTableBounds,
   action: LatexTableAction,
+  /** Cells Visual shows as source: formatting and merging never rewrite them. */
+  options: { locked?: (cell: string) => boolean } = {},
 ): { source: string } | { error: string } {
   const shape = latexTableSourceShape(source);
   const fail = (error: string) => ({ error });
@@ -1001,13 +1104,8 @@ export function editLatexTable(
       };
       const index = bounds.firstColumn,
         column = { ...columns[index]!, ...extent(index) };
-      // A cell's text without its spacing and trailing comment.
-      const core = (cell: { from: number; to: number }) => {
-        const text = source.slice(cell.from, cell.to);
-        const from = cell.from + /^\s*/u.exec(text)![0].length;
-        const to = cell.to - /(?:\s|(?<!\\)%[^\r\n]*)*$/u.exec(text)![0].length;
-        return { from, to: Math.max(from, to) };
-      };
+      // A cell's text without its spacing and comments: those stay in their slot.
+      const core = (cell: LatexSourceRange) => cellCore(source, cell);
       if (action.operation.startsWith("insert")) {
         const before = action.operation === "insert-before";
         const at = shape.spec.from + (before ? column.from : column.to);
@@ -1067,7 +1165,7 @@ export function editLatexTable(
           );
         }
       }
-      if (/\\(?:cline|cmidrule)\b/u.test(source.slice(shape.from, shape.to)))
+      if (/\\(?:cline|cmidrule|hhline)\b/u.test(source.slice(shape.from, shape.to)))
         return fail("Remove partial rules before changing the column order or count.");
     }
   } else if (
@@ -1089,6 +1187,7 @@ export function editLatexTable(
       return fail("Choose a starting row inside the table.");
     if (stripe && grid.some((row) => row!.some((cell) => cell && cell.rowSpan > 1)))
       return fail("Set colors on merged rows individually.");
+    const locked = options.locked ?? defaultLocked;
     for (const [r, cells] of grid.entries())
       for (const cell of cells!) {
         if (!cell) continue;
@@ -1114,6 +1213,8 @@ export function editLatexTable(
             : action.second
           : action.color;
         let body = source.slice(cell.bodyFrom, cell.bodyTo);
+        if (locked(source.slice(cell.from, cell.to)))
+          return fail("Cells shown as source keep their formatting. Change them in Source.");
         const prefix = /^\s*/u.exec(body)![0],
           suffix = /\s*$/u.exec(body)![0];
         body = body.trim();
@@ -1145,6 +1246,9 @@ export function editLatexTable(
         : shape.to
       : nextRow!.contentFrom;
     const old = source.slice(from, to);
+    // Rules whose columns or geometry this control does not rewrite stay in Source.
+    if (/\\(?:cmidrule|hhline|specialrule|morecmidrules)\b/u.test(old))
+      return fail("This rule has custom columns or widths. Change it in Source.");
     const coverage = Array.from({ length: columns.length }, () => false);
     for (const match of old.matchAll(
       /\\(hline|toprule|midrule|bottomrule)\b|\\cline\{(\d+)-(\d+)\}/gu,
@@ -1156,7 +1260,10 @@ export function editLatexTable(
     if (action.enabled && coverage.slice(bounds.firstColumn, bounds.lastColumn + 1).every(Boolean))
       return { source };
     for (let c = bounds.firstColumn; c <= bounds.lastColumn; c++) coverage[c] = action.enabled;
-    const clean = old.replace(/\\(?:hline|toprule|midrule|bottomrule)\b|\\cline\{\d+-\d+\}/gu, "");
+    const clean = old.replace(
+      /(?:\\hline\b|\\(?:toprule|midrule|bottomrule)\b(?:\s*\[[^\]]*\])?|\\cline\{\d+-\d+\})[\t ]*(?:\r?\n)?/gu,
+      "",
+    );
     let rules = "";
     for (let c = 0; c < coverage.length; c++)
       if (coverage[c]) {
@@ -1213,6 +1320,10 @@ export function editLatexTable(
           (cell) => cell && cell.column >= bounds.firstColumn && cell.column <= bounds.lastColumn,
         ),
       );
+    if (
+      selected.some((cell) => (options.locked ?? defaultLocked)(source.slice(cell!.from, cell!.to)))
+    )
+      return fail("Cells shown as source cannot be merged. Change them in Source.");
     const contents = selected
       .map((cell) => source.slice(cell!.from, cell!.to).trim())
       .filter(Boolean);
@@ -1301,5 +1412,15 @@ export function editLatexTable(
     return { source: next };
   }
   const next = patchLatexSource(source, patches);
-  return next === null ? fail("The selected ranges overlap.") : { source: next };
+  if (next === null) return fail("The selected ranges overlap.");
+  if (action.kind === "row" || action.kind === "column-structure") {
+    // A moved cell starting with `[` or `*` after a row break, or any other
+    // change in how TeX splits the grid, would change the table's meaning.
+    const before = readGrid(source);
+    const expected =
+      before && expectedGrid(before, action, bounds.firstRow, bounds.firstColumn, columns.length);
+    if (!expected || JSON.stringify(readGrid(next)) !== JSON.stringify(expected))
+      return fail("LaTeX would read the table differently after this change. Edit it in Source.");
+  }
+  return { source: next };
 }
