@@ -140,7 +140,7 @@ export function latexDocumentLanguage(source: string) {
     // bidi supplies pure direction switches; language switches also select the language's font.
     bidi:
       has("bidi") ||
-      (polyglossia && languages.has("hebrew")) ||
+      (polyglossia && [...languages].some((language) => RIGHT_TO_LEFT_LANGUAGES.has(language))) ||
       babelOptions.some((option) => /^bidi\s*=/u.test(option)),
     canConfigure:
       !babel &&
