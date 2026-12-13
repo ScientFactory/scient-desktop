@@ -54,6 +54,11 @@ export interface VisualProjectDocument {
    * is then proved.
    */
   changesIncludes: boolean;
+  /**
+   * TeX may have read text Visual did not, or the document ended: nothing after this text is
+   * proved.
+   */
+  unsettled: boolean;
   errors: string[];
 }
 
@@ -72,6 +77,8 @@ export interface VisualProjectAssemblyOptions {
   readonly fragment?: boolean;
   /** Every include stays in place: the files are read only for what they show. */
   readonly locked?: boolean;
+  /** Files whose reading is being checked further out: one met again is not proved. */
+  readonly checking?: ReadonlySet<string>;
   /**
    * Paths that exist but could not be read. An include of one stays in place as source; TeX
    * would read that file, so no later candidate is tried.
@@ -232,6 +239,7 @@ export function assembleVisualProject(
     absent: [],
     incomplete: false,
     changesIncludes: false,
+    unsettled: false,
     errors: [],
   };
   const directories = options.directories?.length ? options.directories : [directory(root)];
@@ -317,6 +325,33 @@ export function assembleVisualProject(
         absent.add(candidate);
       }
     return { found: [...new Set(found)], unknown };
+  };
+  /**
+   * An include kept in place where TeX may read it. Its files are read for what they do, not
+   * shown: if none changes how includes are read or leaves text unread, later includes are
+   * still proved.
+   */
+  const settle = (paths: readonly string[], stack: readonly string[]) => {
+    result.incomplete = true;
+    for (const path of paths) {
+      visited.add(path);
+      const file = files.get(path);
+      if (!file || options.checking?.has(path) || stack.includes(path)) {
+        unread = true;
+        continue;
+      }
+      const checked = assembleVisualProject(path, files, {
+        ...(options.absent ? { absent: options.absent } : {}),
+        ...(options.unreadable ? { unreadable: options.unreadable } : {}),
+        directories,
+        checking: new Set([...(options.checking ?? []), ...stack, path]),
+      });
+      for (const read of checked.paths) visited.add(read);
+      for (const name of checked.absent) absent.add(name);
+      for (const name of checked.missing) if (!request(name)) unread = true;
+      if (checked.changesIncludes) result.changesIncludes = true;
+      if (checked.unsettled || checked.missing.length || checked.errors.length) unread = true;
+    }
   };
   /**
    * `imports` is the import package's path list as TeX holds it while reading this file: the
@@ -461,10 +496,12 @@ export function assembleVisualProject(
       // A branch TeX skips for certain reads nothing.
       if (skipped) continue;
       // From here on an include either expands or stays in place as source.
-      if (depth !== 0 || conditions.length !== 0 || options.fragment || options.locked || unread) {
+      if (options.fragment || options.locked || unread) {
         result.incomplete = unread = true;
         continue;
       }
+      // In a group or condition TeX may read it or not: kept in place, its file checked.
+      const kept = depth !== 0 || conditions.length !== 0;
       const imported = /^(?:sub)?(?:import|inputfrom|includefrom)$/u.test(name);
       const nextSubfile = name === "subfile" || name === "subfileinclude";
       const pageBreak = /include/u.test(name);
@@ -484,7 +521,8 @@ export function assembleVisualProject(
         !args ||
         /\\/u.test(args[1]!) ||
         (imported && /\\/u.test(args[2]!)) ||
-        (bare && (imports.length > 0 || directories.length > 1))
+        (bare && (imports.length > 0 || directories.length > 1)) ||
+        (kept && imports.length > 0)
       ) {
         result.incomplete = unread = true;
         continue;
@@ -529,13 +567,17 @@ export function assembleVisualProject(
       const { found, unknown } = candidates(bases, target, pageBreak);
       // Read in batches; the include stays in place until every candidate is known. One that
       // is not there reads nothing.
-      if (unknown || found.length === 0) continue;
-      if (found.length > 1) {
-        // Which file TeX reads depends on where it searches: none is proved.
-        for (const candidate of found) visited.add(candidate);
-        result.incomplete = unread = true;
+      if (unknown) {
+        if (kept) result.incomplete = true;
         continue;
       }
+      // Kept in place, or more than one file TeX may read, depending on where it searches: none
+      // is proved, and each is checked.
+      if (kept || found.length > 1) {
+        settle(found, [...stack, path]);
+        continue;
+      }
+      if (found.length === 0) continue;
       const targetPath = found[0]!;
       const included = files.get(targetPath);
       if (!included) {
@@ -614,6 +656,7 @@ export function assembleVisualProject(
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
+  result.unsettled = unread || ended;
   result.source = chunks.join("");
   result.paths = [...visited];
   result.missing = [...new Set(result.missing)];
@@ -921,6 +964,7 @@ export function planVisualFileEdit(
       absent: [],
       incomplete: false,
       changesIncludes: false,
+      unsettled: false,
       errors: [],
     },
     edit,

@@ -475,7 +475,7 @@ export function visualProjectContext(
         }),
         { ...options, directories },
       );
-      if (setup.changesIncludes || setup.incomplete || setup.errors.length > 0)
+      if (setup.changesIncludes || setup.unsettled || setup.errors.length > 0)
         changesIncludes = true;
       for (const path of setup.paths) if (path !== setupPath) paths.add(path);
       for (const path of setup.missing) missing.add(path);

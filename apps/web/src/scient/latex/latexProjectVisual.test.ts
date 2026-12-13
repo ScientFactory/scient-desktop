@@ -1188,6 +1188,24 @@ describe("include resolution as TeX reads it", () => {
         "thesis.cls": "\\LoadClass{article}\n\\def\\input@path{{shared/}}\n",
       }),
     );
+    // An include kept in place whose file may change what later ones read keeps them in place:
+    // one with an unknown input of its own, one it may not read, one that changes \input.
+    for (const [inner, unreadable] of [
+      ["\\input{\\dest}\n", []],
+      ["Grouped.\n", ["grouped.tex"]],
+      ["\\renewcommand{\\input}[1]{}\n", []],
+    ] as const) {
+      const kept = opened(
+        "main.tex",
+        {
+          "main.tex": article("", "{\\small\\input{grouped}}\n\\input{a}"),
+          ...(unreadable.length ? {} : { "grouped.tex": inner }),
+        },
+        [...unreadable],
+      );
+      locked(kept);
+      expect(kept.source).toContain("\\input{grouped}");
+    }
     // 8. A document ended inside an input ends for its parents too.
     const ended = opened("main.tex", {
       "main.tex": article("", "\\input{finish}\n\\input{a}"),
@@ -1213,6 +1231,8 @@ describe("include resolution as TeX reads it", () => {
         "chapters/intro.tex",
       ],
       [article("\\includeonly{a}", "\\include{a}"), { "a.tex": "Intro.\n" }, "a.tex"],
+      // A grouped include that names no file yet, like a bibliography before the first build.
+      [article("", "{\\small\\input{main.bbl}}\n\\input{a}"), { "a.tex": "Intro.\n" }, null],
       [
         article("\\usepackage{subfiles}", "\\subfile{part}"),
         {
@@ -1233,10 +1253,12 @@ describe("include resolution as TeX reads it", () => {
     ] as const) {
       const { document: assembled, context } = opened("main.tex", { "main.tex": main, ...extra });
       expect(assembled.source).toContain("Intro.");
-      expect(assembled.source).not.toContain("Other.");
-      expect(assembled.incomplete).toBe(false);
+      expect(assembled.changesIncludes).toBe(false);
       expect(context.changesIncludes).toBe(false);
-      if (followed) expect(assembled.paths).toEqual(["main.tex", followed]);
+      if (followed) {
+        expect(assembled.incomplete).toBe(false);
+        expect(assembled.paths).toEqual(["main.tex", followed]);
+      }
     }
     // A literal search path opens as before: the document, with the include in place.
     const searched = opened("main.tex", {
@@ -1310,9 +1332,9 @@ describe("include resolution as TeX reads it", () => {
     );
   });
 
-  it("keeps an include inside a group or condition in place, and every include after it", () => {
+  it("keeps an include inside a group or condition in place and follows later ones past a plain file", () => {
     const root = document(
-      "\\input{first}\n\n{\\small\\input{grouped}}\n\n\\ifanswers\n\\input{answers}\n\\fi\n\n\\iftoggle{x}{\\input{toggled}}{}\n\n$a \\iff b$\n\n\\input{last}",
+      "\\input{first}\n\n{\\small\\input{grouped}}\n\n\\ifanswers\n\\input{answers}\n\\fi\n\n\\input{last}\n\n$a \\iff b$\n\n\\iftoggle{x}{\\input{toggled}}{}",
     );
     const { assembled } = assemble("main.tex", {
       "main.tex": root,
@@ -1323,15 +1345,25 @@ describe("include resolution as TeX reads it", () => {
       "last.tex": "Last.\n",
     });
     expect(assembled.errors).toEqual([]);
-    // What the grouped file did is not read, so no later include is proved.
-    expect(assembled.paths).toEqual(["main.tex", "first.tex"]);
+    // The kept files are read for what they do; none changes what later includes read.
+    expect(assembled.paths).toEqual([
+      "main.tex",
+      "first.tex",
+      "grouped.tex",
+      "answers.tex",
+      "last.tex",
+      "toggled.tex",
+    ]);
     expect(assembled.incomplete).toBe(true);
-    expect(assembled.source).toBe(root.replace("\\input{first}", "First.\n"));
+    expect(assembled.source).toBe(
+      root.replace("\\input{first}", "First.\n").replace("\\input{last}", "Last.\n"),
+    );
+    expect(assembled.spans.map((span) => span.path)).not.toContain("grouped.tex");
     const projection = projectLatexVisualDocument(assembled.source);
     const raw = projection.blocks.filter((block) => block.node.type === "latexRawBlock");
     expect(raw.some((block) => block.source.includes("\\input{answers}"))).toBe(true);
     expect(projection.blocks.some((block) => block.source === "First.")).toBe(true);
-    expect(raw.some((block) => block.source.includes("\\input{last}"))).toBe(true);
+    expect(projection.blocks.some((block) => block.source === "Last.")).toBe(true);
   });
 
   it("keeps an include in a skipped branch in place, whatever follows the condition", () => {
@@ -1344,7 +1376,8 @@ describe("include resolution as TeX reads it", () => {
       "a.tex": "Start.\n",
       "b.tex": "Shown.\n",
     });
-    expect(assembled.paths).toEqual(["main.tex", "b.tex"]);
+    // a.tex is read for what it does under `\ifshow`, never shown.
+    expect(assembled.paths).toEqual(["main.tex", "b.tex", "a.tex"]);
     expect(assembled.incomplete).toBe(true);
     expect(assembled.source).not.toContain("Start.");
   });
