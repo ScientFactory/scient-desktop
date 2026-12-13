@@ -325,6 +325,8 @@ export interface LatexBodyStatement {
   readonly definition: LatexBodyDefinition | null;
   /** For `\let`, the command whose meaning the name takes. */
   readonly copies?: string;
+  /** The replacement text of a definition not read literally. */
+  readonly replacement?: string;
 }
 
 /** A defined name, `\name` or `{\name}`; `@` is a letter inside `\makeatletter`. */
@@ -414,7 +416,9 @@ function bodyStatement(
     }
   }
   const body = group(masked, cursor);
-  return body ? { statement: { name: named.name, definition: null }, end: body.end } : null;
+  return body
+    ? { statement: { name: named.name, definition: null, replacement: body.body }, end: body.end }
+    : null;
 }
 
 /**

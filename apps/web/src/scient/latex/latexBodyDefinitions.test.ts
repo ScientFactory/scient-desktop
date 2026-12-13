@@ -565,6 +565,18 @@ After.`),
     ).toEqual(["latexRichPreview", "latexRawBlock", "latexRawBlock"]);
   });
 
+  it("stops at a running head whose replacement changes definitions", () => {
+    expect(
+      kinds(
+        document(String.raw`\renewcommand{\sectionmark}[1]{\gdef\emph##1{}}
+
+\section{A}
+
+\emph{Secret.}`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+  });
+
   it("counts a copy of a changed internal command as no restore", () => {
     expect(
       kinds(

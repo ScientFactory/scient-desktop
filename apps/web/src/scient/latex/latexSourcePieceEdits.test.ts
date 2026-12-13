@@ -331,7 +331,7 @@ A ${call}.
         expect.objectContaining({ number: "", title: "Next" }),
       ]);
     }
-    // A definition whose effect Visual cannot bound keeps the paper as source from its first use.
+    // A definition that changes a counter when it runs keeps the paper as source from itself.
     const provided = document(String.raw`\tableofcontents
 
 \providecommand{\pass}{\setcounter{section}{9}}
@@ -339,11 +339,7 @@ A ${call}.
 \pass
 
 \section{Next}`);
-    expect(types(provided).slice(1)).toEqual([
-      "latexRichPreview",
-      "latexRawBlock",
-      "latexRawBlock",
-    ]);
+    expect(types(provided).slice(1)).toEqual(["latexRawBlock", "latexRawBlock", "latexRawBlock"]);
     expect(contents(provided)).toEqual([]);
   });
 

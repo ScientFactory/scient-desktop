@@ -6633,7 +6633,7 @@ function bodyDefinitionSpan(
     const saved = new Map<string, string>();
     // Internal names changed by the run: each must be a save, or restored from one, by its end.
     const internal = new Set<string>();
-    for (const { name, definition, copies } of run.statements) {
+    for (const { name, definition, copies, replacement } of run.statements) {
       if (name === null) continue;
       if (copies !== undefined && saved.get(copies) === name) {
         internal.delete(name);
@@ -6648,6 +6648,18 @@ function bodyDefinitionSpan(
       saved.delete(name);
       if (copies !== undefined && !commands.has(copies)) saved.set(name, copies);
       const presentation = PRESENTATION_NAMES.test(name);
+      // A replacement that defines, copies or counts acts wherever it is called, the class's
+      // own calls of a presentation name included: it must provably change nothing.
+      if (
+        !(copies !== undefined && commands.has(copies)) &&
+        !leavesStateAlone(
+          definition?.body ?? replacement ?? `\\${copies ?? "relax"}`,
+          setup,
+          commands,
+          presentation,
+        )
+      )
+        return null;
       if (
         READER_PRIMITIVES.has(name) ||
         KERNEL_PRIMITIVES.has(name) ||
@@ -6705,6 +6717,47 @@ function bodyDefinitionSpan(
     return { ...span, setup: { ...setup, opaque: { commands, leaky } } };
   }
   return null;
+}
+
+// Commands that change definitions, category codes, counters or registers when they run.
+const STATE_COMMANDS = new Set(
+  (
+    "def gdef edef xdef let futurelet global newcommand renewcommand providecommand " +
+    "DeclareRobustCommand NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand " +
+    "DeclareDocumentCommand newenvironment renewenvironment catcode makeatletter makeatother " +
+    "csname expandafter aftergroup afterassignment everypar setcounter addtocounter " +
+    "stepcounter refstepcounter advance multiply divide setbox setlength addtolength input " +
+    "include AtBeginDocument AtEndDocument"
+  ).split(" "),
+);
+
+/**
+ * Whether running `body` changes no definition, counter or register, through the macros it
+ * calls too. `strict` also refuses calls whose replacement Visual cannot read.
+ */
+function leavesStateAlone(
+  body: string,
+  setup: LatexVisualSetup,
+  commands: ReadonlyMap<string, LatexBodyDefinition | null>,
+  strict: boolean,
+  seen: Set<string> = new Set(),
+): boolean {
+  for (const use of maskLatexSource(body).matchAll(/\\([A-Za-z@]+)/gu)) {
+    const name = use[1]!;
+    if (
+      STATE_COMMANDS.has(name) ||
+      (name.includes("@") && /def|let|addto|hook|catcode/u.test(name))
+    )
+      return false;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const meaning = commands.has(name)
+      ? commands.get(name)
+      : preambleLiteralDefinitions(setup).get(name);
+    if (meaning === null && strict) return false;
+    if (meaning && !leavesStateAlone(meaning.body, setup, commands, strict, seen)) return false;
+  }
+  return true;
 }
 
 /** How many groups and environments are open at `to` in comment-masked source. */
