@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { computeEnvironment } from "~/state/compute";
@@ -577,8 +577,9 @@ it("keeps each text cell's height when it is clicked into", async () => {
 });
 
 // Clicking Copy table, or pressing Enter or Space on it, or a touch, started editing its cell,
-// which removed the menu before a format could be chosen.
-it("opens Copy table's menu in a text cell", async () => {
+// which removed the menu before a format could be chosen. Over the table's end corner, it also
+// covered the end of a wide table's scrollbar, and it showed only on hover.
+it("opens Copy table's menu in a text cell, clear of the scrollbar and shown on touch", async () => {
   useNotebookRunDrafts.setState({ drafts: {} });
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
@@ -640,4 +641,23 @@ it("opens Copy table's menu in a text cell", async () => {
     expect(cell().querySelector(".ProseMirror"), name).toBeNull();
     expect(button.isConnected, name).toBe(true);
   }
+
+  const table = cell().querySelector<HTMLElement>(".chat-markdown-table-container")!;
+  const copy = table.lastElementChild!;
+  const viewport = table.querySelector("[data-slot='scroll-area-viewport']")!;
+  // The scrollbar's 6px track along the viewport's bottom stays clear.
+  expect(copy.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    viewport.getBoundingClientRect().bottom - 6 + 0.5,
+  );
+  // Away from the table, it is hidden until touch.
+  (document.activeElement as HTMLElement | null)?.blur();
+  await userEvent.hover(screen.getByText("Before heading.", { exact: true }));
+  await vi.waitFor(() => expect(getComputedStyle(copy).opacity).toBe("0"));
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  await using _touch = {
+    [Symbol.asyncDispose]: async () => {
+      await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false, maxTouchPoints: 1 });
+    },
+  };
+  await vi.waitFor(() => expect(getComputedStyle(copy).opacity).toBe("1"));
 });

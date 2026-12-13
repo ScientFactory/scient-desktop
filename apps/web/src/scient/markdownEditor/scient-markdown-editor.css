@@ -176,11 +176,11 @@
   padding-bottom: 6px;
 }
 
-/* Copy table floats over the table's end corner instead of taking a row, and shows on hover or
-   focus; it stays in the tab order. */
+/* Copy table floats over the table's top end corner instead of taking a row, clear of the
+   scrollbar below. It shows on hover or focus, always on touch, and stays in the tab order. */
 .chat-markdown.scient-document-prose .chat-markdown-table-container > :last-child {
   position: absolute;
-  inset-block-end: 0;
+  inset-block-start: 0;
   inset-inline-end: 0;
   margin: 0;
   opacity: 0;
@@ -191,6 +191,12 @@
   .chat-markdown-table-container:is(:hover, :focus-within, :has([data-popup-open]))
   > :last-child {
   opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .chat-markdown.scient-document-prose .chat-markdown-table-container > :last-child {
+    opacity: 1;
+  }
 }
 
 /* Code reads at the editor's size, leading and padding. */
