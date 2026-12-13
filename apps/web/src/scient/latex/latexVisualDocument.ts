@@ -645,8 +645,8 @@ export const LATEX_SOURCE_PIECE = "source";
 
 /** Atoms whose bytes only an explicit source edit may change. */
 export function isLatexLockedAtom(node: {
-  type?: string | { name: string };
-  attrs?: Record<string, unknown> | null;
+  type?: string | { name: string } | undefined;
+  attrs?: Record<string, unknown> | null | undefined;
 }): boolean {
   const type = typeof node.type === "string" ? node.type : node.type?.name;
   return (
@@ -1296,7 +1296,8 @@ function parseInline(
       };
     if (!piece && setup) {
       const call = LATEX_CONTROL_WORD.exec(source.slice(at));
-      const macro = call && !setup.opaque?.commands.has(call[1]!) && setup.math.macros[call[1]!];
+      const macro =
+        call && !setup.opaque?.commands.has(call[1]!) ? setup.math.macros[call[1]!] : undefined;
       const body = macro?.args === 0 && macro.def.length <= 16_384 ? parseInline(macro.def) : null;
       if (
         call &&
@@ -9524,8 +9525,8 @@ function rebasedOnSource(
 
 /** A body definition block shown as a zero-height control (see `withBodyDefinitions`). */
 export function isLatexBodyDefinition(node: {
-  type?: string | { name: string };
-  attrs?: Record<string, unknown> | null;
+  type?: string | { name: string } | undefined;
+  attrs?: Record<string, unknown> | null | undefined;
 }): boolean {
   const type = typeof node.type === "string" ? node.type : node.type?.name;
   return (

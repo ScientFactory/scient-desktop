@@ -24,7 +24,7 @@ const document = (body: string, preamble = packages) =>
 
 const pieces = (node: JSONContent): string[] =>
   node.type === "latexInlineCommand" && ["source", "proseMacro"].includes(String(node.attrs?.name))
-    ? [String(node.attrs.raw)]
+    ? [String(node.attrs?.raw)]
     : (node.content ?? []).flatMap(pieces);
 
 /** Replaces the first text node's matching text, keeping every atom in place. */
