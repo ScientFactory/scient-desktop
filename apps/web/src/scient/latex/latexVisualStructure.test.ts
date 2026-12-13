@@ -1,7 +1,11 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import {
+  applyLatexVisualDocumentChange,
+  prepareLatexDocumentTitle,
+  projectLatexVisualDocument,
+} from "./latexVisualDocument";
 
 // Document structure (headings, lists, notes, front and back matter) renders
 // in Visual, and an accepted edit changes only the bytes the person changed.
@@ -422,5 +426,45 @@ describe("front matter", () => {
     const block = title(document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle"));
     expect(block.attrs?.title).toBe("Beta x and y");
     expect(block.attrs?.sourceMeta?.titleEditable).toBe(false);
+  });
+});
+
+describe("adding a title", () => {
+  it("keeps every existing declaration byte for byte and only adds what is missing", () => {
+    const authblk = String.raw`\documentclass{article}
+\usepackage{authblk}
+\title{T}
+\author[1]{Ann}
+\author[2]{Bo}
+\affil[1]{Lab}
+\affil[2]{Uni}
+\date{}
+\begin{document}
+Text.
+\end{document}
+`;
+    const short = String.raw`\documentclass{article}
+\title[S]{Beta--one \ae{} two}
+\begin{document}
+Text.
+\end{document}
+`;
+    for (const eol of ["\n", "\r\n"]) {
+      const source = authblk.replace(/\n/gu, eol);
+      const prepared = prepareLatexDocumentTitle(source);
+      expect(prepared?.source).toBe(
+        source.replace(`\\begin{document}${eol}`, `\\begin{document}${eol}\\maketitle${eol}${eol}`),
+      );
+      expect(applyDocumentSourcePatches(source, prepared!.edit.patches)).toBe(prepared!.source);
+      const titled = prepareLatexDocumentTitle(short.replace(/\n/gu, eol))?.source;
+      expect(titled).toContain(String.raw`\title[S]{Beta--one \ae{} two}`);
+      expect(titled).toContain(`\\author{}${eol}\\date{}${eol}`);
+    }
+  });
+
+  it("refuses when a declaration exists that it cannot read", () => {
+    const source =
+      "\\documentclass{article}\n\\author[1% note\n]{Ann}\n\\begin{document}\nText.\n\\end{document}\n";
+    expect(prepareLatexDocumentTitle(source)).toBeNull();
   });
 });

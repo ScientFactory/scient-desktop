@@ -2274,13 +2274,22 @@ function ensureLatexTitleBlock(
     return source;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let changed = source;
-  if (commandArgument(source.slice(0, begin), "title") === null)
+  // Existing declarations keep every byte, including `\title[Short]{…}` and
+  // authblk's `\author[1]{…}`; only a missing one is created. A declaration
+  // the parser cannot read is not missing.
+  const declared = latexTitleDeclarations(source.slice(0, begin));
+  const preamble = maskLatexSource(source.slice(0, begin), { literals: true });
+  for (const command of ["title", "author", "date"]) {
+    if (declared.has(command)) continue;
+    if (new RegExp(`\\\\${command}(?![A-Za-z@])`, "u").test(preamble)) return null;
     changed =
-      setPreambleCommandArgument(changed, "title", escapeText(defaultTitle), eol, onPatches) ??
-      changed;
-  for (const command of ["author", "date"]) {
-    if (commandArgument(source.slice(0, begin), command) === null)
-      changed = setPreambleCommandArgument(changed, command, "", eol, onPatches) ?? changed;
+      setPreambleCommandArgument(
+        changed,
+        command,
+        command === "title" ? escapeText(defaultTitle) : "",
+        eol,
+        onPatches,
+      ) ?? changed;
   }
   const changedBoundary = latexDocumentBoundary(changed);
   if (!changedBoundary) return null;
@@ -2348,7 +2357,9 @@ export function prepareLatexDocumentTitle(
         record,
       ) ?? changed;
   }
-  changed = ensureLatexTitleBlock(changed, title, record) ?? changed;
+  const titled = ensureLatexTitleBlock(changed, title, record);
+  if (titled === null) return null;
+  changed = titled;
   const patches = declarationPatches(source, stages);
   return {
     source: changed,
