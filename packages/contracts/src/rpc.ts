@@ -753,6 +753,7 @@ import {
   WsWhatsAppStartLinkRpc,
   WsWhatsAppStatusRpc,
   WsWhatsAppSubscribeStatusRpc,
+  WsWhatsAppTalkRpc,
   WsWhatsAppUnlinkRpc,
 } from "./scient/whatsapp.ts";
 // SCIENT-FORK:END
@@ -3578,6 +3579,7 @@ export const WsInteractiveRpcGroup = RpcGroup.make(
   WsWhatsAppSubscribeStatusRpc,
   WsWhatsAppStartLinkRpc,
   WsWhatsAppCancelLinkRpc,
+  WsWhatsAppTalkRpc,
   WsWhatsAppUnlinkRpc,
   // SCIENT-FORK:END
   WsSubscribePreviewEventsRpc,

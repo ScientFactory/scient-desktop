@@ -201,6 +201,7 @@ import Migration0139 from "./Migrations/139_RefreshLinkLabelSearchText.ts";
 import Migration0140 from "./Migrations/140_ScheduledTaskGateScript.ts";
 // T3 migration 136 follows the shipped scheduled-task gate.
 import Migration0141 from "./Migrations/141_DropUnusedNodeAndTurnItemIndexes.ts";
+import Migration0142 from "./Migrations/142_ScheduledTaskOrigin.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
@@ -389,6 +390,7 @@ export const migrationEntries = [
   [139, "RefreshLinkLabelSearchText", Migration0139],
   [140, "ScheduledTaskGateScript", Migration0140],
   [141, "DropUnusedNodeAndTurnItemIndexes", Migration0141],
+  [142, "ScheduledTaskOrigin", Migration0142],
   // SCIENT-FORK:END
 ] as const;
 

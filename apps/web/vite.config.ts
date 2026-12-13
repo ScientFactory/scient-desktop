@@ -547,6 +547,7 @@ export default defineConfig(({ command, mode }) => {
               "@base-ui/react/combobox",
               "@base-ui/react/direction-provider",
               "@base-ui/react/number-field",
+              "@base-ui/react/otp-field",
               "@base-ui/react/radio",
               "@base-ui/react/radio-group",
               "@base-ui/react/scroll-area",

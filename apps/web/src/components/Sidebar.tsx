@@ -309,6 +309,7 @@ import {
   SidebarSectionsView,
 } from "../scient/sections/SidebarSectionsView";
 import { useSidebarSections } from "../scient/sections/useSidebarSections";
+import { useWhatsAppSidebar, WhatsAppSidebarView } from "../scient/extensions/WhatsAppSidebar";
 import {
   planStatusThreadDrop,
   statusDropOrderReleased,
@@ -1551,6 +1552,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     newThreadContext,
     onBeforeNewThread: closeMobileSidebar,
   });
+  // Scoped to only the WhatsApp project, its threads group by the chat they answer.
+  const whatsAppLayout = useWhatsAppSidebar({
+    projectRef:
+      scopedProjectGroups.length === 1 && scopedProjectGroups[0]!.memberProjectRefs.length === 1
+        ? scopedProjectGroups[0]!.memberProjectRefs[0]!
+        : null,
+    threads,
+  });
+  const whatsAppView = !isSearchingThreads && whatsAppLayout !== null;
   // Row handlers depend on these stable callbacks, never on `sections` itself.
   const {
     handleSectionMenuAction,
@@ -1589,14 +1599,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   // The Status layout carries the Working shelf; the Sections view replaces
   // that layout, so a grouped sidebar never folds.
-  const { orderedThreadKeys: listedThreadKeys, threadByKey } = sidebarSectionsOrder({
-    sectionsView,
-    groupThreads: visibleGroupThreads,
-    snoozedThreads: visibleSnoozedThreads,
-    settledThreads: renderedSettledThreads,
-    statusOrderedThreadKeys,
-    statusThreadByKey,
-  });
+  const { orderedThreadKeys: listedThreadKeys, threadByKey } =
+    whatsAppView && whatsAppLayout
+      ? {
+          orderedThreadKeys: whatsAppLayout.visible.map(threadShellKey),
+          threadByKey: new Map(whatsAppLayout.visible.map((t) => [threadShellKey(t), t] as const)),
+        }
+      : sidebarSectionsOrder({
+          sectionsView,
+          groupThreads: visibleGroupThreads,
+          snoozedThreads: visibleSnoozedThreads,
+          settledThreads: renderedSettledThreads,
+          statusOrderedThreadKeys,
+          statusThreadByKey,
+        });
   // SCIENT-FORK:END
 
   const setThreadGroups = useSetThreadGroups();
@@ -1604,15 +1620,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useSidebarOutlines({
       // SCIENT-FORK:START — the Sections view draws its own rows, so groups outline the Status
       // list only, and keyboard order there keeps every row it shows.
-      sections: sectionsView
-        ? []
-        : [
-            ["pinned", pinnedThreads],
-            ["active", projectFolders === null ? activeThreads : []],
-            ["working", workingShelfExpanded ? visibleWorkingThreads : []],
-            ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
-            ["settled", settledShelfExpanded ? renderedSettledThreads : []],
-          ],
+      sections:
+        sectionsView || whatsAppView
+          ? []
+          : [
+              ["pinned", pinnedThreads],
+              ["active", projectFolders === null ? activeThreads : []],
+              ["working", workingShelfExpanded ? visibleWorkingThreads : []],
+              ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
+              ["settled", settledShelfExpanded ? renderedSettledThreads : []],
+            ],
       // SCIENT-FORK:END
       routeKey: routeRowThreadKey,
       threadKeys: listedThreadKeys,
@@ -4049,7 +4066,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {showEmptyState ? (
+          {showEmptyState && !whatsAppView ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -4092,7 +4109,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* SCIENT-FORK:START — group by user-defined section. The Status list below
               renders only when not grouped (its condition gains `&& !sectionsView`). */}
-          {!isSearchingThreads && sectionsView ? (
+          {/* SCIENT-FORK:START — the WhatsApp project replaces both layouts while scoped to it. */}
+          {whatsAppView && whatsAppLayout ? (
+            <WhatsAppSidebarView
+              layout={whatsAppLayout}
+              renderRow={(thread) => {
+                const section = sectionByThreadKey.get(threadShellKey(thread));
+                return renderSectionsThreadRow(
+                  thread,
+                  section === "working" || section === undefined ? "active" : section,
+                  undefined,
+                  null,
+                );
+              }}
+            />
+          ) : null}
+          {/* SCIENT-FORK:END */}
+          {!isSearchingThreads && sectionsView && !whatsAppView ? (
             <SidebarSectionsView
               {...sections.viewProps}
               snoozedThreads={visibleSnoozedThreads}
@@ -4174,7 +4207,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             />
           ) : null}
           {/* SCIENT-FORK:END */}
-          {!isSearchingThreads && !sectionsView ? (
+          {!isSearchingThreads && !sectionsView && !whatsAppView ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}

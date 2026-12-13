@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   startLink: vi.fn(),
   cancelLink: vi.fn(),
   unlinkWhatsApp: vi.fn(),
+  talk: vi.fn(),
 }));
 
 const environmentId = EnvironmentId.make("whatsapp-test");
@@ -53,6 +54,19 @@ vi.mock("./whatsAppState", async () => {
   };
 });
 
+vi.mock("./whatsAppTalkState", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const { promiseCommandRun } = await import("../../../test/promiseCommandRun");
+  const permission = Atom.make(true);
+  return {
+    whatsAppTalk: {
+      label: "talk",
+      permissionAtom: () => permission,
+      run: promiseCommandRun((_registry: unknown, target: unknown) => mocks.talk(target)),
+    },
+  };
+});
+
 import { ACCOUNT_SERVICES } from "./accountServices";
 import { WhatsAppDetail } from "./WhatsAppSetup";
 
@@ -65,8 +79,15 @@ const target = { environmentId, input: {} };
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 
 async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
-  for (const command of [mocks.startLink, mocks.cancelLink, mocks.unlinkWhatsApp])
+  for (const command of [mocks.startLink, mocks.cancelLink, mocks.unlinkWhatsApp, mocks.talk])
     command.mockReset();
+  mocks.talk.mockResolvedValue({
+    enabled: false,
+    threadIds: [],
+    notify: false,
+    threads: [],
+    chats: [{ id: "self", name: "Message yourself" }],
+  });
 
   const stack = new AsyncDisposableStack();
   const registry = AtomRegistry.make();
@@ -93,6 +114,7 @@ async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
 describe("WhatsApp setup", () => {
   it("starts linking only after the person confirms the risks", async () => {
     await using _fixture = await setup();
+    expect(page.getByRole("region", { name: "Talk to Scient" }).query()).toBeNull();
     await button("Link").click();
     const warning = page.getByRole("dialog", { name: "Before you link" });
     await expect.element(warning).toBeVisible();
@@ -111,6 +133,11 @@ describe("WhatsApp setup", () => {
   it("shows the linked account and confirms before unlinking", async () => {
     await using fixture = await setup(linked);
     await expect.element(fixture.screen.getByText(`Linked to ${account}`)).toBeVisible();
+    await expect.element(button("Set up")).toBeVisible();
+    expect(mocks.talk).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { action: "inspect" },
+    });
     await button("Unlink").click();
     const confirm = page.getByRole("alertdialog", { name: "Unlink WhatsApp?" });
     await expect.element(confirm).toBeVisible();

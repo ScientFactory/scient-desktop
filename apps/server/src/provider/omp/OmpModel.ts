@@ -43,7 +43,10 @@ const ompModelSupportsFastMode = (model: OmpRpcModel): boolean => {
   );
 };
 
-export const ompThinkingLevel = (value: string | undefined): OmpThinkingLevel | undefined =>
+/** A level a person can select. */
+export const ompThinkingLevel = (
+  value: string | undefined,
+): Exclude<OmpThinkingLevel, "persistent"> | undefined =>
   value === "off" ||
   value === "minimal" ||
   value === "low" ||
@@ -53,6 +56,14 @@ export const ompThinkingLevel = (value: string | undefined): OmpThinkingLevel | 
   value === "max"
     ? value
     : undefined;
+
+/**
+ * A level the agent reports running at, which a later change may need to restore. Beyond the
+ * levels a person can select, this includes Oh My Pi 19.6.0's `persistent`, which the agent runs
+ * at only when its own configuration makes it the default; the reasoning menu never offers it.
+ */
+export const ompReportedThinkingLevel = (value: string | undefined): OmpThinkingLevel | undefined =>
+  value === "persistent" ? value : ompThinkingLevel(value);
 
 /**
  * Advertise only reported thinking.efforts; use legacy thinkingLevels only when thinking is absent.

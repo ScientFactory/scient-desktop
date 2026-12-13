@@ -1,18 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  EnvironmentAuthorizationError,
   type EnvironmentId,
-  WhatsAppError,
   type WhatsAppFailureReason,
   type WhatsAppStatus,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -40,7 +32,6 @@ import {
 } from "../../components/ui/dialog";
 import { QRCodeSvg } from "../../components/ui/qr-code";
 import { Spinner } from "../../components/ui/spinner";
-import { m } from "../../i18n/messages";
 import { useEnvironment, useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -60,6 +51,7 @@ import {
 import { ActionError } from "./ExtensionsFeedback";
 import { ExtensionRow } from "./ExtensionRow";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
+import { whatsAppFailureMessage } from "./whatsAppFailure";
 import { runsOnThisComputer } from "./whatsAppHost";
 import {
   cancelWhatsAppLink,
@@ -68,18 +60,7 @@ import {
   unlinkWhatsApp,
   useWhatsAppStatus,
 } from "./whatsAppState";
-
-const isWhatsAppError = Schema.is(WhatsAppError);
-const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
-
-function linkFailureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
-  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-  const error = squashAtomCommandFailure(result);
-  if (isWhatsAppError(error)) return error.message;
-  if (isAuthorizationError(error))
-    return m(msg("This connection is not allowed to change WhatsApp."));
-  return m(msg("Scient could not complete this request. Try again."));
-}
+import { WhatsAppTalkSection } from "./WhatsAppTalk";
 
 /**
  * The label of the machine running this environment's Scient server when it is not this
@@ -237,7 +218,7 @@ function useDeviceLink(
     setPending(true);
     const result = await command({ environmentId, input: {} });
     setPending(false);
-    setError(linkFailureMessage(result));
+    setError(whatsAppFailureMessage(result));
   };
 
   const state = status?.state;
@@ -433,6 +414,9 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
         <DetailSection title={gt`Your WhatsApp`} status={link.connection}>
           {link.body}
         </DetailSection>
+      ) : null}
+      {status?.state._tag === "Linked" ? (
+        <WhatsAppTalkSection key={environmentId} environmentId={environmentId} />
       ) : null}
       {link.dialogs}
       <Link
