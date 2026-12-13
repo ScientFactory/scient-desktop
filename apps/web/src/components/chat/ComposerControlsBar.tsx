@@ -53,8 +53,6 @@ export function ComposerControlsBar(props: {
     | "renderProviderFooter"
     | "onContinueInNewChat"
     | "continueInNewChatDisabled"
-    | "statusLabel"
-    | "triggerAriaLabel"
   >;
   supportedRuntimeModes: ComponentProps<typeof ComposerFooterModeControls>["supportedRuntimeModes"];
   environmentId: EnvironmentId;
