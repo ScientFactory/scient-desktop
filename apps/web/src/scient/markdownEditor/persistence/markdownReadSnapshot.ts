@@ -14,6 +14,17 @@ export class MarkdownReadSnapshotError extends Schema.TaggedError<MarkdownReadSn
   }
 }
 
+/** The text whose UTF-8 bytes hash to the revision, its BOM put back, and if it is all of them. */
+function revisionText(snapshot: ProjectReadFileResult) {
+  const encoder = new TextEncoder();
+  for (const contents of [snapshot.contents, `\uFEFF${snapshot.contents}`]) {
+    const bytes = encoder.encode(contents);
+    if (`sha256:${bytesToHex(sha256(bytes))}` === snapshot.revision)
+      return { contents, whole: bytes.byteLength === snapshot.byteLength };
+  }
+  return null;
+}
+
 /**
  * Editable text must round-trip to the bytes represented by the server's CAS
  * revision. Its non-fatal decoder can replace malformed UTF-8 or strip a BOM;
@@ -23,34 +34,15 @@ export function normalizeMarkdownReadSnapshot(
   snapshot: ProjectReadFileResult,
 ): ProjectReadFileResult {
   if (snapshot.truncated || snapshot.readOnly) return snapshot;
-  const encoder = new TextEncoder();
-  const bytes = encoder.encode(snapshot.contents);
-  if (`sha256:${bytesToHex(sha256(bytes))}` === snapshot.revision) {
-    if (bytes.byteLength !== snapshot.byteLength)
-      throw new MarkdownReadSnapshotError({ reason: "incomplete" });
-    return snapshot;
-  }
-  const bomContents = `\uFEFF${snapshot.contents}`;
-  const bomBytes = encoder.encode(bomContents);
-  if (`sha256:${bytesToHex(sha256(bomBytes))}` === snapshot.revision) {
-    if (bomBytes.byteLength !== snapshot.byteLength)
-      throw new MarkdownReadSnapshotError({ reason: "incomplete" });
-    return { ...snapshot, contents: bomContents };
-  }
-  throw new MarkdownReadSnapshotError({ reason: "encoding" });
+  const text = revisionText(snapshot);
+  if (text === null) throw new MarkdownReadSnapshotError({ reason: "encoding" });
+  if (!text.whole) throw new MarkdownReadSnapshotError({ reason: "incomplete" });
+  return text.contents === snapshot.contents ? snapshot : { ...snapshot, contents: text.contents };
 }
 
 /** The file's text whose UTF-8 bytes are exactly the file's, its BOM put back, or null. */
 export function exactUtf8Text(snapshot: ProjectReadFileResult): string | null {
   if (snapshot.truncated) return null;
-  const encoder = new TextEncoder();
-  for (const contents of [snapshot.contents, `\uFEFF${snapshot.contents}`]) {
-    const bytes = encoder.encode(contents);
-    if (
-      bytes.byteLength === snapshot.byteLength &&
-      `sha256:${bytesToHex(sha256(bytes))}` === snapshot.revision
-    )
-      return contents;
-  }
-  return null;
+  const text = revisionText(snapshot);
+  return text?.whole ? text.contents : null;
 }
