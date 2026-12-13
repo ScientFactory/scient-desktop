@@ -9,7 +9,11 @@ import { createStore, useStore } from "zustand";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { scientPodcastSurface } from "../rightPanel/surfaces";
 import type { EpisodeSources } from "./PodcastSources";
-import { defaultEpisode, type PodcastLibrarySource } from "@t3tools/shared/podcastDocument";
+import {
+  defaultEpisode,
+  type EpisodeSettings,
+  type PodcastLibrarySource,
+} from "@t3tools/shared/podcastDocument";
 import { jobs } from "./podcastComposerJobs";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 
@@ -33,6 +37,7 @@ type Draft = {
   reverseVoices: boolean;
   phononVoice: PhononPodcastVoice;
   secondPhononVoice: PhononPodcastVoice;
+  localVoices?: Pick<EpisodeSettings, "voice" | "secondVoice" | "desktopVoices">;
   writer?: ModelSelection;
   narration?: Partial<NarrationPreference> | undefined;
   showEpisode?: boolean | undefined;

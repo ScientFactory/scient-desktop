@@ -48,11 +48,14 @@ export function parsePodcastDialogue(script: string, requireBoth: boolean): Turn
   return spoken;
 }
 
+const maxSpeechInputLength = 1200;
+
 export function splitPodcastPassages(
   script: string,
   dual: boolean,
   partial = false,
   byLine = false,
+  maxPassageLength = maxSpeechInputLength,
 ) {
   const turns = dual
     ? parsePodcastDialogue(script, !partial)
@@ -61,14 +64,23 @@ export function splitPodcastPassages(
     (byLine ? turn.text.split(/\n+/u) : [turn.text]).flatMap((line) => {
       const sections: Turn[] = [];
       let part = "";
-      for (const word of line.trim().split(/\s+/u)) {
-        if (word.length > 1200)
-          throw scriptError("A word in this passage exceeds the speech engine’s input limit.");
-        if (part && part.length + word.length + 1 > 1200) {
+      const text = line.trim().replace(/\s+/gu, " ");
+      const sentences =
+        maxPassageLength < maxSpeechInputLength ? text.split(/(?<=[.!?]) /u) : [text];
+      for (const sentence of sentences) {
+        if (part && part.length + sentence.length + 1 > maxPassageLength) {
           sections.push({ text: part, speaker: turn.speaker });
           part = "";
         }
-        part = part ? part + " " + word : word;
+        for (const word of sentence.split(" ")) {
+          if (word.length > maxSpeechInputLength)
+            throw scriptError("A word in this passage exceeds the speech engine’s input limit.");
+          if (part && part.length + word.length + 1 > maxPassageLength) {
+            sections.push({ text: part, speaker: turn.speaker });
+            part = "";
+          }
+          part = part ? part + " " + word : word;
+        }
       }
       if (part) sections.push({ text: part, speaker: turn.speaker });
       return sections;

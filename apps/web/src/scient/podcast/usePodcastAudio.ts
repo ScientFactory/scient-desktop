@@ -1,7 +1,9 @@
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  DEFAULT_PHONON_PODCAST_VOICES,
   MAX_PODCAST_TRANSCRIPT_CHARACTERS,
+  DESKTOP_PODCAST_NARRATOR_NAMES,
   WS_METHODS,
   type EnvironmentId,
   type PodcastLanguage,
@@ -30,7 +32,14 @@ import { useProject } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { useCloudRecordingChoices } from "../voice/cloudDictation";
+import {
+  supportsPodcastModelManagement,
+  useInstalledDesktopNarrators,
+  useInstalledPhononVoices,
+  useInstalledPodcastModels,
+} from "./PodcastSpeechModelSetup";
 import { formatPodcastDocument } from "./podcastDocument";
+import type { LocalPodcastNarrator, PodcastOpening } from "./renderLocalPodcast";
 import {
   podcastCloudProviderNames,
   podcastGrokInstance,
@@ -161,10 +170,11 @@ export function usePodcastAudio({
   const project = useProject(projectId ? { environmentId, projectId } : null);
   const root = project?.workspaceRoot;
   const providers = useEnvironmentProviders().get(environmentId);
+  const phononEnabled = useClientSettings((settings) => settings.podcastPhononEnabled !== false);
   const canNarrate = useAtomValue(narratePassage.permissionAtom(environmentId));
   const canStart = useAtomValue(projectEnvironment.podcastJob.permissionAtom(environmentId));
   const phononInstance =
-    projectId && canNarrate
+    phononEnabled && projectId && canNarrate
       ? providers?.find((p) => {
           const version = p.installedVersion === undefined ? p.version : p.installedVersion;
           return (
@@ -180,14 +190,26 @@ export function usePodcastAudio({
   const preference = useClientSettings((s): NarrationPreference => ({
     ...(s.podcastNarrationEngine ? { podcastNarrationEngine: s.podcastNarrationEngine } : {}),
     ...(s.podcastCloudSelection ? { podcastCloudSelection: s.podcastCloudSelection } : {}),
+    podcastSpeechModel: s.podcastSpeechModel,
     ...narration,
   }));
   const grokInstance = projectId && canNarrate ? podcastGrokInstance(providers) : undefined;
-  const narrator = resolvePodcastNarrator(preference, environmentId, phononInstance, grokInstance);
+  const installed = useInstalledDesktopNarrators();
+  const kokoro = useInstalledPodcastModels();
+  const installedPhononVoices = useInstalledPhononVoices();
+  const language = draftLanguage ?? episode?.settings.language ?? "en";
+  const narrator = resolvePodcastNarrator(
+    preference,
+    environmentId,
+    phononInstance,
+    grokInstance,
+    supportsPodcastModelManagement()
+      ? { installed, kokoro, phonon: phononEnabled && installedPhononVoices.length > 0, language }
+      : undefined,
+  );
   const cloudChoices = useCloudRecordingChoices(
     narrator.kind === "cloud" || browseNarrators ? environmentId : null,
   );
-  const language = draftLanguage ?? episode?.settings.language ?? "en";
   const narratorIssue =
     hydration !== "ready"
       ? hydration === "failed"
@@ -200,9 +222,13 @@ export function usePodcastAudio({
   const narratorName =
     narrator.kind === "cloud"
       ? podcastCloudProviderNames[narrator.provider]
-      : narrator.kind === "grok" || narrator.kind === "grok-unavailable"
-        ? "Grok"
-        : "Phonon";
+      : narrator.kind === "desktop"
+        ? DESKTOP_PODCAST_NARRATOR_NAMES[narrator.model]
+        : narrator.kind === "kokoro"
+          ? "Kokoro"
+          : narrator.kind === "grok" || narrator.kind === "grok-unavailable"
+            ? "Grok"
+            : "Phonon";
   const unavailable = (() => {
     switch (narratorIssue) {
       case "checking-settings":
@@ -211,6 +237,8 @@ export function usePodcastAudio({
         return gt`Couldn’t load narration settings.`;
       case "off":
         return gt`Narration is off. Choose a narrator to generate audio.`;
+      case "desktop-model-unavailable":
+        return gt`Download the selected model in narration settings to generate audio.`;
       case "chatgpt-unsupported":
         return gt`ChatGPT sign-in supports dictation. Choose Phonon or an API key for podcasts.`;
       case "phonon-unavailable":
@@ -254,6 +282,45 @@ export function usePodcastAudio({
   const listingFailed = gt`Couldn’t check the Podcasts folder for saved audio.`;
   const client = root ? podcastJobClient(environmentId, root, listingFailed) : undefined;
 
+  const saveLocalScript = async (stem: string, contents: string, signal: AbortSignal) => {
+    if (!root || !client) return;
+    if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS)
+      throw new Error(gt`The script and its settings exceed the podcast file limit.`);
+    const path = { cwd: root, relativePath: `Podcasts/${stem}.md` };
+    const options = { signal, reportFailure: false };
+    const saved = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.writeFile,
+      {
+        environmentId,
+        input: { ...path, contents, createOnly: true },
+      },
+      options,
+    );
+    signal.throwIfAborted();
+    if (saved._tag === "Success") {
+      client.refresh();
+      return;
+    }
+    const existing = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.readFileOrdered,
+      {
+        environmentId,
+        input: path,
+      },
+      options,
+    );
+    signal.throwIfAborted();
+    if (
+      existing._tag === "Success" &&
+      !existing.value.truncated &&
+      existing.value.contents === contents
+    )
+      return;
+    throw new Error(failureMessage(saved));
+  };
+
   const checkEpisode = useEffectEvent(() => {
     if (entry && client) checkPodcastEpisode(entry, client);
   });
@@ -279,24 +346,134 @@ export function usePodcastAudio({
     };
   }, [environmentId, key, entry, root]);
 
-  const generate = (next: PodcastVersion | undefined = episode) => {
-    if (!next || !projectId || !client || !canStart) return;
+  const generate = (
+    next: PodcastVersion | undefined = episode,
+    opening?: Pick<PodcastOpening, "remainder" | "prepared"> & { controller: AbortController },
+  ) => {
+    if (!next || !projectId || !client || !canStart) return false;
     const { key: nextKey, episode: nextEntry } = podcastEpisode(environmentId, {
       projectId,
       stem: next.stem,
       ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
     });
     const current = nextEntry.store.getState();
-    if (current.requesting || isActivePodcastJob(current.server)) return;
+    if (current.local || current.requesting || isActivePodcastJob(current.server)) return false;
     const saveOnly = (next === episode && staged) || current.server?.audioStaged;
-    if (narratorIssue && !saveOnly) return;
+    if (narratorIssue && !saveOnly) return false;
     const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS) {
       nextEntry.store.setState({
         checked: true,
         requestError: gt`The script and its settings exceed the podcast file limit.`,
       });
-      return;
+      return false;
+    }
+    const runLocal = (localNarrator: LocalPodcastNarrator) => {
+      const controller = opening?.controller ?? new AbortController();
+      const releaseEpisode = retainPodcastEpisode(nextKey, nextEntry);
+      const releaseProject = watchProject(environmentId, projectId, client);
+      let previewUrl: string | undefined;
+      nextEntry.store.setState({ local: { controller }, requestError: undefined });
+      void (async () => {
+        try {
+          const { renderLocalPodcast } = await import("./renderLocalPodcast");
+          const finalTranscript = opening
+            ? opening.remainder.then((remainder) =>
+                formatPodcastDocument({ ...next, script: next.script + "\n\n" + remainder }),
+              )
+            : Promise.resolve(contents);
+          const saved = finalTranscript.then(async (complete) => {
+            await saveLocalScript(next.stem, complete, controller.signal);
+            return complete;
+          });
+          if (!opening) await saved;
+          const rendering = renderLocalPodcast(
+            localNarrator,
+            next.script,
+            next.settings,
+            controller.signal,
+            (completed, total) => {
+              nextEntry.store.setState({
+                local: {
+                  ...nextEntry.store.getState().local,
+                  controller,
+                  ...(total === undefined ? {} : { progress: { completed, total } }),
+                },
+              });
+            },
+            opening && {
+              remainder: opening.remainder,
+              prepared: opening.prepared,
+              onPreview: (audio) => {
+                if (controller.signal.aborted) return;
+                previewUrl = URL.createObjectURL(new Blob([audio], { type: "audio/mpeg" }));
+                nextEntry.store.setState({
+                  local: { ...nextEntry.store.getState().local, controller, previewUrl },
+                });
+              },
+            },
+          );
+          const [audioResult, transcriptResult] = await Promise.allSettled([rendering, saved]);
+          controller.signal.throwIfAborted();
+          if (transcriptResult.status === "rejected") throw transcriptResult.reason;
+          if (audioResult.status === "rejected") throw audioResult.reason;
+          const rendered = audioResult.value;
+          await sendPodcastJob(
+            nextKey,
+            nextEntry,
+            client,
+            {
+              action: "publish-local",
+              projectId,
+              stem: next.stem,
+              ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
+              narrator: {
+                provider: "desktop",
+                engineId: rendered.engineId,
+                language: next.settings.language,
+                dual: next.settings.hosts === 2,
+                voices: rendered.voices,
+              },
+              transcript: transcriptResult.value,
+              audio: rendered.mp3,
+            },
+            gt`The project did not save the narration.`,
+          );
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            nextEntry.store.setState({
+              checked: true,
+              requestError: error instanceof Error ? error.message : String(error),
+            });
+          }
+        } finally {
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+          nextEntry.store.setState({ local: undefined });
+          releaseProject();
+          releaseEpisode();
+        }
+      })();
+    };
+    const { settings } = next;
+    const extraPhononVoice = [settings.phononVoice, settings.secondPhononVoice].some(
+      (voice) =>
+        voice !== undefined &&
+        !DEFAULT_PHONON_PODCAST_VOICES.some((id) => id === voice) &&
+        installedPhononVoices.includes(voice),
+    );
+    if (!saveOnly) {
+      if (narrator.kind === "phonon" && extraPhononVoice) {
+        runLocal({ kind: "local-phonon" });
+        return true;
+      }
+      if (
+        narrator.kind === "desktop" ||
+        narrator.kind === "kokoro" ||
+        narrator.kind === "local-phonon"
+      ) {
+        runLocal(narrator);
+        return true;
+      }
     }
     const engine =
       narrator.kind === "phonon" || narrator.kind === "grok"
@@ -304,8 +481,16 @@ export function usePodcastAudio({
         : narrator.kind === "cloud"
           ? { provider: narrator.provider, engineId: narrator.engineId }
           : undefined;
-    const { settings } = next;
-    void sendPodcastJob(
+    const fallback = saveOnly
+      ? undefined
+      : narrator.kind === "phonon"
+        ? narrator.fallback
+        : undefined;
+    const releaseFallbackEpisode = fallback ? retainPodcastEpisode(nextKey, nextEntry) : undefined;
+    const releaseFallbackProject = fallback
+      ? watchProject(environmentId, projectId, client)
+      : undefined;
+    const start = sendPodcastJob(
       nextKey,
       nextEntry,
       client,
@@ -333,18 +518,47 @@ export function usePodcastAudio({
       },
       gt`The project did not start the narration job.`,
     );
+    if (fallback) {
+      void start.then((started) => {
+        let unsubscribe: (() => void) | undefined;
+        const release = () => {
+          unsubscribe?.();
+          releaseFallbackProject?.();
+          releaseFallbackEpisode?.();
+        };
+        if (!started) return release();
+        const reconcile = () => {
+          const { server } = nextEntry.store.getState();
+          if (!server) return;
+          if (server.jobId !== started.jobId) return release();
+          if (isActivePodcastJob(server)) return;
+          if (server.phase === "failed" && server.canFallbackToKokoro && !server.audioStaged) {
+            // Start the local job before handing off the watchers that held this episode.
+            unsubscribe?.();
+            runLocal({ kind: "kokoro", model: fallback, installed: true });
+          }
+          release();
+        };
+        unsubscribe = nextEntry.store.subscribe(reconcile);
+        reconcile();
+      });
+    }
+    return true;
   };
 
   const { server } = state;
   const active = isActivePodcastJob(server);
   const failed =
-    (server?.phase === "failed" || server?.phase === "interrupted") && server.message
+    !state.local &&
+    (server?.phase === "failed" || server?.phase === "interrupted") &&
+    server.message
       ? server.message
       : undefined;
   const errorMessage = state.lookupError ?? state.requestError ?? failed;
   return {
     root,
     path: state.path,
+    openingAudioUrl: state.local?.previewUrl,
     checked: state.checked,
     stopped: server?.phase === "stopped",
     saving: server?.phase === "saving",
@@ -356,17 +570,20 @@ export function usePodcastAudio({
           ? staged
             ? gt`Finishing save…`
             : gt`Starting narration…`
-          : server?.phase === "queued"
-            ? gt`Waiting for the project narrator…`
-            : server?.phase === "narrating"
-              ? gt`Generating podcast audio…`
-              : server?.phase === "saving"
-                ? gt`Finishing save…`
-                : "",
+          : state.local
+            ? gt`Generating podcast audio…`
+            : server?.phase === "queued"
+              ? gt`Waiting for the project narrator…`
+              : server?.phase === "narrating"
+                ? gt`Generating podcast audio…`
+                : server?.phase === "saving"
+                  ? gt`Finishing save…`
+                  : "",
     progress:
-      server && (server.phase === "queued" || server.phase === "narrating")
+      state.local?.progress ??
+      (server && (server.phase === "queued" || server.phase === "narrating")
         ? { completed: server.completed, total: server.total }
-        : undefined,
+        : undefined),
     error: errorMessage
       ? {
           message: errorMessage,
@@ -375,9 +592,9 @@ export function usePodcastAudio({
             !state.lookupError && !state.requestError && Boolean(server?.invalidScript),
         }
       : null,
-    canStop: active && server?.phase !== "saving" && !state.requesting,
+    canStop: (Boolean(state.local) || (active && server?.phase !== "saving")) && !state.requesting,
     canStart: canStart && hasProject,
-    usesPhonon: narrator.kind === "phonon",
+    usesPhonon: narrator.kind === "phonon" || narrator.kind === "local-phonon",
     narrator,
     narratorIssue,
     cloudChoices,
@@ -390,6 +607,10 @@ export function usePodcastAudio({
     stop: () => {
       if (!key || !entry || !projectId || !client || !episode) return;
       const current = entry.store.getState();
+      if (current.local && !current.requesting) {
+        current.local.controller.abort();
+        return;
+      }
       if (!isActivePodcastJob(current.server) || current.server?.phase === "saving") return;
       void sendPodcastJob(
         key,

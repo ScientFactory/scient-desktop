@@ -9,6 +9,7 @@ import {
   MAX_PODCAST_TRANSCRIPT_CHARACTERS,
   PodcastJobState,
   PodcastNarrationEngine,
+  DesktopPodcastRecording,
   PodcastNarrationError,
   supportsPodcastLanguage,
   type PodcastJobEvent,
@@ -87,7 +88,7 @@ const JobRecord = Schema.fromJsonString(
     audioRevision: Schema.optionalKey(Schema.String),
     /** The published MP3 as last verified, so status can trust it without reading it. */
     audioIdentity: Schema.optionalKey(FileIdentity),
-    narrator: PodcastNarrationEngine,
+    narrator: Schema.Union([PodcastNarrationEngine, DesktopPodcastRecording]),
     state: PodcastJobState,
   }),
 );
@@ -106,7 +107,13 @@ const stemFromScript = (path: string) => path.slice("Podcasts/".length, -3);
 const episodeTitle = (stem: string) => stem.replace(/__[a-f0-9]{8}$/u, "");
 const isPodcastRead = Schema.is(PodcastRead);
 const readyState = (state: PodcastJobState, stem: string): PodcastJobState => {
-  const { audioStaged: _, message: __, invalidScript: ___, ...rest } = state;
+  const {
+    audioStaged: _,
+    message: __,
+    invalidScript: ___,
+    canFallbackToKokoro: ____,
+    ...rest
+  } = state;
   return { ...rest, phase: "ready", audioPath: audioFile(stem) };
 };
 
@@ -611,8 +618,8 @@ const make = Effect.gen(function* () {
   /** Publishes matching staged audio, or narrates with the engine `narrator` resolves. Holds the lock. */
   const start = Effect.fn("PodcastJobs.start")(function* (
     root: Root,
-    target: Target & { readonly transcript: string },
-    narratorFor: Effect.Effect<PodcastNarrationEngine | undefined, PodcastNarrationError>,
+    target: Target & { readonly transcript: string; readonly audio?: Uint8Array },
+    narratorFor: Effect.Effect<Record["narrator"] | undefined, PodcastNarrationError>,
     agent: AccountSessionScope | undefined,
   ) {
     const { cwd } = root;
@@ -657,19 +664,23 @@ const make = Effect.gen(function* () {
     // Publishing only saves audio already narrated; any synthesis needs a narrator from the caller.
     if (!narrator)
       return yield* failure("The staged MP3 is missing or belongs to a different script.");
-    if (!supportsPodcastLanguage(narrator.provider, narrator.language))
+    if (
+      narrator.provider !== "desktop" &&
+      !supportsPodcastLanguage(narrator.provider, narrator.language)
+    )
       return yield* failure("This engine cannot narrate the episode language.");
     const script = podcastScriptText(transcript);
     if (!script || script.length > MAX_PODCAST_SCRIPT_CHARACTERS)
       return yield* failure("The podcast script is empty or exceeds the narration limit.");
-    const passages = staged
-      ? []
-      : yield* Effect.try({
-          try: () => splitPodcastPassages(script, narrator.dual),
-          catch: (cause) =>
-            failure(cause instanceof Error ? cause.message : "The podcast script is invalid."),
-        });
-    if (!staged && !passages.length)
+    const passages =
+      staged || target.audio
+        ? []
+        : yield* Effect.try({
+            try: () => splitPodcastPassages(script, narrator.dual),
+            catch: (cause) =>
+              failure(cause instanceof Error ? cause.message : "The podcast script is invalid."),
+          });
+    if (!staged && !target.audio && !passages.length)
       return yield* failure("The podcast script contains no spoken passages.");
     yield* saveScript(root, scriptFile(stem), transcript);
 
@@ -764,6 +775,8 @@ const make = Effect.gen(function* () {
     }, Effect.uninterruptible);
 
     const narrate = Effect.gen(function* () {
+      if (narrator.provider === "desktop")
+        return yield* failure("Desktop audio must be rendered by the client.");
       yield* transition({ phase: "narrating" });
       // Every passage is authorized; each account's use is logged once per job.
       const loggedAccounts = new Set<string>();
@@ -801,7 +814,8 @@ const make = Effect.gen(function* () {
       );
     }).pipe(engineLane(narrator.engineId));
 
-    const background = (staged ? publish(staged) : Effect.flatMap(narrate, publish)).pipe(
+    const rendered = staged ?? target.audio;
+    const background = (rendered ? publish(rendered) : Effect.flatMap(narrate, publish)).pipe(
       Effect.catch((cause) =>
         transition({
           phase: "failed",
@@ -809,6 +823,12 @@ const make = Effect.gen(function* () {
             ? cause.message
             : "Could not publish the matching script and MP3. Check for conflicting files and retry.",
           invalidScript: isPodcastScriptError(cause),
+          ...(narrator.provider === "phonon" &&
+          job.record.state.phase === "narrating" &&
+          !job.record.audioRevision &&
+          !isPodcastScriptError(cause)
+            ? { canFallbackToKokoro: true as const }
+            : {}),
         }).pipe(Effect.ignore),
       ),
       Effect.ensuring(Effect.sync(release)),
@@ -820,8 +840,8 @@ const make = Effect.gen(function* () {
 
   const startEpisode = Effect.fn("PodcastJobs.startEpisode")(function* (
     projectId: ProjectId,
-    target: Target & { readonly transcript: string },
-    narratorFor: Effect.Effect<PodcastNarrationEngine | undefined, PodcastNarrationError>,
+    target: Target & { readonly transcript: string; readonly audio?: Uint8Array },
+    narratorFor: Effect.Effect<Record["narrator"] | undefined, PodcastNarrationError>,
     agent?: AccountSessionScope,
   ) {
     const root = yield* projectRoot(projectId);
@@ -832,7 +852,7 @@ const make = Effect.gen(function* () {
   });
 
   const execute = Effect.fn("PodcastJobs.execute")(function* (input: ProjectPodcastJobInput) {
-    if (input.action === "start")
+    if (input.action === "start" || input.action === "publish-local")
       return yield* startEpisode(input.projectId, input, Effect.succeed(input.narrator));
     const root = yield* projectRoot(input.projectId);
     return input.action === "status" ? yield* status(root, input) : yield* cancel(root, input);

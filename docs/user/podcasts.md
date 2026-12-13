@@ -46,14 +46,15 @@ synthesis. The **Narrate with** control identifies that provider before
 generation. See the [narration settings](./voice-dictation.md#podcast-narration)
 and [Accounts and saved sign-ins](./accounts.md) for key setup.
 
-The project's environment narrates and saves the episode. Narration
-continues if you close the panel or the chat, and the episode shows its progress
-again when you reopen it. **Stop** cancels the narration.
+Narration continues if you close the panel or chat, and the episode shows
+its progress again when you reopen it. Server narration runs in the project’s
+environment. Keep the desktop app open while a downloaded model generates
+audio. **Stop** cancels narration. Scient saves the script and MP3 in the
+project’s Podcasts collection.
 
-Phonon and the Grok sign-in narrate English. For Hebrew, choose a connected
-OpenAI Realtime API key and select **Hebrew**. ChatGPT sign-in supports
-dictation. Podcast narration uses Phonon or the Grok sign-in in Scient Agent,
-or a cloud API key.
+On desktop, Automatic uses Chatterbox for Hebrew once you download it.
+Pocket TTS and OpenAI Realtime are other Hebrew options. With Chatterbox,
+you can listen to the opening while the rest of the episode is being generated.
 
 ## Reopen or recover an episode
 

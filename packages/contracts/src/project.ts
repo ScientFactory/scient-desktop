@@ -778,6 +778,13 @@ export const PodcastNarrationEngine = Schema.Struct({
   secondPhononVoice: Schema.optionalKey(PhononPodcastVoice),
 });
 export type PodcastNarrationEngine = typeof PodcastNarrationEngine.Type;
+export const DesktopPodcastRecording = Schema.Struct({
+  provider: Schema.Literal("desktop"),
+  engineId: TrimmedNonEmptyString,
+  language: Schema.Literals(PODCAST_LANGUAGES),
+  dual: Schema.Boolean,
+  voices: Schema.Array(Schema.String),
+});
 
 /** The project's main workspace holds every episode; the server resolves it from the project. */
 const podcastJobTarget = {
@@ -795,6 +802,17 @@ export const ProjectPodcastJobInput = Schema.Union([
     transcript: PodcastTranscript,
     /** Omit to publish audio already staged for this transcript with its original narrator. */
     narrator: Schema.optionalKey(PodcastNarrationEngine),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("publish-local"),
+    transcript: PodcastTranscript,
+    narrator: DesktopPodcastRecording,
+    audio: Schema.Uint8ArrayFromBase64.check(
+      Schema.makeFilter(
+        (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= MAX_PODCAST_AUDIO_BYTES,
+      ),
+    ),
   }),
   Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("status") }),
   Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("cancel") }),
@@ -817,6 +835,7 @@ export const PodcastJobState = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
   invalidScript: Schema.optionalKey(Schema.Boolean),
   audioStaged: Schema.optionalKey(Schema.Boolean),
+  canFallbackToKokoro: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PodcastJobState = typeof PodcastJobState.Type;
 

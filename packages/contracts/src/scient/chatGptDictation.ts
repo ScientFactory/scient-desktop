@@ -1,3 +1,4 @@
+import { PHONON_VOICE_CATALOGUE } from "./phononVoiceCatalogue.ts";
 import { AccountId } from "./accounts.ts";
 import { DictationRecognitionHints } from "../transcriptionWords.ts";
 import * as Schema from "effect/Schema";
@@ -179,11 +180,33 @@ export class PodcastNarrationError extends Schema.TaggedError<PodcastNarrationEr
 }
 export const PODCAST_LANGUAGES = ["en", "he", "fr", "de", "it", "es-ES", "pt-BR"] as const;
 export type PodcastLanguage = (typeof PODCAST_LANGUAGES)[number];
-export const PhononPodcastVoice = Schema.Literals(["maeve", "trevor", "harper", "hugh"]);
+
+export const DEFAULT_PHONON_PODCAST_VOICES = ["maeve", "hugh", "harper", "trevor"] as const;
+export const PhononPodcastVoice = Schema.Literals(PHONON_VOICE_CATALOGUE.map(([id]) => id));
 export type PhononPodcastVoice = typeof PhononPodcastVoice.Type;
-// Grok through Scient Agent's speech route takes no language, so it narrates English only.
+export const DesktopPodcastNarrator = Schema.Literals([
+  "supertonic",
+  "chatterbox",
+  "kitten",
+  "pocket",
+]);
+export type DesktopPodcastNarrator = typeof DesktopPodcastNarrator.Type;
+
+export const DESKTOP_PODCAST_NARRATOR_NAMES = {
+  supertonic: "Supertonic 3",
+  chatterbox: "Chatterbox Multilingual V3",
+  kitten: "KittenTTS Nano",
+  pocket: "Pocket TTS (Hebrew & English)",
+} as const satisfies Record<DesktopPodcastNarrator, string>;
+
 export function supportsPodcastLanguage(provider: string | undefined, language: PodcastLanguage) {
-  return language === "en" || provider === "openai" || (provider === "xai" && language !== "he");
+  return (
+    language === "en" ||
+    provider === "openai" ||
+    provider === "chatterbox" ||
+    (provider === "pocket" && language === "he") ||
+    ((provider === "xai" || provider === "supertonic") && language !== "he")
+  );
 }
 
 export const WsVoiceNarrateRpc = Rpc.make(SCIENT_CHATGPT_DICTATION_WS_METHODS.voiceNarrate, {

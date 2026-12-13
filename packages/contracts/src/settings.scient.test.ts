@@ -231,15 +231,15 @@ it("defaults expiring resets on, preserves opt-out on reload and requires provid
 });
 
 describe("ClientSettings podcast narration", () => {
-  it("reads development profiles that chose a removed narrator option", () => {
+  it("keeps saved local and Phonon narrator choices", () => {
     const settings = decodeClientSettings({
       podcastNarrationEngine: "local",
       podcastSpeechModel: "fp32",
     });
-    expect(settings.podcastNarrationEngine).toBe("auto");
-    expect(settings).not.toHaveProperty("podcastSpeechModel");
-    expect(decodeClientSettingsPatch({ podcastNarrationEngine: "phonon" })).toEqual({
-      podcastNarrationEngine: "auto",
-    });
+    expect(settings.podcastNarrationEngine).toBe("local");
+    expect(settings.podcastSpeechModel).toBe("fp32");
+    expect(decodeClientSettings({ podcastNarrationEngine: "phonon" }).podcastNarrationEngine).toBe(
+      "phonon",
+    );
   });
 });

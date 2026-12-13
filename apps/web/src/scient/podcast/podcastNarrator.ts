@@ -1,5 +1,6 @@
 import {
   supportsPodcastLanguage,
+  DesktopPodcastNarrator,
   type CloudDictationChoice,
   type EnvironmentId,
   type PodcastLanguage,
@@ -9,6 +10,8 @@ import {
 import { canNarrateWithGrok } from "@t3tools/shared/podcastDocument";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 
+type SpeechModel = NonNullable<NarrationPreference["podcastSpeechModel"]>;
+export const automaticHebrewNarrator = "chatterbox";
 type CloudSelection = NonNullable<NarrationPreference["podcastCloudSelection"]>;
 
 export const podcastCloudProviderNames = {
@@ -18,7 +21,10 @@ export const podcastCloudProviderNames = {
 } satisfies Record<CloudSelection["provider"], string>;
 
 export type PodcastNarrator =
-  | { kind: "phonon"; engineId: ProviderInstanceId }
+  | { kind: "phonon"; engineId: ProviderInstanceId; fallback?: SpeechModel }
+  | { kind: "desktop"; model: DesktopPodcastNarrator; installed: boolean }
+  | { kind: "kokoro"; model: SpeechModel; installed: boolean }
+  | { kind: "local-phonon" }
   | { kind: "grok"; engineId: ProviderInstanceId }
   | ({ kind: "cloud" } & CloudSelection)
   | {
@@ -42,8 +48,24 @@ export function resolvePodcastNarrator(
   environmentId: EnvironmentId,
   phononInstance: ProviderInstanceId | undefined,
   grokInstance?: ProviderInstanceId | undefined,
+  local?: {
+    installed: readonly DesktopPodcastNarrator[];
+    kokoro: readonly SpeechModel[];
+    phonon: boolean;
+    language: PodcastLanguage;
+  },
 ): PodcastNarrator {
   const { podcastNarrationEngine: engine, podcastCloudSelection: cloud } = preference;
+  const desktop = DesktopPodcastNarrator.literals.find((value) => value === engine);
+  if (desktop)
+    return {
+      kind: "desktop",
+      model: desktop,
+      installed: local?.installed.includes(desktop) ?? false,
+    };
+  const kokoro = preference.podcastSpeechModel ?? "q8";
+  if (engine === "local")
+    return { kind: "kokoro", model: kokoro, installed: local?.kokoro.includes(kokoro) ?? false };
   if (engine === "off") return { kind: "off" };
   if (engine === "chatgpt") return { kind: "chatgpt-unsupported" };
   if (engine === "cloud") {
@@ -53,9 +75,18 @@ export function resolvePodcastNarrator(
   }
   if (engine === "grok")
     return grokInstance ? { kind: "grok", engineId: grokInstance } : { kind: "grok-unavailable" };
-  return phononInstance
-    ? { kind: "phonon", engineId: phononInstance }
-    : { kind: "phonon-unavailable" };
+  if (engine !== "phonon" && local?.language === "he")
+    return {
+      kind: "desktop",
+      model: automaticHebrewNarrator,
+      installed: local.installed.includes(automaticHebrewNarrator),
+    };
+  const fallback = engine !== "phonon" ? local?.kokoro[0] : undefined;
+  if (phononInstance)
+    return { kind: "phonon", engineId: phononInstance, ...(fallback ? { fallback } : {}) };
+  if (local?.phonon) return { kind: "local-phonon" };
+  if (fallback) return { kind: "kokoro", model: fallback, installed: true };
+  return { kind: "phonon-unavailable" };
 }
 
 export function cloudChoiceSupportsNarration(
@@ -70,6 +101,7 @@ export function cloudChoiceSupportsNarration(
 
 /** The speech service that voices the episode, when it is not Phonon. */
 export function podcastSpeechProvider(narrator: PodcastNarrator) {
+  if (narrator.kind === "desktop") return narrator.model;
   return narrator.kind === "cloud"
     ? narrator.provider
     : narrator.kind === "grok"
@@ -92,6 +124,8 @@ export function podcastNarratorIssue(
   )
     return narrator.kind;
   if (!supportsPodcastLanguage(podcastSpeechProvider(narrator), language)) return "language";
+  if ((narrator.kind === "desktop" || narrator.kind === "kokoro") && !narrator.installed)
+    return "desktop-model-unavailable";
   if (narrator.kind !== "cloud") return null;
   if (!available.hasProject) return "project";
   if (!available.canNarrateRemotely) return "permission";

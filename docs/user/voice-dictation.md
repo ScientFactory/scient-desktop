@@ -140,12 +140,13 @@ playback and recovery.
 
 Under **Voice & Transcription → Narration**, choose the engine for **Generate audio**.
 
-- **Automatic (Phonon)** uses Phonon through Scient Agent on the project's environment. The agent downloads its English voices on first use.
+- **Automatic** uses Phonon for English when available and can fall back to an installed Kokoro model. On desktop, it selects Chatterbox for Hebrew.
+- **Narration models on this computer** includes Phonon, Kokoro, Chatterbox, Pocket TTS, Supertonic, and KittenTTS. Download a model to select it under **Narrate with**. Open a model to preview or manage its voices.
 - **Grok sign-in** uses the Grok sign-in in Scient Agent 0.2.0 or later, so no API key is needed. It appears once Scient Agent on this environment is signed in to Grok. xAI receives the script. Grok narrates English with the Eve and Rex voices.
 - **OpenAI Realtime**, **xAI Voice**, and **OpenRouter (Voxtral Mini TTS)** use the corresponding API key configured under **Cloud engines** in this environment. The selected provider receives the script and supports two distinct host voices.
 - **Off** disables audio generation. Saved podcasts remain playable.
 
-Choose **Language** when creating an episode. Phonon, the Grok sign-in, and the configured Voxtral voices narrate in English. For Hebrew, select OpenAI Realtime with an API key. ChatGPT sign-in is available for dictation. Podcast narration uses Phonon, the Grok sign-in, or a separately configured API key. The project's environment narrates the episode, so narration continues after you close the panel.
+Choose **Language** when creating an episode. Phonon, Kokoro, KittenTTS, the Grok sign-in, and the configured Voxtral voices narrate in English. Chatterbox, Pocket TTS, and OpenAI Realtime support Hebrew. ChatGPT sign-in is available for dictation.
 
 ## Cloud speech engines
 

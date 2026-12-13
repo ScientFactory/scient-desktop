@@ -161,7 +161,9 @@ export function PodcastsPage({
     setOpening(true);
     setError("");
     try {
-      const thread = await startThread(scopeProjectRef(project.environmentId, project.id));
+      const thread = await startThread(scopeProjectRef(project.environmentId, project.id), {
+        freshDraft: true,
+      });
       if (thread) {
         await startThreadPodcast(scopeThreadRef(project.environmentId, thread.threadId), () =>
           requestConfirmDialog(gt`Discard the unsaved script and start a new podcast?`, {

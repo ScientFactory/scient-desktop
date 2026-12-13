@@ -5,6 +5,10 @@ import {
   type PodcastLanguage,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  readDesktopPodcastVoices,
+  type DesktopPodcastVoiceSelection,
+} from "./desktopPodcastVoices.ts";
 import { podcastScriptText } from "./podcastDialogue.ts";
 import { compareSemverVersions } from "./semver.ts";
 
@@ -38,6 +42,47 @@ export function isTargetMinutes(value: string): value is `${number}` {
   return /^[1-9]\d*$/u.test(value) && Number(value) <= MAX_PODCAST_MINUTES;
 }
 
+export const PODCAST_VOICES = {
+  af_heart: "Heart",
+  am_adam: "Adam",
+  af_bella: "Bella",
+  am_michael: "Michael",
+  bf_emma: "Emma",
+  bm_george: "George",
+  af_alloy: "Alloy",
+  af_aoede: "Aoede",
+  af_jessica: "Jessica",
+  af_kore: "Kore",
+  af_nicole: "Nicole",
+  af_nova: "Nova",
+  af_river: "River",
+  af_sarah: "Sarah",
+  af_sky: "Sky",
+  am_echo: "Echo",
+  am_eric: "Eric",
+  am_fenrir: "Fenrir",
+  am_liam: "Liam",
+  am_onyx: "Onyx",
+  am_puck: "Puck",
+  am_santa: "Santa",
+  bf_alice: "Alice",
+  bf_isabella: "Isabella",
+  bf_lily: "Lily",
+  bm_daniel: "Daniel",
+  bm_fable: "Fable",
+  bm_lewis: "Lewis",
+} as const;
+
+export type PodcastVoice = keyof typeof PODCAST_VOICES;
+export const DEFAULT_PODCAST_VOICES: readonly PodcastVoice[] = [
+  "af_heart",
+  "am_adam",
+  "af_bella",
+  "am_michael",
+  "bf_emma",
+  "bm_george",
+];
+
 export const defaultEpisode = {
   hosts: 1,
   length: "20",
@@ -47,6 +92,9 @@ export const defaultEpisode = {
 export type EpisodeSettings = {
   /** Two hosts speak as `Host 1:` and `Host 2:` turns. */
   hosts: 1 | 2;
+  voice?: PodcastVoice;
+  secondVoice?: PodcastVoice;
+  desktopVoices?: DesktopPodcastVoiceSelection;
   reverseVoices?: true;
   phononVoice?: PhononPodcastVoice;
   secondPhononVoice?: PhononPodcastVoice;
@@ -169,6 +217,10 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
   );
   const length = fields.get("length");
   const language = PODCAST_LANGUAGES.find((code) => code === fields.get("language"));
+  const desktopVoices = readDesktopPodcastVoices(fields.get("desktopVoices"), language ?? "en");
+  const voiceIds = Object.keys(PODCAST_VOICES) as PodcastVoice[];
+  const selectedVoice = voiceIds.find((id) => id === voice);
+  const selectedSecondVoice = voiceIds.find((id) => id === secondVoice);
   const sources = fields.get("sources");
   const library = fields.get("library");
   const focus = fields.get("focus");
@@ -204,6 +256,9 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
       : {}),
     settings: {
       language,
+      ...(selectedVoice ? { voice: selectedVoice } : {}),
+      ...(selectedSecondVoice ? { secondVoice: selectedSecondVoice } : {}),
+      ...(desktopVoices ? { desktopVoices } : {}),
       hosts: hosts === 2 || (hosts === undefined && typeof secondVoice === "string") ? 2 : 1,
       length: length as EpisodeSettings["length"],
       reviewFirst: fields.get("reviewFirst") === true,

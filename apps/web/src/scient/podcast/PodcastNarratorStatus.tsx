@@ -29,7 +29,9 @@ export function PodcastNarratorStatus({ audio }: { audio: PodcastAudio }) {
           {gt`Manage cloud narration`}
         </Link>
       )}
-      {(narratorIssue === "off" || narratorIssue === "chatgpt-unsupported") && (
+      {(narratorIssue === "off" ||
+        narratorIssue === "chatgpt-unsupported" ||
+        narratorIssue === "desktop-model-unavailable") && (
         <Link className="underline" to="/settings/transcription" hash="podcast-narration-model">
           {gt`Open narration settings`}
         </Link>

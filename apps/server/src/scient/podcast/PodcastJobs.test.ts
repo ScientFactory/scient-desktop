@@ -277,6 +277,30 @@ const podcastFixture = Effect.fn("podcastFixture")(function* (
 });
 
 it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
+  it.effect("publishes desktop audio beside its script without invoking server narration", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastFixture();
+      const project = yield* test.open();
+      const started = yield* project.jobs.execute({
+        ...test.command,
+        action: "publish-local",
+        narrator: {
+          provider: "desktop",
+          engineId: "chatterbox",
+          language: "he",
+          dual: false,
+          voices: ["first"],
+        },
+        audio: test.audio,
+      });
+      expect(yield* project.until("ready")).toMatchObject({ jobId: started?.jobId });
+      expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
+      expect(yield* test.fs.readFile(test.audioPath)).toEqual(test.audio);
+      expect(test.calls()).toBe(0);
+      expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
+    }),
+  );
+
   it.effect("shares one job, observes a server restart and publishes its script again", () =>
     Effect.gen(function* () {
       const test = yield* podcastFixture();

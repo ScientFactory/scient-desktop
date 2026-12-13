@@ -8,6 +8,7 @@ import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { joinHostPath } from "~/components/files/filePath";
+import { AudioPreview } from "~/components/files/AudioPreview";
 import { WorkspaceAudioPreview } from "~/components/files/FilePreviewPanel";
 import { podcastDocumentAudioStem, type PodcastDocument } from "./podcastDocument";
 import { usePodcastAudio, type PodcastAudio } from "./usePodcastAudio";
@@ -154,6 +155,9 @@ function AudioResult({
   const { path, root, error } = audio;
   return (
     <>
+      {audio.openingAudioUrl && !path && (
+        <AudioPreview name={gt`Opening preview`} src={audio.openingAudioUrl} compact />
+      )}
       {path && root && (
         <div className="space-y-3">
           <p role="status" className="text-sm">

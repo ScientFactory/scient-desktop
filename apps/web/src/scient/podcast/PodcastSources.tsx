@@ -345,7 +345,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
   const read = useAtomCommand(projectEnvironment.readFileOrdered, { reportFailure: false });
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
   return async (sources: EpisodeSources, signal: AbortSignal) => {
-    const parts: string[] = [];
+    const evidence: { name: string; text: string }[] = [];
     const report: PodcastSourceResult[] = [];
     let remaining = WRITING_BUDGET;
     const add = (name: string, text: string) => {
@@ -356,7 +356,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
           gt`These sources exceed the writing limit. Select fewer files or paste a shorter passage.`,
         );
       remaining -= part.length + 2;
-      parts.push(part);
+      evidence.push({ name, text });
     };
     const addPdf = async (name: string, url: string) => {
       // Reserve the source heading and separators in the same aggregate writing budget.
@@ -509,6 +509,6 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
         });
       }
     }
-    return { material: parts.join("\n\n"), report };
+    return { evidence, report };
   };
 }

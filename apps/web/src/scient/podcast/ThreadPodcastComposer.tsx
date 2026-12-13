@@ -5,7 +5,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   MAX_PODCAST_SCRIPT_CHARACTERS,
   PODCAST_LANGUAGES,
-  PhononPodcastVoice,
   supportsPodcastLanguage,
   type ModelSelection,
   type PodcastLanguage,
@@ -13,7 +12,11 @@ import {
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { parsePodcastDialogue } from "@t3tools/shared/podcastDialogue";
-import { podcastStemForTitle } from "@t3tools/shared/podcastDocument";
+import {
+  DESKTOP_PODCAST_VOICES,
+  desktopVoiceSupportsLanguage,
+} from "@t3tools/shared/desktopPodcastVoices";
+import { PODCAST_VOICES, podcastStemForTitle } from "@t3tools/shared/podcastDocument";
 import { useGT } from "gt-react";
 import { PodcastIcon } from "lucide-react";
 import { useStore } from "zustand";
@@ -23,6 +26,7 @@ import {
 } from "~/components/chat/ComposerModelEffort";
 import { ProviderModelPicker } from "~/components/chat/ProviderModelPicker";
 import type { TraitsSelectionInput } from "~/components/chat/TraitsPicker";
+import { AudioPreview } from "~/components/files/AudioPreview";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -54,21 +58,15 @@ import { focusEpisodeHeading } from "./PodcastEpisodeView";
 import { podcastSpeechProvider } from "./podcastNarrator";
 import { PodcastNarratorStatus } from "./PodcastNarratorStatus";
 import { PodcastScriptText } from "./PodcastScriptText";
-import {
-  parsePodcastWriterReply,
-  podcastContinuationPrompt,
-  podcastOpeningPrompt,
-  podcastWritingGuidance,
-  validatePodcastScript,
-} from "./podcastScriptWriter";
+import { parsePodcastWriterReply, validatePodcastScript } from "./podcastScriptWriter";
 import { PodcastSourceList } from "./PodcastSourceList";
 import { includedPodcastSources, PodcastSources, useReadEpisodeSources } from "./PodcastSources";
 import type { PodcastSourceResult } from "./podcastSourceReport";
+import { createPodcastWritingPrompts } from "./podcastWriting";
 import {
   defaultEpisode,
   isTargetMinutes,
   MAX_PODCAST_MINUTES,
-  podcastSectionMinutes,
   type PodcastVersion,
 } from "./podcastVersions";
 import {
@@ -78,7 +76,14 @@ import {
   useThreadPodcastDraft,
 } from "./threadPodcastDraft";
 import { usePodcastAudio } from "./usePodcastAudio";
-import { PHONON_VOICES, usePhononVoices } from "./usePodcastVoices";
+import {
+  PHONON_VOICES,
+  useDesktopPodcastVoices,
+  usePhononCatalogue,
+  usePhononVoices,
+  usePodcastVoiceDescriptions,
+  usePodcastVoices,
+} from "./usePodcastVoices";
 import { usePodcastSourceOpening } from "./usePodcastSourceOpening";
 
 export function ThreadPodcastComposer({
@@ -123,6 +128,7 @@ export function ThreadPodcastComposer({
     reverseVoices,
     phononVoice,
     secondPhononVoice,
+    localVoices,
     narration,
   } = draft;
   const sources = includedPodcastSources(addedSources);
@@ -142,41 +148,75 @@ export function ThreadPodcastComposer({
   const languages = PODCAST_LANGUAGES.filter((code) => supportsPodcastLanguage(speech, code));
   const spoken = language;
   const languageAvailable = languages.includes(spoken);
-  const usesPhonon = !speech && audio.usesPhonon && spoken === "en";
-  const engineVoices = speech
-    ? speech === "openai"
-      ? ["Marin", "Cedar"]
-      : speech === "grok"
-        ? ["Eve", "Rex"]
-        : [gt`Voice A`, gt`Voice B`]
-    : undefined;
-  const phononDescriptions: Record<PhononPodcastVoice, string> = {
-    maeve: gt`Bright British`,
-    trevor: gt`Resonant American`,
-    harper: gt`Confident American`,
-    hugh: gt`Soft British`,
+  const desktopModel = audio.narrator.kind === "desktop" ? audio.narrator.model : undefined;
+  const kokoro = audio.narrator.kind === "kokoro";
+  const usesPhonon = audio.usesPhonon && spoken === "en";
+  const engineVoices =
+    speech && !desktopModel
+      ? speech === "openai"
+        ? ["Marin", "Cedar"]
+        : speech === "grok"
+          ? ["Eve", "Rex"]
+          : [gt`Voice A`, gt`Voice B`]
+      : undefined;
+  const [phononVoiceOrder] = usePhononVoices(usePhononCatalogue(environmentId));
+  const [kokoroVoices] = usePodcastVoices();
+  const [desktopVoices] = useDesktopPodcastVoices(desktopModel ?? "chatterbox");
+  const [voiceDescriptions] = usePodcastVoiceDescriptions(
+    desktopModel ?? (kokoro ? "kokoro" : "phonon"),
+  );
+  const voiceOptions: readonly string[] = desktopModel
+    ? desktopVoices.filter((voice) => desktopVoiceSupportsLanguage(desktopModel, voice, spoken))
+    : kokoro
+      ? kokoroVoices
+      : phononVoiceOrder;
+  const voiceNames: Readonly<Record<string, string>> = desktopModel
+    ? DESKTOP_PODCAST_VOICES[desktopModel]
+    : kokoro
+      ? PODCAST_VOICES
+      : PHONON_VOICES;
+  const savedDesktop =
+    localVoices?.desktopVoices?.model === desktopModel ? localVoices?.desktopVoices : undefined;
+  const chosenFirst = desktopModel
+    ? savedDesktop?.first
+    : kokoro
+      ? localVoices?.voice
+      : phononVoice;
+  const chosenSecond = desktopModel
+    ? savedDesktop?.second
+    : kokoro
+      ? localVoices?.secondVoice
+      : secondPhononVoice;
+  const firstVoice =
+    chosenFirst && voiceOptions.includes(chosenFirst) ? chosenFirst : voiceOptions[0];
+  const secondVoice =
+    chosenSecond && chosenSecond !== firstVoice && voiceOptions.includes(chosenSecond)
+      ? chosenSecond
+      : voiceOptions.find((voice) => voice !== firstVoice);
+  const voiceSettings = (first: string | undefined, second: string | undefined) => {
+    if (!first) return {};
+    if (desktopModel)
+      return { desktopVoices: { model: desktopModel, first, ...(second ? { second } : {}) } };
+    if (kokoro) {
+      const voice = kokoroVoices.find((id) => id === first);
+      const secondVoice = kokoroVoices.find((id) => id === second);
+      return { ...(voice ? { voice } : {}), ...(secondVoice ? { secondVoice } : {}) };
+    }
+    return {};
   };
-  const [phononVoiceOrder] = usePhononVoices();
-  const phononFirst = phononVoiceOrder.includes(phononVoice) ? phononVoice : phononVoiceOrder[0]!;
-  const phononSecond =
-    secondPhononVoice !== phononFirst && phononVoiceOrder.includes(secondPhononVoice)
-      ? secondPhononVoice
-      : phononVoiceOrder.find((id) => id !== phononFirst)!;
-  const pickPhononVoice = (speaker: "first" | "second", value: string) => {
-    const next = PhononPodcastVoice.literals.find((id) => id === value);
-    if (!next) return;
-    updatePodcastDraft(
-      key,
-      speaker === "first"
-        ? {
-            phononVoice: next,
-            ...(next === phononSecond ? { secondPhononVoice: phononFirst } : {}),
-          }
-        : {
-            secondPhononVoice: next,
-            ...(next === phononFirst ? { phononVoice: phononSecond } : {}),
-          },
-    );
+  const pickVoice = (speaker: "first" | "second", next: string) => {
+    const first = speaker === "first" ? next : next === firstVoice ? secondVoice : firstVoice;
+    const second = speaker === "second" ? next : next === secondVoice ? firstVoice : secondVoice;
+    if (desktopModel || kokoro) {
+      updatePodcastDraft(key, { localVoices: voiceSettings(first, second) });
+      return;
+    }
+    const phononVoice = phononVoiceOrder.find((id) => id === first);
+    const secondPhononVoice = phononVoiceOrder.find((id) => id === second);
+    updatePodcastDraft(key, {
+      ...(phononVoice ? { phononVoice } : {}),
+      ...(secondPhononVoice ? { secondPhononVoice } : {}),
+    });
   };
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
@@ -236,30 +276,38 @@ export function ThreadPodcastComposer({
     jobs.setState({ [key]: { submitted, writing, reviewFirst } });
     updatePodcastDraft(key, { showEpisode: true });
     let sourceReport: readonly PodcastSourceResult[] | undefined;
+    let overlapping = false;
+    const localOverlap = desktopModel === "chatterbox" && !reviewFirst && audio.canGenerate;
+    const prepared = localOverlap
+      ? import("./renderLocalPodcast")
+          .then(({ openLocalPodcastVoice }) => openLocalPodcastVoice("chatterbox", writing.signal))
+          .catch(() => null)
+      : undefined;
     const writeScript = async (): Promise<PodcastVersion> => {
-      const { material, report } = await readSources(sources, writing.signal);
+      const { evidence, report } = await readSources(sources, writing.signal);
       const usedSources = report.filter((source) => source.status !== "unreadable");
       const hasPastedText = Boolean(text.trim());
       sourceReport = hasPastedText
         ? [...report, { name: gt`Pasted text`, status: "ready" }]
         : report;
-      if (report.length && !material && !text.trim()) {
+      if (report.length && !evidence.length && !text.trim()) {
         throw new Error(
           gt`None of the selected sources could be read. Edit setup to replace them or paste readable text, then try again.`,
         );
       }
       jobs.setState({ [key]: { submitted, writing, sourceReport, reviewFirst } });
-      const guidance = podcastWritingGuidance({
+      const prompts = createPodcastWritingPrompts({
         length: episodeLength,
+        language: spoken,
+        languageName: languageLabel(spoken),
         usesPhonon,
         twoHosts,
-        title,
-        text,
-        material,
+        focus: title,
+        reviewFirst: !localOverlap,
+        pastedText: text.trim(),
+        sources: evidence,
       });
-      const writePart = async (task: string) => {
-        // Shared sources first: each section's request repeats them as a cacheable prefix.
-        const prompt = guidance + "\n\n" + task;
+      const writePart = async (prompt: string) => {
         if (prompt.length > 200_000)
           throw new Error(gt`Select fewer sources or a shorter passage.`);
         writing.signal.throwIfAborted();
@@ -273,51 +321,31 @@ export function ThreadPodcastComposer({
       };
       // A long episode is written section by section to keep each request bounded. Reserve room
       // for the outline and the previous section's closing passage beside the same sources.
-      const sections = podcastSectionMinutes(episodeLength);
-      const sectioned = sections.length > 0;
-      if (sectioned && guidance.length > 196_000)
+      if (prompts.exceedsSectionBudget)
         throw new Error(gt`Select fewer sources or a shorter passage.`);
-      const reply = await writePart(podcastOpeningPrompt(spoken, sections));
+      const reply = await writePart(prompts.opening);
       const {
         title: replyTitle,
         plan,
         script: opening,
-      } = parsePodcastWriterReply(reply, sectioned);
+      } = parsePodcastWriterReply(reply, prompts.overlap);
       validatePodcastScript(opening, gt);
-      let script = opening;
-      for (const [index, minutes] of sections.entries()) {
-        const continuation = await writePart(
-          podcastContinuationPrompt({
-            index,
-            minutes,
-            sections,
-            written: script,
-            usesPhonon,
-            language: spoken,
-            twoHosts,
-            plan,
-          }),
-        );
-        validatePodcastScript(continuation, gt);
-        script += "\n\n" + continuation;
-        validatePodcastScript(script, gt);
-      }
       const label =
         replyTitle?.trim() ||
         sources.library[0]?.title ||
         sources.files[0]?.name.replace(/\.[^.]+$/u, "") ||
-        script
+        opening
           .replace(/^Host [12]:\s*/iu, "")
           .split(/\s+/u)
           .slice(0, 8)
           .join(" ");
       const versionId = newMessageId();
-      return {
+      const episode: PodcastVersion = {
         episodeId: versionId,
         scriptVersionId: versionId,
         stem: podcastStemForTitle(label, versionId),
         focus: title,
-        script,
+        script: opening,
         library: sources.library.filter(({ id }) =>
           usedSources.some(({ sourceId }) => sourceId === id),
         ),
@@ -334,19 +362,56 @@ export function ThreadPodcastComposer({
           reviewFirst,
           language: spoken,
           hosts: twoHosts ? 2 : 1,
+          ...voiceSettings(firstVoice, twoHosts ? secondVoice : undefined),
           ...(engineVoices && reverseVoices ? { reverseVoices: true as const } : {}),
           ...(usesPhonon
-            ? { phononVoice: phononFirst, ...(twoHosts ? { secondPhononVoice: phononSecond } : {}) }
+            ? {
+                phononVoice: phononVoiceOrder.find((id) => id === firstVoice)!,
+                ...(twoHosts
+                  ? {
+                      secondPhononVoice: phononVoiceOrder.find((id) => id === secondVoice)!,
+                    }
+                  : {}),
+              }
             : {}),
         },
       };
+      if (!prompts.overlap) return episode;
+      const continuation = async () => {
+        let script = opening;
+        const count = Math.max(1, prompts.sections.length);
+        for (let index = 0; index < count; index++) {
+          const characterBudget = Math.floor(
+            (MAX_PODCAST_SCRIPT_CHARACTERS - script.length - 2) / (count - index),
+          );
+          const next = await writePart(
+            prompts.continuation({
+              outline: plan ?? "",
+              index,
+              previous: script,
+              characterBudget,
+            }),
+          );
+          validatePodcastScript(next, gt);
+          script += "\n\n" + next;
+          validatePodcastScript(script, gt);
+        }
+        return script.slice(opening.length + 2);
+      };
+      const remainder = continuation();
+      if (localOverlap) {
+        overlapping = audio.generate(episode, { remainder, prepared, controller: writing });
+        if (overlapping)
+          jobs.setState({ [key]: { episode, submitted, writing, sourceReport, reviewFirst } });
+      }
+      return { ...episode, script: opening + "\n\n" + (await remainder) };
     };
     try {
       const episode = await writeScript();
       writing.signal.throwIfAborted();
       jobs.setState({ [key]: { episode, submitted, sourceReport, reviewFirst } });
       // The server narrates and saves the episode even if this panel closes.
-      if (!reviewFirst) audio.generate(episode);
+      if (!reviewFirst && !overlapping) audio.generate(episode);
     } catch (error) {
       const reason: unknown = writing.signal.reason;
       const stopped = reason instanceof DOMException && reason.name === "AbortError";
@@ -366,6 +431,8 @@ export function ThreadPodcastComposer({
           },
         },
       });
+    } finally {
+      if (!overlapping) void prepared?.then((voice) => voice?.dispose());
     }
   }
   const hasInput = Boolean(
@@ -545,6 +612,7 @@ export function ThreadPodcastComposer({
                   <div>{gt`Narrate with`}</div>
                   <EpisodeNarrationSelect
                     environmentId={environmentId}
+                    language={episode.settings.language}
                     choice={submitted.narration}
                     onChange={(narration) =>
                       jobs.setState({
@@ -595,6 +663,9 @@ export function ThreadPodcastComposer({
                     {gt`Stopping is unavailable while the files are being saved.`}
                   </p>
                 )}
+                {audio.openingAudioUrl && (
+                  <AudioPreview name={gt`Opening preview`} src={audio.openingAudioUrl} compact />
+                )}
                 {audio.progress && (
                   <div className="grid gap-1">
                     <progress
@@ -625,6 +696,7 @@ export function ThreadPodcastComposer({
                     {!audio.staged && audio.unavailable && (
                       <EpisodeNarrationSelect
                         environmentId={environmentId}
+                        language={episode.settings.language}
                         choice={submitted.narration}
                         onChange={(narration) =>
                           jobs.setState({
@@ -866,7 +938,7 @@ export function ThreadPodcastComposer({
               ) : (
                 (["first", "second"] as const).map((speaker) => {
                   const first = speaker === "first";
-                  const value = first ? phononFirst : twoHosts ? phononSecond : null;
+                  const value = (first ? firstVoice : twoHosts ? secondVoice : undefined) ?? null;
                   const label = first ? gt`Speaker 1 voice` : gt`Speaker 2 voice`;
                   return (
                     <div key={speaker} className="grid min-w-0 gap-1">
@@ -875,19 +947,19 @@ export function ThreadPodcastComposer({
                         value={value}
                         disabled={busy || value === null}
                         onValueChange={(next) => {
-                          if (next) pickPhononVoice(speaker, next);
+                          if (next) pickVoice(speaker, next);
                         }}
                       >
                         <SelectTrigger size="compact" width="fluid" aria-label={label}>
-                          <SelectValue>{value ? PHONON_VOICES[value] : null}</SelectValue>
+                          <SelectValue>{value ? voiceNames[value] : null}</SelectValue>
                         </SelectTrigger>
                         <SelectPopup alignItemWithTrigger={false} matchTriggerWidth={false}>
-                          {phononVoiceOrder.map((id) => (
+                          {voiceOptions.map((id) => (
                             <SelectItem key={id} value={id}>
                               <span className="flex items-baseline justify-between gap-3">
-                                <span>{PHONON_VOICES[id]}</span>
+                                <span>{voiceNames[id]}</span>
                                 <span className="text-xs text-muted-foreground">
-                                  {phononDescriptions[id]}
+                                  {voiceDescriptions[id]}
                                 </span>
                               </span>
                             </SelectItem>
@@ -935,6 +1007,7 @@ export function ThreadPodcastComposer({
               <div>{gt`Narrate with`}</div>
               <EpisodeNarrationSelect
                 environmentId={environmentId}
+                language={spoken}
                 choice={narration}
                 onChange={(narration) => updatePodcastDraft(key, { narration })}
                 cloudChoices={audio.cloudChoices.choices}

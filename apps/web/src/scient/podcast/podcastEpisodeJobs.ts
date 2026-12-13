@@ -30,6 +30,13 @@ export type EpisodeState = {
   requesting: "start" | "cancel" | undefined;
   lookupError: string | undefined;
   requestError: string | undefined;
+  local:
+    | {
+        controller: AbortController;
+        progress?: { completed: number; total: number };
+        previewUrl?: string;
+      }
+    | undefined;
 };
 type Target = { projectId: ProjectId; stem: string; versionId?: string };
 type Episode = {
@@ -51,6 +58,7 @@ const initial: EpisodeState = {
   requesting: undefined,
   lookupError: undefined,
   requestError: undefined,
+  local: undefined,
 };
 export const emptyEpisode = createStore<EpisodeState>(() => initial);
 const episodes = new Map<string, Episode>();
@@ -155,15 +163,20 @@ export async function sendPodcastJob(
   key: string,
   episode: Episode,
   client: PodcastJobClient,
-  input: Extract<ProjectPodcastJobInput, { action: "start" | "cancel" }>,
+  input: Extract<ProjectPodcastJobInput, { action: "start" | "cancel" | "publish-local" }>,
   noJob: string,
 ) {
   episode.lookup?.abort();
   const events = episode.events;
-  episode.store.setState({ requesting: input.action, requestError: undefined });
+  episode.store.setState({
+    requesting: input.action === "cancel" ? "cancel" : "start",
+    requestError: undefined,
+  });
   let reconcile: boolean;
+  let response: PodcastJobState | null = null;
   try {
     const state = await client.job(input);
+    response = state;
     episode.store.setState({ requesting: undefined });
     // An event that arrived meanwhile may be older or newer than this reply, so ask again.
     reconcile = episode.events !== events;
@@ -184,6 +197,7 @@ export async function sendPodcastJob(
   } finally {
     release(key, episode);
   }
+  return response;
 }
 
 /**

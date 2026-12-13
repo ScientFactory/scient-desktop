@@ -200,6 +200,7 @@ export * from "./scient/editorFlush.ts";
 // SCIENT-FORK:START — Scient Agent voice contracts: live calls and ChatGPT dictation (new files, no upstream edits).
 export * from "./scient/liveVoice.ts";
 export * from "./scient/chatGptDictation.ts";
+export * from "./scient/phononVoiceCatalogue.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Antigravity plugin sign-in contracts (new file, no upstream edits).
 export * from "./scient/pluginSignIn.ts";

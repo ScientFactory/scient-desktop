@@ -975,6 +975,14 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./desktopPodcastVoices": {
+      "types": "./src/desktopPodcastVoices.ts",
+      "import": "./src/desktopPodcastVoices.ts"
+    },
+    "./kokoroAssets": {
+      "types": "./src/kokoroAssets.ts",
+      "import": "./src/kokoroAssets.ts"
     }
   },
   "scripts": {

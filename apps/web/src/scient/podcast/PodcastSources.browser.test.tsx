@@ -216,7 +216,7 @@ it("reads sources concurrently but spends the writing budget in their listed ord
   await expect.poll(() => reads.started.toSorted()).toEqual(["first.md", "library", "second.md"]);
   reads.files.get("second.md")!.resolve("x".repeat(100_000));
   reads.files.get("first.md")!.resolve("y".repeat(100_000));
-  const { material, report } = await result;
+  const { evidence, report } = await result;
   // The first source fills most of the budget, so the second is the one over the limit.
   expect(report.map(({ name, status }) => [name, status])).toEqual([
     ["first.md", "ready"],
@@ -224,7 +224,7 @@ it("reads sources concurrently but spends the writing budget in their listed ord
     ["upload.txt", "ready"],
     ["Paper", "abstract"],
   ]);
-  expect(material.split("\n\n").map((part) => part.split("\n")[0])).toEqual([
+  expect(evidence.map(({ name }) => name)).toEqual([
     "first.md",
     "upload.txt",
     "Paper (Abstract only)",

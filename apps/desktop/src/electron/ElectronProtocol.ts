@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { makePodcastModelAssetHandler, podcastAssetPrefix } from "./PodcastModelAssets.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -210,6 +211,10 @@ function isDocumentRequest(request: Request) {
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
+  const servePodcastModelRequest = makePodcastModelAssetHandler(
+    yield* FileSystem.FileSystem,
+    yield* Path.Path,
+  );
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const runPromise = Effect.runPromiseWith(context);
 
@@ -223,6 +228,10 @@ export const make = Effect.gen(function* () {
         Effect.try({
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
+              const url = new URL(request.url);
+              if (url.host === DESKTOP_HOST && url.pathname.startsWith(podcastAssetPrefix)) {
+                return servePodcastModelRequest(request, url);
+              }
               const custom = input.custom();
               const source = custom ?? input;
               const response = await runPromise(

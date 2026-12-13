@@ -28,9 +28,11 @@ restart, status can identify an interrupted job or a completed pair. Retrying
 an interruption or a staged save is explicit. An agent job’s account scope
 remains attached to its originating authorization.
 
-All narration runs in `PodcastJobs`; clients never render or encode audio. A view
-asks for one status, then follows `projects.subscribePodcastJobs` for the
-project, which also reports changes to its Podcasts folder.
+Downloaded desktop models render and encode on the computer running the app.
+They hand the completed MP3 to `PodcastJobs`, which owns staging and publishing
+against the matching project script. A view asks for one status, then follows
+`projects.subscribePodcastJobs` for the project, including changes to its
+Podcasts folder.
 Cloud adapters receive the script in bounded pieces and resolve credentials
 on the project host. ChatGPT subscription narration has no adapter here.
 

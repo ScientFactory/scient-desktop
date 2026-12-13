@@ -2868,9 +2868,22 @@ function ChatViewContent(props: ChatViewProps) {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
     scheduleComposerFocusStable();
   });
-  const openPodcastForThread = useStableCallback((sources?: PodcastStart) => {
-    if (activeThreadRef && activeProject && activeWorkspaceRoot) {
-      openThreadPodcast(activeThreadRef, sources);
+  const openPodcastForThread = useStableCallback(async (sources?: PodcastStart) => {
+    if (!activeProjectRef || !activeProject || !activeWorkspaceRoot) return;
+    try {
+      const draft = await handleNewThread(activeProjectRef, {
+        freshDraft: true,
+        envMode: activeThreadWorktreePath ? "worktree" : "local",
+        worktreePath: activeThreadWorktreePath,
+        branch: activeThreadWorktreePath ? (activeThread?.branch ?? null) : null,
+      });
+      if (draft) openThreadPodcast(scopeThreadRef(environmentId, draft.threadId), sources);
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not open the podcast composer.`,
+        ...(cause instanceof Error ? { description: cause.message } : {}),
+      });
     }
   });
   const sendAppMessage = async (text: string) => {
