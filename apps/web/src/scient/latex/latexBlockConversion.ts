@@ -3,6 +3,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
 import { latexHeadingSource } from "./latexHeadingSource";
+import { latexAutomaticItems } from "./latexListNumbering";
 import { latexListOptionsSource } from "./latexListOptions";
 import { latexMovesReferencedLabel, latexWithoutLabels } from "./latexLabelOwners";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
@@ -196,7 +197,7 @@ function withoutPrefix(paragraph: JSONContent, visible: string): JSONContent | n
 }
 
 const LIST_ENVIRONMENTS = { bulletList: "itemize", orderedList: "enumerate" } as const;
-const memo = new WeakMap<LatexVisualDocument, Map<string, LatexSourceEdit | null>>();
+const memo = new WeakMap<LatexVisualDocument, Map<string, LatexSourceEdit | string | null>>();
 
 /** One result per projection and key: menus ask again on every transaction. */
 export function latexMemoizedEdit(
@@ -204,12 +205,21 @@ export function latexMemoizedEdit(
   key: string,
   compute: () => LatexSourceEdit | null,
 ): LatexSourceEdit | null {
-  const entries = memo.get(projection) ?? new Map<string, LatexSourceEdit | null>();
+  return memoized(projection, key, compute);
+}
+
+function memoized<Plan extends LatexSourceEdit | string | null>(
+  projection: LatexVisualDocument,
+  key: string,
+  compute: () => Plan,
+): Plan {
+  const entries = memo.get(projection) ?? new Map<string, LatexSourceEdit | string | null>();
   memo.set(projection, entries);
   if (!entries.has(key)) {
     const edit = compute();
     // A referenced label that stays keeps what numbers it.
     const moves =
+      typeof edit === "object" &&
       edit &&
       latexMovesReferencedLabel(
         edit.source,
@@ -218,7 +228,7 @@ export function latexMemoizedEdit(
       );
     entries.set(key, moves ? null : edit);
   }
-  return entries.get(key)!;
+  return entries.get(key) as Plan;
 }
 
 /**
@@ -344,43 +354,36 @@ interface ListSource {
 
 /**
  * Paragraphs from one top-level heading, quote or list by removing only its wrapper; `children`
- * lifts paragraphs or items `[first, last)` alone. Null when it would lose a short title, the
- * number of a referenced label, a comment between paragraphs, an item's marker, text before the
- * first item, or an enumerate's numbering after the lifted items.
+ * lifts `[first, last)` alone. Null when it would lose a short title, a comment, an item's marker
+ * or text before the first item; "numbering" when the later items need the list command's start.
  */
-export function latexBlockUnwrapEdit(
+export function latexBlockUnwrapPlan(
   context: LatexBlockSource,
   target: LatexBlockTarget,
   children?: { readonly first: number; readonly last: number },
-): LatexSourceEdit | null {
-  return latexMemoizedEdit(
+): LatexSourceEdit | "numbering" | null {
+  return memoized<LatexSourceEdit | "numbering" | null>(
     context.projection,
     `${target.index}:${target.count}:unwrap:${children ? `${children.first}-${children.last}` : ""}`,
     () => blockUnwrapEdit(context, target, children),
   );
 }
 
-/**
- * Whether lifting `children` is refused only because the numbered items after them need a
- * start this plan cannot write: the list command counts them and adds the package instead.
- */
-export function latexUnwrapNeedsListCommand(
+/** The unwrap plan's edit, null when it has none. */
+export function latexBlockUnwrapEdit(
   context: LatexBlockSource,
   target: LatexBlockTarget,
-  children: { readonly first: number; readonly last: number } | undefined,
-): boolean {
-  return (
-    !latexBlockUnwrapEdit(context, target, children) &&
-    Boolean(needsListCommand.get(context.projection)?.has(`${target.index}:${children?.first}`))
-  );
+  children?: { readonly first: number; readonly last: number },
+): LatexSourceEdit | null {
+  const plan = latexBlockUnwrapPlan(context, target, children);
+  return plan === "numbering" ? null : plan;
 }
-const needsListCommand = new WeakMap<LatexVisualDocument, Set<string>>();
 
 function blockUnwrapEdit(
   context: LatexBlockSource,
   target: LatexBlockTarget,
   children?: { readonly first: number; readonly last: number },
-): LatexSourceEdit | null {
+): LatexSourceEdit | "numbering" | null {
   const { source, blocks } = context.projection;
   const block = blocks[target.index];
   if (!block || target.count !== 1) return null;
@@ -465,9 +468,7 @@ function blockUnwrapEdit(
       const head = /^\\begin\{enumerate\}(?:\[([^\]]*)\])?/u.exec(opening);
       const start =
         Number(block.node.attrs?.start ?? 1) +
-        (block.node.content ?? [])
-          .slice(0, last)
-          .filter((item) => typeof item.attrs?.sourceMeta?.itemLabel !== "string").length;
+        latexAutomaticItems((block.node.content ?? []).slice(0, last));
       const options =
         head &&
         block.node.attrs?.resume !== true &&
@@ -475,11 +476,7 @@ function blockUnwrapEdit(
           ? latexListOptionsSource(head[1], start, false)
           : null;
       if (!head) return null;
-      if (!options) {
-        const refused = needsListCommand.get(context.projection) ?? new Set<string>();
-        needsListCommand.set(context.projection, refused.add(`${target.index}:${first}`));
-        return null;
-      }
+      if (!options) return "numbering";
       opening = `\\begin{enumerate}${options}${opening.slice(head[0].length)}`;
       numbering = { start, latexListOptions: options.slice(1, -1) };
     }

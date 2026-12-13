@@ -65,6 +65,22 @@ describe("Backspace lifting a quote", () => {
   });
 });
 
+describe("Backspace or Shift-Tab lifting a one-item list", () => {
+  it("lifts the item as No list does, apart from the prose beside it", () => {
+    // The review's probe: no blank lines around the list; both keys made no write.
+    for (const environment of ["itemize", "enumerate"]) {
+      const body = `Before.\n\\begin{${environment}}\n\\item Alpha\n\\end{${environment}}\nAfter.`;
+      const lifted = lift(body, (blocks) =>
+        blocks.flatMap((node) =>
+          node.type === "paragraph" ? [node] : (node.content![0]!.content ?? []),
+        ),
+      )?.source;
+      expect(lifted, environment).toBe(document("Before.\n\nAlpha\n\nAfter."));
+      expect(kinds(lifted)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    }
+  });
+});
+
 describe("Shift-Tab on a middle numbered item", () => {
   const article = (body: string, packages = "") =>
     `\\documentclass{article}\n${packages}\\begin{document}\n${body}\n\\end{document}\n`;

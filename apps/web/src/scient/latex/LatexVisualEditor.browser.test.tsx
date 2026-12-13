@@ -332,6 +332,31 @@ Body.
     await expect.poll(saved).toBe(original.replace(body, "Before.\n\nAlpha \\textit{B}\n\nAfter."));
   });
 
+  it("lifts a one-item list beside prose with Backspace or Shift-Tab", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: both keys made no write without blank lines around the list.
+    for (const [environment, key] of [
+      ["itemize", "{Backspace}"],
+      ["enumerate", "{Shift>}{Tab}{/Shift}"],
+    ] as const) {
+      const body = `Before.\n\\begin{${environment}}\n\\item Alpha\n\\end{${environment}}\nAfter.`;
+      const original = `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
+      const saved = await mountSource(_fixture, original);
+      const live = readMountedLatexVisualTestEditor(_fixture.container)!;
+      let alpha = 0;
+      live.state.doc.descendants((node, position) => {
+        if (node.text === "Alpha") alpha = position;
+      });
+      live.commands.setTextSelection(alpha);
+      live.view.focus();
+      await userEvent.keyboard(key);
+      await expect.poll(saved).toBe(original.replace(body, "Before.\n\nAlpha\n\nAfter."));
+    }
+  });
+
   it("lifts a middle numbered item with Shift-Tab and keeps the next number, in one undo", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

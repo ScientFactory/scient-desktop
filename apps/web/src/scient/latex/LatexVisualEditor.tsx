@@ -388,7 +388,7 @@ import {
   latexBlockStart,
   latexBlockTarget,
   latexBlockUnwrapEdit,
-  latexUnwrapNeedsListCommand,
+  latexBlockUnwrapPlan,
   latexParagraphFormatChoices,
   latexParagraphFormatEdit,
   latexParagraphSelection,
@@ -9513,9 +9513,9 @@ function LatexVisualEditorReady(
           lift.index,
           lift.index,
         );
-        if (target && latexBlockUnwrapEdit(context, target, lift.children)) return true;
+        const plan = target && latexBlockUnwrapPlan(context, target, lift.children);
         // The numbered items after the lift need a start only the list command writes.
-        return target && latexUnwrapNeedsListCommand(context, target, lift.children) ? null : false;
+        return plan === "numbering" ? null : Boolean(plan);
       };
       return { text: lifts(["heading", "blockquote"]), list: lifts(["bulletList", "orderedList"]) };
     },

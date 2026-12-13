@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
+import { latexAutomaticItems, latexListStart } from "./latexListNumbering";
 import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVisualDocument";
 
 export type LatexListType = "bulletList" | "orderedList" | "description";
@@ -91,32 +92,6 @@ function descriptionItems(node: ProseMirrorNode, state: EditorState): ProseMirro
   return items;
 }
 
-/** Items before `end` that step the counter: `\item[marker]` does not. */
-function automaticItems(list: ProseMirrorNode, end: number): number {
-  let count = 0;
-  for (let index = 0; index < end; index++)
-    if (typeof list.child(index).attrs.sourceMeta?.itemLabel !== "string") count++;
-  return count;
-}
-
-function orderedListStart(state: EditorState, position: number): number {
-  const counters = new Map<number, number>();
-  let result = 1;
-  state.doc.descendants((node, pos) => {
-    if (pos > position) return false;
-    if (node.type.name !== "orderedList") return;
-    const resolved = state.doc.resolve(pos);
-    let level = 0;
-    for (let depth = 1; depth <= resolved.depth; depth++)
-      if (resolved.node(depth).type.name === "orderedList") level++;
-    const start =
-      node.attrs.resume === true ? (counters.get(level) ?? 0) + 1 : Number(node.attrs.start ?? 1);
-    counters.set(level, start + automaticItems(node, node.childCount) - 1);
-    if (pos === position) result = start;
-  });
-  return result;
-}
-
 function asItems(nodes: ProseMirrorNode[], state: EditorState): ProseMirrorNode[] | null {
   const items: ProseMirrorNode[] = [];
   for (const node of nodes) {
@@ -205,7 +180,12 @@ export function changeLatexList(
               sourceId: null,
               ...(range.node.type.name === "orderedList"
                 ? {
-                    start: orderedListStart(state, from) + automaticItems(range.node, range.last),
+                    start:
+                      latexListStart(children(state.doc), range.node, (node) => ({
+                        type: node.type.name,
+                        attrs: node.attrs,
+                        children: children(node),
+                      })) + latexAutomaticItems(items.slice(0, range.last)),
                     resume: false,
                   }
                 : {}),

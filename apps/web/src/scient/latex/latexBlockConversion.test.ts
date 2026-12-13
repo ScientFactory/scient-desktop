@@ -2,8 +2,8 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
 import {
   latexBlockUnwrapEdit,
+  latexBlockUnwrapPlan,
   latexParagraphFormatEdit,
-  latexUnwrapNeedsListCommand,
   type LatexParagraphFormat,
 } from "./latexBlockConversion";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
@@ -256,10 +256,9 @@ describe("LaTeX paragraphs from a list", () => {
     const needs = (body: string, children: { first: number; last: number }) => {
       const source = tex(body);
       const projection = projectLatexVisualDocument(source);
-      return latexUnwrapNeedsListCommand(
-        { projection, setup: source },
-        { index: 0, count: 1 },
-        children,
+      return (
+        latexBlockUnwrapPlan({ projection, setup: source }, { index: 0, count: 1 }, children) ===
+        "numbering"
       );
     };
     const list = "\\begin{enumerate}\n\\item A\n\\item B\n\\item C\n\\end{enumerate}";

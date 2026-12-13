@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { latexBlockUnwrapEdit, type LatexBlockSource } from "./latexBlockConversion";
+import { latexBlockUnwrapPlan, type LatexBlockSource } from "./latexBlockConversion";
+import { latexAutomaticItems, latexListStart } from "./latexListNumbering";
 import {
   latexVisualNodeSignature,
   projectLatexVisualDocument,
@@ -9,9 +10,10 @@ import {
 } from "./latexVisualDocument";
 
 /**
- * A keyboard lift of paragraphs out of one top-level quote, such as Backspace at the start of
- * a quote, written as Paragraph writes it: only the wrapper's lines go. Undefined when `next` is
- * not such a lift of the current document, null when Paragraph refuses it.
+ * A keyboard lift of paragraphs out of one top-level quote or list, such as Backspace at the
+ * start of a quote or Shift-Tab on an item, written as Paragraph and No list write it: only the
+ * wrapper's lines go. Undefined when `next` is not such a lift of the current document, or when
+ * a list's lift is left to the list writer; null when Paragraph refuses a quote's.
  */
 export function latexKeyboardLiftChange(
   context: LatexBlockSource,
@@ -37,8 +39,9 @@ export function latexKeyboardLiftChange(
   if (before.length - prefix - suffix !== 1) return undefined;
   const children = liftedChildren(before[prefix]!, after.slice(prefix, after.length - suffix));
   if (children === undefined) return undefined;
-  const edit = latexBlockUnwrapEdit(context, { index: prefix, count: 1 }, children ?? undefined);
-  if (!edit) return null;
+  const edit = latexBlockUnwrapPlan(context, { index: prefix, count: 1 }, children ?? undefined);
+  if (typeof edit !== "object" || !edit)
+    return before[prefix]!.type === "blockquote" ? null : undefined;
   const source = applyDocumentSourcePatches(edit.source, edit.patches);
   return {
     source,
@@ -53,8 +56,11 @@ export function latexKeyboardLiftChange(
  * `lifted` is not the wrapper with some of its paragraphs moved out.
  */
 function liftedChildren(wrapper: JSONContent, lifted: readonly JSONContent[]) {
-  if (wrapper.type !== "blockquote") return undefined;
+  if (!["blockquote", "bulletList", "orderedList"].includes(wrapper.type ?? "")) return undefined;
   const all = wrapper.content ?? [];
+  // A lifted item leaves its paragraphs.
+  const inner = (node: JSONContent) =>
+    wrapper.type === "blockquote" ? [node] : (node.content ?? []);
   const kept = (node: JSONContent | undefined) =>
     node && node.type === wrapper.type ? (node.content?.length ?? 0) : 0;
   const first = kept(lifted[0]);
@@ -62,7 +68,7 @@ function liftedChildren(wrapper: JSONContent, lifted: readonly JSONContent[]) {
   if (first >= last) return undefined;
   const expected = [
     ...(first > 0 ? [{ ...wrapper, content: all.slice(0, first) }] : []),
-    ...all.slice(first, last),
+    ...all.slice(first, last).flatMap(inner),
     ...(last < all.length ? [{ ...wrapper, content: all.slice(last) }] : []),
   ];
   const same =
@@ -111,35 +117,13 @@ export function latexContinuedNumbering(
     after.slice(tail + 1).length !== before.slice(index + 1).length
   )
     return next;
-  const start = listStart(before, index) + automaticItems(items.slice(0, last));
+  const start =
+    latexListStart(before, list, (node) => ({
+      type: node.type ?? "",
+      attrs: node.attrs,
+      children: node.content ?? [],
+    })) + latexAutomaticItems(items.slice(0, last));
   const content = [...after];
   content[tail] = { ...rest!, attrs: { ...rest!.attrs, sourceId: null, start, resume: false } };
   return { ...next, content };
-}
-
-/** Items that step the counter: `\item[marker]` does not. */
-const automaticItems = (items: readonly JSONContent[]) =>
-  items.filter((item) => typeof item.attrs?.sourceMeta?.itemLabel !== "string").length;
-
-/** The number of the first item of top-level numbered list `index`, as enumerate counts. */
-function listStart(blocks: readonly JSONContent[], index: number): number {
-  const counters = new Map<number, number>();
-  let result = 1;
-  const visit = (node: JSONContent, level: number, target: boolean) => {
-    if (node.type === "orderedList") {
-      level += 1;
-      const start =
-        node.attrs?.resume === true
-          ? (counters.get(level) ?? 0) + 1
-          : Number(node.attrs?.start ?? 1);
-      counters.set(level, start + automaticItems(node.content ?? []) - 1);
-      if (target) {
-        result = start;
-        return;
-      }
-    }
-    for (const child of node.content ?? []) visit(child, level, false);
-  };
-  blocks.slice(0, index + 1).forEach((node, position) => visit(node, 0, position === index));
-  return result;
 }
