@@ -12227,7 +12227,16 @@ function edgeSpacePatch(
   patch: (core: string, content: JSONContent[]) => string | null,
   hidden?: LatexInlineFieldEdges,
 ): string | null | undefined {
-  const { lead, trail } = hidden ?? sourceEdges(source);
+  let { lead, trail } = hidden ?? sourceEdges(source);
+  // Without `hidden`, an edge shows as one space: once text is typed beyond it, it is text.
+  if (!hidden) {
+    const first = next[0];
+    const end = next.at(-1);
+    const shows = (node: JSONContent | undefined, edge: (text: string) => boolean) =>
+      node?.type === "text" && !node.marks?.length && edge(node.text ?? "");
+    if (!shows(first, (text) => text.startsWith(" "))) lead = "";
+    if (!shows(end, (text) => text.endsWith(" "))) trail = "";
+  }
   if (!lead && !trail) return undefined;
   if (
     lead.length + trail.length > source.length ||

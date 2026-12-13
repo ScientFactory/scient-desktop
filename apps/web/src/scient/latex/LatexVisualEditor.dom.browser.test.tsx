@@ -1321,6 +1321,23 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body.replace("{Ann}", "{AnnXX}").replace("{T}", "{Title}")));
   });
 
+  it("saves typing after a field's edge space once, in its own bytes", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const body = "\\title{T}\n\\author{Ann }\n\\maketitle\nBody.";
+    await mount(_fixture, body);
+    const author = () =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        "textarea[aria-label='Document author']",
+      )!;
+    expect(author().value).toBe("Ann ");
+    await setField(author(), "Ann X");
+    expect(current).toBe(tex(body.replace("{Ann }", "{Ann X}")));
+    await setField(author(), "Ann XY");
+    expect(current).toBe(tex(body.replace("{Ann }", "{Ann XY}")));
+  });
+
   it("saves typing in a quote inside a list item and keeps its line breaks", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
