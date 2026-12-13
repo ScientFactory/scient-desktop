@@ -8301,6 +8301,7 @@ function LatexVisualEditorReady(
       find.open
         ? find.close()
         : findController.configureFind({ query: "", caseSensitive: false, wholeWord: false }),
+    onLeave: () => editor?.commands.focus(undefined, { scrollIntoView: false }),
   };
   const textStyle = useEditorState({
     editor,

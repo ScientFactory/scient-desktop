@@ -117,3 +117,19 @@ it.each([
   expect(editor.state.doc.firstChild!.type.name).toBe("blockquote");
   expect(editor.state.doc.firstChild!.childCount).toBe(1);
 });
+
+it("Escape in the search field forgets the search and returns to the text", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await mount(stack, doc("A cohort of words.\n\nAnother cohort."));
+  const field = page.getByRole("textbox", { name: /^Search/u });
+  for (const query of ["cohort", ""]) {
+    await field.click();
+    if (query) await userEvent.keyboard(query);
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue("");
+    expect(editor.view.hasFocus(), query).toBe(true);
+  }
+  await userEvent.keyboard("x");
+  await vi.waitFor(() => expect(latest).toContain("x"));
+});
