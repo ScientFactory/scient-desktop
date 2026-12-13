@@ -354,20 +354,38 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
   return { notes };
 }
 
+/** Grid environments: whether each takes a width before its column spec. */
+const GRID_ENVIRONMENTS = new Map([
+  ["tabular", false],
+  ["tabular*", true],
+  ["tabularx", true],
+  ["tabulary", true],
+  ["longtable", false],
+  ["xltabular", true],
+  ["supertabular", false],
+  ["supertabular*", true],
+  ["mpsupertabular", false],
+  ["mpsupertabular*", true],
+]);
+
 export function latexTableSourceShape(source: string) {
   for (const command of latexSourceCommands(source)) {
     if (command.name !== "begin") continue;
     const env = arg(source, command.to);
-    if (!env || !["tabular", "tabularx", "tabulary", "longtable"].includes(env.value)) continue;
+    if (!env || !GRID_ENVIRONMENTS.has(env.value)) continue;
     let at = env.end;
     let tableWidth: string | null = null;
-    const option = arg(source, at, "[", "]");
-    if (option) at = option.end;
-    if (["tabularx", "tabulary"].includes(env.value)) {
+    const option = () => {
+      const value = arg(source, at, "[", "]");
+      if (value) at = value.end;
+    };
+    option();
+    if (GRID_ENVIRONMENTS.get(env.value)) {
       const width = arg(source, at);
       if (!width) return null;
       tableWidth = width.value;
       at = width.end;
+      option();
     }
     const spec = arg(source, at);
     const end = source.lastIndexOf(`\\end{${env.value}}`);
@@ -376,6 +394,8 @@ export function latexTableSourceShape(source: string) {
     if (!columns) return null;
     return {
       environment: env.value,
+      /** Page-breaking grids with first/repeated header and footer bands. */
+      long: env.value === "longtable" || env.value === "xltabular",
       from: spec.end,
       to: end,
       spec,
@@ -577,9 +597,8 @@ export type LatexTableAction =
   | { kind: "continuation"; text: string };
 
 function tableRows(source: string, shape: NonNullable<ReturnType<typeof latexTableSourceShape>>) {
-  const parts =
-    shape.environment === "longtable" ? longTableSections(source, shape.from, shape.to) : null;
-  if (shape.environment === "longtable" && !parts) return null;
+  const parts = shape.long ? longTableSections(source, shape.from, shape.to) : null;
+  if (shape.long && !parts) return null;
   const first = parts?.sections.get("firsthead") ?? parts?.sections.get("head");
   const bands = first
     ? [first, { from: parts!.bodyFrom, to: shape.to }]
@@ -650,8 +669,7 @@ export function editLatexTable(
         if (!color) return fail("This rule color has custom arguments. Edit it in Source.");
         patches.push({ from: command.from, to: color.end, value: "" });
       }
-    const parts =
-      shape.environment === "longtable" ? longTableSections(source, shape.from, shape.to) : null;
+    const parts = shape.long ? longTableSections(source, shape.from, shape.to) : null;
     const bands = parts?.sections.size
       ? [...parts.sections.values()]
       : [{ from: shape.from, to: shape.to }];
@@ -686,8 +704,7 @@ export function editLatexTable(
     };
   }
   if (action.kind === "caption-position") {
-    if (shape.environment === "longtable")
-      return fail("Multipage captions belong to the first header.");
+    if (shape.long) return fail("Multipage captions belong to the first header.");
     const caption = latexSourceCommands(source).find((c) => c.name === "caption" && c.depth === 0);
     if (!caption) return fail("Add a caption on the page first.");
     const short = arg(source, caption.to, "[", "]");
@@ -740,8 +757,7 @@ export function editLatexTable(
   const rows = tableRows(source, shape);
   if (!rows?.length) return fail("This table's row source could not be resolved.");
   if (action.kind === "repeat-header" || action.kind === "continuation") {
-    if (shape.environment !== "longtable")
-      return fail("Convert the table to multipage before adding repeated bands.");
+    if (!shape.long) return fail("Convert the table to multipage before adding repeated bands.");
     const parts = longTableSections(source, shape.from, shape.to)!;
     if (action.kind === "continuation") {
       if (/[\\{}%#$&_^~]/u.test(action.text)) return fail("Use plain continuation text.");
@@ -1003,8 +1019,7 @@ export function editLatexTable(
     const atBandEnd = action.edge === "below" && (!nextRow || nextRow.band !== last.band);
     const terminated = last.next > last.to;
     const from = atBandEnd ? last.next : nextRow!.from;
-    const bands =
-      shape.environment === "longtable" ? longTableSections(source, shape.from, shape.to) : null;
+    const bands = shape.long ? longTableSections(source, shape.from, shape.to) : null;
     const to = atBandEnd
       ? last.band === 0
         ? ((bands?.sections.get("firsthead") ?? bands?.sections.get("head"))?.to ?? shape.to)

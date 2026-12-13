@@ -526,3 +526,52 @@ describe("spans", () => {
     expect(control(withOptions, { kind: "split" })).toContain("A B D E & & C\\\\\n & & F");
   });
 });
+
+describe("long and wide tables", () => {
+  const preamble = "\\usepackage{longtable,booktabs,tabularx,tabulary,xltabular,supertabular}";
+  const tables = [
+    [
+      "a longtable with a caption row and a repeated header (U15)",
+      "\\begin{longtable}{lr}\n\\caption{All sites}\\\\\nSite & Size\\\\\\endhead\nNorth & 12\\\\\n\\end{longtable}",
+    ],
+    [
+      "a longtable with all four bands",
+      "\\begin{longtable}{lr}\n\\caption{All sites}\\label{tab:all}\\\\\n\\toprule\nSite & Size\\\\\n\\midrule\n\\endfirsthead\n\\multicolumn{2}{c}{continued}\\\\\nSite & Size\\\\\n\\midrule\n\\endhead\n\\midrule\n\\multicolumn{2}{r}{next page}\\\\\n\\endfoot\n\\bottomrule\n\\endlastfoot\nNorth & 12\\\\\nSouth & 3\\\\\n\\end{longtable}",
+    ],
+    [
+      "a Pandoc longtable",
+      "\\begin{longtable}[]{@{}lr@{}}\n\\toprule\nSite & Size\\tabularnewline\n\\midrule\n\\endhead\nNorth & 12\\tabularnewline\n\\bottomrule\n\\end{longtable}",
+    ],
+    [
+      "tabular*",
+      "\\begin{tabular*}{\\textwidth}{@{\\extracolsep{\\fill}}lr}\nSite & Size\\\\\nNorth & 12\\\\\n\\end{tabular*}",
+    ],
+    [
+      "tabularx",
+      "\\begin{tabularx}{\\linewidth}{Xr}\nSite & Size\\\\\nNorth & 12\\\\\n\\end{tabularx}",
+    ],
+    [
+      "tabulary",
+      "\\begin{tabulary}{\\linewidth}{LR}\nSite & Size\\\\\nNorth & 12\\\\\n\\end{tabulary}",
+    ],
+    [
+      "xltabular",
+      "\\begin{xltabular}{\\linewidth}{Xr}\nSite & Size\\\\\n\\endhead\nNorth & 12\\\\\n\\end{xltabular}",
+    ],
+    [
+      "supertabular",
+      "\\begin{supertabular}{lr}\nSite & Size\\\\\nNorth & 12\\\\\n\\end{supertabular}",
+    ],
+  ] as const;
+  it.each(tables)("opens %s with editable cells", (_name, body) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document(body.replaceAll("\n", eol), preamble, eol);
+      const { table } = open(source);
+      const rows = table.attrs!.rows as string[][];
+      const north = rows.findIndex((row) => row[0] === "North");
+      expect(rows[north]).toEqual(["North", "12"]);
+      expect(typeInCell(source, north, 1)).toBe(source.replace("12\\", "12X\\"));
+      expect(typeInCell(source, north, 0)).toBe(source.replace("North", "NorthX"));
+    }
+  });
+});

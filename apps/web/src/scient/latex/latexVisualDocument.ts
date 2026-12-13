@@ -2346,6 +2346,7 @@ interface TabularBody {
   readonly endingTo: number;
   readonly columnSpec: string;
   readonly width: string | null;
+  readonly long: boolean;
 }
 
 function requiredArgument(
@@ -2374,6 +2375,7 @@ function tabularBody(source: string): TabularBody | null {
     endingTo: shape.endingTo,
     columnSpec: shape.spec.value,
     width: shape.width,
+    long: shape.long,
   };
 }
 
@@ -3090,15 +3092,19 @@ function parseTablePreview(
   setup = visualSetup(source),
   preparedBody?: TabularBody,
 ): JSONContent | null {
-  if (!/\\begin\{(?:table\*?|tabularx|tabular|tabulary|longtable)\}/u.test(source)) return null;
+  if (
+    !/\\begin\{(?:table\*?|tabular[*xy]?|longtable|xltabular|(?:mp)?supertabular\*?)\}/u.test(
+      source,
+    )
+  )
+    return null;
   const body = preparedBody ?? tabularBody(source);
   if (body === null || body.source.length > 100_000) return null;
   // A table grid owns the floats, centering, boxes and declarations around it,
   // but not arbitrary prose or artwork: a compositional float renders those.
   const outside = source.slice(0, body.openingFrom) + source.slice(body.endingTo);
   if (!latexTableWrapper(latexWithoutComments(outside))) return null;
-  if (body.environment === "longtable" && !preparedBody)
-    return parseLongTablePreview(source, body, setup);
+  if (body.long && !preparedBody) return parseLongTablePreview(source, body, setup);
   // Partial rules, spacing and colors are read by the source-preserving grid.
   const needsSpans =
     /\\(?:multicolumn|multirow|rowcolor|cellcolor|cline|cmidrule|morecmidrules|addlinespace|specialrule|hhline|noalign|arrayrulecolor)\b|\\(?:toprule|midrule|bottomrule)\s*\[/u.test(
@@ -3184,7 +3190,7 @@ function parseTablePreview(
   const tableKind =
     body.environment === "tabularx" || body.environment === "tabulary"
       ? "stretch"
-      : body.environment === "longtable"
+      : body.long
         ? "long"
         : "fixed";
   return {
