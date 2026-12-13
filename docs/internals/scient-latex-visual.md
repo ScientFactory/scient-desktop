@@ -746,9 +746,12 @@ two appearances.
 Package signatures count the document class as a loaded package
 (`signaturePackages`), and a name the document defines itself has no package
 signature. "Defines itself" is document-wide: `withLatexDocumentDefinitions` holds
-`documentOwnNames` (preamble, this body and outer bodies) while a document is projected
-or a change is planned, and no built-in reader (inline pieces, kernel names, `\url`,
-package signatures, block switches) reads such a name, wherever its definition stands.
+`documentOwnDefinitions` (every name in `documentOwnNames`: preamble, this body and outer
+bodies, with its definition when every definition of it reads the same) while a document
+is projected or a change is planned. One check at the top of `parseInline` sends such a
+name, or a group opening with one, past every built-in reader and wrapper (colour,
+direction, inline pieces, kernel names, `\url`): only the document's own drawn macro or a
+source piece with its own definition's arity reads it. Block switches skip it too.
 Before `sourcePieceAt`, `parseInline` tries `drawnMacroAt`: a literal
 preamble definition with required arguments only, an inert body, no comments or
 verbatim, whose expansion with the call's arguments parses as drawable prose,

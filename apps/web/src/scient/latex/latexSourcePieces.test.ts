@@ -720,6 +720,32 @@ describe("a document's own definitions win over built-in readers", () => {
     expect(atomsOf(source)[0]).toEqual([String.raw`\linenumbers`, "Printed"]);
   });
 
+  it("reads a redefined wrapper and a body-redefined name only by the document's definition", () => {
+    // The re-check's probe: both calls print "Hidden", so "hello" is never editable text.
+    const colour = document(
+      String.raw`A \textcolor{red}{hello} now.`,
+      "\\usepackage{xcolor}\n" + String.raw`\renewcommand{\textcolor}[2]{Hidden}` + "\n",
+    );
+    expect(atomsOf(colour)).toEqual([
+      "A ",
+      [String.raw`\textcolor{red}{hello}`, "Hidden"],
+      " now.",
+    ]);
+    // A kernel name the body redefines is a piece before and after its definition, not source.
+    const names = projectLatexVisualDocument(
+      document(String.raw`See \figurename~1 here.
+
+\renewcommand{\figurename}{Supplementary Fig.}
+
+And \figurename~2.`),
+    );
+    expect(names.rawBlocks).toBe(0);
+    expect([0, 2].map((index) => pieces(names.blocks[index]!.node))).toEqual([
+      [String.raw`\figurename`],
+      [String.raw`\figurename`],
+    ]);
+  });
+
   it("honours a definition in the body, before or after the call", () => {
     const marks = (source: string) =>
       projectLatexVisualDocument(source).blocks.flatMap((block) =>

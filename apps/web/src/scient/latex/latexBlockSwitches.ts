@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import type { LatexBodyDefinition } from "./latexDocumentMacros";
 import { latexSourceArgument, latexSpacesEnd, latexWithoutComments } from "./latexSourceSyntax";
 
 /**
@@ -149,17 +150,20 @@ function glueEnd(source: string, from: number): number | null {
   return /^(?:plus|minus)/iu.test(rest) ? null : at;
 }
 
-// Names the document defines itself, anywhere in it: their meaning is the document's, never
-// a built-in reader's.
-let documentDefined: ReadonlySet<string> = new Set();
+// Names the document defines itself, anywhere in it, with the definition when every one of
+// them reads the same: their meaning is the document's, never a built-in reader's.
+let documentDefined: ReadonlyMap<string, LatexBodyDefinition | null> = new Map();
 
 /**
- * Runs `read` with the names the document defines itself. A nested run, such as checking
+ * Runs `read` with the commands the document defines itself. A nested run, such as checking
  * one block of the same document, adds its names to the document's.
  */
-export function withLatexDocumentDefinitions<T>(names: ReadonlySet<string>, read: () => T): T {
+export function withLatexDocumentDefinitions<T>(
+  definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
+  read: () => T,
+): T {
   const previous = documentDefined;
-  documentDefined = previous.size ? new Set([...previous, ...names]) : names;
+  documentDefined = previous.size ? new Map([...definitions, ...previous]) : definitions;
   try {
     return read();
   } finally {
@@ -170,6 +174,11 @@ export function withLatexDocumentDefinitions<T>(names: ReadonlySet<string>, read
 /** Whether the document being read defines `name` itself, in its preamble or body. */
 export function latexDocumentDefines(name: string): boolean {
   return documentDefined.has(name);
+}
+
+/** The document's one reading of its own `name`, or null when it is unknown or differs. */
+export function latexDocumentDefinition(name: string): LatexBodyDefinition | null {
+  return documentDefined.get(name) ?? null;
 }
 
 /**

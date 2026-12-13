@@ -77,6 +77,14 @@ export function latexPreambleDefinedNames(maskedPreamble: string): ReadonlySet<s
   return new Set(Array.from(maskedPreamble.matchAll(DEFINERS), (match) => match[1]!));
 }
 
+/** Where masked source defines a command, however it is defined, and the name it defines. */
+export function latexDefinitionSites(masked: string): { name: string; index: number }[] {
+  return Array.from(masked.matchAll(DEFINERS), (match) => ({
+    name: match[1]!,
+    index: match.index,
+  }));
+}
+
 /** Whitespace TeX skips between arguments: spaces and at most one line break. */
 function argumentGap(source: string, at: number): number {
   return at + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(at))![0].length;
