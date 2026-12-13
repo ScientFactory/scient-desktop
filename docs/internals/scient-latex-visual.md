@@ -851,6 +851,58 @@ code field. Unsupported options retain exact-source fallback. Breakable boxes
 keep one editable body and allow supported paragraph-line pagination; CSS
 continuation frames are an approximation.
 
+### Beamer frames, overlays and posters
+
+`latexBeamer.ts` owns Beamer. `latexBeamerSetup` reads the class, the
+`aspectratio` or `beamerposter` options, the `t` class option, the title-page
+fields and plain frame wrappers from the preamble; it is part of
+`LatexVisualSetup` as `setup.beamer`. `isLatexFrameEnvironment(name, setup)` is
+the one test for a frame; a later project-wide macro pass can add wrapper names
+through `latexBeamerSetup(preamble, extraFrames)`. Only a wrapper whose whole
+definition is `\begin{frame}<…>[…]{#k}{#j}` … `\end{frame}` qualifies.
+
+A frame, block, column row, column, note and overlay environment each become a
+`latexScientific` node with a `slide*` layout and slots: titles, one body,
+child containers and fixed pieces. Titles are one paragraph each and patch
+through the ordinary inline patcher on their exact argument range. Bodies are
+re-projected and patched through `applyLatexVisualDocumentChange` on their own
+range, so every nested rule (raw blocks, lists, code) applies unchanged. Fixed
+slots (`\separatorcolumn`, a frame's own options) must be byte-identical, and a
+container whose re-parse gives another environment or layout is refused. The
+four hooks into `latexVisualDocument.ts` are the classifier, the layout patcher,
+`nextBlockEnd` for `\frame{…}` and `\note{…}`, and inline parsing.
+
+Locked pieces are `latexRichPreview` nodes with `kind: "beamer"` and a role:
+`pause`, `setup`, `titlepage`, `contents`, or `text` for an unreadable title.
+They serialize back to `raw`, and the retention check in
+`applyLatexVisualDocumentChange` refuses a change that drops one, as it does for
+raw blocks. A block made only of set-up commands (themes, templates, `\mode`,
+counters, `\vspace`) becomes one piece, so it no longer turns into a raw block
+or a rest-of-document fallback.
+
+Inline, `\alert`, `\structure`, overlay wrappers and style commands with an
+overlay specification are the `latexBeamer` mark with the exact opening as
+`prefix`; they share the colour-wrapper paths for parsing, editing scopes and
+source units. `\pause`, `\onslide<…>` switches, `\alt` and `\temporal` are
+`beamer-overlay` inline atoms that serialize their raw source. `\item<…>` keeps
+its specification in the item opening.
+
+`LatexSlideView.tsx` renders the cards, titles in the section heading size,
+column rows, blocks, notes and pieces; `latexSlides.css` holds the print
+colours with one accent for `\alert` and block titles. The minimum height
+comes from CSS `aspect-ratio`, which grows with content. Slides are
+indivisible in the page planner. `LatexSlideCaret` moves the caret through gaps
+inside a slide to the nearest text, so the only gap stop is between frames.
+No TeX runs; `\titlepage` and `\tableofcontents` render from the preamble
+fields and the live headings.
+`setup.beamer.statements` lists the statement environments the class
+declares (none with `notheorems`, no proof with `noamsthm`);
+`ensureScientificEnvironmentDeclarations` skips them.
+
+Known limits: `\begin{itemize}[<+->]` and other list-level overlay defaults,
+custom macros defined in the deck body, `\againframe` targets and frame
+`[label=…]` cross-references stay as raw or locked source.
+
 ### Literal text and algorithms
 
 Inline `verb`, `lstinline` and `mintinline` are one command atom. Their bounds

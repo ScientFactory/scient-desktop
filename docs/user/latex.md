@@ -1048,6 +1048,45 @@ alignment. Side-by-side panel rows expose **Layout** with width ratios and spaci
 Spacing edits preserve panel widths; width edits preserve their original gaps.
 Imported mixed width units stay editable per panel instead of guessing ratios.
 
+### Slides and posters
+
+Beamer decks open in Visual with one card per frame. The card has the
+frame's shape: 4:3 by default, or the `aspectratio` class option such as
+`aspectratio=169`. It grows when a frame holds more than fits. Frame titles
+and subtitles are editable, whether they are written as `{Title}{Subtitle}`
+after `\begin{frame}`, with `\frametitle` and `\framesubtitle`, or inside
+`\frame{…}`. Editing a title changes only its text and keeps the form you used.
+Frame options such as `[fragile]`, `[t]` or `[plain]` are kept, and `[t]`
+places the content at the top of the card as it does on the slide.
+
+Inside a frame you can edit text, lists and code as elsewhere in Visual.
+`columns` appear side by side at their widths, and `block`, `alertblock` and
+`exampleblock` appear as boxes with an editable title and body. `\alert` text
+is red, `\structure` text is emphasized, and speaker notes written with
+`\note{…}` appear as quiet editable text in their frame.
+
+Overlays are kept exactly. Content of `\only`, `\uncover`, `\visible` and
+overlay environments such as `overprint` stays visible and editable, with a
+faint dotted underline. `\pause` and `\onslide` show as small markers, and
+`\alt` shows its alternatives side by side. Item specifications such as
+`\item<2->` stay with their item. Visual never moves or rewrites these
+commands, and it refuses an edit that would delete one.
+
+`\titlepage` and `\tableofcontents` show the title page and the list of
+sections but are not edited there. Edit `\title`, `\author` and the other
+title fields, or the section headings, instead. Theme and set-up commands such
+as `\usetheme`, `\setbeamertemplate` and `\mode` appear as short locked source
+lines. A frame wrapper defined in the same file, such as
+`\newenvironment{myframe}{\begin{frame}}{\end{frame}}`, opens as a frame too.
+Posters made with `beamerposter` open as one tall card with their columns
+and blocks.
+
+Something Visual cannot read inside a frame, such as a theme's own command,
+is locked by itself and the rest of the frame stays editable.
+
+Theorems, lemmas, definitions, examples and proofs inserted in a deck use the
+environments Beamer already provides, so Visual adds no declarations for them.
+
 ### Repeated document content
 
 Visual can display a simple document-level counter loop with up to 100 iterations,
