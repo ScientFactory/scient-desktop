@@ -346,6 +346,29 @@ describe("commands that print nothing", () => {
     expectNarrow(source, "Second", "Next");
   });
 
+  it("keeps lineno's star and starting number in the piece and never lets typing fill them", () => {
+    // The review's probes: [10] showed as prose, and typed [99] became the line number.
+    const pieceAndText = (body: string) =>
+      projectLatexVisualDocument(document(body)).content.content!.map((node) =>
+        node.attrs?.kind === "switch" ? node.attrs.raw : walk(node).find((n) => n.text)?.text,
+      );
+    expect(pieceAndText("\\linenumbers[10] Hello")).toEqual(["\\linenumbers[10]", "Hello"]);
+    expect(pieceAndText("\\linenumbers*\r\n[5] Hello")).toEqual(["\\linenumbers*\r\n[5]", "Hello"]);
+    // After a blank line the bracket is the next paragraph's text.
+    expect(pieceAndText("\\linenumbers\n\n[5] Hello")).toEqual(["\\linenumbers", "[5] Hello"]);
+    const open = document("\\linenumbers Hello");
+    const projection = projectLatexVisualDocument(open);
+    expect(
+      applyLatexVisualDocumentChange(
+        open,
+        projection,
+        editText(projection.content, "Hello", "[99]Hello"),
+      ),
+    ).toBeNull();
+    expectNarrow(open, "Hello", "Hello there");
+    expectNarrow(document("\\linenumbers[10] Hello"), "Hello", "[99]Hello");
+  });
+
   it("reads \\cleardoublepage as a page break", () => {
     const kinds = projectLatexVisualDocument(
       document("Text.\n\n\\cleardoublepage\n\nAfter."),

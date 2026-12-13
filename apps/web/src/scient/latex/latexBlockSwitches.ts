@@ -95,6 +95,15 @@ const ARGUMENTS: Readonly<Record<string, number>> = {
   definecolor: 3,
 };
 
+/** Commands that read an optional `[…]` argument first; lineno's is the starting line number. */
+const OPTIONAL = new Set([
+  "color",
+  "definecolor",
+  "pdfbookmark",
+  "allowdisplaybreaks",
+  "linenumbers",
+]);
+
 /** Commands that do nothing visible on their own; a run of only these is not a switch. */
 const NEUTRAL = new Set(["par", "noindent", "indent", "leavevmode"]);
 
@@ -188,10 +197,13 @@ export function latexBlockSwitchRun(
     } else {
       const count = ARGUMENTS[name];
       if (count === undefined) break;
-      if (command[2] && !["vspace", "hspace"].includes(name)) break;
-      if (["color", "definecolor", "pdfbookmark", "allowdisplaybreaks"].includes(name)) {
+      if (command[2] && !["vspace", "hspace", "linenumbers"].includes(name)) break;
+      if (OPTIONAL.has(name)) {
+        // The option is read as \@ifnextchar does: across spaces and one line end, never
+        // past a blank line, which ends the paragraph.
         const option = latexSourceArgument(source, cursor, "[", "]");
-        if (option && !/[\r\n]/u.test(source.slice(cursor, option.end))) cursor = option.end;
+        if (option && !/\r?\n[\t ]*(?:%[^\r\n]*)?\r?\n/u.test(source.slice(cursor, option.open)))
+          cursor = option.end;
       }
       let valid = true;
       for (let index = 0; index < count; index++) {
