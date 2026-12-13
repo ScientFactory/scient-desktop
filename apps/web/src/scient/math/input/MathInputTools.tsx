@@ -83,7 +83,8 @@ export function MathInputTools({
           {panel.sequenceHint}
         </span>
       ) : null}
-      {anchor ? null : (
+      {/* At the caret the keyboard opens it; a button of its own would move the text below. */}
+      {anchor || atCaret ? null : (
         <ScientTooltip
           content={
             gt`Math and symbols` +

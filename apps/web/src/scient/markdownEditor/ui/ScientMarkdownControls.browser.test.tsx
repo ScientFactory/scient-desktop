@@ -380,6 +380,27 @@ describe("keyboard popups with the formatting row hidden", () => {
     }
   });
 
+  // With the palette at the caret, a spare Ω button stood above the text and vanished when the
+  // palette opened, moving the document up 26 px. Opening and closing it moves nothing.
+  it("opens and closes the maths palette at the caret without moving the document", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view, caretAt } = await mountDocumentPane(
+      resources,
+      { width: 280, height: 580 },
+      manyParagraphs("A paragraph of plain notes"),
+    );
+    await caretAt(view.state.doc.child(0).nodeSize + 1);
+    const top = view.dom.getBoundingClientRect().top;
+    await act(() => controller.mathInput.execute("math.palette"));
+    await vi.waitFor(() => expect(popupOf(".scient-math-palette")).toBeTruthy());
+    expect(view.dom.getBoundingClientRect().top).toBe(top);
+    await act(() => controller.mathInput.close());
+    await vi.waitFor(() => expect(popupOf(".scient-math-palette")).toBeFalsy());
+    expect(view.dom.getBoundingClientRect().top).toBe(top);
+    expect(area.querySelector("button[aria-label='Insert math or symbol']")).toBeNull();
+    expect(document.querySelector("button[aria-label='Insert math or symbol']")).toBeNull();
+  });
+
   // In a short, narrow panel the palette's column was capped and its scrolling symbol list
   // shrank to nothing: 186 symbols, none visible. The list keeps at least a row.
   it("keeps a row of maths symbols in a short, narrow document area", async () => {
