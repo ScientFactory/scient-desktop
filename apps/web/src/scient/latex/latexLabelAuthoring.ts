@@ -5,6 +5,8 @@ import {
   latexSourcePatches,
 } from "./latexSourceSyntax";
 import { latexLiteralBlock } from "./latexLiteral";
+import { latexNoteSource } from "./latexNoteSource";
+import { latexTitleDeclarationList } from "./latexDocumentStructure";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
@@ -110,8 +112,30 @@ export function renameLatexLabel(
           .join(","),
       })),
   ];
+  // Note marks, separate note texts, margin notes and title blocks Visual
+  // shows locked keep their bytes: renaming inside them is refused whole.
+  const locked = lockedLatexSourceRanges(source);
+  if (patches.some((patch) => locked.some((lock) => patch.from < lock.to && patch.to > lock.from)))
+    return { error: m(msg("This edit is unavailable in Visual. Edit this part in Source.")) };
   const next = patchLatexSource(source, patches);
   return next === null
     ? { error: m(msg("The reference ranges overlap.")) }
     : { source: next, edit: { source, patches: latexSourcePatches(source, patches) } };
+}
+
+/**
+ * Source Visual keeps locked: `\footnotemark`, `\footnotetext` and `\marginpar`
+ * commands, and title-block declarations (an editable plain title holds no
+ * label or reference, so any one found there is in a locked declaration).
+ */
+function lockedLatexSourceRanges(source: string) {
+  const ranges: { from: number; to: number }[] = [];
+  for (const command of latexSourceCommands(source)) {
+    if (!["footnotemark", "footnotetext", "marginpar"].includes(command.name)) continue;
+    const note = latexNoteSource(source, command.from);
+    if (note) ranges.push({ from: command.from, to: note.end });
+  }
+  for (const declaration of latexTitleDeclarationList(source).all)
+    ranges.push({ from: declaration.from, to: declaration.to });
+  return ranges;
 }

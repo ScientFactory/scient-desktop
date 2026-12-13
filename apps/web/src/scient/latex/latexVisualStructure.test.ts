@@ -6,6 +6,7 @@ import {
   prepareLatexDocumentTitle,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
+import { renameLatexLabel } from "./latexLabelAuthoring";
 
 // Document structure (headings, lists, notes, front and back matter) renders
 // in Visual, and an accepted edit changes only the bytes the person changed.
@@ -506,5 +507,25 @@ describe("heading label removal and formatting", () => {
         }),
       ).toBeNull();
     });
+  });
+});
+
+describe("label rename", () => {
+  it("refuses a rename that would write inside a locked note or title block", () => {
+    for (const body of [
+      "\\section[S]{Long}\n\\label{s}\nA\\marginpar[L]{See \\ref{s}} B\\footnotetext{Note \\ref{s}}",
+      "\\section{Long}\n\\label{s}\nA\\footnotetext[2]{Note \\ref{s}}",
+    ]) {
+      const source = document(body);
+      expect(renameLatexLabel(source, "s", "new")).toHaveProperty("error");
+    }
+    const title = document("\\section{Long}\n\\label{s}", "\\title{About \\ref{s}}");
+    expect(renameLatexLabel(title, "s", "new")).toHaveProperty("error");
+  });
+
+  it("still renames references in editable notes and prose", () => {
+    const body = "\\section{Long}\n\\label{s}\nA\\footnote{See \\ref{s}} B \\ref{s}.";
+    const result = renameLatexLabel(document(body), "s", "new");
+    expect("source" in result && result.source).toBe(document(body.replaceAll("{s}", "{new}")));
   });
 });
