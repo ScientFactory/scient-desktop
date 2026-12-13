@@ -189,6 +189,7 @@ import {
   latexCounterChange,
   latexCounterChangeThen,
   latexCounterStepStyle,
+  latexHasCounterCommand,
   latexListPresentation,
   latexEnumerateCounter,
   withinLatexEnumerate,
@@ -11962,9 +11963,12 @@ function serializeLosslessList(
   }
   // A join takes the joined item's text into the one before it, never its title, points, bonus
   // or correct mark: such a join is refused. Deleting the whole item leaves that one as it was.
-  const movedItems = new Set<unknown>();
+  // An item is known by its place in this list's source and its bytes, never by equal text: an
+  // identical item elsewhere is not the one that moved.
+  const movedItems = new Set<string>();
   const collectMoved = (child: JSONContent) => {
-    if (child.type === "listItem") movedItems.add(child.attrs?.sourceMeta?.source);
+    if (child.type === "listItem")
+      movedItems.add(`${child.attrs?.sourceMeta?.from}:${child.attrs?.sourceMeta?.source}`);
     child.content?.forEach(collectMoved);
   };
   if (exam) collectMoved(node);
@@ -11973,7 +11977,7 @@ function serializeLosslessList(
       used.has(at) ||
       latexExamItemMovesPlainly(meta.raw.slice(range.from, range.bodyFrom)) ||
       // An item moved a level down, into the item before it, is not joined to it.
-      movedItems.has(meta.raw.slice(range.from, range.to))
+      movedItems.has(`${range.from}:${meta.raw.slice(range.from, range.to)}`)
     )
       continue;
     let previous = at - 1;
@@ -12008,7 +12012,10 @@ function serializeLosslessList(
           ? meta.raw.slice(0, optionRange.from - 1) + meta.raw.slice(optionRange.end, meta.bodyFrom)
           : meta.raw.slice(0, nameEnd) + options + meta.raw.slice(nameEnd, meta.bodyFrom);
   const first = meta.items[0];
-  const leading = first ? meta.raw.slice(meta.bodyFrom, first.from) : eol;
+  const lead = first ? meta.raw.slice(meta.bodyFrom, first.from) : eol;
+  // A list split off below the one that keeps the counter commands before the first item
+  // starts without them.
+  const leading = node.attrs?.latexListLead === null && latexHasCounterCommand(lead) ? eol : lead;
   const tail =
     environment === meta.environment ? meta.raw.slice(meta.close) : `\\end{${environment}}`;
   if (
@@ -13751,13 +13758,16 @@ function planLatexVisualDocumentChange(
     nextLabels.some((label) => count(nextLabels, label) > Math.max(1, count(previousLabels, label)))
   )
     return null;
-  // An item's own marker lives in its list. An item whose text survives outside a marked item
-  // (lifted or joined) would lose it; a deleted item takes it along.
+  // An item's own marker lives in its list: an `\item[X]` label, or an exam opener with a title,
+  // points, bonus or correct mark. An item whose text survives outside a marked item (lifted or
+  // joined) would lose it; a deleted item takes it along.
   const nodeText = (node: JSONContent): string =>
     node.text ?? (node.content ?? []).map(nodeText).join("");
   const markedItems = (nodes: readonly JSONContent[]): string[] =>
     nodes.flatMap((node) => [
-      ...(node.type === "listItem" && node.attrs?.sourceMeta?.itemSource !== undefined
+      ...(node.type === "listItem" &&
+      (node.attrs?.sourceMeta?.itemSource !== undefined ||
+        typeof node.attrs?.latexExamItem?.opening === "string")
         ? [nodeText(node)]
         : []),
       ...markedItems(node.content ?? []),

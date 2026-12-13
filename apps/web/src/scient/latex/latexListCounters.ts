@@ -135,3 +135,10 @@ export function latexListPresentation(
   }
   return changed;
 }
+
+/** Whether `source` runs a counter command (`\setcounter`, `\addtocounter`, `\stepcounter`). */
+export function latexHasCounterCommand(source: string): boolean {
+  return /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z@])/u.test(
+    maskLatexSource(source),
+  );
+}

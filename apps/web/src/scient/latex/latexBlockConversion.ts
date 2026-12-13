@@ -3,6 +3,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
 import { latexHeadingSource } from "./latexHeadingSource";
+import { latexHasCounterCommand } from "./latexListCounters";
 import { latexAutomaticItems } from "./latexListNumbering";
 import { latexListOptionsSource } from "./latexListOptions";
 import { latexMovesReferencedLabel, latexWithoutLabels } from "./latexLabelOwners";
@@ -456,7 +457,13 @@ function blockUnwrapEdit(
       first >= last ||
       (block.node.content ?? [])
         .slice(first, last)
-        .some((item) => item.attrs?.sourceMeta?.itemSource !== undefined) ||
+        // An item's `\item[X]` label or exam opener (title, points, bonus, correct mark) lives
+        // in its list: lifting the item out would drop it.
+        .some(
+          (item) =>
+            item.attrs?.sourceMeta?.itemSource !== undefined ||
+            typeof item.attrs?.latexExamItem?.opening === "string",
+        ) ||
       (first === 0 && text.slice(meta.bodyFrom, meta.items[0]!.from).trim())
     )
       return null;
@@ -476,7 +483,10 @@ function blockUnwrapEdit(
           ? latexListOptionsSource(head[1], start, false)
           : null;
       if (!head) return null;
-      if (!options) return "numbering";
+      // After a counter command the later items' start is not proved: the document-level
+      // numbering step lifts them without writing one.
+      if (!options || latexHasCounterCommand(text.slice(0, meta.items[last]!.from)))
+        return "numbering";
       opening = `\\begin{enumerate}${options}${opening.slice(head[0].length)}`;
       numbering = { start, latexListOptions: options.slice(1, -1) };
     }

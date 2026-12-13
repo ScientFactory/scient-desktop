@@ -234,3 +234,134 @@ it.each([
     await vi.waitFor(() => expect(latest).toBe(exam(split)));
   },
 );
+
+const choices = (body: string) =>
+  exam(`\\question Pick\n\\begin{choices}\n${body}\n\\end{choices}`);
+
+/**
+ * Proves an edit was refused: a later keystroke after `word` saves on top of the unchanged
+ * source, so nothing of the earlier edit reached it.
+ */
+async function expectRefused(editor: Editor, source: string, word: string) {
+  select(editor, position(editor, word));
+  await userEvent.keyboard("!");
+  await vi.waitFor(() => expect(latest).toBe(source.replace(word, `${word}!`)));
+}
+
+it.each([
+  [
+    "identical scored questions",
+    exam("\\question Alpha\n\\question[5] Explain.\n\\question[5] Explain."),
+    "Alpha",
+  ],
+  [
+    "identical correct choices",
+    choices("\\choice One\n\\CorrectChoice Two\n\\CorrectChoice Two"),
+    "One",
+  ],
+])("refuses a join that would drop the opener of one of %s", async (_case, source, before) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, source);
+  select(editor, position(editor, before));
+  await userEvent.keyboard("{Delete}");
+  await expectRefused(editor, source, before);
+});
+
+it("joins identical plain questions", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, exam("\\question Alpha\n\\question Beta\n\\question Beta"));
+  select(editor, position(editor, "Alpha"));
+  await userEvent.keyboard("{Delete}");
+  await vi.waitFor(() => expect(latest).toBe(exam("\\question AlphaBeta\n\\question Beta")));
+});
+
+it.each([
+  ["last", "\\question Alpha\n\\bonustitledquestion{Design}[5] Beta"],
+  ["middle", "\\question Alpha\n\\bonustitledquestion{Design}[5] Beta\n\\question Gamma"],
+])(
+  "refuses Backspace that would lift the %s scored question out of its list",
+  async (_case, body) => {
+    await using stack = new AsyncDisposableStack();
+    const editor = await mount(stack, exam(body));
+    select(editor, position(editor, "Beta", true));
+    await userEvent.keyboard("{Backspace}");
+    await expectRefused(editor, exam(body), "Alpha");
+  },
+);
+
+it("lifts a plain last question out of its list on Backspace", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, exam("\\question Alpha\n\\question Beta"));
+  select(editor, position(editor, "Beta", true));
+  await userEvent.keyboard("{Backspace}");
+  await vi.waitFor(() => expect(latest).toMatch(/\\end\{questions\}\s+Beta\n\\end\{document\}/u));
+});
+
+it("keeps a list's counter commands with the first list when Backspace lifts a middle item", async () => {
+  await using stack = new AsyncDisposableStack();
+  const document = (body: string) =>
+    `\\documentclass{article}\n\\usepackage{enumitem}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  const editor = await mount(
+    stack,
+    document(
+      "\\begin{enumerate}\n\\setcounter{enumi}{25}\n\\item Alpha\n\\item Beta\n\\item Gamma\n\\end{enumerate}",
+    ),
+  );
+  select(editor, position(editor, "Beta", true));
+  await userEvent.keyboard("{Backspace}");
+  // No guessed start: the counter, not the list, numbers the items after it.
+  await vi.waitFor(() =>
+    expect(latest).toBe(
+      document(
+        "\\begin{enumerate}\n\\setcounter{enumi}{25}\n\\item Alpha\n\\end{enumerate}\n\nBeta\n\n\\begin{enumerate}\n\\item Gamma\n\\end{enumerate}",
+      ),
+    ),
+  );
+});
+
+it.each([
+  [
+    "a correct choice",
+    choices("\\choice One\n\\CorrectChoice Beta\n\\choice Gamma"),
+    choices("\\choice One\n\\choice \\par\n\\CorrectChoice Beta\n\\choice Gamma"),
+  ],
+  [
+    "a titled bonus question",
+    exam("\\question Alpha\n\\bonustitledquestion{Design}[5] Beta"),
+    exam("\\question Alpha\n\\question \\par\n\\bonustitledquestion{Design}[5] Beta"),
+  ],
+])("Enter at the very start of %s makes a plain item before it", async (_case, source, entered) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, source);
+  select(editor, position(editor, "Beta", true));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(latest).toBe(entered));
+});
+
+/** Cuts the current selection as the browser does. */
+const cut = (editor: Editor) =>
+  editor.view.dom.dispatchEvent(
+    new ClipboardEvent("cut", {
+      clipboardData: new DataTransfer(),
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+
+it("refuses to cut a whole correct choice, whose mark a paste could not restore", async () => {
+  await using stack = new AsyncDisposableStack();
+  const source = choices("\\choice One\n\\CorrectChoice Beta\n\\choice Gamma");
+  const editor = await mount(stack, source);
+  select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
+  cut(editor);
+  expect(editor.getText()).toContain("Beta");
+  await expectRefused(editor, source, "One");
+});
+
+it("cuts a whole plain choice", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, choices("\\choice One\n\\choice Beta\n\\choice Gamma"));
+  select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
+  cut(editor);
+  await vi.waitFor(() => expect(latest).toBe(choices("\\choice One\n\\choice Gamma")));
+});

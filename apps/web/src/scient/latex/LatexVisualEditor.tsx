@@ -18,6 +18,7 @@ import {
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
+import { LatexExamItemEnter, latexCutDropsItemMarker } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
 import { latexCaretBlockPlugin } from "./latexCaretBlock";
@@ -6551,6 +6552,7 @@ const baseExtensions = [
   LatexInlineCommand,
   LatexBeamerMark,
   LatexWrapperTyping,
+  LatexExamItemEnter,
   LatexSlideCaret,
   LatexRawBlock,
   LatexScientific,
@@ -8429,7 +8431,12 @@ function LatexVisualEditorReady(
           return true;
         },
         cut: (view, event) => {
-          if (!latexSelectionHoldsProtectedSource(view.state.selection.content())) return false;
+          const { selection } = view.state;
+          if (
+            !latexSelectionHoldsProtectedSource(selection.content()) &&
+            !latexCutDropsItemMarker(view.state.doc, selection.from, selection.to)
+          )
+            return false;
           event.preventDefault();
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
           return true;

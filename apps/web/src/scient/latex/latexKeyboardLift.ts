@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { latexBlockUnwrapPlan, type LatexBlockSource } from "./latexBlockConversion";
+import { latexHasCounterCommand } from "./latexListCounters";
 import { latexAutomaticItems, latexListStart } from "./latexListNumbering";
 import {
   latexVisualNodeSignature,
@@ -117,6 +118,20 @@ export function latexContinuedNumbering(
     after.slice(tail + 1).length !== before.slice(index + 1).length
   )
     return next;
+  // Counter commands before the first item stay with the list that keeps that item.
+  const lead = latexHasCounterCommand(String(rest!.attrs?.latexListLead ?? ""))
+    ? { latexListLead: null }
+    : {};
+  // After a counter command, or with numbers already withheld, the later items' start is not
+  // proved: no start is written for them.
+  if (
+    list.attrs?.latexListNumbers === "unknown" ||
+    items.slice(0, last + 1).some((item) => item.attrs?.latexCounterStep)
+  ) {
+    const content = [...after];
+    content[tail] = { ...rest!, attrs: { ...rest!.attrs, ...lead } };
+    return { ...next, content };
+  }
   const start =
     latexListStart(before, list, (node) => ({
       type: node.type ?? "",
@@ -124,6 +139,9 @@ export function latexContinuedNumbering(
       children: node.content ?? [],
     })) + latexAutomaticItems(items.slice(0, last));
   const content = [...after];
-  content[tail] = { ...rest!, attrs: { ...rest!.attrs, sourceId: null, start, resume: false } };
+  content[tail] = {
+    ...rest!,
+    attrs: { ...rest!.attrs, ...lead, sourceId: null, start, resume: false },
+  };
   return { ...next, content };
 }
