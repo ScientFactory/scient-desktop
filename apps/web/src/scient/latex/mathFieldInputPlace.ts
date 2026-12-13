@@ -39,7 +39,10 @@ export function mathInputPlace(
   const model = (math as unknown as { _mathfield?: { model?: Model } })._mathfield?.model;
   if (!model) return null;
   const isRoot = (atom: Atom | null | undefined) => !atom || atom.type === "root";
-  const before = (atom: Atom) => (atom.leftSibling ? model.offsetOf(atom.leftSibling) : -1);
+  // MathLive reads an atom's siblings through its parent and throws for an atom that has none
+  // (the lines of a multi-line display hang from one): such an atom has no place to give.
+  const before = (atom: Atom) =>
+    atom.parent && atom.leftSibling ? model.offsetOf(atom.leftSibling) : -1;
   // The whole atom `atom` stands for in its own branch: [the offset before it, its offset].
   const around = (atom: Atom): [number, number] | null => {
     const from = before(atom);
