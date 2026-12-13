@@ -1237,7 +1237,7 @@ function sourcePieceAt(
   setup: LatexVisualSetup,
   marks: readonly string[],
 ): InlinePiece | null {
-  const call = /^\\([A-Za-z]+)/u.exec(source.slice(at));
+  const call = LATEX_CONTROL_WORD.exec(source.slice(at));
   if (!call) return null;
   const args = sourcePieceArguments(call[1]!, setup);
   if (args === null) return null;
