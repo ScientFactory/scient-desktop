@@ -1,0 +1,192 @@
+import { render as _fixtureRender, type Screen, act, fakeTimers } from "../../../test/render";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
+import { Editor } from "@tiptap/core";
+import type { MathfieldElement } from "mathlive";
+
+vi.mock("~/scient/presentation/ScientTooltip", () => ({
+  ScientTooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+const readiness = vi.hoisted(() => ({ hold: false }));
+vi.mock("./mathFieldReadiness", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./mathFieldReadiness")>();
+  return {
+    observeMathFieldReadiness: (...args: Parameters<typeof actual.observeMathFieldReadiness>) =>
+      readiness.hold ? () => {} : actual.observeMathFieldReadiness(...args),
+  };
+});
+
+import { LatexVisualEditor } from "./LatexVisualEditor";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { clearVisualDraft } from "./visualDrafts";
+import { mathReadingPreviewReady } from "./mathReadingPreview";
+import "./scient-latex.css";
+
+const draftKey = "synthetic-math-field-narrow-edit";
+const advanceAdmissionClock = async (ms = 32) => {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+};
+const readers = (_fixture: _Fixture) => [
+  ..._fixture.host.querySelectorAll<HTMLElement>("[data-math-reading-view]"),
+];
+const editor = (_fixture: _Fixture) =>
+  (_fixture.host.querySelector(".tiptap") as HTMLElement & { editor: Editor }).editor;
+
+async function _cleanupFixture0(_fixture: _Fixture) {
+  readiness.hold = false;
+  await _fixture.root0?.unmount();
+  _fixture.host?.remove();
+  clearVisualDraft(draftKey);
+}
+
+/** Opens the only formula's editor and changes its last letter through MathLive itself. */
+async function replaceLastLetter(_fixture: _Fixture, letter: string) {
+  let position = -1;
+  editor(_fixture).state.doc.descendants((node, at) => {
+    if (node.type.name === "latexDisplayMath") position = at;
+  });
+  editor(_fixture).commands.setNodeSelection(position);
+  let field: MathfieldElement | null = null;
+  await vi.waitFor(
+    async () => {
+      await advanceAdmissionClock();
+      field = _fixture.host.querySelector<MathfieldElement>("math-field");
+      expect(field?.hasFocus()).toBe(true);
+    },
+    { timeout: 10000 },
+  );
+  field!.executeCommand("moveToMathfieldEnd");
+  await userEvent.keyboard(`{Backspace}${letter}`);
+  await advanceAdmissionClock(400);
+}
+
+describe("an edit in the mounted math field", () => {
+  const multline = (label: string) =>
+    `\t\\begin{multline}${label}\r\n\ta + b \\\\\r\n\t + c\r\n\t\\end{multline}`;
+
+  it.each([
+    ["without a label", ""],
+    ["with a label", "\\label{k}"],
+  ])("changes only the edited letter of a CRLF multline %s", async (_name, label) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(_fixture, `Before.\r\n\r\n${multline(label)}\r\n\r\nAfter.`);
+    const original = _fixture.source;
+    await replaceLastLetter(_fixture, "d");
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock();
+      expect(_fixture.source).not.toBe(original);
+    });
+    expect(_fixture.source).toBe(original.replace("+ c\r\n", "+ d\r\n"));
+  });
+
+  it("keeps the spacing of a $$ display inside a paragraph", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(_fixture, "A $$a + b + c$$ B.");
+    const original = _fixture.source;
+    await replaceLastLetter(_fixture, "d");
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock();
+      expect(_fixture.source).not.toBe(original);
+    });
+    expect(_fixture.source).toBe(original.replace("a + b + c", "a + b + d"));
+  });
+});
+
+async function mount(_fixture: _Fixture, body: string, preamble = "") {
+  await page.viewport(1400, 900);
+  _fixture.publishSource(
+    `\\documentclass{article}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`,
+  );
+  clearVisualDraft(draftKey);
+  _fixture.host = document.createElement("div");
+  _fixture.host.style.cssText =
+    "width:1200px;height:850px;position:relative;background:white;color:black";
+  document.body.append(_fixture.host);
+  _fixture.root0 = _fixture.stack.use(
+    await _fixtureRender(null, { container: _fixture.host, router: false }),
+  );
+  function Harness() {
+    const [text, setText] = useState(_fixture.source);
+    const owner = useLatexVisualTestOwner(text);
+    useLayoutEffect(() => {
+      _fixture.publishReplace((next) => {
+        _fixture.publishSource(next);
+        setText(next);
+      });
+    }, []);
+    return (
+      <LatexVisualEditor
+        draftKey={draftKey}
+        fileRevision="synthetic-r1"
+        source={text}
+        sourceSnapshot={owner.snapshot}
+        disabled={false}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={(request) => {
+          const outcome = owner.edit(request, request.edit.source === _fixture.source);
+          if (outcome.accepted) _fixture.replace(outcome.snapshot.source);
+          return outcome;
+        }}
+      />
+    );
+  }
+  await _fixture.root0.rerender(<Harness />);
+  await vi.waitFor(() => expect(readMountedLatexVisualTestEditor(_fixture.host)).not.toBeNull());
+  await vi.waitFor(async () => expect(readers(_fixture).length).toBeGreaterThan(0));
+  await vi.waitFor(
+    async () =>
+      expect(
+        readers(_fixture).every((element) =>
+          mathReadingPreviewReady(element.querySelector(".scient-latex-math-preview")!),
+        ),
+      ).toBe(true),
+    { timeout: 10000 },
+  );
+  await document.fonts.ready;
+  _fixture.clock ??= _fixture.stack.use(fakeTimers());
+  await advanceAdmissionClock();
+}
+
+function _createFixture() {
+  let _published_replace = undefined! as (source: string) => void;
+  let _published_source = undefined! as string;
+
+  const stack = new AsyncDisposableStack();
+  const cleanup = new AsyncDisposableStack();
+  return {
+    get source() {
+      return _published_source;
+    },
+    publishSource(next: typeof _published_source) {
+      _published_source = next;
+      return next;
+    },
+    get replace() {
+      return _published_replace;
+    },
+    publishReplace(next: typeof _published_replace) {
+      _published_replace = next;
+      return next;
+    },
+
+    host: undefined! as HTMLDivElement,
+    stack,
+    clock: undefined as Disposable | undefined,
+    cleanup,
+    root0: undefined! as Screen,
+    async [Symbol.asyncDispose]() {
+      try {
+        await cleanup.disposeAsync();
+      } finally {
+        await stack.disposeAsync();
+      }
+    },
+  };
+}
+type _Fixture = ReturnType<typeof _createFixture>;

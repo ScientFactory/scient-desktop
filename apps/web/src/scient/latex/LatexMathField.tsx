@@ -143,7 +143,14 @@ export const LatexMathField = forwardRef<
     readonly disabled: boolean;
     readonly display: boolean;
     readonly editing?: boolean;
-    readonly onChange: (value: string) => { readonly accepted: boolean; readonly value: string };
+    /**
+     * `baseline` is the field's own spelling of the acknowledged value, so the owner can tell
+     * the user's edit apart from MathLive's normalization of untouched source.
+     */
+    readonly onChange: (
+      value: string,
+      baseline: string,
+    ) => { readonly accepted: boolean; readonly value: string };
     readonly onFocus: () => void;
     readonly onContextChange?: (context: MathArrayContext | null) => void;
     readonly onFormattingChange?: (state: string) => void;
@@ -218,7 +225,16 @@ export const LatexMathField = forwardRef<
   const withInsertionSelection = useRef<(insert: () => void) => void>((insert) => insert());
   const cancelPointerSelection = useRef<() => void>(() => {});
   const lastAcknowledged = useRef(value);
+  /** The field's serialization of `lastAcknowledged`, read when that value was loaded. */
+  const baseline = useRef(value);
   const dirty = useRef(false);
+  const fieldSource = (math: MathfieldElement) =>
+    mathTextFormattingSource(
+      math.getValue("latex-without-placeholders"),
+      initialMacros.current,
+      completionContext.current.source,
+      currentConfiguration.current.value,
+    );
   const journalKey = useRef(draftKey);
   // An in-place rename moves where drafts are kept. A field with unsaved input
   // keeps its key until that input is published (a rename waits for it anyway).
@@ -481,6 +497,17 @@ export const LatexMathField = forwardRef<
       const fieldJournal = createLatexFieldJournal();
       fieldJournal.observe(journalKey.current, lastAcknowledged.current);
       const recovered = restoredLatexFieldDraft(journalKey.current, lastAcknowledged.current);
+      if (recovered !== lastAcknowledged.current) {
+        // A recovered draft still publishes against the saved value's spelling.
+        math.setValue(
+          mathTextFormattingInput(
+            mathLiveFontDeclarations(lastAcknowledged.current),
+            initialMacros.current,
+          ),
+          { silenceNotifications: true },
+        );
+        baseline.current = fieldSource(math);
+      }
       math.setValue(
         mathTextFormattingInput(mathLiveFontDeclarations(recovered), initialMacros.current),
         {
@@ -505,6 +532,7 @@ export const LatexMathField = forwardRef<
         );
       }
       dirty.current = recovered !== lastAcknowledged.current;
+      if (!dirty.current) baseline.current = fieldSource(math);
       refreshMathFieldAccessibleLabel(math);
       reportDraft(draftId, dirty.current);
       math.smartFence = true;
@@ -608,16 +636,12 @@ export const LatexMathField = forwardRef<
         }
         // Editable slots belong to MathLive, not to the compiled LaTeX source.
         // Keep the live field intact when the parent acknowledges this projection.
-        const source = mathTextFormattingSource(
-          math.getValue("latex-without-placeholders"),
-          initialMacros.current,
-          completionContext.current.source,
-          currentConfiguration.current.value,
-        );
+        const source = fieldSource(math);
         const previousAcknowledged = lastAcknowledged.current;
-        const result = change.current(source);
+        const result = change.current(source, baseline.current);
         if (result.accepted) {
           lastAcknowledged.current = result.value;
+          baseline.current = source;
         }
         // A failed publication remains exact local input, available for recovery.
         dirty.current = !result.accepted;
@@ -1591,6 +1615,7 @@ export const LatexMathField = forwardRef<
       };
       math.executeCommand(["switchMode", mode]);
       appliedMacroSignature.current = signature;
+      if (!dirty.current) baseline.current = fieldSource(math);
       refreshMathFieldAccessibleLabel(math);
     };
     apply();
@@ -1635,6 +1660,8 @@ export const LatexMathField = forwardRef<
       dirty.current = false;
       reportDraft(draftId, false);
     }
+    if (lastAcknowledged.current !== value && !dirty.current)
+      baseline.current = fieldSource(field.current);
     lastAcknowledged.current = value;
     refreshMathFieldAccessibleLabel(field.current);
   }, [disabled, value, reportDraft, draftId]);

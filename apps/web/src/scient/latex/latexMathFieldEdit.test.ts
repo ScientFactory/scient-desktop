@@ -1,0 +1,59 @@
+/**
+ * The field publishes MathLive's spelling of the whole formula. Only the tokens the user changed
+ * reach the source; MathLive's other spacing and brace choices never do.
+ */
+import { describe, expect, it } from "vite-plus/test";
+import { narrowMathFieldEdit } from "./latexMathFieldEdit";
+
+const r = String.raw;
+
+describe("mapping a field edit onto the authored formula", () => {
+  it("changes one letter in an indented CRLF multline and nothing else", () => {
+    // Baseline and edit as MathLive 0.108 serializes them (from the review's probe).
+    expect(narrowMathFieldEdit("a + b \\\\\r\n\t + c", r`a+b\\ +c`, r`a+b\\ +d`)).toBe(
+      "a + b \\\\\r\n\t + d",
+    );
+  });
+
+  it("keeps a row the user did not touch, with its label projection", () => {
+    expect(narrowMathFieldEdit("a + b \\\\\n+ c", r`a+b\\ +c`, r`a+b\\ +d`)).toBe(
+      "a + b \\\\\n+ d",
+    );
+  });
+
+  it("keeps the spacing of a $$ display", () => {
+    expect(narrowMathFieldEdit("a + b + c", "a+b+c", "a+b+d")).toBe("a + b + d");
+  });
+
+  it("keeps the author's braces and shorthand away from the edit", () => {
+    expect(
+      narrowMathFieldEdit(r`x^{2} + \frac12 + c`, r`x^2+\frac{1}{2}+c`, r`x^2+\frac{1}{2}+d`),
+    ).toBe(r`x^{2} + \frac12 + d`);
+    expect(narrowMathFieldEdit(r`x^{2}+c`, "x^2+c", "x^3+c")).toBe(r`x^{3}+c`);
+  });
+
+  it("inserts and deletes at the edit only", () => {
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+bc")).toBe("a + bc");
+    expect(narrowMathFieldEdit("a + b", "a+b", "a2+b")).toBe("a2 + b");
+    expect(narrowMathFieldEdit("a + b + c", "a+b+c", "a+c")).toBe("a +  c");
+  });
+
+  it("keeps a control word apart from the letter typed after it", () => {
+    expect(narrowMathFieldEdit(r`\alpha+b`, r`\alpha+b`, r`\alpha cb`)).toBe(r`\alpha cb`);
+  });
+
+  it("keeps a comment outside the edit and refuses an edit across one", () => {
+    expect(narrowMathFieldEdit("a % note\n+ b", "a+b", "a-b")).toBe("a % note\n- b");
+    expect(narrowMathFieldEdit("a % note\n b", "ab", "c")).toBeNull();
+  });
+
+  it("keeps the source when only insignificant spacing changed", () => {
+    expect(narrowMathFieldEdit("a + b", "a+b", "a + b")).toBe("a + b");
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+b")).toBe("a + b");
+  });
+
+  it("refuses an edit inside a construct MathLive spelled differently", () => {
+    // `\frac12` has no authored brace to anchor the edited denominator to.
+    expect(narrowMathFieldEdit(r`\frac12`, r`\frac{1}{2}`, r`\frac{1}{3}`)).toBeNull();
+  });
+});

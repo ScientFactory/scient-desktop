@@ -334,6 +334,7 @@ import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
+import { narrowMathFieldEdit } from "./latexMathFieldEdit";
 import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
@@ -1647,24 +1648,30 @@ function LatexMathView({
           editor.view.focus();
           return true;
         }}
-        onChange={(tex) => {
-          const body = mathEnvironmentBody(tex, attributes.environment);
+        onChange={(tex, baseline) => {
+          const published = mathEnvironmentBody(tex, attributes.environment);
           const position = getPos();
           // A late publication from a view the document has since replaced
           // must not write through its stale position.
           const live = position === undefined ? null : editor.state.doc.nodeAt(position);
-          if (editor.isEditable && live?.type === node.type) {
-            if (body !== attributes.tex) updateAttributes({ tex: body });
+          // Only the bytes the user changed are written; the rest keeps its authored spelling.
+          const body = narrowMathFieldEdit(
+            String((live?.type === node.type ? live : node).attrs.tex ?? ""),
+            mathEnvironmentBody(baseline, attributes.environment),
+            published,
+          );
+          if (body !== null && editor.isEditable && live?.type === node.type) {
+            if (body !== live.attrs.tex) updateAttributes({ tex: body });
           }
           const accepted = String(
             (position === undefined ? node : editor.state.doc.nodeAt(position))?.attrs.tex ??
               node.attrs.tex ??
               "",
           );
-          const saved = accepted.trim() === body.trim();
+          const saved = body !== null && accepted.trim() === body.trim();
           sourceDraftEdited.current = false;
           setSourceError(saved ? null : mathSaveRefusal);
-          setDraft(saved ? accepted : body);
+          setDraft(saved ? accepted : published);
           return {
             accepted: saved,
             value: mathFieldSource(accepted, attributes.environment),

@@ -1228,7 +1228,9 @@ function arrayCell(
   const environmentEnd = array.isRoot ? model.atoms.length - 1 : model.offsetOf(array);
   const firstCell = array.getCell?.(0, 0);
   const beforeFirstCell = firstCell?.[0] ? model.offsetOf(firstCell[0]) - 1 : -1;
-  const predecessor = array.leftSibling ? model.offsetOf(array.leftSibling) : -1;
+  // A top-level environment such as `multline` is the field's root: it has no parent.
+  const sibling = array.isRoot || !array.parent ? undefined : array.leftSibling;
+  const predecessor = sibling ? model.offsetOf(sibling) : -1;
   const environmentStart = array.isRoot ? 0 : predecessor >= 0 ? predecessor : beforeFirstCell;
   if (from < 0 || to < from || environmentStart < 0 || environmentEnd < 0) return null;
   return {

@@ -1521,6 +1521,13 @@ function displayMathBodyRange(source: string): { from: number; to: number } | nu
   return { from, to: Math.max(from, lead + head.length + inner.trimEnd().length) };
 }
 
+/** An environment is its own wrapper; editor nodes carry the schema's default otherwise. */
+function displayMathWrapper(node: JSONContent): string {
+  return node.attrs?.environment
+    ? `environment:${node.attrs.environment}`
+    : String(node.attrs?.wrapper ?? "bracket");
+}
+
 /**
  * An edited display with the same wrapper keeps every byte outside its body: the opening and
  * closing lines, their spacing and line endings. Numbered and locked displays have their own
@@ -1536,8 +1543,7 @@ function patchedDisplayMathBody(
     previous.node.attrs?.numberingSource ||
     previous.node.attrs?.lockedSource ||
     node.attrs?.numberingSource ||
-    previous.node.attrs?.wrapper !== node.attrs?.wrapper ||
-    (previous.node.attrs?.environment ?? null) !== (node.attrs?.environment ?? null) ||
+    displayMathWrapper(previous.node) !== displayMathWrapper(node) ||
     typeof node.attrs?.tex !== "string"
   )
     return undefined;
