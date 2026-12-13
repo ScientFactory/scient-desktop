@@ -826,6 +826,22 @@ const INLINE_ATOMS = new Set([
   "footcite",
   "citeauthor",
   "citeyear",
+  "Citet",
+  "Citep",
+  "Citealt",
+  "Citealp",
+  "Citeauthor",
+  "citeyearpar",
+  "citefullauthor",
+  "Textcite",
+  "Parencite",
+  "Autocite",
+  "Footcite",
+  "smartcite",
+  "Smartcite",
+  "supercite",
+  "fullcite",
+  "footfullcite",
   "ref",
   "eqref",
   "subref",
@@ -1021,6 +1037,11 @@ const TEXT_SYMBOLS: Readonly<Record<string, string>> = {
   textdegree: "\u00b0",
   textdagger: "\u2020",
   textdaggerdbl: "\u2021",
+  dag: "\u2020",
+  ddag: "\u2021",
+  slash: "/",
+  textquotedbl: '"',
+  nobreakspace: "\u00a0",
   textbullet: "\u2022",
   textsection: "\u00a7",
   textparagraph: "\u00b6",
@@ -1516,7 +1537,106 @@ function sourcePieceArguments(name: string, setup: LatexVisualSetup): string | n
       ? "m".repeat(definition.args)
       : null;
   }
-  return opaque.has(name) ? null : latexCommandSignature(name, setup.math.packages.loaded);
+  return opaque.has(name) ? null : latexCommandSignature(name, signaturePackages(setup));
+}
+
+const classPackages = new WeakMap<object, ReadonlySet<string>>();
+
+/** The loaded packages and the document class, which defines commands as a package does. */
+function signaturePackages(setup: LatexVisualSetup): ReadonlySet<string> {
+  const { packages } = setup.math;
+  const cached = classPackages.get(packages);
+  if (cached) return cached;
+  const documentClass = /^\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}/u.exec(
+    packages.preamble.slice(packages.documentClass ?? packages.preamble.length),
+  )?.[1];
+  const loaded = documentClass
+    ? new Set([...packages.loaded, documentClass.trim()])
+    : packages.loaded;
+  classPackages.set(packages, loaded);
+  return loaded;
+}
+
+// Names the standard classes print in English; babel and other languages change them.
+const LATEX_ENGLISH_NAMES: Readonly<Record<string, string>> = {
+  figurename: "Figure",
+  tablename: "Table",
+  contentsname: "Contents",
+  listfigurename: "List of Figures",
+  listtablename: "List of Tables",
+  abstractname: "Abstract",
+  appendixname: "Appendix",
+  chaptername: "Chapter",
+  partname: "Part",
+  indexname: "Index",
+};
+// Logos, and control symbols that print nothing where they stand (`\@` spacing, `\/`
+// italic correction, `\-` a hyphenation point).
+const LATEX_KERNEL_TEXT: Readonly<Record<string, string>> = {
+  TeX: "TeX",
+  LaTeX: "LaTeX",
+  LaTeXe: "LaTeX2\u03b5",
+  "@": "",
+  "/": "",
+  "-": "",
+};
+const ENGLISH_LANGUAGE =
+  /^(?:english|american|british|USenglish|UKenglish|canadian|australian|newzealand)$/u;
+// Packages and classes that print the names in another language.
+const LOCALIZING_PACKAGES = /^(?:xepersian|arabxetex|ctex|ctexart|ctexrep|ctexbook|xeCJK|kotex)$/u;
+
+/**
+ * A kernel name or logo the document does not define itself, drawn as locked text (only
+ * an explicit source edit changes it). A name in another language stays a source piece.
+ */
+function kernelTextAt(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup,
+  marks: readonly string[],
+): InlinePiece | null {
+  const call = /^\\(?:([A-Za-z]+)(?![\p{L}\p{M}])|([@/-]))/u.exec(source.slice(at));
+  const name = call?.[1] ?? call?.[2];
+  if (!call || !name || setup.opaque?.commands.has(name)) return null;
+  if (preambleLiteralDefinitions(setup).has(name) || setup.math.macros[name]) return null;
+  let text = Object.hasOwn(LATEX_KERNEL_TEXT, name) ? LATEX_KERNEL_TEXT[name] : undefined;
+  if (text === undefined && Object.hasOwn(LATEX_ENGLISH_NAMES, name)) {
+    if (
+      !ENGLISH_LANGUAGE.test(setup.language.main) ||
+      [...signaturePackages(setup)].some((loaded) => LOCALIZING_PACKAGES.test(loaded))
+    )
+      return { end: at + call[0].length, node: sourcePieceNode(call[0], call[0], "", marks) };
+    text = LATEX_ENGLISH_NAMES[name];
+  }
+  if (text === undefined) return null;
+  return {
+    end: at + call[0].length,
+    node: {
+      type: "latexInlineCommand",
+      attrs: { name: "proseMacro", argument: name, raw: call[0], linkText: text },
+      ...(marks.length ? { marks: marks.map(latexMarkNode) } : {}),
+    },
+  };
+}
+
+/** `\\url|…|`, read like `\\verb` up to the same character on its line: a source piece. */
+function delimitedUrlAt(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup,
+  marks: readonly string[],
+): InlinePiece | null {
+  const call = /^\\url([^\sA-Za-z{\\%])/u.exec(source.slice(at));
+  if (
+    !call ||
+    !setup.math.packages.loaded.has("url") ||
+    preambleLiteralDefinitions(setup).has("url")
+  )
+    return null;
+  const close = source.indexOf(call[1]!, at + call[0].length);
+  if (close < 0 || /[\r\n]/u.test(source.slice(at, close))) return null;
+  const raw = source.slice(at, close + 1);
+  return { end: close + 1, node: sourcePieceNode(raw, "\\url", "", marks) };
 }
 
 /** A call with a known argument grammar, kept as an exact source piece. */
@@ -1621,6 +1741,8 @@ function parseInline(
           },
         };
     }
+    if (!piece && setup) piece = kernelTextAt(source, at, setup, currentMarks);
+    if (!piece && setup) piece = delimitedUrlAt(source, at, setup, currentMarks);
     if (!piece && setup) piece = sourcePieceAt(source, at, setup, currentMarks);
     if (!piece) return null;
     if (piece.ignored) {
@@ -5800,6 +5922,17 @@ const INERT_ARGUMENT_COUNTS: Readonly<Record<string, number>> = {
   tfrac: 2,
 };
 
+/** A kernel, class or package grammar, unless the document defines the name itself. */
+function packageSignature(
+  name: string,
+  setup: LatexVisualSetup,
+  definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
+): string | null {
+  return definitions.has(name) || preambleLiteralDefinitions(setup).has(name)
+    ? null
+    : latexCommandSignature(name, signaturePackages(setup));
+}
+
 /** Whether the command used at `after` finds the arguments it reads within `masked`. */
 function suppliesArguments(
   masked: string,
@@ -5809,6 +5942,12 @@ function suppliesArguments(
   definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
 ): boolean {
   const rest = masked.slice(after).trimStart();
+  const signature = packageSignature(name, setup, definitions);
+  if (signature !== null) {
+    const read = readLatexSignature(masked, after, signature);
+    // An optional slot left open at the end would read the text after the call.
+    return read !== null && !(read.open.length && !masked.slice(read.end).trim());
+  }
   // An accent or a delimiter reads the next token.
   if (Object.hasOwn(TEXT_ACCENTS, name) || ["left", "right", "middle"].includes(name))
     return rest.length > 0;
@@ -5857,6 +5996,7 @@ function inertReplacement(
     if (latexTextDeclarationAt(`\\${name} `) !== null) return false;
     if (
       INERT_REPLACEMENT_COMMANDS.has(name) ||
+      packageSignature(name, setup, definitions) !== null ||
       Object.hasOwn(LATEX_INLINE_MARKS, name) ||
       Object.hasOwn(TEXT_SYMBOLS, name) ||
       Object.hasOwn(TEXT_ACCENTS, name)
@@ -6659,7 +6799,7 @@ export function latexCitationParts(source: string) {
   // natbib and biblatex forms, starred or not. Both packages give \cite a
   // prenote and a postnote; plain LaTeX reads one note, kept verbatim either way.
   const command =
-    /^\\(cite|citep|citet|citealp|citealt|citenum|parencite|textcite|autocite|footcite|citeauthor|citeyear)\b(\*?)\s*/u.exec(
+    /^\\(cite|citep|citet|citealp|citealt|citenum|parencite|textcite|autocite|footcite|citeauthor|citeyear|Citet|Citep|Citealt|Citealp|Citeauthor|citeyearpar|citefullauthor|Textcite|Parencite|Autocite|Footcite|smartcite|Smartcite|supercite|fullcite|footfullcite)\b(\*?)\s*/u.exec(
       source,
     );
   if (!command) return null;
@@ -9670,7 +9810,7 @@ function inlineSourceUnits(
     for (const [raw, node] of retainedAtoms)
       if (
         raw.length > retainedEnd - at &&
-        /^(?:\\[A-Za-z]|\$|\\\()/u.test(raw) &&
+        /^(?:\\[A-Za-z@/-]|\$|\\\()/u.test(raw) &&
         source.startsWith(raw, at)
       ) {
         retained = node;

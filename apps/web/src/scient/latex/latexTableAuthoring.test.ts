@@ -1112,7 +1112,12 @@ describe("printed material beside the grid", () => {
     );
     const tables = nodes(projection.content).filter((node) => node.attrs?.kind === "table");
     expect(tables.map((table) => table.attrs?.raw)).toEqual([grid]);
-    expect(nodes(projection.content).some((node) => node.attrs?.raw === printed)).toBe(true);
+    // The logo is drawn in a paragraph; an unknown register stays source.
+    expect(
+      nodes(projection.content).some(
+        (node) => node.attrs?.raw === printed || (node.type === "text" && node.text === "=3pt"),
+      ),
+    ).toBe(true);
   });
 
   it("keeps a grid with printed \\noalign material as source", () => {

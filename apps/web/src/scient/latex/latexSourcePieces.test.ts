@@ -301,3 +301,108 @@ beta.`),
     }
   });
 });
+
+describe("kernel and package commands inside a paragraph", () => {
+  const preamble = String.raw`\usepackage{natbib}
+\usepackage{biblatex}
+\usepackage{cleveref}
+\usepackage{varioref}
+\usepackage{hyperref}
+`;
+  const atoms = (node: JSONContent): JSONContent[] =>
+    node.type === "latexInlineCommand" ? [node] : (node.content ?? []).flatMap(atoms);
+
+  it.each([
+    String.raw`See \Citet{a}, \citeyearpar{b} and \Textcite[p.~3]{c} now.`,
+    String.raw`See \cpageref{a}, \crefrange{a}{b}, \vref{c} and \Autoref{d} now.`,
+    String.raw`As \figurename~\ref{f} and \tablename~2 show now.`,
+    String.raw`We use \TeX{} and \LaTeX\ and \LaTeXe{} now.`,
+    String.raw`NASA\@. Then hy\-phen and \textit{it\/} now.`,
+    String.raw`Visit \url|http://x.org/a_b| now.`,
+    String.raw`Break\linebreak[3] here and \makebox[2em][l]{x} and \raisebox{1pt}{y} now.`,
+    String.raw`A \dag{} and \ddag{} and \slash{} now.`,
+  ])("keeps %s an editable paragraph", (body) => {
+    const source = document(body, preamble);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.blocks[0]!.node.type).toBe("paragraph");
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      editText(projection.content, " now", " today"),
+    );
+    expect(changed?.source).toBe(source.replace(" now.", " today."));
+  });
+
+  it("draws kernel names and logos as locked text", () => {
+    const drawn = (body: string, setup = preamble) =>
+      atoms(projectLatexVisualDocument(document(body, setup)).blocks[0]!.node).map((node) => [
+        node.attrs?.name,
+        node.attrs?.raw,
+        node.attrs?.linkText,
+      ]);
+    expect(drawn(String.raw`\figurename~1, \LaTeX{} and \@.`)).toEqual([
+      ["proseMacro", String.raw`\figurename`, "Figure"],
+      ["proseMacro", String.raw`\LaTeX`, "LaTeX"],
+      ["proseMacro", String.raw`\@`, ""],
+    ]);
+    // The document's own name wins; another language keeps the name as source.
+    expect(drawn(String.raw`\figurename~1.`, String.raw`\renewcommand{\figurename}{Fig.}`)).toEqual(
+      [["proseMacro", String.raw`\figurename`, "Fig."]],
+    );
+    expect(drawn(String.raw`\figurename~1.`, String.raw`\usepackage[french]{babel}`)).toEqual([
+      ["source", String.raw`\figurename`, ""],
+    ]);
+  });
+
+  it("keeps package commands inside a project macro inert", () => {
+    const source = document(
+      String.raw`Check \dana{this} and go on.`,
+      String.raw`\usepackage{todonotes}\newcommand{\dana}[1]{\todo[color=blue]{Dana: #1}}`,
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(pieces(projection.blocks[0]!.node)).toEqual([String.raw`\dana{this}`]);
+  });
+
+  it("keeps comments and CRLF line ends around the pieces", () => {
+    const source = document(
+      "A \\LaTeX{} line % note\r\nand \\Citet{k} b\\@. end",
+      preamble,
+    ).replaceAll(/(?<!\r)\n/gu, "\r\n");
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      editText(projection.content, " end", " fin"),
+    );
+    expect(changed?.source).toBe(source.replace(" end", " fin"));
+  });
+
+  it("leaves a paragraph source when the grammar is not proved", () => {
+    for (const [body, setup] of [
+      // \fillin belongs to the exam class.
+      [String.raw`Name: \fillin.`, preamble],
+      // \url needs the url package.
+      [String.raw`See \url|x|.`, ""],
+      // The document's own name runs a declaration that reaches past the call.
+      [String.raw`\figurename~1.`, String.raw`\def\figurename{\bfseries Fig}`],
+      // An optional slot left open at the end of a replacement reads the next text.
+      [String.raw`A \mark{x}[2] b.`, String.raw`\newcommand{\mark}[1]{#1\footnotemark}`],
+    ] as const) {
+      const projection = projectLatexVisualDocument(document(body, setup));
+      expect(projection.blocks[0]!.node.type, body).toBe("latexRawBlock");
+    }
+    const exam = projectLatexVisualDocument(
+      String.raw`\documentclass{exam}\begin{document}Name: \fillin[x][2in] and \fillin.\end{document}`,
+    );
+    expect(exam.rawBlocks).toBe(0);
+  });
+});

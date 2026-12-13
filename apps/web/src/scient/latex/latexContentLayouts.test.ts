@@ -93,7 +93,7 @@ Following paragraph.`,
     const source = document(
       String.raw`\unsupportedHeading{Heading}
 Following paragraph.`,
-      String.raw`\newcommand{\unsupportedHeading}[1]{\framebox{#1}}`,
+      String.raw`\newcommand{\unsupportedHeading}[1]{\mysteryframe{#1}}`,
     );
     const projection = projectLatexVisualDocument(source);
     expect(projection.blocks[0]?.source).toBe(String.raw`\unsupportedHeading{Heading}`);

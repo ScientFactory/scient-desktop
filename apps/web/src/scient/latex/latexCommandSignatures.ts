@@ -1,11 +1,11 @@
 /**
- * Argument grammars of package commands that Visual shows as exact source pieces.
+ * Argument grammars of kernel, class and package commands shown as exact source pieces.
  * `s` is an optional star, `o` an optional `[…]` argument, `O` one read only when it
  * follows immediately (glossaries' `\new@ifnextchar`) and `m` a required braced
  * argument, in order. Data only: a command listed here is never expanded.
  */
 interface LatexCommandSignature {
-  /** The package that defines it; "" for the LaTeX kernel. */
+  /** The package or class that defines it; "" for the LaTeX kernel. */
   readonly package: string;
   readonly args: string;
 }
@@ -32,10 +32,26 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
     ...signatures("soul", "m", "hl ul st so caps"),
     ...signatures("soulutf8", "m", "hl ul st so caps"),
     ...signatures("ulem", "m", "uline sout uuline uwave xout dashuline dotuline"),
-    ...signatures("hyperref", "m", "nolinkurl"),
-    ...signatures("", "o", "footnotemark"),
+    ...signatures("hyperref", "m", "nolinkurl Autoref"),
+    ...signatures("hyperref", "mm", "texorpdfstring"),
+    ...signatures("cleveref", "sm", "cpageref Cpageref labelcref labelcpageref namecref nameCref"),
+    ...signatures("cleveref", "smm", "crefrange Crefrange cpagerefrange Cpagerefrange"),
+    ...signatures("varioref", "sm", "vref Vref vpageref"),
+    ...signatures("xspace", "", "xspace"),
+    ...signatures("csquotes", "sm", "enquote"),
+    ...signatures("csquotes", "omoo", "textquote"),
+    ...signatures("exam", "oo", "fillin"),
+    ...signatures("", "o", "footnotemark linebreak nolinebreak pagebreak nopagebreak"),
+    ...signatures("", "", "today allowbreak nobreak smallbreak medbreak bigbreak"),
     ...signatures("", "om", "marginpar"),
-    ...signatures("", "m", "mbox fbox phantom hphantom vphantom"),
+    ...signatures(
+      "",
+      "m",
+      "mbox fbox hbox centerline phantom hphantom vphantom index glossary hyphenation t " +
+        "MakeUppercase MakeLowercase ensuremath",
+    ),
+    ...signatures("", "oom", "makebox framebox"),
+    ...signatures("", "moom", "raisebox"),
     ...signatures("", "sm", "hspace vspace"),
   ];
   const map = new Map<string, LatexCommandSignature[]>();
