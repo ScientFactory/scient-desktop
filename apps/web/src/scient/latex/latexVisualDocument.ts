@@ -5329,7 +5329,54 @@ function serializeScientificPreview(node: JSONContent): string | null {
   ].join(eol);
 }
 
+/**
+ * Caption, label and path edits replace only their own text. The float's other
+ * lines, its alignment and any formatting around the caption text stay as written.
+ * Returns undefined for a structural change, which rebuilds the float.
+ */
+function patchFigurePreviewFields(node: JSONContent): string | null | undefined {
+  const raw = node.attrs?.raw;
+  if (typeof raw !== "string" || node.attrs?.captionRemoved === true) return undefined;
+  const original = parseFigurePreview(raw)?.attrs;
+  if (!original?.editable || !original.sourceMeta) return undefined;
+  for (const key of [
+    "figureWidth",
+    "figureOptions",
+    "figurePlacement",
+    "figureAlignment",
+    "figureCaptionPosition",
+    "figureStarred",
+  ])
+    if (node.attrs?.[key] !== original[key]) return undefined;
+  const meta = original.sourceMeta;
+  const path = safeLatexArgument(node.attrs?.path);
+  const label = safeLatexLabel(node.attrs?.label ?? "");
+  const caption = node.attrs?.caption;
+  if (path === null || label === null || typeof caption !== "string") return null;
+  const fields: [{ from: number; to: number; original: string } | null, string, string][] = [
+    [meta.pathRange, path, path],
+    [meta.captionRange, caption, escapeText(caption)],
+    [meta.labelRange, label, label],
+  ];
+  const patches: { from: number; to: number; value: string }[] = [];
+  for (const [range, value, written] of fields) {
+    if (range === null) {
+      if (value !== "") return undefined;
+      continue;
+    }
+    if (value === range.original) continue;
+    if (value === "" && range === meta.labelRange) return undefined;
+    patches.push({ from: range.from, to: range.to, value: written });
+  }
+  let changed = raw;
+  for (const patch of patches.sort((left, right) => right.from - left.from))
+    changed = changed.slice(0, patch.from) + patch.value + changed.slice(patch.to);
+  return changed;
+}
+
 function serializeFigurePreview(node: JSONContent): string | null {
+  const fields = patchFigurePreviewFields(node);
+  if (fields !== undefined) return fields;
   const path = safeLatexArgument(node.attrs?.path);
   const width = safeGraphicsWidth(node.attrs?.figureWidth ?? "");
   const placement = safeLatexArgument(node.attrs?.figurePlacement ?? "");

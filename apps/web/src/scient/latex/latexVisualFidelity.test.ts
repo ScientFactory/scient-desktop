@@ -194,3 +194,56 @@ describe("comments inside nested fields", () => {
     ).toBe(document("Note\\footnote{Beta oneX}."));
   });
 });
+
+describe("caption edits", () => {
+  const graphicx = "\\usepackage{graphicx}";
+  const appendCaption = (node: JSONContent) => {
+    node.attrs!.caption += "X";
+  };
+
+  it("keeps formatting around a figure caption's text", () => {
+    const body =
+      "\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{\\textbf{Beta}}\n\\end{figure}";
+    expect(edit(document(body, graphicx), appendCaption)).toBe(
+      document(body.replace("{Beta}", "{BetaX}"), graphicx),
+    );
+  });
+
+  it("changes only the caption text of a figure without an alignment command", () => {
+    for (const body of [
+      "\\begin{figure}\n\\includegraphics{f}\n\\caption{Beta}\n\\end{figure}",
+      "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{Beta}\n\\end{figure}",
+      "\\begin{figure}[htbp]\r\n\\centering\r\n  \\includegraphics[width=.5\\linewidth]{f}\r\n\\caption{Beta}\\label{fig:a}\r\n\\end{figure}",
+      "\\begin{figure}\n\\caption{Beta}\n\\includegraphics{f}\n\\end{figure}",
+    ]) {
+      expect(edit(document(body, graphicx), appendCaption)).toBe(
+        document(body.replace("{Beta}", "{BetaX}"), graphicx),
+      );
+    }
+  });
+
+  it("changes only a figure's label text", () => {
+    const body =
+      "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{Beta}\\label{fig:a}\n\\end{figure}";
+    expect(
+      edit(document(body, graphicx), (node) => {
+        node.attrs!.label = "fig:b";
+      }),
+    ).toBe(document(body.replace("fig:a", "fig:b"), graphicx));
+  });
+
+  it("locks a figure caption that mixes text and formatting", () => {
+    const source = document(
+      "\\begin{figure}\n\\includegraphics{f}\n\\caption{See \\textbf{Beta} here}\n\\end{figure}",
+      graphicx,
+    );
+    const changed = edit(source, appendCaption);
+    expect(changed === null || changed.includes("\\textbf{Beta}")).toBe(true);
+  });
+
+  it("keeps formatting around a table caption's text", () => {
+    const body =
+      "\\begin{table}\n  \\caption{\\textbf{Beta}}\n  \\begin{tabular}{ll}A & B\\\\\n  \\end{tabular}\n\\end{table}";
+    expect(edit(document(body), appendCaption)).toBe(document(body.replace("{Beta}", "{BetaX}")));
+  });
+});
