@@ -6666,6 +6666,17 @@ function bodyDefinitionSpan(
         leaky.add(name);
       }
     }
+    // A macro reads what its names mean when it is called: one that refers to a changed
+    // name, its arguments or delimiters included, is read again.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [name, meaning] of commands)
+        if (meaning && !inertReplacement(meaning.body, setup, commands)) {
+          commands.set(name, null);
+          leaky.add(name);
+          changed = true;
+        }
+    }
     // A preamble macro that expands to an opaque name no longer has a known expansion, and
     // one that expands to a leaky name may change what follows its call.
     const literal = preambleLiteralDefinitions(setup);

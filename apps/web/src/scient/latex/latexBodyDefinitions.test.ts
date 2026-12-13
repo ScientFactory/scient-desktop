@@ -551,6 +551,20 @@ Now \qtynum{} cases.
     ).toEqual([]);
   });
 
+  it("stops at a wrapper whose inner command changed its arguments", () => {
+    expect(
+      kinds(
+        document(String.raw`\def\flag{a}
+\def\showit{\flag}
+\def\flag#1.{}
+
+\showit Secret.
+
+After.`),
+      ),
+    ).toEqual(["latexRichPreview", "latexRawBlock", "latexRawBlock"]);
+  });
+
   it("keeps drawing past a copy of a command until the copy is used", () => {
     expect(
       kinds(
