@@ -212,8 +212,12 @@ export function rebindVisualTypingContent(
   const list = content.type === "bulletList" || content.type === "orderedList";
   const baselineList = baseline.type === "bulletList" || baseline.type === "orderedList";
   const originalItems = before ?? baseline;
+  // A live edit binds items by origin, so a reorder or a move between lists
+  // keeps each item's own source; recovered input binds by position unless split.
   const splitOrigins =
-    list && baselineList && content.content?.length !== originalItems.content?.length
+    list &&
+    baselineList &&
+    (before !== undefined || content.content?.length !== originalItems.content?.length)
       ? listItemOrigins(content, originalItems, before !== undefined)
       : undefined;
   if (

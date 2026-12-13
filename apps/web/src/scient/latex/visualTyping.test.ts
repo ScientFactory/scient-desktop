@@ -333,4 +333,21 @@ describe("list items bound by their source", () => {
       );
     }
   });
+
+  it("saves a reorder of equal items and sends typing to the item that moved", () => {
+    const source =
+      "\\begin{enumerate}\n\\item Beta\n\\item[X] Beta\n\\item Gamma\n\\end{enumerate}";
+    const swap = (list: JSONContent) => {
+      list.content!.splice(0, 2, list.content![1]!, list.content![0]!);
+    };
+    expect(live(source, swap)).toBe(
+      source.replace("\\item Beta\n\\item[X] Beta", "\\item[X] Beta\n\\item Beta"),
+    );
+    expect(
+      live(source, (list) => {
+        swap(list);
+        list.content![0]!.content![0]!.content![0]!.text = "ZBeta";
+      }),
+    ).toBe(source.replace("\\item Beta\n\\item[X] Beta", "\\item[X] ZBeta\n\\item Beta"));
+  });
 });
