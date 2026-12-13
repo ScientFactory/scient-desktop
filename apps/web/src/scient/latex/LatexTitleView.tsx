@@ -15,6 +15,7 @@ import {
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection } from "@tiptap/pm/state";
+import { focusNextFrame } from "../writing/heldKeys";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
@@ -59,10 +60,9 @@ export function LatexTitleView({
     dateEditable?: boolean;
   } | null;
   const focusField = (field: "title" | "author" | "date") =>
-    requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`)
-        ?.focus({ preventScroll: true }),
+    focusNextFrame(
+      () => root.current?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`),
+      { preventScroll: true },
     );
   const exit = (direction: -1 | 1) => {
     const position = getPos();

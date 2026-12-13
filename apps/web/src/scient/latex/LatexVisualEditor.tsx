@@ -20,7 +20,7 @@ import {
 } from "./latexClipboard";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
-import { holdKeysForField } from "../writing/heldKeys";
+import { focusNextFrame, holdKeysForField } from "../writing/heldKeys";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
 import {
   latexFontAvailable,
@@ -2025,10 +2025,12 @@ function LatexInlineCommandView({
     const position = getPos();
     if (typeof position === "number") navigateToFootnote(editor.view, position, false);
     setTextEditing(true);
-    requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Footnote text`)}]`)
-        ?.focus({ preventScroll: true }),
+    focusNextFrame(
+      () =>
+        root.current?.querySelector<HTMLElement>(
+          `[aria-label=${JSON.stringify(gt`Footnote text`)}]`,
+        ),
+      { preventScroll: true },
     );
   };
   const openFootnoteText = useEffectEvent(editFootnoteText);
@@ -4003,12 +4005,12 @@ function LatexRichPreviewView({
                 draftKey={fieldDraft("label")}
                 onCaption={() => {
                   setCaptionEditing(true);
-                  requestAnimationFrame(() =>
-                    objectRoot.current
-                      ?.querySelector<HTMLTextAreaElement>(
+                  focusNextFrame(
+                    () =>
+                      objectRoot.current?.querySelector<HTMLTextAreaElement>(
                         `[aria-label=${JSON.stringify(gt`Listing caption`)}]`,
-                      )
-                      ?.focus({ preventScroll: true }),
+                      ),
+                    { preventScroll: true },
                   );
                 }}
               />
@@ -4677,12 +4679,10 @@ function LatexRichPreviewView({
           onLabel={(label) => updateAttributes({ label })}
           onCaption={() => {
             setCaptionEditing(true);
-            requestAnimationFrame(() =>
-              objectRoot.current
-                ?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-                )
-                ?.focus(),
+            focusNextFrame(() =>
+              objectRoot.current?.querySelector<HTMLTextAreaElement>(
+                `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
+              ),
             );
           }}
           onDelete={deleteNode}

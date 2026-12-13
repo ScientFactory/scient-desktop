@@ -2,7 +2,7 @@ import "../../index.css";
 import "./scient-latex.css";
 import { useState } from "react";
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
@@ -25,10 +25,10 @@ Before text after.
 \end{document}
 `;
 
-async function mount() {
-  const shown = { source: SOURCE };
+async function mount(source = SOURCE) {
+  const shown = { source };
   function Harness() {
-    const [value, setValue] = useState(SOURCE);
+    const [value, setValue] = useState(source);
     const owner = useLatexVisualTestOwner(value);
     return (
       <LatexVisualEditor
@@ -165,5 +165,36 @@ describe("typing right after an insert command", () => {
     await expect
       .poll(() => mounted.shown.source)
       .toMatch(/\\begin\{theorem\}[^]*q[^]*\\end\{theorem\}/u);
+  });
+});
+
+describe("typing right after a Caption button", () => {
+  it("puts the key in a figure's new caption", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(String.raw`\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+Before.
+
+\begin{figure}\includegraphics{f}\end{figure}
+\end{document}
+`);
+    const { editor } = mounted;
+    let figure = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.type.name !== "paragraph") figure = offset;
+    });
+    await act(() => {
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, figure)),
+      );
+    });
+    const button = page.getByRole("button", { name: "Add figure caption", exact: true });
+    await expect.element(button).toBeVisible();
+    button.element().focus();
+    await userEvent.keyboard("{Enter}q");
+    const caption = page.getByRole("textbox", { name: "Figure caption", exact: true });
+    await expect.element(caption).toHaveFocus();
+    await expect.element(caption).toHaveValue("q");
   });
 });

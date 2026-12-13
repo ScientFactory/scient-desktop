@@ -10,6 +10,8 @@ interface Hold {
   readonly arm: () => void;
   readonly forField: (accept: (element: Element) => boolean, fallback: Fallback) => void;
   readonly giveUp: () => void;
+  /** Ends the hold: into the focused element if it takes them, else to the fallback. */
+  readonly settle: () => void;
 }
 
 type Fallback = (text: string) => void;
@@ -84,6 +86,12 @@ function startHold(doc: Document): Hold {
       fallback = nextFallback;
     },
     giveUp,
+    settle: () => {
+      if (ended) return;
+      const active = doc.activeElement;
+      if (active instanceof HTMLElement && accept(active)) deliver(active);
+      else giveUp();
+    },
   };
 }
 
@@ -106,6 +114,13 @@ export function holdKeysForCommand(doc: Document = document) {
   };
 }
 
+function holdFor(accept: (element: Element) => boolean, fallback: Fallback, doc: Document) {
+  const hold = holdDuringCommand ?? startHold(doc);
+  hold.forField(accept, fallback);
+  if (hold !== holdDuringCommand) hold.arm();
+  return hold;
+}
+
 /**
  * For a command that opens a field inside what it inserted: keys wait until
  * focus enters an element `accept` takes, and go to `fallback` if it never
@@ -116,8 +131,21 @@ export function holdKeysForField(
   fallback: Fallback,
   doc: Document = document,
 ): () => void {
-  const hold = holdDuringCommand ?? startHold(doc);
-  hold.forField(accept, fallback);
-  if (hold !== holdDuringCommand) hold.arm();
-  return hold.giveUp;
+  return holdFor(accept, fallback, doc).giveUp;
+}
+
+/** Focuses `find()`'s field on the next frame; keys typed before then go into it. */
+export function focusNextFrame(find: () => HTMLElement | null | undefined, options?: FocusOptions) {
+  let field: HTMLElement | null = null;
+  const hold = holdFor(
+    (element) => element === field,
+    () => {},
+    document,
+  );
+  requestAnimationFrame(() => {
+    field = find() ?? null;
+    field?.focus(options);
+    // A field that already had focus gets no focus event: settle here.
+    hold.settle();
+  });
 }

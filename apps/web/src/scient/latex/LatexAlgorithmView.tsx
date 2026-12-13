@@ -13,6 +13,7 @@ import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { LatexTextField } from "./LatexTextField";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
 import { LatexAlgorithmControls } from "./LatexAlgorithmControls";
+import { focusNextFrame } from "../writing/heldKeys";
 import { enterLatexObjectBody } from "./latexObjectCaret";
 import { deleteEmptyAlgorithmStructure } from "./latexAlgorithmCommands";
 import { T, useGT, Var } from "gt-react";
@@ -113,10 +114,12 @@ export function LatexAlgorithmView({
           draftKey={draftKey}
           onCaption={() => {
             setCaptionEditing(true);
-            requestAnimationFrame(() =>
-              root.current
-                ?.querySelector<HTMLTextAreaElement>(".scient-latex-algorithm-caption textarea")
-                ?.focus({ preventScroll: true }),
+            focusNextFrame(
+              () =>
+                root.current?.querySelector<HTMLTextAreaElement>(
+                  ".scient-latex-algorithm-caption textarea",
+                ),
+              { preventScroll: true },
             );
           }}
         />
