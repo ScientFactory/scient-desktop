@@ -153,6 +153,62 @@ const manyParagraphs = (text: string) =>
   Array.from({ length: 16 }, (_, index) => `${text} ${index + 1}.`).join("\n\n");
 
 describe("keyboard popups with the formatting row hidden", () => {
+  // With text selected, Cmd+K opened from the selection toolbar: over the selected lines and
+  // past the panel's left edge. Cmd+K and the toolbar's Link both open above or below the
+  // whole selection, inside the document area.
+  it("opens the link editor beside selected lines, inside a narrow panel", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view } = await mountDocumentPane(
+      resources,
+      { width: 280, height: 580 },
+      `Intro\n\n${"A long paragraph of plain notes that wraps in a narrow panel. ".repeat(4)}\n`,
+    );
+    const paragraph = view.state.doc.child(1);
+    const start = view.state.doc.child(0).nodeSize + 1;
+    const from = start + 10;
+    const to = start + Math.floor(paragraph.content.size / 3);
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+      view.focus();
+    });
+    expect(view.coordsAtPos(to).top).toBeGreaterThan(view.coordsAtPos(from).bottom - 1);
+    const besideSelection = () =>
+      vi.waitFor(() => {
+        const box = popupOf("input[aria-label='Link destination']")!.getBoundingClientRect();
+        const bounds = area.getBoundingClientRect();
+        const selected = controller.caretRect()!;
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.left).toBeGreaterThanOrEqual(bounds.left - 0.5);
+        expect(box.right).toBeLessThanOrEqual(bounds.right + 0.5);
+        expect(box.top).toBeGreaterThanOrEqual(bounds.top - 0.5);
+        expect(box.bottom).toBeLessThanOrEqual(bounds.bottom + 0.5);
+        expect(box.top >= selected.bottom - 0.5 || box.bottom <= selected.top + 0.5).toBe(true);
+      });
+    const cancel = async () => {
+      await act(() =>
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>("button"))
+          .find((button) => button.textContent === "Cancel")
+          ?.click(),
+      );
+      await vi.waitFor(() => expect(popupOf("input[aria-label='Link destination']")).toBeFalsy());
+    };
+
+    await act(() => controller.requestLinkEdit());
+    await besideSelection();
+    await cancel();
+
+    const link = await vi.waitFor(() => {
+      const button = document.body.querySelector<HTMLButtonElement>(
+        ".scient-markdown-selection-toolbar button[aria-label='Add or edit link']",
+      );
+      expect(button?.checkVisibility({ visibilityProperty: true })).toBe(true);
+      return button!;
+    });
+    await act(() => link.click());
+    await besideSelection();
+    await cancel();
+  });
+
   // In a short, narrow panel the palette's column was capped and its scrolling symbol list
   // shrank to nothing: 186 symbols, none visible. The list keeps at least a row.
   it("keeps a row of maths symbols in a short, narrow document area", async () => {

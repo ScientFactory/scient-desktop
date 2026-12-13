@@ -922,20 +922,16 @@ function LinkEditorPopup({
   active,
   controller,
   handle,
-  caretTriggerId,
   documentArea,
 }: {
   readonly active: boolean;
   readonly controller: ScientMarkdownEditorView;
   readonly handle: LinkEditorHandle;
-  /** Opened from this trigger (Cmd+K or Insert's Link), the editor opens at the caret. */
-  readonly caretTriggerId: string;
   readonly documentArea: HTMLElement | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [href, setHref] = useState("");
-  const [atCaret, setAtCaret] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFromEditorRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | true | false>(false);
@@ -965,7 +961,6 @@ function LinkEditorPopup({
       handle={handle}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) {
-          setAtCaret(details.trigger === undefined || details.trigger.id === caretTriggerId);
           openedFromEditorRef.current = details.reason === "imperative-action";
           returnFocusRef.current = false;
           setHref(controller.currentLink()?.href ?? "");
@@ -982,17 +977,14 @@ function LinkEditorPopup({
         }
       }}
     >
+      {/* Whichever control opened it, the editor sits above or below the caret or the whole
+          selection, inside the document area: never over the text it links. */}
       <PopoverPopup
         align="center"
-        anchor={atCaret ? () => caretAnchor(controller) : undefined}
-        collisionBoundary={atCaret ? (documentArea ?? undefined) : undefined}
-        // Above or below the caret's line, never beside it over the text.
-        collisionAvoidance={atCaret ? { fallbackAxisSide: "none" } : undefined}
-        className={
-          atCaret
-            ? "w-72 max-w-[min(calc(100vw-1rem),var(--available-width))]"
-            : "w-72 max-w-[calc(100vw-1rem)]"
-        }
+        anchor={() => caretAnchor(controller)}
+        collisionBoundary={documentArea ?? undefined}
+        collisionAvoidance={{ fallbackAxisSide: "none" }}
+        className="w-72 max-w-[min(calc(100vw-1rem),var(--available-width))]"
         padding="none"
         side="bottom"
         data-keybinding-capture=""
@@ -1212,7 +1204,6 @@ function SelectionToolbar({
   linkEditorHandle,
   linkEditorTriggerId,
   snapshot,
-  linkOpenRequest,
   wikiLinkCandidates,
   recentWikiLinkPaths,
   onWikiLinkSelected,
@@ -1221,7 +1212,6 @@ function SelectionToolbar({
   readonly linkEditorHandle: LinkEditorHandle;
   readonly linkEditorTriggerId: string;
   readonly snapshot: ScientMarkdownEditorSnapshot;
-  readonly linkOpenRequest: number;
   readonly wikiLinkCandidates: ReadonlyArray<ScientMarkdownWikiLinkCandidate>;
   readonly recentWikiLinkPaths: ReadonlyArray<string>;
   readonly onWikiLinkSelected: (path: string) => void;
@@ -1380,7 +1370,6 @@ function SelectionToolbar({
         controller={controller}
         active={active.has("link")}
         handle={linkEditorHandle}
-        openRequest={linkOpenRequest}
         shortcut={scientMarkdownShortcut("link")}
         triggerId={linkEditorTriggerId}
       />
@@ -1473,7 +1462,7 @@ export function ScientMarkdownControls({
         );
 
   // The math palette opens below the Math button while the row shows it. Otherwise it, like the
-  // keyboard's link editor, opens at the caret and stays inside the document area.
+  // link editor, opens at the caret and stays inside the document area.
   const [mathButton, setMathButton] = useState<HTMLSpanElement | null>(null);
   const [documentArea, setDocumentArea] = useState<HTMLElement | null>(null);
   const findDocumentArea = (element: HTMLSpanElement | null) => {
@@ -1620,11 +1609,12 @@ export function ScientMarkdownControls({
         anchors={
           snapshot.editable ? (
             <>
-              {/* Where the link editor opens from: Link is in Insert, Cmd+K anywhere. */}
+              {/* What Insert's Link and Cmd+K open the link editor through, with or without
+                  selected text. */}
               <LinkEditorTrigger
                 controller={controller}
                 handle={linkEditorHandle}
-                openRequest={snapshot.selectionEmpty ? snapshot.linkEditRequest : 0}
+                openRequest={snapshot.linkEditRequest}
                 shortcut={scientMarkdownShortcut("link")}
                 triggerId={dockLinkEditorTriggerId}
                 anchorOnly
@@ -1668,7 +1658,6 @@ export function ScientMarkdownControls({
         linkEditorHandle={linkEditorHandle}
         linkEditorTriggerId={selectionLinkEditorTriggerId}
         snapshot={snapshot}
-        linkOpenRequest={snapshot.selectionEmpty ? 0 : snapshot.linkEditRequest}
         wikiLinkCandidates={wikiLinkCandidates}
         recentWikiLinkPaths={recentWikiLinkPaths}
         onWikiLinkSelected={onWikiLinkSelected}
@@ -1678,7 +1667,6 @@ export function ScientMarkdownControls({
         active={active.has("link")}
         controller={controller}
         handle={linkEditorHandle}
-        caretTriggerId={dockLinkEditorTriggerId}
         documentArea={documentArea}
       />
       {snapshot.editable ? (
