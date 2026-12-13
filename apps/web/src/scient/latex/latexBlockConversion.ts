@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
 import { latexHeadingSource } from "./latexHeadingSource";
+import { latexListOptionsSource } from "./latexListOptions";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import {
   LATEX_HEADING_STYLES,
@@ -418,10 +419,30 @@ export function latexBlockUnwrapEdit(
         meta.items
           .slice(first, last)
           .some((item) => LABEL.test(text.slice(item.bodyFrom, item.to)))) ||
-      (first === 0 && text.slice(meta.bodyFrom, meta.items[0]!.from).trim()) ||
-      (last < count && meta.environment !== "itemize")
+      (first === 0 && text.slice(meta.bodyFrom, meta.items[0]!.from).trim())
     )
       return null;
+    // Numbered items after the lifted ones keep their numbers: with enumitem, their list
+    // starts where they were.
+    let opening = text.slice(0, meta.bodyFrom);
+    let numbering: Record<string, unknown> | null = null;
+    if (last < count && meta.environment !== "itemize") {
+      const head = /^\\begin\{enumerate\}(?:\[([^\]]*)\])?/u.exec(opening);
+      const start =
+        Number(block.node.attrs?.start ?? 1) +
+        (block.node.content ?? [])
+          .slice(0, last)
+          .filter((item) => typeof item.attrs?.sourceMeta?.itemLabel !== "string").length;
+      const options =
+        head &&
+        block.node.attrs?.resume !== true &&
+        context.projection.setup?.math.packages.loaded.has("enumitem")
+          ? latexListOptionsSource(head[1], start, false)
+          : null;
+      if (!head || !options) return null;
+      opening = `\\begin{enumerate}${options}${opening.slice(head[0].length)}`;
+      numbering = { start, latexListOptions: options.slice(1, -1) };
+    }
     replacement = [
       ...(first > 0
         ? [
@@ -431,16 +452,25 @@ export function latexBlockUnwrapEdit(
       ...meta.items
         .slice(first, last)
         .map((item) => text.slice(item.bodyFrom, item.to).replace(/\s+$/u, "")),
-      ...(last < count
-        ? [`${text.slice(0, meta.bodyFrom)}${eol}${text.slice(meta.items[last]!.from)}`]
-        : []),
+      ...(last < count ? [`${opening}${eol}${text.slice(meta.items[last]!.from)}`] : []),
     ].join(eol + eol);
     expected = (original) => {
       const all = original.content ?? [];
       return [
         ...(first > 0 ? [{ ...original, content: all.slice(0, first) }] : []),
         ...all.slice(first, last).flatMap((item) => item.content ?? []),
-        ...(last < count ? [{ ...original, content: all.slice(last) }] : []),
+        ...(last < count
+          ? [
+              numbering
+                ? // In the order the projection gives them.
+                  {
+                    type: original.type!,
+                    attrs: { ...numbering, ...original.attrs, ...numbering },
+                    content: all.slice(last),
+                  }
+                : { ...original, content: all.slice(last) },
+            ]
+          : []),
       ];
     };
   } else return null;

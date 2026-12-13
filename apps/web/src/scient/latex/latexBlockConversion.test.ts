@@ -209,6 +209,32 @@ describe("LaTeX paragraphs from a list", () => {
     );
   });
 
+  it("lifts a middle numbered item and starts the rest of the list where it was", () => {
+    // The review's probe: No list on B; C keeps its number 3.
+    const source = (body: string) =>
+      `\\documentclass{article}\n\\usepackage{enumitem}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    const lift = (body: string, first: number, last: number) => {
+      const original = source(body);
+      const projection = projectLatexVisualDocument(original);
+      const edit = latexBlockUnwrapEdit(
+        { projection, setup: original },
+        { index: 1, count: 1 },
+        { first, last },
+      );
+      return edit ? applyDocumentSourcePatches(edit.source, edit.patches) : null;
+    };
+    const list = "Intro.\n\n\\begin{enumerate}\n\\item A\n\\item B\n\\item C\n\\end{enumerate}";
+    expect(lift(list, 1, 2)).toBe(
+      source(
+        "Intro.\n\n\\begin{enumerate}\n\\item A\n\\end{enumerate}\n\nB\n\n\\begin{enumerate}[start=3]\n\\item C\n\\end{enumerate}",
+      ),
+    );
+    // Its own options stay; the start changes.
+    expect(lift(list.replace("{enumerate}\n", "{enumerate}[start=4]\n"), 0, 1)).toBe(
+      source("Intro.\n\nA\n\n\\begin{enumerate}[start=5]\n\\item B\n\\item C\n\\end{enumerate}"),
+    );
+  });
+
   it("refuses when a marker, leading text or later numbering would be lost", () => {
     // The review's probe: Proof is the item's marker.
     expect(unwrap("\\begin{itemize}\n\\item[Proof] Alpha\n\\end{itemize}")).toBeNull();
