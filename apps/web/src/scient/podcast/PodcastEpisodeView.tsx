@@ -45,6 +45,7 @@ export function PodcastEpisodeDetail({
   initialDocument,
   onBack,
   showTranscript,
+  takePlayRequest,
   onTranscriptChange,
   sourceContext,
   toolbar,
@@ -54,6 +55,7 @@ export function PodcastEpisodeDetail({
   initialDocument?: PodcastDocument | undefined;
   onBack: () => void;
   showTranscript: boolean;
+  takePlayRequest?: (() => boolean) | undefined;
   onTranscriptChange: (value: boolean) => void;
   sourceContext?: PodcastSourceContext | undefined;
   toolbar: ReactNode;
@@ -138,6 +140,7 @@ export function PodcastEpisodeDetail({
                       project={project}
                       cwd={cwd}
                       path={audioPath}
+                      takePlayRequest={takePlayRequest}
                       onDuration={setDuration}
                     />
                     {download && (
@@ -150,7 +153,13 @@ export function PodcastEpisodeDetail({
               />
             ) : episode.hasAudio !== false &&
               (!scriptPath || transcript.data !== undefined || transcript.isError) ? (
-              <EpisodePlayer project={project} cwd={cwd} path={path} onDuration={setDuration} />
+              <EpisodePlayer
+                project={project}
+                cwd={cwd}
+                path={path}
+                onDuration={setDuration}
+                takePlayRequest={scriptPath && transcript.isError ? undefined : takePlayRequest}
+              />
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">{actions}</div>
@@ -214,14 +223,14 @@ export function EpisodePlayer({
   onDuration,
   onAudio,
   onPlaying,
-  autoPlay = false,
+  takePlayRequest,
   initialScript = false,
   scriptPath,
 }: {
   project: EnvironmentProject;
   cwd: string;
   path: string;
-  autoPlay?: boolean;
+  takePlayRequest?: (() => boolean) | undefined;
   onDuration?: (duration: number) => void;
   onAudio?: (audio: HTMLAudioElement) => void;
   onPlaying?: (value: boolean) => void;
@@ -269,7 +278,7 @@ export function EpisodePlayer({
             lastSaved.current = position;
           }
         }
-        if (autoPlay) void el.play().catch(() => onPlaying?.(false));
+        if (takePlayRequest?.()) void el.play().catch(() => onPlaying?.(false));
       }}
       onDurationChangeCapture={(event) => {
         const el = event.target;

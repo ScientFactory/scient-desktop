@@ -2,10 +2,17 @@ import "../../index.css";
 import { page } from "vite-plus/test/browser";
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { defaultEpisode } from "./podcastVersions";
-import { podcastEpisode, retainPodcastEpisode } from "./podcastEpisodeJobs";
+import { lookUpPodcastEpisode, podcastEpisode, retainPodcastEpisode } from "./podcastEpisodeJobs";
+import { formatPodcastDocument } from "./podcastDocument";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type PodcastJobState,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
@@ -28,6 +35,8 @@ const fixture = vi.hoisted(() => ({
   listings: [] as string[],
   moves: [] as Move[][],
   projects: [] as EnvironmentProject[],
+  scripts: new Map<string, string>(),
+  menuAction: "trash",
   events: new Map<string, unknown>(),
   draftRequests: [] as Array<{ threadId: string; freshDraft: boolean }>,
   nextThreadId: "",
@@ -54,6 +63,12 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
               createdAtMs: 1,
             })),
           });
+        };
+      if (command === projectEnvironment.readFileOrdered)
+        return async ({ input }: { input: { relativePath: string } }) => {
+          const contents = fixture.scripts.get(input.relativePath);
+          if (contents === undefined) throw new Error("Script is missing from the fixture.");
+          return success({ contents });
         };
       if (command === changeEntriesCommand)
         return async ({ input }: { input: { cwd: string; change: { items: Move[] } } }) => {
@@ -95,6 +110,11 @@ vi.mock(import("~/state/projects"), async (original) => {
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => fixture.projects,
+  useProject: (ref) => fixture.projects.find((project) => project.id === ref?.projectId) ?? null,
+}));
+vi.mock(import("~/components/files/FilePreviewPanel"), async (original) => ({
+  ...(await original()),
+  WorkspaceAudioPreview: ({ name }) => <audio aria-label={name} controls />,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -102,7 +122,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/localApi"), async (original) => ({
   ...(await original()),
-  readLocalApi: (() => ({ contextMenu: { show: async () => "trash" } })) as never,
+  readLocalApi: (() => ({ contextMenu: { show: async () => fixture.menuAction } })) as never,
 }));
 vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
@@ -122,9 +142,96 @@ function reset(folders: Record<string, string[]>, projects: EnvironmentProject[]
   fixture.listings = [];
   fixture.moves = [];
   fixture.projects = projects;
+  fixture.scripts.clear();
+  fixture.menuAction = "trash";
   fixture.draftRequests = [];
   fixture.nextThreadId = `${projects[0]?.id ?? "collection"}-new-podcast`;
 }
+
+it("plays a paired episode once after verification and keeps ordinary opens silent", async () => {
+  const talks = project("paired-playback");
+  const stem = "Field notes";
+  const versionId = "00000000-0000-4000-8000-000000000001";
+  const script = "Synthetic field notes.";
+  reset({ [talks.workspaceRoot]: [stem + ".md", stem + ".mp3"] }, [talks]);
+  fixture.scripts.set(
+    `Podcasts/${stem}.md`,
+    formatPodcastDocument({
+      scriptVersionId: versionId,
+      settings: defaultEpisode,
+      script,
+      focus: "",
+      sources: [],
+      library: [],
+    }),
+  );
+  const { key, episode } = podcastEpisode(environmentId, { projectId: talks.id, stem, versionId });
+  using _episode = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  const verification = Promise.withResolvers<PodcastJobState | null>();
+  const checked = lookUpPodcastEpisode(episode, {
+    job: () => verification.promise,
+    listPodcasts: async () => [],
+    refresh: () => {},
+  });
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  try {
+    await using screen = await render(<PodcastsPage project={talks} />);
+    await screen.getByRole("button", { name: "Play", exact: true }).click();
+    await expect.element(screen.getByText(script)).toBeInTheDocument();
+    const audio = screen.getByLabelText(stem + ".mp3");
+    await expect.element(audio).not.toBeInTheDocument();
+    expect(play).not.toHaveBeenCalled();
+
+    verification.resolve({
+      jobId: "00000000-0000-4000-8000-000000000002",
+      phase: "ready",
+      completed: 1,
+      total: 1,
+      audioPath: `Podcasts/${stem}.mp3`,
+    });
+    await checked;
+    await expect.element(audio).toBeVisible();
+    const player = audio.element();
+    player.dispatchEvent(new Event("loadedmetadata"));
+    player.dispatchEvent(new Event("loadedmetadata"));
+    expect(play).toHaveBeenCalledTimes(1);
+
+    await screen.getByRole("button", { name: "Back to Podcasts" }).click();
+    await screen.getByRole("button", { name: /^Field notes/u }).click();
+    await expect.element(audio).toBeVisible();
+    audio.element().dispatchEvent(new Event("loadedmetadata"));
+    expect(play).toHaveBeenCalledTimes(1);
+
+    await screen.getByRole("button", { name: "Back to Podcasts" }).click();
+    fixture.menuAction = "script";
+    await screen.getByRole("button", { name: "Podcast actions" }).click();
+    await expect.element(screen.getByText(script)).toBeVisible();
+    await expect.element(audio).toBeVisible();
+    audio.element().dispatchEvent(new Event("loadedmetadata"));
+    expect(play).toHaveBeenCalledTimes(1);
+  } finally {
+    play.mockRestore();
+  }
+});
+
+it("still plays an audio-only episode inline", async () => {
+  const talks = project("inline-playback");
+  reset({ [talks.workspaceRoot]: ["Recording.mp3"] }, [talks]);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  try {
+    await using screen = await render(<PodcastsPage project={talks} />);
+    await screen.getByRole("button", { name: "Play", exact: true }).click();
+    const audio = screen.getByLabelText("Recording.mp3");
+    await expect.element(audio).toBeVisible();
+    audio.element().dispatchEvent(new Event("loadedmetadata"));
+    expect(play).toHaveBeenCalledTimes(1);
+    await expect
+      .element(screen.getByRole("button", { name: "Back to Podcasts" }))
+      .not.toBeInTheDocument();
+  } finally {
+    play.mockRestore();
+  }
+});
 
 it("pairs a recording and script whose names differ in case and trashes both", async () => {
   const talks = project("talks");

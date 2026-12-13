@@ -102,6 +102,19 @@ const projectKey = (project: EnvironmentProject) =>
   JSON.stringify([project.environmentId, project.id]);
 const isListDirectoryError = Schema.is(ProjectListDirectoryError);
 
+/** The selected player can load metadata more than once for a single Play click. */
+function requestEpisodePlayback(scriptPath: string | undefined) {
+  let pending = true;
+  return {
+    scriptPath,
+    take: () => {
+      const shouldPlay = pending;
+      pending = false;
+      return shouldPlay;
+    },
+  };
+}
+
 type OpenEpisode = {
   episode: SavedEpisode;
   document: PodcastDocument | undefined;
@@ -442,10 +455,16 @@ function SavedPodcasts({
     key: string;
     script: boolean;
     inline?: boolean;
+    playRequest?: ReturnType<typeof requestEpisodePlayback>;
   } | null>(() => {
     const key = openEpisode?.episode.key ?? focus?.key;
     return key ? { key, script: false } : null;
   });
+  // A files refresh can change the pairing before the requested player mounts.
+  const playRequestFor = (episode: SavedEpisode) =>
+    selection?.playRequest?.scriptPath === episode.scriptPath
+      ? selection?.playRequest?.take
+      : undefined;
   const openInProjectChat = useOpenEpisodeInProjectChat();
   const [stars, setStars] = useLocalStorage("scient.podcasts.starred", [], playedSchema);
   const star = (keys: string[], value: boolean) =>
@@ -659,6 +678,7 @@ function SavedPodcasts({
               else setSelection(null);
             }}
             showTranscript={selection.script}
+            takePlayRequest={playRequestFor(detail)}
             onTranscriptChange={(script) =>
               setSelection((current) =>
                 current?.key === detail.key && current.script !== script
@@ -935,7 +955,12 @@ function SavedPodcasts({
                               } else {
                                 rowAudio.current = null;
                                 setPlaying(false);
-                                setSelection({ key: e.key, script: false, inline: !e.scriptPath });
+                                setSelection({
+                                  key: e.key,
+                                  script: false,
+                                  inline: !e.scriptPath,
+                                  playRequest: requestEpisodePlayback(e.scriptPath),
+                                });
                               }
                             }}
                           >
@@ -1023,7 +1048,7 @@ function SavedPodcasts({
                       >
                         <EpisodePlayer
                           key={e.key}
-                          autoPlay
+                          takePlayRequest={playRequestFor(e)}
                           onAudio={(a) => {
                             rowAudio.current = a;
                           }}
