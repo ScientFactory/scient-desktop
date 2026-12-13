@@ -10,7 +10,9 @@ export {
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
-import { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+// SCIENT-FORK:START — the shared decoder adds Western text and declines uncertain readings.
+import { createTextEncodingDetector, type ScientTextEncoding } from "./scientTextEncoding.ts";
+// SCIENT-FORK:END
 export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
@@ -211,15 +213,18 @@ export function officePreviewKind(file: {
 // without them keeps the UTF-8-only error.
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
-  const decode = (encoding: "utf-8" | LegacyTextEncoding) =>
+  const decode = (encoding: "utf-8" | ScientTextEncoding) =>
     new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
   try {
     return decode("utf-8");
   } catch {}
   try {
-    const detector = createLegacyTextEncodingDetector();
+    // SCIENT-FORK:START — Western text is one more candidate, and no reading is shown unless certain.
+    const detector = createTextEncodingDetector();
     detector.push(bounded);
-    return decode(detector.encoding());
+    const encoding = detector.encoding();
+    return encoding === null ? null : decode(encoding);
+    // SCIENT-FORK:END
   } catch {
     return null;
   }

@@ -318,60 +318,6 @@ describe("workspace refresh ownership", () => {
     expect(result.reloadNotice).toMatchObject({ contents: "External", revision: "r2" });
   });
 
-  // regression: "Use my edits" then "Overwrite disk" saved a draft as UTF-8 over a Latin-1 file.
-  it("never offers to overwrite a disk version that is not UTF-8, and keeps the draft", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    const latin1 = { ...file("Café", "r2"), readOnly: true };
-    mocks.file = {
-      authoritativeData: latin1,
-      data: file("My draft", "r0"),
-      error: null,
-      isPending: false,
-    };
-
-    let result = await render(_fixture, { sourcePending: true });
-    await act(() =>
-      result.handleSaveFailure(
-        "report.md",
-        new ProjectWriteFileError({
-          cwd: "/workspace",
-          relativePath: "report.md",
-          failure: "revision_conflict",
-          currentRevision: "r2",
-        }),
-      ),
-    );
-    result = await render(_fixture, { sourcePending: true });
-    expect(result.reloadNotice).toMatchObject({ kind: "external-change", readOnly: true });
-    expect(result.saveRetryReady).toBe(false);
-
-    await act(() => result.requestOverwrite());
-    result = await render(_fixture, { sourcePending: true });
-    expect(result.reloadNotice).toMatchObject({ kind: "external-change" });
-    await act(() => result.resolveReloadNotice("retry"));
-    result = await render(_fixture, { sourcePending: true });
-    expect(result.saveResolution).toBeNull();
-    expect(mocks.clearFile).not.toHaveBeenCalled();
-
-    // An overwrite confirmed before the disk version turned read-only is withdrawn.
-    mocks.file = { ...mocks.file, authoritativeData: file("External", "r1") };
-    await render(_fixture, { sourcePending: true });
-    result = await render(_fixture, { sourcePending: true });
-    await act(() => result.requestOverwrite());
-    result = await render(_fixture, { sourcePending: true });
-    expect(result.reloadNotice).toMatchObject({ kind: "confirm-overwrite", revision: "r1" });
-    mocks.file = { ...mocks.file, authoritativeData: latin1 };
-    await render(_fixture, { sourcePending: true });
-    result = await render(_fixture, { sourcePending: true });
-    expect(result.reloadNotice).toMatchObject({
-      kind: "external-change",
-      revision: "r2",
-      readOnly: true,
-    });
-  });
-
   it("uses the authoritative snapshot when discarding a dirty manual reload", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

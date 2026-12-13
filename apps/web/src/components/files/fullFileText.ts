@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
+// SCIENT-FORK:START — the shared decoder adds Western text and declines uncertain readings.
+import { createTextEncodingDetector } from "@t3tools/shared/scientTextEncoding";
+import * as Schema from "effect/Schema";
+// SCIENT-FORK:END
 import { splitMarkdown, type SplitMarkdown } from "@t3tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -43,7 +46,8 @@ const append = (chunk: string, file = EMPTY): Downloaded => ({
   cr: chunk ? chunk.endsWith("\r") : file.cr,
 });
 
-function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
+// SCIENT-FORK:START — false when the bytes are not UTF-8 and no other reading is certain.
+function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null | false {
   const strict = (encoding: string) => {
     const decoder = new TextDecoder(encoding, { fatal: true });
     try {
@@ -54,10 +58,17 @@ function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
     }
   };
   if (strict("utf-8") !== null) return null;
-  const detector = createLegacyTextEncodingDetector();
+  const detector = createTextEncodingDetector();
   for (const chunk of chunks) detector.push(chunk);
-  return strict(detector.encoding());
+  const encoding = detector.encoding();
+  return (encoding === null ? null : strict(encoding)) ?? false;
 }
+
+class UnreadableTextError extends Schema.TaggedError<UnreadableTextError>()(
+  "UnreadableTextError",
+  {},
+) {}
+// SCIENT-FORK:END
 
 // UTF-8 as it arrives, dropping a leading BOM as the 1 MB preview read does. Once the download
 // ends, text with replacement characters that reads as GBK or CP949 is swapped for that text.
@@ -72,6 +83,8 @@ const decodeText = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
       Stream.concat(
         Stream.suspend(() => {
           const whole = replaced ? decodeLegacy(chunks) : null;
+          // SCIENT-FORK: no certain reading stops the text, instead of showing it damaged.
+          if (whole === false) return Stream.fail(new UnreadableTextError());
           return whole === null ? Stream.empty : Stream.make({ whole });
         }),
       ),

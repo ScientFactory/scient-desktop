@@ -1,9 +1,11 @@
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+// SCIENT-FORK:START — the shared decoder adds Western text and declines uncertain readings.
 import {
-  createLegacyTextEncodingDetector,
-  type LegacyTextEncoding,
-} from "@t3tools/shared/filePreview";
+  createTextEncodingDetector,
+  type ScientTextEncoding,
+} from "@t3tools/shared/scientTextEncoding";
+// SCIENT-FORK:END
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -23,7 +25,7 @@ let complete = false;
 let columns = 1;
 // Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030 or
 // CP949 character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
-let encoding: "utf-8" | LegacyTextEncoding = "utf-8";
+let encoding: "utf-8" | ScientTextEncoding = "utf-8";
 // Sent or asked for so far; they are sent again when more bytes change the encoding.
 const wantedPages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
@@ -122,7 +124,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let rowColumns = 1;
   let first = false;
   const utf8 = new TextDecoder("utf-8", { fatal: true });
-  let legacy: ReturnType<typeof createLegacyTextEncodingDetector> | undefined;
+  let legacy: ReturnType<typeof createTextEncodingDetector> | undefined;
   const checkEncoding = async (value?: Uint8Array) => {
     if (legacy) {
       if (value) legacy.push(value);
@@ -131,12 +133,14 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         utf8.decode(value, { stream: value !== undefined });
         return;
       } catch {
-        legacy = createLegacyTextEncodingDetector();
+        legacy = createTextEncodingDetector();
         for (const chunk of chunks) legacy.push(new Uint8Array(await chunk.blob.arrayBuffer()));
       }
     }
     const next = legacy.encoding();
-    if (next === encoding) return;
+    // SCIENT-FORK: a reading may become certain as bytes arrive; none by the end stops the text.
+    if (next === null && value === undefined) throw new PreviewError({ code: "text-not-utf8" });
+    if (next === null || next === encoding) return;
     encoding = next;
     for (const index of wantedPages) await page(index);
   };

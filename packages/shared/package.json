@@ -664,6 +664,10 @@
       "types": "./src/scientDesktopIdentity.ts",
       "import": "./src/scientDesktopIdentity.ts"
     },
+    "./scientTextEncoding": {
+      "types": "./src/scientTextEncoding.ts",
+      "import": "./src/scientTextEncoding.ts"
+    },
     "./scientForkTitle": {
       "types": "./src/scientForkTitle.ts",
       "import": "./src/scientForkTitle.ts"
