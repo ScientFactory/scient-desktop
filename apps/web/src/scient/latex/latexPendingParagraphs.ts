@@ -1,50 +1,27 @@
 import type { JSONContent } from "@tiptap/core";
-
-interface BlockLike {
-  readonly type?: string | { readonly name: string } | undefined;
-  readonly attrs?: Record<string, unknown> | null | undefined;
-  readonly content?: unknown;
-  readonly childCount?: number | undefined;
-}
-
-const typeName = (node: BlockLike) =>
-  typeof node.type === "string" ? node.type : (node.type?.name ?? "");
-const isEmptyParagraph = (node: BlockLike) =>
-  typeName(node) === "paragraph" &&
-  !(node.childCount ?? (node.content as readonly unknown[] | undefined)?.length ?? 0);
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Transaction } from "@tiptap/pm/state";
+import { LATEX_PENDING_AT, latexPendingPositions } from "./latexPendingMarks";
 
 /**
- * Which top-level blocks are new empty paragraphs: Enter's paragraph before it has text,
- * kept in the live editor only, at its place, and written once it has content. An empty
- * paragraph the source has (an authored `\par`) is the source's, claimed once by its id.
+ * Which top-level blocks of `doc` are pending: an empty paragraph Enter made, kept in the
+ * live editor only, at its place, and written once it has content. Only Enter's mark counts.
  */
-function latexPendingParagraphs(
-  live: readonly BlockLike[],
-  projected: readonly JSONContent[],
-): boolean[] {
-  const authored = new Map<unknown, number>();
-  for (const node of projected)
-    if (isEmptyParagraph(node))
-      authored.set(node.attrs?.sourceId, (authored.get(node.attrs?.sourceId) ?? 0) + 1);
-  return live.map((node) => {
-    if (!isEmptyParagraph(node)) return false;
-    const left = authored.get(node.attrs?.sourceId) ?? 0;
-    if (left > 0) {
-      authored.set(node.attrs?.sourceId, left - 1);
-      return false;
-    }
-    return true;
-  });
+function latexPendingParagraphs(doc: ProseMirrorNode): boolean[] {
+  const positions = latexPendingPositions(doc);
+  const pending: boolean[] = [];
+  doc.forEach((_node, offset) => pending.push(positions.has(offset)));
+  return pending;
 }
 
-/** The content to write: the live document without its pending paragraphs. */
+/** The content of `doc` to write (`content`, its JSON), without its pending paragraphs. */
 export function withoutLatexPendingParagraphs(
   content: JSONContent,
-  projected: JSONContent,
+  doc: ProseMirrorNode,
 ): JSONContent {
   const children = content.content ?? [];
-  const pending = latexPendingParagraphs(children, projected.content ?? []);
-  return pending.some(Boolean)
+  const pending = latexPendingParagraphs(doc);
+  return pending.some(Boolean) && children.length === pending.length
     ? { ...content, content: children.filter((_, index) => !pending[index]) }
     : content;
 }
@@ -54,26 +31,27 @@ interface ProjectionLike {
   readonly blocks: readonly { readonly source: string }[];
 }
 
+const shownPending = new WeakMap<JSONContent, readonly number[]>();
+
 /**
- * The content to show for `next`: each pending paragraph stays after the block it followed,
- * found by that block's source nearest its old place, or at the start; one whose block is
- * gone is dropped.
+ * The content to show for `next`: each pending paragraph of `live` stays after the block it
+ * followed, found by that block's source nearest its old place, or at the start; one whose
+ * block is gone is dropped.
  */
 export function withLatexPendingParagraphs(
   next: ProjectionLike,
-  live: JSONContent,
+  live: ProseMirrorNode,
   previous: ProjectionLike,
 ): JSONContent {
-  const children = live.content ?? [];
-  const pending = latexPendingParagraphs(children, previous.content.content ?? []);
+  const pending = latexPendingParagraphs(live);
   if (!pending.some(Boolean)) return next.content;
   const shown = [...(next.content.content ?? [])];
   const places: { after: number; node: JSONContent }[] = [];
   let kept = 0;
-  for (const [index, node] of children.entries()) {
+  live.forEach((node, _offset, index) => {
     if (!pending[index]) {
       kept++;
-      continue;
+      return;
     }
     let after = -1;
     if (kept) {
@@ -86,19 +64,34 @@ export function withLatexPendingParagraphs(
             break;
           }
     }
-    if (after > -2) places.push({ after, node: { type: "paragraph", attrs: node.attrs ?? {} } });
+    if (after > -2) places.push({ after, node: node.toJSON() as JSONContent });
+  });
+  // Inserted from the end, so each new index is at or before every earlier one.
+  const indices: number[] = [];
+  for (const { after, node } of places.toReversed()) {
+    shown.splice(after + 1, 0, node);
+    for (let index = 0; index < indices.length; index++) indices[index]!++;
+    indices.push(after + 1);
   }
-  for (const { after, node } of places.toReversed()) shown.splice(after + 1, 0, node);
-  return { ...next.content, content: shown };
+  const content = { ...next.content, content: shown };
+  shownPending.set(content, indices);
+  return content;
+}
+
+/** Keeps the pending mark on the paragraphs `withLatexPendingParagraphs` put into `shown`. */
+export function keepLatexPendingShown(transaction: Transaction, shown: JSONContent) {
+  const indices = shownPending.get(shown);
+  if (!indices?.length) return transaction;
+  const positions: number[] = [];
+  transaction.doc.forEach((_node, offset, index) => {
+    if (indices.includes(index)) positions.push(offset);
+  });
+  return transaction.setMeta(LATEX_PENDING_AT, positions);
 }
 
 /** A live top-level index as the projection's block index, or -1 for a pending paragraph. */
-export function latexProjectionBlockIndex(
-  live: readonly BlockLike[],
-  projected: readonly JSONContent[],
-  index: number,
-): number {
-  const pending = latexPendingParagraphs(live, projected);
+export function latexProjectionBlockIndex(doc: ProseMirrorNode, index: number): number {
+  const pending = latexPendingParagraphs(doc);
   if (pending[index]) return -1;
   return index - pending.slice(0, index).filter(Boolean).length;
 }

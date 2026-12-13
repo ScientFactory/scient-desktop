@@ -1,0 +1,116 @@
+import { Extension } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, type Transaction } from "@tiptap/pm/state";
+
+/** Transaction meta: positions, in its document, of paragraphs a reprojection keeps pending. */
+export const LATEX_PENDING_AT = "scientLatexPendingAt";
+
+const marked = new WeakMap<ProseMirrorNode, ReadonlySet<number>>();
+
+const emptyParagraph = (node: ProseMirrorNode | null | undefined) =>
+  node?.type.name === "paragraph" && node.content.size === 0;
+
+/** Positions of the paragraphs Enter made in `doc` that are still empty: the source has none. */
+export function latexPendingPositions(doc: ProseMirrorNode): ReadonlySet<number> {
+  const positions = new Set<number>();
+  for (const pos of marked.get(doc) ?? []) if (emptyParagraph(doc.nodeAt(pos))) positions.add(pos);
+  return positions;
+}
+
+const textblocks = (doc: ProseMirrorNode) => {
+  let count = 0;
+  doc.descendants((node) => {
+    if (node.isTextblock) count++;
+    return !node.isTextblock;
+  });
+  return count;
+};
+
+/**
+ * The empty paragraphs `tr` made by Enter: a split adds a textblock whose boundary it
+ * inserted, and leaving a list lifts an empty item's paragraph out. A paragraph the user
+ * empties, or the one a cleared document keeps, is not made: its deletion is written.
+ */
+function madeByEnter(tr: Transaction): number[] {
+  const existing = new Set<number>();
+  const lifted = new Set<number>();
+  tr.before.descendants((node, pos, parent) => {
+    if (node.type.name !== "paragraph") return true;
+    if (!node.content.size) {
+      existing.add(tr.mapping.map(pos));
+      if (parent?.type.name === "listItem") lifted.add(tr.mapping.map(pos));
+    }
+    return false;
+  });
+  const split = textblocks(tr.doc) > textblocks(tr.before);
+  const inserted: [number, number][] = [];
+  if (split)
+    tr.mapping.maps.forEach((map, index) =>
+      map.forEach((_from, _to, start, end) => {
+        const rest = tr.mapping.slice(index + 1);
+        if (end > start) inserted.push([rest.map(start, 1), rest.map(end, -1)]);
+      }),
+    );
+  const covered = (from: number, to: number) =>
+    inserted.some(([start, end]) => start <= from && end >= to);
+  const made: number[] = [];
+  tr.doc.descendants((node, pos, parent) => {
+    if (node.type.name !== "paragraph") return true;
+    if (
+      !node.content.size &&
+      ((split && !existing.has(pos) && (covered(pos, pos + 1) || covered(pos + 1, pos + 2))) ||
+        (lifted.has(pos) && parent?.type.name !== "listItem"))
+    )
+      made.push(pos);
+    return false;
+  });
+  return made;
+}
+
+/**
+ * The paragraphs Enter made in `tr.doc`: those of `tr.before`, moved with their node through
+ * `tr` and dropped with it, and those `tr` makes. Computed once per document, so a filter that
+ * sees `tr` before it applies reads the same marks as everything after.
+ */
+export function latexPendingMarksAfter(tr: Transaction): ReadonlySet<number> {
+  const known = marked.get(tr.doc);
+  if (known) return known;
+  const positions = new Set<number>();
+  if (tr.docChanged) {
+    for (const pos of marked.get(tr.before) ?? []) {
+      const node = tr.before.nodeAt(pos);
+      if (node?.type.name !== "paragraph") continue;
+      const from = tr.mapping.mapResult(pos, 1);
+      const to = tr.mapping.mapResult(pos + node.nodeSize, -1);
+      const moved = tr.doc.nodeAt(from.pos);
+      if (!from.deleted && moved?.type.name === "paragraph" && to.pos - from.pos === moved.nodeSize)
+        positions.add(from.pos);
+    }
+    const kept = (tr.getMeta(LATEX_PENDING_AT) as readonly number[] | undefined) ?? [];
+    for (const pos of [...kept, ...(tr.getMeta("preventUpdate") ? [] : madeByEnter(tr))])
+      if (emptyParagraph(tr.doc.nodeAt(pos))) positions.add(pos);
+  } else for (const pos of marked.get(tr.before) ?? []) positions.add(pos);
+  marked.set(tr.doc, positions);
+  return positions;
+}
+
+/** Keeps the marks of the paragraphs Enter made as the document changes. */
+export const LatexPendingMarks = Extension.create({
+  name: "latexPendingMarks",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        state: {
+          init: (_, state) => {
+            if (!marked.has(state.doc)) marked.set(state.doc, new Set());
+            return null;
+          },
+          apply(tr) {
+            latexPendingMarksAfter(tr);
+            return null;
+          },
+        },
+      }),
+    ];
+  },
+});

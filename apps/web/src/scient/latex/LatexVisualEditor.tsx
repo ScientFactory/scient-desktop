@@ -473,7 +473,9 @@ import {
   latexProjectionBlockIndex,
   withLatexPendingParagraphs,
   withoutLatexPendingParagraphs,
+  keepLatexPendingShown,
 } from "./latexPendingParagraphs";
+import { LatexPendingMarks, latexPendingMarksAfter } from "./latexPendingMarks";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -6526,6 +6528,7 @@ const baseExtensions = [
   LatexAlgorithmComment,
   LatexMonospace,
   LatexSourceAttributes,
+  LatexPendingMarks,
   LatexInlineMath,
   LatexDisplayMath,
   LatexInlineCommand,
@@ -7477,16 +7480,13 @@ function LatexVisualEditorReady(
       // plan end here, so nothing derived later reads the old document.
       endLoading();
       // A pending empty paragraph stays where it was, outside the source.
-      const shown = withLatexPendingParagraphs(
-        next,
-        visualDocumentJson(editor.state.doc),
-        previous,
-      );
-      const transaction = latexProjectionTransaction(
+      const shown = withLatexPendingParagraphs(next, editor.state.doc, previous);
+      const projected = latexProjectionTransaction(
         editor.state,
         shown === next.content ? next : { ...next, content: shown },
         acceptedRepair,
       );
+      const transaction = projected && keepLatexPendingShown(projected, shown);
       if (!transaction) {
         editRanges.current = latexEditsAccepted(editor.state.doc);
         return;
@@ -7721,9 +7721,7 @@ function LatexVisualEditorReady(
 
   /** The projection block of a live top-level index; none for a pending paragraph. */
   const projectedBlockAt = useStableCallback((doc: ProseMirrorNode, index: number) => {
-    const children: ProseMirrorNode[] = [];
-    doc.forEach((child) => children.push(child));
-    const at = latexProjectionBlockIndex(children, projection.current.content.content ?? [], index);
+    const at = latexProjectionBlockIndex(doc, index);
     return at < 0 ? undefined : projection.current.blocks[at];
   });
   const pendingVisualContent = useStableCallback(
@@ -7733,7 +7731,7 @@ function LatexVisualEditorReady(
         before ?? (repair?.snapshotId === currentSnapshot.current.id ? repair.document : undefined);
       // A pending empty paragraph is not written, so neither side carries it.
       const written = (node: ProseMirrorNode) =>
-        withoutLatexPendingParagraphs(visualDocumentJson(node), projection.current.content);
+        withoutLatexPendingParagraphs(visualDocumentJson(node), node);
       const content = written(document);
       const baseline = canvas ? written(canvas) : undefined;
       const reconciled = baseline
@@ -7769,7 +7767,7 @@ function LatexVisualEditorReady(
           ? pendingVisualContent(doc)
           : withoutLatexPendingParagraphs(
               latexEditedContent(editRanges.current, doc, visualDocumentJson(doc)),
-              projection.current.content,
+              doc,
             );
         changed = content
           ? applyDocumentChange.current(
@@ -8038,7 +8036,7 @@ function LatexVisualEditorReady(
         acceptedProjectionRepair.current = null;
         const shown = withLatexPendingParagraphs(
           repair.projection,
-          visualDocumentJson(nextState.doc),
+          nextState.doc,
           repair.projection,
         );
         const transaction = latexProjectionTransaction(
@@ -8049,7 +8047,10 @@ function LatexVisualEditorReady(
           true,
         );
         if (transaction)
-          return transaction.setMeta("scientLatexAcceptedProjection", repair.snapshotId);
+          return keepLatexPendingShown(transaction, shown).setMeta(
+            "scientLatexAcceptedProjection",
+            repair.snapshotId,
+          );
       }
       if (ordinaryDocuments.current.has(nextState.doc)) {
         // Conversion may coalesce typing, never separate native PM
@@ -8080,6 +8081,7 @@ function LatexVisualEditorReady(
     },
   );
   const guardSourceFilter = useStableCallback((transaction: Transaction) => {
+    latexPendingMarksAfter(transaction);
     if (isLatexVisualLoading(transaction)) return true;
     if (transaction.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id)
       return true;
@@ -8131,10 +8133,7 @@ function LatexVisualEditorReady(
         ? nativeEdit && !nativeEdit.physical?.length
           ? explicitSourceChange.current(
               nativeEdit,
-              withoutLatexPendingParagraphs(
-                visualDocumentJson(transaction.doc),
-                projection.current.content,
-              ),
+              withoutLatexPendingParagraphs(visualDocumentJson(transaction.doc), transaction.doc),
             )
           : null
         : content

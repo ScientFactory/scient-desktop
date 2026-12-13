@@ -168,3 +168,21 @@ describe("a new empty paragraph is written only once it has content", () => {
     expect(await settle(editor, "z")).toBe(doc("zFirst.\n\n\\par\n\nSecond.!"));
   });
 });
+
+describe("a paragraph the user empties is a deletion, and its place stays editable", () => {
+  it.each([
+    ["Backspace over the only paragraph", "X", "{Backspace}"],
+    ["clearing a selected sentence", "One sentence here.", "{Shift>}{Home}{/Shift}{Backspace}"],
+  ])("%s, then typing", async (_case, body, clear) => {
+    await using stack = new AsyncDisposableStack();
+    const original = doc(body);
+    const { editor } = await mount(stack, original);
+    caretAfter(editor, body);
+    await userEvent.keyboard(clear);
+    await vi.waitFor(() => expect(latest).not.toBe(original));
+    expect(latest).not.toContain(body);
+    await userEvent.keyboard("Hello");
+    await vi.waitFor(() => expect(latest).toBe(doc("Hello")));
+    expect(editor.isEditable).toBe(true);
+  });
+});
