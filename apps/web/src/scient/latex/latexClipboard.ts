@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import type { Slice } from "@tiptap/pm/model";
+import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   isSupportedLatexInlineCommand,
   latexAuthoredHeadingSource,
@@ -33,18 +33,44 @@ export function latexMathClipboardSource(
   return structured ? { display: true, attributes: { tex: structured, wrapper: "bracket" } } : null;
 }
 
+/** A box, a declaration group or an exact-source piece: its wrapper or bytes are protected. */
+function protectedSource(node: ProseMirrorNode): boolean {
+  const name = node.type.name;
+  return (
+    name === "latexRawBlock" ||
+    (name === "latexRichPreview" && ["switch", "spacing"].includes(String(node.attrs.kind))) ||
+    (name === "latexScientific" &&
+      ["environment", "contentGroup"].includes(String(node.attrs.layout?.kind)))
+  );
+}
+
+/**
+ * Whether the selection holds protected source. Visual never inserts such source, so a Cut
+ * of it could not be pasted back and is refused.
+ */
+export function latexSelectionHoldsProtectedSource(content: Slice): boolean {
+  let found = false;
+  content.content.descendants((node) => {
+    if (protectedSource(node)) found = true;
+    return !found;
+  });
+  return found;
+}
+
 export function latexSelectionClipboard(content: Slice): string {
   const fallback = () => content.content.textBetween(0, content.content.size, "\n\n");
   let containsStructuredContent = false;
   content.content.forEach((node, _offset, index) => {
-    // A whole code block or algorithm copies as its source, whatever it contains.
+    // A whole code block, algorithm, box or piece copies as its exact source; one cut open
+    // at an edge is just text.
     const complete =
       !(index === 0 && content.openStart > 0) &&
       !(index === content.content.childCount - 1 && content.openEnd > 0);
     if (
       complete &&
       ((node.type.name === "latexRichPreview" && node.attrs.sourceMeta?.literal === true) ||
-        (node.type.name === "latexScientific" && node.attrs.layout?.kind === "algorithm"))
+        (node.type.name === "latexScientific" && node.attrs.layout?.kind === "algorithm") ||
+        protectedSource(node))
     )
       containsStructuredContent = true;
     if (node.type.name === "latexInlineMath" || node.type.name === "latexDisplayMath")

@@ -9,6 +9,7 @@ import {
   latexMathClipboardSource,
   latexMathNodeSource,
   latexSelectionClipboard,
+  latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
@@ -7939,6 +7940,12 @@ function LatexVisualEditorReady(
           event.clipboardData.setData("text/plain", source);
           event.clipboardData.setData("application/x-latex", source);
           event.preventDefault();
+          return true;
+        },
+        cut: (view, event) => {
+          if (!latexSelectionHoldsProtectedSource(view.state.selection.content())) return false;
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
           return true;
         },
         compositionend: () => {

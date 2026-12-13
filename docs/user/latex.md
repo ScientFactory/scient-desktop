@@ -916,7 +916,7 @@ size environment like `\begin{small}`, open as a quiet box: a thin line at the
 side and the environment's name as a small label. Its text edits on paper like
 any other text, and Enter at its end stays inside. The `\begin` and `\end` lines,
 with their options, never change in Visual; change them in Source. Select the box
-to delete or copy it whole. An environment whose content is not ordinary text,
+to delete it or copy its source whole; cut and paste it in Source. An environment whose content is not ordinary text,
 such as a table-like grid or rows ended by `\\`, verbatim text, text inside a
 condition, or a definition that changes TeX's rules, stays as source. So do
 solution and answer environments, which a class such as exam may print as blank

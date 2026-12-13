@@ -468,10 +468,12 @@ edit without a narrow patch is refused. Table cells use the same narrow patcher
 (`patchLatexInlineSource`). A bare switch outside a group (scoped to the rest of
 the document) remains source.
 Document copy/cut uses the source serializer when a selection contains math,
-recognized inline-command atoms (including supported references/links/notes) or a
-table. If the selected structure cannot be serialized, it falls back to text.
-Plain prose and formatting-only selections use text export. Copy does not publish;
-cut is an ordinary guarded deletion/history action.
+recognized inline-command atoms (including supported references/links/notes), a
+table, or a whole environment box, switch, spacing piece or exact-source block. If
+the selected structure cannot be serialized, it falls back to text. Plain prose and
+formatting-only selections use text export. Copy does not publish; cut is an
+ordinary guarded deletion/history action, refused when the selection holds a
+protected wrapper or piece, since Visual never inserts one on paste.
 Pasting a reference carries its key, not its target source or bibliography record,
 and remains subject to the destination's admission.
 

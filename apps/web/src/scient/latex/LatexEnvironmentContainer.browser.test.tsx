@@ -196,6 +196,46 @@ describe("generic environment container edges", () => {
   });
 });
 
+describe("generic environment container clipboard", () => {
+  it("copies a selected box as its exact source and refuses to cut it", async () => {
+    await using fixture = createFixture();
+    fixture.cleanup.defer(async () => {
+      await fixture.root.unmount();
+      fixture.container.remove();
+      clearVisualDraft(DRAFT);
+    });
+    const box = "\\begin{exercise}[Hard]\nFirst line.\n\\end{exercise}";
+    const original = `\\documentclass{article}\n\\begin{document}\nBefore.\n\n${box}\n\nAfter.\n\\end{document}\n`;
+    const mounted = await mountEditor(fixture, original);
+    const live = mounted.editor();
+    live.view.focus();
+    let container = -1;
+    live.state.doc.descendants((node, position) => {
+      if (node.type.name === "latexScientific") container = position;
+    });
+    const send = (type: "copy" | "cut") => {
+      live.view.dispatch(
+        live.state.tr.setSelection(NodeSelection.create(live.state.doc, container)),
+      );
+      const data = new DataTransfer();
+      live.view.dom.dispatchEvent(
+        new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      return data;
+    };
+
+    expect(send("copy").getData("text/plain")).toBe(box);
+
+    send("cut");
+    await expect
+      .poll(() => fixture.container.textContent)
+      .toContain("This edit is unavailable in Visual.");
+    expect(live.state.doc.textContent).toContain("First line.");
+    expect(mounted.source()).toBe(original);
+    expect(fixture.container.querySelector(".scient-latex-environment-label")).toBeTruthy();
+  });
+});
+
 function createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();
