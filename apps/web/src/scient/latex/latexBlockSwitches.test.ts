@@ -201,6 +201,28 @@ describe("switch boundaries", () => {
     ]);
     expectNarrow(document("\\vskip 1pt\nplus 2pt\nText."), "Text.", "Words.");
   });
+
+  it("reads a skip's glue across a comment as TeX does", () => {
+    expect(latexBlockSwitchEnd("\\vskip 1pt%\nplus 2pt X")).toBe("\\vskip 1pt%\nplus 2pt".length);
+    const commented = document("\\vskip 1pt%\nplus 2pt X");
+    expect(
+      projectLatexVisualDocument(commented).content.content!.map(
+        (node) => node.attrs?.raw ?? node.type,
+      ),
+    ).toEqual(["\\vskip 1pt%\nplus 2pt", "paragraph"]);
+    expectNarrow(commented, "X", "Y");
+    const source = document("\\vskip 1pt %x\nText.");
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projectLatexVisualDocument(source),
+        editText(projectLatexVisualDocument(source).content, "Text.", "plus 2pt Text."),
+      ),
+    ).toBeNull();
+    expectNarrow(source, "Text.", "Words.");
+    // A line end after a comment line is a blank line: the paragraph after it is text.
+    expect(latexBlockSwitchEnd("\\vskip 1pt %x\n\nplus 2pt")).toBe("\\vskip 1pt".length);
+  });
 });
 
 describe("sizes in a switch run", () => {

@@ -1,5 +1,9 @@
 import type { JSONContent } from "@tiptap/core";
-import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
+import {
+  latexSourceArgument,
+  latexSpacesEnd as skipSpaces,
+  maskLatexSource,
+} from "./latexSourceSyntax";
 import { latexColorMarkSource, latexInlineColor } from "./latexColorBoxes";
 
 /**
@@ -240,26 +244,6 @@ const TITLE_PAGE_TEMPLATE =
 function skipBlanks(source: string, at: number, to = source.length): number {
   while (at < to && /[\t ]/u.test(source[at]!)) at++;
   return at;
-}
-
-/** Spaces, one line end and whole comment lines, but never a blank line (TeX's `\par`). */
-function skipSpaces(source: string, at: number, to = source.length): number {
-  let newline = false;
-  for (;;) {
-    at = skipBlanks(source, at, to);
-    if (source[at] === "%") {
-      const end = source.indexOf("\n", at);
-      if (end < 0 || end >= to) return to;
-      at = end + 1;
-      continue;
-    }
-    if (!newline && (source[at] === "\n" || (source[at] === "\r" && source[at + 1] === "\n"))) {
-      newline = true;
-      at += source[at] === "\r" ? 2 : 1;
-      continue;
-    }
-    return at;
-  }
 }
 
 /** Spaces, line ends and comments, blank lines included. */

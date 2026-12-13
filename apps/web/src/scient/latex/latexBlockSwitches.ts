@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
+import { latexSourceArgument, latexSpacesEnd, latexWithoutComments } from "./latexSourceSyntax";
 
 /**
  * Bare declarations and spacing commands standing at block level: `\footnotesize`,
@@ -79,9 +79,6 @@ const ARGUMENTS: Readonly<Record<string, number>> = {
 /** Commands that do nothing visible on their own; a run of only these is not a switch. */
 const NEUTRAL = new Set(["par", "noindent", "indent", "leavevmode"]);
 
-/** TeX spaces between glue parts: spaces, tabs and at most one line break, never a blank line. */
-const GLUE_SPACE = /^[\t ]*(?:\r?\n[\t ]*)?/u;
-
 const GLUE_NUMBER = /^[+-]?[\t ]*(?:\d+(?:\.\d*)?|\.\d+)[\t ]*/u;
 
 const GLUE_UNIT = /^(?:true[\t ]*)?(?:pt|em|ex|cm|mm|in|bp|pc|sp|dd|cc)(?![A-Za-z])/iu;
@@ -91,12 +88,12 @@ const GLUE_REGISTER =
 
 /**
  * The length of the glue after `\vskip` or `\hskip`: a dimension, then `plus` and `minus` parts
- * as TeX reads them, across spaces and one line break and in either case. A keyword TeX would
+ * as TeX reads them, across spaces, comments and one line break and in either case. A keyword TeX would
  * start reading that does not end in a supported part is uncertain, so the skip stays source.
  */
 function glueEnd(source: string, from: number): number | null {
   const dimension = (at: number, stretch: boolean): number | null => {
-    const start = at + GLUE_SPACE.exec(source.slice(at))![0].length;
+    const start = latexSpacesEnd(source, at);
     const register = GLUE_REGISTER.exec(source.slice(start));
     if (register) return start + register[0].length;
     const number = GLUE_NUMBER.exec(source.slice(start));
@@ -105,20 +102,22 @@ function glueEnd(source: string, from: number): number | null {
     const fill = stretch ? /^fil(?:l{1,2})?(?![A-Za-z])/iu.exec(source.slice(unitAt)) : null;
     // TeX reads further letters l of a fill unit across spaces.
     if (fill)
-      return /^\s*l/iu.test(source.slice(unitAt + fill[0].length)) ? null : unitAt + fill[0].length;
+      return /^l/iu.test(source.slice(latexSpacesEnd(source, unitAt + fill[0].length)))
+        ? null
+        : unitAt + fill[0].length;
     const unit = GLUE_UNIT.exec(source.slice(unitAt));
     return unit ? unitAt + unit[0].length : null;
   };
   let at = dimension(from, false);
   if (at === null) return null;
   for (const keyword of ["plus", "minus"]) {
-    const start = at + GLUE_SPACE.exec(source.slice(at))![0].length;
+    const start = latexSpacesEnd(source, at);
     if (source.slice(start, start + keyword.length).toLowerCase() !== keyword) continue;
     const end = dimension(start + keyword.length, true);
     if (end === null) return null;
     at = end;
   }
-  const rest = source.slice(at + GLUE_SPACE.exec(source.slice(at))![0].length);
+  const rest = source.slice(latexSpacesEnd(source, at));
   return /^(?:plus|minus)/iu.test(rest) ? null : at;
 }
 

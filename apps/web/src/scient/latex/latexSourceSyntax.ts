@@ -19,6 +19,35 @@ export {
   type LatexSourceArgument,
 } from "@scientfactory/scient-document/latex";
 
+/**
+ * Where TeX's next token starts when it skips spaces: past spaces, one line end and comments,
+ * which end their line without a space; never past a blank line, TeX's `\par`, which a line end
+ * right after a comment already is.
+ */
+export function latexSpacesEnd(source: string, at: number, to = source.length): number {
+  let lineStart = false;
+  for (;;) {
+    while (at < to && (source[at] === " " || source[at] === "\t")) at++;
+    if (at < to && source[at] === "%") {
+      const end = source.indexOf("\n", at);
+      if (end < 0 || end >= to) return to;
+      at = end + 1;
+      lineStart = true;
+      continue;
+    }
+    if (
+      !lineStart &&
+      at < to &&
+      (source[at] === "\n" || (source[at] === "\r" && source[at + 1] === "\n"))
+    ) {
+      lineStart = true;
+      at += source[at] === "\r" ? 2 : 1;
+      continue;
+    }
+    return at;
+  }
+}
+
 export function latexSourcePatches(
   source: string,
   patches: readonly (LatexSourceRange & { value: string })[],
