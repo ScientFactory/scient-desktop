@@ -283,6 +283,57 @@ describe("Antigravity connection actions", () => {
     }).pipe(Effect.scoped),
   );
 
+  const logoutDuringProbe = (stillSignedIn: boolean) =>
+    Effect.gen(function* () {
+      let exitLogout: () => void;
+      const removals: number[] = [];
+      let modelProbe = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.sync(() => {
+          modelProbe += 1;
+          const signedIn = modelProbe <= 2 || (stillSignedIn && removals.length === 0);
+          const result = signedIn ? modelsHandle("Gemini") : modelsHandle("", 1);
+          if (modelProbe === 2) exitLogout();
+          return result;
+        }),
+      );
+      const actions = yield* makeAntigravityConnectionActions(
+        { enabled: true, binaryPath: "/usr/local/bin/agy", customModels: [] },
+        { HOME: "/Users/scientist", PATH: "/usr/bin" },
+        spawner,
+        {
+          spawn: () =>
+            Effect.succeed<PtyProcess>({
+              pid: 42,
+              write: () => undefined,
+              resize: () => undefined,
+              kill: () => undefined,
+              onData: () => () => undefined,
+              onExit: (callback) => {
+                exitLogout = () => callback({ exitCode: 0, signal: null });
+                return () => undefined;
+              },
+            }),
+        },
+        {
+          removeConsumerCredential: Effect.sync(() => {
+            removals.push(modelProbe);
+          }),
+        },
+      );
+
+      yield* actions.disconnect;
+      expect(removals).toEqual(stillSignedIn ? [3] : []);
+      expect(modelProbe).toBe(stillSignedIn ? 4 : 3);
+    }).pipe(Effect.scoped);
+
+  it.effect("leaves credentials alone when /logout succeeds during a stale probe", () =>
+    logoutDuringProbe(false),
+  );
+  it.effect("removes the credential only after a fresh probe confirms sign-out failed", () =>
+    logoutDuringProbe(true),
+  );
+
   it.effect("removes only the provider token when onboarding blocks the logout command", () =>
     Effect.gen(function* () {
       const modelResults = [
