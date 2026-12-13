@@ -61,6 +61,14 @@ const CLASSES: Readonly<Record<string, ClassFields>> = {
 
 const words = (text = "") => new Set(text.split(" ").filter(Boolean));
 
+/** Every field command a class here declares: what the front-matter reader may draw by name. */
+export const LATEX_FRONT_MATTER_FIELD_NAMES: ReadonlySet<string> = words(
+  [
+    "title author date affil",
+    ...Object.values(CLASSES).map((row) => `${row.titleBlock} ${row.ownPlace ?? ""}`),
+  ].join(" "),
+);
+
 const cache = new Map<string, LatexFrontMatterFields>();
 
 /** The fields of the class `source` (a preamble, or a whole document) loads. */

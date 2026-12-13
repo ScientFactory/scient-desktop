@@ -10,7 +10,7 @@ const NAMED_FORMS =
   "new(?:length|savebox|count|dimen|skip|muskip|toks|box)|(?:set|addto)length|advance|multiply|" +
   "divide|cs_(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)";
 const NAMED_TARGET = new RegExp(
-  String.raw`\\(${NAMED_FORMS})(?![A-Za-z@:_])\*?\s*\{?\s*\\([A-Za-z@]+)(?![\p{L}@_:])`,
+  String.raw`\\(${NAMED_FORMS})(?![A-Za-z@:_])\*?\s*\{?\s*(?:\\expandafter\s*)*\\([A-Za-z@]+)(?![\p{L}@_:])`,
   "gu",
 );
 // Forms that name what they define in a braced text: environments, hooks, built names, counters.
@@ -402,7 +402,7 @@ export interface LatexDocumentNames {
    * The meaning of `name` at a body offset, after a block starting at `block`; at `null`, the
    * one meaning it has at every call, or unknown.
    */
-  meaning(name: string, at: number | null, block?: number): LatexNameMeaning;
+  meaning(name: string, at: number | null, block?: number, text?: string): LatexNameMeaning;
 }
 
 const namesCache = new Map<string, LatexDocumentNames>();
@@ -478,7 +478,8 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
     if (!/^(?:newcommand|renewcommand|def)$/u.test(last.form))
       return created ? { definition: null, created } : null;
     const definition = latexBodyDefinitionRun(masked, last.at)?.definitions[0];
-    if (definition?.name !== name) return null;
+    // A created name read or not has no built-in meaning; its own reader draws it or keeps it.
+    if (definition?.name !== name) return created ? { definition: null, created } : null;
     // `\renewcommand{\section}{\clearpage\oldsection}` with `\oldsection` the saved built-in.
     const call = definition.args
       ? null
@@ -497,13 +498,15 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
     body,
     names,
     count: (name) => standing.get(name)?.length ?? 0,
-    meaning(name, at, block = 0) {
-      // A definition local to a group ends with it: inside its block the name is unknown.
+    meaning(name, at, block = 0, text) {
+      // A definition local to a group ends with it: inside its block the name is unknown. Read
+      // at no known place, `text` meets a local one only if it holds it.
+      const holds = (site: Site) =>
+        text === undefined || text.includes(body.slice(site.at, site.end));
       if (
         at === null
-          ? [...(local.get(name) ?? []), ...(standing.get(name) ?? [])].some(
-              (site) => site.segment === 1,
-            )
+          ? !!standing.get(name)?.some((site) => site.segment === 1) ||
+            !!local.get(name)?.some((site) => site.segment === 1 && holds(site))
           : !!local
               .get(name)
               ?.some((site) => site.segment === 1 && site.at >= block && site.at < at)

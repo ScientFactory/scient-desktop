@@ -175,6 +175,34 @@ describe("a built-in reader draws a name only where its meaning is the built-in 
     ).toBe("latexRawBlock");
   });
 
+  it("still draws a picture whose helper defines through expandafter and a local length", () => {
+    const preamble = String.raw`\usepackage{tikz}
+\newcommand{\byterow}[2]{\expandafter\def\expandafter\brlist\expandafter{#1}%
+  \foreach \v [count=\k from 0] in \brlist {\node at ({#2*\k},0) {\v};}}
+`;
+    const body = String.raw`\begin{tikzpicture}
+  \def\dx{1.05}
+  \byterow{A3,FA}{\dx}
+\end{tikzpicture}`;
+    expect(kinds(document(body, preamble))).not.toContain("latexRawBlock");
+  });
+
+  it("edits a heading outside a group that redefines its command locally", () => {
+    const source = document(
+      "\\chapter*{Jury}\n\nText.\n\n\\begingroup\n\\def\\chapter*#1{}\n\\chapter*{Hidden}\n\\endgroup",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(kinds(source).slice(0, 2)).toEqual(["heading", "paragraph"]);
+    expect(drawnWords(source, "\\chapter*{Hidden}").join(" ")).not.toContain("Hidden");
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        replaceText(projection.content, "Jury", "Jury members"),
+      )?.source,
+    ).toBe(source.replace("{Jury}", "{Jury members}"));
+  });
+
   it("still draws headings through the common saved-copy template", () => {
     expect(
       kinds(

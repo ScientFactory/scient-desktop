@@ -14,6 +14,7 @@ import {
   latexOwnCommandMayChangeState,
 } from "./latexDocumentOwnCommands";
 import {
+  LATEX_FRONT_MATTER_FIELD_NAMES,
   latexClassColumns,
   latexFrontMatterFields,
   type LatexFrontMatterFields,
@@ -71,6 +72,8 @@ import {
   latexAlgorithm2eOptions,
   type AlgorithmDialect,
   type AlgorithmSegment,
+  algorithmBlockPairs,
+  algorithmKeywords,
 } from "./latexAlgorithm";
 import {
   expandLatexDocumentLoop,
@@ -3097,7 +3100,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
 /** Whether `name` keeps its built-in meaning at `at` in `body`: a reader may assume it there. */
 function builtInAt(body: string, at: number, name: string): boolean {
   const names = latexDocumentNamesInForce();
-  return !names || names.meaning(name, names.body === body ? at : null).kind === "builtin";
+  return !names || names.meaning(name, names.body === body ? at : null, 0, body).kind === "builtin";
 }
 
 function contentsEntryRange(source: string, from: number) {
@@ -6888,6 +6891,16 @@ function visualMathCommandNames(): ReadonlySet<string> {
 }
 
 /** Names whose meaning Visual reads, directly or through what it draws. */
+/** Whether a reader has a built-in reading of a command: its tables, patterns and structure. */
+function readerKnowsCommand(name: string): boolean {
+  return (
+    visualInterpretsCommand(name) ||
+    Object.hasOwn(algorithmKeywords, name) ||
+    Object.entries(algorithmBlockPairs).flat().includes(name) ||
+    LATEX_FRONT_MATTER_FIELD_NAMES.has(name)
+  );
+}
+
 function visualInterpretsCommand(name: string): boolean {
   return (
     VISUAL_STRUCTURE_COMMANDS.has(name) ||
@@ -7313,22 +7326,27 @@ const MATH_TEXT =
   /\\begin\s*\{((?:equation|align|alignat|flalign|gather|multline|eqnarray|displaymath|math)\*?)\}([\s\S]*?)\\end\s*\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?:\\.|[^$\\])*\$/gu;
 
 /** Calls in masked source: control words, environments begun and ended, literal built names. */
-function namedCalls(masked: string): { readonly name: string; readonly at: number }[] {
-  return [
-    ...Array.from(masked.matchAll(/\\([A-Za-z@]+)/gu), (call) => ({
-      name: call[1]!,
-      at: call.index,
-    })),
-    ...Array.from(masked.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/gu), (call) => ({
-      name: `${call[1] === "end" ? "end" : ""}${call[2]!.trim()}`,
-      at: call.index,
-    })),
+function namedCalls(
+  masked: string,
+  drawn: (name: string) => boolean,
+): { readonly name: string; readonly at: number }[] {
+  // A command is checked where a reader may draw it; an environment always, its begin and end
+  // commands run by every container reader.
+  const commands = [
+    ...Array.from(masked.matchAll(/\\([A-Za-z@]+)/gu), (call) => [call[1]!, call.index] as const),
     ...Array.from(
       masked.matchAll(
         /\\(?:csname(?![A-Za-z@])\s*([A-Za-z@]+)\s*\\endcsname|(?:UseName|use:c|@nameuse|csuse)(?![A-Za-z@:_])\s*\{\s*([A-Za-z@]+)\s*\})/gu,
       ),
-      (call) => ({ name: (call[1] ?? call[2])!, at: call.index }),
+      (call) => [(call[1] ?? call[2])!, call.index] as const,
     ),
+  ];
+  return [
+    ...commands.filter(([name]) => drawn(name)).map(([name, at]) => ({ name, at })),
+    ...Array.from(masked.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/gu), (call) => ({
+      name: `${call[1] === "end" ? "end" : ""}${call[2]!.trim()}`,
+      at: call.index,
+    })),
   ];
 }
 
@@ -7408,12 +7426,14 @@ function readsUnprovedName(raw: string, node: JSONContent | null, block: number 
   const names = latexDocumentNamesInForce();
   if (!names) return false;
   const meaning = (name: string, at: number) =>
-    names.meaning(name, block === null ? null : block + at, block ?? 0);
+    names.meaning(name, block === null ? null : block + at, block ?? 0, raw);
   const proved = (name: string, at: number) =>
     meaning(name, at).kind === "defined" && names.count(name) === 1;
   const masked = node ? unaccountedSource(raw, node, proved) : callMask(raw);
   // A name only ever created by the document has no built-in meaning for a reader to assume.
-  const unproved = namedCalls(masked).filter((call) => {
+  // A reader draws a name from its built-in reading or from the document's lasting definition.
+  const drawn = (name: string) => readerKnowsCommand(name) || names.names.has(name);
+  const unproved = namedCalls(masked, drawn).filter((call) => {
     const found = meaning(call.name, call.at);
     return (
       found.kind === "unknown" ||
