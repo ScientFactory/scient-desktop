@@ -778,17 +778,30 @@ describe("a project's text macro drawn with TeX's token boundaries", () => {
       (node) => node.type === "latexInlineCommand",
     )?.attrs;
 
-  it("keeps a control word argument apart from the letters after it", () => {
-    // The review's probe: \alpha and x must not become \alphax.
-    const attrs = preview(
-      String.raw`\newcommand{\foo}[1]{$#1x$}` + "\n",
-      String.raw`A \foo{\alpha} now.`,
+  it("keeps a call as a piece when a join would change TeX's tokens", () => {
+    // The review's probes: \alpha and x must not become \alphax, nor \sin and h \sinh.
+    for (const [preamble, body, raw] of [
+      [
+        String.raw`\newcommand{\foo}[1]{$#1x$}`,
+        String.raw`A \foo{\alpha} now.`,
+        String.raw`\foo{\alpha}`,
+      ],
+      [
+        String.raw`\newcommand{\pair}[2]{$#1#2$}`,
+        String.raw`A \pair{\sin}{h}.`,
+        String.raw`\pair{\sin}{h}`,
+      ],
+      [String.raw`\newcommand{\pre}[1]{$\sin#1$}`, String.raw`A \pre{h}.`, String.raw`\pre{h}`],
+    ] as const) {
+      const attrs = preview(`${preamble}\n`, body);
+      expect([attrs?.name, attrs?.raw], body).toEqual(["source", raw]);
+    }
+    // Joins that keep the tokens are drawn as written, with no separator added.
+    const kept = preview(
+      String.raw`\newcommand{\pair}[2]{$#1#2$}` + "\n",
+      String.raw`A \pair{\sin}{2}.`,
     );
-    expect([attrs?.name, attrs?.raw, attrs?.linkText]).toEqual([
-      "proseMacro",
-      String.raw`\foo{\alpha}`,
-      String.raw`$\alpha x$`,
-    ]);
+    expect([kept?.name, kept?.linkText]).toEqual(["proseMacro", String.raw`$\sin2$`]);
     // A space after the argument is a token TeX keeps, which text substitution would lose.
     expect(
       preview(String.raw`\newcommand{\spaced}[1]{#1 x}` + "\n", String.raw`A \spaced{\ldots} now.`)

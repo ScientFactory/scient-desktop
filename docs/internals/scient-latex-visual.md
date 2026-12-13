@@ -754,7 +754,9 @@ direction, inline pieces, kernel names, `\url`): only the document's own drawn m
 source piece with its own definition's arity reads it. Block switches skip it too.
 Before `sourcePieceAt`, `parseInline` tries `drawnMacroAt`: a literal
 preamble definition with required arguments only, an inert body, no comments or
-verbatim, whose expansion with the call's arguments parses as drawable prose,
+verbatim, whose expansion with the call's arguments parses as drawable prose and
+keeps TeX's tokens at every join between body parts and arguments (no control word
+before a letter or space, no lone backslash; no separator is ever added),
 becomes a `proseMacro` atom whose `raw` is the whole call and whose `linkText` is
 the expansion. `kernelTextAt` turns the English kernel names (`LATEX_ENGLISH_NAMES`,
 or the document's own literal `\renewcommand`) and `LATEX_KERNEL_TEXT`

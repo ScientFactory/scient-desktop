@@ -1718,22 +1718,21 @@ function drawnMacroAt(
     values.push(argument.value);
     cursor = argument.end;
   }
-  // Substitution keeps TeX's token boundaries: an argument ending in a control word stays
-  // apart from following letters (a space TeX skips), and anything less certain is a piece.
-  let joined = false;
-  const expansion = definition.body.replace(
-    /#([1-9])/gu,
-    (_, index: string, offset: number, body: string) => {
-      const value = values[Number(index) - 1]!;
-      const after = body.slice(offset + 2);
-      if (ENDS_WITH_CONTROL_WORD.test(body.slice(0, offset)) && /^[\p{L}\p{M}\s]/u.test(value))
-        joined = true;
-      if (!ENDS_WITH_CONTROL_WORD.test(value)) return value;
-      if (/^\s/u.test(after)) joined = true;
-      return /^[\p{L}\p{M}]/u.test(after) ? `${value} ` : value;
-    },
-  );
-  if (joined) return null;
+  // Substitution is text joining: every join between the body's parts and the arguments
+  // must keep TeX's tokens, or the call stays a piece. A control word before a letter or a
+  // space would read on or swallow it, and a lone backslash would start a new command.
+  if (definition.body.includes("##")) return null;
+  let expansion = "";
+  for (const part of definition.body.split(/(#[1-9])/u)) {
+    const value = /^#[1-9]$/u.test(part) ? values[Number(part[1]) - 1]! : part;
+    if (!value) continue;
+    if (
+      (ENDS_WITH_CONTROL_WORD.test(expansion) && /^[\p{L}\p{M}\s]/u.test(value)) ||
+      (/\\+$/u.exec(expansion)?.[0].length ?? 0) % 2
+    )
+      return null;
+    expansion += value;
+  }
   const content = parseInline(expansion, [], false, setup);
   if (!content || !drawableProse(content)) return null;
   return {
