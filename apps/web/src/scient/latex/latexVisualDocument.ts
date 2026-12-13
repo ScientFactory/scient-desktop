@@ -6681,6 +6681,8 @@ export function latexInlineCommandSource(
  */
 function patchedFieldSource(source: string, next: readonly JSONContent[] | null): string | null {
   if (!next) return null;
+  const edged = edgeSpacePatch(source, next, patchedFieldSource);
+  if (edged !== undefined) return edged;
   const content = parseInline(source);
   // A blank field has no spelling to keep. Source that renders nothing, such
   // as \textbf{}, is still source: the new text goes beside it.
@@ -9896,7 +9898,63 @@ function modernizesLegacyFonts(block: { readonly node: JSONContent; readonly sou
  * A table cell or caption after an edit: only the edited bytes of its authored source change.
  * Null when that cannot be done without modernizing legacy font groups.
  */
+/** Whitespace at the edges of a field's source; a control space `\\ ` is text. */
+function sourceEdges(source: string) {
+  const lead = /^\s+/u.exec(source)?.[0] ?? "";
+  let trail = lead.length < source.length ? (/\s+$/u.exec(source)?.[0] ?? "") : "";
+  if (/\\*$/u.exec(source.slice(0, source.length - trail.length))![0].length % 2 === 1) trail = "";
+  return { lead, trail };
+}
+
+/** Drops the one space each source edge shows, where the content still shows it. */
+function withoutEdgeSpaces(
+  content: readonly JSONContent[],
+  lead: boolean,
+  trail: boolean,
+): JSONContent[] {
+  const result = [...content];
+  const first = result[0];
+  if (lead && first?.type === "text" && !first.marks?.length && first.text?.startsWith(" "))
+    result[0] = { ...first, text: first.text.slice(1) };
+  const end = result.at(-1);
+  if (trail && end?.type === "text" && !end.marks?.length && end.text?.endsWith(" "))
+    result[result.length - 1] = { ...end, text: end.text.slice(0, -1) };
+  return result.filter((node) => node.type !== "text" || node.text);
+}
+
+/**
+ * A field's content as typed: a line break or spaces at either edge of its
+ * source show as nothing, as they do in a paragraph.
+ */
+export function latexInlineFieldContent(source: string): JSONContent[] | null {
+  const content = latexTableInlineContent(source);
+  const { lead, trail } = sourceEdges(source);
+  return content && withoutEdgeSpaces(content, Boolean(lead), Boolean(trail));
+}
+
+/**
+ * The whitespace at a field source's edges stays as written; only the text
+ * between is patched. Undefined when the source has no such whitespace.
+ */
+function edgeSpacePatch(
+  source: string,
+  next: readonly JSONContent[],
+  patch: (core: string, content: JSONContent[]) => string | null,
+): string | null | undefined {
+  const { lead, trail } = sourceEdges(source);
+  if (!lead && !trail) return undefined;
+  const core = patch(
+    source.slice(lead.length, source.length - trail.length),
+    withoutEdgeSpaces(next, Boolean(lead), Boolean(trail)),
+  );
+  return core === null ? null : lead + core + trail;
+}
+
 export function patchLatexInlineSource(source: string, paragraph: JSONContent): string | null {
+  const edged = edgeSpacePatch(source, paragraph.content ?? [], (core, content) =>
+    patchLatexInlineSource(core, { ...paragraph, content }),
+  );
+  if (edged !== undefined) return edged;
   const content = latexTableInlineContent(source);
   const block = {
     id: "inline",

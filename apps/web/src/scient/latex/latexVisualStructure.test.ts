@@ -3,6 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
+  latexFootnoteSource,
+  latexInlineFieldContent,
+  patchLatexInlineSource,
   prepareLatexDocumentTitle,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
@@ -326,6 +329,26 @@ describe("notes", () => {
         }),
       ).toBe(document(body.replace("3--5", "3--5 more")));
     });
+  });
+
+  it("inserts only the typed text into a footnote whose text starts or ends a line", () => {
+    for (const text of ["\nHello world.", "\nHello world.\n", "  Hello world.\n  "])
+      bothEndings(`A\\footnote{${text}} B`, (body) => {
+        expect(
+          edit(document(body), (paragraph) => {
+            const attrs = note(paragraph, "footnote").attrs!;
+            // What the footnote's field shows and sends: the typed text patched into its source.
+            const content = latexInlineFieldContent(attrs.argument)!;
+            expect(content).toEqual([{ type: "text", text: "Hello world." }]);
+            const value = patchLatexInlineSource(attrs.argument, {
+              type: "paragraph",
+              content: [{ type: "text", text: "Hello world.Z" }],
+            })!;
+            attrs.raw = latexFootnoteSource(attrs.raw, value);
+            attrs.argument = value;
+          }),
+        ).toBe(document(body.replace("world.", "world.Z")));
+      });
   });
 
   it("keeps note marks, separate note texts and margin notes in editable prose", () => {

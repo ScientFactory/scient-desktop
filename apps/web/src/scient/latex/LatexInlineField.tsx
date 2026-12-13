@@ -16,6 +16,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
 import {
+  latexInlineFieldContent,
   latexTableInlineContent,
   latexVisualNodeSignature,
   patchLatexInlineSource,
@@ -36,7 +37,7 @@ import {
 
 const inlineDocument = (source: string) => ({
   type: "doc",
-  content: [{ type: "paragraph", content: latexTableInlineContent(source) ?? [] }],
+  content: [{ type: "paragraph", content: latexInlineFieldContent(source) ?? [] }],
 });
 
 /** Source adoption is not an edit; outside the component, which the compiler cannot hold. */
