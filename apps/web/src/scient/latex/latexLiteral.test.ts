@@ -432,6 +432,22 @@ describe("review findings", () => {
     ).toBe(source.replace("a@b", "a!b").replace("c@d", "c!d"));
   });
 
+  // Re-check B3: protected inline code keeps its protection, command, options and language.
+  it.each([
+    "\\protect\\mintinline{python}|hi|",
+    "\\protect \\lstinline[basicstyle=\\ttfamily]|hi|",
+    "\\protect\\verb|hi|",
+  ])("edits %s in place", (code) => {
+    const source = document(`A ${code} B.`);
+    expect(
+      save(source, (content) => {
+        walk(content).find((node) => node.attrs?.name === "verb")!.attrs!.argument = "ho";
+      }),
+    ).toBe(source.replace("|hi|", "|ho|"));
+    expect(inlineLatexLiteralSource("h|o", code)).toBe(code.replace("|hi|", "!h|o!"));
+    expect(inlineLatexLiteralSource("ho", "\\protect\\unknown|hi|")).toBeNull();
+  });
+
   // Finding 4: listings ends a brace form at the first `}`.
   it("never writes nested braces into a brace-delimited \\lstinline", () => {
     const original = "\\lstinline{abc}";

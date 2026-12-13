@@ -107,9 +107,12 @@ const balancedBraces = (text: string) => {
  */
 export function inlineLatexLiteralSource(text: string, raw: string, delimiterChange = true) {
   if (/[\r\n]/u.test(text)) return null;
-  const original = inlineLatexLiteral(raw);
+  // Protection changes expansion, not the code: it stays in front of the same command.
+  const protection = /^(?:\\protect(?![A-Za-z])[\t\r\n ]*)+/u.exec(raw)?.[0] ?? "";
+  const original = inlineLatexLiteral(raw, protection.length);
+  if (raw && !original) return null;
   if (original?.text === text && original.end === raw.length) return raw;
-  const prefix = original?.prefix ?? "\\verb";
+  const prefix = protection + (original?.prefix ?? "\\verb");
   if (original?.braced) {
     const fits = original.name === "mintinline" ? balancedBraces(text) : !text.includes("}");
     if (fits) return `${prefix}{${text}}`;
