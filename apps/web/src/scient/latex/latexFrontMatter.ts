@@ -50,7 +50,7 @@ const LOGOS: Record<string, string> = {
 function replaceCommand(
   source: string,
   name: string,
-  replace: (argument: string, option: string | null) => string,
+  replace: (argument: string, option: string | null, more: string[]) => string,
   argumentCount = 1,
 ): string {
   const pattern = new RegExp(`\\\\${name}(?![A-Za-z@])\\*?`, "gu");
@@ -65,11 +65,16 @@ function replaceCommand(
     const argument = /^\s*\{/u.test(source.slice(at)) ? latexSourceArgument(source, at) : null;
     if (!argument) continue;
     let end = argument.end;
+    const more: string[] = [];
     for (let extra = 1; extra < argumentCount; extra++) {
       const next = /^\s*\{/u.test(source.slice(end)) ? latexSourceArgument(source, end) : null;
-      if (next) end = next.end;
+      if (next) {
+        end = next.end;
+        more.push(next.value);
+      }
     }
-    result += source.slice(cursor, match.index) + replace(argument.value, option?.value ?? null);
+    result +=
+      source.slice(cursor, match.index) + replace(argument.value, option?.value ?? null, more);
     cursor = end;
     pattern.lastIndex = end;
   }
@@ -95,6 +100,10 @@ export function latexFrontMatterText(source: string): string {
   );
   text = text.replace(/\\q?quad(?![A-Za-z@])/gu, " ");
   text = latexMathGlyphs(text);
+  // A link prints its text, a note's text prints in the note, and a mark prints a mark.
+  text = replaceCommand(text, "href", (_, __, [shown]) => shown ?? "", 2);
+  text = replaceCommand(text, "footnotetext", () => "");
+  text = text.replace(/\\footnotemark(?![A-Za-z@])(?:\s*\[[^\]]*\])?/gu, "*");
   for (const name of ["thanks", "footnote", "corref", "fnref", "tnoteref"])
     text = replaceCommand(text, name, () => "*");
   for (const name of ["textsuperscript", "IEEEauthorrefmark", "inst"])
@@ -138,6 +147,7 @@ const ADDRESS_PARTS =
 export function latexAffiliationParts(source: string): string {
   const text = latexDisplayWithoutComments(source);
   const parts: string[] = [];
+  let found = false;
   const keyed = new RegExp(`^\\s*(?:${ADDRESS_PARTS})\\s*=`, "u").test(text);
   const pattern = keyed
     ? new RegExp(`(?:${ADDRESS_PARTS})\\s*=\\s*(?=\\{)`, "gu")
@@ -146,11 +156,12 @@ export function latexAffiliationParts(source: string): string {
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const argument = latexSourceArgument(text, match.index + match[0].length);
     if (!argument) return source;
+    found = true;
     if (argument.value.trim()) parts.push(argument.value.trim());
     pattern.lastIndex = argument.end;
     rest = rest.replace(text.slice(match.index, argument.end), "");
   }
-  if (!parts.length) return source;
+  if (!found) return source;
   // Anything else in the address (separators, line breaks) prints as written.
   const remainder = rest.replace(/[,\s]+/gu, " ").trim();
   return [...parts, ...(remainder ? [remainder] : [])].join(", ");

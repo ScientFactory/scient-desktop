@@ -3059,7 +3059,8 @@ function frontMatterEntry(
     : command.option !== null && command.name === "altaffiliation"
       ? `${command.option}${command.value}`
       : command.value;
-  return { ...line, text: latexFrontMatterText(text), editable: false };
+  const printed = latexFrontMatterText(text);
+  return printed || mark ? { ...line, text: printed, editable: false } : null;
 }
 
 function titleMetadata(source: string, setupPreamble = "") {

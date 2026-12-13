@@ -323,6 +323,27 @@ describe("author text", () => {
     ).toBe("The Tufte-LaTeX Developers");
   });
 
+  it("shows no argument of a note mark, an empty address part or a link target", () => {
+    const article = (author: string, preamble = "") =>
+      document("\\maketitle", "article", `${preamble}\\title{T}\n\\author{${author}}`);
+    expect(title(article("A\\footnotemark[3] and B\\footnotemark")).attrs?.author).toBe(
+      "A* and B*",
+    );
+    expect(title(article("A\\footnotetext[3]{Shared note.}")).attrs?.author).toBe("A");
+    // The Elsevier template's empty address prints nothing.
+    const template = document(
+      "\\begin{frontmatter}\n\\title{T}\n\\author{A}\n\\affiliation{organization={},%Department and Organization\n            addressline={}, \n            city={},\n            postcode={}, \n            state={},\n            country={}}\n\\end{frontmatter}",
+      "elsarticle",
+    );
+    expect(entries(template).map(({ text }) => text)).toEqual(["A"]);
+    const authblk = document(
+      "\\maketitle",
+      "article",
+      "\\usepackage{authblk}\n\\title{T}\n\\author[1]{A}\n\\affil[1]{Lab, \\href{mailto:a@lab.org}{a@lab.org}}",
+    );
+    expect(entries(authblk).map(({ text }) => text)).toEqual(["A", "Lab, a@lab.org"]);
+  });
+
   it("edits amsart's long title and keeps its short title", () => {
     const preamble =
       "\\title[Coercive functionals]{A note on coercive functionals}\n\\author{E. P.}";
