@@ -62,6 +62,97 @@ function groupEnd(text: string, from: number, open: string, close: string): numb
   return null;
 }
 
+// Commands that change a command, an environment or a counter a package may have declared.
+const TOUCHES = new Set([
+  "newenvironment",
+  "renewenvironment",
+  "let",
+  "gdef",
+  "edef",
+  "xdef",
+  "DeclareRobustCommand",
+  "setcounter",
+  "addtocounter",
+  "stepcounter",
+  "refstepcounter",
+  "counterwithin",
+  "counterwithout",
+]);
+const ENVIRONMENT_DECLARATIONS = new Set([
+  "newtheorem",
+  "newmdtheoremenv",
+  "spnewtheorem",
+  "declaretheorem",
+  "newenvironment",
+  "renewenvironment",
+]);
+const COUNTER_CHANGES = new Set([
+  "setcounter",
+  "addtocounter",
+  "stepcounter",
+  "refstepcounter",
+  "counterwithin",
+  "counterwithout",
+  "numberwithin",
+]);
+
+/**
+ * What a statement declares or changes, by kind: `c:` a command, `e:` an environment (also the
+ * commands `\name` and `\endname` it is made of), `n:` a counter (also its `\thename`).
+ */
+function touchedNames(command: string, following: string): string[] {
+  const named =
+    /^\s*(?:\[[^\]]*\]\s*)?(?:\\([A-Za-z@]+)|\{\s*\\([A-Za-z@]+)\s*\}|\{\s*([A-Za-z@]+\*?)\s*\})/u.exec(
+      following,
+    );
+  if (!named) return [];
+  const plain = named[3];
+  if (plain !== undefined) {
+    if (ENVIRONMENT_DECLARATIONS.has(command))
+      return command.startsWith("new") && command !== "newenvironment"
+        ? [`e:${plain}`, `n:${plain}`]
+        : [`e:${plain}`];
+    return COUNTER_CHANGES.has(command) ? [`n:${plain}`] : [];
+  }
+  const name = (named[1] ?? named[2])!;
+  return [
+    `c:${name}`,
+    `e:${name}`,
+    ...(name.startsWith("end") ? [`e:${name.slice(3)}`] : []),
+    ...(name.startsWith("the") ? [`n:${name.slice(3)}`] : []),
+  ];
+}
+
+/** A statement that leaves a declared name unknown, read the way Visual's readers read it. */
+function unknownDeclaration(key: string): string {
+  const name = key.slice(2);
+  if (key.startsWith("e:")) return `\\renewenvironment{${name}}{}{}`;
+  if (key.startsWith("n:")) return `\\setcounter{${name}}{0}`;
+  return `\\let\\${name}\\relax`;
+}
+
+/** Whether a package statement made for certain is one Visual reads as data. */
+function readableDeclaration(name: string, command: string, statement: string): boolean {
+  // A package's internal commands, and commands that run TeX code, are its own business.
+  if (
+    ["newcommand", "providecommand", "renewcommand", "def", "DeclareMathOperator"].includes(name) &&
+    (/@/u.test(statement) ||
+      /\\(?:[egx]?def|let|if[A-Za-z]*|fi|else|csname|expandafter|catcode|futurelet|afterassignment)(?![A-Za-z])/u.test(
+        statement.slice(command.length).replace(/^\s*\*?\s*\{?\s*\\[A-Za-z@]+/u, ""),
+      ))
+  )
+    return false;
+  if (["renewcommand", "def"].includes(name)) {
+    // Only a literal name such as `\lemmaname`; a package's redefinition of anything else
+    // would change what Visual shows for every document using it.
+    const body = /\{([^{}]*)\}$/u.exec(statement)?.[1];
+    if (body === undefined || /[\\#%$&_^~]/u.test(body) || /\]\s*\{[^{}]*\}$/u.test(statement))
+      return false;
+    if (name === "def" && !/^\\def\s*\\[A-Za-z@]+\s*\{/u.test(statement)) return false;
+  }
+  return true;
+}
+
 /**
  * The declarations of a package or class Visual can read, as preamble text: each made at the
  * top level and unconditionally, in order. Everything else in the file is package code Visual
@@ -75,6 +166,8 @@ export function readablePackageDeclarations(text: string): string {
   let depth = 0;
   let conditional = 0;
   const conditionals = new Set<string>();
+  // What the kept statements declared, by kind: `c:` commands, `e:` environments, `n:` counters.
+  const declared = new Set<string>();
   let stop = clean.length;
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(clean)) && token.index < stop) {
@@ -111,11 +204,12 @@ export function readablePackageDeclarations(text: string): string {
       stop = Math.min(stop, after + lineEnd);
       continue;
     }
-    if (!PACKAGE_DECLARATIONS.has(name)) continue;
+    if (!PACKAGE_DECLARATIONS.has(name) && !TOUCHES.has(name)) continue;
     // The command, an optional star, a defined name and its bracket and brace groups.
     let end = after;
     const star = /^\s*\*/u.exec(clean.slice(end, end + 64));
     if (star) end += star[0].length;
+    const touched = touchedNames(name, clean.slice(end, end + 256));
     const defined = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(end, end + 256));
     if (defined && name !== "theoremstyle") end += defined[0].length;
     let groups = 0;
@@ -133,28 +227,25 @@ export function readablePackageDeclarations(text: string): string {
       if (++groups === 10) break;
     }
     tokens.lastIndex = Math.max(tokens.lastIndex, end);
-    if (depth !== 0 || conditional !== 0 || groups === 0) continue;
     const statement = clean.slice(token.index, end);
-    // A package's internal commands, and commands that run TeX code, are its own business.
+    const certain = depth === 0 && conditional === 0 && groups > 0;
     if (
-      ["newcommand", "providecommand", "renewcommand", "def", "DeclareMathOperator"].includes(
-        name,
-      ) &&
-      (/@/u.test(statement) ||
-        /\\(?:[egx]?def|let|if[A-Za-z]*|fi|else|csname|expandafter|catcode|futurelet|afterassignment)(?![A-Za-z])/u.test(
-          statement.slice(token[0].length).replace(/^\s*\*?\s*\{?\s*\\[A-Za-z@]+/u, ""),
-        ))
-    )
+      certain &&
+      PACKAGE_DECLARATIONS.has(name) &&
+      readableDeclaration(name, token[0], statement)
+    ) {
+      kept.push(statement);
+      for (const key of touched)
+        if (key.startsWith("c:") || ENVIRONMENT_DECLARATIONS.has(name)) declared.add(key);
       continue;
-    if (["renewcommand", "def"].includes(name)) {
-      // Only a literal name such as `\lemmaname`; a package's redefinition of anything else
-      // would change what Visual shows for every document using it.
-      const body = /\{([^{}]*)\}$/u.exec(statement)?.[1];
-      if (body === undefined || /[\\#%$&_^~]/u.test(body) || /\]\s*\{[^{}]*\}$/u.test(statement))
-        continue;
-      if (name === "def" && !/^\\def\s*\\[A-Za-z@]+\s*\{/u.test(statement)) continue;
     }
-    kept.push(statement);
+    // A change Visual does not read to something the package declared before: what it
+    // declared no longer holds. Made for certain, it stays as written, as TeX reads it;
+    // otherwise the name becomes unknown.
+    const invalidated = touched.filter((key) => declared.has(key));
+    if (invalidated.length === 0) continue;
+    if (certain && name !== "let") kept.push(statement);
+    else kept.push(...invalidated.map(unknownDeclaration));
   }
   return kept.join("\n") + (kept.length ? "\n" : "");
 }

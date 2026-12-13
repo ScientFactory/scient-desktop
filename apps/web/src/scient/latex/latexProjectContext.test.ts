@@ -8,6 +8,7 @@ import {
   type VisualProjectFile,
 } from "./latexProjectVisual";
 import { readablePackageDeclarations, visualProjectContext } from "./latexProjectContext";
+import { latexDocumentMathSetup } from "./latexDocumentMacros";
 
 const file = (contents: string, id: string): VisualProjectFile => ({
   contents,
@@ -58,6 +59,43 @@ describe("declarations other files make for a document", () => {
     const claim = projection.blocks.find((block) => block.source.startsWith("\\begin{myclaim}"));
     // Drawn as the plain environment it is, with no statement heading.
     expect(claim?.node.attrs?.layout).toMatchObject({ kind: "environment" });
+  });
+
+  it("lets a package's later change undo the declaration it changes", () => {
+    // The review's probes: a declaration Visual reads, then a change to it Visual does not.
+    const body = (text: string) =>
+      `\\documentclass{article}\n\\usepackage{amsthm}\n\\usepackage{notes}\n\\begin{document}\n${text}\n\\end{document}\n`;
+    const redefined = open("main.tex", {
+      "main.tex": body("\\begin{myclaim}\nStart.\n\\end{myclaim}"),
+      "notes.sty": "\\newtheorem{myclaim}{Claim}\\renewenvironment{myclaim}[1]{#1}{}\n",
+    });
+    const claim = redefined.projection.blocks.find((block) =>
+      block.source.startsWith("\\begin{myclaim}"),
+    );
+    // Not drawn as the claim statement it no longer is.
+    expect(claim?.node.attrs?.layout).not.toMatchObject({ kind: "statement" });
+    expect(claim?.node.attrs?.environment === "myclaim" && claim.editable).not.toBe(true);
+
+    // A counter the package moves on: numbering Visual would guess is not shown.
+    expect(readablePackageDeclarations("\\newtheorem{claim}{Claim}\\setcounter{claim}{8}")).toBe(
+      "\\newtheorem{claim}{Claim}\n\\setcounter{claim}{8}\n",
+    );
+    // Under a condition, the counter is no longer known at all.
+    expect(
+      readablePackageDeclarations("\\newtheorem{claim}{Claim}\\ifdraft\\setcounter{claim}{8}\\fi"),
+    ).toBe("\\newtheorem{claim}{Claim}\n\\setcounter{claim}{0}\n");
+
+    const math = open("main.tex", {
+      "main.tex": body("$\\myop$"),
+      "notes.sty": "\\newcommand{\\myop}{x}\\renewcommand{\\myop}{\\beta}\n",
+    });
+    expect(latexDocumentMathSetup(math.context.setupSource).macros["myop"]?.def).toBe("\\beta");
+    // A change made in a group or condition leaves the command unknown, not its old meaning.
+    const unknown = readablePackageDeclarations(
+      "\\newcommand{\\myop}{x}\\ifdraft\\renewcommand{\\myop}{\\beta}\\fi",
+    );
+    expect(unknown).toBe("\\newcommand{\\myop}{x}\n\\let\\myop\\relax\n");
+    expect(latexDocumentMathSetup(`${unknown}\\begin{document}`).macros["myop"]).toBeUndefined();
   });
 
   it("reads a local package's declarations and routes edits only to the file that owns them", () => {
