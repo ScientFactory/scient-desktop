@@ -143,7 +143,6 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   EditorState,
   Plugin,
-  PluginKey,
   NodeSelection,
   Selection,
   TextSelection,
@@ -332,13 +331,22 @@ import { LatexStatementTitle } from "./LatexStatementTitle";
 import { mathStructureCommandReason, type MathArrayContext } from "./mathLiveSelection";
 import { LatexHeadingToolbar } from "./LatexHeadingToolbar";
 import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
+import { changeLatexList, selectedLatexListType, type LatexListType } from "./latexListEditing";
 import {
-  changeLatexList,
-  changeLatexListIn,
-  selectedLatexListType,
-  type LatexListType,
-} from "./latexListEditing";
-import { latexDocumentHeadingStyles, latexTypingShortcut } from "./latexTypingShortcuts";
+  latexDocumentHeadingStyles,
+  latexTypingShortcutKey,
+  latexTypingShortcutPlugin,
+  type LatexTypingShortcutHost,
+} from "./latexTypingShortcuts";
+import {
+  latexBlockTarget,
+  latexParagraphFormatEdit,
+  latexParagraphSelection,
+  latexTypedPrefixSource,
+  type LatexBlockSource,
+  type LatexBlockTarget,
+  type LatexParagraphFormat,
+} from "./latexBlockConversion";
 import {
   isLatexTextBlockEnvironment,
   latexTextBlockEnvironmentEdit,
@@ -6068,9 +6076,6 @@ const inlineFieldExtensions = [
   LatexInlineCommand,
 ];
 
-/** Marks the conversion made by a typed paragraph prefix, until anything else changes. */
-const latexTypingShortcutKey = new PluginKey<boolean>("latexTypingShortcut");
-
 const baseExtensions = [
   Extension.create({
     name: "latexDocumentObjectSelection",
@@ -6731,6 +6736,8 @@ function LatexVisualEditorReady(
     editBlocked.current = readOnly;
   });
   const refusedChanges = useRef(0);
+  /** While set, an edit the owner refuses is not reported: it was the editor's own suggestion. */
+  const quietAdmission = useRef(false);
   const ordinaryDocuments = useRef(new WeakSet<ProseMirrorNode>());
   const textReadOnly = readOnly || mathActive;
   const mathFormattingUnavailable =
@@ -7084,7 +7091,11 @@ function LatexVisualEditorReady(
           accepted: false,
           reason: gt`The source snapshot is no longer current.`,
         };
-      const outcome = onEdit.current({ snapshot, edit });
+      const outcome = onEdit.current({
+        snapshot,
+        edit,
+        ...(quietAdmission.current ? { quiet: true } : {}),
+      });
       if (outcome.accepted) {
         ownedSnapshots.current.add(outcome.snapshot.id);
         currentSnapshot.current = outcome.snapshot;
@@ -7704,7 +7715,7 @@ function LatexVisualEditorReady(
       setUnsynced(false);
       setNotice(change.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
-    if (!supported)
+    if (!supported && !quietAdmission.current)
       setNotice(
         (previous) =>
           previous ??
@@ -7715,86 +7726,18 @@ function LatexVisualEditorReady(
     return supported;
   });
 
-  // `# `, `- `, `1. ` and `> ` at the start of a top-level paragraph run the Text and List menu
-  // commands. The typed space is ordinary typing first, so Backspace or Undo returns it literally;
-  // a conversion the source guard refuses is dropped whole and leaves only that text.
-  const typeShortcut = useStableCallback(
-    (view: EditorView, from: number, to: number, text: string) => {
-      const current = editorRef.current;
-      if (
-        text !== " " ||
-        from !== to ||
-        view.composing ||
-        !current ||
-        current.view !== view ||
-        !view.editable ||
-        editBlocked.current ||
-        textReadOnly
-      )
-        return false;
-      const $caret = view.state.doc.resolve(from);
-      if ($caret.depth !== 1 || $caret.parent.type.name !== "paragraph") return false;
-      const shortcut = latexTypingShortcut(
-        $caret.parent.textBetween(0, $caret.parentOffset, "\uFFFC", "\uFFFC") + text,
-        latexVisualLayoutProfile(currentSetupSource.current).documentClass,
-      );
-      if (!shortcut) return false;
-      if (
-        shortcut.kind === "list"
-          ? !changeLatexList(current, shortcut.list, false)
-          : shortcut.kind === "quote"
-            ? !current.can().toggleBlockquote()
-            : !current.can().setNode("heading", { level: shortcut.level })
-      )
-        return false;
-      const before = view.state.doc;
-      view.dispatch(view.state.tr.insertText(text, from, to));
-      const typed = view.state.doc;
-      if (typed === before) return true;
-      const start = $caret.start();
-      const end = from + text.length;
-      const shown = noticeState;
-      const refused = refusedChanges.current;
-      const removePrefix = (tr: Transaction) => {
-        closeHistory(tr).delete(start, end).setMeta(latexTypingShortcutKey, true);
-        return true;
-      };
-      const chain = current.chain().command(({ tr }) => removePrefix(tr));
-      const ran =
-        shortcut.kind === "heading"
-          ? chain
-              .setNode("heading", {
-                level: shortcut.level,
-                unnumbered: !newHeadingNumbered,
-                referenceLabel: null,
-              })
-              .run()
-          : shortcut.kind === "quote"
-            ? chain.toggleBlockquote().run()
-            : chain.command(({ tr }) => changeLatexListIn(tr, shortcut.list)).run();
-      if (ran && refusedChanges.current === refused && view.state.doc !== typed)
-        view.dispatch(closeHistory(view.state.tr));
-      // The prefix stays as typed text; its refusal is not the writer's error.
-      else setNotice(shown);
-      return true;
-    },
-  );
-  const undoTypeShortcut = useStableCallback((view: EditorView, event: KeyboardEvent) => {
-    const current = editorRef.current;
-    if (
-      event.key !== "Backspace" ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      !current ||
-      current.view !== view ||
-      !view.state.selection.empty ||
-      latexTypingShortcutKey.getState(view.state) !== true
-    )
-      return false;
-    return current.commands.undo();
+  // Set once the block formatting it uses is defined, below.
+  const typingShortcutHost = useRef<LatexTypingShortcutHost>({
+    documentClass: () => null,
+    convert: () => false,
+    undo: () => false,
   });
+  const typingShortcutClass = useStableCallback(() => typingShortcutHost.current.documentClass());
+  const convertTypedPrefix = useStableCallback(
+    (...args: Parameters<LatexTypingShortcutHost["convert"]>) =>
+      typingShortcutHost.current.convert(...args),
+  );
+  const undoTypedPrefix = useStableCallback(() => typingShortcutHost.current.undo());
 
   const guardedExtensions = [
     ...baseExtensions.map((extension) =>
@@ -7833,20 +7776,10 @@ function LatexVisualEditorReady(
     Extension.create({
       name: "latexTypingShortcuts",
       addProseMirrorPlugins: () => [
-        new Plugin<boolean>({
-          key: latexTypingShortcutKey,
-          state: {
-            init: () => false,
-            apply: (transaction, armed) =>
-              transaction.getMeta(latexTypingShortcutKey) === true ||
-              (armed &&
-                ((!transaction.docChanged && !transaction.selectionSet) ||
-                  transaction.getMeta("scientLatexAcceptedProjection") !== undefined)),
-          },
-          props: {
-            handleTextInput: (view, from, to, text) => typeShortcut(view, from, to, text),
-            handleKeyDown: (view, event) => undoTypeShortcut(view, event),
-          },
+        latexTypingShortcutPlugin({
+          documentClass: typingShortcutClass,
+          convert: convertTypedPrefix,
+          undo: undoTypedPrefix,
         }),
       ],
     }),
@@ -8829,6 +8762,157 @@ function LatexVisualEditorReady(
     if (captureInsertion()) setBibliographyDialog({ open: true });
   };
 
+  // `quiet`: a refusal is not reported, because the writer asked for no source change.
+  const commitDocumentSource = (
+    edit: LatexSourceEdit,
+    owner?: string,
+    caret?: number,
+    quiet = false,
+  ) => {
+    if (
+      !editor ||
+      readOnly ||
+      !flushTypingRef.current() ||
+      !flushSourceEditRef.current() ||
+      currentSource.current !== edit.source
+    )
+      return false;
+    if (
+      [...pendingFields.current].some(
+        (key) => ![owner, "ordinary-text", "source-publication"].includes(key),
+      )
+    ) {
+      if (!quiet)
+        setNotice(gt`Finish or cancel the other open field draft before changing document setup.`);
+      return false;
+    }
+    if (!edit.patches.length && !edit.root?.patches.length) return true;
+    const source = applyDocumentSourcePatches(edit.source, edit.patches);
+    const setup = currentSetupSource.current === edit.source ? source : currentSetupSource.current;
+    const projected = projectLatexVisualDocument(source, 0, setup);
+    const content = editor.schema.nodeFromJSON(projected.content).content;
+    const before = editor.state.doc;
+    const history: LatexSourceHistory = { edit, inverse: null };
+    const tr = closeHistory(editor.state.tr).step(
+      new LatexSourceStep(0, before.content.size, new Slice(content, 0, 0), history),
+    );
+    const selection =
+      caret === undefined
+        ? latexProjectionSelection(before, tr.doc, editor.state.selection)
+        : Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
+    tr.setSelection(selection);
+    const refused = refusedChanges.current;
+    quietAdmission.current = quiet;
+    try {
+      editor.view.dispatch(tr);
+    } finally {
+      quietAdmission.current = false;
+    }
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    return (
+      refusedChanges.current === refused && history.inverse !== null && flushSourceEditRef.current()
+    );
+  };
+  /** The current source blocks, for formatting written around their exact bytes. */
+  const formattingSource = (): LatexBlockSource | null => {
+    const document = projection.current;
+    if (document.source !== currentSource.current) return null;
+    const resolveOwner = props.resolveSourceOwner;
+    return {
+      projection: document,
+      setup: document.setup ?? currentSetupSource.current,
+      ...(resolveOwner
+        ? { owns: (from: number, to: number) => resolveOwner(document.source, from, to) !== null }
+        : {}),
+    };
+  };
+  /** Commits a block format for top-level children `first` to `last`, if it can be written exactly. */
+  const formatBlocks = (
+    first: number,
+    last: number,
+    plan: (context: LatexBlockSource, target: LatexBlockTarget) => LatexSourceEdit | null,
+    quiet = false,
+  ) => {
+    if (!editor || textReadOnly || !flushTypingRef.current() || !flushSourceEditRef.current())
+      return false;
+    const context = formattingSource();
+    const target = context && latexBlockTarget(editor.state.doc, context.projection, first, last);
+    const edit = target && plan(context, target);
+    return Boolean(edit && commitDocumentSource(edit, undefined, undefined, quiet));
+  };
+  /** Top-level paragraphs as a heading, list or quote, written around their exact source. */
+  const formatParagraphs = (format: LatexParagraphFormat) => {
+    const paragraphs = editor ? latexParagraphSelection(editor.state) : null;
+    if (!editor || !paragraphs) return null;
+    const changed = formatBlocks(paragraphs.first, paragraphs.last, (context, target) =>
+      latexParagraphFormatEdit(context, target, format),
+    );
+    if (changed) editor.view.focus();
+    return changed;
+  };
+  // Which formats the selected top-level paragraphs can take exactly; null for other selections.
+  const paragraphFormats = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const paragraphs = current ? latexParagraphSelection(current.state) : null;
+      if (!current || !paragraphs) return null;
+      const context = formattingSource();
+      const target =
+        context &&
+        latexBlockTarget(current.state.doc, context.projection, paragraphs.first, paragraphs.last);
+      const offers = (format: LatexParagraphFormat) =>
+        Boolean(context && target && latexParagraphFormatEdit(context, target, format));
+      return {
+        headings: LATEX_HEADING_STYLES.flatMap(({ level }) =>
+          offers({ kind: "heading", level, unnumbered: !newHeadingNumbered }) ? [level] : [],
+        ),
+        bulletList: offers({ kind: "list", list: "bulletList" }),
+        orderedList: offers({ kind: "list", list: "orderedList" }),
+        quote: offers({ kind: "quote" }),
+      };
+    },
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the typing shortcut plugin's host on this render's callbacks
+  useLayoutEffect(() => {
+    typingShortcutHost.current = {
+      documentClass: () =>
+        editBlocked.current || textReadOnly
+          ? null
+          : latexVisualLayoutProfile(currentSetupSource.current).documentClass,
+      convert: (index, shortcut, prefix) => {
+        const format: LatexParagraphFormat =
+          shortcut.kind === "heading"
+            ? { kind: "heading", level: shortcut.level, unnumbered: !newHeadingNumbered }
+            : shortcut.kind === "list"
+              ? { kind: "list", list: shortcut.list }
+              : { kind: "quote" };
+        const typed = { visible: prefix, source: latexTypedPrefixSource(prefix) };
+        const current = editorRef.current;
+        if (
+          !current ||
+          !formatBlocks(
+            index,
+            index,
+            (context, target) => latexParagraphFormatEdit(context, target, format, typed),
+            true,
+          )
+        )
+          return false;
+        // The caret stays at the start of the text, and Backspace can give the prefix back.
+        let position = 0;
+        for (let child = 0; child < index; child++)
+          position += current.state.doc.child(child).nodeSize;
+        current.view.dispatch(
+          current.state.tr
+            .setSelection(Selection.near(current.state.doc.resolve(position + 1)))
+            .setMeta(latexTypingShortcutKey, true)
+            .setMeta("addToHistory", false),
+        );
+        return true;
+      },
+      undo: () => editorRef.current?.commands.undo() ?? false,
+    };
+  });
   const selectedRichText = () => {
     if (!editor || !(editor.state.selection instanceof NodeSelection)) return null;
     const selection = editor.state.selection;
@@ -8871,6 +8955,7 @@ function LatexVisualEditorReady(
         .run();
       return;
     }
+    if (formatParagraphs({ kind: "heading", level, unnumbered }) !== null) return;
     const referenceLabel = editor?.isActive("heading")
       ? (editor.getAttributes("heading").referenceLabel ?? null)
       : null;
@@ -8879,7 +8964,10 @@ function LatexVisualEditorReady(
 
   const setListStyle = (target: LatexListType | null) => {
     if (!editor || textReadOnly) return false;
-    const changed = changeLatexList(editor, target);
+    const changed =
+      (target === "bulletList" || target === "orderedList"
+        ? formatParagraphs({ kind: "list", list: target })
+        : null) ?? changeLatexList(editor, target);
     if (changed && target === "description") {
       requestAnimationFrame(() => {
         if (!(editor.state.selection instanceof NodeSelection)) return;
@@ -8907,7 +8995,8 @@ function LatexVisualEditorReady(
           { type: "blockquote", content: [paragraphContent(rich.text)] },
         )
         .run();
-    } else if (!editor.isActive("blockquote")) editor.chain().focus().toggleBlockquote().run();
+    } else if (formatParagraphs({ kind: "quote" }) !== null) return;
+    else if (!editor.isActive("blockquote")) editor.chain().focus().toggleBlockquote().run();
   };
 
   /** Wraps the selected paragraphs in `environment`, or removes their wrapper for null. */
@@ -9437,45 +9526,6 @@ function LatexVisualEditorReady(
       execute: (id) => shortcutAction(id),
     });
   }, [editor, shortcutAction]);
-  const commitDocumentSource = (edit: LatexSourceEdit, owner?: string, caret?: number) => {
-    if (
-      !editor ||
-      readOnly ||
-      !flushTypingRef.current() ||
-      !flushSourceEditRef.current() ||
-      currentSource.current !== edit.source
-    )
-      return false;
-    if (
-      [...pendingFields.current].some(
-        (key) => ![owner, "ordinary-text", "source-publication"].includes(key),
-      )
-    ) {
-      setNotice(gt`Finish or cancel the other open field draft before changing document setup.`);
-      return false;
-    }
-    if (!edit.patches.length && !edit.root?.patches.length) return true;
-    const source = applyDocumentSourcePatches(edit.source, edit.patches);
-    const setup = currentSetupSource.current === edit.source ? source : currentSetupSource.current;
-    const projected = projectLatexVisualDocument(source, 0, setup);
-    const content = editor.schema.nodeFromJSON(projected.content).content;
-    const before = editor.state.doc;
-    const history: LatexSourceHistory = { edit, inverse: null };
-    const tr = closeHistory(editor.state.tr).step(
-      new LatexSourceStep(0, before.content.size, new Slice(content, 0, 0), history),
-    );
-    const selection =
-      caret === undefined
-        ? latexProjectionSelection(before, tr.doc, editor.state.selection)
-        : Selection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
-    tr.setSelection(selection);
-    const refused = refusedChanges.current;
-    editor.view.dispatch(tr);
-    editor.view.dispatch(closeHistory(editor.state.tr));
-    return (
-      refusedChanges.current === refused && history.inverse !== null && flushSourceEditRef.current()
-    );
-  };
   const renameDocumentLabel = (before: string, after: string, fieldId?: string) => {
     if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
     const expected = currentSource.current;
@@ -10447,7 +10497,10 @@ function LatexVisualEditorReady(
           <DockCommandRadioItem
             key={level}
             value={String(level)}
-            disabled={textReadOnly}
+            disabled={
+              textReadOnly ||
+              (paragraphFormats != null && !paragraphFormats.headings.includes(level))
+            }
             onClick={() => setHeadingStyle(level, !headingNumbered)}
           >
             <MenuRow
@@ -10484,7 +10537,11 @@ function LatexVisualEditorReady(
       <MenuRadioGroup value={activeStyle}>
         <DockCommandRadioItem
           value="quote"
-          disabled={textReadOnly || quoteUnavailable}
+          disabled={
+            textReadOnly ||
+            quoteUnavailable ||
+            (paragraphFormats != null && !paragraphFormats.quote)
+          }
           onClick={setQuoteStyle}
         >
           <MenuRow
@@ -10627,7 +10684,11 @@ function LatexVisualEditorReady(
           <DockCommandRadioItem
             key={value}
             value={value}
-            disabled={textReadOnly || !listState?.available[value]}
+            disabled={
+              textReadOnly ||
+              !listState?.available[value] ||
+              (paragraphFormats != null && !paragraphFormats[value])
+            }
             aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
             onClick={() => setListStyle(value)}
           >

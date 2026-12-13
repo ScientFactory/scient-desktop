@@ -36,6 +36,11 @@ export interface LatexEditorSourceSnapshot {
 export interface LatexVisualEditRequest {
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly edit: LatexSourceEdit;
+  /**
+   * The editor's own suggestion, such as a typed prefix's conversion. A refusal leaves the
+   * writer's text as it is and is not an error to show.
+   */
+  readonly quiet?: boolean;
 }
 
 export type LatexVisualEditOutcome =

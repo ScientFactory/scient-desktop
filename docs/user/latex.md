@@ -208,11 +208,19 @@ As in the Markdown editor, typing a prefix and a space at the start of an
 ordinary paragraph changes its style: `# `, `## ` and `### ` make the first
 three heading levels in **Paragraph style** (Section, Subsection and
 Subsubsection in an article; Chapter, Section and Subsection in a report or
-book), `- ` or `* ` a bullet list, `1. ` a numbered list and `> ` a quote. The
-result is the same LaTeX the menu item writes. Backspace or Undo straight after
-gives the typed characters back. Prefixes stay ordinary text inside quotes,
-lists, tables, captions, titles and formulas, for deeper heading levels, for a
-list starting at another number, and wherever the menu item could not apply.
+book), `- `, `* ` or `+ ` a bullet list, `1. ` a numbered list and `> ` a quote.
+Backspace or Undo straight after gives the typed characters back. Prefixes stay
+ordinary text inside quotes, lists, tables, captions, titles and formulas, for
+deeper heading levels, for a list starting at another number (including `01. `),
+after other spacing, and when typed as code or other formatting.
+
+The heading levels, Quote and the bullet and numbered lists keep a paragraph's
+LaTeX exactly as written, including commands, `~`, `--`, spacing, comments and
+line endings: the paragraph goes inside `\section{…}`, `quote` or a list with
+`\item`, and a typed prefix is the only text removed. When that cannot be done
+exactly, for example when a comment at the end of the paragraph would hide a
+heading's closing brace, the menu item is unavailable and a typed prefix stays
+as text.
 
 Use **Document > Keyboard shortcuts** to open **All writing shortcuts**. Search
 or filter its Write, Math and Tables areas to see the effective bindings. The

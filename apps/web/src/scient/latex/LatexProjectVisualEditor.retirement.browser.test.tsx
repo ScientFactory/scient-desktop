@@ -42,6 +42,7 @@ const { disk, optimistic, visual, saveProject, projectState } = vi.hoisted(() =>
       flushReferenceEdits: () => Promise<boolean>;
       confirmedReferenceSource: () => string | null;
       sourceError: string | null;
+      resolveSourceOwner?: ResolveLatexSourceOwner;
     },
   },
 }));
@@ -98,6 +99,8 @@ import { assembleVisualProject } from "./latexProjectVisual";
 import { bibliographyChangePublished } from "./latexBibliographyModel";
 import { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 import { applyVisualFileEdit } from "./latexVisualFileEdit";
+import { latexBlockReplacement } from "./latexBlockConversion";
+import type { ResolveLatexSourceOwner } from "./latexVisualSelection";
 import type { JSONContent } from "@tiptap/core";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { clearVisualDraft } from "./visualDrafts";
@@ -958,6 +961,98 @@ describe("retiring the project's recovery copy", () => {
       expect(chapter.getSnapshot().draftSource).toBe("Chapter text.\n");
       expect(visual.props!.source).toBe(before);
       expect(writes).toBe(0);
+    });
+
+    it("keeps a refused quiet edit out of the project's error state", async () => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      // A typed prefix's conversion of a paragraph that continues into the chapter.
+      const root = tex("Alpha \\input{chapter}");
+      disk.set("chapter.tex", { source: "Beta.", revision: "c1" });
+      rootEdits = vi.fn(() => true);
+      await mount(_fixture, <FixedSurface source={root} onEdit={rootEdits} />);
+      await settle(20);
+      const chapter = acquire("chapter.tex");
+      const source = visual.props!.source;
+      const from = source.indexOf("Alpha");
+      const to = source.indexOf("Beta.") + "Beta.".length;
+      expect(visual.props!.resolveSourceOwner!(source, from, to)).toBeNull();
+      const edit = latexBlockReplacement(source, from, to, `\\section{${source.slice(from, to)}}`);
+      await act(async () => {
+        expect(
+          visual.props!.onEdit({ snapshot: visual.props!.sourceSnapshot, edit, quiet: true })
+            .accepted,
+        ).toBe(false);
+      });
+      expect(visual.props!.sourceError).toBeNull();
+      expect(rootEdits).not.toHaveBeenCalled();
+      expect(chapter.getSnapshot().draftSource).toBe("Beta.");
+      expect(visual.props!.source).toBe(source);
+      // The same edit asked for directly is still reported.
+      await act(async () => {
+        expect(
+          visual.props!.onEdit({ snapshot: visual.props!.sourceSnapshot, edit }).accepted,
+        ).toBe(false);
+      });
+      expect(visual.props!.sourceError).toContain("included-file boundaries");
+    });
+
+    it("refuses one formatting range across two copies of a chapter, and takes it within one", async () => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      const root = tex("\\input{chapter}\n\n\\input{chapter}");
+      disk.set("chapter.tex", { source: "Alpha.\n\nBeta.", revision: "c1" });
+      rootEdits = vi.fn(() => true);
+      await mount(_fixture, <FixedSurface source={root} onEdit={rootEdits} />);
+      await settle(20);
+      const chapter = acquire("chapter.tex");
+      const source = visual.props!.source;
+      const wrap = (from: number, to: number) =>
+        latexBlockReplacement(
+          source,
+          from,
+          to,
+          `\\begin{flushleft}\n${source.slice(from, to)}\n\\end{flushleft}`,
+        );
+      // From the first Beta to the second Alpha: one file, two occurrences.
+      const firstBeta = source.indexOf("Beta.");
+      const secondAlpha = source.indexOf("Alpha.", firstBeta);
+      const across = { from: firstBeta, to: secondAlpha + "Alpha.".length };
+      expect(visual.props!.resolveSourceOwner!(source, across.from, across.to)).toBeNull();
+      await act(async () => {
+        expect(
+          visual.props!.onEdit({
+            snapshot: visual.props!.sourceSnapshot,
+            edit: wrap(across.from, across.to),
+            quiet: true,
+          }).accepted,
+        ).toBe(false);
+      });
+      expect(chapter.getSnapshot().draftSource).toBe("Alpha.\n\nBeta.");
+      expect(visual.props!.sourceError).toBeNull();
+
+      const within = { from: firstBeta, to: firstBeta + "Beta.".length };
+      expect(visual.props!.resolveSourceOwner!(source, within.from, within.to)).toMatchObject({
+        path: "chapter.tex",
+        from: "Alpha.\n\n".length,
+        to: "Alpha.\n\nBeta.".length,
+      });
+      await act(async () => {
+        expect(
+          visual.props!.onEdit({
+            snapshot: visual.props!.sourceSnapshot,
+            edit: wrap(within.from, within.to),
+          }).accepted,
+        ).toBe(true);
+      });
+      expect(chapter.getSnapshot().draftSource).toBe(
+        "Alpha.\n\n\\begin{flushleft}\nBeta.\n\\end{flushleft}",
+      );
+      expect(rootEdits).not.toHaveBeenCalled();
     });
 
     it("keeps the project's recovery copy until that file's save lands", async () => {

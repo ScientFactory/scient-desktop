@@ -298,13 +298,21 @@ unavailable during active math; Math still edits that field. Unsupported choices
 can remain visible with an availability reason.
 
 Typed paragraph prefixes share their patterns with Markdown
-(`writing/typingPrefixes.ts`); `latexTypingShortcuts.ts` maps them to the heading
-levels the Text menu offers for the class, to Quote and to the Lists commands.
-Only a top-level paragraph converts. The typed space is ordinary typing; the
-conversion is a separate history event that runs the menu's own command in one
-transaction with the prefix removal, so the source guard accepts or refuses it
-whole and a refusal leaves the literal text without a notice. Backspace right
-after the conversion undoes it. Tiptap's own input rules stay disabled.
+(`writing/typingPrefixes.ts`); `latexTypingShortcuts.ts` accepts only the exact
+prefix characters and one ordinary space, compares the digits as typed, and maps
+them to the heading levels the Text menu offers for the class, to Quote and to
+the Lists commands. Only an unformatted prefix in a top-level paragraph converts.
+The typed space is ordinary typing; the conversion is a separate history event.
+It and the Text and Lists menus share `latexBlockConversion.ts`, which writes one
+replacement over the paragraphs' source: the original bytes inside a heading
+command, `itemize`/`enumerate` with `\item`, or `quote`, minus the proven prefix
+bytes. It offers the edit only when projecting the changed source between the
+neighbouring blocks yields exactly the expected blocks with the same inline
+content and unchanged neighbours; otherwise the prefix stays literal and the
+menu item is disabled. The conversion is a quiet request
+(`LatexVisualEditRequest.quiet`): a refusal leaves the typing and sets no notice
+or project error. Backspace right after the conversion undoes it. Tiptap's own
+input rules stay disabled.
 
 `/` on an empty paragraph and Ctrl/Cmd+/ open Insert. Dialogs retain the source
 snapshot and selection, finish closing before insertion and refuse stale

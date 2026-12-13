@@ -1,12 +1,9 @@
 import type { Editor } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, Selection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
 import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVisualDocument";
 
 export type LatexListType = "bulletList" | "orderedList" | "description";
-
-/** What a list change reads: an editor state, or a transaction part way through. */
-type ListState = Pick<EditorState, "doc" | "selection" | "schema">;
 
 function listType(node: ProseMirrorNode): LatexListType | null {
   if (node.type.name === "bulletList" || node.type.name === "orderedList") return node.type.name;
@@ -15,7 +12,7 @@ function listType(node: ProseMirrorNode): LatexListType | null {
     : null;
 }
 
-export function selectedLatexListType(state: ListState): LatexListType | null {
+export function selectedLatexListType(state: EditorState): LatexListType | null {
   const range = listRange(state);
   return range ? listType(range.node) : null;
 }
@@ -28,7 +25,7 @@ function children(node: ProseMirrorNode): ProseMirrorNode[] {
 
 // Treat a caret as the entire current list for type changes. An explicit
 // selection changes only the intersecting items, splitting the list if needed.
-function listRange(state: ListState) {
+function listRange(state: EditorState) {
   const { selection } = state;
   if (selection instanceof NodeSelection && listType(selection.node))
     return {
@@ -60,7 +57,7 @@ function listRange(state: ListState) {
   return null;
 }
 
-function descriptionItems(node: ProseMirrorNode, state: ListState): ProseMirrorNode[] | null {
+function descriptionItems(node: ProseMirrorNode, state: EditorState): ProseMirrorNode[] | null {
   const source = serializeLatexVisualBlock(node.toJSON());
   if (source === null) return null;
   const projected = projectLatexVisualDocument(source).content.content?.[0];
@@ -84,7 +81,7 @@ function descriptionItems(node: ProseMirrorNode, state: ListState): ProseMirrorN
   return items;
 }
 
-function orderedListStart(state: ListState, position: number): number {
+function orderedListStart(state: EditorState, position: number): number {
   const counters = new Map<number, number>();
   let result = 1;
   state.doc.descendants((node, pos) => {
@@ -102,7 +99,7 @@ function orderedListStart(state: ListState, position: number): number {
   return result;
 }
 
-function asItems(nodes: ProseMirrorNode[], state: ListState): ProseMirrorNode[] | null {
+function asItems(nodes: ProseMirrorNode[], state: EditorState): ProseMirrorNode[] | null {
   const items: ProseMirrorNode[] = [];
   for (const node of nodes) {
     if (listType(node) === "description") {
@@ -118,7 +115,7 @@ function asItems(nodes: ProseMirrorNode[], state: ListState): ProseMirrorNode[] 
   return items;
 }
 
-function withoutLists(nodes: ProseMirrorNode[], state: ListState): ProseMirrorNode[] | null {
+function withoutLists(nodes: ProseMirrorNode[], state: EditorState): ProseMirrorNode[] | null {
   const result: ProseMirrorNode[] = [];
   for (const node of nodes) {
     if (listType(node) === "description") {
@@ -136,7 +133,7 @@ function withoutLists(nodes: ProseMirrorNode[], state: ListState): ProseMirrorNo
 }
 
 /** Uses the existing description adapter; unsupported rich bodies are never flattened. */
-function asDescription(items: ProseMirrorNode[], state: ListState): ProseMirrorNode | null {
+function asDescription(items: ProseMirrorNode[], state: EditorState): ProseMirrorNode | null {
   const entries: { label: string; body: string }[] = [];
   for (const item of items) {
     if (item.childCount !== 1 || item.firstChild?.type.name !== "paragraph") return null;
@@ -157,20 +154,18 @@ function asDescription(items: ProseMirrorNode[], state: ListState): ProseMirrorN
   });
 }
 
-type LatexListChange =
-  | { readonly kind: "current" }
-  | {
-      readonly kind: "replace";
-      readonly from: number;
-      readonly to: number;
-      readonly content: Fragment;
-      readonly start: number;
-      readonly selectsNode: boolean;
-    };
-
-function latexListChange(state: ListState, target: LatexListType | null): LatexListChange | null {
+export function changeLatexList(
+  editor: Editor,
+  target: LatexListType | null,
+  apply = true,
+): boolean {
+  if (!editor.isEditable) return false;
+  const state = editor.state;
   const range = listRange(state);
-  if (target !== null && range && listType(range.node) === target) return { kind: "current" };
+  if (target !== null && range && listType(range.node) === target) {
+    if (apply) editor.commands.focus(undefined, { scrollIntoView: false });
+    return true;
+  }
   let from: number;
   let to: number;
   let nodes: ProseMirrorNode[];
@@ -200,22 +195,22 @@ function latexListChange(state: ListState, target: LatexListType | null): LatexL
     }
   } else {
     const blocks = state.selection.$from.blockRange(state.selection.$to);
-    if (!blocks) return null;
+    if (!blocks) return false;
     from = blocks.start;
     to = blocks.end;
     nodes = children(blocks.parent).slice(blocks.startIndex, blocks.endIndex);
-    if (target === null && !nodes.some((node) => listType(node))) return null;
+    if (target === null && !nodes.some((node) => listType(node))) return false;
   }
   const items = asItems(nodes, state);
-  if (!items || items.length === 0) return null;
+  if (!items || items.length === 0) return false;
   let replacement: ProseMirrorNode[];
   if (target === null) {
     const paragraphs = withoutLists(items, state);
-    if (!paragraphs) return null;
+    if (!paragraphs) return false;
     replacement = paragraphs;
   } else if (target === "description") {
     const description = asDescription(items, state);
-    if (!description) return null;
+    if (!description) return false;
     replacement = [description];
   } else replacement = [state.schema.nodes[target]!.create(null, items)];
 
@@ -223,56 +218,15 @@ function latexListChange(state: ListState, target: LatexListType | null): LatexL
   const $from = state.doc.resolve(from);
   const $to = state.doc.resolve(to);
   if (!$from.sameParent($to) || !$from.parent.canReplace($from.index(), $to.index(), content))
-    return null;
-  return {
-    kind: "replace",
-    from,
-    to,
-    content,
-    start: from + before.reduce((size, node) => size + node.nodeSize, 0),
-    selectsNode: replacement[0]?.type.name === "latexRichPreview",
-  };
-}
-
-function applyLatexListChange(
-  tr: Transaction,
-  change: Extract<LatexListChange, { kind: "replace" }>,
-) {
-  tr.replaceWith(change.from, change.to, change.content);
-  tr.setSelection(
-    change.selectsNode
-      ? NodeSelection.create(tr.doc, change.start)
-      : Selection.near(tr.doc.resolve(change.start + 1)),
-  );
-}
-
-/** Changes the list in a transaction being built, as `changeLatexList` would on its document. */
-export function changeLatexListIn(tr: Transaction, target: LatexListType): boolean {
-  const change = latexListChange(
-    { doc: tr.doc, selection: tr.selection, schema: tr.doc.type.schema },
-    target,
-  );
-  if (change?.kind !== "replace") return change !== null;
-  applyLatexListChange(tr, change);
-  return true;
-}
-
-export function changeLatexList(
-  editor: Editor,
-  target: LatexListType | null,
-  apply = true,
-): boolean {
-  if (!editor.isEditable) return false;
-  const state = editor.state;
-  const change = latexListChange(state, target);
-  if (!change) return false;
-  if (change.kind === "current") {
-    if (apply) editor.commands.focus(undefined, { scrollIntoView: false });
-    return true;
-  }
+    return false;
   if (!apply) return true;
-  const tr = state.tr;
-  applyLatexListChange(tr, change);
+  const tr = state.tr.replaceWith(from, to, content);
+  const start = from + before.reduce((size, node) => size + node.nodeSize, 0);
+  tr.setSelection(
+    replacement[0]?.type.name === "latexRichPreview"
+      ? NodeSelection.create(tr.doc, start)
+      : Selection.near(tr.doc.resolve(start + 1)),
+  );
   editor.view.dispatch(tr.scrollIntoView());
   if (editor.state.doc === state.doc) return false;
   editor.commands.focus(undefined, { scrollIntoView: false });

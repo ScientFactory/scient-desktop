@@ -412,6 +412,111 @@ describe("writing editor source transactions", () => {
     expect(_fixture.container.textContent).not.toContain("source owner changed");
   });
 
+  it("keeps every untouched byte when a typed prefix converts a paragraph", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(
+      _fixture,
+      "Alpha~beta -- x  y.\n\nWords \\textit{kept}.\n\nGamma % hidden\nDelta.\n\nOne\r\nTwo.\n\nPlus.",
+    );
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    await typeAtCaret(_fixture, "# ");
+    await advance();
+    expect(editor(_fixture).state.selection.$from.parent.type.name).toBe("heading");
+    expect(editor(_fixture).state.selection.$from.parentOffset).toBe(0);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Words")));
+    await typeAtCaret(_fixture, "- ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
+    await typeAtCaret(_fixture, "> ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "One")));
+    await typeAtCaret(_fixture, "## ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Plus")));
+    await typeAtCaret(_fixture, "+ ");
+    await advance();
+    expect(current).toBe(
+      tex(
+        "\\section{Alpha~beta -- x  y.}\n\n" +
+          "\\begin{itemize}\r\n\\item Words \\textit{kept}.\r\n\\end{itemize}\n\n" +
+          "\\begin{quote}\r\nGamma % hidden\nDelta.\r\n\\end{quote}\n\n" +
+          "\\subsection{One\r\nTwo.}\n\n" +
+          "\\begin{itemize}\r\n\\item Plus.\r\n\\end{itemize}",
+      ),
+    );
+  });
+
+  it("writes the same exact bytes from the Text and List menus", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Alpha~beta -- x  y.\n\nWords \\textit{kept}.\n\nGamma  -- z.");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "beta")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Section"]);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "kept")));
+    await chooseMenu(_fixture, "List: None", ["Numbered list"]);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Quote"]);
+    expect(current).toBe(
+      tex(
+        "\\section{Alpha~beta -- x  y.}\n\n" +
+          "\\begin{enumerate}\n\\item Words \\textit{kept}.\n\\end{enumerate}\n\n" +
+          "\\begin{quote}\nGamma  -- z.\n\\end{quote}",
+      ),
+    );
+  });
+
+  it("disables a paragraph style it cannot write exactly, and leaves that prefix literal", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // A heading's closing brace would be commented out.
+    await mount(_fixture, "Alpha. % tail\n\nBeta.");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    const section = await openMenu(_fixture, "Text", ["Paragraph style", "Section"]);
+    expect(section.getAttribute("aria-disabled")).toBe("true");
+    const quote = await openMenu(_fixture, "Text", ["Paragraph style", "Quote"]);
+    expect(quote.getAttribute("aria-disabled")).not.toBe("true");
+    await act(() => section.click());
+    await advance();
+    expect(current).toBe(tex("Alpha. % tail\n\nBeta."));
+
+    await typeAtCaret(_fixture, "# ");
+    await advance();
+    expect(current).toBe(tex("\\# Alpha. % tail\n\nBeta."));
+    expect(editor(_fixture).state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(_fixture.container.textContent).not.toContain("unavailable in Visual");
+  });
+
+  it("leaves a prefix literal when its characters are code, spacing or other digits", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "\\texttt{-}Alpha.\n\n~-Beta.\n\nGamma.\n\nDelta.");
+    // Literal typing: the space after code joins the code, as any typed character would.
+    const typed = tex("\\texttt{- }Alpha.\n\n~- Beta.\n\n01. Gamma.\n\n\\texttt{- }Delta.");
+    const published = nextWriteReceipt(_fixture, (source) => source === typed);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    await typeAtCaret(_fixture, " ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Beta")));
+    await typeAtCaret(_fixture, " ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
+    await typeAtCaret(_fixture, "01. ");
+    // A prefix typed as code stays code.
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Delta")));
+    await act(() => editor(_fixture).commands.setMark("code"));
+    await typeAtCaret(_fixture, "- ");
+    await settleTyping(published);
+    expect(current).toBe(typed);
+    for (const text of ["Alpha", "Beta", "Gamma", "Delta"]) {
+      await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, text)));
+      expect(editor(_fixture).state.selection.$from.node(1).type.name).toBe("paragraph");
+    }
+  });
+
   it("aligns the current paragraph from the Text menu, shows it, and a second choice removes it", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

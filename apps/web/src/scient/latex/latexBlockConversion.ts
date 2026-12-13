@@ -1,0 +1,313 @@
+import type { JSONContent } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
+import type { LatexSourceEdit } from "./latexSourceEditPlan";
+import {
+  LATEX_HEADING_STYLES,
+  projectLatexVisualDocument,
+  type LatexVisualDocument,
+} from "./latexVisualDocument";
+
+/**
+ * Block formatting written as one exact source replacement: the original bytes of the blocks are
+ * kept and only wrapper text is added or removed. An edit is offered only once projecting the
+ * changed source around it shows the expected blocks with unchanged neighbours.
+ */
+export interface LatexBlockSource {
+  readonly projection: LatexVisualDocument;
+  /** The preamble, or its parsed setup. */
+  readonly setup: string | NonNullable<LatexVisualDocument["setup"]>;
+  /** In a project, whether one occurrence of one file holds `[from, to)` without a break. */
+  readonly owns?: (from: number, to: number) => boolean;
+}
+
+/**
+ * The top-level children a selection covers. A range that ends at the first text position of a
+ * block does not reach into it; one that ends anywhere later in it, even inside a nested item,
+ * does.
+ */
+export function latexTopLevelRange(state: Pick<EditorState, "doc" | "selection">) {
+  const { selection, doc } = state;
+  const { $from, $to } = selection;
+  if ($from.depth === 0 || $to.depth === 0) return null;
+  const first = $from.index(0);
+  let last = $to.index(0);
+  if (last > first) {
+    const start = Selection.findFrom(doc.resolve($to.before(1)), 1, true);
+    if (start?.from === $to.pos) last -= 1;
+  }
+  return { first, last };
+}
+
+/** The top-level paragraphs a text selection covers, when it covers nothing else. */
+export function latexParagraphSelection(state: Pick<EditorState, "doc" | "selection">) {
+  if (state.selection instanceof NodeSelection) return null;
+  const range = latexTopLevelRange(state);
+  if (!range) return null;
+  for (let index = range.first; index <= range.last; index++)
+    if (state.doc.child(index).type.name !== "paragraph") return null;
+  return range;
+}
+
+/** Consecutive top-level blocks, as indices into the projection's blocks. */
+export interface LatexBlockTarget {
+  readonly index: number;
+  readonly count: number;
+}
+
+/**
+ * The source blocks behind document children `first` to `last`, when each is editable and has a
+ * source range of its own. Generated content, such as a loop's iterations, shares one range.
+ */
+export function latexBlockTarget(
+  doc: ProseMirrorNode,
+  projection: LatexVisualDocument,
+  first: number,
+  last: number,
+): LatexBlockTarget | null {
+  if (first < 0 || last < first || last >= doc.childCount) return null;
+  const { blocks } = projection;
+  const index = blocks.findIndex((block) => block.id === doc.child(first).attrs.sourceId);
+  const count = last - first + 1;
+  if (index < 0 || index + count > blocks.length) return null;
+  for (let offset = 0; offset < count; offset++) {
+    const block = blocks[index + offset]!;
+    if (
+      block.id !== doc.child(first + offset).attrs.sourceId ||
+      !block.editable ||
+      block.from >= block.to ||
+      (offset > 0 && block.from < blocks[index + offset - 1]!.to)
+    )
+      return null;
+  }
+  const from = blocks[index]!.from;
+  const to = blocks[index + count - 1]!.to;
+  const shared = blocks.some(
+    (block, position) =>
+      (position < index || position >= index + count) && block.from < to && block.to > from,
+  );
+  return shared ? null : { index, count };
+}
+
+const POSITIONAL_ATTRS = new Set(["sourceId", "sourceMeta", "raw"]);
+
+/** A projected node without the attributes that record where its source was. */
+function shape(node: JSONContent): JSONContent {
+  const { attrs, content, ...rest } = node;
+  const kept = attrs
+    ? Object.entries(attrs).filter(([key, value]) => !POSITIONAL_ATTRS.has(key) && value != null)
+    : [];
+  return {
+    ...rest,
+    ...(kept.length ? { attrs: Object.fromEntries(kept) } : {}),
+    ...(content ? { content: content.map(shape) } : {}),
+  };
+}
+
+const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+/** Inline content without the spaces at its ends, which LaTeX does not show either. */
+function trimmed(content: readonly JSONContent[]): JSONContent[] {
+  const result = [...content];
+  const trim = (index: number, text: (value: string) => string) => {
+    const node = result[index];
+    if (node?.type !== "text" || node.text === undefined) return;
+    const value = text(node.text);
+    if (value) result[index] = { ...node, text: value };
+    else result.splice(index, 1);
+  };
+  trim(result.length - 1, (value) => value.trimEnd());
+  trim(0, (value) => value.trimStart());
+  return result;
+}
+
+/**
+ * Projects the target blocks and their neighbours before and after replacing `[from, to)`. The
+ * neighbours must come out unchanged: a replacement may not merge into or swallow them.
+ */
+export function latexBlockReplacementProof(
+  context: LatexBlockSource,
+  target: LatexBlockTarget,
+  from: number,
+  to: number,
+  replacement: string,
+): { readonly targets: JSONContent[]; readonly result: JSONContent[] } | null {
+  const { projection, setup } = context;
+  const { blocks, source } = projection;
+  const previous = blocks[target.index - 1];
+  const next = blocks[target.index + target.count];
+  const start = previous?.from ?? blocks[target.index]!.from;
+  const end = next?.to ?? blocks[target.index + target.count - 1]!.to;
+  if (from < start || to > end || from > to) return null;
+  const project = (text: string) =>
+    (projectLatexVisualDocument(text, 0, setup).content.content ?? []).map(shape);
+  const before = previous ? 1 : 0;
+  const after = next ? 1 : 0;
+  const original = project(source.slice(start, end));
+  if (original.length !== before + target.count + after) return null;
+  const changed = project(source.slice(start, from) + replacement + source.slice(to, end));
+  if (
+    changed.length < before + after ||
+    (before && !same(changed[0], original[0])) ||
+    (after && !same(changed.at(-1), original.at(-1)))
+  )
+    return null;
+  return {
+    targets: original.slice(before, before + target.count),
+    result: changed.slice(before, changed.length - after),
+  };
+}
+
+/** One patch over the whole range, so a project maps it as one contiguous interval. */
+export function latexBlockReplacement(
+  source: string,
+  from: number,
+  to: number,
+  replacement: string,
+): LatexSourceEdit {
+  return {
+    source,
+    patches: [{ start: from, end: to, expected: source.slice(from, to), replacement }],
+  };
+}
+
+export const latexSourceLineEnding = (source: string) => (source.includes("\r\n") ? "\r\n" : "\n");
+
+export type LatexParagraphFormat =
+  | { readonly kind: "heading"; readonly level: number; readonly unnumbered: boolean }
+  | { readonly kind: "list"; readonly list: "bulletList" | "orderedList" }
+  | { readonly kind: "quote" };
+
+/** A prefix typed at a paragraph's start: as shown, and as the paragraph's source begins. */
+export interface LatexTypedPrefix {
+  readonly visible: string;
+  readonly source: string;
+}
+
+/** The source a typed prefix is written as: `#` is escaped, the other prefix characters are not. */
+export function latexTypedPrefixSource(visible: string) {
+  return visible.replaceAll("#", "\\#");
+}
+
+/** `paragraph` without `visible` at its start, when that is plain text there. */
+function withoutPrefix(paragraph: JSONContent, visible: string): JSONContent | null {
+  const [head, ...rest] = paragraph.content ?? [];
+  if (head?.type !== "text" || head.marks?.length || !head.text?.startsWith(visible)) return null;
+  const text = head.text.slice(visible.length);
+  return { ...paragraph, content: text ? [{ ...head, text }, ...rest] : rest };
+}
+
+const LIST_ENVIRONMENTS = { bulletList: "itemize", orderedList: "enumerate" } as const;
+const memo = new WeakMap<LatexVisualDocument, Map<string, LatexSourceEdit | null>>();
+
+/**
+ * Makes whole top-level paragraphs headings, one list or one quote by wrapping their source.
+ * With `prefix`, the paragraph's typed prefix is the only other text removed.
+ */
+export function latexParagraphFormatEdit(
+  context: LatexBlockSource,
+  target: LatexBlockTarget,
+  format: LatexParagraphFormat,
+  prefix?: LatexTypedPrefix,
+): LatexSourceEdit | null {
+  const key = prefix
+    ? null
+    : `${target.index}:${target.count}:${format.kind}:${
+        format.kind === "heading"
+          ? `${format.level}${format.unnumbered ? "*" : ""}`
+          : format.kind === "list"
+            ? format.list
+            : ""
+      }`;
+  const cached = key === null ? undefined : memo.get(context.projection)?.get(key);
+  if (cached !== undefined) return cached;
+  const result = paragraphFormatEdit(context, target, format, prefix);
+  if (key !== null) {
+    const entries = memo.get(context.projection) ?? new Map();
+    entries.set(key, result);
+    memo.set(context.projection, entries);
+  }
+  return result;
+}
+
+function paragraphFormatEdit(
+  context: LatexBlockSource,
+  target: LatexBlockTarget,
+  format: LatexParagraphFormat,
+  prefix?: LatexTypedPrefix,
+): LatexSourceEdit | null {
+  const { source, blocks } = context.projection;
+  const first = blocks[target.index]!;
+  const last = blocks[target.index + target.count - 1]!;
+  const skip = prefix?.source.length ?? 0;
+  if (
+    prefix &&
+    (target.count !== 1 ||
+      !source.startsWith(prefix.source, first.from) ||
+      first.from + skip >= first.to)
+  )
+    return null;
+  if (context.owns && !context.owns(first.from, last.to)) return null;
+  const heading =
+    format.kind === "heading"
+      ? LATEX_HEADING_STYLES.find((style) => style.level === format.level)
+      : undefined;
+  if (format.kind === "heading" && !heading) return null;
+  let body = "";
+  for (let offset = 0; offset < target.count; offset++) {
+    const block = blocks[target.index + offset]!;
+    const text = source.slice(offset === 0 ? block.from + skip : block.from, block.to);
+    if (offset > 0) body += source.slice(blocks[target.index + offset - 1]!.to, block.from);
+    body += heading
+      ? `\\${heading.command}${format.kind === "heading" && format.unnumbered ? "*" : ""}{${text}}`
+      : format.kind === "list"
+        ? `\\item ${text}`
+        : text;
+  }
+  const eol = latexSourceLineEnding(source);
+  const environment =
+    format.kind === "list"
+      ? LIST_ENVIRONMENTS[format.list]
+      : format.kind === "quote"
+        ? "quote"
+        : null;
+  const replacement = environment
+    ? `\\begin{${environment}}${eol}${body}${eol}\\end{${environment}}`
+    : body;
+  const proof = latexBlockReplacementProof(context, target, first.from, last.to, replacement);
+  if (!proof || proof.targets.some((node) => node.type !== "paragraph")) return null;
+  const stripped = prefix ? withoutPrefix(proof.targets[0]!, prefix.visible) : proof.targets[0]!;
+  if (!stripped) return null;
+  const paragraphs = [stripped, ...proof.targets.slice(1)];
+  const { result } = proof;
+  const content = (node: JSONContent | undefined) => node?.content ?? [];
+  const text = (node: JSONContent | undefined) => trimmed(content(node));
+  const proved =
+    format.kind === "heading"
+      ? result.length === paragraphs.length &&
+        result.every(
+          (node, index) =>
+            node.type === "heading" &&
+            node.attrs?.level === format.level &&
+            Boolean(node.attrs?.unnumbered) === format.unnumbered &&
+            same(text(node), text(paragraphs[index])),
+        )
+      : format.kind === "list"
+        ? result.length === 1 &&
+          result[0]!.type === format.list &&
+          content(result[0]).length === paragraphs.length &&
+          content(result[0]).every(
+            (item, index) =>
+              item.type === "listItem" &&
+              content(item).length === 1 &&
+              content(item)[0]!.type === "paragraph" &&
+              same(text(content(item)[0]), text(paragraphs[index])),
+          )
+        : result.length === 1 &&
+          result[0]!.type === "blockquote" &&
+          content(result[0]).length === paragraphs.length &&
+          content(result[0]).every(
+            (node, index) => node.type === "paragraph" && same(text(node), text(paragraphs[index])),
+          );
+  return proved ? latexBlockReplacement(source, first.from, last.to, replacement) : null;
+}

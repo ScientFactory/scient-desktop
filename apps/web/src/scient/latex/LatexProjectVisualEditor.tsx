@@ -592,7 +592,21 @@ export function LatexProjectVisualEditor(props: Props) {
     const spans = current.document.spans.filter((span) => span.to > from && span.from < to);
     const first = spans[0],
       last = spans.at(-1);
-    if (!first?.path || !last || spans.some((span) => span.path !== first.path)) return null;
+    // One occurrence of one file, without a break: two copies of an included file share a path.
+    if (
+      !first?.path ||
+      !last ||
+      spans.some(
+        (span, index) =>
+          span.path !== first.path ||
+          span.occurrence !== first.occurrence ||
+          (index > 0 &&
+            (span.from !== spans[index - 1]!.to ||
+              span.sourceFrom !==
+                spans[index - 1]!.sourceFrom + spans[index - 1]!.to - spans[index - 1]!.from)),
+      )
+    )
+      return null;
     const file = current.files.get(first.path);
     if (!file) return null;
     const lease =
@@ -612,8 +626,10 @@ export function LatexProjectVisualEditor(props: Props) {
   };
   const onEdit: LatexVisualEditorProps["onEdit"] = (request) => {
     const refuse = (reason: string): LatexVisualEditOutcome => {
-      analytics.current?.refused();
-      setEditError(reason);
+      if (!request.quiet) {
+        analytics.current?.refused();
+        setEditError(reason);
+      }
       return { accepted: false, reason };
     };
     const current = snapshot.current;
