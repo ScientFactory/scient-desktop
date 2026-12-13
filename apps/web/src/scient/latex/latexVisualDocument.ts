@@ -360,17 +360,28 @@ export function latexSourcePieceEdit(
   replacement: string,
 ): LatexSourceEdit | null {
   const block = projection.blocks[blockIndex];
-  if (!block || source !== projection.source || source.slice(block.from, block.to) !== block.source)
-    return null;
-  const spans = lockedSourceSpans({ ...projection, blocks: [block] });
-  const span = spans[occurrence];
   if (
-    !span ||
-    span.raw !== original ||
-    spans.length !== lockedAtoms(block.node).length ||
+    !block ||
+    source !== projection.source ||
+    source.slice(block.from, block.to) !== block.source ||
     isLatexBodyDefinition(block.node)
   )
     return null;
+  // The live node and the node read from the source must hold the same atoms.
+  const raws = (node: JSONContent) => lockedAtoms(node).map((atom) => atom.attrs?.raw);
+  if (
+    block.sourceNode &&
+    JSON.stringify(raws(block.sourceNode)) !== JSON.stringify(raws(block.node))
+  )
+    return null;
+  const definitions = projection.blocks
+    .slice(0, blockIndex)
+    .flatMap((item) => (isLatexBodyDefinition(item.node) ? [`${item.source}\u0000`] : []))
+    .join("");
+  const span = blockLockedSpans(block, blockReadingSetups(projection)[blockIndex]!, definitions)?.[
+    occurrence
+  ];
+  if (!span || span.raw !== original || source.slice(span.from, span.to) !== original) return null;
   const before = source.slice(0, span.from);
   const after = source.slice(span.to);
   const word = /\\[A-Za-z]+$/u;
@@ -10363,12 +10374,155 @@ interface LatexLockedSpan {
   readonly open: boolean;
 }
 
-/** Locked atoms in document order, each with its exact source. */
 /** An algorithm's keywords go with their step; its own mapper keeps their source. */
 const guardedAtom = (node: JSONContent) => isLatexLockedAtom(node) && !algorithmAtom(node);
 
+/** Whether only an explicit source edit may change this atom's bytes. */
+export function isLatexGuardedAtom(node: {
+  type?: string | { name: string } | undefined;
+  attrs?: Record<string, unknown> | null | undefined;
+}): boolean {
+  return isLatexLockedAtom(node) && !algorithmAtom(node as JSONContent);
+}
+
+/** Locked atoms in document order. */
 function lockedAtoms(node: JSONContent): JSONContent[] {
   return guardedAtom(node) ? [node] : (node.content ?? []).flatMap(lockedAtoms);
+}
+
+/** The setup each block was read with: the preamble's, extended by earlier body definitions. */
+function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisualSetup)[] {
+  let setup: LatexVisualSetup | null = null;
+  let current = () => (setup ??= projection.setup ?? visualSetup(projection.source));
+  return projection.blocks.map((block) => {
+    const read = current;
+    if (isLatexBodyDefinition(block.node)) {
+      const before = current;
+      let extended: LatexVisualSetup | null = null;
+      current = () =>
+        (extended ??= bodyDefinitionSpan(block.source, 0, before())?.setup ?? before());
+    }
+    return read;
+  });
+}
+
+const atomOffsetCache = new Map<string, readonly number[] | null>();
+
+/**
+ * Offsets of the block's locked atoms in document order, or null when unproved. When
+ * the bytes occur more often than the atoms (in a note, in math), each copy is tested
+ * by reading the block with it doubled, which adds an atom only where one was read.
+ */
+function lockedAtomOffsets(
+  source: string,
+  raws: readonly string[],
+  setup: () => LatexVisualSetup,
+  key: string,
+): readonly number[] | null {
+  if (!raws.length) return [];
+  if (raws.some((raw) => !raw)) return null;
+  const masked = maskLatexSource(source, { literals: true });
+  const places = new Map<string, number[]>();
+  for (const raw of new Set(raws)) {
+    const found: number[] = [];
+    for (let at = masked.indexOf(raw); at >= 0; at = masked.indexOf(raw, at + 1)) found.push(at);
+    places.set(raw, found);
+  }
+  const counts = new Map<string, number>();
+  for (const raw of raws) counts.set(raw, (counts.get(raw) ?? 0) + 1);
+  const ambiguous = [...counts].filter(([raw, count]) => places.get(raw)!.length !== count);
+  if (ambiguous.length) {
+    const cached = atomOffsetCache.get(key);
+    if (cached !== undefined) return cached;
+    let proved: readonly number[] | null = null;
+    // Too many equal copies to test each one: the block stays locked whole.
+    if (ambiguous.every(([raw]) => places.get(raw)!.length <= 64)) {
+      const read = (text: string) =>
+        projectLatexVisualDocument(text, 0, setup()).blocks.flatMap((block) =>
+          lockedAtoms(block.node).map((atom) => String(atom.attrs?.raw ?? "")),
+        );
+      let complete = true;
+      for (const [raw, count] of ambiguous) {
+        const atoms = places.get(raw)!.filter((at) => {
+          const doubled = read(source.slice(0, at) + raw + source.slice(at));
+          if (doubled.length !== raws.length + 1) return false;
+          let index = 0;
+          while (index < raws.length && doubled[index] === raws[index]) index++;
+          return (
+            doubled[index] === raw &&
+            doubled.slice(index + 1).join("\u0000") === raws.slice(index).join("\u0000")
+          );
+        });
+        if (atoms.length !== count) complete = false;
+        places.set(raw, atoms);
+      }
+      if (complete) proved = [];
+    }
+    if (proved) {
+      const offsets: number[] = [];
+      const used = new Map<string, number>();
+      for (const raw of raws) {
+        const index = used.get(raw) ?? 0;
+        used.set(raw, index + 1);
+        offsets.push(places.get(raw)![index]!);
+      }
+      proved = offsets;
+    }
+    atomOffsetCache.set(key, proved);
+    if (atomOffsetCache.size > 256) atomOffsetCache.delete(atomOffsetCache.keys().next().value!);
+    if (!proved) return null;
+    return ordered(proved, raws);
+  }
+  const used = new Map<string, number>();
+  const offsets = raws.map((raw) => {
+    const index = used.get(raw) ?? 0;
+    used.set(raw, index + 1);
+    return places.get(raw)![index]!;
+  });
+  return ordered(offsets, raws);
+}
+
+/** Offsets that follow document order and never overlap, or null. */
+function ordered(offsets: readonly number[], raws: readonly string[]): readonly number[] | null {
+  for (let index = 1; index < offsets.length; index++)
+    if (offsets[index]! < offsets[index - 1]! + raws[index - 1]!.length) return null;
+  return offsets;
+}
+
+function lockedSpan(atom: JSONContent, from: number): LatexLockedSpan {
+  const raw = String(atom.attrs?.raw ?? "");
+  const call = /^\\[A-Za-z]+/u.exec(raw);
+  return {
+    from,
+    to: from + raw.length,
+    raw,
+    word: /\\[A-Za-z]+$/u.test(raw),
+    open:
+      atom.attrs?.name === LATEX_SOURCE_PIECE &&
+      !!call &&
+      readLatexSignature(raw, call[0].length, String(atom.attrs.linkText ?? ""))?.open === true,
+  };
+}
+
+/**
+ * The exact source spans of one block's locked atoms, in document order, or null when
+ * the block's atoms cannot be located with proof.
+ */
+function blockLockedSpans(
+  block: LatexVisualSourceBlock,
+  setup: () => LatexVisualSetup,
+  definitions: string,
+): LatexLockedSpan[] | null {
+  const atoms = lockedAtoms(block.sourceNode ?? block.node);
+  if (!atoms.length) return [];
+  const raws = atoms.map((atom) => String(atom.attrs?.raw ?? ""));
+  const offsets = lockedAtomOffsets(
+    block.source,
+    raws,
+    setup,
+    `${definitions}\u0001${block.source}`,
+  );
+  return offsets && atoms.map((atom, index) => lockedSpan(atom, block.from + offsets[index]!));
 }
 
 /**
@@ -10377,32 +10531,15 @@ function lockedAtoms(node: JSONContent): JSONContent[] {
  * whole.
  */
 function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
-  return projection.blocks.flatMap((block): LatexLockedSpan[] => {
+  const setups = blockReadingSetups(projection);
+  let definitions = "";
+  return projection.blocks.flatMap((block, index): LatexLockedSpan[] => {
     const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: false };
-    if (isLatexBodyDefinition(block.node)) return [whole];
-    const atoms = lockedAtoms(block.node);
-    if (!atoms.length) return [];
-    const masked = maskLatexSource(block.source, { literals: true });
-    const spans: LatexLockedSpan[] = [];
-    let cursor = 0;
-    for (const atom of atoms) {
-      const raw = String(atom.attrs?.raw ?? "");
-      const at = raw ? masked.indexOf(raw, cursor) : -1;
-      if (at < 0) return [whole];
-      const call = /^\\[A-Za-z]+/u.exec(raw);
-      spans.push({
-        from: block.from + at,
-        to: block.from + at + raw.length,
-        raw,
-        word: /\\[A-Za-z]+$/u.test(raw),
-        open:
-          atom.attrs?.name === LATEX_SOURCE_PIECE &&
-          !!call &&
-          readLatexSignature(raw, call[0].length, String(atom.attrs.linkText ?? ""))?.open === true,
-      });
-      cursor = at + raw.length;
+    if (isLatexBodyDefinition(block.node)) {
+      definitions += `${block.source}\u0000`;
+      return [whole];
     }
-    return spans;
+    return blockLockedSpans(block, setups[index]!, definitions) ?? [whole];
   });
 }
 

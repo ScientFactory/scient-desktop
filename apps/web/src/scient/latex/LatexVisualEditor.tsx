@@ -467,7 +467,7 @@ import {
   latexVisualBlockSourceEdit,
   latexSourceEditKeepsLocks,
   latexSourcePieceEdit,
-  isLatexLockedAtom,
+  isLatexGuardedAtom,
   LATEX_SOURCE_PIECE,
   latexRomanNumber,
   LATEX_HEADING_STYLES,
@@ -10506,11 +10506,11 @@ function LatexVisualEditorReady(
       doc.maybeChild(index)?.descendants((child, offset) => {
         if (occurrence >= 0) return false;
         if (start + offset === position) occurrence = seen;
-        else if (isLatexLockedAtom(child)) seen += 1;
+        else if (isLatexGuardedAtom(child)) seen += 1;
         return occurrence < 0;
       });
       const edit =
-        node && isLatexLockedAtom(node) && node.attrs.raw === original && occurrence >= 0
+        node && isLatexGuardedAtom(node) && node.attrs.raw === original && occurrence >= 0
           ? latexSourcePieceEdit(
               currentSource.current,
               projection.current,
