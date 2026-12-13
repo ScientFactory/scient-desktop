@@ -465,7 +465,28 @@ inside the edited range; preservation is not positional identity there.
 
 Supported `protect` wrappers share the source grammar. Unknown macros, unknown
 control symbols, unsupported break options and category-code changes remain
-protected/fallback. Some compound inline edits can patch around uniquely matched
+protected/fallback.
+
+A definition in the body changes only what reads its names. `withBodyDefinitions`
+in `latexVisualDocument.ts` accepts a top-level block made only of literal
+`\newcommand`, `\renewcommand`, `\providecommand` (with or without `*`),
+`\DeclareMathOperator`, `\def\name` with `#1…#9` parameters, `\let\new\old`,
+`\newenvironment` or `\renewenvironment` definitions (`latexBodyDefinitions` in
+`latexDocumentMacros.ts`), when no defined name is one Visual interprets: inline
+atoms, marks, text symbols, declarations, sectioning, list, float, title and
+counter commands, math symbols, counter formats (`\the…`), list labels (`\label…`),
+fixed names (`…name`) and the environments its adapters read. Such a block becomes
+a zero-height `documentCommand` control (`environment: "definition"`) that
+serializes its exact source. Its names, and preamble macros whose definitions
+mention them, join an opaque set for the rest of the document; only a later block
+whose active source mentions an opaque name falls back. Everything else keeps the
+earlier rule: `\catcode`, `\global`, `\gdef`, `\edef`, `\xdef`, delimited
+parameters, a replacement text that itself defines, counts or reads, a definition
+mixed with other content, a definition inside a nested body, or a redefinition of
+an interpreted name turns every later block into exact source. A body definition is
+retained, in order, by every other edit. It is deleted only on its own: Backspace or
+Delete next to it first selects it (a hairline marks it), the next press removes it,
+and the document is reread without it. Some compound inline edits can patch around uniquely matched
 unchanged top-level formulas/references. Nested, repeated or reordered atoms still
 require the validated replacement path. One control-word rule is shared by the
 macro reader, the source mapper and the writer: digits end a control word, a
