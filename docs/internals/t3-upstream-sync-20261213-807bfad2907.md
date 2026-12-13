@@ -37,6 +37,12 @@ is fetch-only with push URL `DISABLED`.
   frozen history check. A released session's threads are swept once. Queued
   follow-ups keep their order. Worktree setup starts without waiting for Git
   status, including Scient's restructured send.
+- **Worktree paths.** T3 trims worktree and checkout paths in several codecs.
+  Scient keeps the literal path, edge whitespace included, in worktree cleanup,
+  task folders, checkpoints, terminals and the launch, create, metadata and
+  pull-request commands. A shared containment check keeps a trimmed sibling
+  from matching, so cleanup never removes a folder nested in another worktree.
+  Answered questions stay committed when a provider later cancels the request.
 - **Clients.** About 25 right-to-left fixes set text direction on names and
   tooltips; Scient's own start/end layout stays. Scient's bidi module adopts
   T3's rule that inline math does not decide a block's direction. Scient's
@@ -72,3 +78,10 @@ tool facts, the context budget and the timeline browser suites. A body-aware
 sweep found Scient changes in eleven T3-deleted tests. Four carried Scient
 behaviour and were ported onto T3's new harness; the rest changed only setup
 or a settings flag.
+
+GPT-6.3 Astra reviewed the merge at high effort. The first round found three
+trimmed-path bugs from T3 and two coverage gaps; the recheck found a nested
+worktree force-delete and a trimmed existing-worktree launch, plus marker and
+wording notes. Each round was fixed in its own commit. Hosted CI's first run
+found a lint rule, a question-recovery regression, a React Compiler coverage
+entry, a worktree send expectation and an inline-math case; all are fixed.
