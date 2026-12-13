@@ -180,6 +180,7 @@ import {
   withLatexEdit,
   type LatexCodeEdit,
 } from "./latexEditRanges";
+import { latexGapOutsideMarks } from "./latexGapMarks";
 import {
   isLatexBlockSwitch,
   latexBlockSwitchEnd,
@@ -12464,7 +12465,11 @@ function minimallyPatchedBlock(
   const oldEnd = oldUnits.length - suffix;
   /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
   const patchedAround = (
-    anchors: readonly { unit: { from: number; to: number }; index: number; position: number }[],
+    anchors: readonly {
+      unit: { from: number; to: number; node?: JSONContent };
+      index: number;
+      position: number;
+    }[],
   ): string | null => {
     let originalAt = 0,
       desiredAt = 0,
@@ -12477,6 +12482,12 @@ function minimallyPatchedBlock(
       const original = oldUnits.slice(originalAt, anchor.index);
       const desired = nextUnits.slice(desiredAt, anchor.position);
       const segment = block.source.slice(sourceAt, anchor.unit.from);
+      const outside = latexGapOutsideMarks(
+        original.map((unit) => unit.node),
+        desired,
+        originalAt ? oldUnits[originalAt - 1]!.node : null,
+        anchor.index < oldUnits.length ? (anchor.unit.node ?? null) : null,
+      );
       const value =
         original.length === desired.length &&
         original.every((unit, index) => unit.key === latexVisualNodeSignature(desired[index]!))
@@ -12485,9 +12496,9 @@ function minimallyPatchedBlock(
               {
                 ...block,
                 source: segment,
-                node: { type: "paragraph", content: original.map((unit) => unit.node) },
+                node: { type: "paragraph", content: outside.original },
               },
-              { type: "paragraph", content: desired },
+              { type: "paragraph", content: outside.desired },
               false,
             );
       if (value === null) return null;

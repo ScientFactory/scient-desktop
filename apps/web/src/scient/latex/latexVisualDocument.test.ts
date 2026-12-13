@@ -210,6 +210,51 @@ def square(x):
     expect(projected.rawBlocks).toBe(1);
   });
 
+  // Re-check R23: each gap between kept text is patched with the formatting around it.
+  it.for([
+    ["\\textbf{A test test  note.}", "\\textbf{A test  note!.}"],
+    ["\\emph{A test test  note.}", "\\emph{A test  note!.}"],
+    ["\\textbf{\\emph{A test test  note.}}", "\\textbf{\\emph{A test  note!.}}"],
+    ["\\colorbox{red}{A test test  note.}", "\\colorbox{red}{A test  note!.}"],
+    ["A test test  \\textbf{note.}", "A test  \\textbf{note!.}"],
+    ["A test test  note.", "A test  note!."],
+  ] as const)(
+    "deletes a repeated word and types before the period of %s in one change",
+    ([body, expected]) => {
+      const withColor = (text: string) =>
+        document(text).replace("% keep the preamble", "\\usepackage{xcolor}");
+      const source = withColor(body);
+      const projection = projectLatexVisualDocument(source);
+      const block = projection.blocks.find((each) => each.node.type === "paragraph")!.node;
+      const base = latexVisualNodeSignature({ content: block.content! });
+      // Units: "A test test note." as 17 characters; the editor deleted [2, 7) and put "!"
+      // before the period.
+      const next = structuredClone(block);
+      let seen = 0;
+      for (const node of next.content!) {
+        const text = node.text!;
+        const cut = (at: number) => Math.min(Math.max(at - seen, 0), text.length);
+        const bang = 16 - seen >= 0 && 16 - seen < text.length ? "!" : "";
+        node.text =
+          text.slice(0, cut(2)) + text.slice(cut(7), cut(16)) + bang + text.slice(cut(16));
+        seen += text.length;
+      }
+      const changed = withLatexEdit(next, {
+        kind: "prose",
+        base,
+        same: [
+          [0, 0, 2],
+          [7, 2, 9],
+          [16, 12, 1],
+        ],
+      });
+      const content = projection.blocks.map(({ node }) => (node === block ? changed : node));
+      expect(
+        applyLatexVisualDocumentChange(source, projection, { type: "doc", content })?.source,
+      ).toBe(withColor(expected));
+    },
+  );
+
   it("deletes the repeated word the editor changed, keeping the other's spacing", () => {
     const source = document("A test test  note.\n\nA test test  note.");
     const projection = projectLatexVisualDocument(source);

@@ -435,6 +435,9 @@ describe("writing editor source transactions", () => {
   it.for([
     ["Other", "A test test  note.\n\nOther.", "A test  note.\n\nOther!."],
     ["note", "A test test  note.\n\nOther.", "A test  note!.\n\nOther."],
+    // Re-check R23: the edits keep the formatting around them.
+    ["note", "\\textbf{A test test  note.}", "\\textbf{A test  note!.}"],
+    ["note", "\\emph{A test test  note.}\n\nOther.", "\\emph{A test  note!.}\n\nOther."],
   ] as const)(
     "deletes the first repeated word and types after %s in one transaction",
     async ([word, body, expected], testContext) => {
