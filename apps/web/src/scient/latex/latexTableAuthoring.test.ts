@@ -355,6 +355,28 @@ describe("wrappers around the grid", () => {
     ).toBe(source.replace("\\caption{Sites}", "\\caption{All sites}"));
   });
 
+  it("edits a table whose label has a space and keeps the label as written", () => {
+    const source = document(
+      "\\begin{table}[htb]\n\\begin{center}\n\\begin{tabular}{l|c}\nMethod & Value\\\\\n\\hline\nMeter & 2.69 % read twice\\\\\n\\end{tabular}\n\\end{center}\n\\caption{Values from two methods.}\n\\label{tab:intro:two methods}\n\\end{table}",
+    );
+    expect(
+      edit(source, (table) => {
+        table.attrs!.caption = "Values from three methods.";
+      }),
+    ).toBe(source.replace("two methods.}", "three methods.}"));
+    expect(
+      edit(source, (table) => {
+        table.attrs!.rows[1][0] = "Multimeter";
+      }),
+    ).toBe(source.replace("Meter &", "Multimeter &"));
+    // The label itself is not mapped: changing it is refused, never written loosely.
+    expect(
+      edit(source, (table) => {
+        table.attrs!.label = "tab:intro:three methods";
+      }),
+    ).toBeNull();
+  });
+
   it("reads threeparttable notes for display under the table", () => {
     const { table } = open(document(wrapped[7][1], preamble));
     expect(latexVisualTablePresentation(String(table.attrs!.raw)).notes).toEqual([

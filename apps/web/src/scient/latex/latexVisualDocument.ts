@@ -8637,7 +8637,13 @@ export function latexVisualTableCellsClipboard(
 function tableMetadataPatches(node: JSONContent, source: string) {
   const meta = node.attrs?.sourceMeta;
   const caption = node.attrs?.caption;
-  const label = safeLatexLabel(node.attrs?.label ?? "");
+  // A label Visual does not map, such as one with a space, is kept as written and never typed.
+  const written = node.attrs?.label ?? "";
+  const label =
+    meta?.labelRange === null &&
+    written === exactMetadataSource(commandArgument(source, "label") ?? "")
+      ? written
+      : safeLatexLabel(written);
   if (!meta || typeof caption !== "string" || label === null) return null;
   const removeCaption = node.attrs?.captionRemoved === true;
   const patches: { from: number; to: number; value: string; outsideExpansion?: boolean }[] = [];
