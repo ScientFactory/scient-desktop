@@ -493,3 +493,50 @@ describe("cleveref references", () => {
     expect(typeAround(source)[1]).toBe(document("Beta \\cref{fig:test}X", preamble));
   });
 });
+
+describe("citation forms", () => {
+  const natbib = "\\usepackage{natbib}";
+  const biblatex = "\\usepackage{biblatex}";
+
+  it("keeps each citation form as a protected piece in an editable paragraph", () => {
+    for (const [citation, preamble] of [
+      ["\\cite[see][p. 2]{key}", natbib],
+      ["\\cite[see][p.~2]{key}", biblatex],
+      ["\\cite[p. 2]{key}", ""],
+      ["\\autocite[see][p. 2]{key}", biblatex],
+      ["\\autocite{key,other}", biblatex],
+      ["\\footcite[p. 2]{key}", biblatex],
+      ["\\citealp{key}", natbib],
+      ["\\citealt[see][]{key}", natbib],
+      ["\\citenum{key}", natbib],
+      ["\\citep*{key}", natbib],
+      ["\\citet*[p. 2]{key}", natbib],
+      ["\\citep*[see][p. 2]{key}", natbib],
+      ["\\parencite*{key}", biblatex],
+    ] as const) {
+      const source = document(`Beta ${citation} and more.`, preamble);
+      const atom = nodes(firstBlock(source)).find((node) => node.type === "latexInlineCommand");
+      expect(atom?.attrs?.raw).toBe(citation);
+      expect(typeAround(source)).toEqual([
+        document(`BetaX ${citation} and more.`, preamble),
+        document(`Beta ${citation} and more.X`, preamble),
+      ]);
+    }
+  });
+
+  it("changes a starred citation's keys without dropping its star or notes", () => {
+    const source = document("Beta \\citep*[see][p. 2]{key}.", natbib);
+    expect(
+      edit(source, (block) => {
+        const atom = nodes(block).find((node) => node.type === "latexInlineCommand")!;
+        atom.attrs!.argument = "key,other";
+        atom.attrs!.raw = latexInlineCommandSource(
+          atom.attrs!.name,
+          "key,other",
+          "",
+          atom.attrs!.raw,
+        );
+      }),
+    ).toBe(document("Beta \\citep*[see][p. 2]{key,other}.", natbib));
+  });
+});

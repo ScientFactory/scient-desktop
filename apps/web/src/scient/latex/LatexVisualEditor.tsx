@@ -9315,9 +9315,7 @@ function LatexVisualEditorReady(
       return (
         selection instanceof NodeSelection &&
         selection.node.type.name === "latexInlineCommand" &&
-        ["cite", "citep", "citet", "parencite", "textcite", "citeauthor", "citeyear"].includes(
-          String(selection.node.attrs.name),
-        )
+        latexCitationParts(String(selection.node.attrs.raw ?? "")) !== null
       );
     },
   });

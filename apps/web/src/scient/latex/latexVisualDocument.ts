@@ -509,8 +509,13 @@ const INLINE_ATOMS = new Set([
   "cite",
   "citep",
   "citet",
+  "citealp",
+  "citealt",
+  "citenum",
   "parencite",
   "textcite",
+  "autocite",
+  "footcite",
   "citeauthor",
   "citeyear",
   "ref",
@@ -985,19 +990,23 @@ function inlinePiece(
   }
   const text = inlineTextToken(rest, marks);
   if (text) return { end: at + text.source.length, node: textNode(text.text, marks)! };
-  const atomCommand = /^\\([A-Za-z]+)[\t\r\n ]*(\{|\[)/u.exec(rest);
-  if (!atomCommand || !isSupportedLatexInlineCommand(atomCommand[1]!)) return null;
-  const name = atomCommand[1]!;
   const citation = latexCitationParts(rest);
   if (citation) {
     return {
       end: at + citation.end,
       node: marked({
         type: "latexInlineCommand",
-        attrs: { name, argument: citation.argument, raw: rest.slice(0, citation.end) },
+        attrs: {
+          name: citation.name,
+          argument: citation.argument,
+          raw: rest.slice(0, citation.end),
+        },
       }),
     };
   }
+  const atomCommand = /^\\([A-Za-z]+)[\t\r\n ]*(\{|\[)/u.exec(rest);
+  if (!atomCommand || !isSupportedLatexInlineCommand(atomCommand[1]!)) return null;
+  const name = atomCommand[1]!;
   if ((name === "hyperref") !== (atomCommand[2] === "[")) return null;
   const opening = at + atomCommand[0].length - 1;
   const close =
@@ -4818,12 +4827,17 @@ export function escapeText(text: string): string {
 
 /** Bounded citation syntax; retain notes verbatim when editing the citation keys. */
 export function latexCitationParts(source: string) {
-  const command = /^\\(cite|citep|citet|parencite|textcite|citeauthor|citeyear)\b\s*/u.exec(source);
+  // natbib and biblatex forms, starred or not. Both packages give \cite a
+  // prenote and a postnote; plain LaTeX reads one note, kept verbatim either way.
+  const command =
+    /^\\(cite|citep|citet|citealp|citealt|citenum|parencite|textcite|autocite|footcite|citeauthor|citeyear)\b\*?\s*/u.exec(
+      source,
+    );
   if (!command) return null;
   let cursor = command[0].length;
   const notes: string[] = [];
   while (source[cursor] === "[") {
-    if (notes.length >= (command[1] === "cite" ? 1 : 2)) return null;
+    if (notes.length >= 2) return null;
     const optional = optionalArgumentRange(source, cursor);
     if (!optional || metadataText(optional.source) === null) return null;
     notes.push(optional.source);
