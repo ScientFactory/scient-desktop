@@ -1102,7 +1102,10 @@ it("leaves a scroll without reader input where it is while a fresh open settles 
   const onNativeScroll = (event: Event) => {
     const scroller = _fixture.listRef.current?.getScrollableNode();
     if (event.isTrusted && scroller && event.target === scroller && scroller.scrollTop > 0) {
-      nativeScrolledDown.resolve();
+      _fixture.host?.removeEventListener("scroll", onNativeScroll, { capture: true });
+      // A promise resolved in capture can resume before the restore watcher sees the offset.
+      // Listen on the scroller after the watcher's listener to acknowledge the same event.
+      scroller.addEventListener("scroll", () => nativeScrolledDown.resolve(), { once: true });
     }
   };
   _fixture.host!.addEventListener("scroll", onNativeScroll, { capture: true });
