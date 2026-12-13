@@ -1,4 +1,5 @@
 import { latexColorCss, latexDocumentColors } from "./latexColorBoxes";
+import { latexOptionList } from "./latexOptionList";
 import {
   latexPreambleEnd,
   latexSourceArgument,
@@ -28,23 +29,6 @@ const PLAIN_OPTIONS = new Set(
   ].flatMap((line) => line.split(" ")),
 );
 
-/** Comma-separated options, with commas inside braces kept in their value. */
-function optionList(options: string): string[] {
-  const list: string[] = [];
-  let depth = 0,
-    start = 0;
-  for (let at = 0; at <= options.length; at++) {
-    const ch = options[at];
-    if (ch === "{") depth++;
-    else if (ch === "}") depth--;
-    else if (at === options.length || (ch === "," && depth === 0)) {
-      if (options.slice(start, at).trim()) list.push(options.slice(start, at));
-      start = at + 1;
-    }
-  }
-  return list;
-}
-
 /**
  * Read literal hyperref ink settings, in order, without executing preamble commands. Without
  * coloured links, hyperref frames them in the PDF viewer: the `…Frame` values are those
@@ -68,7 +52,7 @@ export function latexDocumentLinkColors(source: string) {
   const truth = (value: string) =>
     !value || value === "true" ? true : value === "false" ? false : null;
   const apply = (options: string, global = false) => {
-    for (const token of optionList(options)) {
+    for (const token of latexOptionList(options)) {
       const split = token.indexOf("=");
       const name = (split < 0 ? token : token.slice(0, split)).trim();
       const value = (split < 0 ? "" : token.slice(split + 1))

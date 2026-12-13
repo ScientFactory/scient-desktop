@@ -1,4 +1,5 @@
 import { latexDocumentLanguage, latexLanguageDirection } from "./latexLanguage";
+import { latexOptionList } from "./latexOptionList";
 import {
   latexPreambleEnd,
   latexSourceArgument,
@@ -43,23 +44,6 @@ const SYMBOLS: Readonly<Record<string, string>> = {
 
 const cssString = (text: string) =>
   `"${text.replace(/[\\"]/gu, "\\$&").replace(/[\t\r\n ]+/gu, " ")}"`;
-
-/** Comma-separated options, with commas inside braces kept in their value. */
-function options(value: string): string[] {
-  const list: string[] = [];
-  let depth = 0,
-    start = 0;
-  for (let at = 0; at <= value.length; at++) {
-    const ch = value[at];
-    if (ch === "{") depth++;
-    else if (ch === "}") depth--;
-    else if (at === value.length || (ch === "," && depth === 0)) {
-      if (value.slice(start, at).trim()) list.push(value.slice(start, at).trim());
-      start = at + 1;
-    }
-  }
-  return list;
-}
 
 /** A label template as marker content, or null when Visual cannot prove what it prints. */
 function labelContent(
@@ -141,10 +125,10 @@ export function latexListLabelStyle(source: string): Record<string, string> {
     const targets = latexSourceArgument(preamble, at, "[", "]");
     const body = latexSourceArgument(preamble, targets?.end ?? at);
     if (!body) continue;
-    const list = options(targets?.value ?? "");
+    const list = latexOptionList(targets?.value ?? "");
     const kinds = named ? [named] : list.filter((target) => !/^\d+$/u.test(target));
     const levels = list.filter((target) => /^\d+$/u.test(target)).map(Number);
-    for (const option of options(body.value)) {
+    for (const option of latexOptionList(body.value)) {
       const split = option.indexOf("=");
       const key = (split < 0 ? option : option.slice(0, split)).trim();
       if (key !== "label" && key !== "label*") continue;
