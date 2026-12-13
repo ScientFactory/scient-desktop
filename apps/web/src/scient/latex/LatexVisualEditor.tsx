@@ -8467,7 +8467,7 @@ function LatexVisualEditorReady(
                 $from.parent.type.name === "paragraph" &&
                   ["doc", "listItem"].includes($from.node(-1).type.name),
               );
-        if (tables === "ambiguous") {
+        if (tables === "refused") {
           event.preventDefault();
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
           return true;

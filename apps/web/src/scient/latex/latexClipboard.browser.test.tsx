@@ -522,20 +522,137 @@ it("pastes another app's link, table and spaces with their structure", async () 
   paste(2, "Here.\nSource\t20\nB\t30", `<ul><li><p>Here.</p>${totals}</li></ul>`);
   await expect.poll(() => source).not.toBe(tabled);
   expect(source).toContain("AHere.\n\n\\begin{table}[htbp]\n\\centering\n\\caption{Totals}");
-  // Where no table can go, its caption and rows are lines, each link kept.
+  // Where no table can go, nothing is written: the grid is never flattened into lines.
   const listed = source;
   editor.commands.setTextSelection(1);
   editor.commands.setNode("heading", { level: 1 });
   await expect.poll(() => source).not.toBe(listed);
   const headed = source;
+  const written = edits;
   paste(2, "Source\t20\nB\t30", totals);
-  await expect.poll(() => source).not.toBe(headed);
-  expect(source).toBe(
-    headed.replace(
-      "\\section{AHere.}",
-      "\\section{ATotals}\n\n\\href{https://x.org}{Source}\t20\n\nB\t30Here.",
+  await expect
+    .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+    .toBeVisible();
+  expect(source).toBe(headed);
+  expect(edits).toBe(written);
+});
+
+it("keeps a pasted table's grid and links, and its neighbours' words apart, or writes nothing", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  /** Pastes at the end of the first block and gives the saved blocks, or null when refused. */
+  const pasted = async (body: string, plain: string, html = "") => {
+    const editor = await mount(_fixture, body);
+    const original = source;
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize - 1);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", plain);
+    if (html) transfer.setData("text/html", html);
+    clipboard(editor, "paste", transfer);
+    await expect
+      .poll(
+        () =>
+          source !== original ||
+          !!window.document.body.textContent?.includes("This edit is unavailable in Visual."),
+      )
+      .toBe(true);
+    const saved = source === original ? null : source;
+    await _cleanupFixture0(_fixture);
+    return (
+      saved &&
+      projectLatexVisualDocument(saved).content.content!.map((node) =>
+        node.attrs?.kind === "table"
+          ? { rows: node.attrs.rows, caption: node.attrs.caption ?? "" }
+          : (node.content ?? []).map((child) => child.text ?? child.attrs?.raw).join(""),
+      )
+    );
+  };
+  // The review's probes: a link's outer spaces and lines keep the words apart, beside a table too.
+  const table = "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
+  expect(
+    await pasted(
+      "Alpha.",
+      "See here please\na\tb\nc\td",
+      `<p>See<a href="https://x.org"> here </a>please</p>${table}`,
     ),
-  );
+  ).toEqual([
+    String.raw`Alpha.See \href{https://x.org}{here} please`,
+    {
+      rows: [
+        ["a", "b"],
+        ["c", "d"],
+      ],
+      caption: "",
+    },
+  ]);
+  expect(
+    await pasted("Alpha.", "First\nLast", '<a href="https://x.org">First<br>Last</a>'),
+  ).toEqual([String.raw`Alpha.\href{https://x.org}{First Last}`]);
+  // Empty cells and rows stay cells and rows; in a heading, where no table stands, nothing is written.
+  const grid = "One\tTwo\nNorth\t\n\t\nSouth\t4";
+  const gridHtml =
+    "<table><tr><td>One</td><td>Two</td></tr><tr><td>North</td><td></td></tr>" +
+    "<tr><td></td><td></td></tr><tr><td>South</td><td>4</td></tr></table>";
+  const rows = [
+    ["One", "Two"],
+    ["North", ""],
+    ["", ""],
+    ["South", "4"],
+  ];
+  expect(await pasted("Alpha.", grid)).toEqual(["Alpha.", { rows, caption: "" }]);
+  expect(await pasted("Alpha.", grid, gridHtml)).toEqual(["Alpha.", { rows, caption: "" }]);
+  expect(await pasted(String.raw`\section{PrePost.}`, grid)).toBeNull();
+  expect(await pasted(String.raw`\section{PrePost.}`, grid, gridHtml)).toBeNull();
+  // A table that only wraps another one is layout: the inner grid is pasted.
+  const counts = [
+    ["Site", "N"],
+    ["A", "20"],
+    ["B", "30"],
+  ];
+  const inner =
+    "<table><caption>Counts</caption><tr><td>Site</td><td>N</td></tr>" +
+    "<tr><td>A</td><td>20</td></tr><tr><td>B</td><td>30</td></tr></table>";
+  expect(
+    await pasted("Alpha.", "Site\tN\nA\t20\nB\t30", `<table><tr><td>${inner}</td></tr></table>`),
+  ).toEqual(["Alpha.", { rows: counts, caption: "Counts" }]);
+  // Spreadsheet text keeps the links its HTML copy gives its cells.
+  expect(
+    await pasted(
+      "Alpha.",
+      "Source\t42\nOther\t33",
+      '<pre><a href="https://x.org">Source</a>\t42\nOther\t33</pre>',
+    ),
+  ).toEqual([
+    "Alpha.",
+    {
+      rows: [
+        [String.raw`\href{https://x.org}{Source}`, "42"],
+        ["Other", "33"],
+      ],
+      caption: "",
+    },
+  ]);
+  // A quoted cell left open in spreadsheet text is refused, not turned into paragraphs.
+  expect(await pasted("Alpha.", 'Site\tCount\n"New\tYork\t42\nBoston\t23')).toBeNull();
+  // A linked image keeps its alt text and address; a relative address is kept as written.
+  expect(
+    await pasted(
+      "Alpha.",
+      "missing\tNotes\nA\tB",
+      '<table><tr><td><a href="https://x.org"><img alt="missing" src="data:,"></a></td>' +
+        '<td><a href="notes.html">Notes</a></td></tr><tr><td>A</td><td>B</td></tr></table>',
+    ),
+  ).toEqual([
+    "Alpha.",
+    {
+      rows: [
+        [String.raw`\href{https://x.org}{missing}`, String.raw`\href{notes.html}{Notes}`],
+        ["A", "B"],
+      ],
+      caption: "",
+    },
+  ]);
 });
 
 it("pastes a table at its place, on its logical grid, between the text around it", async () => {

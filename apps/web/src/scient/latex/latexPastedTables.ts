@@ -7,7 +7,7 @@ import {
   type Schema,
 } from "@tiptap/pm/model";
 import { latexPastedLinksHtml, latexPastedSliceWithSpaces } from "./latexClipboard";
-import { latexHrefNode } from "./latexInsertion";
+import { LATEX_PASTED_BLOCK, latexPastedLink } from "./latexPastedLinks";
 import {
   escapeText,
   latexVisualTableSource,
@@ -29,9 +29,9 @@ interface PastedTable {
 const MARKER = "";
 
 /**
- * Pasted HTML tables, or else a spreadsheet's text, each at its place: a table where one can go
- * (`tablePlace`, a list's items) and is written exactly, otherwise its caption and rows as lines,
- * cells a tab apart. Null with no table; "ambiguous" for text with two readings.
+ * Pasted HTML tables, or else a spreadsheet's text, each written exactly where a table can go
+ * (`tablePlace`, a list's items), with the text around them. Null with no table; "refused" when
+ * a table would lose its grid or links, or the text has two readings.
  */
 export function latexPastedTableSlice(
   html: string,
@@ -39,11 +39,12 @@ export function latexPastedTableSlice(
   schema: Schema,
   parser: ProseMirrorDOMParser | undefined,
   tablePlace: boolean,
-): Slice | "ambiguous" | null {
+): Slice | "refused" | null {
   const tables: PastedTable[] = [];
   let content = Fragment.empty;
-  if (html.trim()) {
-    const page = new DOMParser().parseFromString(html, "text/html");
+  const page = html.trim() ? new DOMParser().parseFromString(html, "text/html") : null;
+  if (page) {
+    if (!unwrapLayoutTables(page)) return "refused";
     for (const table of page.querySelectorAll("table")) {
       if (table.parentElement?.closest("table")) continue;
       const marker = page.createElement("p");
@@ -62,10 +63,13 @@ export function latexPastedTableSlice(
   const read = tables.length > 0;
   if (!read) {
     const table = tabSeparated(plain);
-    if (!table || table === "ambiguous") return table;
-    tables.push(table);
+    if (!table || table === "refused") return table;
+    const linked = page ? withLinks(table, page.body) : table;
+    if (linked === "refused") return linked;
+    tables.push(linked);
     content = Fragment.from(schema.nodes.paragraph!.create(null, schema.text(MARKER + 0)));
   }
+  let refused = false;
   const place = (fragment: Fragment, holds: boolean): Fragment => {
     const nodes: ProseMirrorNode[] = [];
     fragment.forEach((node) => {
@@ -75,29 +79,36 @@ export function latexPastedTableSlice(
         nodes.push(node.isLeaf ? node : node.copy(place(node.content, inner)));
         return;
       }
-      const pasted = tables[Number(table[1])]!;
-      const written = holds ? tableNode(pasted, schema) : null;
+      // Where a table cannot stand, or would not read back as pasted, nothing is written.
+      const written = holds ? tableNode(tables[Number(table[1])]!, schema) : null;
       if (written) nodes.push(written);
-      else
-        for (const line of [pasted.captionText, ...pasted.text.map(tabbed)]) {
-          const content = [...line];
-          // Tabs after the last text would not be read back.
-          while (content.at(-1)?.text?.trim() === "") content.pop();
-          if (content.length) nodes.push(schema.nodeFromJSON({ type: "paragraph", content }));
-        }
+      else refused = true;
     });
     return Fragment.fromArray(nodes);
   };
   const slice = Slice.maxOpen(place(content, tablePlace));
+  if (refused) return "refused";
   // Parsing HTML drops the spaces where the text around a table joins the destination.
   return read && /\S/u.test(plain)
     ? latexPastedSliceWithSpaces(slice, /^[\t ]*/u.exec(plain)![0], /[\t ]*$/u.exec(plain)![0])
     : slice;
 }
 
-/** A row's cells a tab apart. */
-const tabbed = (row: readonly Inline[]): Inline =>
-  row.flatMap((cell, at) => [...(at ? [{ type: "text", text: "\t" }] : []), ...cell]);
+/**
+ * A table that only wraps another table is layout: its one cell takes its place. False when a
+ * table holds another one beside other cells, where the inner grid cannot be kept.
+ */
+function unwrapLayoutTables(page: Document): boolean {
+  for (;;) {
+    const outer = [...page.querySelectorAll("table")].find(
+      (table) => table.querySelector("table") && !table.parentElement?.closest("table"),
+    );
+    if (!outer) return true;
+    const cell = outer.rows.length === 1 ? outer.rows[0]!.cells : null;
+    if (!cell || cell.length !== 1 || outer.caption) return false;
+    outer.replaceWith(...cell[0]!.childNodes);
+  }
+}
 
 /** The table its pasted source reads as, when that is exactly the pasted rows and caption. */
 function tableNode(table: PastedTable, schema: Schema): ProseMirrorNode | null {
@@ -158,42 +169,33 @@ function pastedTable(table: HTMLTableElement): PastedTable {
   };
 }
 
-const BLOCK =
-  /^(?:ADDRESS|ARTICLE|BLOCKQUOTE|BR|DD|DIV|DL|DT|H[1-6]|HR|LI|OL|P|PRE|SECTION|TABLE|TD|TH|TR|UL)$/u;
-
 /**
- * A cell's text, its paragraphs and lines a space apart; a web or mail link stays a link, its
- * label read the same way and the spaces at its ends outside it.
+ * A cell's text, its paragraphs and lines a space apart and an image by its alt text; a link
+ * stays a link, read as ordinary pasted links are.
  */
 function cellValue(cell: Element): { source: string; text: Inline } {
-  const read = (nodes: NodeListOf<ChildNode>) => {
-    let source = "";
-    const text: JSONContent[] = [];
-    const add = (value: string) => {
-      source += escapeText(value);
-      text.push({ type: "text", text: value });
-    };
-    const visit = (node: Node) => {
-      if (node.nodeType === Node.TEXT_NODE) return add(node.textContent ?? "");
-      if (!(node instanceof Element)) return;
-      const block = BLOCK.test(node.tagName);
-      if (block) add(" ");
-      const href = node.tagName === "A" ? node.getAttribute("href") : null;
-      const inner = href && /^(?:https?|ftp|mailto):/iu.test(href) ? read(node.childNodes) : null;
-      const words = inner?.text.map((part) => part.text ?? "").join("") ?? "";
-      if (href && tidy(words)) {
-        const link = latexHrefNode(href, escapeText(tidy(words)));
-        add(/^\s*/u.exec(words)![0]);
-        source += String(link.attrs!.raw);
-        text.push(link);
-        add(/\s*$/u.exec(words)![0]);
-      } else node.childNodes.forEach(visit);
-      if (block) add(" ");
-    };
-    nodes.forEach(visit);
-    return { source, text };
+  let source = "";
+  const text: JSONContent[] = [];
+  const add = (value: string) => {
+    source += escapeText(value);
+    text.push({ type: "text", text: value });
   };
-  const { source, text } = read(cell.childNodes);
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) return add(node.textContent ?? "");
+    if (!(node instanceof Element)) return;
+    if (node.tagName === "IMG") return add(node.getAttribute("alt") ?? "");
+    const block = LATEX_PASTED_BLOCK.test(node.tagName);
+    if (block) add(" ");
+    const link = latexPastedLink(node);
+    if (link) {
+      add(link.lead);
+      source += String(link.node.attrs!.raw);
+      text.push(link.node);
+      add(link.trail);
+    } else node.childNodes.forEach(visit);
+    if (block) add(" ");
+  };
+  cell.childNodes.forEach(visit);
   return { source: tidy(source), text: tidyInline(text) };
 }
 
@@ -220,24 +222,84 @@ function tidyInline(nodes: readonly JSONContent[]): Inline {
 const tidy = (value: string) => value.replace(/\s+/gu, " ").trim();
 
 /**
- * Plain text as a spreadsheet writes it: cells a tab apart, rows a line apart, and a cell holding
- * a tab, a line break or a quote in quotes, its quotes doubled. A grid has the same number of
- * cells in every row and a tab after text somewhere: tabs only before the text are indentation.
- * Null for other text; "ambiguous" when the text is a grid only if its quotes are read as text.
+ * Plain text as a spreadsheet writes it: cells a tab apart, rows a line apart, quoted cells with
+ * doubled quotes, the same number of cells in each row and a tab after text somewhere. Null for
+ * other text; "refused" for a grid only with its quotes read as text, or a quoted cell left open.
  */
-function tabSeparated(plain: string): PastedTable | "ambiguous" | null {
+function tabSeparated(plain: string): PastedTable | "refused" | null {
   const value = plain.replace(/\r\n?/gu, "\n").replace(/\n$/u, "");
   const grid = (rows: readonly (readonly string[])[] | null) =>
     !!rows &&
     rows.every((row) => row.length >= 2 && row.length === rows[0]!.length) &&
     rows.some((row) => row.slice(0, -1).some((cell) => cell.trim()));
   const rows = spreadsheetCells(value, true);
-  if (!grid(rows)) return grid(spreadsheetCells(value, false)) ? "ambiguous" : null;
+  if (!grid(rows))
+    return grid(spreadsheetCells(value, false)) || (!rows && /\S\t/u.test(value))
+      ? "refused"
+      : null;
   // A cell's lines are a space apart, as in a pasted HTML cell.
   const text = rows!.map((row) => row.map((cell) => tidy(cell)));
   return {
     cells: text.map((row) => row.map((cell) => escapeText(cell))),
     text: text.map((row) => row.map((cell) => (cell ? [{ type: "text", text: cell }] : []))),
+    caption: "",
+    captionText: [],
+  };
+}
+
+/**
+ * The spreadsheet text's grid with the links its HTML copy gives the cells, read as ordinary
+ * pasted links are. "refused" when that copy does not read as the same grid.
+ */
+function withLinks(table: PastedTable, body: HTMLElement): PastedTable | "refused" {
+  const links: JSONContent[] = [];
+  const labels: string[] = [];
+  let value = "";
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) value += node.textContent ?? "";
+    if (!(node instanceof Element)) return;
+    if (node.tagName === "BR") value += "\n";
+    const link = latexPastedLink(node);
+    if (link) {
+      value += `${link.lead}${String.fromCharCode(0xe100 + links.length)}${link.trail}`;
+      links.push(link.node);
+      labels.push(link.label);
+    } else node.childNodes.forEach(visit);
+    if (LATEX_PASTED_BLOCK.test(node.tagName) && !value.endsWith("\n")) value += "\n";
+  };
+  body.childNodes.forEach(visit);
+  if (!links.length) return table;
+  if (links.length > 256) return "refused";
+  const rows = spreadsheetCells(value.replace(/\r\n?/gu, "\n").replace(/^\n+|\n+$/gu, ""), true);
+  const shown = (cell: string) =>
+    tidy(cell.replace(/[\ue100-\ue1ff]/gu, (at) => labels[at.charCodeAt(0) - 0xe100]!));
+  const plainText = (cell: Inline) => cell.map((node) => node.text ?? "").join("");
+  if (
+    rows?.length !== table.text.length ||
+    rows.some(
+      (row, at) =>
+        row.length !== table.text[at]!.length ||
+        row.some((cell, column) => shown(cell) !== plainText(table.text[at]![column]!)),
+    )
+  )
+    return "refused";
+  const cells = rows.map((row) =>
+    row.map((cell) => {
+      const parts = cell.split(/([\ue100-\ue1ff])/u);
+      const text = parts.map((part, at) =>
+        at % 2 ? links[part.charCodeAt(0) - 0xe100]! : { type: "text", text: part },
+      );
+      const source = parts
+        .map((part, at) =>
+          at % 2 ? String(links[part.charCodeAt(0) - 0xe100]!.attrs!.raw) : escapeText(part),
+        )
+        .join("");
+      return { source: tidy(source), text: tidyInline(text) };
+    }),
+  );
+  return {
+    cells: cells.map((row) => row.map((cell) => cell.source)),
+    text: cells.map((row) => row.map((cell) => cell.text)),
     caption: "",
     captionText: [],
   };

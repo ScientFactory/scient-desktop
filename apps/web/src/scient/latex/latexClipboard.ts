@@ -5,11 +5,10 @@ import {
 } from "@scientfactory/scient-document";
 import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { latexSourceLineEnding } from "./latexBlockConversion";
-import { latexHrefNode } from "./latexInsertion";
 import { activeLatexSource } from "./latexLiteral";
 import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
+import { latexPastedLink } from "./latexPastedLinks";
 import {
-  escapeText,
   isLatexBodyDefinition,
   isLatexMovablePiece,
   isLatexRetainedPiece,
@@ -175,21 +174,19 @@ function latexPastedPackages(bytes: string, setupSource: string): Set<string> {
   ]);
 }
 
-const pastedText = (element: Element) => (element.textContent ?? "").replace(/\s+/gu, " ").trim();
-
-/** HTML from another app with each web or mail link as the link Insert › Link writes. */
+/** HTML from another app with each link as the link Insert › Link writes. */
 export function latexPastedLinksHtml(html: string): string {
   const page = new DOMParser().parseFromString(html, "text/html");
-  const links = [...page.querySelectorAll("a[href]")].filter(
-    (link) => /^(?:https?|ftp|mailto):/iu.test(link.getAttribute("href")!) && pastedText(link),
-  );
+  const links = [...page.querySelectorAll("a[href]")].flatMap((link) => {
+    const read = latexPastedLink(link);
+    return read ? [{ link, read }] : [];
+  });
   if (!links.length) return html;
-  for (const link of links) {
-    const node = latexHrefNode(link.getAttribute("href")!, escapeText(pastedText(link)));
+  for (const { link, read } of links) {
     const span = page.createElement("span");
     span.setAttribute("data-latex-command", "");
-    for (const [name, value] of Object.entries(node.attrs!)) span.setAttribute(name, value);
-    link.replaceWith(span);
+    for (const [name, value] of Object.entries(read.node.attrs!)) span.setAttribute(name, value);
+    link.replaceWith(read.lead, span, read.trail);
   }
   return page.body.innerHTML;
 }
