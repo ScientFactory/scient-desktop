@@ -500,7 +500,8 @@ function literalSettings(preamble: string) {
     ["lstset", new Map()],
     ["fvset", new Map()],
   ]);
-  const styles = new Map<string, Map<string, string> | null>();
+  // listings settings and style definitions in order: a style applies as defined when used.
+  const listings: { style: string | null; values: Map<string, string> | null }[] = [];
   let unread = "",
     cursor = 0,
     depth = 0;
@@ -533,9 +534,10 @@ function literalSettings(preamble: string) {
     cursor = range?.end ?? at;
     const values = entries && new Map([...entries].map(([key, entry]) => [key, entry.value]));
     if (name === "lstdefinestyle") {
-      if (style) styles.set(clean.slice(style.from, style.to).trim(), values);
+      if (style) listings.push({ style: clean.slice(style.from, style.to).trim(), values });
       continue;
     }
+    if (name === "lstset") listings.push({ style: null, values });
     const key = language
       ? `${name}[${clean.slice(language.from, language.to).trim().toLowerCase()}]`
       : name;
@@ -544,7 +546,7 @@ function literalSettings(preamble: string) {
     read.set(key, values ? target : null);
   }
   unread += clean.slice(cursor);
-  return { read, styles, unread };
+  return { read, listings, unread };
 }
 
 /** Commands in a document body that set code options, with their arguments. */
@@ -623,33 +625,7 @@ function literalState(
       .map((entry) => entry.settings),
   ];
   const own = [...local].map(([key, entry]) => [key, entry.value] as const);
-  if (family === "listings") {
-    const state = (
-      entries: Iterable<readonly [string, string]>,
-      depth: number,
-    ): "source" | "locked" | null => {
-      let result: "source" | "locked" | null = null;
-      for (const [key, value] of entries) {
-        result = worse(result, optionState(ACTIVE_KEYS.listings, key, value));
-        if (key !== "style") continue;
-        const styles = layers.flatMap((layer) =>
-          layer.styles.has(value.trim()) ? [layer.styles.get(value.trim())] : [],
-        );
-        if (!styles.length || depth > 8) result = worse(result, "locked");
-        for (const style of styles)
-          result = worse(result, style ? state(style, depth + 1) : "locked");
-      }
-      return result;
-    };
-    return layers.reduce<"source" | "locked" | null>(
-      (result, layer) => {
-        const defaults = layer.read.get("lstset");
-        const unread = unreadState(UNREAD_KEYS.listings, layer.unread);
-        return worse(result, worse(unread, defaults ? state(defaults, 0) : "locked"));
-      },
-      state(own, 0),
-    );
-  }
+  if (family === "listings") return listingsState(layers, own);
   const minted = family === "minted";
   const name = language.toLowerCase();
   // minted: a language's settings override the global ones, inline ones override both.
@@ -676,6 +652,56 @@ function literalState(
       worse(result, unread),
     );
   }, null);
+}
+
+/**
+ * listings settings resolved in order, a style as defined where it is used. A style reached
+ * again through itself, or too much expansion, opens the code as source; an unknown or
+ * unreadable one locks it, as does a style named where Visual does not read settings.
+ */
+function listingsState(
+  layers: readonly ReturnType<typeof literalSettings>[],
+  own: readonly (readonly [string, string])[],
+): "source" | "locked" | null {
+  const styles = new Map<string, Map<string, string> | null>();
+  let result: "source" | "locked" | null = null;
+  let budget = 1000;
+  const apply = (
+    entries: Iterable<readonly [string, string]>,
+    into: Map<string, string>,
+    chain: readonly string[],
+  ) => {
+    for (const [key, value] of entries) {
+      if (key !== "style") into.set(key, value);
+      else if (chain.includes(value.trim()) || --budget < 0) result = worse(result, "source");
+      else {
+        const style = styles.get(value.trim());
+        if (style) apply(style, into, [...chain, value.trim()]);
+        else result = worse(result, "locked");
+      }
+    }
+  };
+  const stateOf = (options: ReadonlyMap<string, string>) =>
+    [...options].reduce<"source" | "locked" | null>(
+      (state, [key, value]) => worse(state, optionState(ACTIVE_KEYS.listings, key, value)),
+      null,
+    );
+  const options = new Map<string, string>();
+  for (const layer of layers) {
+    for (const entry of layer.listings)
+      if (entry.style !== null) styles.set(entry.style, entry.values);
+      else if (entry.values) apply(entry.values, options, []);
+      else result = worse(result, "locked");
+    result = worse(result, unreadState(UNREAD_KEYS.listings, layer.unread));
+    // A style named in text not read as settings, such as a macro's body, may apply.
+    for (const named of layer.unread.matchAll(/\bstyle\s*=\s*\{?\s*([^,{}\s]+)/gu)) {
+      const reached = new Map<string, string>();
+      apply([["style", named[1]!]], reached, []);
+      result = worse(result, stateOf(reached));
+    }
+  }
+  apply(own, options, []);
+  return worse(result, stateOf(options));
 }
 
 /** Whether inline code must stay locked: TeX may be active in it; see `literalState`. */

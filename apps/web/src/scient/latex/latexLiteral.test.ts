@@ -440,6 +440,57 @@ describe("review findings", () => {
     lockedCode(source, (content) => content.content![2]!);
   });
 
+  // Re-check R7: a macro that sets options or selects a style, through another macro too.
+  it.each([
+    ["\\newcommand{\\activate}{\\lstset{style=demo}}", "\\activate"],
+    ["\\newcommand{\\inner}{\\lstset{style=demo}}\\newcommand{\\activate}{\\inner}", "\\activate"],
+    ["\\newcommand{\\activate}{\\lstset{escapechar=@}}", "\\activate"],
+  ])("follows code settings in %s called as %s", (preamble, call) => {
+    const settings = `\\usepackage{listings}\n\\lstdefinestyle{demo}{escapechar=@}\n\\lstdefinestyle{cut}{firstline=2}\n${preamble}`;
+    const code = "\\begin{lstlisting}\n@\\textbf{hi}@\nshown\n\\end{lstlisting}";
+    lockedCode(document(`${call}\n\n${code}`, settings), (content) =>
+      walk(content).find((node) => node.attrs?.sourceMeta?.literal === true)!,
+    );
+    expect(
+      save(document(`${call}\n\nA \\lstinline|@\\textbf{hi}@| B.`, settings), (content) => {
+        walk(content).find((node) => node.attrs?.name === "verb")!.attrs!.argument =
+          "@\\textbf{hi@";
+      }),
+    ).toBeNull();
+    // A style with a line filter opens the code as source.
+    const filtered = document(
+      `${call.replace("demo", "cut")}\n\n${code}`,
+      settings.replace("{style=demo}", "{style=cut}").replace("{escapechar=@}}", "{firstline=2}}"),
+    );
+    expect(walk(project(filtered).content).some((node) => node.attrs?.sourceMeta?.literal)).toBe(
+      false,
+    );
+    expect(save(filtered, () => {})).toBe(filtered);
+  });
+
+  // Re-check R8: styles resolve as defined where they are used, and a cycle cannot stop opening.
+  it("resolves redefined styles in order and opens a cycle as source", () => {
+    const redefined = document(
+      "\\lstdefinestyle{a}{basicstyle=\\small}\n\\lstdefinestyle{b}{style=a}\n\\lstdefinestyle{b}{basicstyle=\\large}\n\\lstdefinestyle{a}{style=b}\n\\lstset{style=a}\n\n\\begin{lstlisting}\nhello\n\\end{lstlisting}",
+      "\\usepackage{listings}",
+    );
+    const code = walk(project(redefined).content).find((node) => node.attrs?.sourceMeta?.literal)!;
+    expect(code.attrs!.sourceMeta.codeLocked).toBeUndefined();
+    expect(
+      save(redefined, (content) => {
+        walk(content).find((node) => node.attrs?.sourceMeta?.literal)!.attrs!.body = "bye";
+      }),
+    ).toBe(redefined.replace("hello", "bye"));
+    const cycle = document(
+      "\\lstdefinestyle{a}{style=b}\\lstdefinestyle{b}{style=a}\\lstset{style=a}\n\n\\begin{lstlisting}\nhello\n\\end{lstlisting}",
+      "\\usepackage{listings}",
+    );
+    expect(walk(project(cycle).content).some((node) => node.attrs?.sourceMeta?.literal)).toBe(
+      false,
+    );
+    expect(save(cycle, () => {})).toBe(cycle);
+  });
+
   it("resolves minted settings for the code's own language", () => {
     const settings =
       "\\usepackage{minted}\n\\setminted[python]{mathescape=true}\\setminted[ruby]{mathescape=false}";
