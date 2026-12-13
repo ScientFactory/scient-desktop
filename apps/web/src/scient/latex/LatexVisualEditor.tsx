@@ -333,7 +333,7 @@ import { positionEquationNumbers } from "./mathEquationNumbers";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
-import { latexPreambleEnd } from "./latexSourceSyntax";
+import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
 import { LatexFigureToolbar } from "./LatexFigureToolbar";
@@ -3058,10 +3058,16 @@ function LatexRichPreviewView({
     return () => element.removeEventListener("scient-latex-pagination-table", paginate);
   }, [longtable]);
   const tableLayout = (sourceMeta?.tableLayout ?? []) as (LatexTableCellLayout | null)[][];
+  // Cells whose source the field cannot hold render read-only; the rest of the table stays editable.
+  const lockedTableCells = (sourceMeta?.lockedCells ?? null) as (string | null)[][] | null;
+  const tableCellLocked = (row: number, column: number) =>
+    typeof lockedTableCells?.[row]?.[column] === "string";
   const tableCells = rows.flatMap((row, r) =>
     row.flatMap((_cell, c) => {
       const layout = tableLayout[r]?.[c];
-      return !layout || (layout.row === r && layout.column === c) ? [{ row: r, column: c }] : [];
+      return (!layout || (layout.row === r && layout.column === c)) && !tableCellLocked(r, c)
+        ? [{ row: r, column: c }]
+        : [];
     }),
   );
   const tableNumber = useLatexReferenceState(kind === "table" ? editor : null, (current) => {
@@ -3188,7 +3194,10 @@ function LatexRichPreviewView({
       if (!current || !Array.isArray(current.attrs.rows)) return;
       const nextRows = (current.attrs.rows as string[][]).map((row, rowIndex) =>
         row.map((value, columnIndex) =>
-          tableSelectionContains(selection, rowIndex, columnIndex) ? "" : value,
+          tableSelectionContains(selection, rowIndex, columnIndex) &&
+          !tableCellLocked(rowIndex, columnIndex)
+            ? ""
+            : value,
         ),
       );
       const before = editor.state.doc;
@@ -4772,7 +4781,13 @@ function LatexRichPreviewView({
                               }
                             : {}),
                         };
-                        const content = tableEditable ? (
+                        const content = tableCellLocked(rowIndex, cellIndex) ? (
+                          <LatexProsePreview
+                            source={latexWithoutComments(cell)}
+                            editor={editor}
+                            rootSource={tablePreamble}
+                          />
+                        ) : tableEditable ? (
                           <LatexInlineField
                             owner={editor}
                             extensions={inlineFieldExtensions}

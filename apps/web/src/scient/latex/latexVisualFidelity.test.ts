@@ -95,14 +95,27 @@ describe("comments inside nested fields", () => {
     expect(locked(firstBlock(source))).toBe(true);
   });
 
-  it("locks a table whose cell continues after a comment", () => {
+  it("locks only the table cell that continues after a comment", () => {
     for (const cell of [
       "Beta% note\nnext $x$",
       "Beta% note\n\\textbf{next}",
       "Beta% note\nnext% note2\nmore",
     ]) {
       const source = document(`\\begin{tabular}{ll}${cell} & B\\\\\\end{tabular}`);
-      expect(locked(firstBlock(source))).toBe(true);
+      const block = firstBlock(source);
+      expect(block.attrs?.editable).toBe(true);
+      expect(block.attrs?.cellRanges[0][0]).toBeNull();
+      expect(block.attrs?.sourceMeta.lockedCells[0][0]).toBe(cell);
+      expect(
+        edit(source, (node) => {
+          node.attrs!.rows[0][1] = fieldValue(node.attrs!.rows[0][1], (text) => `${text}X`);
+        }),
+      ).toBe(source.replace("B\\\\", "BX\\\\"));
+      expect(
+        edit(source, (node) => {
+          node.attrs!.rows[0][0] = "Beta";
+        }),
+      ).toBeNull();
     }
   });
 

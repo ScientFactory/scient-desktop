@@ -208,3 +208,59 @@ Other & 3 & 4 \\
     expect(changed).toBe(source.replace("Before the table.", "Before the table. More."));
   });
 });
+
+describe("cells the field cannot edit", () => {
+  const lockedCells = [
+    ["an unknown command", r`\cmd{dpkg -l}`],
+    ["a nested tabular", r`\begin{tabular}{@{}c@{}}a\\b\end{tabular}`],
+    ["\\makecell", r`\makecell{Two\\lines}`],
+    ["a comment inside the text", "Beta% note\n  next"],
+    ["a box command", r`\vtop{\hbox{\strut MTX}\hbox{\strut Dex}}`],
+  ] as const;
+  it.each(lockedCells)("opens the table and locks only the cell with %s", (_name, cell) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const body = [
+        "\\begin{tabular}{lll}",
+        "\\hline",
+        `Name & ${cell} & Value\\\\`,
+        "\tOther & Plain & 12\\\\",
+        "\\end{tabular}",
+      ].join(eol);
+      const source = document(body, "\\usepackage{makecell}", eol);
+      const { table } = open(source);
+      expect(table.attrs?.sourceMeta.lockedCells[0][1]).toBe(cell);
+      expect(table.attrs?.cellRanges[0][1]).toBeNull();
+      expect(typeInCell(source, 0, 2)).toBe(source.replace("Value", "ValueX"));
+      expect(typeInCell(source, 1, 1)).toBe(source.replace("Plain", "PlainX"));
+      expect(typeInCell(source, 0, 0)).toBe(source.replace("Name", "NameX"));
+      // The locked cell's value is never written back.
+      expect(
+        edit(source, (node) => {
+          node.attrs!.rows[0][1] = "";
+        }),
+      ).toBeNull();
+      // Row controls keep the locked cell's bytes.
+      expect(
+        control(
+          source,
+          { kind: "row", operation: "insert-after" },
+          {
+            firstRow: 1,
+            lastRow: 1,
+            firstColumn: 0,
+            lastColumn: 0,
+          },
+        ),
+      ).toBe(source.replace(`12\\\\${eol}`, `12\\\\${eol}\t &  & \\\\${eol}`));
+    }
+  });
+
+  it("shows a short row's missing cells empty and locked", () => {
+    const body = "\\begin{tabular}{lll}\nA & B & C\\\\\nD\\\\\n\\end{tabular}";
+    const source = document(body);
+    const { table } = open(source);
+    expect(table.attrs?.rows[1]).toEqual(["D", "", ""]);
+    expect(table.attrs?.sourceMeta.lockedCells[1]).toEqual([null, "", ""]);
+    expect(typeInCell(source, 1, 0)).toBe(source.replace("D\\\\", "DX\\\\"));
+  });
+});

@@ -2749,6 +2749,8 @@ function parseSpannedTable(
   const sources: ({ raw: string; display: string; from: number; to: number } | null)[][] = rows.map(
     (row) => row.map(() => null),
   );
+  // A cell the one-line field cannot hold opens locked; its source is never rewritten.
+  const locked: (string | null)[][] = rows.map((row) => row.map(() => null));
   const rules = Array.from({ length: count + 1 }, () => Array.from({ length: width }, () => false));
   const ruleKinds = Array.from({ length: count + 1 }, () =>
     Array.from({ length: width }, () => undefined as LatexTableRule | undefined),
@@ -2864,8 +2866,9 @@ function parseSpannedTable(
         background = latexColorCss(color.source, documentColors);
         from = color.next;
       }
-      const editable = editableTableCell(raw.slice(from, to), from, true);
-      if (!editable) return null;
+      const editable =
+        editableTableCell(raw.slice(from, to), from, true) ??
+        ({ display: raw.slice(from, to).trim(), from, to, locked: true } as const);
       const geometry: LatexTableCellLayout = {
         row: rowIndex,
         column,
@@ -2888,15 +2891,41 @@ function parseSpannedTable(
       }
       rows[rowIndex]![column] = editable.display;
       const offset = body.from + slice.from + rawOffset;
-      ranges[rowIndex]![column] = {
-        from: offset + editable.from,
-        to: offset + editable.to,
-        original: editable.display,
+      if ("locked" in editable) locked[rowIndex]![column] = editable.display;
+      else
+        ranges[rowIndex]![column] = {
+          from: offset + editable.from,
+          to: offset + editable.to,
+          original: editable.display,
+        };
+      sources[rowIndex]![column] = {
+        raw,
+        display: editable.display,
+        from: editable.from,
+        to: editable.to,
       };
-      sources[rowIndex]![column] = { raw, ...editable };
       column += colSpan;
     }
-    if (column !== width) return null;
+    // TeX leaves the missing cells of a short row empty. They stay empty here:
+    // filling one would need a new separator.
+    for (; column < width; column++) {
+      if (layout[rowIndex]![column]) continue;
+      layout[rowIndex]![column] = {
+        row: rowIndex,
+        column,
+        rowSpan: 1,
+        colSpan: 1,
+        alignment: columns[column]!.alignment,
+        top: false,
+        bottom: false,
+        left: columns[column]!.left,
+        right: columns[column]!.right,
+        background: colors[rowIndex] ?? null,
+        ruleColor,
+        justified: columns[column]!.justified,
+      };
+      locked[rowIndex]![column] = "";
+    }
   }
   for (const [rowIndex, row] of layout.entries()) {
     for (const [column, cell] of row.entries()) {
@@ -2927,6 +2956,7 @@ function parseSpannedTable(
   }
   return {
     layout,
+    locked: locked.some((row) => row.some((cell) => cell !== null)) ? locked : null,
     parsedRows: rows.map((row, index) => ({
       rows: row,
       ranges: ranges[index]!,
@@ -3049,37 +3079,48 @@ function parseTablePreview(
     /\\(?:multicolumn|multirow|rowcolor|cellcolor|cline|cmidrule|morecmidrules|addlinespace|specialrule|hhline|noalign|arrayrulecolor)\b|\\(?:toprule|midrule|bottomrule)\s*\[/u.test(
       body.source,
     ) || /\\columncolor\b/u.test(body.columnSpec);
-  const spanned = needsSpans ? parseSpannedTable(body, setup.colors) : null;
+  let spanned = needsSpans ? parseSpannedTable(body, setup.colors) : null;
   if (needsSpans && !spanned) return null;
-  const parsedRows =
-    spanned?.parsedRows ??
-    splitTable(body.source, "row")
-      .map((row) => {
-        const cells = splitTable(row.source, "cell");
-        const editableCells = cells.map((cell) =>
-          editableTableCell(cell.source, body.from + row.from + cell.from, true),
-        );
-        return {
-          rows: cells.map(
-            (cell, index) => editableCells[index]?.display ?? exactMetadataSource(cell.source),
-          ),
-          sources: cells.map((cell) => {
-            const clean = cell.source
-              .trim()
-              .replace(TABLE_RULE_PREFIX, "")
-              .replace(TABLE_RULE_SUFFIX, "")
-              .trim();
-            const core = editableTableCell(clean, 0, true);
-            return core ? { raw: clean, ...core } : null;
-          }),
-          ranges: editableCells.map((cell) =>
-            cell ? { from: cell.from, to: cell.to, original: cell.display } : null,
-          ),
-          end: body.from + row.next,
-          terminated: row.to < body.source.length,
-        };
-      })
-      .filter((row) => row.terminated || row.rows.some(Boolean));
+  const plainRows = spanned
+    ? null
+    : splitTable(body.source, "row")
+        .map((row) => {
+          const cells = splitTable(row.source, "cell");
+          const editableCells = cells.map((cell) =>
+            editableTableCell(cell.source, body.from + row.from + cell.from, true),
+          );
+          return {
+            rows: cells.map(
+              (cell, index) => editableCells[index]?.display ?? exactMetadataSource(cell.source),
+            ),
+            sources: cells.map((cell) => {
+              const clean = cell.source
+                .trim()
+                .replace(TABLE_RULE_PREFIX, "")
+                .replace(TABLE_RULE_SUFFIX, "")
+                .trim();
+              const core = editableTableCell(clean, 0, true);
+              return core ? { raw: clean, ...core } : null;
+            }),
+            ranges: editableCells.map((cell) =>
+              cell ? { from: cell.from, to: cell.to, original: cell.display } : null,
+            ),
+            end: body.from + row.next,
+            terminated: row.to < body.source.length,
+          };
+        })
+        .filter((row) => row.terminated || row.rows.some(Boolean));
+  // A plain grid with a cell the field cannot hold, or with a short row, opens
+  // with only those cells locked.
+  if (
+    plainRows &&
+    !plainRows.every(
+      (row) =>
+        row.rows.length === plainRows[0]!.rows.length && row.ranges.every((cell) => cell !== null),
+    )
+  )
+    spanned = parseSpannedTable(body, setup.colors);
+  const parsedRows = spanned?.parsedRows ?? plainRows!;
   const rows = parsedRows.map((row) => row.rows);
   const width = Math.max(0, ...rows.map((row) => row.length));
   if (rows.length === 0 || width === 0 || width > 20 || rows.length * width > 20_000) return null;
@@ -3142,6 +3183,7 @@ function parseTablePreview(
         ? {
             preserveStructure: spanned !== null,
             tableLayout: spanned?.layout ?? null,
+            lockedCells: spanned?.locked ?? null,
             originalCells: parsedRows.map((row) => row.sources),
             originalHasHeader: hasHeader,
             captionRange: captionCell
@@ -6227,6 +6269,11 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         if (row.length !== ranges[rowIndex]?.length) return null;
         for (const [cellIndex, value] of row.entries()) {
           const range = ranges[rowIndex][cellIndex];
+          const locked = sourceMeta.lockedCells?.[rowIndex]?.[cellIndex];
+          if (range === null && typeof locked === "string") {
+            if (value !== locked) return null;
+            continue;
+          }
           if (range === null && value === "") continue;
           if (
             !range ||
@@ -6357,6 +6404,12 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         return null;
       for (const [cellIndex, value] of row.entries()) {
         const range = rowRanges[cellIndex];
+        const locked = sourceMeta.lockedCells?.[rowIndex]?.[cellIndex];
+        if (range === null && typeof locked === "string") {
+          // A locked cell has no field; its source is kept exactly.
+          if (value !== locked) return null;
+          continue;
+        }
         if (range === null && sourceMeta.preserveStructure === true && value === "") continue;
         if (
           !hasFields(range, { from: "number", to: "number", original: "string" }) ||

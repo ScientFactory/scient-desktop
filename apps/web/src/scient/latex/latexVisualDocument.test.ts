@@ -641,9 +641,15 @@ Text
 Value & \\unsupported{x^2} \\\\
 \\end{tabular}`);
     const projection = projectLatexVisualDocument(source);
-    expect(projection.blocks[0]!.node.type).toBe("latexRawBlock");
-    expect(projection.blocks[0]!.editable).toBe(false);
-    expect(edit(source, [paragraph("replacement")])).toBeNull();
+    const table = projection.blocks[0]!.node;
+    expect(table.attrs?.kind).toBe("table");
+    expect(table.attrs?.cellRanges[1][1]).toBeNull();
+    expect(table.attrs?.sourceMeta.lockedCells[1][1]).toBe("\\unsupported{x^2}");
+    const changed = structuredClone(projection.content.content!);
+    changed[0]!.attrs!.rows[1][1] = "x";
+    expect(edit(source, changed)).toBeNull();
+    changed[0]!.attrs!.rows[1] = ["ValueX", "\\unsupported{x^2}"];
+    expect(edit(source, changed)?.source).toBe(source.replace("Value &", "ValueX &"));
   });
 
   it("does not interpret a commented environment end or a verbatim document end", () => {
