@@ -1674,6 +1674,15 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   color: var(--scient-latex-url-color, inherit);
   overflow-wrap: anywhere;
 }
+/* hyperref frames links in the PDF unless they are coloured or hidden. */
+.scient-latex-visual-command[data-link="internal"] > button {
+  outline: 1px solid var(--scient-latex-link-frame, transparent);
+  outline-offset: 1px;
+}
+.scient-latex-visual-command[data-link="url"] > button {
+  outline: 1px solid var(--scient-latex-url-frame, transparent);
+  outline-offset: 1px;
+}
 .scient-latex-visual-command[data-anchor] > button {
   color: inherit;
 }

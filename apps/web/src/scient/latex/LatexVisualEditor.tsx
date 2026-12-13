@@ -1970,6 +1970,7 @@ function LatexInlineCommandView({
       data-equation-reference={!!equationReference || undefined}
       data-statement-label={statementLabel || undefined}
       data-prose-command={isLink || name === "footnote" || name === "hypertarget" || undefined}
+      data-link={isExternalLink ? "url" : isLink ? "internal" : undefined}
       data-footnote-editor={(name === "footnote" && textEditing) || undefined}
       data-anchor={name === "hypertarget" || undefined}
       data-citation={!!citationTargets || undefined}
@@ -10097,6 +10098,8 @@ function LatexVisualEditorReady(
     "--scient-latex-link-color": documentLinks.link,
     "--scient-latex-citation-color": documentLinks.citation,
     "--scient-latex-url-color": documentLinks.url,
+    "--scient-latex-link-frame": documentLinks.linkFrame,
+    "--scient-latex-url-frame": documentLinks.urlFrame,
     ...Object.fromEntries(
       Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(
         ([name, [size, baseline]]) => [

@@ -224,3 +224,25 @@ it.each([1200, 540, 300])(
     expect(latest).toBe(doc(`${words}\n\n${words}`));
   },
 );
+
+it.each([
+  ["", "rgb(0, 255, 255)"],
+  ["[colorlinks]", null],
+  ["[hidelinks]", null],
+])("a link takes hyperref's frame%s as in the PDF", async (options, frame) => {
+  await using stack = new AsyncDisposableStack();
+  const { container } = await mount(
+    stack,
+    doc("See \\href{https://example.org}{the site} now.", `\\usepackage${options}{hyperref}\n`),
+  );
+  const link = await vi.waitFor(() => {
+    const found = container.querySelector<HTMLElement>('[data-link="url"] > button');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  const style = getComputedStyle(link);
+  if (frame) {
+    expect(style.outlineStyle).toBe("solid");
+    expect(style.outlineColor).toBe(frame);
+  } else expect(style.outlineColor).toBe("rgba(0, 0, 0, 0)");
+});
