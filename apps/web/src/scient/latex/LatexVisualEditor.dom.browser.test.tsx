@@ -940,8 +940,9 @@ describe("writing editor source transactions", () => {
       ["Document author", "Ann", false],
       ["Document affiliation", "Lab", true],
       ["Document author", "Bo", false],
-      ["Document date", fields.at(-1)!.value, false],
     ]);
+    // REVTeX prints no date unless one is declared.
+    expect(block.querySelector("textarea[aria-label='Document date']")).toBeNull();
     // The keyword list is drawn where it stands, after the title block.
     const keywords = _fixture.container.querySelector<HTMLTextAreaElement>(
       ".scient-latex-keywords textarea",
