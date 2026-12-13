@@ -150,6 +150,8 @@ export const LatexMathField = forwardRef<
     readonly onChange: (
       value: string,
       baseline: string,
+      /** The field's spelling after the caret where the user edited, when known. */
+      rest: string | null,
     ) => { readonly accepted: boolean; readonly value: string };
     readonly onFocus: () => void;
     readonly onContextChange?: (context: MathArrayContext | null) => void;
@@ -228,9 +230,14 @@ export const LatexMathField = forwardRef<
   /** The field's serialization of `lastAcknowledged`, read when that value was loaded. */
   const baseline = useRef(value);
   const dirty = useRef(false);
-  const fieldSource = (math: MathfieldElement) =>
+  /**
+   * The field's spelling after the caret where the user edited since the last publication: the
+   * shortest one read, which no edit since then changed; null when an edit's place is unknown.
+   */
+  const editRest = useRef<string | null>(null);
+  const fieldSource = (math: MathfieldElement, from = 0) =>
     mathTextFormattingSource(
-      math.getValue("latex-without-placeholders"),
+      math.getValue(from, math.lastOffset, "latex-without-placeholders"),
       initialMacros.current,
       completionContext.current.source,
       currentConfiguration.current.value,
@@ -532,6 +539,8 @@ export const LatexMathField = forwardRef<
         );
       }
       dirty.current = recovered !== lastAcknowledged.current;
+      // A recovered draft's edits have no known place.
+      editRest.current = null;
       if (!dirty.current) baseline.current = fieldSource(math);
       refreshMathFieldAccessibleLabel(math);
       reportDraft(draftId, dirty.current);
@@ -638,7 +647,7 @@ export const LatexMathField = forwardRef<
         // Keep the live field intact when the parent acknowledges this projection.
         const source = fieldSource(math);
         const previousAcknowledged = lastAcknowledged.current;
-        const result = change.current(source, baseline.current);
+        const result = change.current(source, baseline.current, editRest.current);
         if (result.accepted) {
           lastAcknowledged.current = result.value;
           baseline.current = source;
@@ -659,6 +668,15 @@ export const LatexMathField = forwardRef<
         selectionContinuation = null;
         refreshFormatting.current();
         revealCaret();
+        const rest = math.selectionIsCollapsed ? fieldSource(math, math.position) : null;
+        const placed = rest !== null && fieldSource(math).endsWith(rest) ? rest : null;
+        editRest.current = !dirty.current
+          ? placed
+          : placed === null || editRest.current === null
+            ? null
+            : placed.length < editRest.current.length
+              ? placed
+              : editRest.current;
         dirty.current = true;
         reportDraft(draftId, true);
         publication.schedule(publish);

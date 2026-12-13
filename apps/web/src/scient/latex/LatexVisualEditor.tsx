@@ -1653,8 +1653,16 @@ function LatexMathView({
           editor.view.focus();
           return true;
         }}
-        onChange={(tex, baseline) => {
+        onChange={(tex, baseline, rest) => {
           const published = mathEnvironmentBody(tex, attributes.environment);
+          // The caret's place in the body: the environment's closing follows it in the field.
+          const closing = latexDisplayMathKind(attributes.environment)?.field?.closing ?? "";
+          const restBody =
+            rest === null || published === tex
+              ? rest
+              : rest.endsWith(closing)
+                ? rest.slice(0, rest.length - closing.length).trimEnd()
+                : null;
           const position = getPos();
           // A late publication from a view the document has since replaced
           // must not write through its stale position.
@@ -1664,6 +1672,7 @@ function LatexMathView({
             String((live?.type === node.type ? live : node).attrs.tex ?? ""),
             mathEnvironmentBody(baseline, attributes.environment),
             published,
+            restBody,
           );
           if (body !== null && editor.isEditable && live?.type === node.type) {
             if (body !== live.attrs.tex) updateAttributes({ tex: body });

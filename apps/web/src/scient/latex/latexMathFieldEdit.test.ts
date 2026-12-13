@@ -78,6 +78,19 @@ describe("mapping a field edit onto the authored formula", () => {
     expect(narrowMathFieldEdit("a + b", "a+b", "a+b")).toBe("a + b");
   });
 
+  // Re-check BD9: the field says where the user typed, so repeated terms are no longer ambiguous.
+  it("places an edit at the caret among repeated terms", () => {
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b")).toBeNull();
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "")).toBe("a + b+b");
+    expect(narrowMathFieldEdit("a + a", "a+a", "a+a+a", "")).toBe("a + a+a");
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "+b")).toBe("a+b + b");
+    expect(narrowMathFieldEdit("x+x  + y", "x+x+y", "x+y", "x+y")).toBe("x  + y");
+    expect(narrowMathFieldEdit("x+x  + y", "x+x+y", "x+y", "y")).toBe("x+y");
+    // A caret that does not end both spellings unchanged leaves the edit unplaced.
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "c")).toBeNull();
+    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "+b+b")).toBeNull();
+  });
+
   it("refuses an edit inside a construct MathLive spelled differently", () => {
     // `\frac12` has no authored brace to anchor the edited denominator to.
     expect(narrowMathFieldEdit(r`\frac12`, r`\frac{1}{2}`, r`\frac{1}{3}`)).toBeNull();

@@ -42,8 +42,8 @@ async function _cleanupFixture0(_fixture: _Fixture) {
   clearVisualDraft(draftKey);
 }
 
-/** Opens the only formula's editor and changes its last letter through MathLive itself. */
-async function replaceLastLetter(_fixture: _Fixture, letter: string) {
+/** Opens the only formula's editor and types `keys` at its end through MathLive itself. */
+async function typeAtEnd(_fixture: _Fixture, keys: string) {
   let position = -1;
   editor(_fixture).state.doc.descendants((node, at) => {
     if (node.type.name === "latexDisplayMath") position = at;
@@ -59,9 +59,13 @@ async function replaceLastLetter(_fixture: _Fixture, letter: string) {
     { timeout: 10000 },
   );
   field!.executeCommand("moveToMathfieldEnd");
-  await userEvent.keyboard(`{Backspace}${letter}`);
+  await userEvent.keyboard(keys);
   await advanceAdmissionClock(400);
 }
+
+/** Changes the only formula's last letter. */
+const replaceLastLetter = (_fixture: _Fixture, letter: string) =>
+  typeAtEnd(_fixture, `{Backspace}${letter}`);
 
 describe("an edit in the mounted math field", () => {
   const multline = (label: string) =>
@@ -94,6 +98,23 @@ describe("an edit in the mounted math field", () => {
       expect(_fixture.source).not.toBe(original);
     });
     expect(_fixture.source).toBe(original.replace("a + b + c", "a + b + d"));
+  });
+
+  // Re-check BD9: ordinary typing at the end saves, a repeated term before it notwithstanding.
+  it.each([
+    ["a + b", "+b", "a + b+b"],
+    ["a + a", "+a", "a + a+a"],
+  ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(_fixture, `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`);
+    const original = _fixture.source;
+    await typeAtEnd(_fixture, keys);
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock();
+      expect(_fixture.source).not.toBe(original);
+    });
+    expect(_fixture.source).toBe(original.replace(formula, saved));
   });
 });
 

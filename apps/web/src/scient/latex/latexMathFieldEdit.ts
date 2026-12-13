@@ -155,15 +155,45 @@ function alignTokensFromEnd(before: readonly MathToken[], after: readonly MathTo
 }
 
 /**
+ * Matches for an edit that ends before `rest`, the field's spelling after the caret where the
+ * user edited: its tokens end both spellings unchanged and the edit lies just before them.
+ * Null when `rest` does not end `next` or its tokens do not end `before`.
+ */
+function alignBeforeCaret(
+  before: readonly MathToken[],
+  after: readonly MathToken[],
+  next: string,
+  rest: string,
+): number[] | null {
+  if (!next.endsWith(rest)) return null;
+  const caret = next.length - rest.length;
+  const tail = after.filter((token) => token.from >= caret).length;
+  if (tail > before.length) return null;
+  const matched = Array.from<number>({ length: before.length }).fill(-1);
+  for (let index = 1; index <= tail; index++) {
+    if (before[before.length - index]!.key !== after[after.length - index]!.key) return null;
+    matched[before.length - index] = after.length - index;
+  }
+  for (
+    let head = 0;
+    head < Math.min(before.length, after.length) - tail && before[head]!.key === after[head]!.key;
+    head++
+  )
+    matched[head] = head;
+  return matched;
+}
+
+/**
  * Apply the field's edit (`baseline` → `next`, both in the field's spelling) to `authored`,
- * changing only the authored bytes of each edited run of tokens. Null: the edit cannot be
- * mapped, or where it happened is ambiguous (`x+x  + y` → `x+y` deletes either `x+`) and the
- * places give different source.
+ * changing only the authored bytes of each edited run. `rest`, the spelling after the caret
+ * where the user edited, places the edit; without it, an ambiguous place (`x+x  + y` → `x+y`)
+ * that gives different source is refused (null), as is an edit that cannot be mapped.
  */
 export function narrowMathFieldEdit(
   authored: string,
   baseline: string,
   next: string,
+  rest: string | null = null,
 ): string | null {
   if (baseline === next) return authored;
   const original = mathTokens(authored);
@@ -171,14 +201,14 @@ export function narrowMathFieldEdit(
   const after = mathTokens(next).tokens;
   const toAuthored = alignTokens(before, original.tokens);
   if (!toAuthored) return null;
-  const [fromStart = null, fromEnd = null] = [
-    alignTokens(before, after),
-    alignTokensFromEnd(before, after),
-  ].map((matched) => {
+  const placed = rest === null ? null : alignBeforeCaret(before, after, next, rest);
+  const [first = null, ...others] = (
+    placed ? [placed] : [alignTokens(before, after), alignTokensFromEnd(before, after)]
+  ).map((matched) => {
     const runs = matched && changedRuns(matched, after.length);
     return runs ? mappedRuns(authored, original, toAuthored, before, after, next, runs) : null;
   });
-  return fromStart !== null && fromStart === fromEnd ? fromStart : null;
+  return others.every((other) => other === first) ? first : null;
 }
 
 function mappedRuns(
