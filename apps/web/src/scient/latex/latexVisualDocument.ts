@@ -1504,9 +1504,11 @@ function parseInline(
 ): JSONContent[] | null {
   const nodes: JSONContent[] = [];
   let currentMarks = marks;
+  let wrapper: ReturnType<typeof latexInlineWrapper> = null;
   for (let at = 0; at < source.length;) {
-    const colored = latexInlineWrapper(source, at);
+    const colored = latexInlineWrapper(source, at, wrapper);
     if (colored) {
+      wrapper = colored;
       const content = parseInline(colored.body.value, currentMarks, scoped, setup);
       if (!content) return null;
       nodes.push(
@@ -9134,9 +9136,11 @@ export function latexInlineEditingScopes(
     let size = 0;
     let currentMarks = marks;
     const scopes: LatexInlineEditingScope[] = [];
+    let wrapper: ReturnType<typeof latexInlineWrapper> = null;
     for (let at = 0; at < text.length;) {
-      const colored = latexInlineWrapper(text, at);
+      const colored = latexInlineWrapper(text, at, wrapper);
       if (colored) {
+        wrapper = colored;
         const children = read(colored.body.value, currentMarks, scoped, depth + 1);
         if (!children) return null;
         scopes.push({
@@ -9199,9 +9203,11 @@ function inlineSourceUnits(
   const units: InlineSourceUnit[] = [];
   let currentMarks = marks;
   let currentWrappers = wrappers;
+  let wrapper: ReturnType<typeof latexInlineWrapper> = null;
   for (let at = 0; at < source.length;) {
-    const color = latexInlineWrapper(source, at);
+    const color = latexInlineWrapper(source, at, wrapper);
     if (color) {
+      wrapper = color;
       const type = latexInlineWrapperMark(color.attrs);
       const children = inlineSourceUnits(
         color.body.value,

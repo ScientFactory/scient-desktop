@@ -229,6 +229,8 @@ export const LatexBeamerMark = Mark.create({
       command: { default: "alert" },
       prefix: { default: "\\alert{" },
       suffix: { default: "}" },
+      // Parts a wrapper from an equal one right before it; see `latexInlineWrapper`.
+      run: { default: null },
     };
   },
   parseHTML() {

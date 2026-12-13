@@ -1217,16 +1217,19 @@ export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
     if (typeof node.attrs?.layout?.lock === "string")
       locks.push(`container:${node.attrs.environment}:${node.attrs.layout.lock}`);
     locks.push(...itemLocks(node));
-    // Each run of text under one wrapper is one wrapper in the source.
+    // Each run of text under one wrapper is one wrapper in the source; `run` parts equal neighbours.
     let open = new Set<string>();
     for (const child of node.content ?? []) {
-      const keys = new Set(
+      const keys = new Map(
         (child.marks ?? [])
           .filter((mark) => mark.type === LATEX_BEAMER_MARK)
-          .map((mark) => `wrapper:${mark.attrs?.prefix}…${mark.attrs?.suffix ?? "}"}`),
+          .map((mark) => {
+            const lock = `wrapper:${mark.attrs?.prefix}…${mark.attrs?.suffix ?? "}"}`;
+            return [`${lock}|${mark.attrs?.run ?? ""}`, lock] as const;
+          }),
       );
-      for (const key of keys) if (!open.has(key)) locks.push(key);
-      open = keys;
+      for (const [key, lock] of keys) if (!open.has(key)) locks.push(lock);
+      open = new Set(keys.keys());
       visit(child);
     }
   };
@@ -1494,10 +1497,21 @@ function beamerWrapperAt(source: string, at: number) {
   };
 }
 
-/** `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the source around it exact. */
-function latexBeamerInlineWrapper(source: string, at: number) {
+/**
+ * `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the source around it exact.
+ * A wrapper that starts where an equal one ends gets the other `run`: ProseMirror joins text with
+ * equal marks, which would make the two one wrapper.
+ */
+function latexBeamerInlineWrapper(
+  source: string,
+  at: number,
+  previous: { readonly body: { readonly end: number }; readonly attrs: object } | null,
+) {
   const wrapper = beamerWrapperAt(source, at);
   if (!wrapper || !shownSpecifications(wrapper.specifications)) return null;
+  const attrs = { command: wrapper.name, prefix: wrapper.prefix, suffix: wrapper.suffix };
+  const before = previous?.body.end === at ? (previous.attrs as Record<string, unknown>) : null;
+  const adjacent = before?.prefix === attrs.prefix && before.suffix === attrs.suffix;
   return {
     body: {
       from: wrapper.body.from,
@@ -1505,13 +1519,17 @@ function latexBeamerInlineWrapper(source: string, at: number) {
       end: wrapper.end,
       value: wrapper.body.value,
     },
-    attrs: { command: wrapper.name, prefix: wrapper.prefix, suffix: wrapper.suffix },
+    attrs: adjacent && before.run !== 1 ? { ...attrs, run: 1 } : attrs,
   };
 }
 
-/** A color wrapper or a Beamer wrapper at `at`. */
-export function latexInlineWrapper(source: string, at: number) {
-  return latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at);
+/** A color wrapper or a Beamer wrapper at `at`; `previous` is the wrapper read before it. */
+export function latexInlineWrapper(
+  source: string,
+  at: number,
+  previous: { readonly body: { readonly end: number }; readonly attrs: object } | null = null,
+) {
+  return latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at, previous);
 }
 
 export function latexInlineWrapperMark(attrs: { readonly command: string }): string {

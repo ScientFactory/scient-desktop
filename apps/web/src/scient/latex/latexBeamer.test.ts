@@ -1,4 +1,5 @@
-import type { JSONContent } from "@tiptap/core";
+import { getSchema, Node, type JSONContent } from "@tiptap/core";
+import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
 import {
   latexBeamerContents,
@@ -8,6 +9,7 @@ import {
   isLatexFrameEnvironment,
 } from "./latexBeamer";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { LatexBeamerMark } from "./LatexSlideView";
 
 const deck = (body: string, preamble = "", options = "") =>
   `\\documentclass${options}{beamer}\n${preamble}\\title{Talk}\n\\author{Ada}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -926,6 +928,27 @@ describe("locked overlays survive every edit", () => {
       plain.replace("\\begin{block}{Hi}One\\end{block}\n\n", ""),
     );
     fidelity(inFrame("First\n\n\\begin{onlyenv}<2>One\\end{onlyenv}\n\nLast"), ["One", "Two"]);
+  });
+
+  it("keeps two equal wrappers side by side as two and refuses an edit across both", () => {
+    const source = inFrame("\\only<+->{AX}\\only<+->{YB}");
+    const schema = getSchema([
+      Node.create({ name: "doc", topNode: true, content: "paragraph" }),
+      Node.create({ name: "paragraph", content: "text*" }),
+      Node.create({ name: "text" }),
+      LatexBeamerMark,
+    ]);
+    // The editor joins text with equal marks before the edit; `from`–`to` is XY.
+    const edit = (change: (state: EditorState) => EditorState["tr"]) =>
+      editSlide(source, (nodes) => {
+        const paragraph = firstParagraph(nodes);
+        const doc = schema.nodeFromJSON({ type: "doc", content: [paragraph] });
+        paragraph.content = change(EditorState.create({ doc })).doc.firstChild!.toJSON().content;
+      });
+    expect(edit((state) => state.tr.delete(2, 4))).toBeNull();
+    expect(edit((state) => state.tr.insertText("W", 2, 4))).toBeNull();
+    expect(edit((state) => state.tr.insertText("W", 1, 2))).toBe(source.replace("AX", "WX"));
+    fidelity(source, ["YB", "ZB"]);
   });
 
   it("refuses deleting a frame with an overlay specification", () => {
