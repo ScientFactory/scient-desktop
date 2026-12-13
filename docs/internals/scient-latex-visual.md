@@ -54,7 +54,13 @@ A successful compile also does not establish a Visual round trip.
 
 Source outside accepted patch ranges remains unchanged. Within a changed range,
 the adapter can normalize spelling and whitespace; comments are retained but can
-move. Native range admission checks ownership and expected text, while the format
+move. Nested fields (captions, cells, description items, footnotes, citation
+notes, title lines, list options, reference keys) are narrower: their writers
+patch the last accepted field source with the unit mapper, so unchanged text
+keeps its spelling. A field with source but no exact patch refuses the edit
+(`fieldPatch` returns null) instead of being rewritten whole; only a blank field
+is written from its value. A comment inside a field's text locks that field;
+comments at its edges stay outside its range. Native range admission checks ownership and expected text, while the format
 adapter decides whether the replacement represents supported LaTeX. These checks
 are valuable but not complete semantic proof. The
 [known limits](#qualification-and-known-limits) include current counterexamples.
@@ -158,7 +164,12 @@ math-field undo are separate paths. Changed-range comment placement and semantic
 round-trip gaps also remain relevant to history qualification.
 
 Projection reconciliation skips equal content and replaces only changed ranges,
-retaining unaffected node views and mapping selections. Metadata attributes are
+retaining unaffected node views and mapping selections. After an accepted edit
+the projection keeps the live node for identity and records the node parsed from
+the accepted source as the block's `sourceNode`. Before a preview's next edit is
+written, its source-owned attributes (`raw`, `sourceMeta`, ranges) are rebased on
+that node, so the second edit is compared with the last accepted source rather
+than the source before the first edit. Metadata attributes are
 compared by value. Source acknowledgements preserve current field text and caret;
 an external projection can map a surviving selection through changed content,
 with a nearby caret fallback if its content disappeared. Reused parser IDs alone
@@ -415,15 +426,21 @@ Supported `protect` wrappers share the source grammar. Unknown macros, unknown
 control symbols, unsupported break options and category-code changes remain
 protected/fallback. Some compound inline edits can patch around uniquely matched
 unchanged top-level formulas/references. Nested, repeated or reordered atoms still
-require the validated replacement path. The delimiter-deletion case in the
-[limits](#qualification-and-known-limits) prevents a blanket semantic guarantee.
+require the validated replacement path. One control-word rule is shared by the
+macro reader, the source mapper and the writer: digits end a control word, a
+Unicode letter does not, so `\fooא` is never read as `\foo`, and text written
+after a control word gets `{}` before an ASCII or Unicode letter or a space.
+Display formulas inside list items and quotes are patched by position like
+top-level ones, and a quote patches only its changed block.
 
 List conversions target the current list or split around explicitly selected
 items. Choosing the current type is a no-op. Supported child nodes survive
 conversion; removing a description list retains terms as bold prose. Numbered
 splits retain the following start through supported `enumerate[start=N]` source.
-The footer supports bounded numbering format/start/resume. Custom label macros
-and unsupported rich/nested conversions remain Source-owned.
+The footer supports bounded numbering format/start/resume. A numbering change
+edits only the option's own span (`latexListOptionsWith`); other options keep
+their order, spelling and separators. Custom label macros, unknown options and
+unsupported rich/nested conversions remain Source-owned.
 
 Root language/font interpretation is literal and bounded. English/Hebrew and
 supported LTR/RTL wrappers feed shared node-view context. Babel `main` declarations
@@ -1436,7 +1453,7 @@ this owner records the contract a maintainer must not overstate.
 
 | Area                      | Current boundary and evidence                                                                                                                                                                                                                                                                                           |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Round-trip semantics      | October 2026 source-model probes reproduced deletion of a control-word delimiter that is admitted as changed meaning. Changed-range comments can be retained at a different position. Native range ownership does not fix either adapter behavior.                                                                      |
+| Round-trip semantics      | October 2026 source-model probes reproduced deletion of a control-word delimiter that is admitted as changed meaning; December 2026 writes `{}` before ASCII and Unicode letters and reads no shorter macro before a Unicode letter. Changed-range comments in prose can be retained at a different position.           |
 | Generated box source      | An October 2026 model reproduction showed an edited color-box loop can remove a register declaration still used afterward and supplies no materialization notice. The document-loop adapter has a separate outside-use guard.                                                                                           |
 | Dependency interpretation | October 2026 assembler probes reproduced a false include inside `filecontents` and inactive `includeonly` excluding active content. Server opacity does not prove client interpretation.                                                                                                                                |
 | Document boundary         | Conditional document-ending commands are not generally evaluated; October 2026 model cases truncated projection.                                                                                                                                                                                                        |

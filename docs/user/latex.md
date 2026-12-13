@@ -226,9 +226,11 @@ before items stay where they are and no longer turn the list into source.
 Nested bulleted and numbered lists remain editable with ordinary enumitem labels
 such as `label=\alph*)`, including bold or italic item text. Supported decimal,
 alphabetic and Roman labels, `start` and `resume` options keep their source
-spelling during content edits. Custom label macros retain exact-source fallback.
+spelling during content edits, as do the spacing switches `nosep`, `noitemsep`
+and `nolistsep`. Custom label macros and unknown options retain exact-source fallback.
 The list footer has a **Numbering** menu for the format, starting number and
-continuing a previous list. Description lists have an **Items** menu for inserting
+continuing a previous list. A numbering change rewrites only that option; the
+other options, their order and the spaces and line breaks between them stay as written. Description lists have an **Items** menu for inserting
 or deleting the current item. Common enumitem layout such as `style=nextline`
 and literal `leftmargin` settings is reflected in the canvas.
 
@@ -240,7 +242,8 @@ When no title is shown, **Add a title** is offered where the source supports it;
 a title block is never added silently. There is no separate title footer.
 
 Standard `\title`, `\author` and `\date` metadata appears at `\maketitle`.
-Edit it directly on paper; fields grow with their text. Clear the author field
+Edit it directly on paper; fields grow with their text. Editing one line of a
+title with a line break changes only that line. Clear the author field
 to remove its text. The date can be automatic, custom or hidden. Typing in an
 automatic date makes it custom; an omitted declaration follows LaTeX's current-date
 default, and `\date{}` hides it. Placeholders appear only while the block is active.
@@ -731,13 +734,17 @@ not delete its image file. Standard image figures show **Replace**, **Appearance
 **Caption**, and a compact **Label** field for captioned figures directly in the
 footer. Replace chooses a project image or imports a PNG/JPEG while preserving
 the caption and settings. Appearance groups width, alignment, caption position
-and page placement. Caption adds or focuses its text on paper; clearing it
-removes the caption command, figure number and label, and both can be added again.
+and page placement. Caption adds or focuses its text on paper. Deleting all of
+a figure caption's text leaves an empty caption; Backspace or Delete in the
+already-empty caption then removes the caption command, figure number and label,
+closes its editing area and returns focus to the figure. Both can be added again.
+Removing a caption or clearing a label cuts only that command. A caption that
+contains a comment is read-only in Visual; the image and label stay editable.
 Labels commit on Enter or blur and reject invalid or duplicate keys.
 A figure or table caption with a short version for the list of figures
 (`\caption[Short]{Long}`) edits its long caption and keeps the short one.
-Backspace or Delete in an already-empty caption closes its editing area and
-returns focus to the figure; the same behavior returns to a table from its caption.
+Backspace or Delete in an already-empty table caption closes its editing area and
+returns focus to the table.
 
 Imported figures can also display editable framed text, literal rotations, and
 side-by-side `subfigure` panels. A one-argument preamble command wrapping a
@@ -953,11 +960,17 @@ The compiler determines final citation text and reference numbers.
 For a standard manual `thebibliography`, Visual displays a References heading
 and bracketed entry labels, preserving supported emphasis and punctuation.
 Ordinary `\cite` commands display linked labels, including multiple keys and a
-plain optional note. Click a citation number to visit its entry. Citation keys
+plain optional note. natbib and biblatex forms such as `\citealp`, `\autocite`,
+`\footcite` and starred commands like `\citep*` are shown the same way. Click a
+citation number to visit its entry. Citation keys
 remain editable through the footer's **References** menu; search to add entries,
 reorder them, or remove a key from a multi-entry citation. **Form** offers styles
 supported by the document's packages; **Note** edits a plain prefix/page note.
-Cross-references have a searchable **Target** menu. Package-specific citation styles
+Each of these changes only its own part of the command: the star, spacing, the
+other note and the separators between keys stay as written.
+Cross-references, including `\cref` and `\Cref`, have a searchable **Target**
+menu for a reference with one key. A reference to several targets, or with a
+comment in its argument, keeps its source and has no **Target** choice. Package-specific citation styles
 remain compiler-owned. Bibliographies have no separate footer.
 `\printbibliography`, with or without options, shows the document's bibliography
 like `\bibliography`. `\printindex` and `\printglossary` are kept for the
@@ -1116,13 +1129,17 @@ Visual; selecting another view does not create another document. In Split with
 PDF selected, double-click a source line to locate it in the compiled PDF.
 
 Supported edits try to retain the original commands, include boundaries and
-unchanged source. Custom heading macros, formatting groups, paragraph boxes and
+unchanged source. An edit in a caption, table cell, description item, footnote,
+citation note or title changes only the text you changed, including on a later
+edit to the same field. When Visual cannot make the change that exactly, the edit
+is refused and the field keeps its text. A field whose text contains a comment
+opens read-only. Custom heading macros, formatting groups, paragraph boxes and
 supported float contents can retain their wrappers. This is a bounded LaTeX
 editor, not a complete interpreter or a guarantee of byte-for-byte preservation
 for every operation. Editing a range containing comments can move the comments
-within that range; deleting whitespace after an unknown control word can also
-change its TeX meaning. Check Source after edits around custom commands, comments
-or generated material.
+within that range. Deleting the space after a known command, or typing a letter
+right after it, adds `{}` so the command keeps its meaning. Check Source after
+edits around custom commands, comments or generated material.
 
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
