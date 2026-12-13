@@ -515,6 +515,16 @@ describe("review findings", () => {
       source.replace("one\r\ntwo", "one\r\nnew\r\ntwo"),
     );
     expect(setBody(source, "one\ntwo\nthree\nfour")).toBe(source.replace("three", "three\nfour"));
+    // Re-check B8: two edits published together keep the endings of the lines between them.
+    expect(setBody(source, "1one\ntwo\nthree4")).toBe(
+      source.replace("one\r\ntwo\nthree", "1one\r\ntwo\nthree4"),
+    );
+    expect(setBody(source, "1one\ntwo\nnew\nthree4")).toBe(
+      source.replace("one\r\ntwo\nthree", "1one\r\ntwo\nnew\r\nthree4"),
+    );
+    // Which of two equal lines was removed decides the endings left behind: refused.
+    const twins = document("\\begin{minted}{python}\nq\nx\r\nx\nz\n\\end{minted}");
+    expect(setBody(twins, "Q\nx\nZ")).toBeNull();
   });
 
   // Finding 9: rendering shows exactly the lines TeX prints.

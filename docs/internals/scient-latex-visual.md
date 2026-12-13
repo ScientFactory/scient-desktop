@@ -995,7 +995,9 @@ shown, body read-only, a changed body refused) when TeX still reads commands in 
 wherever it stands; an unresolved style or an unread setting counts as active), and keeps
 it as source when only some lines print (`firstline`, `lastline`, `linerange`). Body changes are spliced line by line
 in LF space and mapped back, so every untouched line keeps its own ending and a new
-line copies a neighbour's. Body text containing the closing is refused, an empty
+line copies a neighbour's; when one publication holds several edits, the lines between
+them are matched so each kept line keeps its ending, and a match that differs from the
+start and from the end is refused. Body text containing the closing is refused, an empty
 body gains its first line before the closing, and the saved block must read back
 as exactly the written body. Caption fields use
 the existing inline mapper; a caption it cannot map stays visible as source and

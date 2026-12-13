@@ -6973,11 +6973,67 @@ function splicedLiteralBody(original: string, next: string, fallbackEol: string)
     /\r?\n/u.exec(original.slice(to))?.[0] ??
     previous ??
     fallbackEol;
-  return (
-    original.slice(0, from) +
-    after.slice(prefix, after.length - suffix).replace(/\n/gu, eol) +
-    original.slice(to)
+  const middle = middleWithBreaks(
+    original.slice(from, to),
+    after.slice(prefix, after.length - suffix),
+    eol,
   );
+  return middle === null ? null : original.slice(0, from) + middle + original.slice(to);
+}
+
+/** For each line of `lines`, the line of `old` it keeps, matching from the start or the end. */
+function keptLines(old: readonly string[], lines: readonly string[], fromEnd: boolean) {
+  const a = fromEnd ? [...old].reverse() : old;
+  const b = fromEnd ? [...lines].reverse() : lines;
+  const lengths = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      lengths[i]![j] =
+        a[i] === b[j]
+          ? lengths[i + 1]![j + 1]! + 1
+          : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
+  const kept = Array.from<number>({ length: b.length }).fill(-1);
+  const anchors: [number, number][] = [[-1, -1]];
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (a[i] === b[j]) {
+      anchors.push([i, j]);
+      kept[j++] = i++;
+    } else if (lengths[i + 1]![j]! >= lengths[i]![j + 1]!) i++;
+    else j++;
+  }
+  anchors.push([a.length, b.length]);
+  // Between matches, as many new lines as old ones are those lines edited in place.
+  for (let index = 1; index < anchors.length; index++) {
+    const [i0, j0] = anchors[index - 1]!;
+    const [i1, j1] = anchors[index]!;
+    if (i1 - i0 === j1 - j0) for (let j = j0 + 1; j < j1; j++) kept[j] = i0 + (j - j0);
+  }
+  return fromEnd ? kept.reverse().map((line) => (line < 0 ? -1 : old.length - 1 - line)) : kept;
+}
+
+/**
+ * The new middle of a code body (LF) in the old one's place: a line kept (unchanged or edited
+ * in place) keeps its own ending, a new line takes `eol`. Null when matching the lines from
+ * the start and from the end disagree.
+ */
+function middleWithBreaks(old: string, next: string, eol: string): string | null {
+  const parts = old.split(/(\r?\n)/u);
+  const breaks = parts.filter((_, index) => index % 2 === 1);
+  if (breaks.every((value) => value === eol)) return next.replace(/\n/gu, eol);
+  const oldLines = parts.filter((_, index) => index % 2 === 0);
+  const lines = next.split("\n");
+  if (oldLines.length * lines.length > 4_000_000) return null;
+  const [start, end] = [false, true].map((fromEnd) => {
+    const kept = keptLines(oldLines, lines, fromEnd);
+    return lines
+      .map((line, index) => {
+        if (index === 0) return line;
+        const above = kept[index - 1]!;
+        return (above >= 0 ? (breaks[above] ?? eol) : eol) + line;
+      })
+      .join("");
+  });
+  return start === end ? start! : null;
 }
 
 /** Keywords and text the mapper cannot edit exactly are locked atoms that keep their source. */
@@ -8104,6 +8160,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         const captionOption = range.caption;
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";
         let bodyValue = splicedLiteralBody(raw.slice(range.bodyFrom, range.bodyTo), body, eol);
+        if (bodyValue === null) return null;
         // An empty body without a line of its own gets one before the closing line.
         if (bodyValue && range.bodyFrom === range.bodyTo && range.bodyTo === range.closingLineFrom)
           bodyValue = raw[range.bodyFrom - 1] === "\n" ? bodyValue + eol : eol + bodyValue + eol;
