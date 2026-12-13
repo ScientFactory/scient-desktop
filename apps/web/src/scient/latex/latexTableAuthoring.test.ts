@@ -976,3 +976,82 @@ describe("two grids in one wrapper", () => {
     ]);
   });
 });
+
+describe("a column that changes what \\\\ means", () => {
+  it("keeps a grid with \\\\ in a \\raggedright column as source", () => {
+    const source = document(
+      r`\begin{tabular}{l>{\raggedright}p{2cm}}A&B\\C\tabularnewline D&E\tabularnewline\end{tabular}`,
+      "\\usepackage{array}",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      nodes(projection.content).some(
+        (node) => node.attrs?.kind === "table" && node.attrs?.editable === true,
+      ),
+    ).toBe(false);
+  });
+
+  it("still opens such a grid when every row ends with \\tabularnewline", () => {
+    const source = document(
+      r`\begin{tabular}{l>{\raggedright}p{2cm}}A&B\tabularnewline D&E\tabularnewline\end{tabular}`,
+      "\\usepackage{array}",
+    );
+    expect(open(source).table.attrs?.rows).toEqual([
+      ["A", "B"],
+      ["D", "E"],
+    ]);
+  });
+});
+
+describe("printed material beside the grid", () => {
+  it.each([
+    ["a logo before an assignment", r`\LaTeX=3pt`],
+    ["an unknown register", r`\foo=3pt`],
+  ])("shows %s outside the grid", (_name, printed) => {
+    const grid = r`\begin{tabular}{ll}A&B\\\end{tabular}`;
+    const projection = projectLatexVisualDocument(
+      document(`\\begin{center}${printed}${grid}\\end{center}`),
+    );
+    const tables = nodes(projection.content).filter((node) => node.attrs?.kind === "table");
+    expect(tables.map((table) => table.attrs?.raw)).toEqual([grid]);
+    expect(nodes(projection.content).some((node) => node.attrs?.raw === printed)).toBe(true);
+  });
+
+  it("keeps a grid with printed \\noalign material as source", () => {
+    const body = r`\begin{tabular}{ll}A&B\\\noalign{\hbox{Printed text}}C&D\\\end{tabular}`;
+    const projection = projectLatexVisualDocument(document(body));
+    expect(
+      nodes(projection.content).some(
+        (node) => node.attrs?.kind === "table" && node.attrs?.editable === true,
+      ),
+    ).toBe(false);
+  });
+
+  it("opens known register assignments and spacing \\noalign", () => {
+    open(
+      document(
+        r`\begin{center}\tabcolsep=3pt \arrayrulewidth=1pt\begin{tabular}{ll}A&B\\\end{tabular}\end{center}`,
+      ),
+    );
+    for (const space of [
+      r`\smallskip`,
+      r`\vskip 2pt`,
+      r`\vspace{1ex}`,
+      r`\vspace*{-2pt}`,
+      r`\medskip\bigskip`,
+      "",
+    ])
+      open(document(`\\begin{tabular}{ll}A&B\\\\\\noalign{${space}}C&D\\\\\\end{tabular}`));
+  });
+
+  it("refuses to move a column under printed \\noalign material", () => {
+    const raw = r`\begin{tabular}{ll}A&B\\\noalign{\hbox{Printed text}}C&D\\\end{tabular}`;
+    expect(
+      editLatexTable(
+        raw,
+        { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 },
+        { kind: "column-structure", operation: "next" },
+      ),
+    ).toHaveProperty("error");
+  });
+});

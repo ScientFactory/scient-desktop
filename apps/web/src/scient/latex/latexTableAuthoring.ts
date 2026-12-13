@@ -281,6 +281,29 @@ const WRAPPER_COMMANDS = new Map([
   ].map((name) => [name, ""] as const),
 ]);
 
+/** Lengths a wrapper may set locally without printing anything. */
+const TABLE_REGISTERS = new Set([
+  "tabcolsep",
+  "arraycolsep",
+  "arrayrulewidth",
+  "doublerulesep",
+  "extrarowheight",
+  "heavyrulewidth",
+  "lightrulewidth",
+  "cmidrulewidth",
+  "aboverulesep",
+  "belowrulesep",
+  "abovetopsep",
+  "belowbottomsep",
+  "abovecaptionskip",
+  "belowcaptionskip",
+  "LTpre",
+  "LTpost",
+  "LTleft",
+  "LTright",
+  "LTcapwidth",
+]);
+
 export interface LatexTableNote {
   label: string;
   text: string;
@@ -344,11 +367,12 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
     } else if (WRAPPER_COMMANDS.has(name)) {
       if (!take(WRAPPER_COMMANDS.get(name)!)) return null;
     } else {
-      // A local register assignment such as `\tabcolsep=3pt`.
+      // A local assignment to a known table length such as `\tabcolsep=3pt`.
+      // Any other command may print something, so the grid is not alone.
       const assignment = /^\s*=\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)?/u.exec(
         source.slice(at),
       );
-      if (!assignment) return null;
+      if (!assignment || !TABLE_REGISTERS.has(name)) return null;
       at += assignment[0].length;
     }
   }
@@ -463,6 +487,20 @@ export function latexTableCaptionSlot(
   return end === undefined ? null : { before: child.from, after: end };
 }
 
+function redefinesRowBreak(spec: string) {
+  for (let at = spec.indexOf(">"); at >= 0; at = spec.indexOf(">", at + 1)) {
+    const modifier = arg(spec, at + 1)?.value ?? "";
+    if (
+      /\\(?:centering|raggedright|raggedleft|Centering|RaggedRight|RaggedLeft|justifying)(?![A-Za-z@])/u.test(
+        modifier,
+      ) &&
+      !/\\arraybackslash(?![A-Za-z@])/u.test(modifier)
+    )
+      return true;
+  }
+  return false;
+}
+
 /** Grid environments: whether each takes a width before its column spec. */
 const GRID_ENVIRONMENTS = new Map([
   ["tabular", false],
@@ -503,6 +541,15 @@ export function latexTableSourceShape(source: string) {
       return null;
     const columns = latexTableColumns(spec.value);
     if (!columns) return null;
+    // `>{\raggedright}` without `\arraybackslash` makes `\\` a line break inside
+    // that column's cells, so `\\` no longer tells where a row ends.
+    if (
+      redefinesRowBreak(spec.value) &&
+      latexTableSplit(source.slice(spec.end, end), "row").some((row) =>
+        source.startsWith("\\\\", spec.end + row.to),
+      )
+    )
+      return null;
     return {
       environment: env.value,
       /** Page-breaking grids with first/repeated header and footer bands. */
@@ -623,6 +670,16 @@ export function latexTableMultirow(source: string, at: number) {
   return { rows: count, from: body.from, to: body.to, end: body.end };
 }
 
+const LENGTH = String.raw`-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp|fill?l?)`;
+const NOALIGN_SPACE = new RegExp(
+  String.raw`^\s*(?:(?:\\(?:smallskip|medskip|bigskip|relax)(?![A-Za-z@])|\\vskip\s*${LENGTH}(?:\s*(?:plus|minus)\s*${LENGTH})*|\\vspace\*?\s*\{\s*${LENGTH}\s*\})\s*)*$`,
+  "u",
+);
+
+function latexWithoutLineComments(source: string) {
+  return maskLatexSource(source);
+}
+
 export type LatexTableRowRule =
   | { kind: "full"; rule: LatexTableRule }
   | { kind: "partial"; rule: LatexTableRule; first: number; last: number }
@@ -677,7 +734,11 @@ export function latexTableRowPrefix(
       if (!required() || !required() || !required()) return null;
       rules.push({ kind: "full", rule: "midrule" });
     } else if (name === "hhline" || name === "noalign") {
-      if (!required()) return null;
+      const value = required();
+      if (!value) return null;
+      // Only vertical space is known not to print: a box or text is a row of its own.
+      if (name === "noalign" && !NOALIGN_SPACE.test(latexWithoutLineComments(value.value)))
+        return null;
       if (name === "hhline") rules.push({ kind: "full", rule: "hline" });
     } else if (name === "rowcolor" || name === "arrayrulecolor") {
       optional("[", "]");
@@ -849,11 +910,17 @@ function tableRows(source: string, shape: NonNullable<ReturnType<typeof latexTab
   const bands = first
     ? [first, { from: parts!.bodyFrom, to: shape.to }]
     : [{ from: shape.from, to: shape.to }];
-  return bands.flatMap((band, bandIndex) =>
+  let unreadable = false;
+  const rows = bands.flatMap((band, bandIndex) =>
     latexTableSplit(source.slice(band.from, band.to), "row", band.from).flatMap((range) => {
       const from = skipRowPrefix(source, range);
+      // A row whose prefix cannot be read is not dropped: the grid is unknown.
+      if (from === null) {
+        unreadable = true;
+        return [];
+      }
       // A longtable caption owns a whole alignment row, independently of data cells.
-      if (from === null || source.startsWith("\\caption", from)) return [];
+      if (source.startsWith("\\caption", from)) return [];
       return source.slice(from, range.to).trim() || range.to < band.to
         ? [
             {
@@ -866,6 +933,7 @@ function tableRows(source: string, shape: NonNullable<ReturnType<typeof latexTab
         : [];
     }),
   );
+  return unreadable ? null : rows;
 }
 
 /** Structural controls use the same source grid as styling; colors do not make a table immutable. */
