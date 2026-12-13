@@ -46,8 +46,7 @@ describe("downloadText", () => {
       const read = (...chunks: Array<ArrayLike<number>>) =>
         downloadChunks(chunks.map((chunk) => Uint8Array.from(chunk)));
       expect((yield* read([0x41, 0xd6], [0xd0, 0xce, 0xc4, 0x0a])).text).toBe("A中文\n");
-      // SCIENT-FORK: text no reading is certain of fails, so the viewer shows no text.
-      expect(yield* Effect.flip(read([0x63, 0x61, 0x66, 0xe9, 0x20, 0x78]))).toBeInstanceOf(Error);
+      expect((yield* read([0x63, 0x61, 0x66, 0xe9, 0x20, 0x78])).text).toBe("caf\uFFFD x");
     }),
   );
 
