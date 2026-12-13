@@ -255,6 +255,7 @@ export const make = Effect.gen(function* () {
       otlpEndpointCheck: !SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled,
       // SCIENT-FORK:END
       textGeneratorUpdates: true,
+      agentMcpServerUpdates: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,

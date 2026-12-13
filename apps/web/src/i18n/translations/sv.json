@@ -13003,10 +13003,6 @@
   "9864e63ca4ff358a": "Stäng inmatningsfältet",
   "29fb3b6df867952f": "Kommentar",
   "3b15f9504d621ef8": "Granskningen kunde inte skickas",
-  "30f9faf608c0b074": [
-    ["term", "select", { "cr": "Ändringsbegäran", "mr": "Merge request", "other": "Pull request" }],
-    " godkänd"
-  ],
   "ea920c951eb5d3d8": "Lös konflikter",
   "d5c847f276c0b2f0": [["label"], ": värden mergar den här på egen hand när kraven är uppfyllda"],
   "4e4c2216dece760d": "Aktiverar...",
@@ -18650,7 +18646,6 @@
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
-  "4f9386d0bebc066a": ["Mer för ", ["server"]],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "dc58470bd286fa15": ["Slå på ", ["server"], " igen för agenter i Scient"],
   "ed16b7112186fcee": "Hittade i dina agenter",
@@ -18681,13 +18676,10 @@
   "e0f1789c4964d62c": "Adress eller kommando",
   "27e7ad8e58037a82": "MCP-gatewayen är avstängd, så du kan inte logga in här.",
   "19eb5d33bba23381": "MCP-gatewayen är avstängd, så agenter använder inte de här inloggningarna.",
-  "412211be51fc42c1": "MCP-gatewayen är avstängd. Slå på den i Labs för att använda inloggningar här.",
-  "96a93da2b0cbb58c": "Öppna Labs",
   "1513719fec2eab1c": "Inloggad",
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
   "ce3e67b64d87bb9c": "Loggar ut …",
-  "ad35e43764feb2bd": "Agenterna slutar få den från Scient, och Scient loggar ut från den.",
   "71cc9b919808a205": "Agenterna slutar få den från Scient.",
   "6e033e6754f40bdd": "Slå på",
   "efd7fbea2c099611": "Servrar som dina agenter läser in från sina egna konfigurationer. Lägg till en i Scient så får alla agenter den, med en enda inloggning som Scient håller. Agentens egen konfiguration förblir som den är.",
@@ -31747,5 +31739,22 @@
   "fadae63d02b89470": "Artikelnedladdningar",
   "fdeb8debb460d4f9": ["En agent behöver åtkomst till ", ["site"]],
   "fee8544263caa20a": ["Tog bort ", ["count"], " av ", ["total"], " kopior av ", ["name"]],
-  "ff20ee2f57de4955": [["sites"], " har bett Scient att sänka takten"]
+  "ff20ee2f57de4955": [["sites"], " har bett Scient att sänka takten"],
+  "f398801cdffd7c63": "Du godkände",
+  "7a05b13179a956f4": "Utan skrivbehörighet syns ditt godkännande, men det räknas inte till de obligatoriska granskningarna.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server kräver åtgärd"],
+        "other": [["count"], " MCP-servrar kräver åtgärd"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
+  "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
+  "86339a80a4d50672": ["Ta bort ", ["server"], " från Scient"],
+  "4bdc02176bd7b1f4": "Agenter i Scient slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
+  "0e455940ce415bdc": "Scient loggar ut dig om ingen annan konfiguration använder inloggningen."
 }

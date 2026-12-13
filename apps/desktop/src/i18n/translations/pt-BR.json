@@ -16,13 +16,6 @@
     "%). O Scient reinicia quando o download terminar."
   ],
   "3805a962e42f625b": ["Instalando ", ["version"], ". O Scient reinicia quando terminar."],
-  "bf2b26aeee1552f1": [
-    "A versão ",
-    ["version"],
-    " iniciou corretamente neste computador. Baixe e instale-a para voltar."
-  ],
-  "518893f91e445430": ["Baixar ", ["version"]],
-  "60372d4553a730fd": "Obtenha outra versão na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
   "a6971a3309e3a4da": "A política gerenciada da sua organização impediu o Scient de iniciar. Envie os detalhes abaixo ao administrador de TI.",
   "35a56e9d556a56de": "O Scient não pôde iniciar",
@@ -222,5 +215,24 @@
   "3dc72d36f773ee32": "Sair",
   "21da1557b49dac2b": "Permanecer",
   "91e43e48467582a4": "Sair desta página?",
-  "024cc23f99870bbd": "As alterações feitas talvez não sejam salvas."
+  "024cc23f99870bbd": "As alterações feitas talvez não sejam salvas.",
+  "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Ao mudar, ",
+    ["runningApp"],
+    " será fechado. Os comandos nos terminais locais vão parar, e os agentes em execução podem ser interrompidos."
+  ],
+  "ca6445ddae9080f7": ["Mudar para ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Não é possível mudar para ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Verifique se o aplicativo ainda está instalado e se você tem permissão para abri-lo.",
+  "bc6141a0927f0417": [
+    "Depois desta mensagem, ",
+    ["runningApp"],
+    " será fechado. Abra ",
+    ["requestedApp"],
+    " manualmente para continuar."
+  ],
+  "542df728e6d87def": "Confira se há atualizações na página de versões.",
+  "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
+  "6c3f08d4b41e1e24": "Esta versão do Scient não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível."
 }

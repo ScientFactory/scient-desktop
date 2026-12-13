@@ -25,6 +25,7 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 // SCIENT-FORK:START — the environment checks moved with the utility actions.
 import { cn } from "../../lib/utils";
@@ -331,6 +332,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   } = useSidebarUtilityActions();
   // Usage's handler moved into useSidebarUtilityActions with the others.
   // SCIENT-FORK:END
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const [hiddenEntries] = useHiddenNavigationEntries();
 
   const handleBackClick = () => {
@@ -360,7 +362,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               secondary
             />
             <SidebarUtilityItem
-              icon={<SettingsIcon />}
+              icon={
+                <>
+                  <SettingsIcon />
+                  {hasMcpFailures ? (
+                    <span
+                      aria-hidden
+                      className="absolute end-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                    />
+                  ) : null}
+                </>
+              }
               label={gt`Settings`}
               onClick={handleSettingsClick}
             />

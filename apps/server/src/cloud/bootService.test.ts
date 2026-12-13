@@ -19,6 +19,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
+import { runServicePreflight } from "./servicePreflight.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
@@ -265,8 +266,15 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   "/etc/systemd/user",
                 ],
               })
-            : input.args[1] === "--version"
-              ? `t3 v${/versions\/([^/]+)\//.exec(input.args[0] ?? "")?.[1] ?? "1.2.3"}\n`
+            : input.args[1] === "__service-preflight"
+              ? JSON.stringify(
+                  runServicePreflight({
+                    version:
+                      /versions[\\/]([^\\/]+)[\\/]/.exec(input.args[0] ?? "")?.[1] ?? "1.2.3",
+                    databasePath: input.args[3]!,
+                    launcherProtocol: Number(input.args[5]),
+                  }),
+                )
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -447,6 +455,25 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
   );
   // SCIENT-FORK:END
 
+  it.effect("refuses an incompatible runtime before stopping or replacing the service", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath, markersAtStop } = yield* makeHarness();
+      yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      const path = yield* Path.Path;
+      const db = new NodeSqlite.DatabaseSync(path.join(baseDir, "userdata", "statev2.sqlite"));
+      db.exec(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (9999, 'FutureLayout')",
+      );
+      db.close();
+
+      const failure = yield* Effect.flip(service.install({ allowDowngrade: true }));
+      expect(failure.message).toContain("FutureLayout");
+      expect(markersAtStop).toEqual([]);
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+    }),
+  );
+
   it.effect(
     "fails before installing files or validating a runtime when lingering needs an administrator",
     () =>
@@ -470,6 +497,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         expect(
           commands.some((command) => command.startsWith("npm ") || command.includes("--version")),
         ).toBe(false);
+        expect(commands.some((command) => command.includes("__service-preflight"))).toBe(false);
         expect(
           commands.some(
             (command) => command.includes("daemon-reload") || command.includes("restart"),
@@ -1497,7 +1525,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands).not.toContain(`${bundledNode} --version`);
       // The pinned runtime is verified with the Node.js the service runs.
       expect(
-        invocations.some(({ command, args }) => command === pathNode && args[1] === "--version"),
+        invocations.some(
+          ({ command, args }) => command === pathNode && args[1] === "__service-preflight",
+        ),
       ).toBe(true);
       if (input.platform === "linux") {
         invocations.length = 0;

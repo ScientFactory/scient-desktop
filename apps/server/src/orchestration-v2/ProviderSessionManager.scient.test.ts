@@ -277,7 +277,7 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const subscription = yield* runtime.subscribeEvents!;
+        const subscription = yield* runtime.subscribeEvents!();
         const consumed = yield* subscription.events.pipe(
           Stream.filter((event) => event.type === "turn.terminal"),
           Stream.runHead,

@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { assert, describe, it } from "@effect/vitest";
@@ -245,6 +246,7 @@ const makeHarness = Effect.fn("ProviderRegistryNativeInventory.makeHarness")(fun
   });
   const services = yield* Layer.build(
     ProviderRegistry.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
       ),
