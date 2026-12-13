@@ -541,6 +541,9 @@ describe("label rename", () => {
     for (const body of [
       "\\section[S]{Long}\n\\label{s}\nA\\marginpar[L]{See \\ref{s}} B\\footnotetext{Note \\ref{s}}",
       "\\section{Long}\n\\label{s}\nA\\footnotetext[2]{Note \\ref{s}}",
+      "\\section{A}\\label{s}\nA\\marginpar\n{See \\ref{s}} B",
+      "\\section{A}\\label{s}\nA\\footnotetext\n{See \\ref{s}} B",
+      "\\section{A}\\label{s}\nA\\marginpar % side\n[L]\n{See \\ref{s}} B",
     ]) {
       const source = document(body);
       expect(renameLatexLabel(source, "s", "new")).toHaveProperty("error");

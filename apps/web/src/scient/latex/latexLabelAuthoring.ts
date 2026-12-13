@@ -6,7 +6,6 @@ import {
   latexSourcePatches,
 } from "./latexSourceSyntax";
 import { latexLiteralBlock } from "./latexLiteral";
-import { latexNoteSource } from "./latexNoteSource";
 import { latexTitleDeclarationList } from "./latexDocumentStructure";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { msg } from "gt-react";
@@ -134,8 +133,18 @@ function lockedLatexSourceRanges(source: string) {
   const ranges: { from: number; to: number }[] = [];
   for (const command of latexSourceCommands(source)) {
     if (!["footnotemark", "footnotetext", "marginpar"].includes(command.name)) continue;
-    const note = latexNoteSource(source, command.from);
-    if (note) ranges.push({ from: command.from, to: note.end });
+    // Its arguments however they are spaced: past line breaks and comments too.
+    let end = command.to;
+    for (;;) {
+      const at = end + /^(?:\s|%[^\r\n]*)*/u.exec(source.slice(end))![0].length;
+      const open = source[at];
+      if (open !== "[" && (open !== "{" || command.name === "footnotemark")) break;
+      const argument = open === "[" ? arg(source, at, "[", "]") : arg(source, at);
+      if (!argument) break;
+      end = argument.end;
+      if (open === "{") break;
+    }
+    ranges.push({ from: command.from, to: end });
   }
   for (const declaration of latexTitleDeclarationList(source).all)
     ranges.push({ from: declaration.from, to: declaration.to });
