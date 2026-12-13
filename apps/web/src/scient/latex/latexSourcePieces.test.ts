@@ -438,6 +438,16 @@ describe("kernel and package commands inside a paragraph", () => {
     expect(drawn(String.raw`\figurename~1.`, String.raw`\usepackage[french]{babel}`)).toEqual([
       ["source", String.raw`\figurename`, ""],
     ]);
+    // The review's probe: English is the main language, but the document can switch to German.
+    const switched = projectLatexVisualDocument(
+      document(
+        String.raw`\selectlanguage{german}` + "\n\n" + String.raw`A \figurename~1.`,
+        String.raw`\usepackage[german,english]{babel}`,
+      ),
+    );
+    expect(
+      switched.blocks.flatMap((block) => atoms(block.node)).map((node) => node.attrs?.name),
+    ).toEqual(["source"]);
   });
 
   it("keeps package commands inside a project macro inert", () => {

@@ -729,8 +729,8 @@ Kernel and package commands inside a paragraph are read the same way: `\mbox`,
 `natbib` and `biblatex` reference and citation forms, `\enquote` and the like show
 as pieces, and a command the document class provides, such as `\fillin` in `exam`,
 counts as loaded. `\figurename`, `\tablename` and the other English names show
-their text, or the text your preamble gives them; under another document language
-they stay pieces. `\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/` and `\-` print as they do
+their text, or the text your preamble gives them; when the document declares
+another language, which it can switch to, they stay pieces. `\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/` and `\-` print as they do
 in the PDF. As in the PDF, the space after a command name is skipped: with
 `\newcommand{\foo}{Foo}`, `\foo test` reads "Footest". A space typed there is
 saved as `\foo {} test`, so that it prints. A preamble command with arguments whose definition is plain text, such

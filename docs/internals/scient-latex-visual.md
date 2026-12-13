@@ -713,9 +713,9 @@ verbatim, whose expansion with the call's arguments parses as drawable prose,
 becomes a `proseMacro` atom whose `raw` is the whole call and whose `linkText` is
 the expansion. `kernelTextAt` turns the English kernel names (`LATEX_ENGLISH_NAMES`,
 or the document's own literal `\renewcommand`) and `LATEX_KERNEL_TEXT`
-(`\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/`, `\-`) into `proseMacro` atoms; under
-a non-English babel/polyglossia language or a localizing package the name is a
-source piece. Zero-argument prose macros and these kernel-text atoms hold the
+(`\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/`, `\-`) into `proseMacro` atoms; when any
+declared babel/polyglossia language is not English (the body may switch to it) or a
+localizing package is loaded, the name is a source piece. Zero-argument prose macros and these kernel-text atoms hold the
 spaces and single line end TeX skips after a control word (`skippedSpacesEnd`,
 shared with `sourcePieceAt`), so the following text reads as printed. A typed
 space after such skipped spaces gets a `{}` delimiter after the kept bytes

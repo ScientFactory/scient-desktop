@@ -1735,7 +1735,8 @@ function kernelTextAt(
   let text = Object.hasOwn(LATEX_KERNEL_TEXT, name) ? LATEX_KERNEL_TEXT[name] : undefined;
   if (text === undefined && Object.hasOwn(LATEX_ENGLISH_NAMES, name)) {
     if (
-      !ENGLISH_LANGUAGE.test(setup.language.main) ||
+      // Any other declared language can be switched to (\selectlanguage, otherlanguage).
+      ![...setup.language.languages].every((language) => ENGLISH_LANGUAGE.test(language)) ||
       [...signaturePackages(setup)].some((loaded) => LOCALIZING_PACKAGES.test(loaded))
     )
       return { end, node: sourcePieceNode(raw, call[0], "", marks) };
