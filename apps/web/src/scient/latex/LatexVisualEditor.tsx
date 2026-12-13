@@ -4527,10 +4527,13 @@ function LatexRichPreviewView({
                   editor.state.doc.nodeAt(position)?.attrs.caption === value
                 );
               }}
-              onTab={() => setCaptionEditing(false)}
-              onExit={() => {
+              onTab={(direction) => {
                 setCaptionEditing(false);
-                editor.commands.focus(undefined, { scrollIntoView: false });
+                leaveObject(direction);
+              }}
+              onExit={(direction) => {
+                setCaptionEditing(false);
+                leaveObject(direction);
               }}
             />
           ) : (

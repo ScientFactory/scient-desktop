@@ -389,6 +389,52 @@ Body.
     expect(current).toContain("$u_0 \\in L^2(\\Omega)$");
   });
 
+  it("moves out of a figure's maths caption on Tab", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: after Tab, a typed Q landed in the caption.
+    let current =
+      "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nBefore.\n\n\\begin{figure}\\includegraphics{f}\\caption{Rate $x$ end.}\\end{figure}\n\nAfter.\n\\end{document}";
+    function Harness() {
+      const [text, setText] = useState(current);
+      const owner = useLatexVisualTestOwner(text);
+      return (
+        <LatexVisualEditor
+          draftKey="browser-caption-tab-test"
+          fileRevision="r1"
+          source={text}
+          sourceSnapshot={owner.snapshot}
+          disabled={false}
+          onOpenResult={() => {}}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={(request) => {
+            const outcome = owner.edit(request, request.edit.source === current);
+            if (!outcome.accepted) return outcome;
+            current = outcome.snapshot.source;
+            setText(current);
+            return outcome;
+          }}
+        />
+      );
+    }
+    await _fixture.root0.rerender(<Harness />);
+    const caption = () =>
+      _fixture.container.querySelector<HTMLElement>(
+        ".scient-latex-figure-preview figcaption [contenteditable='true']",
+      );
+    await expect.poll(caption).toBeTruthy();
+    caption()!.focus();
+    await expect.poll(() => caption()!.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => caption()?.contains(document.activeElement) ?? false).toBe(false);
+    await userEvent.keyboard("Q");
+    await expect.poll(() => current).toContain("Q");
+    expect(current).toContain("\\caption{Rate $x$ end.}");
+  });
+
   it("shows a source box as left-to-right monospace with its reason in the tooltip", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
