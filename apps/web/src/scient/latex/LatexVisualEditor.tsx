@@ -3882,7 +3882,7 @@ function LatexRichPreviewView({
             bibliographyPresentation?.title ?? "References"
           }
         </h2>
-        {external && !bibliographyPresentation?.items && (
+        {external && sourceMeta?.biblatex !== true && !bibliographyPresentation?.items && (
           <p>
             <T>
               Rebuild the PDF to display the bibliography. Manage entries in Document → References.

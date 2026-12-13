@@ -1982,7 +1982,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   const documentCommand = latexDocumentCommand(body, from);
   if (documentCommand) return documentCommand.end;
   const bibliography =
-    /^\\(?:bibliography\s*\{[^{}]+\}|printbibliography(?![A-Za-z@])(?:[\t ]*\[[^[\]\r\n%]*\])?)/u.exec(
+    /^\\(?:bibliography\s*\{[^{}]+\}|printbibliography(?![A-Za-z@])(?![\t ]*\[))/u.exec(
       body.slice(from),
     );
   if (bibliography) return from + bibliography[0].length;
@@ -2684,9 +2684,10 @@ export function latexRomanNumber(value: number): string {
 }
 
 function parseBibliographyPreview(source: string): JSONContent | null {
+  const biblatex = /^\\printbibliography(?![A-Za-z@])\s*$/u.test(source);
   if (
-    /^(?:\\bibliographystyle\s*\{[^{}]+\}\s*)?\\bibliography\s*\{[^{}]+\}\s*$/u.test(source) ||
-    /^\\printbibliography(?![A-Za-z@])(?:[\t ]*\[[^[\]\r\n%]*\])?\s*$/u.test(source)
+    biblatex ||
+    /^(?:\\bibliographystyle\s*\{[^{}]+\}\s*)?\\bibliography\s*\{[^{}]+\}\s*$/u.test(source)
   )
     return {
       type: "latexRichPreview",
@@ -2695,7 +2696,8 @@ function parseBibliographyPreview(source: string): JSONContent | null {
         raw: source,
         items: [],
         editable: true,
-        sourceMeta: { externalBibliography: true },
+        // Biblatex entries are not readable from the build: none are shown.
+        sourceMeta: { externalBibliography: true, ...(biblatex ? { biblatex: true } : {}) },
       },
     };
   const opening = /^\\begin\{thebibliography\}\{([^{}]*)\}/u.exec(source);

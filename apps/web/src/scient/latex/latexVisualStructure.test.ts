@@ -219,18 +219,30 @@ describe("lists", () => {
 describe("back matter", () => {
   const biblatex = "\\usepackage{biblatex}\n\\addbibresource{refs.bib}";
 
-  it("shows \\printbibliography with or without options as the bibliography", () => {
+  it("shows a plain \\printbibliography as the bibliography without entries", () => {
+    bothEndings("Text.\n\n\\printbibliography\n\nAfter.", (body) => {
+      const source = document(body, biblatex);
+      const [, bibliography] = blocks(source);
+      expect(bibliography?.attrs?.kind).toBe("bibliography");
+      expect(bibliography?.attrs?.sourceMeta?.biblatex).toBe(true);
+      expect(edit(source, append("After.", "X"), 2)).toBe(
+        document(body.replace("After.", "After.X"), biblatex),
+      );
+    });
+  });
+
+  it("keeps \\printbibliography with options whole as a generated list", () => {
+    // Visual cannot apply biblatex options, so it shows no heading that could be wrong.
     for (const command of [
-      "\\printbibliography",
       "\\printbibliography[title={References}]",
       "\\printbibliography [heading=bibintoc]",
+      "\\printbibliography[heading=none]",
+      "\\printbibliography[title={Books [A]}]",
     ]) {
       bothEndings(`Text.\n\n${command}\n\nAfter.`, (body) => {
         const source = document(body, biblatex);
-        const [, bibliography] = blocks(source);
-        expect(bibliography?.type, command).toBe("latexRichPreview");
-        expect(bibliography?.attrs?.kind).toBe("bibliography");
-        expect(bibliography?.attrs?.sourceMeta?.externalBibliography).toBe(true);
+        const kinds = blocks(source).map((node) => node.attrs?.kind ?? node.type);
+        expect(kinds, command).toEqual(["paragraph", "documentCommand", "paragraph"]);
         expect(edit(source, append("Text.", "X"))).toBe(
           document(body.replace("Text.", "Text.X"), biblatex),
         );
@@ -239,6 +251,18 @@ describe("back matter", () => {
         );
       });
     }
+  });
+
+  it("never turns a bibliography option into editable prose", () => {
+    const source = document(
+      "Text.\n\n\\printbibliography[title={Books},\n  heading=bibintoc]\n\nAfter.",
+      biblatex,
+    );
+    const text = blocks(source)
+      .flatMap((node) => nodes(node))
+      .map((node) => node.text ?? "")
+      .join("");
+    expect(text).not.toContain("title=");
   });
 
   it("treats \\bibliography and \\bibliographystyle alike in either order", () => {

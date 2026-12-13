@@ -502,13 +502,18 @@ function equationReferences(
     if (node.type.name === "latexRichPreview" && node.attrs.kind === "bibliography") {
       result.manualCitations ||= citationsReliable;
       const external = node.attrs.sourceMeta?.externalBibliography === true;
+      // Compiled entries come from a thebibliography build; biblatex data is not read.
+      const compiledItems = node.attrs.sourceMeta?.biblatex === true ? [] : compiled;
       const items = external
-        ? (compiled ?? [])
+        ? (compiledItems ?? [])
         : Array.isArray(node.attrs.items)
           ? node.attrs.items
           : [];
       const entries = external
-        ? (compiled ?? []).map((entry) => ({ key: entry.label, displayLabel: entry.displayLabel }))
+        ? (compiledItems ?? []).map((entry) => ({
+            key: entry.label,
+            displayLabel: entry.displayLabel,
+          }))
         : Array.isArray(node.attrs.sourceMeta?.entries)
           ? (node.attrs.sourceMeta.entries as { key: string; displayLabel: string | null }[])
           : [];
@@ -533,7 +538,7 @@ function equationReferences(
         return number;
       });
       result.bibliographies.set(position, {
-        ...(external ? { items: compiled } : {}),
+        ...(external ? { items: compiledItems } : {}),
         title:
           // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX's printed name (\figurename, \refname…), which follows the document like the PDF
           documentClass === "book" || documentClass === "report" ? "Bibliography" : "References",

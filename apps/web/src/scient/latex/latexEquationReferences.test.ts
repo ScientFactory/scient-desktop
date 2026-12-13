@@ -189,3 +189,29 @@ describe("footnote numbers", () => {
     expect([...footnotes!.values()].map((footnote) => footnote.number)).toEqual(["2", null, "1"]);
   });
 });
+
+describe("biblatex bibliographies", () => {
+  it("never shows a compiled thebibliography list as biblatex entries", () => {
+    const native = source("\\printbibliography");
+    const compiled = "\\begin{thebibliography}{1}\n\\bibitem{k} Old entry.\n\\end{thebibliography}";
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("latexRichPreview", {
+          kind: "bibliography",
+          raw: "\\printbibliography",
+          sourceMeta: { externalBibliography: true, biblatex: true },
+        }),
+      ]),
+      plugins: [
+        latexEquationReferences(
+          () => native,
+          () => compiled,
+        ),
+      ],
+    });
+    const references = latexEquationReferencesKey.getState(state)!;
+    expect([...references.bibliographies.values()][0]?.items).toEqual([]);
+    expect(references.citations.has("k")).toBe(false);
+  });
+});
