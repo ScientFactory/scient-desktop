@@ -32888,5 +32888,6 @@
   "8d8ddd018b095672": "Manage narration models and voices",
   "a017f6bcb7758895": "Kokoro",
   "89dd6486ed7dcc6c": ["Automatic (", ["engine"], ")"],
-  "1cf6f332b70184f5": [["engine"], " (unavailable)"]
+  "1cf6f332b70184f5": [["engine"], " (unavailable)"],
+  "cdf60968ce932d5f": "Deux intervenants nécessitent deux voix activées pour cette langue. Ajoutez une voix dans les paramètres de narration ou choisissez « Une voix » lors de la configuration du podcast."
 }

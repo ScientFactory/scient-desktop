@@ -27639,5 +27639,6 @@
   "8d8ddd018b095672": "Manage narration models and voices",
   "a017f6bcb7758895": "Kokoro",
   "89dd6486ed7dcc6c": ["Automatic (", ["engine"], ")"],
-  "1cf6f332b70184f5": [["engine"], " (unavailable)"]
+  "1cf6f332b70184f5": [["engine"], " (unavailable)"],
+  "cdf60968ce932d5f": "화자 2명으로 제작하려면 이 언어에서 활성화된 음성이 2개 필요합니다. 내레이션 설정에서 음성을 추가하거나 팟캐스트 설정에서 ‘화자 1명’을 선택하세요."
 }

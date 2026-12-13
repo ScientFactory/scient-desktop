@@ -64,6 +64,7 @@ import {
   sendPodcastJob,
   type PodcastJobClient,
 } from "./podcastEpisodeJobs";
+import { desktopPodcastVoiceOptions, useDesktopPodcastVoices } from "./usePodcastVoices";
 
 const narratePassage = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "voice:narrate",
@@ -160,6 +161,7 @@ export function usePodcastAudio({
   episode,
   narration,
   language: draftLanguage,
+  draftHosts = 1,
   transcript,
   savedScriptCwd,
   browseNarrators = false,
@@ -169,6 +171,7 @@ export function usePodcastAudio({
   episode: PodcastVersion | undefined;
   narration?: Partial<NarrationPreference> | undefined;
   language?: PodcastLanguage | undefined;
+  draftHosts?: 1 | 2;
   /** The saved Markdown to publish beside the MP3; defaults to the formatted episode. */
   transcript?: string | undefined;
   /** The workspace where the transcript already lives at this episode's relative output path. */
@@ -219,6 +222,14 @@ export function usePodcastAudio({
       local && { ...local, language: candidate },
     );
   const narrator = narratorFor(language);
+  const [enabledDesktopVoices] = useDesktopPodcastVoices(
+    narrator.kind === "desktop" ? narrator.model : "chatterbox",
+  );
+  const desktopVoiceOptions =
+    narrator.kind === "desktop"
+      ? desktopPodcastVoiceOptions(narrator.model, language, enabledDesktopVoices)
+      : [];
+  const desktopVoiceHelp = gt`Two speakers need two enabled voices for this language. Add a voice in narration settings, or choose One speaker in podcast setup.`;
   const cloudChoices = useCloudRecordingChoices(
     narrator.kind === "cloud" || browseNarrators ? environmentId : null,
   );
@@ -227,10 +238,15 @@ export function usePodcastAudio({
       ? hydration === "failed"
         ? ("settings-failed" as const)
         : ("checking-settings" as const)
-      : podcastNarratorIssue(narrator, language, cloudChoices, {
+      : (podcastNarratorIssue(narrator, language, cloudChoices, {
           hasProject: Boolean(projectId),
           canNarrateRemotely: canNarrate,
-        });
+        }) ??
+        (narrator.kind === "desktop" &&
+        (episode?.settings.hosts ?? draftHosts) === 2 &&
+        desktopVoiceOptions.length < 2
+          ? "desktop-voices-unavailable"
+          : null));
   const narratorName =
     narrator.kind === "cloud"
       ? podcastCloudProviderNames[narrator.provider]
@@ -251,6 +267,8 @@ export function usePodcastAudio({
         return gt`Narration is off. Choose a narrator to generate audio.`;
       case "desktop-model-unavailable":
         return gt`Download the selected model in narration settings to generate audio.`;
+      case "desktop-voices-unavailable":
+        return desktopVoiceHelp;
       case "chatgpt-unsupported":
         return gt`ChatGPT sign-in supports dictation. Choose Phonon or an API key for podcasts.`;
       case "phonon-unavailable":
@@ -384,6 +402,16 @@ export function usePodcastAudio({
     const saveOnly = (next === episode && staged) || current.server?.audioStaged;
     const requireSaved = (next === episode && savedScriptCwd === root) || Boolean(current.server);
     if (narratorIssue && !saveOnly) return false;
+    // Script writing can outlast a change to the voice catalogue.
+    if (
+      !saveOnly &&
+      narrator.kind === "desktop" &&
+      next.settings.hosts === 2 &&
+      desktopPodcastVoiceOptions(narrator.model, next.settings.language).length < 2
+    ) {
+      nextEntry.store.setState({ checked: true, requestError: desktopVoiceHelp });
+      return false;
+    }
     const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS) {
       nextEntry.store.setState({
@@ -622,6 +650,7 @@ export function usePodcastAudio({
     canStart: canStart && hasProject,
     usesPhonon: narrator.kind === "phonon" || narrator.kind === "local-phonon",
     languages: podcastNarrationLanguages(narratorFor),
+    desktopVoiceOptions,
     narrator,
     narratorIssue,
     cloudChoices,

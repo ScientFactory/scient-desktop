@@ -1,11 +1,8 @@
 import type { DesktopPodcastNarrator, PodcastLanguage } from "@t3tools/contracts";
-import {
-  DEFAULT_DESKTOP_PODCAST_VOICES,
-  desktopVoiceSupportsLanguage,
-} from "@t3tools/shared/desktopPodcastVoices";
 import type { EpisodeSettings } from "@t3tools/shared/podcastDocument";
 import type { PodcastNarrator } from "./podcastNarrator";
 import type { PodcastRequest, PodcastWorkerMessage } from "./podcastModels";
+import { choosePodcastVoices, desktopPodcastVoiceOptions } from "./usePodcastVoices";
 
 export type LocalPodcastNarrator = Extract<
   PodcastNarrator,
@@ -98,13 +95,19 @@ export async function renderLocalPodcast(
   }
   const model = narrator.model;
   const selected = settings.desktopVoices?.model === model ? settings.desktopVoices : undefined;
-  const defaults = DEFAULT_DESKTOP_PODCAST_VOICES[model].filter((voice) =>
-    desktopVoiceSupportsLanguage(model, voice, language),
+  const { firstVoice: first, secondVoice: second } = choosePodcastVoices(
+    desktopPodcastVoiceOptions(model, language),
+    selected?.first,
+    selected?.second,
   );
-  const first = selected?.first ?? defaults[0];
-  const second = selected?.second ?? defaults.find((voice) => voice !== first);
-  if (!first || (dual && !second))
-    throw new Error("Choose voices that support the episode language.");
+  if (!first || (dual && !second)) {
+    void opening?.prepared?.then((voice) => voice?.dispose());
+    throw new Error(
+      dual
+        ? "Two speakers need two enabled voices for this language."
+        : "Choose a voice that supports the episode language.",
+    );
+  }
   const renderer = (await opening?.prepared) ?? (await openLocalPodcastVoice(model, signal));
   let keepWarm = false;
   try {

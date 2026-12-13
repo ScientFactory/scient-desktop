@@ -9,10 +9,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
-import {
-  DESKTOP_PODCAST_VOICES,
-  desktopVoiceSupportsLanguage,
-} from "@t3tools/shared/desktopPodcastVoices";
+import { DESKTOP_PODCAST_VOICES } from "@t3tools/shared/desktopPodcastVoices";
 import { PODCAST_VOICES, podcastStemForTitle } from "@t3tools/shared/podcastDocument";
 import { useGT } from "gt-react";
 import { PodcastIcon } from "lucide-react";
@@ -78,7 +75,7 @@ import { usePodcastAudio } from "./usePodcastAudio";
 import { openLocalPodcastVoice } from "./renderLocalPodcast";
 import {
   PHONON_VOICES,
-  useDesktopPodcastVoices,
+  choosePodcastVoices,
   usePhononCatalogue,
   usePhononVoices,
   usePodcastVoiceDescriptions,
@@ -142,6 +139,7 @@ export function ThreadPodcastComposer({
     episode,
     narration: sourceDraft.narration,
     language: episode?.settings.language ?? language,
+    draftHosts: twoHosts ? 2 : 1,
     browseNarrators: true,
   });
   const speech = podcastSpeechProvider(audio.narrator);
@@ -161,12 +159,11 @@ export function ThreadPodcastComposer({
       : undefined;
   const [phononVoiceOrder] = usePhononVoices(usePhononCatalogue(environmentId));
   const [kokoroVoices] = usePodcastVoices();
-  const [desktopVoices] = useDesktopPodcastVoices(desktopModel ?? "chatterbox");
   const [voiceDescriptions] = usePodcastVoiceDescriptions(
     desktopModel ?? (kokoro ? "kokoro" : "phonon"),
   );
   const voiceOptions: readonly string[] = desktopModel
-    ? desktopVoices.filter((voice) => desktopVoiceSupportsLanguage(desktopModel, voice, spoken))
+    ? audio.desktopVoiceOptions
     : kokoro
       ? kokoroVoices
       : phononVoiceOrder;
@@ -187,12 +184,7 @@ export function ThreadPodcastComposer({
     : kokoro
       ? localVoices?.secondVoice
       : secondPhononVoice;
-  const firstVoice =
-    chosenFirst && voiceOptions.includes(chosenFirst) ? chosenFirst : voiceOptions[0];
-  const secondVoice =
-    chosenSecond && chosenSecond !== firstVoice && voiceOptions.includes(chosenSecond)
-      ? chosenSecond
-      : voiceOptions.find((voice) => voice !== firstVoice);
+  const { firstVoice, secondVoice } = choosePodcastVoices(voiceOptions, chosenFirst, chosenSecond);
   const voiceSettings = (first: string | undefined, second: string | undefined) => {
     if (!first) return {};
     if (desktopModel)

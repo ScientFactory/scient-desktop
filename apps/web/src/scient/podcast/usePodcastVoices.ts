@@ -9,12 +9,14 @@ import {
   PHONON_VOICE_CATALOGUE,
   type DesktopPodcastNarrator,
   type EnvironmentId,
+  type PodcastLanguage,
   type PhononPodcastVoice,
 } from "@t3tools/contracts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   DEFAULT_DESKTOP_PODCAST_VOICES,
   DESKTOP_PODCAST_VOICES,
+  desktopVoiceSupportsLanguage,
   pocketVoiceLanguage,
 } from "@t3tools/shared/desktopPodcastVoices";
 import { useGT } from "gt-react";
@@ -23,7 +25,7 @@ import {
   PODCAST_VOICES,
   type PodcastVoice,
 } from "@t3tools/shared/podcastDocument";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useInstalledPhononVoices } from "./PodcastSpeechModelSetup";
 
@@ -93,14 +95,13 @@ export function usePhononVoices(available: readonly PhononPodcastVoice[]) {
   );
 }
 
-export function useDesktopPodcastVoices(model: DesktopPodcastNarrator) {
+const desktopVoicesKey = (model: DesktopPodcastNarrator) =>
+  `scient.podcasts.${model}.enabled-voices`;
+const desktopVoicesSchema = arraySchema(stringSchema);
+
+function enabledDesktopPodcastVoices(model: DesktopPodcastNarrator, saved: readonly string[]) {
   const names = DESKTOP_PODCAST_VOICES[model];
   const defaults = DEFAULT_DESKTOP_PODCAST_VOICES[model];
-  const [saved, setSaved] = useLocalStorage(
-    `scient.podcasts.${model}.enabled-voices`,
-    defaults,
-    arraySchema(stringSchema),
-  );
   const voices = [...new Set(saved)].filter((voice) => Object.hasOwn(names, voice));
   if (model === "pocket") {
     if (!voices.some((voice) => pocketVoiceLanguage(voice) === "en")) voices.push("alba");
@@ -108,7 +109,45 @@ export function useDesktopPodcastVoices(model: DesktopPodcastNarrator) {
   } else if (!voices.length) {
     voices.push(...defaults);
   }
-  return [voices, setSaved] as const;
+  return voices;
+}
+
+export function useDesktopPodcastVoices(model: DesktopPodcastNarrator) {
+  const [saved, setSaved] = useLocalStorage(
+    desktopVoicesKey(model),
+    DEFAULT_DESKTOP_PODCAST_VOICES[model],
+    desktopVoicesSchema,
+  );
+  return [enabledDesktopPodcastVoices(model, saved), setSaved] as const;
+}
+
+export function desktopPodcastVoiceOptions(
+  model: DesktopPodcastNarrator,
+  language: PodcastLanguage,
+  enabled: readonly string[] = enabledDesktopPodcastVoices(
+    model,
+    readLocalStorageValue(
+      desktopVoicesKey(model),
+      DEFAULT_DESKTOP_PODCAST_VOICES[model],
+      desktopVoicesSchema,
+    ),
+  ),
+) {
+  return enabled.filter((voice) => desktopVoiceSupportsLanguage(model, voice, language));
+}
+
+export function choosePodcastVoices(
+  available: readonly string[],
+  preferredFirst: string | undefined,
+  preferredSecond: string | undefined,
+) {
+  const firstVoice =
+    preferredFirst && available.includes(preferredFirst) ? preferredFirst : available[0];
+  const secondVoice =
+    preferredSecond && preferredSecond !== firstVoice && available.includes(preferredSecond)
+      ? preferredSecond
+      : available.find((voice) => voice !== firstVoice);
+  return { firstVoice, secondVoice };
 }
 
 export type PodcastVoiceEngine = "phonon" | "kokoro" | DesktopPodcastNarrator;

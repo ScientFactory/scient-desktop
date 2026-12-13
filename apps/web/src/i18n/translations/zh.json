@@ -26178,5 +26178,6 @@
   "8d8ddd018b095672": "Manage narration models and voices",
   "a017f6bcb7758895": "Kokoro",
   "89dd6486ed7dcc6c": ["Automatic (", ["engine"], ")"],
-  "1cf6f332b70184f5": [["engine"], " (unavailable)"]
+  "1cf6f332b70184f5": [["engine"], " (unavailable)"],
+  "cdf60968ce932d5f": "两位发言者需要为此语言启用两种声音。请在旁白设置中添加一种声音，或在播客设置中选择“一位发言者”。"
 }
