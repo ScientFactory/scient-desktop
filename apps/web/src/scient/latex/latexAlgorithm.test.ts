@@ -1,14 +1,26 @@
 import type { JSONContent } from "@tiptap/core";
+import { Schema } from "@tiptap/pm/model";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
-import { algorithmLineLayout } from "./latexAlgorithm";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { algorithmLineLayout, algorithmRowIdentity, parseLatexAlgorithm } from "./latexAlgorithm";
+import {
+  algorithmStepSelection,
+  editAlgorithmSteps,
+  type AlgorithmStepOperation,
+} from "./latexAlgorithmEditing";
+import { latexSelectionClipboard } from "./latexClipboard";
+import {
+  applyLatexVisualDocumentChange,
+  projectLatexVisualDocument,
+  serializeLatexVisualBlock,
+} from "./latexVisualDocument";
 
 const document = (body: string, preamble: string) =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\nAfter text.\n\\end{document}\n`;
 const crlf = (source: string) => source.replace(/\n/gu, "\r\n");
 const pseudocode = "\\usepackage{algorithm}\n\\usepackage{algpseudocode}";
 const uppercase = "\\usepackage{algorithm}\n\\usepackage{algorithmic}";
-const twoE = "\\usepackage[ruled,vlined]{algorithm2e}";
+const twoE = "\\usepackage[ruled,lined]{algorithm2e}";
 
 function walk(node: JSONContent): JSONContent[] {
   return [node, ...(node.content ?? []).flatMap(walk)];
@@ -244,7 +256,8 @@ describe("algorithm2e", () => {
       "KwIf",
       "KwLine",
       "KwElseIf",
-      "KwState",
+      // \\DontPrintSemicolon: the starred side comment ends the step without one.
+      "KwLine",
       "KwEnd",
       "KwEnd",
       "KwWhile",
@@ -319,7 +332,7 @@ describe("algorithm2e", () => {
       twoE,
     );
     expect(lines(merge)).toEqual([
-      "KwFunction",
+      "KwProgram",
       "KwLineIf",
       "KwForEach",
       "KwState",
@@ -331,7 +344,9 @@ describe("algorithm2e", () => {
       "KwBlockEnd",
     ]);
     expect(atoms(merge)).toEqual([
+      ["\\Fn{", "\\textbf{Function}"],
       ["\\FSort{$A$}", "Sort($A$)"],
+      ["}{", ":"],
       ["}{", "\\textbf{then}"],
       ["\\Return", "\\textbf{return} "],
       ["\\Return", "\\textbf{return} "],
@@ -350,5 +365,319 @@ describe("algorithm2e", () => {
     );
     expect(atoms(macro)).toEqual([["\\mystep{$x$} now", "\\mystep{$x$} now"]]);
     fidelity(macro, "plain step", "plain move");
+  });
+});
+
+/** The editor's algorithm nodes, enough to run Steps operations as the menu does. */
+const schema = new Schema({
+  nodes: {
+    doc: { content: "block+" },
+    paragraph: { group: "block", content: "inline*", attrs: { sourceId: { default: null } } },
+    text: { group: "inline" },
+    latexInlineCommand: {
+      group: "inline",
+      inline: true,
+      atom: true,
+      attrs: {
+        name: { default: "command" },
+        argument: { default: "" },
+        linkText: { default: null },
+        raw: { default: "" },
+      },
+    },
+    latexScientific: {
+      group: "block",
+      content: "latexAlgorithmLine+",
+      attrs: Object.fromEntries(
+        ["environment", "title", "raw", "sourceId", "layout"].map((name) => [
+          name,
+          { default: null },
+        ]),
+      ),
+    },
+    latexAlgorithmLine: {
+      content: "inline*",
+      attrs: { command: { default: "State" }, source: { default: null } },
+    },
+    latexAlgorithmComment: {
+      group: "inline",
+      inline: true,
+      content: "inline*",
+      attrs: { kind: { default: null } },
+    },
+    latexRichPreview: {
+      group: "block",
+      atom: true,
+      attrs: Object.fromEntries(
+        [
+          "kind",
+          "environment",
+          "body",
+          "title",
+          "caption",
+          "label",
+          "raw",
+          "editable",
+          "sourceMeta",
+          "sourceId",
+        ].map((name) => [name, { default: null }]),
+      ),
+    },
+  },
+});
+
+/** Run one Steps operation with the caret in `row` (or rows `row`..`to`) and save it. */
+function step(
+  source: string,
+  operation: AlgorithmStepOperation,
+  row: number,
+  options: { kind?: string; to?: number } = {},
+) {
+  const { projection, content } = project(source);
+  const index = content.content!.findIndex((node) => node.type === "latexScientific");
+  const doc = schema.node("doc", null, [schema.nodeFromJSON(content.content![index]!)]);
+  const node = doc.child(0);
+  const start = (at: number) => {
+    let position = 2;
+    for (let child = 0; child < at; child++) position += node.child(child).nodeSize;
+    return position;
+  };
+  const selection = TextSelection.create(
+    doc,
+    start(row),
+    options.to === undefined ? start(row) : start(options.to) + 1,
+  );
+  const selected = algorithmStepSelection(node, 0, selection);
+  const changed = selected && editAlgorithmSteps(node, selected, operation, options.kind);
+  if (!changed) return "steps refused";
+  content.content![index] = node.type
+    .create(
+      node.attrs,
+      changed.rows.map((item) => schema.nodeFromJSON(item)),
+    )
+    .toJSON();
+  return applyLatexVisualDocumentChange(source, projection, content)?.source ?? null;
+}
+
+describe("review findings", () => {
+  const listings = `${pseudocode}\n\\usepackage{listings}`;
+  const steps = (...rows: string[]) =>
+    document(["\\begin{algorithmic}", ...rows, "\\end{algorithmic}"].join("\n"), listings);
+  const raw = (source: string) =>
+    walk(project(source).content).some((node) => node.type === "latexRawBlock");
+
+  // Finding 1: inline code that spells a step command stays inside its step.
+  it("never splits a step at a command inside inline code", () => {
+    const source = steps("\\State x \\lstinline|\\State y| here", "\\State y");
+    expect(lines(source)).toEqual(["State", "State"]);
+    expect(step(source, "remove", 1)).toBe(source.replace("\n\\State y\n", "\n"));
+    expect(step(source, "remove", 0)).toBe(
+      source.replace("\\State x \\lstinline|\\State y| here\n", ""),
+    );
+    expect(raw(steps("\\State x \\lstinline|oops", "\\State y"))).toBe(true);
+    expect(lines(steps("\\State a \\verb|%| b", "\\State c"))).toEqual(["State", "State"]);
+  });
+
+  // Finding 6: a locked piece is never removed or rewritten by saving.
+  it("refuses removing a locked piece from a row", () => {
+    const upper = document(
+      "\\begin{algorithmic}\n\\IF{a \\AND b}\n\\STATE yes\n\\ENDIF\n\\end{algorithmic}",
+      uppercase,
+    );
+    const call = steps("\\State test \\Call{Go}{x} now");
+    for (const source of [upper, call])
+      expect(
+        save(source, (content) => {
+          // Cut the atom as the editor does: the text around it joins into one node.
+          const line = content.content![0]!.content![0]!;
+          const text = (line.content ?? [])
+            .filter((node) => node.type === "text")
+            .map((node) => node.text)
+            .join("");
+          expect(text.length).toBeGreaterThan(0);
+          expect(line.content!.some((node) => node.type === "latexInlineCommand")).toBe(true);
+          line.content = [{ type: "text", text }];
+        }),
+      ).toBeNull();
+  });
+
+  it("adds a comment after the row text without rewriting the row", () => {
+    const source = steps("\\State   one   here", "\\State two");
+    expect(step(source, "comment", 0)).toBe(
+      source.replace("\\State   one   here", "\\State   one   here \\Comment{}"),
+    );
+    const upper = document(
+      "\\begin{algorithmic}\n\\STATE   one   here\n\\end{algorithmic}",
+      uppercase,
+    );
+    expect(step(upper, "comment", 0)).toBe(
+      upper.replace("\\STATE   one   here", "\\STATE   one   here \\COMMENT{}"),
+    );
+  });
+
+  // Finding 7: Steps acts on the selected rows and leaves everything else in place.
+  it("deletes a step and keeps the comments after it where they are", () => {
+    const source = steps("\\State keep", "  \\State delete % note", "  % keep me", "\\State next");
+    expect(step(source, "remove", 1)).toBe(source.replace("  \\State delete % note", "  % note"));
+  });
+
+  it("wraps steps at their boundaries, keeping spaces and tabs", () => {
+    const source = steps("\\State first  ", "\t\\State second", "\\State next");
+    expect(step(source, "wrap", 0, { kind: "If", to: 1 })).toBe(
+      source.replace(
+        "\\State first  \n\t\\State second\n",
+        "\\If{}\n\\State first  \n\t\\State second\n\\EndIf\n",
+      ),
+    );
+  });
+
+  it("removes a CRLF row with its own line ending and trailing spaces", () => {
+    const source = crlf(
+      document(
+        "\\begin{algorithmic}\n\\STATE keep\n  \\STATE delete   \n\\STATE next\n\\end{algorithmic}",
+        uppercase,
+      ),
+    );
+    expect(step(source, "remove", 1)).toBe(source.replace("  \\STATE delete   \r\n", ""));
+  });
+
+  it("deletes the selected one of two steps that read the same", () => {
+    const source = steps("\\State   same", "\t\\State same", "\\State next");
+    expect(step(source, "remove", 0)).toBe(source.replace("\\State   same\n", ""));
+    expect(step(source, "remove", 1)).toBe(source.replace("\t\\State same\n", ""));
+    // Without Steps' identity the two rows are indistinguishable: saving refuses.
+    expect(save(source, (content) => void content.content![0]!.content!.splice(0, 1))).toBeNull();
+  });
+
+  it("matches rows by content when their Steps identity is from an earlier save", () => {
+    const before = steps("\\State gone", "\\State same", "\\State same");
+    const parsed = parseLatexAlgorithm(String(algorithm(before).attrs!.raw))!;
+    const source = before.replace("\\State gone\n", "");
+    expect(
+      save(source, (content) => {
+        const rows = content.content![0]!.content!;
+        rows.forEach((row, index) => {
+          row.attrs!.source = algorithmRowIdentity(
+            String(algorithm(before).attrs!.raw),
+            parsed.rows[index + 1]!,
+          );
+        });
+        (rows[1]!.content![0] as { text: string }).text = "changed";
+      }),
+    ).toBe(source.replace("\\State same\n\\end", "\\State changed\n\\end"));
+  });
+
+  it("moves whole lines and leaves comments between them in place", () => {
+    const source = steps("\\State a % one", "% between", "\t\\State b");
+    expect(step(source, "up", 1)).toBe(
+      source.replace(
+        "\\State a % one\n% between\n\t\\State b",
+        "\t\\State b\n% between\n\\State a % one",
+      ),
+    );
+  });
+
+  it("unwraps a condition into a step that keeps its text", () => {
+    const source = steps("\\If{a}", "  \\State x", "\\EndIf");
+    expect(step(source, "unwrap", 0)).toBe(
+      source.replace("\\If{a}\n  \\State x\n\\EndIf", "\\State a\n  \\State x"),
+    );
+  });
+
+  // Finding 15: procedures are one unit; uppercase has no unnumbered step.
+  it("deletes a procedure with its end", () => {
+    const source = steps("\\Procedure{Foo}{x}", "\\State y", "\\EndProcedure", "\\State last");
+    expect(step(source, "remove", 0)).toBe(
+      source.replace("\\Procedure{Foo}{x}\n\\State y\n\\EndProcedure\n", ""),
+    );
+    expect(step(source, "unwrap", 1)).toBe("steps refused");
+  });
+
+  it("keeps refusing an unnumbered step in uppercase algorithmic", () => {
+    const upper = document("\\begin{algorithmic}\n\\STATE hello\n\\end{algorithmic}", uppercase);
+    expect(step(upper, "add", 0, { kind: "Statex" })).toBeNull();
+    expect(step(upper, "add", 0, { kind: "State" })).toBe(
+      upper.replace("\\STATE hello", "\\STATE hello\n\\STATE"),
+    );
+  });
+
+  // Finding 12: algorithm2e end lines, semicolons and comment kinds as TeX prints them.
+  it("hides end lines and semicolons that algorithm2e does not print", () => {
+    const source = document(
+      [
+        "\\begin{algorithm}",
+        "\\DontPrintSemicolon",
+        "\\SetAlgoNoEnd",
+        "\\If{ok}{work\\;}",
+        "next\\tcp*{ok}",
+        "\\tcc{note}",
+        "\\SetKwProg{Fn}{Function}{:}{finish}",
+        "\\Fn{Go}{work\\;}",
+        "\\end{algorithm}",
+      ].join("\n"),
+      twoE,
+    );
+    expect(lines(source)).toEqual([
+      "KwIf",
+      "KwLine",
+      "KwBlockEnd",
+      "KwLine",
+      "KwComment",
+      "KwProgram",
+      "KwLine",
+      "KwBlockEnd",
+    ]);
+    const comments = walk(algorithm(source)).filter(
+      (node) => node.type === "latexAlgorithmComment",
+    );
+    expect(comments.map((node) => node.attrs!.kind)).toEqual([null, "tcc"]);
+    expect(save(source, () => {})).toBe(source);
+    for (const preamble of [
+      "\\usepackage[vlined]{algorithm2e}",
+      "\\usepackage[noend]{algorithm2e}",
+    ]) {
+      const ends = document("\\begin{algorithm}\n\\If{ok}{work\\;}\n\\end{algorithm}", preamble);
+      expect(lines(ends)).toEqual(["KwIf", "KwState", "KwBlockEnd"]);
+      fidelity(ends, "work", "rest");
+    }
+    const lined = document(
+      "\\begin{algorithm}\n\\SetAlgoLined\n\\If{ok}{work\\;}\n\\end{algorithm}",
+      "\\usepackage[vlined]{algorithm2e}",
+    );
+    expect(lines(lined)).toEqual(["KwIf", "KwState", "KwEnd"]);
+  });
+
+  // Finding 13: a declared program prints its own words.
+  it("shows a declared program's keyword, punctuation and end text", () => {
+    const source = document(
+      "\\begin{algorithm}\n\\SetKwProg{Fn}{Function}{:}{finish}\n\\Fn{Go}{work\\;}\n\\end{algorithm}",
+      twoE,
+    );
+    expect(lines(source)).toEqual(["KwProgram", "KwState", "KwProgramEnd"]);
+    expect(atoms(source)).toEqual([
+      ["\\Fn{", "\\textbf{Function}"],
+      ["}{", ":"],
+      ["}", "\\textbf{finish}"],
+    ]);
+    fidelity(source, "Go", "Run");
+  });
+
+  // Finding 14: copying a whole block carries its exact source.
+  it("copies a whole algorithm or code block as its source", () => {
+    const algorithmSource = "\\begin{algorithmic}\n\\STATE one\n\\STATE two\n\\end{algorithmic}";
+    const code = "\\begin{minted}{python}\nabc\n\\end{minted}";
+    for (const [block, preamble] of [
+      [algorithmSource, uppercase],
+      [code, "\\usepackage{minted}"],
+    ] as const) {
+      const { content } = project(document(block, preamble));
+      const doc = schema.node("doc", null, [schema.nodeFromJSON(content.content![0]!)]);
+      const copied = latexSelectionClipboard(NodeSelection.create(doc, 0).content());
+      expect(copied).toBe(block);
+      // Pasting the text in Visual reads it back as the same block and source.
+      const pasted = projectLatexVisualDocument(copied);
+      expect(pasted.rawBlocks).toBe(0);
+      expect(serializeLatexVisualBlock(pasted.content.content![0]!)).toBe(block);
+    }
   });
 });

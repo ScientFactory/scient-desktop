@@ -41,6 +41,8 @@ import { isLatexTikz, latexTikzEnd } from "./latexTikz";
 import {
   parseLatexAlgorithm,
   algorithmLineSource,
+  algorithmRowIdentity,
+  latexAlgorithm2eOptions,
   type AlgorithmDialect,
   type AlgorithmSegment,
 } from "./latexAlgorithm";
@@ -214,6 +216,7 @@ interface LatexVisualSetup {
   readonly math: ReturnType<typeof latexDocumentMathSetup>;
   readonly declarations: ReturnType<typeof latexEnvironmentDeclarations>;
   readonly tableColumnTypes: ReturnType<typeof latexTableColumnTypes>;
+  readonly algorithm2e: ReturnType<typeof latexAlgorithm2eOptions>;
   /** Names defined in the body that Visual never expands; set only while projecting. */
   readonly opaque?: LatexOpaqueNames;
 }
@@ -251,6 +254,7 @@ function visualSetup(source: string): LatexVisualSetup {
     math: latexDocumentMathSetup(input),
     declarations: latexEnvironmentDeclarations(input),
     tableColumnTypes: latexTableColumnTypes(input),
+    algorithm2e: latexAlgorithm2eOptions(input),
   };
   if (key !== undefined && key.length <= 131072) {
     visualSetups.set(input, { preamble: input, characters: key.length, setup });
@@ -4641,7 +4645,7 @@ function parsePageLayoutStructure(
       content: body.content.content ?? [{ type: "paragraph" }],
     };
   }
-  const algorithm = parseLatexAlgorithm(source);
+  const algorithm = parseLatexAlgorithm(source, setup.algorithm2e);
   // TikZ marks and overlays depend on the complete algorithm's TeX layout.
   if (
     !algorithm &&
@@ -4833,9 +4837,9 @@ function patchPageLayoutStructure(
     if (parsed && roundTripSignature(parsed) === roundTripSignature(next)) return proposed;
   }
   if (next.attrs?.layout?.kind === "algorithm") {
-    const algorithm = parseLatexAlgorithm(raw);
-    const original = algorithm && algorithmContent(algorithm, raw);
     const layout = next.attrs.layout;
+    const algorithm = parseLatexAlgorithm(raw, layout.packageOptions);
+    const original = algorithm && algorithmContent(algorithm, raw);
     if (
       !algorithm ||
       !original ||
@@ -4856,8 +4860,6 @@ function patchPageLayoutStructure(
       return null;
     const content = next.content ?? [];
     if (!content.length) return null;
-    const regenerated = (index: number) =>
-      serializeAlgorithmLine(content[index]!, algorithm.dialect);
     const patches: { from: number; to: number; value: string }[] = [];
     const title = String(next.attrs.title ?? "");
     const label = safeLatexLabel(layout.label ?? "");
@@ -4917,85 +4919,11 @@ function patchPageLayoutStructure(
         value: `\\label{${label}}`,
       });
     }
-    const originalRows = new Map<string, { indices: number[]; next: number }>();
-    original.forEach((row, index) => {
-      const signature = roundTripSignature(row);
-      const group = originalRows.get(signature) ?? { indices: [], next: 0 };
-      group.indices.push(index);
-      originalRows.set(signature, group);
-    });
-    const retainedRows = content.map((node) => {
-      const group = originalRows.get(roundTripSignature(node));
-      const matching = group?.indices[group.next++];
-      if (matching === undefined) return null;
-      return raw.slice(algorithm.rows[matching]!.from, algorithm.rows[matching]!.to);
-    });
-    if (content.length === original.length) {
-      for (const [index, node] of content.entries()) {
-        if (roundTripSignature(node) === roundTripSignature(original[index]!)) continue;
-        // Edited text patches only its own bytes; otherwise the row is regenerated.
-        const narrow = algorithmRowPatches(raw, algorithm.rows[index]!, node);
-        if (narrow) {
-          patches.push(...narrow);
-          continue;
-        }
-        const value =
-          algorithm.dialect === "algorithm2e" ? null : (retainedRows[index] ?? regenerated(index));
-        if (value === null) return null;
-        patches.push({ from: algorithm.rows[index]!.from, to: algorithm.rows[index]!.to, value });
-      }
-    } else {
-      // algorithm2e structure lives in braces; adding or removing its rows is not modelled.
-      if (algorithm.dialect === "algorithm2e") return null;
-      // Rewrite only the rows between the unchanged start and end, in the neighbours' indentation.
-      const same = (a: number, b: number) =>
-        roundTripSignature(content[b]!) === roundTripSignature(original[a]!);
-      let prefix = 0,
-        suffix = 0;
-      while (prefix < Math.min(content.length, original.length) && same(prefix, prefix)) prefix++;
-      while (
-        suffix < Math.min(content.length, original.length) - prefix &&
-        same(original.length - 1 - suffix, content.length - 1 - suffix)
-      )
-        suffix++;
-      const added = content.slice(prefix, content.length - suffix).map((_, offset) => {
-        const index = prefix + offset;
-        return retainedRows[index] ?? regenerated(index);
-      });
-      if (added.some((line) => line === null)) return null;
-      const rows = algorithm.rows;
-      const lineStart = (at: number) => {
-        let start = at;
-        while (start > 0 && /[\t ]/u.test(raw[start - 1]!)) start--;
-        return start;
-      };
-      const anchor = rows[prefix] ?? rows[prefix - 1]!;
-      const indent = raw.slice(lineStart(anchor.from), anchor.from);
-      const removedTo = rows[original.length - suffix - 1]?.to;
-      if (prefix < original.length - suffix) {
-        // Replace the changed rows, or remove them with their own line break.
-        const first = rows[prefix]!;
-        let from = first.from;
-        if (!added.length) {
-          from = lineStart(first.from);
-          if (raw[from - 1] === "\n") from -= raw[from - 2] === "\r" ? 2 : 1;
-        }
-        patches.push({ from, to: removedTo!, value: added.join(`${eol}${indent}`) });
-      } else if (prefix > 0)
-        patches.push({
-          from: rows[prefix - 1]!.to,
-          to: rows[prefix - 1]!.to,
-          value: added.map((line) => `${eol}${indent}${line}`).join(""),
-        });
-      else
-        patches.push({
-          from: rows[0]!.from,
-          to: rows[0]!.from,
-          value: added.map((line) => `${line}${eol}${indent}`).join(""),
-        });
-    }
+    const rows = algorithmRowsPatches(raw, algorithm, original, content, eol);
+    if (!rows) return null;
+    patches.push(...rows);
     const result = applyPatches(raw, patches);
-    return parseLatexAlgorithm(result) ? result : null;
+    return parseLatexAlgorithm(result, layout.packageOptions) ? result : null;
   }
   if (next.attrs?.layout?.kind === "colorBox") {
     const box = latexColorBoxOpening(raw);
@@ -6523,10 +6451,226 @@ function algorithmContent(
     if (row.commentRange)
       content.push({
         type: "latexAlgorithmComment",
+        attrs: { kind: row.commentKind === "tcc" ? "tcc" : null },
         content: algorithmRowContent(source, [row.commentRange]),
       });
-    return { type: "latexAlgorithmLine", attrs: { command: row.command }, content };
+    return { type: "latexAlgorithmLine", attrs: { command: row.command, source: null }, content };
   });
+}
+
+type ParsedAlgorithm = NonNullable<ReturnType<typeof parseLatexAlgorithm>>;
+type AlgorithmPatch = { from: number; to: number; value: string };
+
+/**
+ * Patches that turn the parsed rows into `content`. Rows Steps marked keep their source
+ * exactly; others match by what they show, refusing any match that could pair different
+ * source rows. Rows change only inside their own text or whole lines; comments stay put.
+ */
+function algorithmRowsPatches(
+  raw: string,
+  algorithm: ParsedAlgorithm,
+  original: readonly JSONContent[],
+  content: readonly JSONContent[],
+  eol: string,
+): AlgorithmPatch[] | null {
+  const identities = content.map((node) =>
+    typeof node.attrs?.source === "string" ? node.attrs.source : null,
+  );
+  const rows = new Map(
+    algorithm.rows.map((row, index) => [algorithmRowIdentity(raw, row), index] as const),
+  );
+  // Identities from an earlier version of the source name nothing here; match by content.
+  if (identities.some((identity) => identity !== null && rows.has(identity))) {
+    const used = new Set<number>();
+    const mapping: (number | null)[] = [];
+    for (const identity of identities) {
+      if (identity === null) {
+        mapping.push(null);
+        continue;
+      }
+      const index = rows.get(identity);
+      if (index === undefined || used.has(index)) return null;
+      used.add(index);
+      mapping.push(index);
+    }
+    return algorithmMappedPatches(raw, algorithm, original, content, mapping, eol, true);
+  }
+  if (algorithm.dialect === "algorithm2e" && content.length !== original.length) return null;
+  const same = (a: number, b: number) =>
+    roundTripSignature(content[b]!) === roundTripSignature(original[a]!);
+  const shortest = Math.min(content.length, original.length);
+  const align = (preferStart: boolean) => {
+    let prefix = 0,
+      suffix = 0;
+    const grow = {
+      prefix: (limit: number) => {
+        while (prefix < limit && same(prefix, prefix)) prefix++;
+      },
+      suffix: (limit: number) => {
+        while (suffix < limit && same(original.length - 1 - suffix, content.length - 1 - suffix))
+          suffix++;
+      },
+    };
+    if (preferStart) {
+      grow.prefix(shortest);
+      grow.suffix(shortest - prefix);
+    } else {
+      grow.suffix(shortest);
+      grow.prefix(shortest - suffix);
+    }
+    const mapping: (number | null)[] = content.map((_, index) =>
+      index < prefix
+        ? index
+        : index >= content.length - suffix
+          ? index - content.length + original.length
+          : null,
+    );
+    // Inside the changed span, rows pair in order while they keep their command.
+    const span = {
+      original: original.length - suffix - prefix,
+      content: content.length - suffix - prefix,
+    };
+    for (let offset = 0; offset < Math.min(span.original, span.content); offset++) {
+      if (content[prefix + offset]!.attrs?.command !== original[prefix + offset]!.attrs?.command)
+        break;
+      mapping[prefix + offset] = prefix + offset;
+    }
+    const paired = mapping.filter((index) => index !== null).length;
+    // Removing some rows while adding others is not an edit typing makes; refuse it.
+    if (paired < original.length && paired < content.length) return null;
+    return algorithmMappedPatches(raw, algorithm, original, content, mapping, eol, false);
+  };
+  const start = align(true);
+  if (!start) return null;
+  const end = align(false);
+  // Equal-looking rows that could each be the changed one must produce one result.
+  if (!end || applyPatches(raw, [...start]) !== applyPatches(raw, [...end])) return null;
+  return start;
+}
+
+function algorithmMappedPatches(
+  raw: string,
+  algorithm: ParsedAlgorithm,
+  original: readonly JSONContent[],
+  content: readonly JSONContent[],
+  mapping: readonly (number | null)[],
+  eol: string,
+  structural: boolean,
+): AlgorithmPatch[] | null {
+  const rows = algorithm.rows;
+  const dialect = algorithm.dialect;
+  const patches: AlgorithmPatch[] = [];
+  const lineFrom = (at: number) => raw.lastIndexOf("\n", at - 1) + 1;
+  const lineTo = (at: number) => {
+    const newline = raw.indexOf("\n", at);
+    return newline < 0 ? raw.length : newline - (raw[newline - 1] === "\r" ? 1 : 0);
+  };
+  /** A row alone on its line, apart from indentation and a trailing comment. */
+  const ownLine = (row: (typeof rows)[number]) => {
+    const from = lineFrom(row.from);
+    const after = raw.slice(row.to, lineTo(row.to));
+    return from >= algorithm.from &&
+      !raw.slice(from, row.from).trim() &&
+      /^\s*(?:%.*)?$/u.test(after)
+      ? { from, to: lineTo(row.to) }
+      : null;
+  };
+  const indentOf = (row: (typeof rows)[number]) => {
+    const from = lineFrom(row.from);
+    const indent = raw.slice(Math.max(from, algorithm.from), row.from);
+    return /^[\t ]*$/u.test(indent) ? indent : "";
+  };
+  const kept = mapping.filter((index): index is number => index !== null);
+  if (kept.some((index, position) => position > 0 && index < kept[position - 1]!)) {
+    // Moves: whole lines trade places; comments and blank lines between them stay.
+    if (kept.length !== rows.length || mapping.includes(null)) return null;
+    for (const [position, index] of kept.entries()) {
+      if (roundTripSignature(content[position]!) !== roundTripSignature(original[index]!))
+        return null;
+      if (index === position) continue;
+      const target = ownLine(rows[position]!),
+        moved = ownLine(rows[index]!);
+      if (!target || !moved) return null;
+      patches.push({ ...target, value: raw.slice(moved.from, moved.to) });
+    }
+    return patches;
+  }
+  for (const [position, index] of mapping.entries()) {
+    if (index === null) continue;
+    const node = content[position]!;
+    if (roundTripSignature(node) === roundTripSignature(original[index]!)) continue;
+    const narrow = algorithmRowPatches(raw, rows[index]!, node, dialect);
+    if (narrow) {
+      patches.push(...narrow);
+      continue;
+    }
+    // Only a Steps operation changes a row's command, such as unwrapping a condition.
+    if (!structural || node.attrs?.command === rows[index]!.command) return null;
+    const value = serializeAlgorithmLine(node, dialect);
+    if (value === null) return null;
+    patches.push({ from: rows[index]!.from, to: rows[index]!.to, value });
+  }
+  const used = new Set(kept);
+  for (const [index, row] of rows.entries()) {
+    if (used.has(index)) continue;
+    const line = ownLine(row);
+    if (line) {
+      const after = raw.slice(row.to, line.to);
+      if (after.trim()) {
+        // Keep the comment that followed the row where it was.
+        patches.push({ from: row.from, to: row.to + /^\s*/u.exec(after)![0].length, value: "" });
+        continue;
+      }
+      const newline = raw.indexOf("\n", line.to);
+      if (newline >= 0 && newline < algorithm.to) {
+        patches.push({ from: line.from, to: newline + 1, value: "" });
+        continue;
+      }
+    }
+    const spaces = /[\t ]*$/u.exec(raw.slice(lineFrom(row.from), row.from))![0].length;
+    patches.push({ from: row.from - spaces, to: row.to, value: "" });
+  }
+  for (let position = 0; position < mapping.length; position++) {
+    if (mapping[position] !== null) continue;
+    let last = position;
+    while (last + 1 < mapping.length && mapping[last + 1] === null) last++;
+    const lines = content
+      .slice(position, last + 1)
+      .map((node) => serializeAlgorithmLine(node, dialect));
+    if (lines.some((line) => line === null)) return null;
+    const before = mapping.slice(0, position).findLast((index): index is number => index !== null);
+    const after = mapping.slice(last + 1).find((index): index is number => index !== null);
+    const anchor = rows[after ?? before ?? 0];
+    const indent = anchor ? indentOf(anchor) : "";
+    if (before !== undefined) {
+      const row = rows[before]!;
+      const at = ownLine(row)?.to ?? row.to;
+      patches.push({ from: at, to: at, value: lines.map((line) => eol + indent + line).join("") });
+    } else if (after !== undefined) {
+      const row = rows[after]!;
+      const line = ownLine(row);
+      patches.push(
+        line
+          ? {
+              from: line.from,
+              to: line.from,
+              value: lines.map((text) => indent + text + eol).join(""),
+            }
+          : {
+              from: row.from,
+              to: row.from,
+              value: lines.map((text) => text + eol + indent).join(""),
+            },
+      );
+    } else
+      patches.push({
+        from: algorithm.from,
+        to: algorithm.from,
+        value: lines.map((line) => eol + indent + line).join(""),
+      });
+    position = last;
+  }
+  return patches;
 }
 
 /** Patches inside one row's text and comment ranges, or null when its structure changed. */
@@ -6534,13 +6678,13 @@ function algorithmRowPatches(
   raw: string,
   row: NonNullable<ReturnType<typeof parseLatexAlgorithm>>["rows"][number],
   next: JSONContent,
+  dialect: AlgorithmDialect,
 ) {
   if (next.type !== "latexAlgorithmLine" || next.attrs?.command !== row.command) return null;
   const content = next.content ?? [];
   const comment = content.at(-1)?.type === "latexAlgorithmComment" ? content.at(-1)! : null;
   const body = comment ? content.slice(0, -1) : content;
   if (body.some((node) => node.type === "latexAlgorithmComment")) return null;
-  if (!comment !== !row.commentRange) return null;
   const patches: { from: number; to: number; value: string }[] = [];
   const patch = (segments: readonly AlgorithmSegment[], nodes: readonly JSONContent[]) => {
     let index = 0;
@@ -6578,7 +6722,21 @@ function algorithmRowPatches(
     return index === nodes.length;
   };
   if (!patch(row.segments, body)) return null;
-  if (comment && row.commentRange && !patch([row.commentRange], comment.content ?? [])) return null;
+  if (comment && row.commentRange) {
+    if (!patch([row.commentRange], comment.content ?? [])) return null;
+  } else if (comment) {
+    // A new comment goes after the row's own text; nothing else in the row moves.
+    if (dialect === "algorithm2e") return null;
+    const name = dialect === "algorithmic" ? "COMMENT" : "Comment";
+    patches.push({
+      from: row.to,
+      to: row.to,
+      value: ` \\${name}{${serializeInline(comment.content ?? [])}}`,
+    });
+  } else if (row.commentRange) {
+    if (row.commentFrom === null) return null;
+    patches.push({ from: row.commentFrom, to: row.to, value: "" });
+  }
   return patches;
 }
 
@@ -7979,6 +8137,10 @@ function roundTripSignature(node: JSONContent): string {
                 : {}),
             },
           }
+        : {}),
+      // A Steps identity names where a row came from, not what it says.
+      ...(value.type === "latexAlgorithmLine" && value.attrs?.source != null
+        ? { attrs: { ...value.attrs, source: null } }
         : {}),
       ...(value.type === "latexDisplayMath" && value.attrs?.numberingSource
         ? {

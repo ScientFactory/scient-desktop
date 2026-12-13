@@ -36,7 +36,17 @@ export function latexMathClipboardSource(
 export function latexSelectionClipboard(content: Slice): string {
   const fallback = () => content.content.textBetween(0, content.content.size, "\n\n");
   let containsStructuredContent = false;
-  content.content.forEach((node) => {
+  content.content.forEach((node, _offset, index) => {
+    // A whole code block or algorithm copies as its source, whatever it contains.
+    const complete =
+      !(index === 0 && content.openStart > 0) &&
+      !(index === content.content.childCount - 1 && content.openEnd > 0);
+    if (
+      complete &&
+      ((node.type.name === "latexRichPreview" && node.attrs.sourceMeta?.literal === true) ||
+        (node.type.name === "latexScientific" && node.attrs.layout?.kind === "algorithm"))
+    )
+      containsStructuredContent = true;
     if (node.type.name === "latexInlineMath" || node.type.name === "latexDisplayMath")
       containsStructuredContent = true;
     if (

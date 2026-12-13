@@ -1,3 +1,5 @@
+import { activeLatexSource, inlineLatexLiteral, unboundedInlineLatexLiteral } from "./latexLiteral";
+
 /**
  * Literal pseudocode structure in three dialects: algpseudocode (`\State`), the
  * uppercase algorithmic package (`\STATE`) and algorithm2e (`\For{…}{…}`, `\;`).
@@ -48,6 +50,9 @@ export const algorithmKeywords: Record<string, { prefix: string; suffix: string 
   KwUntil: { prefix: "until", suffix: "" },
   KwFunction: { prefix: "Function", suffix: "" },
   KwProcedure: { prefix: "Procedure", suffix: "" },
+  /** A `\\SetKwProg` program; its declared words are locked atoms in the row. */
+  KwProgram: { prefix: "", suffix: "" },
+  KwProgramEnd: { prefix: "", suffix: "" },
   /** The silent close of a block printed without an end line. */
   KwBlockEnd: { prefix: "", suffix: "" },
   KwLineIf: { prefix: "if", suffix: "" },
@@ -70,6 +75,17 @@ const empty = new Set([
   "EndFunction",
 ]);
 const twoArguments = new Set(["Procedure", "Function"]);
+/** algpseudocode and uppercase algorithmic blocks: each opener and the row that closes it. */
+export const algorithmBlockPairs: Readonly<Record<string, string>> = {
+  For: "EndFor",
+  ForAll: "EndFor",
+  If: "EndIf",
+  While: "EndWhile",
+  Repeat: "Until",
+  Loop: "EndLoop",
+  Procedure: "EndProcedure",
+  Function: "EndFunction",
+};
 const blockEnds: Readonly<Record<string, string>> = {
   EndFor: "For",
   EndWhile: "While",
@@ -81,6 +97,7 @@ const blockEnds: Readonly<Record<string, string>> = {
   KwEnd: "Kw",
   KwBlockEnd: "Kw",
   KwUntil: "KwRepeat",
+  KwProgramEnd: "Kw",
 };
 const blockOpeners: Readonly<Record<string, string>> = {
   For: "For",
@@ -99,6 +116,7 @@ const blockOpeners: Readonly<Record<string, string>> = {
   KwRepeat: "KwRepeat",
   KwFunction: "Kw",
   KwProcedure: "Kw",
+  KwProgram: "Kw",
 };
 const unnumbered = new Set([
   "KwBlockEnd",
@@ -110,6 +128,7 @@ const unnumbered = new Set([
   "KwIn",
   "KwOut",
   "KwEnd",
+  "KwProgramEnd",
 ]);
 /** Uppercase algorithmic commands and their algpseudocode rows. */
 const uppercase: Readonly<Record<string, string>> = {
@@ -163,19 +182,34 @@ type Row = {
   command: string;
   body: string;
   comment: string | null;
+  /** The row's own source, without the comments and spaces that follow it. */
   from: number;
   to: number;
   segments: AlgorithmSegment[];
   commentRange: Range | null;
+  /** Where a comment command starts, after the row text and its spaces. */
+  commentFrom: number | null;
+  /** algorithm2e prints `\\tcc` as a block comment, `\\tcp` as a line comment. */
+  commentKind: "tcp" | "tcc" | null;
 };
+
+/** Skip `\\verb`-like literal text; null when TeX's end of it cannot be read. */
+function literalEnd(source: string, at: number) {
+  const literal = inlineLatexLiteral(source, at);
+  if (literal) return literal.end;
+  return unboundedInlineLatexLiteral(source, at) ? null : at;
+}
 
 function argument(source: string, at: number) {
   while (/\s/u.test(source[at] ?? "")) at++;
   if (source[at] !== "{") return null;
   let depth = 1;
   for (let end = at + 1; end < source.length; end++) {
-    if (source[end] === "\\") end++;
-    else if (source[end] === "%") {
+    if (source[end] === "\\") {
+      const literal = literalEnd(source, end);
+      if (literal === null) return null;
+      end = literal > end ? literal - 1 : end + 1;
+    } else if (source[end] === "%") {
       const newline = source.indexOf("\n", end);
       if (newline < 0) return null;
       end = newline;
@@ -186,7 +220,7 @@ function argument(source: string, at: number) {
   return null;
 }
 
-/** Match commands only outside groups, math and comments. */
+/** Match commands only outside groups, math, comments and literal text; null if unbounded. */
 function commands(source: string, names: ReadonlySet<string>) {
   const result: { name: string; from: number; end: number }[] = [];
   let depth = 0,
@@ -203,6 +237,12 @@ function commands(source: string, names: ReadonlySet<string>) {
       continue;
     }
     if (source[at] === "\\") {
+      const literal = literalEnd(source, at);
+      if (literal === null) return null;
+      if (literal > at) {
+        at = literal - 1;
+        continue;
+      }
       if (source.startsWith("\\(", at) && !math) {
         math = "\\)";
         at++;
@@ -265,7 +305,9 @@ function segmentsOf(
   const keywords = { ...inlineKeywords[dialect], ...extra };
   const result: AlgorithmSegment[] = [];
   let text = from;
-  for (const command of commands(source.slice(from, to), new Set(Object.keys(keywords)))) {
+  const found = commands(source.slice(from, to), new Set(Object.keys(keywords)));
+  if (!found) return null;
+  for (const command of found) {
     const at = from + command.from;
     const [count, show] = keywords[command.name]!;
     let end = from + command.end;
@@ -292,6 +334,8 @@ function row(
   to: number,
   segments: AlgorithmSegment[],
   commentRange: Range | null = null,
+  commentFrom: number | null = null,
+  commentKind: Row["commentKind"] = null,
 ): Row {
   return {
     command,
@@ -301,7 +345,28 @@ function row(
     to,
     segments,
     commentRange,
+    commentFrom,
+    commentKind,
   };
+}
+
+/** The end of `from..to` before the spaces and `%` comments that finish it. */
+function beforeTrailingComments(source: string, from: number, to: number) {
+  for (;;) {
+    while (to > from && /\s/u.test(source[to - 1]!)) to--;
+    let comment = -1;
+    for (let at = Math.max(from, source.lastIndexOf("\n", to - 1) + 1); at < to; at++) {
+      if (source[at] === "%") {
+        comment = at;
+        break;
+      }
+      if (source[at] !== "\\") continue;
+      const literal = literalEnd(source, at);
+      at = literal !== null && literal > at ? literal - 1 : at + 1;
+    }
+    if (comment < 0) return to;
+    to = comment;
+  }
 }
 
 /** `algorithmic` bodies: algpseudocode or the uppercase algorithmic package. */
@@ -312,6 +377,7 @@ function algorithmicRows(
 ): [AlgorithmDialect, Row[]] | null {
   const body = source.slice(from, to);
   const upper = commands(body, new Set(Object.keys(uppercase)));
+  if (!upper) return null;
   const dialect: AlgorithmDialect = upper.length ? "algorithmic" : "algpseudocode";
   const starts = upper.length
     ? upper
@@ -323,8 +389,13 @@ function algorithmicRows(
           ),
         ),
       );
-  if (!starts.length || starts.length > 500 || body.slice(0, starts[0]!.from).trim()) return null;
-  if (upper.length && commands(body, new Set(["State", "Statex"])).length) return null;
+  if (
+    !starts?.length ||
+    starts.length > 500 ||
+    beforeTrailingComments(body, 0, starts[0]!.from) > 0
+  )
+    return null;
+  if (upper.length && commands(body, new Set(["State", "Statex"]))?.length !== 0) return null;
   const rows: Row[] = [];
   for (const [index, start] of starts.entries()) {
     let command = dialect === "algorithmic" ? uppercase[start.name]! : start.name;
@@ -335,6 +406,7 @@ function algorithmicRows(
       while (textFrom < textTo && /\s/u.test(source[textFrom]!)) textFrom++;
     };
     skip();
+    textTo = beforeTrailingComments(source, textFrom, textTo);
     const rowTo = textTo;
     if (dialect === "algpseudocode" && command === "State") {
       const returning = /^\\Return(?![A-Za-z])/u.exec(source.slice(textFrom, textTo));
@@ -346,14 +418,16 @@ function algorithmicRows(
     }
     const commentName = dialect === "algorithmic" ? "COMMENT" : "Comment";
     const comments = commands(source.slice(textFrom, textTo), new Set([commentName]));
-    if (comments.length > 1) return null;
-    let commentRange: Range | null = null;
+    if (!comments || comments.length > 1) return null;
+    let commentRange: Range | null = null,
+      commentFrom: number | null = null;
     if (comments[0]) {
       const value = argument(source, textFrom + comments[0].end);
       if (!value || source.slice(value.end, textTo).trim()) return null;
       commentRange = { from: value.from, to: value.to };
       textTo = textFrom + comments[0].from;
       skip();
+      commentFrom = textTo;
     }
     let segments: AlgorithmSegment[] | null;
     if (twoArguments.has(command)) {
@@ -376,7 +450,15 @@ function algorithmicRows(
       segments = [];
     } else segments = segmentsOf(source, textFrom, textTo, dialect);
     if (!segments) return null;
-    const result = row(source, command, from + start.from, rowTo, segments, commentRange);
+    const result = row(
+      source,
+      command,
+      from + start.from,
+      rowTo,
+      segments,
+      commentRange,
+      commentFrom,
+    );
     if (argumentsRequired.has(command) || twoArguments.has(command))
       result.body = source.slice(segments[0]?.from ?? textFrom, segments.at(-1)?.to ?? textFrom);
     rows.push(result);
@@ -402,7 +484,15 @@ const setup2e =
   /^\\(?:DontPrintSemicolon|PrintSemicolon|SetAlgoLined|SetAlgoNoLine|SetAlgoVlined|SetAlgoNoEnd|LinesNumbered|LinesNotNumbered|LinesNumberedHidden|SetNoFillComment|SetFillComment|SetSideCommentLeft|SetSideCommentRight|BlankLine|centering|tiny|scriptsize|footnotesize|small|normalsize|large)(?![A-Za-z])/u;
 
 /** algorithm2e: brace blocks, `\;` statements and keyword lines. */
-function algorithm2eRows(source: string, from: number, to: number) {
+/** algorithm2e package options that decide whether blocks print an end line. */
+export type Algorithm2eOptions = { readonly noEnd: boolean; readonly vlined: boolean };
+
+function algorithm2eRows(
+  source: string,
+  from: number,
+  to: number,
+  options: Algorithm2eOptions = { noEnd: false, vlined: false },
+) {
   const rows: Row[] = [];
   const keywords = new Map([
     ["KwData", "KwData"],
@@ -420,9 +510,13 @@ function algorithm2eRows(source: string, from: number, to: number) {
     results: "KwResult",
   };
   let semicolons = true,
-    numbered = false;
+    numbered = false,
+    // `\\SetAlgoNoEnd` lasts; a vlined style hides end lines until another style is set.
+    noEnd = options.noEnd,
+    vlined = options.vlined;
+  const ending = () => (noEnd || vlined ? "KwBlockEnd" : "KwEnd");
   const functions: Record<string, [number, (...values: string[]) => string]> = {};
-  const programs = new Map<string, { kind: string; ends: boolean }>();
+  const programs = new Map<string, { word: string; punctuation: string; end: string }>();
   const captions: { name: string; value: NonNullable<ReturnType<typeof argument>>; at: number }[] =
     [];
   const text = (range: Range | null) =>
@@ -454,6 +548,9 @@ function algorithm2eRows(source: string, from: number, to: number) {
         if (setup[0] === "\\DontPrintSemicolon") semicolons = false;
         if (setup[0] === "\\PrintSemicolon") semicolons = true;
         if (setup[0] === "\\LinesNumbered") numbered = true;
+        if (setup[0] === "\\SetAlgoNoEnd") noEnd = true;
+        if (setup[0] === "\\SetAlgoVlined") vlined = true;
+        if (setup[0] === "\\SetAlgoLined" || setup[0] === "\\SetAlgoNoLine") vlined = false;
         at += setup[0].length;
         continue;
       }
@@ -478,11 +575,13 @@ function algorithm2eRows(source: string, from: number, to: number) {
           values.push(value);
           cursor = value.end;
         }
-        const kind = { function: "KwFunction", procedure: "KwProcedure" }[
-          values[1]!.value.trim().toLowerCase()
-        ];
-        if (!kind) return false;
-        programs.set(values[0]!.value.trim(), { kind, ends: values[3]!.value.trim() !== "" });
+        // The declared words print as written: keyword, header punctuation, end text.
+        const [word, punctuation, closing] = values.slice(1).map((value) => value.value.trim());
+        programs.set(values[0]!.value.trim(), {
+          word: word!,
+          punctuation: punctuation!,
+          end: closing!,
+        });
         at = cursor;
         continue;
       }
@@ -492,9 +591,23 @@ function algorithm2eRows(source: string, from: number, to: number) {
         const body = header && argument(source, header.end);
         const segments = text(header);
         if (!header || !body || body.end > end || !segments) return false;
-        rows.push(row(source, program.kind, at, body.from, segments));
+        rows.push(
+          row(source, "KwProgram", at, body.from, [
+            ...(program.word ? [{ from: at, to: header.from, display: bold(program.word) }] : []),
+            ...segments,
+            ...(program.punctuation
+              ? [{ from: header.to, to: body.from, display: program.punctuation }]
+              : []),
+          ]),
+        );
         if (!block(body.from, body.to, depth + 1)) return false;
-        rows.push(row(source, program.ends ? "KwEnd" : "KwBlockEnd", body.to, body.end, []));
+        rows.push(
+          program.end && ending() === "KwEnd"
+            ? row(source, "KwProgramEnd", body.to, body.end, [
+                { from: body.to, to: body.end, display: bold(program.end) },
+              ])
+            : row(source, "KwBlockEnd", body.to, body.end, []),
+        );
         at = body.end;
         continue;
       }
@@ -570,7 +683,7 @@ function algorithm2eRows(source: string, from: number, to: number) {
           if (!block(second.from, second.to, depth + 1)) return false;
           last = second;
         }
-        if (!name.startsWith("u")) rows.push(row(source, "KwEnd", last.to, last.end, []));
+        if (!name.startsWith("u")) rows.push(row(source, ending(), last.to, last.end, []));
         else if (!continues(last.end, end))
           rows.push(row(source, "KwBlockEnd", last.end, last.end, []));
         at = last.end;
@@ -579,7 +692,7 @@ function algorithm2eRows(source: string, from: number, to: number) {
       if ((name === "tcp" || name === "tcc") && !command?.[2]) {
         const value = argument(source, after);
         if (!value || value.end > end) return false;
-        rows.push(row(source, "KwComment", at, value.end, [], value));
+        rows.push(row(source, "KwComment", at, value.end, [], value, null, name as "tcp" | "tcc"));
         at = value.end;
         continue;
       }
@@ -597,6 +710,12 @@ function algorithm2eRows(source: string, from: number, to: number) {
           continue;
         }
         if (character === "\\") {
+          const literal = literalEnd(source, cursor);
+          if (literal === null) return false;
+          if (literal > cursor) {
+            cursor = literal;
+            continue;
+          }
           const token = /^\\([A-Za-z]+|.)(\*)?/su.exec(source.slice(cursor))!;
           if (!math && !braces) {
             if (token[1] === ";") {
@@ -637,17 +756,20 @@ function algorithm2eRows(source: string, from: number, to: number) {
         continue;
       }
       if (stop === "comment") {
-        const marker = /^\\(?:tcp|tcc)\*?(?:\[[a-z]\])?/u.exec(source.slice(cursor))!;
+        const marker = /^\\(tcp|tcc)(\*)?(?:\[[a-z]\])?/u.exec(source.slice(cursor))!;
         const value = argument(source, cursor + marker[0].length);
         if (!value || value.end > end) return false;
+        // A starred side comment ends the statement, with its semicolon if those print.
         rows.push(
           row(
             source,
-            marker[0].includes("*") ? "KwState" : "KwLine",
+            marker[2] && semicolons ? "KwState" : "KwLine",
             at,
             value.end,
             segments,
             value,
+            null,
+            marker[1] as "tcp" | "tcc",
           ),
         );
         at = value.end;
@@ -661,9 +783,16 @@ function algorithm2eRows(source: string, from: number, to: number) {
   return { rows, captions, numbered };
 }
 
+/** `\\usepackage[…]{algorithm2e}` options in a preamble. */
+export function latexAlgorithm2eOptions(preamble: string): Algorithm2eOptions {
+  const options = /\\usepackage\s*\[([^\]]*)\]\s*\{algorithm2e\}/u.exec(preamble)?.[1] ?? "";
+  const names = new Set(options.split(",").map((option) => option.trim()));
+  return { noEnd: names.has("noend"), vlined: names.has("vlined") };
+}
+
 type Argument = NonNullable<ReturnType<typeof argument>> & { commandFrom: number };
 
-export function parseLatexAlgorithm(source: string) {
+export function parseLatexAlgorithm(source: string, options?: Algorithm2eOptions) {
   if (source.length > 100000) return null;
   const opening = /^\\begin\{algorithm\}(?:\[([htbpH!]+)\])?\s*/u.exec(source);
   if (!opening && !source.startsWith("\\begin{algorithmic}")) return null;
@@ -701,7 +830,8 @@ export function parseLatexAlgorithm(source: string) {
     interval = Number(inner[1] ?? 0);
     if (interval > 100) return null;
     from = at + inner[0].length;
-    to = source.indexOf("\\end{algorithmic}", from);
+    // Inline code may spell the closing command; it does not close the steps.
+    to = activeLatexSource(source).indexOf("\\end{algorithmic}", from);
     if (to < from) return null;
     // A caption and label may also follow the steps.
     let tail = to + "\\end{algorithmic}".length;
@@ -722,7 +852,7 @@ export function parseLatexAlgorithm(source: string) {
     if (!opening) return null;
     from = at;
     to = source.length - "\\end{algorithm}".length;
-    const parsed = algorithm2eRows(source, from, to);
+    const parsed = algorithm2eRows(source, from, to, options);
     if (!parsed) return null;
     for (const entry of parsed.captions) if (!take(entry.name, entry.value, entry.at)) return null;
     dialect = "algorithm2e";
@@ -738,6 +868,8 @@ export function parseLatexAlgorithm(source: string) {
     return null;
   const captionRange = caption as Argument | null,
     labelRange = label as Argument | null;
+  const packageOptions =
+    dialect === "algorithm2e" && options && (options.noEnd || options.vlined) ? options : null;
   return {
     from,
     to,
@@ -757,8 +889,19 @@ export function parseLatexAlgorithm(source: string) {
       placement: opening?.[1] ?? "",
       captioned: captionRange !== null,
       label: labelRange?.value ?? "",
+      // Package options the block's own source does not show; saving reads it the same way.
+      ...(packageOptions ? { packageOptions } : {}),
     },
   };
+}
+
+/** A row's identity in its block source: range and bytes. Steps carries it through edits. */
+export function algorithmRowIdentity(source: string, row: { from: number; to: number }) {
+  // The whole source is in the identity, so one left from an earlier version matches nothing.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < source.length; index++)
+    hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193);
+  return `${row.from}:${row.to}:${source.length}:${(hash >>> 0).toString(36)}`;
 }
 
 /** Source for a regenerated row; algorithm2e rows and procedure headers are only patched. */

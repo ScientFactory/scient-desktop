@@ -181,7 +181,11 @@ export const LatexAlgorithmLine = TiptapNode.create({
   content: "inline*",
   defining: true,
   addAttributes() {
-    return { command: { default: "State" } };
+    return {
+      command: { default: "State" },
+      // The source row a Steps operation keeps; never copied, split or rendered.
+      source: { default: null, rendered: false, keepOnSplit: false },
+    };
   },
   parseHTML() {
     return [{ tag: "div[data-algorithm-line]" }];
@@ -216,10 +220,24 @@ export const LatexAlgorithmComment = TiptapNode.create({
   inline: true,
   content: "inline*",
   isolating: true,
+  addAttributes() {
+    return {
+      // algorithm2e `\tcc` prints a block comment.
+      kind: {
+        default: null,
+        parseHTML: (element) => element.getAttribute("data-kind"),
+        renderHTML: (attributes) => (attributes.kind ? { "data-kind": attributes.kind } : {}),
+      },
+    };
+  },
   parseHTML() {
     return [{ tag: "span[data-algorithm-comment]" }];
   },
-  renderHTML() {
-    return ["span", { "data-algorithm-comment": "", class: "scient-latex-algorithm-comment" }, 0];
+  renderHTML({ HTMLAttributes }) {
+    return [
+      "span",
+      { ...HTMLAttributes, "data-algorithm-comment": "", class: "scient-latex-algorithm-comment" },
+      0,
+    ];
   },
 });

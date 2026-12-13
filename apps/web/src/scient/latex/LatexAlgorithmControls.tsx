@@ -106,11 +106,17 @@ export function LatexAlgorithmControls({
             label={gt({ context: "insert algorithm step" })`Insert`}
             disabled={!selection}
           >
-            {steps.map((option) => (
-              <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
-                {messages(option.label)}
-              </DockCommandItem>
-            ))}
+            {steps
+              // Uppercase algorithmic has no unnumbered step command.
+              .filter(
+                (option) =>
+                  node.attrs.layout.dialect !== "algorithmic" || option.value !== "Statex",
+              )
+              .map((option) => (
+                <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
+                  {messages(option.label)}
+                </DockCommandItem>
+              ))}
             <MenuSeparator />
             {blocks.map((option) => (
               <DockCommandItem key={option.value} onClick={() => run("add", option.value)}>
