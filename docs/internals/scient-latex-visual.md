@@ -777,17 +777,27 @@ property edit is supported.
 
 Environments with no rule of their own use `latexEnvironmentContainers.ts`. When
 neither a classifier nor a rich preview claims a block, an environment opens as a
-`latexScientific` node with layout `{ kind: "environment" }`. The `\begin` line
-keeps its balanced arguments, plus a `[…]` starting the next line; braces on
-later lines are never bound. The `\end` line is protected source too. The body
+`latexScientific` node with layout `{ kind: "environment" }`. When the preamble
+declares the environment (`[n][default]`, an xparse `m`/`o`/`O{}` spec,
+tcolorbox and mdframed forms), exactly those arguments are bound, across spaces,
+one line break and comments as TeX reads them. A mandatory argument without
+braces, an empty line before an argument, or an xparse optional after a space
+keeps the block as source. Without a declaration, the `\begin` line keeps its
+balanced arguments, plus a `[…]` starting the next line; braces on later lines
+are never bound. The layout records the wrapper's lengths and argument label,
+which body edits never change. The `\end` line is protected source too. The body
 is projected recursively and patched through `patchEnvironmentContainer`, so
 edits are narrow and only inside the body. The container is refused, leaving exact source
 for that environment only, for: names owned by other adapters (lists, Beamer,
 statements, floats, math, literal and drawing environments); a body with
 top-level `&`, `^`, `_`, `#`, a stray `\end`, unbalanced braces or syntax-changing
 commands; a preamble definition that is not a plain wrapper (verbatim,
-`\BODY`, boxes, conditionals, catcodes, math or nested owned environments); and
-a body with no editable block.
+`\BODY` or an xparse `b`, boxes, conditionals, catcodes, character handling such
+as `\obeylines`, math or nested owned environments, classified once every
+definition in the preamble is read, so order does not matter); and a body with no
+editable block. Definitions with options before the name (`\newtcblisting[…]`)
+and `\Newassociation`, whose first name is the document's environment, are read
+at their real name positions.
 
 Block-level switches (`latexBlockSwitches.ts`) are runs of known declarations,
 skips and spacing commands with their exact argument count. A run at block level

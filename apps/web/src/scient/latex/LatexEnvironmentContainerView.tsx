@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useGT } from "gt-react";
-import { latexEnvironmentContainer } from "./latexEnvironmentContainers";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import "./latexEnvironmentContainer.css";
 
@@ -13,8 +12,7 @@ import "./latexEnvironmentContainer.css";
 export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "node">) {
   const gt = useGT();
   const environment = String(node.attrs.environment ?? "");
-  const raw = String(node.attrs.raw ?? "");
-  const range = latexEnvironmentContainer(raw);
+  const label = typeof node.attrs.layout?.label === "string" ? node.attrs.layout.label : "";
   const size = typeof node.attrs.layout?.size === "string" ? node.attrs.layout.size : null;
   return (
     <NodeViewWrapper
@@ -31,7 +29,7 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
     >
       <div className="scient-latex-environment-label" contentEditable={false}>
         {environment}
-        {range?.arguments ? <span>{range.arguments}</span> : null}
+        {label ? <span>{label}</span> : null}
       </div>
       <NodeViewContent
         className="scient-latex-environment-body"

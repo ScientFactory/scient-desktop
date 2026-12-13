@@ -180,7 +180,9 @@ describe("generic environment containers", () => {
       "",
     ].join("\n");
     const definitions = latexEnvironmentContainerDefinitions(preamble);
-    expect(Object.fromEntries(definitions)).toEqual({
+    expect(
+      Object.fromEntries([...definitions].map(([name, definition]) => [name, definition.kind])),
+    ).toEqual({
       plainbox: "plain",
       hidebox: "opaque",
       tabbox: "opaque",
@@ -262,7 +264,7 @@ describe("generic environment containers", () => {
     const projection = projectLatexVisualDocument(
       document("\\begin{small}\nSmall words.\n\\end{small}"),
     );
-    expect(containers(projection.content)[0]?.attrs?.layout).toEqual({
+    expect(containers(projection.content)[0]?.attrs?.layout).toMatchObject({
       kind: "environment",
       size: "small",
     });
@@ -388,5 +390,84 @@ describe("deleting a whole container", () => {
     expect(remove("Before.\n\n\\begin{widget}\nA.\n\\end{widget}\n\nAfter.")).toBe(
       document("Before.\n\nAfter."),
     );
+  });
+});
+
+describe("environment definitions", () => {
+  const opened = (preamble: string, body: string) =>
+    projectLatexVisualDocument(document(body, `${preamble}\n`));
+
+  it("binds exactly the arguments the definition declares", () => {
+    const cases: [string, string, string][] = [
+      ["\\newenvironment{widget}[1]{}{}", "{Key}\nBody.", "{Key}"],
+      ["\\newenvironment{widget}[2][D]{}{}", "[Opt]{Key}\nBody.", "[Opt]{Key}"],
+      ["\\newenvironment{widget}[1][D]{}{}", "%before\n[Key]\nBody.", "[Key]"],
+      ["\\NewDocumentEnvironment{widget}{O{x}m}{}{}", "{Key}\nBody.", "{Key}"],
+    ];
+    for (const [preamble, inner, label] of cases) {
+      const source = document(`\\begin{widget}\n${inner}\n\\end{widget}`, `${preamble}\n`);
+      const projection = projectLatexVisualDocument(source);
+      const [box] = containers(projection.content);
+      expect(box?.attrs?.layout?.label, preamble).toBe(label);
+      // The argument is not editable text: changing Key finds nothing to change.
+      expect(() => editText(projection.content, "Key", "New"), preamble).toThrow();
+      expectNarrow(source, "Body.", "Text.");
+    }
+    // With no arguments declared, a group on the next line is body text.
+    const plain = opened("\\newenvironment{widget}{}{}", "\\begin{widget}{Key}\nA.\n\\end{widget}");
+    expect(containers(plain.content)[0]?.attrs?.layout?.label).toBe("");
+    expectNarrow(
+      document("\\begin{widget}{Key}\nA.\n\\end{widget}", "\\newenvironment{widget}{}{}\n"),
+      "Key",
+      "New",
+    );
+  });
+
+  it("keeps an opening TeX might read differently as source", () => {
+    for (const [preamble, body] of [
+      ["\\newenvironment{widget}[1]{}{}", "x Body."],
+      ["\\newenvironment{widget}[1]{}{}", "\n\n{Key} Body."],
+      ["\\NewDocumentEnvironment{widget}{o}{}{}", " [Key] Body."],
+    ])
+      expect(
+        containers(opened(preamble!, `\\begin{widget}${body}\n\\end{widget}`).content),
+        `${preamble} ${body}`,
+      ).toHaveLength(0);
+  });
+
+  it("reads each declaration's name and what its body does", () => {
+    const keep = (preamble: string, body = "\\begin{widget}{Arg}\nKey.\n\\end{widget}") =>
+      containers(opened(preamble, body).content).length;
+    expect(keep("\\NewDocumentEnvironment{widget}{mb}{}{}")).toBe(0);
+    expect(keep("\\NewDocumentEnvironment{widget}{m +b}{}{}")).toBe(0);
+    expect(keep("\\newtcblisting[auto counter]{widget}{listing only}")).toBe(0);
+    expect(keep("\\Newassociation{widget}{Output}{answers}")).toBe(0);
+    expect(
+      keep("\\newenvironment{widget}{\\obeylines}{}", "\\begin{widget}\nKey\nBody.\n\\end{widget}"),
+    ).toBe(0);
+    expect(
+      keep("\\newenvironment{widget}{\\let\\par\\relax}{}", "\\begin{widget}\nKey.\n\\end{widget}"),
+    ).toBe(0);
+    expect(keep("\\newtcolorbox[auto counter]{widget}[1]{title=#1}")).toBe(1);
+  });
+
+  it("classifies a wrapper by an environment defined after it", () => {
+    const preamble = [
+      "\\newenvironment{widget}{\\begin{otherbox}}{\\end{otherbox}}",
+      "\\newenvironment{otherbox}{\\begin{tabular}{c}}{\\end{tabular}}",
+      "\\newenvironment{plainer}{\\begin{plainest}}{\\end{plainest}}",
+      "\\newenvironment{plainest}{\\small}{}",
+      "\\newenvironment{loop}{\\begin{loop}}{\\end{loop}}",
+    ].join("\n");
+    const kinds = Object.fromEntries(
+      [...latexEnvironmentContainerDefinitions(preamble)].map(([name, item]) => [name, item.kind]),
+    );
+    expect(kinds).toEqual({
+      widget: "opaque",
+      otherbox: "opaque",
+      plainer: "plain",
+      plainest: "plain",
+      loop: "opaque",
+    });
   });
 });

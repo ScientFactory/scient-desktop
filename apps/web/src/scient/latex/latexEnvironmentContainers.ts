@@ -112,55 +112,71 @@ const OWNED_ENVIRONMENTS = new Set([
 const OWNED_NAME =
   /verbatim|listing|minted|code|comment|filecontents|tabular|tabu$|tblr|array|matrix|table|figure|float|picture|tikz|pgf|plot|axis|circuit|equation|eqn|align|gather|multline|math|split|cases|dmath|dgroup|dseries|ieee|sage|python|luacode|^lua|^py|frame$/iu;
 
-export type LatexEnvironmentDefinition = "plain" | "opaque" | "statement";
+type DefinitionKind = "plain" | "opaque" | "statement";
+
+/** An opening argument: `o` an optional `[…]`, `m` a mandatory braced group. */
+type ArgumentKind = "o" | "m";
+
+export interface LatexEnvironmentDefinition {
+  readonly kind: DefinitionKind;
+  /** The arguments the opening takes, when the definition states them; null when unknown. */
+  readonly signature: readonly ArgumentKind[] | null;
+  /** xparse optional arguments must follow without spaces; LaTeX's skip them. */
+  readonly spacedOptional: boolean;
+}
 
 /** Macro code that shows a definition is more than a wrapper around ordinary blocks. */
 const OPAQUE_CODE =
-  /\\(?:verbatim|Verbatim|lstlisting|comment|endcomment|lrbox|endlrbox|sbox|savebox|setbox|BODY|catcode|makeatletter|write|immediate|openout|Collect@Body|collect@body|@gobble|gobble|phantom|hphantom|vphantom|toks|csname|expandafter|tabular|tabularx|array|tikzpicture|picture|equation|align|gather|multline|eqnarray|displaymath|item@|if[A-Za-z@]*|unless|halign|valign|vbox|vtop|hbox|lstset)(?![A-Za-z@])|(?<!\\)\$|\\\[|\\\(|(?<!\\)&|\\begin\s*\{(?:verbatim|Verbatim|lstlisting|minted|comment|tabular|tabularx|tabular\*|array|tikzpicture|picture|equation|align|gather|multline|eqnarray|displaymath|math|lrbox|itemize|enumerate|description|list|trivlist)\*?\}/u;
+  /\\(?:verbatim|Verbatim|lstlisting|comment|endcomment|lrbox|endlrbox|sbox|savebox|setbox|BODY|catcode|makeatletter|write|immediate|openout|Collect@Body|collect@body|@gobble|gobble|phantom|hphantom|vphantom|toks|csname|expandafter|tabular|tabularx|array|tikzpicture|picture|equation|align|gather|multline|eqnarray|displaymath|item@|if[A-Za-z@]*|unless|halign|valign|vbox|vtop|hbox|lstset|obeylines|obeyspaces|obeycr|obeytabs|everypar|endlinechar|newlinechar|active|lccode|uccode|sfcode|mathcode|scantokens|detokenize|dospecials|@vobeyspaces|@noligs|@sanitize)(?![A-Za-z@])|\\(?:let|g?def|e?def|xdef|(?:re)?newcommand\*?\s*\{?)\s*\\par(?![A-Za-z@])|(?<!\\)\$|\\\[|\\\(|(?<!\\)&|\\begin\s*\{(?:verbatim|Verbatim|lstlisting|minted|comment|tabular|tabularx|tabular\*|array|tikzpicture|picture|equation|align|gather|multline|eqnarray|displaymath|math|lrbox|itemize|enumerate|description|list|trivlist)\*?\}/u;
 
-/** Definition commands whose first braced argument names an environment. */
-const DEFINITIONS: Readonly<Record<string, LatexEnvironmentDefinition | "code" | "documentCode">> =
-  {
-    newenvironment: "code",
-    renewenvironment: "code",
-    provideenvironment: "code",
-    NewDocumentEnvironment: "documentCode",
-    RenewDocumentEnvironment: "documentCode",
-    ProvideDocumentEnvironment: "documentCode",
-    DeclareDocumentEnvironment: "documentCode",
-    NewEnviron: "opaque",
-    RenewEnviron: "opaque",
-    newtheorem: "statement",
-    declaretheorem: "statement",
-    newmdtheoremenv: "statement",
-    newtcbtheorem: "statement",
-    spnewtheorem: "statement",
-    lstnewenvironment: "opaque",
-    DefineVerbatimEnvironment: "opaque",
-    CustomVerbatimEnvironment: "opaque",
-    RecustomVerbatimEnvironment: "opaque",
-    newminted: "opaque",
-    newtcblisting: "opaque",
-    renewtcblisting: "opaque",
-    NewTCBListing: "opaque",
-    DeclareTCBListing: "opaque",
-    excludecomment: "opaque",
-    specialcomment: "opaque",
-    generalcomment: "opaque",
-    includecomment: "plain",
-    newlist: "opaque",
-    renewlist: "opaque",
-    newfloat: "opaque",
-    DeclareFloatingEnvironment: "opaque",
-    newtcolorbox: "plain",
-    renewtcolorbox: "plain",
-    NewTColorBox: "plain",
-    RenewTColorBox: "plain",
-    DeclareTColorBox: "plain",
-    ProvideTColorBox: "plain",
-    newmdenv: "plain",
-    surroundwithmdframed: "plain",
-  };
+/**
+ * How each definition command states its environment: the argument form after the name
+ * (`count` for LaTeX's `[n][default]`, `spec` for an xparse specification, `options` for one
+ * optional argument), or a fixed kind.
+ */
+const DEFINITIONS: Readonly<
+  Record<string, DefinitionKind | "code" | "documentCode" | "count" | "spec" | "options" | "none">
+> = {
+  newenvironment: "code",
+  renewenvironment: "code",
+  provideenvironment: "code",
+  NewDocumentEnvironment: "documentCode",
+  RenewDocumentEnvironment: "documentCode",
+  ProvideDocumentEnvironment: "documentCode",
+  DeclareDocumentEnvironment: "documentCode",
+  NewEnviron: "opaque",
+  RenewEnviron: "opaque",
+  newtheorem: "statement",
+  declaretheorem: "statement",
+  newmdtheoremenv: "statement",
+  newtcbtheorem: "statement",
+  spnewtheorem: "statement",
+  lstnewenvironment: "opaque",
+  DefineVerbatimEnvironment: "opaque",
+  CustomVerbatimEnvironment: "opaque",
+  RecustomVerbatimEnvironment: "opaque",
+  newminted: "opaque",
+  newtcblisting: "opaque",
+  renewtcblisting: "opaque",
+  NewTCBListing: "opaque",
+  DeclareTCBListing: "opaque",
+  excludecomment: "opaque",
+  specialcomment: "opaque",
+  generalcomment: "opaque",
+  includecomment: "none",
+  newlist: "opaque",
+  renewlist: "opaque",
+  newfloat: "opaque",
+  DeclareFloatingEnvironment: "opaque",
+  newtcolorbox: "count",
+  renewtcolorbox: "count",
+  NewTColorBox: "spec",
+  RenewTColorBox: "spec",
+  DeclareTColorBox: "spec",
+  ProvideTColorBox: "spec",
+  newmdenv: "options",
+  surroundwithmdframed: "opaque",
+};
 
 /** Standard wrappers whose body is ordinary prose, though Visual gives them their own rules. */
 const PROSE_WRAPPERS = new Set([
@@ -172,34 +188,78 @@ const PROSE_WRAPPERS = new Set([
   "flushright",
 ]);
 
-function definitionCode(
-  code: string,
-  definitions: ReadonlyMap<string, LatexEnvironmentDefinition>,
-) {
-  if (OPAQUE_CODE.test(code)) return "opaque";
-  // A wrapper around another environment is only as plain as that environment.
-  for (const nested of code.matchAll(/\\begin\s*\{([^{}]+)\}/gu)) {
-    const name = nested[1]!.trim();
-    if (PROSE_WRAPPERS.has(name)) continue;
-    if (OWNED_ENVIRONMENTS.has(name) || OWNED_NAME.test(name) || definitions.get(name) === "opaque")
-      return "opaque";
+/** LaTeX's `[n][default]` after the name: n arguments, the first optional with a default. */
+function countSignature(source: string, at: number) {
+  const count = latexSourceArgument(source, at, "[", "]");
+  if (!count) return { end: at, signature: [] as ArgumentKind[] };
+  const value = Number(count.value.trim());
+  if (!Number.isInteger(value) || value < 0 || value > 9) return null;
+  const optional = latexSourceArgument(source, count.end, "[", "]");
+  if (optional && value === 0) return null;
+  const signature: ArgumentKind[] = Array.from({ length: value }, (_, index) =>
+    optional && index === 0 ? "o" : "m",
+  );
+  return { end: optional?.end ?? count.end, signature };
+}
+
+/**
+ * An xparse argument specification as opening arguments: only `m`, `o` and `O{…}`, each
+ * optionally long (`+`). Anything else (a collected body `b`, verbatim, stars, tokens,
+ * delimiters, embellishments) is beyond a plain wrapper.
+ */
+function specSignature(spec: string): ArgumentKind[] | null {
+  const signature: ArgumentKind[] = [];
+  let at = 0;
+  for (;;) {
+    at += /^\s*\+?\s*/u.exec(spec.slice(at))![0].length;
+    if (at >= spec.length) return signature;
+    const kind = spec[at]!;
+    if (kind === "m") signature.push("m");
+    else if (kind === "o") signature.push("o");
+    else if (kind === "O") {
+      const value = latexSourceArgument(spec, at + 1);
+      if (!value) return null;
+      signature.push("o");
+      at = value.end;
+      continue;
+    } else return null;
+    at++;
   }
-  return "plain";
+}
+
+interface CollectedDefinition {
+  readonly kind: DefinitionKind | null;
+  readonly code: string;
+  readonly signature: readonly ArgumentKind[] | null;
+  readonly spacedOptional: boolean;
 }
 
 /**
  * What the preamble shows about each environment it defines. A definition read here is
- * never run; anything beyond a wrapper of ordinary declarations marks the name opaque.
+ * never run; anything beyond a wrapper of ordinary declarations marks the name opaque. A
+ * wrapper around another environment is classified once every definition is known.
  */
 export function latexEnvironmentContainerDefinitions(
   preamble: string,
 ): ReadonlyMap<string, LatexEnvironmentDefinition> {
   const source = latexWithoutComments(preamble);
-  const definitions = new Map<string, LatexEnvironmentDefinition>();
+  const collected = new Map<string, CollectedDefinition>();
+  const opaque: CollectedDefinition = {
+    kind: "opaque",
+    code: "",
+    signature: null,
+    spacedOptional: true,
+  };
   const pattern = new RegExp(`\\\\(${Object.keys(DEFINITIONS).join("|")})(?![A-Za-z@])\\*?`, "gu");
   for (const match of source.matchAll(pattern)) {
-    const kind = DEFINITIONS[match[1]!]!;
+    const form = DEFINITIONS[match[1]!]!;
     let at = match.index + match[0].length;
+    // tcolorbox and mdframed take their own options before the name.
+    for (let count = 0; count < 2; count++) {
+      const leading = latexSourceArgument(source, at, "[", "]");
+      if (!leading) break;
+      at = leading.end;
+    }
     const name = latexSourceArgument(source, at);
     if (!name) continue;
     at = name.end;
@@ -208,36 +268,82 @@ export function latexEnvironmentContainerDefinitions(
       .map((value) => value.trim())
       .filter((value) => /^[A-Za-z@]+\*?$/u.test(value));
     if (!names.length) continue;
-    let value: LatexEnvironmentDefinition;
-    if (kind === "code" || kind === "documentCode") {
-      if (kind === "documentCode") {
-        const spec = latexSourceArgument(source, at);
-        if (!spec) continue;
-        at = spec.end;
-        // A `b` argument collects the body as data for code to use.
-        if (/(?:^|[^A-Za-z])\+?b/u.test(spec.value.replace(/\{[^{}]*\}/gu, ""))) {
-          for (const item of names) definitions.set(item, "opaque");
-          continue;
-        }
-      } else {
-        for (let count = 0; count < 2; count++) {
-          const optional = latexSourceArgument(source, at, "[", "]");
-          if (!optional) break;
-          at = optional.end;
-        }
-      }
-      const begin = latexSourceArgument(source, at);
-      const end = begin && latexSourceArgument(source, begin.end);
-      value = begin && end ? definitionCode(begin.value + end.value, definitions) : "opaque";
-    } else value = kind;
-    for (const item of names) definitions.set(item, value);
+    let definition: CollectedDefinition = opaque;
+    if (form === "code" || form === "count") {
+      const counted = countSignature(source, at);
+      const begin = counted && latexSourceArgument(source, counted.end);
+      const end = form === "code" && begin ? latexSourceArgument(source, begin.end) : null;
+      if (counted && begin && (form === "count" || end))
+        definition = {
+          kind: null,
+          code: form === "code" ? begin.value + end!.value : "",
+          signature: counted.signature,
+          spacedOptional: true,
+        };
+    } else if (form === "documentCode" || form === "spec") {
+      const spec = latexSourceArgument(source, at);
+      const signature = spec && specSignature(spec.value);
+      const begin = spec && latexSourceArgument(source, spec.end);
+      const end = form === "documentCode" && begin ? latexSourceArgument(source, begin.end) : null;
+      if (signature && begin && (form === "spec" || end))
+        definition = {
+          kind: null,
+          code: form === "documentCode" ? begin.value + end!.value : "",
+          signature,
+          spacedOptional: false,
+        };
+    } else if (form === "options")
+      definition = { kind: "plain", code: "", signature: ["o"], spacedOptional: true };
+    else if (form === "none")
+      definition = { kind: "plain", code: "", signature: [], spacedOptional: true };
+    else definition = { kind: form, code: "", signature: null, spacedOptional: true };
+    for (const item of names) collected.set(item, definition);
   }
-  for (const match of source.matchAll(/\\Newassociation\s*\{[^{}]*\}\s*\{([A-Za-z@]+)\}/gu))
-    definitions.set(match[1]!, "opaque");
+  // \Newassociation{input}{output}{file}: the first name is the environment in the document,
+  // whose body is written to the file; the second is what the file uses.
+  for (const match of source.matchAll(
+    /\\[Nn]ewassociation\s*\{([A-Za-z@]+\*?)\}\s*\{([A-Za-z@]+\*?)\}/gu,
+  )) {
+    collected.set(match[1]!, opaque);
+    collected.set(match[2]!, opaque);
+  }
   // \def\name or \let\name together with \endname defines an environment by hand.
   for (const match of source.matchAll(/\\(?:g|e|x)?(?:def|let)\s*\\end([A-Za-z@]+)/gu))
-    definitions.set(match[1]!, "opaque");
+    collected.set(match[1]!, opaque);
+  const definitions = new Map<string, LatexEnvironmentDefinition>();
+  const resolving = new Set<string>();
+  const resolve = (name: string): DefinitionKind | undefined => {
+    const known = definitions.get(name);
+    if (known) return known.kind;
+    const item = collected.get(name);
+    if (!item) return undefined;
+    // A definition that wraps itself, directly or through others, is not a plain wrapper.
+    if (resolving.has(name)) return "opaque";
+    resolving.add(name);
+    const kind = item.kind ?? definitionCode(item.code, resolve);
+    resolving.delete(name);
+    definitions.set(name, { kind, signature: item.signature, spacedOptional: item.spacedOptional });
+    return kind;
+  };
+  for (const name of collected.keys()) resolve(name);
   return definitions;
+}
+
+function definitionCode(
+  code: string,
+  resolve: (name: string) => DefinitionKind | undefined,
+): DefinitionKind {
+  if (OPAQUE_CODE.test(code)) return "opaque";
+  // A wrapper around another environment is only as plain as that environment.
+  for (const nested of code.matchAll(/\\begin\s*\{([^{}]+)\}/gu)) {
+    const name = nested[1]!.trim();
+    if (PROSE_WRAPPERS.has(name)) continue;
+    if (OWNED_ENVIRONMENTS.has(name) || OWNED_NAME.test(name)) return "opaque";
+    // A definition read later in the preamble counts too; one from a package is unknown here.
+    const nestedKind = resolve(name);
+    if (nestedKind !== undefined && nestedKind !== "plain") return "opaque";
+  }
+  return "plain";
 }
 
 /** True when a name belongs to another adapter or announces content that is not prose. */
@@ -396,6 +502,59 @@ function openingEnd(source: string, from: number, limit: number): number | null 
 }
 
 /**
+ * Where an argument may start: TeX skips spaces, one line break and comments, but an empty
+ * line is a paragraph token, which no plain wrapper takes as an argument.
+ */
+function argumentStart(source: string, from: number, limit: number) {
+  let at = from;
+  let spaced = false;
+  let lineStart = false;
+  while (at < limit) {
+    const character = source[at];
+    if (character === " " || character === "\t" || character === "\r") at++;
+    else if (character === "\n") {
+      if (lineStart) return { at, blank: true, spaced: true };
+      lineStart = true;
+      at++;
+    } else if (character === "%") {
+      const newline = source.indexOf("\n", at);
+      if (newline < 0 || newline >= limit) return { at: limit, blank: true, spaced: true };
+      lineStart = true;
+      at = newline + 1;
+    } else return { at, blank: false, spaced };
+    spaced = true;
+  }
+  return { at, blank: true, spaced };
+}
+
+/**
+ * The opening's end when the definition states its arguments: exactly those, wherever TeX
+ * finds them, and nothing more. Null when TeX might read them differently.
+ */
+function boundOpening(
+  source: string,
+  from: number,
+  limit: number,
+  definition: LatexEnvironmentDefinition,
+): number | null {
+  let at = from;
+  for (const kind of definition.signature ?? []) {
+    const start = argumentStart(source, at, limit);
+    const open = kind === "o" ? "[" : "{";
+    if (start.blank || source[start.at] !== open) {
+      if (kind === "o") continue;
+      // A mandatory argument without braces is one token TeX takes from the body.
+      return null;
+    }
+    if (kind === "o" && start.spaced && !definition.spacedOptional) return null;
+    const group = latexSourceArgument(source, start.at, open, kind === "o" ? "]" : "}");
+    if (!group || group.end > limit || /\r?\n[\t ]*\r?\n/u.test(group.value)) return null;
+    at = group.end;
+  }
+  return at;
+}
+
+/**
  * The generic container for one complete `\begin{name}…\end{name}` block, or null when the
  * name, its definition or its body says it is not a plain wrapper.
  */
@@ -408,11 +567,13 @@ export function latexEnvironmentContainer(
   const environment = opening[1]!;
   if (latexEnvironmentIsOwned(environment)) return null;
   const definition = definitions?.get(environment);
-  if (definition === "opaque" || definition === "statement") return null;
+  if (definition && definition.kind !== "plain") return null;
   const closing = `\\end{${environment}}`;
   if (!source.endsWith(closing) || environmentEnd(source, 0) !== source.length) return null;
   const to = source.length - closing.length;
-  const from = openingEnd(source, opening[0].length, to);
+  const from = definition?.signature
+    ? boundOpening(source, opening[0].length, to, definition)
+    : openingEnd(source, opening[0].length, to);
   if (from === null) return null;
   const body = source.slice(from, to);
   if (!ordinaryBody(body)) return null;
@@ -443,12 +604,23 @@ function bodySize(body: string): string | null {
   return body.slice(start + end).search(SIZE_COMMAND) < 0 ? size : null;
 }
 
-/** Presentation the container can show without evaluating its definition. */
-export function latexEnvironmentContainerLayout(environment: string, body = "") {
-  const size = bodySize(body) ?? (SIZES.has(environment) ? environment : null);
+/**
+ * Presentation the container can show without evaluating its definition, with the body range
+ * and the opening arguments as the definition binds them.
+ */
+export function latexEnvironmentContainerLayout(
+  source: string,
+  range: LatexEnvironmentContainerRange,
+) {
+  const body = source.slice(range.from, range.to);
+  const size = bodySize(body) ?? (SIZES.has(range.environment) ? range.environment : null);
   return {
     kind: LATEX_ENVIRONMENT_CONTAINER,
     ...(size && size !== "normalsize" ? { size } : {}),
+    // Lengths of the wrapper source, which body edits never change.
+    opening: range.from,
+    closing: source.length - range.to,
+    label: range.arguments,
   };
 }
 
@@ -473,9 +645,16 @@ function wrapperKey(node: JSONContent): string | null | undefined {
   if (kind !== LATEX_ENVIRONMENT_CONTAINER && kind !== "contentGroup") return undefined;
   const raw = String(node.attrs?.raw ?? "");
   const group = kind === "contentGroup" ? latexContentWrapper(raw) : null;
+  const { opening, closing } = node.attrs?.layout ?? {};
   const range =
     kind === LATEX_ENVIRONMENT_CONTAINER
-      ? latexEnvironmentContainer(raw)
+      ? Number.isInteger(opening) &&
+        Number.isInteger(closing) &&
+        opening > 0 &&
+        closing > 0 &&
+        opening + closing <= raw.length
+        ? { from: opening as number, to: raw.length - (closing as number) }
+        : null
       : group?.layout.kind === "contentGroup"
         ? group
         : null;

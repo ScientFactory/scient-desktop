@@ -5240,10 +5240,7 @@ function parseEnvironmentContainer(
       environment: range.environment,
       title: "",
       raw: source,
-      layout: latexEnvironmentContainerLayout(
-        range.environment,
-        source.slice(range.from, range.to),
-      ),
+      layout: latexEnvironmentContainerLayout(source, range),
     },
     content: body.content.content ?? [{ type: "paragraph" }],
   };
@@ -5261,9 +5258,7 @@ function patchEnvironmentContainer(
     !range ||
     next.attrs?.environment !== range.environment ||
     JSON.stringify(next.attrs.layout) !==
-      JSON.stringify(
-        latexEnvironmentContainerLayout(range.environment, raw.slice(range.from, range.to)),
-      )
+      JSON.stringify(latexEnvironmentContainerLayout(raw, range))
   )
     return null;
   const body = raw.slice(range.from, range.to);
