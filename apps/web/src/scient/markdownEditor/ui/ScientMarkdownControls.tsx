@@ -1446,7 +1446,7 @@ export function ScientMarkdownControls({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const dockLinkEditorTriggerId = `scient-markdown-link-dock-${useId()}`;
   const openLinkEditor = () => linkEditorHandle.open(dockLinkEditorTriggerId);
-  const mathMenuAnchor = useRef<HTMLSpanElement>(null);
+  const mathMenuAnchor = useRef<HTMLSpanElement | null>(null);
   const selectionLinkEditorTriggerId = `scient-markdown-link-selection-${useId()}`;
   const slashItems =
     snapshot.slashQuery === null
@@ -1459,12 +1459,16 @@ export function ScientMarkdownControls({
 
   // The caret link editor and the math palette open from the row's anchors, which stay mounted
   // while the row is hidden or narrow; the palette prefers the Math button when it is shown.
-  const rowAnchor = useRef<HTMLSpanElement>(null);
-  const [mathPaletteAnchor] = useState(() => ({
-    get current(): HTMLElement | null {
-      return mathMenuAnchor.current ?? rowAnchor.current;
-    },
-  }));
+  const rowAnchor = useRef<HTMLSpanElement | null>(null);
+  const mathPaletteAnchor = useRef<HTMLElement | null>(null);
+  const setMathMenuAnchor = (element: HTMLSpanElement | null) => {
+    mathMenuAnchor.current = element;
+    mathPaletteAnchor.current = element ?? rowAnchor.current;
+  };
+  const setRowAnchor = (element: HTMLSpanElement | null) => {
+    rowAnchor.current = element;
+    mathPaletteAnchor.current = mathMenuAnchor.current ?? element;
+  };
 
   // Overflow order: direction goes first, then insert, history (undo covers
   // it), lists, and style; core inline formatting is pinned. A table's tools
@@ -1562,7 +1566,7 @@ export function ScientMarkdownControls({
           priority: 90,
           estimatedWidth: 60,
           bar: (
-            <span ref={mathMenuAnchor} className="inline-flex">
+            <span ref={setMathMenuAnchor} className="inline-flex">
               <DockMenu
                 label={gt`Math`}
                 // The word alone: "Math" says what it is.
@@ -1612,7 +1616,7 @@ export function ScientMarkdownControls({
                 triggerId={dockLinkEditorTriggerId}
                 anchorOnly
               />
-              <span ref={rowAnchor} className="inline-block h-7 w-0" aria-hidden="true" />
+              <span ref={setRowAnchor} className="inline-block h-7 w-0" aria-hidden="true" />
             </>
           ) : undefined
         }
