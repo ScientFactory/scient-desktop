@@ -17,8 +17,8 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
 import {
   latexTableInlineContent,
-  serializeLatexVisualBlock,
   latexVisualNodeSignature,
+  patchLatexInlineSource,
 } from "./latexVisualDocument";
 import { LatexWritingKeys } from "./latexWritingKeys";
 import { LatexProseCompletion } from "./latexProseCompletion";
@@ -118,7 +118,7 @@ export function LatexInlineField(props: {
     if (isSourceOwnedTyping(transaction, () => true)) return true;
     if (!flushCell.current()) return false;
     const paragraph = transaction.doc.toJSON().content?.[0];
-    const source = paragraph?.content?.length ? serializeLatexVisualBlock(paragraph) : "";
+    const source = paragraph ? patchLatexInlineSource(acknowledged.current, paragraph) : "";
     // Formatting and embedded objects must pass the owning table's
     // source check. Ordinary typing uses the coalesced task instead.
     if (
@@ -184,7 +184,8 @@ export function LatexInlineField(props: {
   });
   const handleFieldUpdate = useStableCallback((field: Editor) => {
     const paragraph = field.getJSON().content?.[0];
-    const source = paragraph?.content?.length ? serializeLatexVisualBlock(paragraph) : "";
+    // Only the edited bytes change; the cell's other source keeps its spelling.
+    const source = paragraph ? patchLatexInlineSource(acknowledged.current, paragraph) : "";
     if (source === null || source === undefined) return;
     pending.current = source === acknowledged.current ? null : source;
     reportDraft(id, pending.current !== null);

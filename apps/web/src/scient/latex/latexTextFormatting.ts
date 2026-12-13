@@ -246,6 +246,14 @@ const EXCLUSIVE_TEXT_MARKS: Readonly<Record<string, string>> = {
 };
 
 /** The other inline marks applying a mark removes: its group (weight, shape, family, underline), or its exclusive partner. */
+/** Legacy switches are read but never written: a rewrite of their text would modernize them. */
+export function containsLatexLegacyFontSwitch(source: string): boolean {
+  for (let at = source.indexOf("\\"); at >= 0; at = source.indexOf("\\", at + 2))
+    if (latexTextDeclarationAt(source.slice(at, at + 16))?.mark.startsWith(LEGACY_FONT_SWITCH))
+      return true;
+  return false;
+}
+
 export function latexConflictingTextMarks(mark: string): readonly string[] {
   const known = new Set([
     ...Object.values(LATEX_INLINE_MARKS),

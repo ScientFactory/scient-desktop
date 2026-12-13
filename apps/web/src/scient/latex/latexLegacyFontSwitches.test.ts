@@ -120,3 +120,67 @@ The next paragraph.`);
     expect(latexTextDeclarationAt("\\em\n x")?.length).toBe(5);
   });
 });
+
+describe("edits beside legacy font switches", () => {
+  const text = (content: JSONContent, at: number) => content.content![0]!.content![at]!;
+
+  it("deletes the character after a switch without joining it to the next word", () => {
+    const source = document(String.raw`A {\bf!Bold} and {\it old} -- End.`);
+    expect(
+      edited(source, (content) => {
+        const bold = text(content, 1);
+        expect(bold.text).toBe("!Bold");
+        bold.text = "Bold";
+      }),
+    ).toBe(document(String.raw`A {\bf Bold} and {\it old} -- End.`));
+  });
+
+  it("removes bold from a whole legacy group and leaves the other group alone", () => {
+    const source = document(String.raw`A {\bf Bold} and {\it old} End.`);
+    expect(
+      edited(source, (content) => {
+        const bold = text(content, 1);
+        expect(bold.text).toBe("Bold");
+        bold.marks = [];
+      }),
+    ).toBe(document(String.raw`A Bold and {\it old} End.`));
+  });
+
+  it("refuses an edit it cannot make without rewriting another legacy group", () => {
+    const source = document(String.raw`A {\bf Bold} and {\it old} End.`);
+    expect(
+      edited(source, (content) => {
+        // Bold on only part of the group has no narrow spelling here.
+        const bold = text(content, 1);
+        content.content![0]!.content!.splice(
+          1,
+          1,
+          { ...bold, text: "Bo" },
+          { type: "text", text: "ld" },
+        );
+      }) ?? null,
+    ).toBeNull();
+  });
+});
+
+describe("a table cell with a legacy switch", () => {
+  it("changes only the typed character", async () => {
+    const { patchLatexInlineSource, latexTableInlineContent } =
+      await import("./latexVisualDocument");
+    const cell = String.raw`A {\bf Bold} B`;
+    const content = latexTableInlineContent(cell)!;
+    const paragraph: JSONContent = { type: "paragraph", content: structuredClone(content) };
+    paragraph.content![0]!.text = "AX ";
+    expect(patchLatexInlineSource(cell, paragraph)).toBe(String.raw`AX {\bf Bold} B`);
+    // An edit with no narrow spelling is refused rather than modernizing the cell.
+    const split: JSONContent = {
+      type: "paragraph",
+      content: [
+        { type: "text", text: "A " },
+        { type: "text", text: "Bo", marks: [{ type: "bold" }] },
+        { type: "text", text: "ld B" },
+      ],
+    };
+    expect(patchLatexInlineSource(cell, split)).toBeNull();
+  });
+});

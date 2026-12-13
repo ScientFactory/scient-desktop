@@ -113,6 +113,7 @@ import {
   latexFontGroupSource,
   latexMarkKey,
   latexMarkNode,
+  containsLatexLegacyFontSwitch,
   latexTextDeclarationAt,
   latexTextMarkSource,
   withLatexTextMark,
@@ -1652,7 +1653,10 @@ function patchedChildBlock(block: LatexVisualSourceBlock, child: JSONContent): s
     )
       return null;
   }
-  return minimallyPatchedBlock(block, child) ?? serializeLatexVisualBlock(child);
+  return (
+    minimallyPatchedBlock(block, child) ??
+    (modernizesLegacyFonts(block) ? null : serializeLatexVisualBlock(child))
+  );
 }
 
 /**
@@ -8364,6 +8368,57 @@ function serializeLosslessList(
   return opening + leading + values.join("") + tail;
 }
 
+/** A prose block whose rewrite would spell its legacy `{\\bf …}` groups anew. */
+function modernizesLegacyFonts(block: { readonly node: JSONContent; readonly source: string }) {
+  return (
+    ["paragraph", "heading"].includes(block.node.type ?? "") &&
+    containsLatexLegacyFontSwitch(block.source)
+  );
+}
+
+/**
+ * A table cell or caption after an edit: only the edited bytes of its authored source change.
+ * Null when that cannot be done without modernizing legacy font groups.
+ */
+export function patchLatexInlineSource(source: string, paragraph: JSONContent): string | null {
+  const content = latexTableInlineContent(source);
+  const block = {
+    id: "inline",
+    from: 0,
+    to: source.length,
+    source,
+    editable: true,
+    node: { type: "paragraph", content: content ?? [] },
+  };
+  const patched = content ? minimallyPatchedBlock(block, paragraph) : null;
+  if (patched !== null) return patched;
+  if (modernizesLegacyFonts(block)) return null;
+  return paragraph.content?.length ? serializeLatexVisualBlock(paragraph) : "";
+}
+
+/** The legacy font group (`{\\bf Bold}`) whose text is exactly `from`–`to`, if any. */
+function legacyFontGroup(
+  source: string,
+  from: number,
+  to: number,
+): { from: number; to: number } | null {
+  for (
+    let at = from > 0 ? source.lastIndexOf("{", from - 1) : -1;
+    at >= 0;
+    at = at > 0 ? source.lastIndexOf("{", at - 1) : -1
+  ) {
+    const declaration = latexTextDeclarationAt(source.slice(at + 1, from));
+    if (
+      !declaration?.mark.startsWith("latexLegacyFont:") ||
+      source.slice(at + 1 + declaration.length, from).trim()
+    )
+      continue;
+    const close = closingBrace(source, at);
+    return close !== null && !source.slice(to, close).trim() ? { from: at, to: close + 1 } : null;
+  }
+  return null;
+}
+
 function minimallyPatchedBlock(
   block: LatexVisualSourceBlock,
   next: JSONContent,
@@ -8560,7 +8615,13 @@ function minimallyPatchedBlock(
   const left = oldUnits[prefix - 1];
   const right = oldUnits[oldEnd];
   const starts = prefix < oldEnd ? [oldUnits[prefix]!.from] : [left?.to ?? from, right?.from ?? to];
-  const ends = prefix < oldEnd ? [oldUnits[oldEnd - 1]!.to] : starts;
+  const ends = prefix < oldEnd ? [oldUnits[oldEnd - 1]!.to] : [...starts];
+  // A style change on all of a legacy `{\bf …}` group replaces just that group.
+  const group = prefix < oldEnd ? legacyFontGroup(block.source, starts[0]!, ends[0]!) : null;
+  if (group) {
+    starts.push(group.from);
+    ends.push(group.to);
+  }
   // At a pure insertion, the left endpoint can still be inside its formatting
   // command. Prefer that context before wrapping the inserted text again.
   const contexts =
@@ -8593,11 +8654,18 @@ function minimallyPatchedBlock(
           const before = block.source.slice(0, start);
           // Inserted or remaining text must not extend a control word: \foo test
           // without its space would run \footest.
-          const delimiter =
+          // Deleting punctuation between a control word and a letter leaves the
+          // space TeX expects ({\bf!Bold} becomes {\bf Bold}); elsewhere braces end the name.
+          const delimiter = !(
             ENDS_WITH_CONTROL_WORD.test(before) &&
             CONTROL_WORD_CONTINUATION.test(inserted + block.source.slice(end))
-              ? "{}"
-              : "";
+          )
+            ? ""
+            : !inserted &&
+                /\S/u.test(block.source.slice(start, end)) &&
+                !/^\s/u.test(block.source.slice(end))
+              ? " "
+              : "{}";
           if (delimiter && !delimit) continue;
           const preserved = preserveSourceComments(
             block.source.slice(start, end),
@@ -9277,6 +9345,8 @@ export function applyLatexVisualDocumentChange(
             ? null
             : minimallyPatchedBlock(authoredHeading, node);
       }
+      // Rewriting a paragraph would modernize its untouched legacy font groups.
+      if (oldChanged.some((block) => modernizesLegacyFonts(block))) return null;
       const rendered = serializeLatexVisualBlock(node);
       // A retained-source serializer already owns its unchanged whitespace.
       // Normalizing the whole result can alter mixed LF/CRLF table headers.
