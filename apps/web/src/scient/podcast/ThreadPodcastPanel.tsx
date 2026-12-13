@@ -29,6 +29,7 @@ export function ThreadPodcastPanel({
     return (
       <PodcastsPage
         key={collection}
+        threadRef={threadRef}
         {...(cwd ? { sourceContext: { threadRef, root: cwd, onOpenFile } } : {})}
         {...(project
           ? {

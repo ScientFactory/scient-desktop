@@ -5,7 +5,7 @@ import { defaultEpisode } from "./podcastVersions";
 import { podcastEpisode, retainPodcastEpisode } from "./podcastEpisodeJobs";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
@@ -14,7 +14,12 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { scientPodcastSurface } from "../rightPanel/surfaces";
 import { PodcastsPage } from "./PodcastCollection";
 import { jobs, useThreadPodcastHasEpisode } from "./podcastComposerJobs";
-import { openThreadPodcast, updatePodcastDraft, useThreadPodcastDraft } from "./threadPodcastDraft";
+import {
+  openPodcastCollection,
+  startThreadPodcast,
+  updatePodcastDraft,
+  useThreadPodcastDraft,
+} from "./threadPodcastDraft";
 
 type Move = { from: string; to: string };
 const fixture = vi.hoisted(() => ({
@@ -24,6 +29,8 @@ const fixture = vi.hoisted(() => ({
   moves: [] as Move[][],
   projects: [] as EnvironmentProject[],
   events: new Map<string, unknown>(),
+  draftRequests: [] as Array<{ threadId: string; freshDraft: boolean }>,
+  nextThreadId: "",
 }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => {
@@ -99,10 +106,11 @@ vi.mock(import("~/localApi"), async (original) => ({
 }));
 vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
-  useNewThreadHandler: (() => async () => ({
-    threadId: "reused-draft",
-    draftId: "draft",
-  })) as never,
+  useNewThreadHandler: (() => async (_project: unknown, options?: { freshDraft?: boolean }) => {
+    const threadId = fixture.nextThreadId;
+    fixture.draftRequests.push({ threadId, freshDraft: options?.freshDraft === true });
+    return { threadId, draftId: threadId + "-draft" };
+  }) as never,
 }));
 
 const environmentId = EnvironmentId.make("podcast-collection");
@@ -114,6 +122,8 @@ function reset(folders: Record<string, string[]>, projects: EnvironmentProject[]
   fixture.listings = [];
   fixture.moves = [];
   fixture.projects = projects;
+  fixture.draftRequests = [];
+  fixture.nextThreadId = `${projects[0]?.id ?? "collection"}-new-podcast`;
 }
 
 it("pairs a recording and script whose names differ in case and trashes both", async () => {
@@ -180,9 +190,8 @@ it("relists only the project whose podcasts changed", async () => {
   expect(fixture.listings.toSorted()).toEqual(["/first", "/first", "/second"]);
 });
 
-function ComposerState({ threadKey }: { threadKey: string }) {
-  const threadRef = scopeThreadRef(environmentId, ThreadId.make("reused-draft"));
-  const draft = useThreadPodcastDraft(threadKey);
+function ComposerState({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const draft = useThreadPodcastDraft(scopedThreadKey(threadRef));
   const hasEpisode = useThreadPodcastHasEpisode(threadRef);
   return (
     <>
@@ -190,16 +199,20 @@ function ComposerState({ threadKey }: { threadKey: string }) {
       <output aria-label="Inputs">
         {JSON.stringify([draft.title, draft.text, draft.folder ?? null, draft.sources.paths])}
       </output>
+      <output aria-label="Library items">
+        {JSON.stringify(draft.sources.library.map(({ id }) => id))}
+      </output>
       <output aria-label="Preferences">{JSON.stringify([draft.language, draft.twoHosts])}</output>
     </>
   );
 }
 
-it("starts a new podcast in a reused draft chat on a fresh composer", async () => {
-  const talks = project("talks");
-  reset({ "/talks": [] }, [talks]);
-  const threadRef = scopeThreadRef(environmentId, ThreadId.make("reused-draft"));
+it("starts in a distinct fresh draft while leaving an ongoing podcast job in place", async () => {
+  const talks = project("fresh");
+  reset({ "/fresh": [] }, [talks]);
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("previous-podcast"));
   const threadKey = scopedThreadKey(threadRef);
+  const next = scopeThreadRef(environmentId, ThreadId.make(fixture.nextThreadId));
   updatePodcastDraft(threadKey, {
     showEpisode: true,
     title: "Last week's prompt",
@@ -209,38 +222,38 @@ it("starts a new podcast in a reused draft chat on a fresh composer", async () =
     language: "fr",
     twoHosts: true,
   });
-  jobs.setState({ [threadKey]: { submitted: {} as never } });
+  const writing = new AbortController();
+  jobs.setState({ [threadKey]: { submitted: {} as never, writing } });
   await using screen = await render(
     <>
-      <PodcastsPage project={talks} />
-      <ComposerState threadKey={threadKey} />
+      <PodcastsPage project={talks} threadRef={threadRef} />
+      <ComposerState threadRef={next} />
     </>,
   );
-  await expect.element(screen.getByLabelText("Composer")).toHaveTextContent("episode");
   await screen.getByRole("button", { name: "New podcast" }).click();
+  await expect
+    .poll(() => fixture.draftRequests)
+    .toEqual([{ threadId: next.threadId, freshDraft: true }]);
+  await expect
+    .poll(() => selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, next))
+    .toEqual(scientPodcastSurface);
   await expect.element(screen.getByLabelText("Composer")).toHaveTextContent("setup");
-  expect(jobs.getState()[threadKey]).toBeUndefined();
+  expect(jobs.getState()[threadKey]?.writing).toBe(writing);
+  expect(writing.signal.aborted).toBe(false);
   await expect
     .element(screen.getByLabelText("Inputs"))
     .toHaveTextContent(JSON.stringify(["", "", null, []]));
   await expect
     .element(screen.getByLabelText("Preferences"))
-    .toHaveTextContent(JSON.stringify(["fr", true]));
-  // A Files or Library "Make a podcast…" selection still lands in the fresh setup.
-  openThreadPodcast(threadRef, { files: ["new.pdf"] });
-  await expect
-    .element(screen.getByLabelText("Inputs"))
-    .toHaveTextContent(JSON.stringify(["", "", null, ["new.pdf"]]));
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
-  ).toEqual(scientPodcastSurface);
+    .toHaveTextContent(JSON.stringify([defaultEpisode.language, false]));
 });
 
 it("keeps an edited review script when starting over is cancelled", async () => {
   const talks = project("review");
   reset({ "/review": [] }, [talks]);
-  const threadRef = scopeThreadRef(environmentId, ThreadId.make("reused-draft"));
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("previous-review"));
   const key = scopedThreadKey(threadRef);
+  const next = scopeThreadRef(environmentId, ThreadId.make(fixture.nextThreadId));
   const episode = {
     settings: defaultEpisode,
     stem: "Draft",
@@ -250,21 +263,83 @@ it("keeps an edited review script when starting over is cancelled", async () => 
     sources: [],
   };
   jobs.setState({ [key]: { submitted: {} as never, reviewFirst: true, episode } });
+  openPodcastCollection(threadRef, "project");
   await using screen = await render(
     <>
-      <PodcastsPage project={talks} />
+      <PodcastsPage project={talks} threadRef={threadRef} />
       <ConfirmDialogHost />
     </>,
   );
   const start = screen.getByRole("button", { name: "New podcast" });
   await start.click();
   await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(fixture.draftRequests).toEqual([]);
   expect(jobs.getState()[key]?.episode?.script).toBe("Edited script");
   await page.getByRole("button", { name: "Cancel" }).click();
+  await expect
+    .poll(() => selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef))
+    .toEqual(scientPodcastSurface);
+  expect(fixture.draftRequests).toEqual([]);
   expect(jobs.getState()[key]?.episode?.script).toBe("Edited script");
   await start.click();
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect.poll(() => jobs.getState()[key]).toBeUndefined();
+  expect(fixture.draftRequests).toEqual([{ threadId: next.threadId, freshDraft: true }]);
+  expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, next)).toEqual(
+    scientPodcastSurface,
+  );
+});
+
+it("checks the previous review before creating a draft for Files and Library sources", async () => {
+  const previous = scopeThreadRef(environmentId, ThreadId.make("review-before-sources"));
+  const next = scopeThreadRef(environmentId, ThreadId.make("new-podcast-from-sources"));
+  const oldKey = scopedThreadKey(previous);
+  jobs.setState({
+    [oldKey]: {
+      submitted: {} as never,
+      reviewFirst: true,
+      episode: {
+        settings: defaultEpisode,
+        stem: "Draft",
+        script: "Edited script",
+        focus: "",
+        library: [],
+        sources: [],
+      },
+    },
+  });
+  const draft = Promise.withResolvers<ScopedThreadRef>();
+  const createDraft = vi.fn(() => draft.promise);
+  await using screen = await render(
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          void startThreadPodcast({
+            previous,
+            createDraft,
+            sources: { files: ["new.pdf"], library: [{ id: "new-paper", title: "New paper" }] },
+          })
+        }
+      >
+        Make a podcast
+      </button>
+      <ConfirmDialogHost />
+      <ComposerState threadRef={next} />
+    </>,
+  );
+  await screen.getByRole("button", { name: "Make a podcast" }).click();
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(createDraft).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect.poll(() => createDraft.mock.calls.length).toBe(1);
+  expect(jobs.getState()[oldKey]?.episode?.script).toBe("Edited script");
+  draft.resolve(next);
+  await expect
+    .element(screen.getByLabelText("Inputs"))
+    .toHaveTextContent('["","",null,["new.pdf"]]');
+  await expect.element(screen.getByLabelText("Library items")).toHaveTextContent('["new-paper"]');
+  expect(jobs.getState()[oldKey]).toBeUndefined();
 });
 
 it("trashes only the selected recording if an extension-case sibling appears", async () => {

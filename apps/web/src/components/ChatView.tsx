@@ -321,7 +321,7 @@ import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
 import {
   openPodcastCollection,
-  openThreadPodcast,
+  startThreadPodcast,
   type PodcastStart,
 } from "~/scient/podcast/threadPodcastDraft";
 import { OpenPodcastContext } from "~/scient/podcast/podcastEntryPoint";
@@ -2871,13 +2871,19 @@ function ChatViewContent(props: ChatViewProps) {
   const openPodcastForThread = useStableCallback(async (sources?: PodcastStart) => {
     if (!activeProjectRef || !activeProject || !activeWorkspaceRoot) return;
     try {
-      const draft = await handleNewThread(activeProjectRef, {
-        freshDraft: true,
-        envMode: activeThreadWorktreePath ? "worktree" : "local",
-        worktreePath: activeThreadWorktreePath,
-        branch: activeThreadWorktreePath ? (activeThread?.branch ?? null) : null,
+      await startThreadPodcast({
+        previous: activeThreadRef,
+        sources,
+        createDraft: async () => {
+          const draft = await handleNewThread(activeProjectRef, {
+            freshDraft: true,
+            envMode: activeThreadWorktreePath ? "worktree" : "local",
+            worktreePath: activeThreadWorktreePath,
+            branch: activeThreadWorktreePath ? (activeThread?.branch ?? null) : null,
+          });
+          return draft ? scopeThreadRef(environmentId, draft.threadId) : undefined;
+        },
       });
-      if (draft) openThreadPodcast(scopeThreadRef(environmentId, draft.threadId), sources);
     } catch (cause) {
       toastManager.add({
         type: "error",

@@ -6,6 +6,9 @@ import type {
   PodcastLanguage,
 } from "@t3tools/contracts";
 import { createStore, useStore } from "zustand";
+import { msg } from "gt-react";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { m } from "~/i18n/messages";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { scientPodcastSurface } from "../rightPanel/surfaces";
 import type { EpisodeSources } from "./PodcastSources";
@@ -121,33 +124,37 @@ export function resetThreadPodcast(ref: ScopedThreadRef) {
   }, true);
 }
 
-/**
- * Starts a new episode in the chat's podcast tab. Its content (prompt, pasted text, sources and
- * folder) starts empty. The person's standing choices stay: length, language,
- * hosts, voices, writer model and narrator.
- */
-export async function startThreadPodcast(
-  ref: ScopedThreadRef,
-  confirmDiscard: () => Promise<boolean> | undefined,
-) {
-  const key = scopedThreadKey(ref);
-  const work = jobs.getState()[key];
-  if (
-    work?.reviewFirst &&
-    work.episode &&
-    (!(await confirmDiscard()) || jobs.getState()[key] !== work)
-  ) {
-    openThreadPodcast(ref);
-    return;
+/** Checks the current review before creating or navigating to its replacement draft. */
+export async function startThreadPodcast({
+  previous,
+  createDraft,
+  sources,
+}: {
+  previous: ScopedThreadRef | null | undefined;
+  createDraft: () => Promise<ScopedThreadRef | undefined>;
+  sources?: PodcastStart | undefined;
+}) {
+  const previousKey = previous ? scopedThreadKey(previous) : undefined;
+  const work = previousKey ? jobs.getState()[previousKey] : undefined;
+  const review = work?.reviewFirst && work.episode && !work.writing ? work : undefined;
+  if (previous && previousKey && review) {
+    const discard = await requestConfirmDialog(
+      m(msg("Discard the unsaved script and start a new podcast?")),
+      { variant: "destructive" },
+    );
+    if (!discard || jobs.getState()[previousKey] !== review) {
+      openThreadPodcast(previous);
+      return;
+    }
   }
-  resetThreadPodcast(ref);
-  updatePodcastDraft(key, {
-    title: empty.title,
-    text: empty.text,
-    sources: empty.sources,
-    folder: undefined,
-  });
-  openThreadPodcast(ref);
+
+  const ref = await createDraft();
+  if (!ref) return;
+  openThreadPodcast(ref, sources);
+  // Creation can fail or the old draft can change during navigation. Only retire the review
+  // whose discard was confirmed, and leave earlier writing and narration jobs alone.
+  if (previous && previousKey && review && jobs.getState()[previousKey] === review)
+    resetThreadPodcast(previous);
 }
 
 export function openThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {

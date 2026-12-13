@@ -54,7 +54,6 @@ import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProjects } from "~/state/entities";
@@ -138,16 +137,18 @@ export function PodcastsPage({
   onResume,
   openEpisode,
   sourceContext,
+  threadRef = sourceContext?.threadRef,
 }: {
   project?: EnvironmentProject;
   scopeProject?: EnvironmentProject;
   onResume?: () => void;
   openEpisode?: OpenEpisode;
   sourceContext?: PodcastSourceContext;
+  threadRef?: PodcastSourceContext["threadRef"];
 }) {
   const gt = useGT();
   const projects = useProjects();
-  const threadKey = sourceContext ? scopedThreadKey(sourceContext.threadRef) : null;
+  const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
   const focusedEpisode = usePodcastCollectionEpisode(threadKey);
   const [scope, setScope] = useState<"project" | "library">(project ? "project" : "library");
   const selectedProject = scope === "project" ? scopeProject : undefined;
@@ -161,16 +162,15 @@ export function PodcastsPage({
     setOpening(true);
     setError("");
     try {
-      const thread = await startThread(scopeProjectRef(project.environmentId, project.id), {
-        freshDraft: true,
+      await startThreadPodcast({
+        previous: threadRef,
+        createDraft: async () => {
+          const thread = await startThread(scopeProjectRef(project.environmentId, project.id), {
+            freshDraft: true,
+          });
+          return thread ? scopeThreadRef(project.environmentId, thread.threadId) : undefined;
+        },
       });
-      if (thread) {
-        await startThreadPodcast(scopeThreadRef(project.environmentId, thread.threadId), () =>
-          requestConfirmDialog(gt`Discard the unsaved script and start a new podcast?`, {
-            variant: "destructive",
-          }),
-        );
-      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not open the podcast composer.`);
     }
