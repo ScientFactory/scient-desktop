@@ -231,6 +231,7 @@ import {
   useLatexEditingPresentation,
 } from "./latexEditingTarget";
 import { LatexWritingKeys } from "./latexWritingKeys";
+import { LatexSourcePieceKeys } from "./latexSourcePieces";
 import { LatexProseCompletion } from "./latexProseCompletion";
 import { LatexCommandContext } from "./LatexCompletionContext";
 import { LatexProsePreview } from "./LatexProsePreview";
@@ -3973,6 +3974,7 @@ function LatexRichPreviewView({
     return (
       <NodeViewWrapper
         className="scient-latex-document-command"
+        data-definition={node.attrs.environment === "definition" || undefined}
         contentEditable={false}
         aria-hidden="true"
       />
@@ -6087,6 +6089,7 @@ const baseExtensions = [
     },
   }),
   LatexWritingKeys,
+  LatexSourcePieceKeys,
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4, 5, 6] },
     codeBlock: false,

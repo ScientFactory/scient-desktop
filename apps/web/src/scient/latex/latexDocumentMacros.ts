@@ -239,3 +239,117 @@ export function latexDocumentMathSetup(source: string) {
   }
   return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
 }
+
+export interface LatexBodyDefinition {
+  readonly kind: "command" | "environment";
+  readonly name: string;
+  /** Mandatory arguments; null when the arity is not known (`\let`). */
+  readonly args: number | null;
+  /** The first argument is optional (`\newcommand{\x}[2][default]{…}`). */
+  readonly optional: boolean;
+  /** The literal replacement text; for `\let`, the aliased control sequence. */
+  readonly body: string;
+}
+
+// A body that defines, counts or reads changes state beyond its own expansion.
+const DEFINITION_SIDE_EFFECTS =
+  /\\(?:def|gdef|edef|xdef|let|global|futurelet|catcode|uccode|lccode|mathcode|newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|newenvironment|renewenvironment|newtheorem|makeatletter|makeatother|csname|endcsname|expandafter|noexpand|uppercase|lowercase|newif|newcounter|setcounter|addtocounter|stepcounter|refstepcounter|newlength|setlength|addtolength|input|include|usepackage|RequirePackage|write|openout|immediate|aftergroup|afterassignment)(?![A-Za-z])/u;
+
+/**
+ * Reads a body block made only of literal definitions: `\newcommand`, `\renewcommand`,
+ * `\providecommand`, `\DeclareMathOperator`, `\def\name` with `#1…#9` parameters,
+ * `\let\new\old` and `\newenvironment`/`\renewenvironment`. Null for anything else,
+ * including definitions whose replacement text itself defines, counts or reads.
+ */
+export function latexBodyDefinitions(source: string): LatexBodyDefinition[] | null {
+  const text = source.replace(/\\(?:[A-Za-z]+|[^\r\n])|%[^\r\n]*(?:\r?\n[\t ]*)?/gu, (token) =>
+    token.startsWith("%") ? "" : token,
+  );
+  const definitions: LatexBodyDefinition[] = [];
+  let at = skipSpace(text, 0);
+  while (at < text.length) {
+    const head =
+      /^\\(newcommand|renewcommand|providecommand|DeclareMathOperator|def|let|newenvironment|renewenvironment)(?![A-Za-z])/u.exec(
+        text.slice(at),
+      );
+    if (!head) return null;
+    const command = head[1]!;
+    at = skipSpace(text, at + head[0].length);
+    if (text[at] === "*" && !["def", "let"].includes(command)) at = skipSpace(text, at + 1);
+    if (command === "let") {
+      const alias = /^\\([A-Za-z]+)\s*(?:=\s*)?(\\(?:[A-Za-z]+|[^A-Za-z\s]))/u.exec(text.slice(at));
+      if (!alias || DEFINITION_SIDE_EFFECTS.test(`${alias[2]}`)) return null;
+      definitions.push({
+        kind: "command",
+        name: alias[1]!,
+        args: null,
+        optional: false,
+        body: alias[2]!,
+      });
+      at = skipSpace(text, at + alias[0].length);
+      continue;
+    }
+    let name: string;
+    let args = 0;
+    let optional = false;
+    if (command === "newenvironment" || command === "renewenvironment") {
+      const environment = /^\{([A-Za-z]+\*?)\}/u.exec(text.slice(at));
+      if (!environment) return null;
+      name = environment[1]!;
+      at = skipSpace(text, at + environment[0].length);
+    } else if (command === "def") {
+      const token = /^\\([A-Za-z]+)/u.exec(text.slice(at));
+      if (!token) return null;
+      name = token[1]!;
+      at += token[0].length;
+      const opening = text.indexOf("{", at);
+      if (opening < 0) return null;
+      const parameters = text.slice(at, opening);
+      args = parameters.length / 2;
+      if (
+        !Number.isInteger(args) ||
+        args > 9 ||
+        parameters !== Array.from({ length: args }, (_, index) => `#${index + 1}`).join("")
+      )
+        return null;
+      at = opening;
+    } else {
+      const named = macroName(text, at);
+      if (!named) return null;
+      name = named.name;
+      at = skipSpace(text, named.end);
+    }
+    if (text[at] === "[" && !["def", "DeclareMathOperator"].includes(command)) {
+      const count = /^\[\s*([0-9])\s*\]/u.exec(text.slice(at));
+      if (!count) return null;
+      args = Number(count[1]);
+      at = skipSpace(text, at + count[0].length);
+      if (text[at] === "[") {
+        const end = optionalArgumentEnd(text, at);
+        if (end === null || args === 0) return null;
+        optional = true;
+        at = skipSpace(text, end);
+      }
+    }
+    const body = group(text, at);
+    if (!body) return null;
+    at = body.end;
+    let replacement = body.body;
+    if (command === "newenvironment" || command === "renewenvironment") {
+      const ending = group(text, at);
+      if (!ending) return null;
+      replacement += ending.body;
+      at = ending.end;
+    }
+    if (DEFINITION_SIDE_EFFECTS.test(replacement)) return null;
+    definitions.push({
+      kind: command.endsWith("environment") ? "environment" : "command",
+      name,
+      args: optional ? args - 1 : args,
+      optional,
+      body: replacement,
+    });
+    at = skipSpace(text, at);
+  }
+  return definitions.length ? definitions : null;
+}

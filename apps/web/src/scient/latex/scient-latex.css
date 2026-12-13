@@ -2191,6 +2191,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   border: 0;
   overflow: hidden;
 }
+/* A selected body definition prints nothing; a hairline shows what Delete removes. */
+.ProseMirror-selectednode .scient-latex-document-command[data-definition] {
+  box-shadow: 0 0 0 1px var(--ring);
+}
 .scient-latex-visual-paper[data-title-page]
   .scient-latex-visual-document
   .scient-latex-title-preview {

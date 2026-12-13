@@ -80,7 +80,11 @@ import {
   isEditableLatexDisplayEnvironment,
   isLockedLatexDisplayEnvironment,
 } from "./latexDisplayMathKinds";
-import { latexDocumentMathSetup } from "./latexDocumentMacros";
+import {
+  latexBodyDefinitions,
+  latexDocumentMathSetup,
+  type LatexBodyDefinition,
+} from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
 import { latexFrontMatterText } from "./latexFrontMatter";
@@ -187,6 +191,14 @@ interface LatexVisualSetup {
   readonly math: ReturnType<typeof latexDocumentMathSetup>;
   readonly declarations: ReturnType<typeof latexEnvironmentDeclarations>;
   readonly tableColumnTypes: ReturnType<typeof latexTableColumnTypes>;
+  /** Names defined in the body that Visual never expands; set only while projecting. */
+  readonly opaque?: LatexOpaqueNames;
+}
+
+interface LatexOpaqueNames {
+  /** A body definition, or null for a preamble macro whose expansion mentions one. */
+  readonly commands: ReadonlyMap<string, LatexBodyDefinition | null>;
+  readonly environments: ReadonlySet<string>;
 }
 
 // Keyed by an owned preamble copy; `characters` is its JSON-escaped length.
@@ -5087,6 +5099,104 @@ function changesFollowingSyntax(source: string): boolean {
   return false;
 }
 
+// Commands that adapters read directly or that shape what they draw. Redefining one in
+// the body keeps today's rule: every later block shows as source.
+const VISUAL_STRUCTURE_COMMANDS = new Set(
+  (
+    "part chapter section subsection subsubsection paragraph subparagraph item begin end " +
+    "par newline linebreak maketitle title author date and thanks caption captionof " +
+    "subcaption centering noindent indent vspace hspace rule newpage clearpage " +
+    "cleardoublepage pagebreak appendix tableofcontents listoffigures listoftables " +
+    "bibliography bibliographystyle printbibliography addbibresource bibitem textcolor " +
+    "colorbox fcolorbox color protect onecolumn twocolumn addcontentsline footnotemark " +
+    "footnotetext multicolumn multirow hline cline toprule midrule bottomrule cmidrule " +
+    "arraystretch tabcolsep tabularnewline arraybackslash raggedright raggedleft today " +
+    "LaTeX TeX frontmatter mainmatter backmatter pagenumbering pagestyle thispagestyle " +
+    "hypersetup newtheorem theoremstyle lstinline mintinline text mathrm mathbf mathit " +
+    "mathbb mathcal operatorname displaystyle smallskip medskip bigskip vfill normalfont " +
+    "selectfont fontsize linespread setlength setcounter addtocounter stepcounter " +
+    "refstepcounter value arabic roman Roman alph Alph fnsymbol State If Else ElsIf EndIf " +
+    "For EndFor While EndWhile Require Ensure Return Comment Procedure EndProcedure " +
+    "Function EndFunction subfile import subimport"
+  ).split(" "),
+);
+const VISUAL_ENVIRONMENTS =
+  /^(?:document|itemize|enumerate|description|list|quote|quotation|verse|center|flushleft|flushright|figure|table|wrapfigure|wraptable|subfigure|subtable|sidewaysfigure|sidewaystable|tabular|tabularx|tabulary|longtable|array|minipage|multicols|equation|align|gather|multline|flalign|alignat|eqnarray|displaymath|math|subequations|split|aligned|gathered|cases|[pbvBV]?matrix|smallmatrix|verbatim|Verbatim|lstlisting|tcblisting|minted|alltt|tikzpicture|algorithm|algorithmic|algorithm2e|thebibliography|titlepage|appendix|abstract|proof|tcolorbox|framed|mdframed|columns|column|frame|comment|filecontents)\*?$/u;
+let mathCommandNames: ReadonlySet<string> | undefined;
+
+/** Names whose meaning Visual reads, directly or through what it draws. */
+function visualInterpretsCommand(name: string): boolean {
+  mathCommandNames ??= new Set(
+    MATH_SYMBOLS.flatMap((symbol) => /^\\([A-Za-z]+)/u.exec(symbol.command)?.[1] ?? []),
+  );
+  return (
+    VISUAL_STRUCTURE_COMMANDS.has(name) ||
+    INLINE_ATOMS.has(name) ||
+    SOURCE_ONLY_INLINE_COMMANDS.has(name) ||
+    Object.hasOwn(LATEX_INLINE_MARKS, name) ||
+    Object.hasOwn(TEXT_SYMBOLS, name) ||
+    Object.hasOwn(TEXT_ACCENTS, name) ||
+    mathCommandNames.has(name) ||
+    latexTextDeclarationAt(`\\${name} `) !== null ||
+    latexCitationParts(`\\${name}{x}`) !== null ||
+    // Counter formats, list labels, fixed names and font defaults shape drawn output.
+    /^(?:the|label)[A-Za-z]|(?:name|default|stretch|style|font|sep|skip|width|height)$/u.test(name)
+  );
+}
+
+function visualInterpretsEnvironment(name: string, setup: LatexVisualSetup): boolean {
+  return (
+    VISUAL_ENVIRONMENTS.test(name) ||
+    SIMPLE_LAYOUT_ENVIRONMENTS.has(name) ||
+    SCIENTIFIC_ENVIRONMENTS.has(name) ||
+    setup.declarations.environments.has(name) ||
+    setup.declarations.unsupported.has(name)
+  );
+}
+
+/**
+ * A body block of literal definitions whose names Visual never interprets changes
+ * only later uses of those names. Returns the setup with those names opaque, or
+ * null when the block must keep today's rule for definitions.
+ */
+function withBodyDefinitions(source: string, setup: LatexVisualSetup): LatexVisualSetup | null {
+  const definitions = latexBodyDefinitions(source);
+  if (!definitions) return null;
+  const commands = new Map(setup.opaque?.commands);
+  const environments = new Set(setup.opaque?.environments);
+  for (const definition of definitions) {
+    if (definition.kind === "environment") {
+      if (visualInterpretsEnvironment(definition.name, setup)) return null;
+      environments.add(definition.name);
+    } else {
+      if (visualInterpretsCommand(definition.name)) return null;
+      commands.set(definition.name, definition);
+    }
+  }
+  // A preamble macro that expands to an opaque name no longer has a known expansion.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [name, macro] of Object.entries(setup.math.macros))
+      if (!commands.has(name) && latexCommands(macro.def).some((use) => commands.has(use[1]!))) {
+        commands.set(name, null);
+        changed = true;
+      }
+  }
+  return { ...setup, opaque: { commands, environments } };
+}
+
+/** Whether active source (not comments or literal text) mentions an opaque name. */
+function usesOpaqueName(source: string, setup: LatexVisualSetup): boolean {
+  const opaque = setup.opaque;
+  if (!opaque || (!opaque.commands.size && !opaque.environments.size)) return false;
+  if (latexCommands(source).some((use) => opaque.commands.has(use[1]!))) return true;
+  if (!opaque.environments.size) return false;
+  const masked = maskLatexSource(source, { literals: true });
+  for (const use of masked.matchAll(/\\(?:begin|end)\s*\{([^{}]*)\}/gu))
+    if (opaque.environments.has(use[1]!)) return true;
+  return false;
+}
+
 function classifyBlock(
   source: string,
   depth: number,
@@ -5188,6 +5298,8 @@ export function projectLatexVisualDocument(
   const blocks: LatexVisualSourceBlock[] = [];
   const manualContents: { from: number; level: number; number: string; title: string }[] = [];
   let dynamicSyntax = /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom)));
+  // Body definitions extend this copy; the returned setup stays the preamble's.
+  let blockSetup = setup;
   let cursor = 0;
   while (cursor < body.length) {
     const whitespace = /^\s+/u.exec(body.slice(cursor));
@@ -5228,8 +5340,38 @@ export function projectLatexVisualDocument(
       continue;
     }
     const id = sourceId(blocks.length);
-    dynamicSyntax ||= changesFollowingSyntax(raw);
-    let classified = dynamicSyntax ? null : classifyBlock(raw, depth, setup);
+    if (!dynamicSyntax && changesFollowingSyntax(raw)) {
+      // Nested bodies keep today's rule: their container falls back whole.
+      const defined = depth === 0 ? withBodyDefinitions(raw, blockSetup) : null;
+      if (defined) {
+        blockSetup = defined;
+        blocks.push({
+          id,
+          from,
+          to,
+          source: raw,
+          editable: true,
+          node: withSourceId(
+            {
+              type: "latexRichPreview",
+              attrs: {
+                kind: "documentCommand",
+                environment: "definition",
+                raw,
+                body: "",
+                editable: true,
+              },
+            },
+            id,
+          ),
+        });
+        cursor = rawEnd;
+        continue;
+      }
+      dynamicSyntax = true;
+    }
+    const opaqueUse = !dynamicSyntax && usesOpaqueName(raw, blockSetup);
+    let classified = dynamicSyntax || opaqueUse ? null : classifyBlock(raw, depth, blockSetup);
     const supportedColors = (node: JSONContent): boolean =>
       (node.marks ?? []).every(
         (mark) =>
@@ -5243,8 +5385,9 @@ export function projectLatexVisualDocument(
     const candidate =
       classified === null &&
       !dynamicSyntax &&
+      !opaqueUse &&
       !(environment && setup.declarations.unsupported.has(environment))
-        ? parseRichPreview(raw, source, setup)
+        ? parseRichPreview(raw, source, blockSetup)
         : null;
     const preview = candidate?.attrs?.editable === true ? candidate : null;
     const node = withSourceId(
@@ -5256,15 +5399,16 @@ export function projectLatexVisualDocument(
             // oxlint-disable-next-line t3code/no-untranslated-copy -- a node attribute that is never shown
             label: "Raw LaTeX",
             // A `msg()` string: the raw block view resolves it where it is shown.
-            reason: dynamicSyntax
-              ? msg("Visual cannot evaluate commands that change TeX syntax or definitions.")
-              : environment && setup.declarations.unsupported.has(environment)
-                ? msg`The definition of ${{ environment }} needs TeX evaluation.`
-                : environment
-                  ? msg`Visual does not yet support this ${{ environment }} structure or its nested commands.`
-                  : msg(
-                      "This block contains commands or options that Visual cannot safely render. Open Source or PDF to view it.",
-                    ),
+            reason:
+              dynamicSyntax || opaqueUse
+                ? msg("Visual cannot evaluate commands that change TeX syntax or definitions.")
+                : environment && setup.declarations.unsupported.has(environment)
+                  ? msg`The definition of ${{ environment }} needs TeX evaluation.`
+                  : environment
+                    ? msg`Visual does not yet support this ${{ environment }} structure or its nested commands.`
+                    : msg(
+                        "This block contains commands or options that Visual cannot safely render. Open Source or PDF to view it.",
+                      ),
           },
         },
       id,
@@ -9101,6 +9245,26 @@ function rebasedOnSource(
   ];
 }
 
+/** A body definition block shown as a zero-height control (see `withBodyDefinitions`). */
+export function isLatexBodyDefinition(node: {
+  type?: string | { name: string };
+  attrs?: Record<string, unknown> | null;
+}): boolean {
+  const type = typeof node.type === "string" ? node.type : node.type?.name;
+  return (
+    type === "latexRichPreview" &&
+    node.attrs?.kind === "documentCommand" &&
+    node.attrs.environment === "definition"
+  );
+}
+
+/** Whether `items` keep their order and count inside `within`, which may add items between them. */
+function orderedSubsequence(items: readonly string[], within: readonly string[]): boolean {
+  let at = 0;
+  for (const item of within) if (item === items[at]) at++;
+  return at === items.length;
+}
+
 export function applyLatexVisualDocumentChange(
   source: string,
   projection: LatexVisualDocument,
@@ -9210,6 +9374,21 @@ export function applyLatexVisualDocumentChange(
     !keepsLockedMath(
       oldChanged.map((block) => block.node),
       newChanged,
+    )
+  )
+    return null;
+  // A body definition is removed only on its own; any other edit keeps it, in order.
+  const removesDefinitions =
+    oldChanged.length > 0 &&
+    newChanged.length === 0 &&
+    oldChanged.every((block) => isLatexBodyDefinition(block.node));
+  if (
+    !removesDefinitions &&
+    !orderedSubsequence(
+      oldChanged.flatMap((block) =>
+        isLatexBodyDefinition(block.node) ? [String(block.node.attrs?.raw)] : [],
+      ),
+      newChanged.flatMap((node) => (isLatexBodyDefinition(node) ? [String(node.attrs?.raw)] : [])),
     )
   )
     return null;
@@ -9661,6 +9840,9 @@ export function applyLatexVisualDocumentChange(
       };
   }
   const projected = projectLatexVisualDocument(changedSource, 0, setupSource ?? setup);
+  // Later uses of its names read differently once a definition is gone.
+  if (removesDefinitions)
+    return { source: changedSource, edit, projection: projected, structural: true };
   if (roundTripSignature(projected.content) !== roundTripSignature(nextContent)) {
     const oldBlock = oldChanged[0];
     const newBlock = newChanged[0];
