@@ -484,7 +484,19 @@ export const replacesTextOnly = (intent: {
   readonly guardMaxBytes?: number | undefined;
 }) => intent.kind === "write" && intent.guardMaxBytes !== undefined;
 
-export async function inspectGuardedFile(file: string, maxBytes?: number, helper?: string) {
+/** Whether a text save may replace a file: all of it was read, it has no NUL and is UTF-8. */
+export const replaceableText = (
+  snapshot: { readonly byteLength: number; readonly binary: boolean; readonly utf8?: boolean },
+  maxBytes: number,
+) => snapshot.utf8 === true && !snapshot.binary && snapshot.byteLength <= maxBytes;
+
+/** `text` also decodes the bytes as UTF-8, for a text save that may replace them. */
+export async function inspectGuardedFile(
+  file: string,
+  maxBytes?: number,
+  helper?: string,
+  text = false,
+) {
   let handle;
   try {
     handle = await NodeFSP.open(
@@ -502,7 +514,7 @@ export async function inspectGuardedFile(file: string, maxBytes?: number, helper
       leadingLimit = maxBytes ?? 1024 * 1024;
     let byteLength = 0,
       binary = false,
-      utf8 = true;
+      utf8 = text;
     const decoder = new TextDecoder("utf-8", { fatal: true });
     while (byteLength <= limit) {
       const length = Math.min(buffer.length, limit + 1 - byteLength);
@@ -551,7 +563,7 @@ export async function inspectGuardedFile(file: string, maxBytes?: number, helper
           : { dev: String(stat.dev), ino: String(stat.ino) },
       byteLength,
       binary,
-      utf8,
+      ...(text ? { utf8 } : {}),
       revision: `sha256:${hash.digest("hex")}`,
       leadingRevision: `sha256:${leading.digest("hex")}`,
     };
@@ -1159,7 +1171,7 @@ async function run(
     if (!(await regular(file))) return false;
     const textOnly = replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes });
     if (condition !== "revision" && !textOnly) return true;
-    const snapshot = await inspectGuardedFile(file, input.guardMaxBytes);
+    const snapshot = await inspectGuardedFile(file, input.guardMaxBytes, undefined, textOnly);
     if (!snapshot) return false;
     if (condition === "revision")
       record = {
@@ -1167,7 +1179,7 @@ async function run(
         currentRevision:
           input.guardMaxBytes === undefined ? snapshot.revision : snapshot.leadingRevision,
       };
-    if (textOnly && !snapshot.utf8) return false;
+    if (textOnly && !replaceableText(snapshot, input.guardMaxBytes!)) return false;
     if (condition !== "revision") return true;
     if (
       input.guardMaxBytes !== undefined &&
@@ -1267,11 +1279,14 @@ async function run(
     (record.phase === "preparing" || record.phase === "prepared")
   )
     return finish("skipped", "revision");
-  // This durable refusal is definitive: no native source syscall was admitted.
+  // This durable refusal is definitive: no native source syscall was admitted. A text save
+  // also refuses here, unguarded, a standing file that is not whole UTF-8 text.
   if (
     record.sourceMutation === false &&
     (record.phase === "preparing" || record.phase === "prepared") &&
-    condition === "revision" &&
+    (condition === "revision" ||
+      (replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }) &&
+        (await regular(target)))) &&
     !(await guarded(target))
   )
     return finish("skipped", record.currentRevision === null ? "target" : "revision");

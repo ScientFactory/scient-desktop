@@ -70,6 +70,7 @@ import {
   peersIntact,
   replaceByRename,
   replacesTextOnly,
+  replaceableText,
   type MutationPoint,
   type RetainedRecord,
   retainedFileNames,
@@ -1407,7 +1408,11 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     };
     await beforeChange(() => NodeFSP.mkdir(directory, { recursive: true }));
     await folderUnchanged();
-    const exclusive = intent.kind === "create" || intent.condition === "absent";
+    // A text save that found no file creates one: a file that appeared meanwhile is never replaced.
+    const exclusive =
+      intent.kind === "create" ||
+      intent.condition === "absent" ||
+      (replacesTextOnly(intent) && !snapshot);
     const standing = snapshot ? await beforeChange(() => NodeFSP.stat(resolved.target)) : null;
     const mode = standing ? Number(standing.mode) & 0o7777 : intent.executable ? 0o777 : 0o666;
     await sweepTemporaries(resolved.target);
@@ -1439,7 +1444,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         refused ??= stage;
       });
       // Narrow the window for another program: check the folder and guarded bytes again last.
-      // A text save checks them even unguarded: only bytes found to be UTF-8 may be replaced.
+      // A text save checks them even unguarded: only the bytes found to be text may be replaced.
       await folderUnchanged();
       const recheck = (intent.condition === "revision" || replacesTextOnly(intent)) && snapshot;
       if (recheck) {
@@ -1781,7 +1786,12 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         intent.id,
       );
     const snapshot = await beforePublication(() =>
-      inspectGuardedFile(resolved.target, intent.guardMaxBytes, deps.nativePublicationHelper),
+      inspectGuardedFile(
+        resolved.target,
+        intent.guardMaxBytes,
+        deps.nativePublicationHelper,
+        replacesTextOnly(intent),
+      ),
     );
     const fields: PlainFields = {
       workspaceRoot: input.cwd,
@@ -1804,12 +1814,12 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       rememberPlain(intent.id, fingerprint, result);
       return result;
     };
-    // Text never replaces a file that is not UTF-8: it was shown decoded, or not at all.
-    // A save made against another version gets the conflict below, which shows the change.
+    // Text replaces only a whole file of UTF-8 text: any other file was shown decoded, or not at
+    // all. A save made against another version gets the conflict below, which shows the change.
     if (
       replacesTextOnly(intent) &&
       snapshot &&
-      !snapshot.utf8 &&
+      !replaceableText(snapshot, intent.guardMaxBytes!) &&
       (intent.condition !== "revision" || snapshot.revision === intent.expectedRevision)
     )
       throw new WorkspaceBinaryFileError({
@@ -2985,18 +2995,24 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         () => false,
       ),
     );
-    // Text never replaces a file that is not UTF-8: it was shown decoded, or not at all.
-    // Native publication checks this again on the bytes it replaces, reporting a conflict;
-    // this first look names the refusal. A save against another version gets the conflict.
-    if (replacesFile && !input.createOnly) {
-      const current = yield* Effect.tryPromise({
-        try: () =>
-          inspectGuardedFile(resolved.target, intent.guardMaxBytes, deps.nativePublicationHelper),
-        catch: (cause) => errorFor(input, resolved.target, cause),
-      });
+    const result = yield* publish(input, resolved, intent);
+    // Native publication refuses text over bytes that are not text as a conflict; name it.
+    if (
+      result.outcome === "skipped" &&
+      result.sourceMutation === false &&
+      intent.kind === "write"
+    ) {
+      const current = yield* Effect.promise(() =>
+        inspectGuardedFile(
+          resolved.target,
+          intent.guardMaxBytes,
+          deps.nativePublicationHelper,
+          true,
+        ).catch(() => null),
+      );
       if (
         current &&
-        !current.utf8 &&
+        !replaceableText(current, intent.guardMaxBytes) &&
         (input.expectedRevision === undefined || current.revision === input.expectedRevision)
       )
         return yield* new WorkspaceBinaryFileError({
@@ -3005,7 +3021,6 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           resolvedPath: resolved.target,
         });
     }
-    const result = yield* publish(input, resolved, intent);
     yield* receipt(input, resolved, result);
     // Autosave leaves the indexed paths unchanged and the watcher applies new contents,
     // so only a new path needs the forced rescan a save would otherwise wait for.

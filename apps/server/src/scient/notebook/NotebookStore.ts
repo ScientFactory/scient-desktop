@@ -643,10 +643,15 @@ export const makeNotebookStore = Effect.gen(function* () {
       try: () => NodeFSP.stat(absolutePath),
       catch: (cause) => fail(`This notebook could not be opened: ${describe(cause)}`),
     });
-  const readNotebookFile = (absolutePath: string) =>
+  /**
+   * Bytes that are not UTF-8 would be re-encoded by any edit, so the notebook only opens when they
+   * are. A version restored from history keeps its exact bytes (`editable` false).
+   */
+  const readNotebookFile = (absolutePath: string, editable = true) =>
     Effect.tryPromise({
       try: async () => {
         const fileBytes = await NodeFSP.readFile(absolutePath);
+        if (editable) new TextDecoder("utf-8", { fatal: true }).decode(fileBytes);
         return { fileBytes, index: indexNotebook(fileBytes) };
       },
       catch: (cause) => fail(`This notebook could not be read: ${describe(cause)}`),
@@ -904,7 +909,7 @@ export const makeNotebookStore = Effect.gen(function* () {
             .pipe(Effect.mapError((cause) => fail(describe(cause))));
           const version = history.versions.find(({ versionId }) => versionId === restore.versionId);
           if (!version) return yield* fail("This retained notebook version is unavailable.");
-          const { fileBytes, index } = yield* readNotebookFile(version.retainedPath);
+          const { fileBytes, index } = yield* readNotebookFile(version.retainedPath, false);
           if (bytesRevision(fileBytes) !== version.revision)
             return yield* fail("This retained notebook version changed.");
           yield* workspaceFileSystem

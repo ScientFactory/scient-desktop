@@ -12,6 +12,7 @@ import {
   fileRevision,
   inspectGuardedFile,
   replacesTextOnly,
+  replaceableText,
   leasePoint,
   peerEntry,
   holdsOnly,
@@ -482,7 +483,12 @@ export async function runWindowsRetainedMutation(
         const snapshot =
           kind === "prune"
             ? null
-            : await inspectGuardedFile(target, input.guardMaxBytes, input.nativePublicationHelper);
+            : await inspectGuardedFile(
+                target,
+                input.guardMaxBytes,
+                input.nativePublicationHelper,
+                replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }),
+              );
         if (
           kind !== "prune" &&
           (!snapshot ||
@@ -493,7 +499,7 @@ export async function runWindowsRetainedMutation(
               (snapshot.byteLength > input.guardMaxBytes ||
                 snapshot.binary ||
                 (replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }) &&
-                  !snapshot.utf8))))
+                  !replaceableText(snapshot, input.guardMaxBytes)))))
         )
           return await finish("skipped", "revision");
         await save({ currentRevision: snapshot?.revision ?? null });

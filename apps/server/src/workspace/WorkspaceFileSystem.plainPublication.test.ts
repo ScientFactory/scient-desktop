@@ -1151,8 +1151,15 @@ describe("a file too large to keep a copy of", () => {
         const target = NodePath.join(h.cwd, "huge.log");
         await NodeFSP.writeFile(target, "");
         await NodeFSP.truncate(target, 1024 ** 3 + 1);
+        // A text save refuses it sooner, as too large to check; bytes reach this refusal.
         await expect(
-          h.run(h.methods.writeFile({ cwd: h.cwd, relativePath: "huge.log", contents: "x" })),
+          h.run(
+            h.methods.writeBinaryFile({
+              cwd: h.cwd,
+              relativePath: "huge.log",
+              bytes: Buffer.from("x"),
+            }),
+          ),
         ).rejects.toMatchObject({ publicationOutcome: "unchanged" });
         expect((await NodeFSP.stat(target)).size).toBe(1024 ** 3 + 1);
       },

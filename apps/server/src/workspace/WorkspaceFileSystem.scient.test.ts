@@ -462,6 +462,64 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
+    // regression: a plan save replaced a large Latin-1 file and unmarked UTF-16, checked by prefix.
+    it.effect("refuses a text save over a file it cannot check whole as UTF-8 text", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const large = new Uint8Array(1_048_577 + 4).fill(0x61);
+        large.set([0x43, 0x61, 0x66, 0xe9], 1_048_577); // "Café" in Latin-1
+        const utf16 = Uint8Array.from([0x6e, 0x00, 0x6f, 0x00, 0x74, 0x00, 0x65, 0x00]); // "note"
+        for (const [name, bytes] of [
+          ["large.md", large],
+          ["notes", utf16],
+        ] as const) {
+          yield* fs.writeFile(path.join(cwd, name), bytes);
+          // A plan save sends no revision.
+          const saved = yield* service
+            .writeFile({ cwd, relativePath: name, contents: "# Plan\n" })
+            .pipe(Effect.flip);
+          expect(saved, name).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+          expect(Uint8Array.from(yield* fs.readFile(path.join(cwd, name))), name).toEqual(bytes);
+        }
+      }),
+    );
+
+    // regression: a plan save to an absent file replaced one created while it was saving.
+    it.effect("creates a new file exclusively, never replacing one that appeared meanwhile", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const latin1 = Uint8Array.from([0x43, 0x61, 0x66, 0xe9, 0x0a]); // "Café\n"
+        const target = path.join(cwd, "plan.md");
+        const open = vi.mocked(NodeFSP.open);
+        const actualOpen = open.getMockImplementation()!;
+        let created = false;
+        open.mockImplementation(async (...args: Parameters<typeof NodeFSP.open>) => {
+          const handle = await actualOpen(...args);
+          // Another program creates the file as the save's temporary file opens.
+          if (!created && args[1] === "wx" && String(args[0]).includes("plan.md")) {
+            created = true;
+            await NodeFSP.writeFile(target, latin1);
+          }
+          return handle;
+        });
+        const saved = yield* service
+          .writeFile({ cwd, relativePath: "plan.md", contents: "# Plan\n" })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(Effect.sync(() => open.mockImplementation(actualOpen))),
+          );
+        expect(created).toBe(true);
+        expect(saved).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFileExistsError);
+        expect(Uint8Array.from(yield* fs.readFile(target))).toEqual(latin1);
+      }),
+    );
+
     // Without host editing, every spelling of an external path is read-only.
     it.effect("reads an outside file read-only through a path that climbs out of the root", () =>
       Effect.gen(function* () {

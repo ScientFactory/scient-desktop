@@ -143,6 +143,44 @@ describe("NotebookStore", () => {
     ),
   );
 
+  // regression: an edit turned a Latin-1 "é" (E9) in a cell into "\uFFFD" and wrote it back.
+  it.effect("opens no notebook for editing whose bytes are not UTF-8, on open or refresh", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { cwd, store } = yield* fixture;
+        const fs = yield* FileSystem.FileSystem;
+        const latin1 = Buffer.from(
+          JSON.stringify(notebook, null, 1).replace("# Title", "Caf\u00e9"),
+          "latin1",
+        );
+        const edit = store.edit({
+          cwd,
+          path,
+          edits: [{ _tag: "set-source", cellId: "title", source: "Café!" }],
+        });
+        const unchanged = Effect.map(fs.readFile(`${cwd}/${path}`), (bytes) =>
+          Buffer.from(bytes).equals(latin1),
+        );
+
+        yield* fs.writeFile(`${cwd}/${path}`, latin1);
+        expect((yield* Effect.exit(edit))._tag).toBe("Failure");
+        expect(yield* unchanged).toBe(true);
+
+        // Open while UTF-8, then changed on disk.
+        const other = "other.ipynb";
+        yield* fs.writeFileString(`${cwd}/${other}`, JSON.stringify(notebook, null, 1));
+        yield* store.read({ cwd, path: other });
+        yield* fs.writeFile(`${cwd}/${other}`, latin1);
+        const refreshed = yield* store
+          .edit({ cwd, path: other, edits: [{ _tag: "set-source", cellId: "title", source: "x" }] })
+          .pipe(Effect.exit);
+        expect(refreshed._tag).toBe("Failure");
+        yield* Effect.exit(store.flush({ cwd, path: other }));
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/${other}`)).equals(latin1)).toBe(true);
+      }),
+    ),
+  );
+
   it.effect(
     "saves a clean run with its overrides and refuses the old snapshot after publication",
     () =>
