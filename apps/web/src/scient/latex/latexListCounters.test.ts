@@ -1,7 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- reads the stylesheet the rules under test live in.
+import * as NodeFS from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import latexCss from "./scient-latex.css?raw";
 
 const article = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -217,7 +218,7 @@ describe("counter commands in numbered lists", () => {
       expect(steps(projectLatexVisualDocument(source).content), between).toEqual([null, null]);
     }
     // Markers print each list's own counter in the label's style; none counts across lists.
-    const css = latexCss;
+    const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
     expect(css).not.toMatch(/scient-latex-question/u);
     expect(css).toMatch(
       /ol\[data-latex-exam-label="upper-roman"\] > li::marker \{\s*content: var\(--scient-latex-list-prefix\) counter\(list-item, upper-roman\)/u,
