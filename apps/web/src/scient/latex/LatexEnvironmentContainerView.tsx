@@ -18,7 +18,7 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
   const label = typeof node.attrs.layout?.label === "string" ? node.attrs.layout.label : "";
   const size = typeof node.attrs.layout?.size === "string" ? node.attrs.layout.size : null;
   const letter = node.attrs.layout?.letter as
-    | { address: string | null; date: string | null; recipient: string }
+    | { known: boolean; address: string | null; date: string | null; recipient: string }
     | undefined;
   const solution = node.attrs.layout?.solution === true;
   return (
@@ -39,10 +39,13 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
       {letter ? (
         // What the letter class prints above the letter: sender and date, then the recipient.
         <div className="scient-latex-letter-head" contentEditable={false}>
-          <div className="scient-latex-letter-sender">
-            {letter.address ? <div>{letter.address}</div> : null}
-            <div>{letter.date ?? todayText()}</div>
-          </div>
+          {/* A sender or date Visual cannot read is not drawn. */}
+          {letter.known ? (
+            <div className="scient-latex-letter-sender">
+              {letter.address ? <div>{letter.address}</div> : null}
+              <div>{letter.date ?? todayText()}</div>
+            </div>
+          ) : null}
           <div className="scient-latex-letter-recipient">{letter.recipient}</div>
         </div>
       ) : (

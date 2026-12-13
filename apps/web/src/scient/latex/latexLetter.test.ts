@@ -60,9 +60,11 @@ describe("letter class", () => {
     expect(blocks.some((node) => node.type === "latexRawBlock")).toBe(false);
     const container = blocks.find((node) => node.attrs?.environment === "letter")!;
     expect(container.attrs?.layout.letter).toEqual({
+      known: true,
       address: "Department of Chemistry\n12 College Road",
       date: null,
       recipient: "Professor D.\u00a0Osei\nEditor",
+      signature: "Dr. Yara Haddad\nAssociate Professor",
     });
     expect(
       ["opening", "closing", "cc", "encl", "ps"].map((name) => line(blocks, name).attrs?.body),
@@ -73,8 +75,54 @@ describe("letter class", () => {
       "Manuscript",
       "P.S. The data are deposited.",
     ]);
-    expect(line(blocks, "closing").attrs?.sourceMeta.signature).toBe(
-      "Dr. Yara Haddad\nAssociate Professor",
+  });
+
+  it("prints the sender and signer current at the opening and the closing", () => {
+    const head = "\\documentclass{letter}\n\\address{Old}\n\\signature{Old Sign}";
+    const local = document(
+      "\\begin{letter}{R}\n\\address{New}\n\\opening{Dear R,}\nText.\n\\signature{New Sign}\n\\closing{Yours,}\n\\end{letter}",
+      head,
+    );
+    const letterOf = (source: string) =>
+      all(source)
+        .filter((node) => node.attrs?.environment === "letter")
+        .map((node) => {
+          const { address, signature, known } = node.attrs!.layout.letter;
+          return { address, signature, known };
+        });
+    expect(letterOf(local)).toEqual([{ address: "New", signature: "New Sign", known: true }]);
+    // A name prints where no signature is set.
+    const named = document(
+      "\\begin{letter}{R}\n\\opening{Dear R,}\n\\closing{Yours,}\n\\end{letter}",
+      "\\documentclass{letter}\n\\name{Alex}",
+    );
+    expect(letterOf(named)[0]?.signature).toBe("Alex");
+    // A declaration between letters changes the letters after it, not those before.
+    const two = document(
+      "\\begin{letter}{A}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}\n\\signature{Second}\n\\begin{letter}{B}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}",
+      head,
+    );
+    expect(letterOf(two).map((letter) => letter.signature)).toEqual(["Old Sign", "Second"]);
+    // A local declaration ends with its letter.
+    const after = document(
+      "\\begin{letter}{A}\n\\signature{Inside}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}\n\\begin{letter}{B}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}",
+      head,
+    );
+    expect(letterOf(after).map((letter) => letter.signature)).toEqual(["Inside", "Old Sign"]);
+    // One Visual cannot read hides the head and the signer.
+    const unread = document(
+      "\\begin{letter}{A}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}",
+      `${head}\n\\newcommand{\\from}{\\address{X}}`,
+    );
+    expect(letterOf(unread)).toEqual([{ address: "Old", signature: null, known: false }]);
+    for (const source of [local, two, after, unread]) {
+      const projection = projectLatexVisualDocument(source);
+      expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+        source,
+      );
+    }
+    expect(edit(local, setLine("closing", "Yours ever,"))).toBe(
+      local.replace("Yours,", "Yours ever,"),
     );
   });
 

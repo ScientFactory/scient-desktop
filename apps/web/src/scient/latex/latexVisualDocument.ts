@@ -10,6 +10,11 @@ import { latexClassColumns, latexFrontMatterLayout } from "./latexFrontMatterLay
 import { placeLatexTopMatterLines } from "./latexTopMatterLines";
 import { latexTitleAnchorPlan } from "./latexTitleAnchor";
 import {
+  declaresLetterValue,
+  latexLetterDeclarations,
+  type LatexLetterValues,
+} from "./latexLetterValues";
+import {
   frontMatterMark,
   frontMatterMarks,
   frontMatterVerified,
@@ -338,26 +343,18 @@ const visualSetups = new Map<
 let visualSetupCharacters = 0;
 
 /** What the letter class prints around each letter, from the preamble. Display only. */
-interface LatexLetterSetup {
-  readonly address: string | null;
-  readonly signature: string | null;
-  /** The printed date; null for `\\today`, which the view writes as today's date. */
-  readonly date: string | null;
-}
+type LatexLetterSetup = LatexLetterValues;
 
 function latexLetterSetup(preamble: string): LatexLetterSetup | null {
   if (!/\\documentclass\s*(?:\[[^\]]*\])?\s*\{letter\}/u.test(latexWithoutComments(preamble)))
     return null;
-  const text = (name: string) => {
-    const value = commandArgument(preamble, name);
-    return value === null ? null : latexFrontMatterText(value);
-  };
-  const date = commandArgument(preamble, "date");
-  return {
-    address: text("address"),
-    signature: text("signature"),
-    date: date === null || date.trim() === "\\today" ? null : latexFrontMatterText(date),
-  };
+  return latexLetterDeclarations(preamble, {
+    known: true,
+    address: null,
+    signature: null,
+    name: null,
+    date: null,
+  });
 }
 
 function visualSetup(source: string): LatexVisualSetup {
@@ -5468,8 +5465,8 @@ function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONC
 }
 
 /**
- * A letter's opening, closing and notes, drawn as the letter class prints them;
- * plain text edits in place, and the closing shows the preamble's signature.
+ * A letter's opening, closing and notes, drawn as the letter class prints them; plain text
+ * edits in place, and the closing shows the letter's signer (see `environmentContainerLayout`).
  */
 function parseLetterLine(source: string, setup: LatexVisualSetup): JSONContent | null {
   const line = setup.letter ? latexLetterCommand(source.trim()) : null;
@@ -5482,12 +5479,7 @@ function parseLetterLine(source: string, setup: LatexVisualSetup): JSONContent |
       raw: source,
       environment: line.name,
       body: plain ?? latexFrontMatterText(line.value),
-      sourceMeta: {
-        ...(plain === null ? {} : { bodyEditable: true }),
-        ...(line.name === "closing" && setup.letter?.signature
-          ? { signature: setup.letter.signature }
-          : {}),
-      },
+      sourceMeta: plain === null ? {} : { bodyEditable: true },
       editable: true,
     },
   };
@@ -6263,18 +6255,54 @@ function environmentContainerLayout(
   source: string,
   range: NonNullable<ReturnType<typeof latexEnvironmentContainer>>,
   setup: LatexVisualSetup,
+  before: LatexLetterValues | null = setup.letter,
 ) {
   const layout = latexEnvironmentContainerLayout(source, range);
-  if (range.environment !== "letter" || !setup.letter) return layout;
+  if (range.environment !== "letter" || !before) return layout;
   const recipient = latexSourceArgument(source, "\\begin{letter}".length);
+  // The values current at \opening and \closing, the letter's own declarations included.
+  const masked = maskLatexSource(source, { literals: true });
+  const at = (command: string) => {
+    const found = new RegExp(`\\\\${command}(?![A-Za-z@])`, "u").exec(masked);
+    return found ? found.index : source.length;
+  };
+  const opening = latexLetterDeclarations(source, before, at("opening"));
+  const closing = latexLetterDeclarations(source, before, at("closing"));
   return {
     ...layout,
     letter: {
-      address: setup.letter.address,
-      date: setup.letter.date,
+      known: opening.known,
+      address: opening.address,
+      date: opening.date,
       recipient: recipient ? latexFrontMatterText(recipient.value) : "",
+      signature: closing.known ? (closing.signature ?? closing.name) : null,
     },
   };
+}
+
+/** Letters read the sender and signer current where they stand, after body declarations. */
+function resolveLetterValues(blocks: LatexVisualSourceBlock[], setup: LatexVisualSetup) {
+  let current = setup.letter;
+  if (!current) return;
+  for (const [index, block] of blocks.entries()) {
+    const range =
+      block.node.type === "latexScientific" && block.node.attrs?.environment === "letter"
+        ? latexEnvironmentContainer(block.source, setup.environmentDefinitions, setup.exam)
+        : null;
+    if (range) {
+      blocks[index] = {
+        ...block,
+        node: {
+          ...block.node,
+          attrs: {
+            ...block.node.attrs,
+            layout: environmentContainerLayout(block.source, range, setup, current),
+          },
+        },
+      };
+    } else if (declaresLetterValue(block.source))
+      current = latexLetterDeclarations(block.source, current);
+  }
 }
 
 /** An environment with no rule of its own: protected wrapper lines around ordinary blocks. */
@@ -6316,7 +6344,8 @@ function patchEnvironmentContainer(
   const range = latexEnvironmentContainer(raw, setup.environmentDefinitions, setup.exam);
   // Whether a solution prints is read from the whole document, which a block in a list is
   // written without; it changes no bytes.
-  const shape = (layout: unknown) => JSON.stringify({ ...(layout as object), hidden: undefined });
+  const shape = (layout: unknown) =>
+    JSON.stringify({ ...(layout as object), hidden: undefined, letter: undefined });
   if (
     !range ||
     next.attrs?.environment !== range.environment ||
@@ -7572,6 +7601,7 @@ function projectWithSetup(
   }
   anchorTitleBlock(blocks, source, setup.math.packages.preamble);
   placeLatexTopMatterLines(blocks, source, setup.math.packages.preamble, latexKeywordsText);
+  if (depth === 0) resolveLetterValues(blocks, setup);
   if (blocks.length === 0) {
     const id = sourceId(0);
     blocks.push({

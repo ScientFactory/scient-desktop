@@ -4163,7 +4163,15 @@ function LatexRichPreviewView({
     const line = String(node.attrs.environment);
     const printedName =
       line === "cc" ? languageLabels.cc : line === "encl" ? languageLabels.encl : null;
-    const signature = typeof sourceMeta?.signature === "string" ? sourceMeta.signature : null;
+    // The closing prints the signer current in its letter.
+    const position = line === "closing" ? getPos() : undefined;
+    const $position = typeof position === "number" ? editor.state.doc.resolve(position) : null;
+    const letter = $position
+      ? Array.from({ length: $position.depth + 1 }, (_, depth) => $position.node(depth))
+          .reverse()
+          .find((ancestor) => ancestor.attrs.layout?.letter)?.attrs.layout.letter
+      : null;
+    const signature = typeof letter?.signature === "string" ? letter.signature : null;
     return (
       <NodeViewWrapper
         className="scient-latex-letter-line"
