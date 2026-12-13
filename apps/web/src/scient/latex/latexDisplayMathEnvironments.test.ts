@@ -390,9 +390,10 @@ describe("changing where a multline sits", () => {
         math(content).attrs = { tex: rows, environment: "multline*", wrapper: "bracket" };
       }),
     ).toBe(
+      // Re-check B6: a star toggle changes only the two stars.
       source.replace(
         r`\begin{multline}x+y\\=z\end{multline}`,
-        `\\begin{multline*}\n${rows}\n\\end{multline*}`,
+        r`\begin{multline*}x+y\\=z\end{multline*}`,
       ),
     );
   });

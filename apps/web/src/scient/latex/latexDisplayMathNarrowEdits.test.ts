@@ -6,6 +6,7 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { mathPlacementAttributes } from "./latexMathLayout";
 
 const r = String.raw;
 const document = (body: string) =>
@@ -84,5 +85,32 @@ describe("displays inside a list item", () => {
         node.attrs!.tex = String(node.attrs!.tex).replace("+ c", "+ d");
       }),
     ).toBe(source.replace("+ c", "+ d"));
+  });
+});
+
+// Re-check B6: the numbering toggle sets `environment` to the starred name (or back).
+describe("toggling a display's numbering by its star", () => {
+  const toggle = (content: JSONContent) => {
+    const node = displays(content)[0]!;
+    const environment = String(node.attrs!.environment);
+    const next = environment.endsWith("*") ? environment.slice(0, -1) : `${environment}*`;
+    Object.assign(
+      node.attrs!,
+      mathPlacementAttributes(String(node.attrs!.tex), environment, `environment:${next}`),
+    );
+  };
+
+  it.each([
+    [r`\begin{multline}x+y\\=z\end{multline}`],
+    ["\\begin{multline}\r\n\t x+y \\\\\r\n\t=z  \r\n\\end{multline}"],
+    [r`\begin{itemize}\item A \begin{multline}x+y\\=z\end{multline}.\end{itemize}`],
+    [r`\begin{align*}  a&=b  \end{align*}`],
+  ])("changes only the two stars of %s", (body) => {
+    const source = document(body);
+    const starred = (text: string) =>
+      text.replace(/\{(multline|align)(\*?)\}/gu, (_, name: string, star: string) =>
+        star ? `{${name}}` : `{${name}*}`,
+      );
+    expect(edited(source, toggle)).toBe(starred(source));
   });
 });

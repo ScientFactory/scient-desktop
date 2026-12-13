@@ -2047,7 +2047,8 @@ function displayMathWrapper(node: JSONContent): string {
 
 /**
  * An edited display with the same wrapper keeps every byte outside its body: the opening and
- * closing lines, their spacing and line endings. Numbered and locked displays have their own
+ * closing lines, their spacing and line endings. Toggling numbering by the environment's star
+ * changes the two stars and nothing else. Numbered and locked displays have their own
  * writers. Undefined: not this kind of change.
  */
 function patchedDisplayMathBody(
@@ -2056,11 +2057,14 @@ function patchedDisplayMathBody(
 ): string | null | undefined {
   if (previous.node.type !== "latexDisplayMath" || node.type !== "latexDisplayMath")
     return undefined;
+  const before = String(previous.node.attrs?.environment ?? "");
+  const after = String(node.attrs?.environment ?? "");
+  const star = before !== after && before.replace(/\*$/u, "") === after.replace(/\*$/u, "");
   if (
     previous.node.attrs?.numberingSource ||
     previous.node.attrs?.lockedSource ||
     node.attrs?.numberingSource ||
-    displayMathWrapper(previous.node) !== displayMathWrapper(node) ||
+    (displayMathWrapper(previous.node) !== displayMathWrapper(node) && !star) ||
     typeof node.attrs?.tex !== "string"
   )
     return undefined;
@@ -2070,7 +2074,18 @@ function patchedDisplayMathBody(
     previous.source.slice(range.from, range.to) !== String(previous.node.attrs?.tex ?? "")
   )
     return undefined;
-  return previous.source.slice(0, range.from) + node.attrs.tex + previous.source.slice(range.to);
+  let head = previous.source.slice(0, range.from);
+  let tail = previous.source.slice(range.to);
+  if (star) {
+    const opening = `\\begin{${before}}`;
+    const closing = `\\end{${before}}`;
+    const open = head.indexOf(opening);
+    const close = tail.lastIndexOf(closing);
+    if (open < 0 || close < 0) return null;
+    head = `${head.slice(0, open)}\\begin{${after}}${head.slice(open + opening.length)}`;
+    tail = `${tail.slice(0, close)}\\end{${after}}${tail.slice(close + closing.length)}`;
+  }
+  return head + node.attrs.tex + tail;
 }
 
 /**
