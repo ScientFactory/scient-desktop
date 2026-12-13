@@ -4,6 +4,14 @@
  * by token so no other byte changes. Unprovable mappings are refused.
  */
 
+import {
+  latexKeptAll,
+  latexKeptEnds,
+  latexKeptPairs,
+  latexKeptThrough,
+  type LatexKeptRuns,
+} from "./latexEditRanges";
+
 interface MathToken {
   /** Comparison key: whitespace is not a token except inside text arguments. */
   readonly key: string;
@@ -166,49 +174,15 @@ function alignTokensFromEnd(before: readonly MathToken[], after: readonly MathTo
 }
 
 /**
- * Matches for an edit that ends before `rest`, the field's spelling after the caret where the
- * user edited: its tokens end both spellings unchanged and the edit lies just before them.
- * Null when `rest` does not end `next` or its tokens do not end `before`.
- */
-function alignBeforeCaret(
-  before: readonly MathToken[],
-  after: readonly MathToken[],
-  next: string,
-  rest: string,
-): number[] | null {
-  if (!next.endsWith(rest)) return null;
-  const caret = next.length - rest.length;
-  // A script argument's implied closing brace at the caret stays before it.
-  const tail = after.filter(
-    (token) =>
-      token.from > caret || (token.from === caret && !(token.virtual && token.key === "}")),
-  ).length;
-  if (tail > before.length) return null;
-  const matched = Array.from<number>({ length: before.length }).fill(-1);
-  for (let index = 1; index <= tail; index++) {
-    if (before[before.length - index]!.key !== after[after.length - index]!.key) return null;
-    matched[before.length - index] = after.length - index;
-  }
-  for (
-    let head = 0;
-    head < Math.min(before.length, after.length) - tail && before[head]!.key === after[head]!.key;
-    head++
-  )
-    matched[head] = head;
-  return matched;
-}
-
-/**
- * Apply the field's edit (`baseline` → `next`, both in the field's spelling) to `authored`,
- * changing only the authored bytes of each edited run. `rest`, the spelling after the caret
- * where the user edited, places the edit; without it, an ambiguous place (`x+x  + y` → `x+y`)
- * that gives different source is refused (null), as is an edit that cannot be mapped.
+ * Apply the field's edit (`baseline` → `next`, in its spelling) to `authored`, changing only the
+ * authored bytes of each edited run. `kept`, the tokens the inputs left alone, places each edit;
+ * without it a place that changes the source (`x+x  + y` → `x+y`) is refused (null).
  */
 export function narrowMathFieldEdit(
   authored: string,
   baseline: string,
   next: string,
-  rest: string | null = null,
+  kept: LatexKeptRuns | null = null,
 ): string | null {
   if (baseline === next) return authored;
   const original = mathTokens(authored);
@@ -216,7 +190,15 @@ export function narrowMathFieldEdit(
   const after = mathTokens(next).tokens;
   const toAuthored = alignTokens(before, original.tokens);
   if (!toAuthored) return null;
-  const placed = rest === null ? null : alignBeforeCaret(before, after, next, rest);
+  const pairs =
+    kept &&
+    latexKeptPairs(
+      kept,
+      before.map((token) => token.key),
+      after.map((token) => token.key),
+    );
+  const placed = pairs && Array.from<number>({ length: before.length }).fill(-1);
+  for (const [old, position] of pairs ?? []) placed![old] = position;
   const [first = null, ...others] = (
     placed ? [placed] : [alignTokens(before, after), alignTokensFromEnd(before, after)]
   ).map((matched) => {
@@ -224,6 +206,96 @@ export function narrowMathFieldEdit(
     return runs ? mappedRuns(authored, original, toAuthored, before, after, next, runs) : null;
   });
   return others.every((other) => other === first) ? first : null;
+}
+
+/** The spelling around one input, read just before it: all of it, before and after its range. */
+export interface MathFieldInput {
+  readonly spelling: string;
+  readonly head: string;
+  readonly rest: string;
+}
+
+/**
+ * The runs of tokens one input kept: those of `head` and of `rest`, when both spellings start
+ * with `head` and end with `rest` on token boundaries. Null otherwise.
+ */
+function inputKept(input: MathFieldInput, after: string): LatexKeptRuns | null {
+  const sides = [input.spelling, after].map((spelling) => {
+    const { tokens } = mathTokens(spelling);
+    if (!spelling.startsWith(input.head) || !spelling.endsWith(input.rest)) return null;
+    const end = spelling.length - input.rest.length;
+    if (end < input.head.length) return null;
+    // An implied brace at a boundary belongs to the argument beside it, which may change.
+    const head = tokens.filter(
+      (token) =>
+        token.to <= input.head.length &&
+        !(token.virtual && token.key === "{" && token.from === input.head.length),
+    );
+    const rest = tokens.filter(
+      (token) => token.from >= end && !(token.virtual && token.key === "}" && token.from === end),
+    );
+    return tokens.slice(0, head.length).every((token, index) => token === head[index]) &&
+      tokens.slice(tokens.length - rest.length).every((token, index) => token === rest[index])
+      ? { keys: tokens.map((token) => token.key), head: head.length, rest: rest.length }
+      : null;
+  });
+  const [old, next] = sides;
+  if (!old || !next || old.head !== next.head || old.rest !== next.rest) return null;
+  if (old.head + old.rest > Math.min(old.keys.length, next.keys.length)) return null;
+  const same = (from: number, to: number, at: number) =>
+    old.keys.slice(from, to).every((key, index) => key === next.keys[at + index]);
+  if (
+    !same(0, old.head, 0) ||
+    !same(old.keys.length - old.rest, old.keys.length, next.keys.length - old.rest)
+  )
+    return null;
+  return latexKeptEnds(old.head, old.rest, old.keys.length, next.keys.length);
+}
+
+/** What the field's inputs since its acknowledged `spelling` kept of its tokens. */
+export interface MathFieldKept {
+  readonly spelling: string;
+  readonly kept: LatexKeptRuns | null;
+}
+
+/** No inputs yet since `spelling` was acknowledged. */
+export const mathFieldKeptFrom = (spelling: string): MathFieldKept => ({
+  spelling,
+  kept: latexKeptAll(mathTokens(spelling).tokens.length),
+});
+
+/** `state` after an input read as `input` that gave `after`; unknown once an input is. */
+export function mathFieldKeptAfter(
+  state: MathFieldKept,
+  input: MathFieldInput,
+  after: string,
+): MathFieldKept {
+  const step = state.kept && input.spelling === state.spelling ? inputKept(input, after) : null;
+  return { spelling: after, kept: step && latexKeptThrough(state.kept!, step) };
+}
+
+/**
+ * `kept` for the body between `opening` and `closing` of `before` and `after`, which the field
+ * wraps around an environment's body; null when they do not.
+ */
+export function mathFieldKeptInside(
+  kept: LatexKeptRuns,
+  opening: string,
+  closing: string,
+  before: string,
+  after: string,
+): LatexKeptRuns | null {
+  const head = mathTokens(opening).tokens.length;
+  const tail = mathTokens(closing).tokens.length;
+  const lengths = [before, after].map((spelling) =>
+    spelling.startsWith(opening) && spelling.endsWith(closing)
+      ? mathTokens(spelling).tokens.length - head - tail
+      : -1,
+  );
+  if (lengths.some((length) => length < 0)) return null;
+  return latexKeptThrough(latexKeptThrough([[0, head, lengths[0]!]], kept), [
+    [head, 0, lengths[1]!],
+  ]);
 }
 
 function mappedRuns(

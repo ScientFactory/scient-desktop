@@ -420,7 +420,7 @@ import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexExamItemAttributes, latexExamListAttributes } from "./latexExamLists";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
-import { narrowMathFieldEdit } from "./latexMathFieldEdit";
+import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
 import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
@@ -1739,15 +1739,15 @@ function LatexMathView({
           editor.view.focus();
           return true;
         }}
-        onChange={(tex, baseline, rest) => {
+        onChange={(tex, baseline, kept) => {
           const published = mathEnvironmentBody(tex, attributes.environment);
-          // The caret's place in the body: the environment's closing follows it in the field.
-          const closing = latexDisplayMathKind(attributes.environment)?.field?.closing ?? "";
-          const restBody =
-            rest === null || published === tex
-              ? rest
-              : rest.endsWith(closing)
-                ? rest.slice(0, rest.length - closing.length).trimEnd()
+          // The field wraps an environment's body: what the user kept of the body.
+          const wrapper = latexDisplayMathKind(attributes.environment)?.field;
+          const keptBody =
+            kept === null || published === tex
+              ? kept
+              : wrapper
+                ? mathFieldKeptInside(kept, wrapper.opening, wrapper.closing, baseline, tex)
                 : null;
           const position = getPos();
           // A late publication from a view the document has since replaced
@@ -1758,7 +1758,7 @@ function LatexMathView({
             String((live?.type === node.type ? live : node).attrs.tex ?? ""),
             mathEnvironmentBody(baseline, attributes.environment),
             published,
-            restBody,
+            keptBody,
           );
           if (body !== null && editor.isEditable && live?.type === node.type) {
             if (body !== live.attrs.tex) updateAttributes({ tex: body });

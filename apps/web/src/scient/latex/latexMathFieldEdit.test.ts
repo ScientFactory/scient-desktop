@@ -3,9 +3,26 @@
  * reach the source; MathLive's other spacing and brace choices never do.
  */
 import { describe, expect, it } from "vite-plus/test";
-import { narrowMathFieldEdit } from "./latexMathFieldEdit";
+import {
+  mathFieldKeptAfter,
+  mathFieldKeptFrom,
+  mathFieldKeptInside,
+  narrowMathFieldEdit,
+} from "./latexMathFieldEdit";
 
 const r = String.raw;
+
+/** The authored formula after inputs, each [spelling before its range, after it, result]. */
+function edit(
+  authored: string,
+  baseline: string,
+  ...inputs: (readonly [string, string, string])[]
+) {
+  let state = mathFieldKeptFrom(baseline);
+  for (const [head, rest, after] of inputs)
+    state = mathFieldKeptAfter(state, { spelling: state.spelling, head, rest }, after);
+  return narrowMathFieldEdit(authored, baseline, state.spelling, state.kept);
+}
 
 describe("mapping a field edit onto the authored formula", () => {
   it("changes one letter in an indented CRLF multline and nothing else", () => {
@@ -78,23 +95,61 @@ describe("mapping a field edit onto the authored formula", () => {
     expect(narrowMathFieldEdit("a + b", "a+b", "a+b")).toBe("a + b");
   });
 
-  // Re-check BD9: the field says where the user typed, so repeated terms are no longer ambiguous.
-  it("places an edit at the caret among repeated terms", () => {
+  // Re-check BD9, R4, R5: each input's own range places it, wherever the caret goes after.
+  it("places each input where it was made among repeated terms", () => {
     expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b")).toBeNull();
-    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "")).toBe("a + b+b");
-    expect(narrowMathFieldEdit("a + a", "a+a", "a+a+a", "")).toBe("a + a+a");
-    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "+b")).toBe("a+b + b");
-    expect(narrowMathFieldEdit("x+x  + y", "x+x+y", "x+y", "x+y")).toBe("x  + y");
-    expect(narrowMathFieldEdit("x+x  + y", "x+x+y", "x+y", "y")).toBe("x+y");
-    // A caret that does not end both spellings unchanged leaves the edit unplaced.
-    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "c")).toBeNull();
-    expect(narrowMathFieldEdit("a + b", "a+b", "a+b+b", "+b+b")).toBeNull();
+    expect(edit("a + b", "a+b", ["a+b", "", "a+b+"], ["a+b+", "", "a+b+b"])).toBe("a + b+b");
+    expect(edit("a + a", "a+a", ["a+a", "", "a+a+"], ["a+a+", "", "a+a+a"])).toBe("a + a+a");
+    // Typed after `a`; the caret then moving on changes nothing.
+    expect(edit("a + b", "a+b", ["a", "+b", "a++b"], ["a+", "+b", "a+b+b"])).toBe("a+b + b");
+    expect(edit("x+x  + y", "x+x+y", ["", "x+y", "x+y"])).toBe("x  + y");
+    expect(edit("x+x  + y", "x+x+y", ["x+", "y", "x+y"])).toBe("x+y");
+    // Two inputs before one publication change only their own tokens.
+    expect(edit("a + b + c", "a+b+c", ["", "+b+c", "d+b+c"], ["d+b+", "", "d+b+e"])).toBe(
+      "d + b + e",
+    );
+    expect(edit(r`x^{2} + b`, "x^2+b", ["", "^2+b", "d^2+b"], ["d^2+", "", "d^2+e"])).toBe(
+      r`d^{2} + e`,
+    );
+    // A range that does not bear out leaves the edit unplaced: compared, and refused if ambiguous.
+    expect(edit("a + b", "a+b", ["c", "", "a+b+b"])).toBeNull();
+    expect(edit("a + b", "a+b", ["a+b", "", "a+b+"], ["a", "+b+", "a+b+b"])).toBeNull();
+    expect(edit("a + b", "a+b", ["a+b", "", "a+b+"], ["a+b", "+", "a+b+b"])).toBeNull();
+  });
+
+  // Re-check R11: a range MathLive spells inside a script or fraction is compared instead.
+  it.each([
+    [r`x^{2}`, "x^2", ["x^2", "", "x^{23}"], r`x^{23}`],
+    ["x_i", "x_i", ["x_i", "", "x_{i3}"], "x_{i3}"],
+    [r`\frac{a}{b}`, r`\frac{a}{b}`, [r`\frac{a}{b}`, "", r`\frac{a}{b3}`], r`\frac{a}{b3}`],
+    [r`x^{2} + y`, "x^2+y", ["x^2", "+y", "x^{23}+y"], r`x^{23} + y`],
+  ] as const)("saves typing inside %s", (authored, baseline, input, saved) => {
+    expect(edit(authored, baseline, input)).toBe(saved);
+  });
+
+  it("maps the body of an environment the field wraps", () => {
+    const open = r`\begin{aligned}`;
+    const close = r`\end{aligned}`;
+    let state = mathFieldKeptFrom(`${open}a+a${close}`);
+    state = mathFieldKeptAfter(
+      state,
+      { spelling: `${open}a+a${close}`, head: `${open}a`, rest: `+a${close}` },
+      `${open}a+a+a${close}`,
+    );
+    const kept = mathFieldKeptInside(
+      state.kept!,
+      open,
+      close,
+      `${open}a+a${close}`,
+      `${open}a+a+a${close}`,
+    );
+    expect(narrowMathFieldEdit("a + a", "a+a", "a+a+a", kept)).toBe("a+a + a");
   });
 
   // Re-check BD10: `x^2` reads as `x^{2}`, so the author's brace is matched, not crossed.
   it("writes beside or inside a script argument, braced or not", () => {
     expect(narrowMathFieldEdit("x^{2}", "x^2", "x^2+1")).toBe("x^{2}+1");
-    expect(narrowMathFieldEdit("x^{2}", "x^2", "x^2+1", "")).toBe("x^{2}+1");
+    expect(edit("x^{2}", "x^2", ["x^2", "", "x^2+"], ["x^2+", "", "x^2+1"])).toBe("x^{2}+1");
     expect(narrowMathFieldEdit("x^2", "x^2", "x^2+1")).toBe("x^2+1");
     expect(narrowMathFieldEdit("x^{2}", "x^2", "x^{23}")).toBe("x^{23}");
     expect(narrowMathFieldEdit("x^2 + c", "x^2+c", "x^{23}+c")).toBe("x^{23} + c");

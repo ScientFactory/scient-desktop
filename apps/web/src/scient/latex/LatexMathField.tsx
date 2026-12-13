@@ -56,6 +56,13 @@ import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
 import { installMathCommandCompletion } from "./mathLiveCommandCompletion";
 import { installLatexMathViewport } from "./latexMathViewport";
 import { installMathSelectionSession } from "./mathSelectionSession";
+import type { LatexKeptRuns } from "./latexEditRanges";
+import {
+  mathFieldKeptAfter,
+  mathFieldKeptFrom,
+  type MathFieldInput,
+  type MathFieldKept,
+} from "./latexMathFieldEdit";
 import {
   latexSelectionCommand,
   runLatexSelectionCommand,
@@ -150,8 +157,8 @@ export const LatexMathField = forwardRef<
     readonly onChange: (
       value: string,
       baseline: string,
-      /** The field's spelling after the caret where the user edited, when known. */
-      rest: string | null,
+      /** The runs of `baseline`'s tokens the user's inputs kept, when known. */
+      kept: LatexKeptRuns | null,
     ) => { readonly accepted: boolean; readonly value: string };
     readonly onFocus: () => void;
     readonly onContextChange?: (context: MathArrayContext | null) => void;
@@ -230,14 +237,11 @@ export const LatexMathField = forwardRef<
   /** The field's serialization of `lastAcknowledged`, read when that value was loaded. */
   const baseline = useRef(value);
   const dirty = useRef(false);
-  /**
-   * The field's spelling after the caret where the user edited since the last publication: the
-   * shortest one read, which no edit since then changed; null when an edit's place is unknown.
-   */
-  const editRest = useRef<string | null>(null);
-  const fieldSource = (math: MathfieldElement, from = 0) =>
+  /** What the inputs since the last publication kept; null before the first one. */
+  const edits = useRef<MathFieldKept | null>(null);
+  const fieldSource = (math: MathfieldElement, from = 0, to?: number) =>
     mathTextFormattingSource(
-      math.getValue(from, math.lastOffset, "latex-without-placeholders"),
+      math.getValue(from, to ?? math.lastOffset, "latex-without-placeholders"),
       initialMacros.current,
       completionContext.current.source,
       currentConfiguration.current.value,
@@ -540,7 +544,7 @@ export const LatexMathField = forwardRef<
       }
       dirty.current = recovered !== lastAcknowledged.current;
       // A recovered draft's edits have no known place.
-      editRest.current = null;
+      edits.current = dirty.current ? { spelling: "", kept: null } : null;
       if (!dirty.current) baseline.current = fieldSource(math);
       refreshMathFieldAccessibleLabel(math);
       reportDraft(draftId, dirty.current);
@@ -647,10 +651,12 @@ export const LatexMathField = forwardRef<
         // Keep the live field intact when the parent acknowledges this projection.
         const source = fieldSource(math);
         const previousAcknowledged = lastAcknowledged.current;
-        const result = change.current(source, baseline.current, editRest.current);
+        const kept = edits.current?.spelling === source ? edits.current.kept : null;
+        const result = change.current(source, baseline.current, kept);
         if (result.accepted) {
           lastAcknowledged.current = result.value;
           baseline.current = source;
+          edits.current = null;
         }
         // A failed publication remains exact local input, available for recovery.
         dirty.current = !result.accepted;
@@ -668,20 +674,29 @@ export const LatexMathField = forwardRef<
         selectionContinuation = null;
         refreshFormatting.current();
         revealCaret();
-        const rest = math.selectionIsCollapsed ? fieldSource(math, math.position) : null;
-        const placed = rest !== null && fieldSource(math).endsWith(rest) ? rest : null;
-        editRest.current = !dirty.current
-          ? placed
-          : placed === null || editRest.current === null
-            ? null
-            : placed.length < editRest.current.length
-              ? placed
-              : editRest.current;
         dirty.current = true;
         reportDraft(draftId, true);
         publication.schedule(publish);
         cancelJournal?.();
         cancelJournal = afterEditorPaint(journal);
+      };
+      // MathLive announces an input before it edits and reports it a task later, after any
+      // keys since. Its range is read here and what it changed right after the edit.
+      const beforeInput = () => {
+        const [start, end] = math.selection.ranges[0] ?? [math.position, math.position];
+        const input: MathFieldInput = {
+          spelling: fieldSource(math),
+          head: fieldSource(math, 0, Math.min(start, end)),
+          rest: fieldSource(math, Math.max(start, end)),
+        };
+        queueMicrotask(() => {
+          if (field.current !== math) return;
+          edits.current = mathFieldKeptAfter(
+            edits.current ?? mathFieldKeptFrom(baseline.current),
+            input,
+            fieldSource(math),
+          );
+        });
       };
       const compositionStart = () => {
         composing = true;
@@ -1383,6 +1398,7 @@ export const LatexMathField = forwardRef<
           },
         );
       };
+      math.addEventListener("beforeinput", beforeInput);
       math.addEventListener("input", input);
       math.addEventListener("compositionstart", compositionStart);
       math.addEventListener("compositionend", compositionEnd);
@@ -1467,6 +1483,7 @@ export const LatexMathField = forwardRef<
         refreshFormatting.current = () => {};
         detachShortcuts();
         unsubscribe();
+        math.removeEventListener("beforeinput", beforeInput);
         math.removeEventListener("input", input);
         math.removeEventListener("compositionstart", compositionStart);
         math.removeEventListener("compositionend", compositionEnd);

@@ -42,8 +42,8 @@ async function _cleanupFixture0(_fixture: _Fixture) {
   clearVisualDraft(draftKey);
 }
 
-/** Opens the only formula's editor and types `keys` at its end through MathLive itself. */
-async function typeAtEnd(_fixture: _Fixture, keys: string) {
+/** Opens the only formula's editor; its caret is at the end. */
+async function openField(_fixture: _Fixture): Promise<MathfieldElement> {
   let position = -1;
   editor(_fixture).state.doc.descendants((node, at) => {
     if (node.type.name === "latexDisplayMath") position = at;
@@ -59,6 +59,12 @@ async function typeAtEnd(_fixture: _Fixture, keys: string) {
     { timeout: 10000 },
   );
   field!.executeCommand("moveToMathfieldEnd");
+  return field!;
+}
+
+/** Opens the only formula's editor and types `keys` at its end through MathLive itself. */
+async function typeAtEnd(_fixture: _Fixture, keys: string) {
+  await openField(_fixture);
   await userEvent.keyboard(keys);
   await advanceAdmissionClock(400);
 }
@@ -118,6 +124,58 @@ describe("an edit in the mounted math field", () => {
     });
     expect(_fixture.source).toBe(original.replace(formula, saved));
   });
+
+  // Re-check R5, R11: MathLive reports an input a task later, after the keys that follow it.
+  it.each([
+    ["a + b", "{ArrowLeft}{ArrowLeft}+b{ArrowRight}{ArrowRight}", "a+b + b"],
+    ["a + b", "+b{ArrowLeft}{ArrowLeft}", "a + b+b"],
+    ["x^{2}", "{ArrowLeft}3", "x^{23}"],
+    ["x_i", "{ArrowLeft}3", "x_{i3}"],
+    ["\\frac{a}{b}", "{ArrowLeft}3", "\\frac{a}{b3}"],
+    ["x^{2} + y", "{ArrowLeft}{ArrowLeft}{ArrowLeft}3", "x^{23} + y"],
+  ])("saves %s after the keys %s where they typed", async (formula, keys, saved) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(_fixture, `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`);
+    const original = _fixture.source;
+    await typeAtEnd(_fixture, keys);
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock();
+      expect(_fixture.source).not.toBe(original);
+    });
+    expect(_fixture.source).toBe(original.replace(formula, saved));
+  });
+
+  // Re-check R4: two edits before one publication change only their own tokens.
+  it.each([
+    [
+      "a + b + c",
+      (field: MathfieldElement) => field.executeCommand("moveToMathfieldStart"),
+      "{Shift>}{ArrowRight}{/Shift}d",
+      "d + b + e",
+    ],
+    ["x^{2} + c", () => {}, "{ArrowLeft}{ArrowLeft}{ArrowLeft}{Backspace}3", "x^{3} + e"],
+  ] as const)(
+    "changes %s in two places in one publication",
+    async (formula, place, keys, saved) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      await mount(_fixture, `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`);
+      const original = _fixture.source;
+      const field = await openField(_fixture);
+      place(field);
+      await userEvent.keyboard(keys);
+      // The first input is reported; publication waits for the second.
+      await advanceAdmissionClock(50);
+      field.executeCommand("moveToMathfieldEnd");
+      await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}e");
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock();
+        expect(_fixture.source).not.toBe(original);
+      });
+      expect(_fixture.source).toBe(original.replace(formula, saved));
+    },
+  );
 });
 
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
