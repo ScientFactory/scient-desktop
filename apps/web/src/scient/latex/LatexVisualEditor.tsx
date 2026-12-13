@@ -6116,7 +6116,7 @@ const LatexScientific = Node.create({
   addNodeView() {
     const fallback: NodeViewRenderer = (props) =>
       ReactNodeViewRenderer(LatexScientificView, {
-        update({ oldNode, newNode, oldDecorations, newDecorations, updateProps }) {
+        update({ oldNode, newNode, updateProps }) {
           // ProseMirror owns these bodies. React owns only their wrapper and
           // attributes, so editing a child need not refresh the enclosing portal.
           const wrapperOnly =
@@ -6133,8 +6133,8 @@ const LatexScientific = Node.create({
               "macroHeading",
             ].includes(String(oldNode.attrs.layout?.kind)) ||
             isLatexSlideLayout(oldNode.attrs.layout?.kind);
-          if (!wrapperOnly || oldNode.attrs !== newNode.attrs || oldDecorations !== newDecorations)
-            updateProps();
+          // Their views read no decorations; each transaction brings a new array.
+          if (!wrapperOnly || oldNode.attrs !== newNode.attrs) updateProps();
           return true;
         },
         stopEvent: ({ event }) =>

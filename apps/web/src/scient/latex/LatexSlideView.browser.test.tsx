@@ -215,10 +215,16 @@ async function refusesEdit(input: string, refused: (editor: Editor) => Promise<v
 const refusesOverlayEdit = (refused: (editor: Editor) => Promise<void>) =>
   refusesEdit(overlayInput, refused);
 
+/** Tiptap focuses on the next frame; a key sent before then goes to the page. */
+async function press(editor: Editor, keys: string) {
+  await expect.poll(() => editor.view.hasFocus()).toBe(true);
+  await userEvent.keyboard(keys);
+}
+
 it("refuses typing over a wrapper", () =>
   refusesOverlayEdit(async (editor) => {
     editor.chain().focus().setTextSelection(textRange(editor, "Before AB")).run();
-    await userEvent.keyboard("X");
+    await press(editor, "X");
   }));
 
 it("refuses Enter inside a wrapper, which would write it twice", () =>
@@ -228,7 +234,7 @@ it("refuses Enter inside a wrapper, which would write it twice", () =>
       .focus()
       .setTextSelection(textRange(editor, "XYZ").from + 1)
       .run();
-    await userEvent.keyboard("{Enter}");
+    await press(editor, "{Enter}");
   }));
 
 it("bolds across a wrapper by replacing only the selected text and its command", async () => {
@@ -266,7 +272,7 @@ it("keeps each item's overlay specification when deleting across items", () =>
           to: textRange(editor, "Second").to,
         })
         .run();
-      await userEvent.keyboard("{Backspace}");
+      await press(editor, "{Backspace}");
     },
   ));
 

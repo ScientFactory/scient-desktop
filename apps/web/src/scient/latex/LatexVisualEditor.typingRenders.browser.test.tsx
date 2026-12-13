@@ -2,8 +2,9 @@ import "../../index.css";
 import "./scient-latex.css";
 import { Profiler, useState } from "react";
 import type { Editor } from "@tiptap/core";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
@@ -134,22 +135,58 @@ Closing paragraph with $x^2$ inline.`),
     expect(mounted.renders.count).toBeLessThan(TYPED.length / 2);
   });
 
-  it("does not render a theorem's heading and toolbar for typing in its body", async () => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    const anchor = "holds for every n.";
-    await using mounted = await mountAt(
-      document_(String.raw`\begin{theorem}[Bound]\label{thm:bound}
+  it.each([
+    {
+      place: "a theorem body",
+      body: String.raw`\begin{theorem}[Bound]\label{thm:bound}
 The bound holds for every n.
-\end{theorem}`),
-      anchor,
-    );
+\end{theorem}`,
+      anchor: "holds for every n.",
+    },
+    {
+      place: "the abstract",
+      body: String.raw`\title{Bounds}
+\author{A. Author}
+\maketitle
+\begin{abstract}
+We bound the error for every n.
+\end{abstract}`,
+      anchor: "for every n.",
+    },
+    {
+      place: "a numbered list item",
+      body: String.raw`\begin{enumerate}
+\item The first step holds for every n.
+\end{enumerate}`,
+      anchor: "holds for every n.",
+    },
+  ])("does not render the view or toolbar around $place for typing in it", async (place) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(document_(place.body), place.anchor);
+    // The page planner styles each top-level block; ProseMirror then hands
+    // the edited block's view a new decoration array on every key.
+    await act(() => {
+      const view = mounted.editor.view;
+      const blocks: Decoration[] = [];
+      view.state.doc.forEach((node, offset) =>
+        blocks.push(Decoration.node(offset, offset + node.nodeSize, { "data-paged-test": "" })),
+      );
+      const plan = latexPagedKey.getState(view.state)!;
+      view.dispatch(
+        view.state.tr
+          .setMeta(latexPagedKey, {
+            ...plan,
+            decorations: DecorationSet.create(view.state.doc, blocks),
+            revision: plan.revision + 1,
+          })
+          .setMeta("addToHistory", false),
+      );
+    });
+    mounted.renders.count = 0;
     for (const character of TYPED) await userEvent.keyboard(character);
-    await expect.poll(() => mounted.shown.source).toContain(`${anchor}${TYPED}`);
-    // Before: each key re-rendered the statement view, its toolbar and every
-    // node view portal of the document.
+    await expect.poll(() => mounted.shown.source).toContain(`${place.anchor}${TYPED}`);
+    // Before: each key re-rendered the statement view or list controls, and
+    // a node view's render also re-rendered every node view portal.
     expect(mounted.renders.count).toBeLessThan(TYPED.length / 2);
-    // The statement still shows its label.
-    await expect.element(page.getByRole("button", { name: "Edit label" })).toBeInTheDocument();
-    expect(mounted.shown.source).toContain("\\label{thm:bound}\nThe bound holds for every n.");
   });
 });

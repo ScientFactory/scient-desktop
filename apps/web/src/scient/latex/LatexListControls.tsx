@@ -18,14 +18,16 @@ export function LatexListControls({ editor }: { editor: Editor }) {
       const { $from } = current.state.selection;
       for (let depth = $from.depth; depth > 0; depth--) {
         const node = $from.node(depth);
-        if (node.type.name === "orderedList") return { node, position: $from.before(depth) };
+        // The attributes, not the node: typing in an item keeps them, so it renders nothing.
+        if (node.type.name === "orderedList")
+          return { attrs: node.attrs, position: $from.before(depth) };
       }
       return null;
     },
   });
   const setError = useLatexActionNotice();
   if (!list) return null;
-  const parsed = parseLatexListOptions(String(list.node.attrs.latexListOptions ?? ""));
+  const parsed = parseLatexListOptions(String(list.attrs.latexListOptions ?? ""));
   const update = (changes: { start?: number; resume?: boolean; label?: string }) => {
     if (!parsed || parsed.fixed || !editor.isEditable) return;
     const current = editor.state.doc.nodeAt(list.position);
@@ -93,14 +95,14 @@ export function LatexListControls({ editor }: { editor: Editor }) {
         <MenuSeparator />
         <LatexFooterSubmenu label={gt`Start at`} contentSized>
           <ListStartNumber
-            key={`${list.position}:${list.node.attrs.start}`}
-            value={Number(list.node.attrs.start ?? 1)}
+            key={`${list.position}:${list.attrs.start}`}
+            value={Number(list.attrs.start ?? 1)}
             onChange={(start) => update({ start, resume: false })}
           />
         </LatexFooterSubmenu>
         <MenuCheckboxItem
           variant="switch"
-          checked={list.node.attrs.resume === true}
+          checked={list.attrs.resume === true}
           closeOnClick={false}
           onCheckedChange={(resume) => update({ resume })}
         >
