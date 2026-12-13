@@ -917,7 +917,9 @@ any other text, and Enter at its end stays inside. The `\begin` and `\end` lines
 with their options, never change in Visual; change them in Source. Select the box
 to delete or copy it whole. An environment whose content is not ordinary text,
 such as a table-like grid or rows ended by `\\`, verbatim text, text inside a
-condition, or a definition that changes TeX's rules, stays as source.
+condition, or a definition that changes TeX's rules, stays as source. So do
+solution and answer environments, which a class such as exam may print as blank
+lines or leave out.
 
 Grouped legacy math-font commands such as `K_{\rm LQR}` remain usable in
 supported statement bodies. References in proof headings can navigate to their

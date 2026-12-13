@@ -520,3 +520,24 @@ describe("bodies Visual cannot read as text", () => {
       ).toHaveLength(0);
   });
 });
+
+describe("answers a class may hide", () => {
+  it("keeps exam solution variants and lists as source", () => {
+    for (const environment of [
+      "solutionorlines",
+      "solutionorbox",
+      "solutionordottedlines",
+      "solutionorgrid",
+      "TheSolution",
+      "solutionbox",
+      "myanswer",
+      "questions",
+      "choices",
+    ]) {
+      const source = `\\documentclass[noanswers]{exam}\n\\begin{document}\n\\begin{${environment}}[2in]\nSecret.\n\\end{${environment}}\n\\end{document}\n`;
+      const projection = projectLatexVisualDocument(source);
+      expect(containers(projection.content), environment).toHaveLength(0);
+      expect(() => editText(projection.content, "Secret", "Shown"), environment).toThrow();
+    }
+  });
+});

@@ -789,7 +789,9 @@ which body edits never change. The `\end` line is protected source too. The body
 is projected recursively and patched through `patchEnvironmentContainer`, so
 edits are narrow and only inside the body. The container is refused, leaving exact source
 for that environment only, for: names owned by other adapters (lists, Beamer,
-statements, floats, math, literal and drawing environments); a body with
+statements, floats, math, literal and drawing environments), exam's question and
+choice lists, and any name containing `solution` or `answer`, whose body a class
+may replace with lines or a box or leave out; a body with
 top-level `&`, `^`, `_`, `#`, a row ending (`\\`, `\cr`), a stray `\end`,
 unbalanced braces or explicit groups, a conditional (any `\if…`, `\fi`) that could
 hide the real `\end`, or commands that change how TeX reads characters and lines

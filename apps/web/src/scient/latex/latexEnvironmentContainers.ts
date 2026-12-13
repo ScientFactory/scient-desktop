@@ -106,11 +106,24 @@ const OWNED_ENVIRONMENTS = new Set([
   "tcolorbox",
   "tcblisting",
   "tcboutputlisting",
+  // The exam class's lists of questions, parts and choices.
+  "questions",
+  "parts",
+  "subparts",
+  "subsubparts",
+  "choices",
+  "checkboxes",
+  "oneparchoices",
+  "oneparcheckboxes",
 ]);
 
-/** Name fragments that announce mathematics, alignments, pictures, floats or literal text. */
+/**
+ * Name fragments that announce mathematics, alignments, pictures, floats or literal text, or
+ * answers a class may print, replace with blank lines or a box, or leave out (exam's
+ * `solutionorlines` prints lines and drops its body without `answers`).
+ */
 const OWNED_NAME =
-  /verbatim|listing|minted|code|comment|filecontents|tabular|tabu$|tblr|array|matrix|table|figure|float|picture|tikz|pgf|plot|axis|circuit|equation|eqn|align|gather|multline|math|split|cases|dmath|dgroup|dseries|ieee|sage|python|luacode|^lua|^py|frame$/iu;
+  /solution|answer|verbatim|listing|minted|code|comment|filecontents|tabular|tabu$|tblr|array|matrix|table|figure|float|picture|tikz|pgf|plot|axis|circuit|equation|eqn|align|gather|multline|math|split|cases|dmath|dgroup|dseries|ieee|sage|python|luacode|^lua|^py|frame$/iu;
 
 type DefinitionKind = "plain" | "opaque" | "statement";
 
