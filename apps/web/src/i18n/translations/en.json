@@ -24231,6 +24231,7 @@
   "21182646b77ce226": ["Who Main uses on ", ["site"]],
   "f3d39ca50cdc2419": "Open Custom models",
   "a15d1114b9706ec4": ["Open ", ["label"], " settings"],
+  "a8b9ac8ffb919997": "Search API keys",
   "937948f01934a0e1": ["Used by ", ["consumers"]],
   "2faa33a40786d3f1": ["Refused by ", ["uses"]],
   "b2cf7dc7796d2320": ["From ", ["files"]],
@@ -24257,6 +24258,7 @@
   "e3d169c8cba2908c": "Let agents use your accounts",
   "5945595049df77f3": "Renew sign-ins automatically",
   "6db68c8488c4233f": "No accounts",
+  "f554ee7972b35d55": "Search saved accounts, keys and secrets",
   "d2031f79fee07b71": "Show saved passwords",
   "26370267db5dfa6d": [
     "Importing… ",
@@ -24345,6 +24347,7 @@
       "v": "v"
     }
   ],
+  "e082466cc5345dcf": "No matches",
   "7587337f838a5b64": [
     "Stop using in ",
     {
@@ -24359,6 +24362,7 @@
   "98fd71f7d413ae04": "Add an account…",
   "478c08675a0dc830": "Import passwords…",
   "42a2449bcecc69d8": "Add an account",
+  "8a5249b56b3d6eee": "No matching saved accounts, keys or secrets",
   "644edc77b09ac50d": "Manage accounts",
   "b15edf4444d9c255": ["Couldn't load accounts on ", ["computer"]],
   "d28722845b0056e7": "Couldn't load accounts",

@@ -4,6 +4,11 @@
 university sign-ins, API keys, databases, command-line logins and browser profiles. Choose the
 computer whose accounts you are editing at the top.
 
+Search by name, website, username, database host, secret identifier or the feature that uses
+a key. Search also finds apps and connected GitHub accounts. Browser profiles are listed
+separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
+or **API keys** to see the matches. Clearing the search in either list shows all its entries.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
