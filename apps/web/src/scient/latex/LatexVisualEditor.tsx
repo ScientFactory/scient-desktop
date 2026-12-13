@@ -10492,7 +10492,7 @@ function LatexVisualEditorReady(
   };
   // Only an explicit Apply or a selected-piece Delete writes a locked atom's bytes.
   const applySourcePiece = useStableCallback(
-    (position: number, original: string, draft: string): boolean => {
+    (position: number, original: string, draft: string, owner?: string): boolean => {
       if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return false;
       if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
       const doc = editor.state.doc;
@@ -10539,12 +10539,121 @@ function LatexVisualEditorReady(
         );
         return false;
       }
-      if (!commitDocumentSource(edit, undefined, position)) return false;
+      if (!commitDocumentSource(edit, owner, position)) return false;
       setNotice(null);
       return true;
     },
   );
-  const sourcePieceContext = { apply: applySourcePiece };
+  // An open piece draft, captured with the source it was opened on. Unapplied text is
+  // parked like a raw block's, so a redraw or a refusal never loses it.
+  const [pieceSource, setPieceSource] = useState<{
+    readonly position: number;
+    readonly original: string;
+    readonly baseSource: string;
+    readonly snapshotId: string;
+    readonly draft: string;
+  } | null>(null);
+  const pieceInput = useRef<{
+    interaction: string;
+    recovery: LatexVisualRecovery | null;
+    persisted: LatexVisualRecovery | null;
+  }>({ interaction: "", recovery: null, persisted: null });
+  const releasePieceInput = (keep: boolean) => {
+    const { recovery: retained, persisted } = pieceInput.current;
+    pieceInput.current = { interaction: "", recovery: null, persisted: null };
+    reportDraft("piece-source", false);
+    setPieceSource(null);
+    if (keep) {
+      // Shown in the recovery bar for View and Copy.
+      if (retained) setRecovery((shown) => shown ?? retained);
+      return;
+    }
+    if (retained) removeRecovery(props.draftKey, retained);
+    if (persisted && persisted !== retained) removeRecovery(props.draftKey, persisted);
+    if (retained)
+      setRecovery((shown) =>
+        shown?.identity === retained.identity ? readStoredRecovery(props.draftKey) : shown,
+      );
+  };
+  const pieceShown = (draft: { position: number }) => {
+    const node = editor?.state.doc.nodeAt(draft.position);
+    return !!node && isLatexGuardedAtom(node);
+  };
+  const sourcePieceContext = {
+    active: pieceSource,
+    open: (position: number, original: string) => {
+      if (!editor || readOnly || !editor.isEditable || editor.isDestroyed) return false;
+      if (pieceSource?.position === position && pieceSource.original === original) return true;
+      if (pieceSource && pieceSource.draft !== pieceSource.original) {
+        if (pieceShown(pieceSource)) {
+          setNotice(gt`Apply or cancel this LaTeX draft before opening another block.`);
+          return false;
+        }
+        releasePieceInput(true);
+      }
+      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      const node = editor.state.doc.nodeAt(position);
+      if (!node || !isLatexGuardedAtom(node) || node.attrs.raw !== original) return false;
+      pieceInput.current = { interaction: randomUUID(), recovery: null, persisted: null };
+      setPieceSource({
+        position,
+        original,
+        baseSource: currentSource.current,
+        snapshotId: currentSnapshot.current.id,
+        draft: original,
+      });
+      return true;
+    },
+    change: (draft: string) => {
+      if (!pieceSource) return;
+      const changed = draft !== pieceSource.original;
+      if (changed) {
+        const retained = parkUnappliedInput(
+          props.draftKey,
+          draft,
+          pieceInput.current.interaction,
+          pieceInput.current.persisted,
+        );
+        pieceInput.current.recovery = retained;
+        if (retained.parked) pieceInput.current.persisted = retained;
+        else setRecovery(retained);
+      }
+      reportDraft("piece-source", changed);
+      setPieceSource({ ...pieceSource, draft });
+    },
+    cancel: () => releasePieceInput(false),
+    apply: () => {
+      const active = pieceSource;
+      if (!active || readOnly) return false;
+      if (active.draft === active.original) {
+        releasePieceInput(false);
+        return true;
+      }
+      if (!flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+      // Apply writes over the bytes it was opened on, or nothing.
+      if (
+        deferredSource.current ||
+        currentSource.current !== active.baseSource ||
+        currentSnapshot.current.id !== active.snapshotId
+      ) {
+        setNotice(gt`This LaTeX changed. Copy your draft, then open it again.`);
+        return false;
+      }
+      if (!applySourcePiece(active.position, active.original, active.draft, "piece-source"))
+        return false;
+      // The accepted source now holds the draft; its parked copy is no longer needed.
+      checkpointVisualDraft(props.draftKey, currentSnapshot.current.source, sourceRevision.current);
+      flushVisualDraft(props.draftKey);
+      releasePieceInput(false);
+      return true;
+    },
+    remove: (position: number, original: string) => {
+      const own = pieceSource?.position === position;
+      if (!applySourcePiece(position, original, "", own ? "piece-source" : undefined)) return false;
+      if (own) releasePieceInput(false);
+      return true;
+    },
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the explicit piece edit to the keyboard extension's storage
   useEffect(() => {
     if (editor) return registerLatexSourcePieceApply(editor, applySourcePiece);

@@ -1,16 +1,55 @@
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { T, useGT } from "gt-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { LATEX_SOURCE_PIECE_EDIT_EVENT } from "./latexSourcePieces";
 
-/** Writes one locked atom's source as an explicit, undoable source edit. */
+/** The open source draft of one locked atom, captured from the source it was opened on. */
+export interface LatexSourcePieceDraft {
+  readonly position: number;
+  readonly original: string;
+  readonly draft: string;
+}
+
+/**
+ * The editor owns a piece's draft, so it survives this view being redrawn and is checked
+ * against the source it was opened on. Each write is one explicit, undoable source edit.
+ */
 export const LatexSourcePieceContext = createContext<{
-  readonly apply: (position: number, original: string, draft: string) => boolean;
+  readonly active: LatexSourcePieceDraft | null;
+  readonly open: (position: number, original: string) => boolean;
+  readonly change: (draft: string) => void;
+  readonly cancel: () => void;
+  readonly apply: () => boolean;
+  readonly remove: (position: number, original: string) => boolean;
 } | null>(null);
+
+function useNodePosition(editor: NodeViewProps["editor"], getPos: () => number | undefined) {
+  const read = () => {
+    try {
+      return getPos();
+    } catch {
+      return undefined;
+    }
+  };
+  const subscribe = (changed: () => void) => {
+    editor.on("transaction", changed);
+    return () => {
+      editor.off("transaction", changed);
+    };
+  };
+  return useSyncExternalStore(subscribe, read, read);
+}
 
 /**
  * A call Visual keeps as exact source. It shows that source; Apply or Delete are the only
@@ -28,45 +67,35 @@ export function LatexSourcePieceView({
   const chip = useRef<HTMLSpanElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const selectedOnPress = useRef(false);
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(raw);
-  const dirty = draft !== raw;
+  const position = useNodePosition(editor, getPos);
+  const active = pieces?.active ?? null;
+  const own = active !== null && active.position === position;
+  const dirty = own && active.draft !== active.original;
+  // A clean draft opened on other bytes belongs to a chip that is no longer here.
+  const open = own && (dirty || active.original === raw);
+  const draft = open ? active.draft : raw;
   const editable = pieces !== null && editor.isEditable;
-  const position = () => {
-    try {
-      return getPos();
-    } catch {
-      return undefined;
-    }
-  };
   const restoreSelection = () => {
-    const at = position();
-    if (typeof at !== "number" || editor.isDestroyed) return;
-    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)));
+    if (typeof position !== "number" || editor.isDestroyed) return;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, position)),
+    );
     editor.view.focus();
   };
   const openSource = () => {
-    if (!editable) return;
-    if (!dirty) setDraft(raw);
-    setOpen(true);
+    if (editable && typeof position === "number") pieces.open(position, raw);
   };
   const cancel = () => {
-    setDraft(raw);
-    setOpen(false);
+    pieces?.cancel();
     restoreSelection();
   };
   const apply = () => {
-    const at = position();
     if (!dirty) return cancel();
     // A refused draft stays open with its text.
-    if (typeof at === "number" && pieces?.apply(at, raw, draft)) {
-      setOpen(false);
-      editor.view.focus();
-    }
+    if (pieces?.apply()) editor.view.focus();
   };
   const remove = () => {
-    const at = position();
-    if (typeof at === "number" && editable) pieces?.apply(at, raw, "");
+    if (typeof position === "number" && editable) pieces.remove(position, raw);
   };
   const openRef = useRef(openSource);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the open callback for the keyboard command to call
@@ -122,7 +151,7 @@ export function LatexSourcePieceView({
           if (next) return;
           // Only Escape or Cancel discards a changed draft.
           if (details.reason === "escape-key") cancel();
-          else if (!dirty) setOpen(false);
+          else if (!dirty) pieces?.cancel();
         }}
       >
         <PopoverPopup
@@ -143,7 +172,7 @@ export function LatexSourcePieceView({
               rows={Math.min(8, Math.max(2, draft.split(/\r?\n/u).length))}
               spellCheck={false}
               value={draft}
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              onChange={(event) => pieces?.change(event.currentTarget.value)}
               onKeyDown={(event) => {
                 event.stopPropagation();
                 if (event.nativeEvent.isComposing) return;
