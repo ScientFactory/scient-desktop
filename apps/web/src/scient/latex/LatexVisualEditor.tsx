@@ -4293,19 +4293,14 @@ function LatexRichPreviewView({
           <LatexTextField
             aria-label={gt`Figure caption`}
             rows={1}
-            disabled={!figureEditable}
+            disabled={!figureEditable || node.attrs.sourceMeta?.captionLocked === true}
             onRemoveEmpty={removeEmptyCaption}
             draftKey={fieldDraft("caption")}
             value={caption}
             onFocus={() => setCaptionEditing(true)}
             onBlur={() => setCaptionEditing(false)}
-            onValueChange={(caption) =>
-              updateAttributes({
-                caption,
-                captionRemoved: caption === "",
-                ...(caption === "" ? { label: "" } : {}),
-              })
-            }
+            // Deleting the text leaves an empty caption; removing it is a separate step.
+            onValueChange={(caption) => updateAttributes({ caption })}
           />
         </figcaption>
       ) : null;

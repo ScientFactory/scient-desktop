@@ -186,11 +186,12 @@ describe("comments inside nested fields", () => {
     const table = document(
       "\\begin{table}\n\\caption{Beta% SECRET\nnext}\n\\begin{tabular}{ll}A & B\\\\\n\\end{tabular}\n\\end{table}",
     );
+    expect(firstBlock(figure).attrs?.sourceMeta?.captionLocked).toBe(true);
     for (const source of [figure, table]) {
       const changed = edit(source, (node) => {
         node.attrs!.caption += "X";
       });
-      expect(changed === null || changed.includes("Beta% SECRET\nnext")).toBe(true);
+      expect(changed).toBeNull();
     }
   });
 
@@ -1022,5 +1023,83 @@ describe("commented-out float captions", () => {
         node.attrs!.caption += "X";
       }),
     ).toBe(document(body.replace("{Real}", "{RealX}")));
+  });
+});
+
+describe("figure caption removal and read-only captions", () => {
+  const body =
+    "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{A}\\label{fig:a}\n\\end{figure}";
+
+  it("keeps an empty caption when its text is deleted", () => {
+    expect(
+      edit(document(body, graphicx), (node) => {
+        node.attrs!.caption = "";
+      }),
+    ).toBe(document(body.replace("{A}", "{}"), graphicx));
+  });
+
+  it("removes only the caption and label commands when the caption is removed", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document(body.replaceAll("\n", eol), graphicx);
+      expect(
+        edit(source, (node) => {
+          Object.assign(node.attrs!, { caption: "", captionRemoved: true, label: "" });
+        }),
+      ).toBe(document(`\\begin{figure}${eol}  \\includegraphics{f}${eol}\\end{figure}`, graphicx));
+    }
+  });
+
+  it("removes only the label command when the label is cleared", () => {
+    expect(
+      edit(document(body, graphicx), (node) => {
+        node.attrs!.label = "";
+      }),
+    ).toBe(document(body.replace("\\label{fig:a}", ""), graphicx));
+  });
+
+  it("keeps a comment at a caption's end when editing or removing the caption", () => {
+    const figure = body.replace("{A}", "{A% secret\n}");
+    const source = document(figure, graphicx);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption += "X";
+      }),
+    ).toBe(document(figure.replace("{A%", "{AX%"), graphicx));
+    expect(
+      edit(source, (node) => {
+        Object.assign(node.attrs!, { caption: "", captionRemoved: true, label: "" });
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps a caption with a comment read-only and the rest of the figure editable", () => {
+    for (const caption of ["Beta% note\nnext"]) {
+      const figure = body.replace("{A}", `{${caption}}`);
+      const source = document(figure, graphicx);
+      const block = firstBlock(source);
+      expect(block.type).toBe("latexRichPreview");
+      expect(block.attrs?.editable).toBe(true);
+      expect(block.attrs?.sourceMeta?.captionLocked).toBe(true);
+      expect(
+        edit(source, (node) => {
+          node.attrs!.label = "fig:b";
+        }),
+      ).toBe(document(figure.replace("fig:a", "fig:b"), graphicx));
+      expect(
+        edit(source, (node) => {
+          node.attrs!.path = "g";
+        }),
+      ).toBe(document(figure.replace("{f}", "{g}"), graphicx));
+      for (const change of [
+        { caption: "", captionRemoved: true, label: "" },
+        { caption: "Other" },
+        { figureWidth: "0.5\\linewidth" },
+      ])
+        expect(
+          edit(source, (node) => {
+            Object.assign(node.attrs!, change);
+          }),
+        ).toBeNull();
+    }
   });
 });

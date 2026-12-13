@@ -3922,6 +3922,10 @@ function parseFigurePreview(source: string): JSONContent | null {
   const captionRange = commandArgumentRange(source, "caption");
   const labelRange = commandArgumentRange(source, "label");
   const caption = captionRange ? editableTableCell(captionRange.source, captionRange.from) : null;
+  // A comment inside the caption keeps the caption read-only; the image and
+  // label stay editable because their ranges are mapped on their own.
+  const captionLocked =
+    captionRange !== null && caption === null && hasLatexComment(captionRange.source);
   const label = labelRange ? editableTableCell(labelRange.source, labelRange.from) : null;
   const options = include[1] ?? "";
   if (!latexGraphicsOptions(options)) return null;
@@ -3939,7 +3943,7 @@ function parseFigurePreview(source: string): JSONContent | null {
   residual = residual.replace(/\\(?:centering|raggedleft|raggedright)\b/gu, "").trim();
   const editable =
     path !== null &&
-    (captionRange === null || caption !== null) &&
+    (captionRange === null || caption !== null || captionLocked) &&
     (labelRange === null || label !== null) &&
     residual === "";
   const alignment = /\\raggedleft\b/u.test(source)
@@ -3969,6 +3973,7 @@ function parseFigurePreview(source: string): JSONContent | null {
               ? { from: caption.from, to: caption.to, original: caption.display }
               : null,
             labelRange: label ? { from: label.from, to: label.to, original: label.display } : null,
+            ...(captionLocked ? { captionLocked: true } : {}),
             includeFrom: include.index,
             includeTo: pathClose + 1,
             outerInsertAt: include.index,
@@ -6212,9 +6217,15 @@ function serializeScientificPreview(node: JSONContent): string | null {
  */
 function patchFigurePreviewFields(node: JSONContent): string | null | undefined {
   const raw = node.attrs?.raw;
-  if (typeof raw !== "string" || node.attrs?.captionRemoved === true) return undefined;
+  if (typeof raw !== "string") return undefined;
   const original = parseFigurePreview(raw)?.attrs;
   if (!original?.editable || !original.sourceMeta) return undefined;
+  const meta = original.sourceMeta;
+  const locked = meta.captionLocked === true;
+  const removeCaption = node.attrs?.captionRemoved === true;
+  // A read-only caption holds a comment that a rebuilt figure would move.
+  if (locked && (removeCaption || node.attrs?.caption !== original.caption)) return null;
+  if (removeCaption && !meta.captionRange) return locked ? null : undefined;
   for (const key of [
     "figureWidth",
     "figureOptions",
@@ -6223,33 +6234,66 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
     "figureCaptionPosition",
     "figureStarred",
   ])
-    if (node.attrs?.[key] !== original[key]) return undefined;
-  const meta = original.sourceMeta;
+    if (node.attrs?.[key] !== original[key]) return locked ? null : undefined;
   const path = safeLatexArgument(node.attrs?.path);
   const label = safeLatexLabel(node.attrs?.label ?? "");
   const caption = node.attrs?.caption;
   if (path === null || label === null || typeof caption !== "string") return null;
-  const fields: [{ from: number; to: number; original: string } | null, string, boolean][] = [
+  type Field = [{ from: number; to: number; original: string } | null, string, boolean];
+  const fields: Field[] = [
     [meta.pathRange, path, false],
-    [meta.captionRange, caption, true],
     [meta.labelRange, label, false],
   ];
+  if (!removeCaption && !locked) fields.push([meta.captionRange, caption, true]);
   const patches: { from: number; to: number; value: string }[] = [];
+  const removed: string[] = removeCaption ? ["caption"] : [];
   for (const [range, value, text] of fields) {
     if (range === null) {
-      if (value !== "") return undefined;
+      if (value !== "") return locked ? null : undefined;
       continue;
     }
     if (value === range.original) continue;
-    if (value === "" && range === meta.labelRange) return undefined;
+    if (value === "" && range === meta.labelRange) {
+      removed.push("label");
+      continue;
+    }
     const written = text ? patchedPlainFieldSource(raw.slice(range.from, range.to), value) : value;
     if (written === null) return null;
     patches.push({ from: range.from, to: range.to, value: written });
   }
-  let changed = raw;
-  for (const patch of patches.sort((left, right) => right.from - left.from))
-    changed = changed.slice(0, patch.from) + patch.value + changed.slice(patch.to);
-  return changed;
+  const removals = removed.length ? removedCommandRanges(raw, removed) : [];
+  if (removals === null) return null;
+  return applyPatches(raw, [...patches, ...removals.map((range) => ({ ...range, value: "" }))]);
+}
+
+/**
+ * Where removing these commands cuts the source: each command itself, with
+ * commands on one line taken together, and the whole line when nothing else
+ * is left on it. Null when a command is missing or holds a comment.
+ */
+function removedCommandRanges(
+  source: string,
+  names: readonly string[],
+): { from: number; to: number }[] | null {
+  const commands = names.map((name) => commandFullRange(source, name));
+  // A comment inside a removed command would go with it.
+  if (commands.some((command) => command === null || hasLatexComment(command.source))) return null;
+  const merged: { from: number; to: number }[] = [];
+  for (const command of commands.toSorted((left, right) => left!.from - right!.from)) {
+    const last = merged.at(-1);
+    if (last && /^[\t ]*$/u.test(source.slice(last.to, command!.from)))
+      last.to = Math.max(last.to, command!.to);
+    else merged.push({ from: command!.from, to: command!.to });
+  }
+  return merged.map((range) => {
+    const lineStart = source.lastIndexOf("\n", range.from - 1) + 1;
+    const newline = source.indexOf("\n", range.to);
+    const lineEnd = newline < 0 ? source.length : newline + 1;
+    return /^[\t ]*$/u.test(source.slice(lineStart, range.from)) &&
+      /^\s*$/u.test(source.slice(range.to, lineEnd))
+      ? { from: lineStart, to: lineEnd }
+      : range;
+  });
 }
 
 function serializeFigurePreview(node: JSONContent): string | null {
