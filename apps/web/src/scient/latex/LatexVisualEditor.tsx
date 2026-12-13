@@ -4527,6 +4527,7 @@ function LatexRichPreviewView({
                   editor.state.doc.nodeAt(position)?.attrs.caption === value
                 );
               }}
+              onRemoveEmpty={removeEmptyCaption}
               onTab={(direction) => {
                 setCaptionEditing(false);
                 leaveObject(direction);

@@ -66,6 +66,8 @@ export function LatexInlineField(props: {
   onChange: (source: string) => boolean;
   onTab: (direction: -1 | 1) => void;
   onExit: (direction: -1 | 1) => void;
+  /** An extra delete press in an empty field removes what owns it, such as a caption. */
+  onRemoveEmpty?: ((direction: -1 | 1) => void) | undefined;
 }) {
   const [fieldJournal] = useState(createLatexFieldJournal);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the draft key and source into the external field journal store
@@ -153,6 +155,22 @@ export function LatexInlineField(props: {
     if (event.key === "Tab") {
       event.preventDefault();
       if (flushCell.current()) current.current.onTab(event.shiftKey ? -1 : 1);
+      return true;
+    }
+    const removeEmpty = current.current.onRemoveEmpty;
+    if (
+      removeEmpty &&
+      !current.current.disabled &&
+      !command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === "Backspace" || event.key === "Delete") &&
+      view.state.doc.textContent === "" &&
+      view.state.doc.childCount === 1 &&
+      view.state.doc.firstChild?.childCount === 0
+    ) {
+      event.preventDefault();
+      if (flushCell.current()) removeEmpty(event.key === "Backspace" ? -1 : 1);
       return true;
     }
     if (event.key === "Escape") {

@@ -435,6 +435,59 @@ Body.
     expect(current).toContain("\\caption{Rate $x$ end.}");
   });
 
+  it("removes an emptied maths caption and its label on a further Backspace", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: the emptied caption kept \\caption[short]{} and \\label{a}.
+    let current =
+      "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{figure}\\includegraphics{f}\\caption[short]{Rate $x$ end.}\\label{a}\\end{figure}\n\nAfter.\n\\end{document}";
+    function Harness() {
+      const [text, setText] = useState(current);
+      const owner = useLatexVisualTestOwner(text);
+      return (
+        <LatexVisualEditor
+          draftKey="browser-caption-remove-test"
+          fileRevision="r1"
+          source={text}
+          sourceSnapshot={owner.snapshot}
+          disabled={false}
+          onOpenResult={() => {}}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={(request) => {
+            const outcome = owner.edit(request, request.edit.source === current);
+            if (!outcome.accepted) return outcome;
+            current = outcome.snapshot.source;
+            setText(current);
+            return outcome;
+          }}
+        />
+      );
+    }
+    await _fixture.root0.rerender(<Harness />);
+    const caption = () =>
+      _fixture.container.querySelector<HTMLElement>(
+        ".scient-latex-figure-preview figcaption [contenteditable='true']",
+      );
+    await expect.poll(caption).toBeTruthy();
+    // Put the caret after the caption's last letter, then erase it all.
+    caption()!.focus();
+    await expect.poll(() => document.activeElement).toBe(caption());
+    const last = caption()!.querySelector("p")!.lastChild!;
+    const range = document.createRange();
+    range.setStart(last, last.textContent!.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    await userEvent.keyboard("{Backspace}".repeat(11));
+    await expect.poll(() => current).toMatch(/\\caption\[short\]\{\s*\}\\label\{a\}/u);
+    await userEvent.keyboard("{Backspace}");
+    await expect.poll(() => current).not.toContain("\\caption");
+    expect(current).not.toContain("\\label{a}");
+    expect(current).toContain("\\begin{figure}\\includegraphics{f}\\end{figure}\n\nAfter.");
+  });
+
   it("shows a source box as left-to-right monospace with its reason in the tooltip", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
