@@ -137,6 +137,7 @@ async function renameInDocument(
     const text = bytes.toString("utf8");
     if (!text.includes(from)) return "unchanged";
     const next = renameCitationKeyInDocument(kind, text, from, to);
+    if (next === null) return "Used inside a LaTeX definition. Rename it in Source.";
     if (next === text) return "unchanged";
     const published = await publishScientProjectFile({
       filePath: absolutePath,

@@ -62,3 +62,29 @@ describe("citation key rename in documents", () => {
     },
   );
 });
+
+describe("citation key rename next to LaTeX definitions", () => {
+  // regression: a rename rewrote keys inside body definitions and took a redefined `\cite`'s
+  // body for its key list.
+  it.each([
+    "\\newcommand{\\zz}{\\cite{old}}\n\nA \\zz.\n",
+    "\\renewcommand*\\zz[1][{x}]{\\citep[#1]{old}}\n",
+    "\\renewcommand\\cite[1]{old}\nSee \\cite{old}.\n",
+    "\\def\\zz#1.{\\cite{old}#1}\n",
+    "\\newenvironment{refs}{\\cite{old}}{}\n",
+    "\\NewDocumentCommand{\\zz}{m}{\\textcite{a,old}}\n",
+  ])("leaves a file with a key in a definition as written: %j", (text) => {
+    expect(renameCitationKeyInDocument("latex", text, "old", "new")).toBeNull();
+  });
+
+  it("renames keys outside definitions, wrapped ones included", () => {
+    expect(
+      renameCitationKeyInDocument(
+        "latex",
+        "\\newcommand{\\zz}{\\cite{other}}\n\nA \\mbox{\\cite{old}} and \\zz{} \\cite{old}.\n",
+        "old",
+        "new",
+      ),
+    ).toBe("\\newcommand{\\zz}{\\cite{other}}\n\nA \\mbox{\\cite{new}} and \\zz{} \\cite{new}.\n");
+  });
+});

@@ -146,6 +146,25 @@ describe("citing Library sources", () => {
     expect((await readScientSourceRecord(root, record.sourceId))?.citationKey).toBe("ada-notes");
   });
 
+  // regression: a rename rewrote a key inside a body definition Visual keeps locked.
+  it("reports a LaTeX file whose key is cited inside a definition and leaves it as written", async () => {
+    const root = await project();
+    const defined = "\\newcommand{\\zz}{\\cite{old-key}}\n\nA \\zz.\n";
+    await NodeFSP.writeFile(NodePath.join(root, "defined.tex"), defined);
+    await NodeFSP.writeFile(NodePath.join(root, "plain.tex"), "A \\mbox{\\cite{old-key}}.\n");
+
+    const result = await renameCitationKeyInProject(root, "old-key", "new-key");
+
+    expect(result.renamedIn).toEqual(["plain.tex"]);
+    expect(result.skipped).toEqual([
+      { path: "defined.tex", reason: "Used inside a LaTeX definition. Rename it in Source." },
+    ]);
+    expect(await NodeFSP.readFile(NodePath.join(root, "defined.tex"), "utf8")).toBe(defined);
+    expect(await NodeFSP.readFile(NodePath.join(root, "plain.tex"), "utf8")).toBe(
+      "A \\mbox{\\cite{new-key}}.\n",
+    );
+  });
+
   it("preserves non-UTF-8 citation documents byte-for-byte and reports them", async () => {
     const root = await project();
     const documents = [
