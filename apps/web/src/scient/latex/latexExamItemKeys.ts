@@ -4,7 +4,7 @@ import { TextSelection } from "@tiptap/pm/state";
 
 /** Whether a list item carries its own marker: an exam opener with a title, points, bonus or
  *  correct mark, or an `\item[X]` label. */
-export function latexItemCarriesMarker(item: ProseMirrorNode): boolean {
+function latexItemCarriesMarker(item: ProseMirrorNode): boolean {
   return (
     item.type.name === "listItem" &&
     (typeof item.attrs.latexExamItem?.opening === "string" ||
