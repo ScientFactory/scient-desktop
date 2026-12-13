@@ -128,7 +128,7 @@ describe("source pieces", () => {
 
   it("never lets text join a control word into another command", () => {
     // The review's probe: with \foo and \footest defined, deleting the space in \foo test.
-    const original = document(String.raw`A \foo test.`);
+    const original = document(String.raw`A \foo{} test.`);
     const projection = projectLatexVisualDocument(original);
     const changed = applyLatexVisualDocumentChange(
       original,

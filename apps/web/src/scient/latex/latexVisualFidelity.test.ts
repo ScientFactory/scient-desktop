@@ -369,10 +369,29 @@ describe("field edits that change more than an append", () => {
 describe("text next to a control word", () => {
   const twoMacros = "\\newcommand{\\foo}{Foo}\\newcommand{\\footest}{Other}";
 
-  it("keeps a macro separate when the space after it is deleted", () => {
+  it("draws a macro and the word after it as TeX prints them", () => {
     for (const preamble of ["\\newcommand{\\foo}{Foo}", twoMacros]) {
-      const source = document("\\foo test", preamble);
-      const changed = edit(source, (block) => {
+      // TeX skips the space after \foo and prints "Footest"; the space is part of the atom.
+      for (const [body, typed] of [
+        ["\\foo test", "\\foo Xtest"],
+        ["\\foo\ttest", "\\foo\tXtest"],
+        ["\\LaTeX test", "\\LaTeX Xtest"],
+      ] as const) {
+        const source = document(body, preamble);
+        const changed = edit(source, (block) => {
+          expect(block.content![1]!.text).toBe("test");
+          block.content![1]!.text = "Xtest";
+        });
+        expect(changed).toBe(document(typed, preamble));
+        // A typed space would be skipped too, so it is refused rather than lost.
+        expect(
+          edit(source, (block) => {
+            block.content![1]!.text = " test";
+          }),
+        ).toBeNull();
+      }
+      expect(firstBlock(document("\\foo\\ test", preamble)).content![1]!.text).toBe(" test");
+      const changed = edit(document("\\foo{} test", preamble), (block) => {
         expect(block.content![1]!.text).toBe(" test");
         block.content![1]!.text = "test";
       });
@@ -405,7 +424,8 @@ describe("text next to a control word", () => {
   it("keeps a macro separate from a following Unicode letter", () => {
     for (const word of ["א", "éclair", "α"]) {
       const preamble = `\\newcommand{\\foo}{Foo}\\newcommand{\\foo${word[0]}}{Other}`;
-      const source = document(`\\foo ${word}`, preamble);
+      expect(firstBlock(document(`\\foo ${word}`, preamble)).content![1]!.text).toBe(word);
+      const source = document(`\\foo{} ${word}`, preamble);
       const changed = edit(source, (block) => {
         expect(block.content![1]!.text).toBe(` ${word}`);
         block.content![1]!.text = word;
@@ -425,11 +445,12 @@ describe("text next to a control word", () => {
 
   it("deletes the gap between a macro and a number", () => {
     const preamble = "\\newcommand{\\foo}{Foo}";
-    const changed = edit(document("\\foo 123", preamble), (block) => {
+    expect(firstBlock(document("\\foo 123", preamble)).content![1]!.text).toBe("123");
+    const changed = edit(document("\\foo{} 123", preamble), (block) => {
       expect(block.content![1]!.text).toBe(" 123");
       block.content![1]!.text = "123";
     });
-    expect(changed).toBe(document("\\foo123", preamble));
+    expect(changed).toBe(document("\\foo{}123", preamble));
     const reopened = firstBlock(changed!);
     expect(reopened.type).toBe("paragraph");
     expect(reopened.content?.map((node) => node.attrs?.argument ?? node.text)).toEqual([

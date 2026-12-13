@@ -1651,6 +1651,9 @@ function kernelTextAt(
   const call = /^\\(?:([A-Za-z]+)(?![\p{L}\p{M}])|([@/-]))/u.exec(source.slice(at));
   const name = call?.[1] ?? call?.[2];
   if (!call || !name || setup.opaque?.commands.has(name)) return null;
+  // A control word's atom holds the spaces TeX skips, so the text after it reads as printed.
+  const end = call[1] ? skippedSpacesEnd(source, at + call[0].length) : at + call[0].length;
+  const raw = source.slice(at, end);
   if (preambleLiteralDefinitions(setup).has(name) || setup.math.macros[name]) return null;
   let text = Object.hasOwn(LATEX_KERNEL_TEXT, name) ? LATEX_KERNEL_TEXT[name] : undefined;
   if (text === undefined && Object.hasOwn(LATEX_ENGLISH_NAMES, name)) {
@@ -1658,15 +1661,15 @@ function kernelTextAt(
       !ENGLISH_LANGUAGE.test(setup.language.main) ||
       [...signaturePackages(setup)].some((loaded) => LOCALIZING_PACKAGES.test(loaded))
     )
-      return { end: at + call[0].length, node: sourcePieceNode(call[0], call[0], "", marks) };
+      return { end, node: sourcePieceNode(raw, call[0], "", marks) };
     text = LATEX_ENGLISH_NAMES[name];
   }
   if (text === undefined) return null;
   return {
-    end: at + call[0].length,
+    end,
     node: {
       type: "latexInlineCommand",
-      attrs: { name: "proseMacro", argument: name, raw: call[0], linkText: text },
+      attrs: { name: "proseMacro", argument: name, raw, linkText: text },
       ...(marks.length ? { marks: marks.map(latexMarkNode) } : {}),
     },
   };
@@ -1692,6 +1695,11 @@ function delimitedUrlAt(
   return { end: close + 1, node: sourcePieceNode(raw, "\\url", "", marks) };
 }
 
+/** Where TeX resumes after the spaces and one line end it skips past a control word. */
+function skippedSpacesEnd(source: string, at: number) {
+  return at + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(at))![0].length;
+}
+
 /** A call with a known argument grammar, kept as an exact source piece. */
 function sourcePieceAt(
   source: string,
@@ -1709,7 +1717,7 @@ function sourcePieceAt(
   // TeX skips the spaces after a control word, and while looking for an optional argument.
   const end =
     read.end === after || read.open.some((slot) => !slot.adjacent)
-      ? read.end + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(read.end))![0].length
+      ? skippedSpacesEnd(source, read.end)
       : read.end;
   // An argument TeX would still read, past a comment, is one Visual cannot prove.
   if (latexFillsOpenSlot(source.slice(end), read.open)) return null;
@@ -1776,14 +1784,22 @@ function parseInline(
       const macro =
         call && !setup.opaque?.commands.has(call[1]!) ? setup.math.macros[call[1]!] : undefined;
       const body = macro?.args === 0 && macro.def.length <= 16_384 ? parseInline(macro.def) : null;
-      if (call && macro && body && drawableProse(body))
+      if (call && macro && body && drawableProse(body)) {
+        // TeX prints `\foo test` as "Footest": the skipped spaces belong to the atom.
+        const end = skippedSpacesEnd(source, at + call[0].length);
         piece = {
-          end: at + call[0].length,
+          end,
           node: {
             type: "latexInlineCommand",
-            attrs: { name: "proseMacro", argument: call[1], raw: call[0], linkText: macro.def },
+            attrs: {
+              name: "proseMacro",
+              argument: call[1],
+              raw: source.slice(at, end),
+              linkText: macro.def,
+            },
           },
         };
+      }
     }
     if (!piece && setup) piece = drawnMacroAt(source, at, setup, currentMarks);
     if (!piece && setup) piece = kernelTextAt(source, at, setup, currentMarks);
