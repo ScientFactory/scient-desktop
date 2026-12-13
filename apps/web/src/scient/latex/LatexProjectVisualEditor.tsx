@@ -28,6 +28,7 @@ import {
   type VisualProjectDocument,
 } from "./latexProjectVisual";
 import { visualProjectContext } from "./latexProjectContext";
+import { latexReadFoundNothing } from "./prepareLatexDocument";
 import { checkpointVisualDraft, confirmVisualDraft } from "./visualDrafts";
 import {
   createLatexEditorSourceSnapshot,
@@ -265,12 +266,15 @@ function ProjectFileSession(props: {
             : gt`Could not open ${{ path }}.`))
         : query.error;
 
-  // A session's own draft of a deleted file still counts as its text. A declarations file
-  // that cannot be read only leaves its declarations unknown.
+  // A session's own draft of a deleted file still counts as its text. A file the system says
+  // is not there, such as one of the TeX distribution's own, keeps its include in place; other
+  // read failures stay errors. A declarations file that cannot be read only leaves its
+  // declarations unknown.
   const absent =
     !selected &&
     snapshot === null &&
     (query.isMissing === true ||
+      latexReadFoundNothing(query.readError, { cwd, relativePath: path }) ||
       (props.declarationsOnly && query.error !== null && query.authoritativeData === null));
   const { pending, failure, reported, update } = props;
   const isPending = snapshot?.pending ?? false;

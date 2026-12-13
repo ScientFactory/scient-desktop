@@ -12,9 +12,38 @@ import { createMarkdownPersistenceTransport } from "../markdownEditor/persistenc
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
-import { documentCurrentMissingReview } from "../markdownEditor/persistence/documentFailureReason";
+import { ProjectReadFileError } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
+
+const isReadFailure = Schema.is(ProjectReadFileError);
+
+/**
+ * Whether a failed read says nothing exists at this path. TeX finds no such file either, so its
+ * include stays in place; a refused or failed read of a file that is there is another error.
+ */
+export function latexReadFoundNothing(
+  error: unknown,
+  target: { readonly cwd: string; readonly relativePath: string },
+): boolean {
+  const failures = Cause.isCause(error)
+    ? error.reasons.map((reason) => (reason._tag === "Fail" ? reason.error : null))
+    : [error];
+  return (
+    failures.length > 0 &&
+    failures.every(
+      (failure) =>
+        isReadFailure(failure) &&
+        failure.failure === "operation_failed" &&
+        failure.reason === "not_found" &&
+        failure.operation !== "realpath-workspace-root" &&
+        failure.cwd === target.cwd &&
+        failure.relativePath === target.relativePath,
+    )
+  );
+}
 
 interface PreparationOptions {
   readonly selected?: MarkdownPersistenceLease;
@@ -102,8 +131,7 @@ export async function prepareLatexDocument(
           try {
             disk = await read(file);
           } catch (error) {
-            if (path === target.relativePath || !documentCurrentMissingReview(error, file))
-              throw error;
+            if (path === target.relativePath || !latexReadFoundNothing(error, file)) throw error;
             absent.add(path);
             return;
           }

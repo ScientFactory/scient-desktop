@@ -20,7 +20,9 @@ const { analyticsBegin, analyticsFinish } = vi.hoisted(() => {
 });
 vi.mock("~/scient/analytics/client", () => ({ beginScientUiOperation: analyticsBegin }));
 
-const { disk, optimistic, visual, saveProject, projectState } = vi.hoisted(() => ({
+const { disk, denied, optimistic, visual, saveProject, projectState } = vi.hoisted(() => ({
+  // Files that are there but the workspace may not read.
+  denied: new Set<string>(),
   // Text another editor holds for a file and has not saved yet.
   optimistic: new Map<string, string>(),
   projectState: {
@@ -59,14 +61,16 @@ vi.mock("~/components/files/projectFilesQueryState", async () => {
   return {
     useProjectFileQuery: (_environment: unknown, cwd: string, file: string, enabled: boolean) => {
       const onDisk = enabled ? disk.get(file) : undefined;
-      // A file that is not there fails its read, as the server reports it: proven missing.
-      if (enabled && onDisk === undefined) {
+      // A file that is not there, or one it may not read, fails its read as the server reports
+      // it, from a host that cannot also prove the absence race-free.
+      if (enabled && (onDisk === undefined || denied.has(file))) {
         const readError = new ProjectReadFileError({
           cwd,
           relativePath: file,
           failure: "operation_failed",
-          reason: "not_found",
-          currentMissing: true,
+          operation: "realpath-target",
+          reason: onDisk === undefined ? "not_found" : "permission_denied",
+          osErrorCode: onDisk === undefined ? "ENOENT" : "EACCES",
         });
         return {
           data: null,
@@ -312,6 +316,7 @@ describe("retiring the project's recovery copy", () => {
     localStorage.clear();
     clearVisualDraft(KEY);
     disk.clear();
+    denied.clear();
     optimistic.clear();
     visual.props = null;
     _fixture.containers = [];
@@ -1125,6 +1130,40 @@ describe("retiring the project's recovery copy", () => {
       expect(accepted).toBe(false);
       expect(chapter.getSnapshot().draftSource).toBe("Chapter text, from its own tab.\n");
     });
+  });
+
+  it("opens around a chapter that is not there and a file of the TeX distribution", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe and the lab manual's `\input epsf`: TeX's own epsf.tex is not a file
+    // of the project. Both commands stay in place; the rest of the document opens.
+    const root = tex("\\input epsf\nBefore.\n\n\\input{gone}\n\n\\input{chapter}\n\nAfter.");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("chapter.tex", { source: "Chapter.\n", revision: "c1" });
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    expect(visual.props?.source).toBe(root.replace("\\input{chapter}", "Chapter.\n"));
+    expect(visual.props?.disabled).toBe(false);
+    expect(visual.props?.sourceError).toBeNull();
+  });
+
+  it("still reports a chapter it may not read", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const root = tex("Before.\n\n\\input{locked}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("locked.tex", { source: "Locked.\n", revision: "l1" });
+    denied.add("locked.tex");
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    expect(visual.props).toBeNull();
+    expect(document.querySelector(".scient-latex-placeholder")?.textContent).toContain(
+      "locked.tex",
+    );
   });
 
   it("still saves and builds after an include is removed", async () => {

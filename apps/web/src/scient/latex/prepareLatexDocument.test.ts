@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   MarkdownPersistenceRegistry,
@@ -29,12 +29,22 @@ function setup(initial: Record<string, string>) {
   const disk = new Map(Object.entries(initial));
   const writes: string[] = [];
   const fail = new Set<string>();
+  const denied = new Set<string>();
   const readGate = new Map<string, Promise<void>>();
   const writeGate = new Map<string, () => Promise<void>>();
   const read = async (file: MarkdownPersistenceTarget) => {
     await readGate.get(file.relativePath);
     const source = disk.get(file.relativePath);
-    if (source === undefined) throw new Error(`Missing ${file.relativePath}`);
+    // As the server reports it: a file that is not there, or one it may not read.
+    if (source === undefined || denied.has(file.relativePath))
+      throw new ProjectReadFileError({
+        cwd: file.cwd,
+        relativePath: file.relativePath,
+        failure: "operation_failed",
+        operation: "realpath-target",
+        reason: source === undefined ? "not_found" : "permission_denied",
+        osErrorCode: source === undefined ? "ENOENT" : "EACCES",
+      });
     return { source, revision: revision(source) };
   };
   const registry = new MarkdownPersistenceRegistry({
@@ -66,7 +76,19 @@ function setup(initial: Record<string, string>) {
     optimistic: (file: MarkdownPersistenceTarget) => optimistic.get(file.relativePath) ?? null,
   };
   const open = (path: string) => registry.open({ ...target, relativePath: path });
-  return { disk, writes, fail, readGate, writeGate, registry, inputs, optimistic, options, open };
+  return {
+    disk,
+    writes,
+    fail,
+    denied,
+    readGate,
+    writeGate,
+    registry,
+    inputs,
+    optimistic,
+    options,
+    open,
+  };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -107,6 +129,19 @@ describe("document preparation without a mounted Visual editor", () => {
     if (result.ok) expect(result.revisions.has("chapter.tex")).toBe(true);
     root.release();
     chapter.release();
+  });
+
+  it("prepares around a chapter that is not there but stops at one it may not read", async () => {
+    // The review's probe, on a host that cannot also prove the absence race-free.
+    const h = setup({ "main.tex": "Before.\n\n\\input{gone}\n\n\\input{locked}\n\nAfter." });
+    h.disk.set("locked.tex", "Locked.");
+    h.denied.add("locked.tex");
+    const blocked = await prepareLatexDocument(target, h.options);
+    expect(blocked.ok).toBe(false);
+    h.denied.clear();
+    const prepared = await prepareLatexDocument(target, h.options);
+    expect(prepared.ok).toBe(true);
+    if (prepared.ok) expect([...prepared.revisions.keys()]).toEqual(["main.tex", "locked.tex"]);
   });
 
   it("ignores unrelated dirty files but refuses a failed included save", async () => {
