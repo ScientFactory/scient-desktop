@@ -173,7 +173,7 @@ export function latexListLabelStyle(source: string): Record<string, string> {
         }
     }
     for (let level = 0; level < 4; level++) {
-      const template = labels[kind][level];
+      const template = labels[kind][level] ?? null;
       const standard = template === STANDARD[kind][level] && !sourceOwned[kind][level];
       if (standard && (counters === LATIN || (kind === "itemize" && standardBullets))) continue;
       const content =

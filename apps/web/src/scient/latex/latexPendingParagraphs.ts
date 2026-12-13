@@ -1,10 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
 
 interface BlockLike {
-  readonly type?: string | { readonly name: string };
-  readonly attrs?: Record<string, unknown> | null;
+  readonly type?: string | { readonly name: string } | undefined;
+  readonly attrs?: Record<string, unknown> | null | undefined;
   readonly content?: unknown;
-  readonly childCount?: number;
+  readonly childCount?: number | undefined;
 }
 
 const typeName = (node: BlockLike) =>
@@ -18,7 +18,7 @@ const isEmptyParagraph = (node: BlockLike) =>
  * kept in the live editor only, at its place, and written once it has content. An empty
  * paragraph the source has (an authored `\par`) is the source's, claimed once by its id.
  */
-export function latexPendingParagraphs(
+function latexPendingParagraphs(
   live: readonly BlockLike[],
   projected: readonly JSONContent[],
 ): boolean[] {
