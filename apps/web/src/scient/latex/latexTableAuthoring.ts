@@ -904,9 +904,16 @@ export function editLatexTable(
         const at = shape.spec.from + (before ? column.from : column.to);
         patches.push({ from: at, to: at, value: "l" });
         for (const row of rows) {
+          // The new separator goes next to the cell text, not into its spacing or comment.
           const cell = row.cells[index]!;
-          const at = before ? cell.from : cell.to;
-          patches.push({ from: at, to: at, value: " & " });
+          const text = source.slice(cell.from, cell.to);
+          const start = cell.from + /^\s*/u.exec(text)![0].length;
+          const end = cell.to - /(?:\s|(?<!\\)%[^\r\n]*)*$/u.exec(text)![0].length;
+          patches.push(
+            before
+              ? { from: start, to: start, value: "& " }
+              : { from: Math.max(start, end), to: Math.max(start, end), value: " & " },
+          );
         }
       } else if (action.operation === "delete") {
         if (columns.length <= 1) return fail("Keep at least one column.");

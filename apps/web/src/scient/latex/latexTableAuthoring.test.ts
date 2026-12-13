@@ -575,3 +575,63 @@ describe("long and wide tables", () => {
     }
   });
 });
+
+describe("row and column controls on an imported grid", () => {
+  const body = [
+    "\\begin{tabular}{l r}",
+    "\\hline",
+    "  A & 1\\\\[2pt] % first",
+    "  B & 2\\\\",
+    "\\hline",
+    "\\end{tabular}",
+  ];
+  const at = (row: number, column: number) => ({
+    firstRow: row,
+    lastRow: row,
+    firstColumn: column,
+    lastColumn: column,
+  });
+  it.each(["\n", "\r\n"])("changes only the cells, separators and letters it must (%j)", (eol) => {
+    const source = document(body.join(eol), "", eol);
+    const grid = (lines: string[]) => document(lines.join(eol), "", eol);
+    expect(control(source, { kind: "column-structure", operation: "insert-after" })).toBe(
+      grid([
+        "\\begin{tabular}{ll r}",
+        "\\hline",
+        "  A &  & 1\\\\[2pt] % first",
+        "  B &  & 2\\\\",
+        "\\hline",
+        "\\end{tabular}",
+      ]),
+    );
+    expect(control(source, { kind: "column-structure", operation: "delete" }, at(0, 1))).toBe(
+      grid([
+        "\\begin{tabular}{l }",
+        "\\hline",
+        "  A \\\\[2pt] % first",
+        "  B \\\\",
+        "\\hline",
+        "\\end{tabular}",
+      ]),
+    );
+    expect(control(source, { kind: "row", operation: "next" })).toBe(
+      grid([
+        "\\begin{tabular}{l r}",
+        "\\hline",
+        "  B & 2\\\\[2pt] % first",
+        "  A & 1\\\\",
+        "\\hline",
+        "\\end{tabular}",
+      ]),
+    );
+    expect(control(source, { kind: "row", operation: "delete" }, at(1, 0))).toBe(
+      grid([
+        "\\begin{tabular}{l r}",
+        "\\hline",
+        "  A & 1\\\\[2pt] % first",
+        "\\hline",
+        "\\end{tabular}",
+      ]),
+    );
+  });
+});

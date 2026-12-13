@@ -341,7 +341,11 @@ import { LatexLayoutControls } from "./LatexLayoutControls";
 import { LatexCodeControls } from "./LatexCodeControls";
 import { LatexListControls } from "./LatexListControls";
 import { renameLatexLabel } from "./latexLabelAuthoring";
-import { editLatexTable, latexTableRulePresentation } from "./latexTableAuthoring";
+import {
+  editLatexTable,
+  latexTableRulePresentation,
+  latexTableStructureEditable,
+} from "./latexTableAuthoring";
 import {
   LatexAuthoringContext,
   LatexDocumentAuthoring,
@@ -3410,8 +3414,46 @@ function LatexRichPreviewView({
       );
     } else field.focus({ preventScroll: true });
   };
+  /**
+   * A grid whose rows and columns the source reader can address changes through
+   * source patches, so its rules, spacing, comments and other cells keep their
+   * bytes. Returns null when the grid needs the attribute path instead.
+   */
+  const narrowTableStructure = (
+    kind: "row" | "column-structure",
+    operation: "insert-before" | "insert-after" | "delete" | "previous" | "next",
+    row: number,
+    column: number,
+  ) => {
+    const position = getPos();
+    const current = typeof position === "number" ? editor.state.doc.nodeAt(position) : null;
+    const source = current?.type === node.type ? serializeLatexVisualBlock(current.toJSON()) : null;
+    if (!editorEditable || !tableEditable || !source || !latexTableStructureEditable(source))
+      return null;
+    const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
+    const check = editLatexTable(source, bounds, { kind, operation });
+    if ("error" in check) {
+      // A grid Visual wrote itself (column modifiers, flexible widths) keeps the attribute path.
+      if (tableStructureEditable) return null;
+      authoring.reportError?.(check.error);
+      return false;
+    }
+    if (!authoring.prepare()) return false;
+    const error = editLatexObjectSource(editor, getPos(), authoring.source, (value) =>
+      editLatexTable(value, bounds, { kind, operation }),
+    );
+    authoring.reportError?.(error);
+    return error === null;
+  };
   const addTableRow = (afterRow?: number) => {
     const after = afterRow ?? selectedCell.row;
+    const narrow = narrowTableStructure("row", "insert-after", after, selectedCell.column);
+    if (narrow !== null) {
+      if (!narrow) return;
+      setSelectedCell({ row: after + 1, column: 0 });
+      focusTableCell(after + 1, 0);
+      return;
+    }
     if (!editorEditable || !tableStructureEditable || rows.length === 0) return;
     const insertion = Math.min(rows.length, Math.max(0, after + 1));
     const nextRows = rows.map((row) => [...row]);
@@ -3427,8 +3469,17 @@ function LatexRichPreviewView({
     focusTableCell(insertion, 0);
   };
   const removeTableRow = () => {
-    if (!tableStructureEditable || rows.length <= 1) return;
+    if (rows.length <= 1) return;
     const row = Math.min(selectedCell.row, rows.length - 1);
+    const narrow = narrowTableStructure("row", "delete", row, selectedCell.column);
+    if (narrow !== null) {
+      if (!narrow) return;
+      const next = { row: Math.min(row, rows.length - 2), column: selectedCell.column };
+      setSelectedCell(next);
+      focusTableCell(next.row, next.column);
+      return;
+    }
+    if (!tableStructureEditable) return;
     const nextRows = rows.filter((_, index) => index !== row);
     const nextRowIds = rowIds.filter((_, index) => index !== row);
     const nextSelection = { row: Math.min(row, nextRows.length - 1), column: selectedCell.column };
@@ -3438,6 +3489,18 @@ function LatexRichPreviewView({
   };
   const addTableColumn = (afterColumn?: number) => {
     const after = afterColumn ?? selectedCell.column;
+    const narrow = narrowTableStructure(
+      "column-structure",
+      "insert-after",
+      selectedCell.row,
+      after,
+    );
+    if (narrow !== null) {
+      if (!narrow) return;
+      setSelectedCell({ row: selectedCell.row, column: after + 1 });
+      focusTableCell(selectedCell.row, after + 1);
+      return;
+    }
     if (!tableStructureEditable || rows.length === 0) return;
     const insertion = Math.min(rows[0]!.length, Math.max(0, after + 1));
     const nextRows = rows.map((row) => {
@@ -3461,10 +3524,18 @@ function LatexRichPreviewView({
     focusTableCell(selectedCell.row, insertion);
   };
   const removeTableColumn = () => {
-    if (!tableStructureEditable) return;
     const width = rows[0]?.length ?? 0;
     if (width <= 1) return;
     const column = Math.min(selectedCell.column, width - 1);
+    const narrow = narrowTableStructure("column-structure", "delete", selectedCell.row, column);
+    if (narrow !== null) {
+      if (!narrow) return;
+      const next = { row: selectedCell.row, column: Math.min(column, width - 2) };
+      setSelectedCell(next);
+      focusTableCell(next.row, next.column);
+      return;
+    }
+    if (!tableStructureEditable) return;
     const nextRows = rows.map((row) => row.filter((_, index) => index !== column));
     const nextColumnIds = columnIds.filter((_, index) => index !== column);
     const nextAlignments = columnAlignments.filter((_, index) => index !== column);
@@ -3481,10 +3552,22 @@ function LatexRichPreviewView({
     focusTableCell(nextSelection.row, nextSelection.column);
   };
   const moveTableRow = (direction: -1 | 1) => {
-    if (!tableStructureEditable) return;
     const from = selectedCell.row;
     const to = from + direction;
     if (to < 0 || to >= rows.length) return;
+    const narrow = narrowTableStructure(
+      "row",
+      direction < 0 ? "previous" : "next",
+      from,
+      selectedCell.column,
+    );
+    if (narrow !== null) {
+      if (!narrow) return;
+      setSelectedCell({ row: to, column: selectedCell.column });
+      focusTableCell(to, selectedCell.column);
+      return;
+    }
+    if (!tableStructureEditable) return;
     const nextRows = rows.map((row) => [...row]);
     const nextRowIds = [...rowIds];
     [nextRows[from], nextRows[to]] = [nextRows[to]!, nextRows[from]!];
@@ -3494,11 +3577,23 @@ function LatexRichPreviewView({
     focusTableCell(to, selectedCell.column);
   };
   const moveTableColumn = (direction: -1 | 1) => {
-    if (!tableStructureEditable) return;
     const from = selectedCell.column;
     const to = from + direction;
     const width = rows[0]?.length ?? 0;
     if (to < 0 || to >= width) return;
+    const narrow = narrowTableStructure(
+      "column-structure",
+      direction < 0 ? "previous" : "next",
+      selectedCell.row,
+      from,
+    );
+    if (narrow !== null) {
+      if (!narrow) return;
+      setSelectedCell({ row: selectedCell.row, column: to });
+      focusTableCell(selectedCell.row, to);
+      return;
+    }
+    if (!tableStructureEditable) return;
     const nextRows = rows.map((row) => {
       const next = [...row];
       [next[from], next[to]] = [next[to]!, next[from]!];
