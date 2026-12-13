@@ -313,3 +313,61 @@ describe("author text", () => {
     );
   });
 });
+
+describe("abstract and keyword forms", () => {
+  const keywordsOf = (source: string) =>
+    all(source).find((node) => node.attrs?.environment === "keywords")!;
+
+  it("draws the command form of an abstract and edits only its text", () => {
+    const body =
+      "\\title{T}\n\\abstract{Objects are occluded, front--back. % note\n We test $x$.}\n\n\\keywords{vision, occlusion}\n\n\\maketitle\nBody.";
+    bothEndings(body, (body) => {
+      const source = document(body, "sn-jnl");
+      const abstract = all(source).find((node) => node.attrs?.environment === "abstract")!;
+      expect(abstract.type).toBe("latexScientific");
+      expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
+      expect(
+        edit(source, (doc) => {
+          const run = nodes(doc).find((node) => node.text?.startsWith("Objects"))!;
+          run.text = run.text!.replace("Objects", "Most objects");
+        }),
+      ).toBe(document(body.replace("{Objects", "{Most objects"), "sn-jnl"));
+    });
+  });
+
+  it("draws Elsevier and IEEE keyword environments as a keyword line", () => {
+    const elsevier = document(
+      "\\begin{keyword}\nECG \\sep calibration \\MSC[2020] 92C55 \\sep 68T07\n\\end{keyword}",
+      "elsarticle",
+    );
+    expect(keywordsOf(elsevier).attrs?.body).toBe("ECG, calibration, MSC: 92C55, 68T07");
+    expect(keywordsOf(elsevier).attrs?.sourceMeta).toBeUndefined();
+    const body =
+      "\\begin{IEEEkeywords}\n  energy harvesting, duty cycling\n\\end{IEEEkeywords}\nBody.";
+    bothEndings(body, (body) => {
+      const source = document(body, "IEEEtran");
+      expect(keywordsOf(source).attrs?.body).toBe("energy harvesting, duty cycling");
+      expect(
+        edit(source, (doc) => {
+          nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body =
+            "energy harvesting, duty cycling, sensors";
+        }),
+      ).toBe(
+        document(
+          body
+            .replace("cycling\n", "cycling, sensors\n")
+            .replace("cycling\r\n", "cycling, sensors\r\n"),
+          "IEEEtran",
+        ),
+      );
+    });
+  });
+
+  it("prints no date in a journal class unless one is declared", () => {
+    expect(title(document("\\title{T}\n\\maketitle", "acmart")).attrs?.dateMode).toBe("hidden");
+    expect(title(document("\\title{T}\n\\date{May 2026}\n\\maketitle", "acmart")).attrs?.date).toBe(
+      "May 2026",
+    );
+    expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.dateMode).toBe("default");
+  });
+});

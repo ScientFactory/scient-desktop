@@ -2856,9 +2856,16 @@ function titleMetadata(source: string, setupPreamble = "") {
     declared.length > 1 || (declared.length > 0 && author === null)
       ? declared.flatMap((declaration) => frontMatterEntry(declaration, marks) ?? [])
       : [];
+  // Journal classes print a date only when one is declared.
+  const undated =
+    /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:acmart|llncs|IEEEtran|elsarticle|cas-sc|cas-dc|revtex4(?:-\d)?|amsart|amsproc|svjour3|sn-jnl)\s*\}/u.test(
+      maskLatexSource(setupPreamble || preamble, { literals: true }),
+    );
   const dateMode =
     date === null
-      ? "default"
+      ? undated
+        ? "hidden"
+        : "default"
       : date.trim() === "\\today"
         ? "today"
         : date.trim() === ""
@@ -2943,20 +2950,38 @@ function anchorTitleBlock(blocks: LatexVisualSourceBlock[], source: string, setu
 /** A keyword list or acmart CCS concept as printed: separators as the classes set them. */
 function latexKeywordsText(value: string, name: string): string {
   const separated = value
-    .replace(/\\(?:and|sep)(?![A-Za-z@])/gu, "\u0000")
+    .replace(/\\and(?![A-Za-z@])/gu, "\u0000")
+    .replace(/\\sep(?![A-Za-z@])/gu, "\u0002")
+    .replace(/\\(MSC|PACS|JEL)(?![A-Za-z@])(?:\[[^\]]*\])?/gu, "\u0002$1:")
     .replace(/~/gu, name === "ccsdesc" ? "\u0001" : "~");
   const text = latexFrontMatterText(separated)
-    .replace(/\s*\u0000\s*/gu, name === "keywords" ? " · " : ", ")
+    .replace(/\s*\u0000\s*/gu, " · ")
+    .replace(/\s*\u0002\s*/gu, ", ")
     .replace(/\s*\u0001\s*/gu, " → ");
   return name === "ccsdesc" ? `• ${text}` : text;
 }
 
+/** A keyword environment's text, without the space around it: the range an edit may change. */
+function latexKeywordEnvironment(source: string) {
+  const opening = /^\\begin\{(keyword|keywords|IEEEkeywords)\}/u.exec(source);
+  const closing = opening && `\\end{${opening[1]}}`;
+  if (!opening || !closing || !source.endsWith(closing)) return null;
+  const inner = source.slice(opening[0].length, source.length - closing.length);
+  if (inner.includes(closing) || inner.includes(`\\begin{${opening[1]}}`)) return null;
+  const from = opening[0].length + /^\s*/u.exec(inner)![0].length;
+  const to = opening[0].length + inner.trimEnd().length;
+  return from <= to ? { from, to, value: source.slice(from, to) } : null;
+}
+
 function latexKeywordsSource(raw: string, text: string): string | null {
-  const at = raw.indexOf("\\keywords");
-  const command = at < 0 ? null : latexDocumentCommand(raw, at);
-  if (!command || metadataText(command.value) === null) return null;
-  const patched = patchedPlainFieldSource(command.value, text);
-  return patched === null ? null : raw.slice(0, command.from) + patched + raw.slice(command.to);
+  const leading = raw.length - raw.trimStart().length;
+  const environment = latexKeywordEnvironment(raw.trim());
+  const list = environment
+    ? { ...environment, from: environment.from + leading, to: environment.to + leading }
+    : latexDocumentCommand(raw, leading);
+  if (!list || metadataText(list.value) === null) return null;
+  const patched = patchedPlainFieldSource(list.value, text);
+  return patched === null ? null : raw.slice(0, list.from) + patched + raw.slice(list.to);
 }
 
 /** Restore the printed title without replacing existing document metadata. */
@@ -3139,6 +3164,22 @@ function parseDocumentFrontMatter(
             ? (keywords ?? latexKeywordsText(command.value, command.name))
             : "",
         ...(keywords !== null ? { sourceMeta: { bodyEditable: true } } : {}),
+        editable: true,
+      },
+    };
+  }
+  // Elsevier's and IEEE's keyword environments print a keyword line, like `\keywords`.
+  const keywordList = latexKeywordEnvironment(source.trim());
+  if (keywordList) {
+    const plain = metadataText(keywordList.value);
+    return {
+      type: "latexRichPreview",
+      attrs: {
+        kind: "documentCommand",
+        raw: source,
+        environment: "keywords",
+        body: plain ?? latexKeywordsText(keywordList.value, "keywords"),
+        ...(plain !== null ? { sourceMeta: { bodyEditable: true } } : {}),
         editable: true,
       },
     };
@@ -5174,6 +5215,23 @@ function parseTikzPreview(source: string, setup: LatexVisualSetup): JSONContent 
 }
 
 function scientificSourceRanges(source: string, setup: LatexVisualSetup) {
+  // The command form of an abstract (sn-jnl and many thesis classes): only its argument changes.
+  const command = /^\\abstract(?![A-Za-z@*])[\t ]*/u.exec(source);
+  if (command) {
+    const argument = latexSourceArgument(source, command[0].length);
+    if (!argument || argument.open !== command[0].length || source.slice(argument.end).trim())
+      return null;
+    const { from, to } = argument;
+    return {
+      environment: "abstract",
+      title: null,
+      titleRange: null,
+      openingTo: from,
+      from,
+      to,
+      command: true,
+    };
+  }
   const opening = /^\\begin\{([A-Za-z*]+)\}/u.exec(source);
   const environment = opening?.[1] ?? "";
   const declaration = setup.declarations.environments.get(environment);
@@ -5212,7 +5270,7 @@ function scientificSourceRanges(source: string, setup: LatexVisualSetup) {
   const from = titleRange?.end ?? opening[0].length;
   const to = source.lastIndexOf("\\end{" + environment + "}");
   if (to < from || source.slice(to + environment.length + 6).trim()) return null;
-  return { environment, title, titleRange, openingTo: opening[0].length, from, to };
+  return { environment, title, titleRange, openingTo: opening[0].length, from, to, command: false };
 }
 
 const scientificMathCommands = new Set([
@@ -11435,6 +11493,10 @@ function patchScientificStructure(
   const eol = block.source.includes("\r\n") ? "\r\n" : "\n";
   if (!originalBody.trim() && changedBody.trim() && !/[\r\n]$/u.test(changedBody))
     changedBody += eol;
+  if (ranges.command)
+    return environment === "abstract" && !title && next.attrs?.titleRemoved !== true
+      ? block.source.slice(0, ranges.from) + changedBody + block.source.slice(ranges.to)
+      : null;
   let head = block.source.slice(0, ranges.from);
   if (title !== (ranges.title?.display ?? "") || next.attrs?.titleRemoved === true) {
     if (ranges.titleRange && !title) {
