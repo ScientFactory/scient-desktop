@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexBlockSwitchRun } from "./latexBlockSwitches";
 import { latexContentWrapper } from "./latexContentLayouts";
+import { latexLanguageDirection } from "./latexLanguage";
 import { inlineLatexLiteral, LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
 
@@ -359,10 +360,19 @@ function definitionCode(
   return "plain";
 }
 
+/**
+ * Language passages belong to the direction adapter. One it does not open (an option form, an
+ * unknown language, a right-to-left language environment) stays source: a generic box would
+ * show it left to right.
+ */
+const LANGUAGE_ENVIRONMENTS = new Set(["otherlanguage", "english", "hebrew", "LTR", "RTL"]);
+
 /** True when a name belongs to another adapter or announces content that is not prose. */
 function latexEnvironmentIsOwned(environment: string): boolean {
   const name = environment.replace(/\*$/u, "");
   return (
+    LANGUAGE_ENVIRONMENTS.has(name) ||
+    latexLanguageDirection(name) === "rtl" ||
     OWNED_ENVIRONMENTS.has(name) ||
     OWNED_ENVIRONMENTS.has(environment) ||
     LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment) ||

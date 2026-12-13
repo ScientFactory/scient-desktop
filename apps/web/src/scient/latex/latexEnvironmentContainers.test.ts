@@ -541,3 +541,25 @@ describe("answers a class may hide", () => {
     }
   });
 });
+
+describe("language passages", () => {
+  it("never shows a language passage as a left-to-right box it cannot read", () => {
+    for (const body of [
+      "\\begin{otherlanguage}[variant=x]{arabic}\nKey\n\\end{otherlanguage}",
+      "\\begin{otherlanguage}{klingon}\nKey\n\\end{otherlanguage}",
+      "\\begin{arabic}\nKey\n\\end{arabic}",
+      "\\begin{RTL}[x]\nKey\n\\end{RTL}",
+    ]) {
+      const projection = projectLatexVisualDocument(document(body));
+      expect(containers(projection.content), body).toHaveLength(0);
+      expect(() => editText(projection.content, "Key", "New"), body).toThrow();
+    }
+    const pashto = projectLatexVisualDocument(
+      document("\\begin{otherlanguage}{pashto}\nپښتو\n\\end{otherlanguage}"),
+    );
+    expect(pashto.content.content![0]!.attrs?.layout).toMatchObject({
+      kind: "direction",
+      direction: "rtl",
+    });
+  });
+});

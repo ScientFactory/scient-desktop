@@ -63,6 +63,23 @@ describe("source language resolution", () => {
     ).toMatchObject({ direction: "rtl", language: null, paragraphDirection: "inherit" });
     expect(latexDirectionOpening(String.raw`\begin{otherlanguage}[variant=x]{german}`)).toBeNull();
   });
+  it("reads right-to-left names it knows and leaves unknown languages to Source", () => {
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}{pashto}`)?.layout).toMatchObject({
+      direction: "rtl",
+    });
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}{sindhi}`)?.layout).toMatchObject({
+      direction: "rtl",
+    });
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}{french}`)?.layout).toMatchObject({
+      direction: "ltr",
+    });
+    for (const opening of [
+      String.raw`\begin{otherlanguage}{klingon}`,
+      String.raw`\begin{otherlanguage}{kurdish}`,
+      String.raw`\begin{otherlanguage}[variant=x]{arabic}`,
+    ])
+      expect(latexDirectionOpening(opening), opening).toBeNull();
+  });
   it.each([String.raw`\usepackage{babel}`, String.raw`\usepackage[french]{babel}`])(
     "reports unresolved or unsupported setup: %s",
     (source) => {

@@ -163,11 +163,41 @@ const RIGHT_TO_LEFT_LANGUAGES = new Set([
   "farsi",
   "persian",
   "urdu",
+  "pashto",
+  "sindhi",
   "syriac",
   "yiddish",
   "divehi",
+  "dhivehi",
   "uyghur",
+  "uighur",
+  "centralkurdish",
+  "sorani",
 ]);
+
+/** Babel and Polyglossia names of languages written left to right. */
+const LEFT_TO_RIGHT_LANGUAGES = new Set(
+  [
+    "english american british USenglish UKenglish canadian australian newzealand",
+    "french francais acadian canadien german ngerman austrian naustrian swissgerman",
+    "nswissgerman spanish catalan italian portuguese portuges brazilian brazil dutch",
+    "afrikaans danish swedish norsk norwegian nynorsk finnish icelandic faroese polish",
+    "czech slovak slovene slovenian croatian bosnian serbian serbianc russian ukrainian",
+    "belarusian bulgarian macedonian greek polutonikogreek latin romanian hungarian magyar",
+    "turkish estonian latvian lithuanian irish scottish welsh breton basque galician",
+    "esperanto interlingua indonesian bahasa malay vietnamese albanian armenian georgian",
+    "hindi bengali tamil telugu marathi sanskrit thai mongolian kazakh",
+  ].flatMap((line) => line.split(" ")),
+);
+
+/**
+ * The direction a named language is written in, or null when Visual does not know the name
+ * or the script it uses (Kurdish and Punjabi are written in more than one).
+ */
+export function latexLanguageDirection(language: string): LatexTextDirection | null {
+  if (RIGHT_TO_LEFT_LANGUAGES.has(language)) return "rtl";
+  return LEFT_TO_RIGHT_LANGUAGES.has(language) ? "ltr" : null;
+}
 
 export function latexDirectionOpening(source: string, setup?: LatexLanguageSetup) {
   const opening = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(source);
@@ -180,14 +210,15 @@ export function latexDirectionOpening(source: string, setup?: LatexLanguageSetup
     tagged ?? (environment === "english" || environment === "hebrew" ? environment : null);
   let rightToLeft = environment === "RTL";
   if (environment.startsWith("otherlanguage")) {
-    // Any named language sets the passage's direction; only English and Hebrew also choose
-    // Visual's language styling.
-    const argument = /^\s*\{([a-z]+)\}/u.exec(source.slice(from));
-    if (!argument) return null;
+    // A known language sets the passage's direction; only English and Hebrew also choose
+    // Visual's language styling. An unknown name or an option form stays source.
+    const argument = /^\s*\{([A-Za-z]+)\}/u.exec(source.slice(from));
+    const named = argument && latexLanguageDirection(argument[1]!);
+    if (!argument || !named) return null;
     language = ["english", "hebrew"].includes(argument[1]!)
       ? (argument[1] as LatexWritingLanguage)
       : null;
-    rightToLeft = RIGHT_TO_LEFT_LANGUAGES.has(argument[1]!);
+    rightToLeft = named === "rtl";
     from += argument[0].length;
   }
   // Options and uncommon variants stay source-owned rather than being silently dropped.

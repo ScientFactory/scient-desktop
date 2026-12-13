@@ -340,8 +340,9 @@ Babel or Polyglossia in the document root. Hebrew documents use right-to-left
 flow; formulas and source fields retain left-to-right entry. Supported English,
 Hebrew, LTR and RTL environments and inline language switches remain editable,
 including `\textenglish`, `\texthebrew`, `\LR`, `\RL` and
-`\foreignlanguage`. An `otherlanguage` passage in any language reads in that
-language's direction. Existing language wrappers survive supported edits.
+`\foreignlanguage`. An `otherlanguage` passage in a common language reads in
+that language's direction; one in a language Visual does not recognise, or with
+options, stays as source. Existing language wrappers survive supported edits.
 In Visual, **Text > Direction** offers compact **LTR** and **RTL** controls for
 the current paragraph or selected paragraphs. They save explicit `LTR`/`RTL`
 environments, preserving inline formatting and math, and support Undo. Existing
