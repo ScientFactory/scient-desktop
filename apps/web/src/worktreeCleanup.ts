@@ -53,7 +53,7 @@ export function formatWorktreePathForDisplay(worktreePath: string): string {
       .replace(/[\\/]+$/, "")
       .split(/[\\/]/)
       .at(-1) ?? "";
-  if (literalName.trim().length > 0 && literalName !== literalName.trim()) {
+  if (literalName.length > 0 && literalName !== literalName.trim()) {
     return JSON.stringify(literalName);
   }
   // SCIENT-FORK:END

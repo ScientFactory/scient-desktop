@@ -4,6 +4,9 @@ import {
   GitRefName,
   NonNegativeInt,
   ModelSelection,
+  // SCIENT-FORK:START — literal worktree paths for `scient_thread_launch`.
+  NonBlankString,
+  // SCIENT-FORK:END
   PROJECT_TRACKED_FOLDERS_MAX,
   TrimmedNonEmptyString,
   ThreadId,
@@ -143,7 +146,9 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
-    worktreePath: TrimmedNonEmptyString,
+    // SCIENT-FORK:START — keep edge whitespace: `feature ` and `feature` are different checkouts.
+    worktreePath: NonBlankString,
+    // SCIENT-FORK:END
     branch: Schema.optional(GitRefName),
   }),
   Schema.Struct({

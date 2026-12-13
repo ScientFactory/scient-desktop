@@ -79,5 +79,6 @@ describe("formatWorktreePathForDisplay with edge whitespace", () => {
     expect(formatWorktreePathForDisplay("/tmp/repo/worktrees/ feature/")).toBe('" feature"');
     expect(formatWorktreePathForDisplay("/tmp/repo/worktrees/feature")).toBe("feature");
     expect(formatWorktreePathForDisplay("C:\\repo\\feature\\")).toBe("feature");
+    expect(formatWorktreePathForDisplay("/tmp/repo/ ")).toBe('" "');
   });
 });
