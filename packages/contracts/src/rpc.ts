@@ -76,6 +76,9 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
+  // SCIENT-FORK:START — literal folder paths.
+  NonBlankString,
+  // SCIENT-FORK:END
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
@@ -2300,7 +2303,9 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
 export const ThreadWorkspaceDestination = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
-  Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
+  // SCIENT-FORK:START — a picked folder moves the thread to that exact folder.
+  Schema.Struct({ type: Schema.Literal("directory"), path: NonBlankString }),
+  // SCIENT-FORK:END
   Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
@@ -2310,7 +2315,9 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
   }),
-  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  // SCIENT-FORK:START — report the folder the thread now works in, as is.
+  success: Schema.Struct({ projectId: ProjectId, cwd: NonBlankString }),
+  // SCIENT-FORK:END
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 

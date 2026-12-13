@@ -230,8 +230,16 @@ it("keeps a merge and a review on the head the reader was shown until they load 
       call?.input?.[key] === undefined ? [] : [call.input.expectedHeadSha],
     );
   const merge = async () => {
-    await screen.getByRole("button", { name: "Squash and merge" }).click();
-    await screen.getByRole("button", { name: "Confirm merge?" }).click();
+    // SCIENT-FORK:START — exercise the head pin without a browser round trip while armed.
+    // Blur and expiry disarm the button. The inline confirmation tests cover pointer interaction.
+    const button = screen.getByRole("button", { name: "Squash and merge" });
+    await expect.element(button).toBeVisible();
+    await expect.element(button).toBeEnabled();
+    await act(() => (button.element() as HTMLButtonElement).click());
+    const confirm = screen.getByRole("button", { name: "Confirm merge?" });
+    await expect.element(confirm).toBeVisible();
+    await act(() => (confirm.element() as HTMLButtonElement).click());
+    // SCIENT-FORK:END
   };
   shown.detail = at("shown-head");
   await using screen = await render(panel());

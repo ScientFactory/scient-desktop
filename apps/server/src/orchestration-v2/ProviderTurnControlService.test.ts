@@ -237,6 +237,8 @@ function layerSessions(
       isLive: (providerSessionId) => Effect.succeed(providerSessionId === liveSessionId),
       close: () => Effect.void,
       closeInstance: () => Effect.void,
+      // SCIENT-FORK: a runtime switch closes only idle sessions.
+      closeIdleInstance: () => Effect.succeed(true),
       release: () => Effect.void,
       detach: () => Effect.void,
       otherWorkingThreads: () => Effect.succeed([]),

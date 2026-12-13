@@ -27458,14 +27458,14 @@
   "848e07bb9189d78f": "Change WhatsApp chat",
   "aa39c8d4b0caedfb": "Previous",
   "77970bbb6c1a1f71": "No conversations found in this project.",
-  "256b4c364c7b6d6b": [
-    "Start with ",
+  "6b991b7bc6922a8d": [
+    "Type ",
     {
       "t": "code",
       "i": 1,
       "c": "@scient"
     },
-    " in any chat. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+    " anywhere in your message. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
   ],
   "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
   "7636e9a52c29e8f9": "New Scient group",
@@ -29127,6 +29127,7 @@
   "c9cdbc748c8d449d": "LaTeX source",
   "2d965371eaedac34": "Piece LaTeX source",
   "3971c73393320e73": "Edit LaTeX",
+  "c1254669e7a88cc8": "Open Source",
   "aba29e77e52bca46": "Delete",
   "2feeaccfcd58f174": "Apply LaTeX",
   "20fb23799e650341": "Resize LaTeX code editor",
@@ -29461,7 +29462,6 @@
   "85f8175194879dd6": "Find and replace",
   "b0218088cb0cf61f": "Keyboard shortcuts",
   "183fcf8fcef93367": "Document title",
-  "c1254669e7a88cc8": "Open Source",
   "650649009afdeb2b": "Keep draft",
   "d564d14b56f64e7e": "Document",
   "26397f57054a529f": "Outline",
@@ -31946,11 +31946,6 @@
   "e208a786a0f92040": "Oh My Pi has no models yet. Add a custom model, or sign in to a model provider in Oh My Pi.",
   "20d7e00212e21868": "Available when this environment reconnects.",
   "623742aa7c2eb4d9": "Another provider update is being prepared.",
-  "110d08cbe7745719": "Updating provider…",
-  "74068c891f69ff47": [["provider"], " is updating."],
-  "38547928dd8642e4": "Provider is updating.",
-  "780e9dc7f83b60a1": [["provider"], " update in progress"],
-  "480ceea3d1c17cc1": "Provider update in progress",
   "1d4ed7b19f389559": "Open the sign-in page to continue.",
   "0107d298c7f7b49e": "Opening the sign-in page in your browser…",
   "1d83cd0ea6c6baf8": "Could not prepare recording context.",
