@@ -97,16 +97,37 @@ const BEAMER_STATEMENTS = [
   "solution",
 ];
 
+/** Beamer's named ratios; any other `aspectratio=<digits>` is the leading digits to the last one. */
 const ASPECT_RATIOS: Readonly<Record<string, string>> = {
-  "2013": "2.013 / 1",
+  "2013": "20 / 13",
   "1610": "16 / 10",
   "169": "16 / 9",
   "149": "14 / 9",
-  "141": "1.41 / 1",
+  "141": "420.95 / 297.64",
   "54": "5 / 4",
   "43": "4 / 3",
   "32": "3 / 2",
 };
+
+function aspectRatio(value: string | undefined): string {
+  if (!value) return "4 / 3";
+  if (ASPECT_RATIOS[value]) return ASPECT_RATIOS[value];
+  const width = Number(value.slice(0, -1)),
+    height = Number(value.slice(-1));
+  return width > 0 && height > 0 ? `${width} / ${height}` : "4 / 3";
+}
+
+/** A beamerposter page: landscape A0 unless the options say otherwise; `size=custom` sets both sides. */
+function posterAspect(options: string): string {
+  const value = (key: string) =>
+    [...options.matchAll(new RegExp(`(?:^|,)\\s*${key}\\s*=\\s*([^,]*)`, "gu"))]
+      .at(-1)?.[1]
+      ?.trim();
+  const width = Number(value("width")),
+    height = Number(value("height"));
+  if (value("size") === "custom" && width > 0 && height > 0) return `${width} / ${height}`;
+  return value("orientation") === "portrait" ? "1 / 1.414" : "1.414 / 1";
+}
 
 const TITLE_FIELDS = ["title", "subtitle", "author", "institute", "date"] as const;
 
@@ -380,24 +401,16 @@ export function latexBeamerSetup(
     beamerClass ||
     /\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\bbeamerarticle\b/u.test(masked) ||
     (!documentClass && /\\begin\{frame\}|\\frame(?![A-Za-z@])|\\frametitle\b/u.test(masked));
-  let aspect = "4 / 3";
+  // The last `aspectratio` option is the one Beamer keeps.
   const ratio = classOptions
     .map((option) => /^aspectratio\s*=\s*(\d+)$/u.exec(option)?.[1])
-    .find(Boolean);
-  if (ratio && ASPECT_RATIOS[ratio]) aspect = ASPECT_RATIOS[ratio];
-  if (poster) {
-    const options = latexSourceArgument(preamble, poster.index + "\\usepackage".length, "[", "]");
-    const value = (key: string) =>
-      new RegExp(`(?:^|,)\\s*${key}\\s*=\\s*([\\d.]+)`, "u").exec(options?.value ?? "")?.[1];
-    const width = Number(value("width")),
-      height = Number(value("height"));
-    aspect =
-      width > 0 && height > 0
-        ? `${width} / ${height}`
-        : /orientation\s*=\s*landscape/u.test(options?.value ?? "")
-          ? "1.414 / 1"
-          : "1 / 1.414";
-  }
+    .filter(Boolean)
+    .at(-1);
+  const aspect = poster
+    ? posterAspect(
+        latexSourceArgument(preamble, poster.index + "\\usepackage".length, "[", "]")?.value ?? "",
+      )
+    : aspectRatio(ratio);
   const frames = new Map<string, LatexFrameWrapper | null>([
     ["frame", null],
     ...latexFrameWrappers(preamble),

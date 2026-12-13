@@ -1082,3 +1082,29 @@ describe("contents as Beamer prints them", () => {
     expect(save(source, () => {})).toBe(source);
   });
 });
+
+describe("slide shapes as the PDF prints them", () => {
+  const aspect = (options = "", preamble = "") =>
+    slides(deck("\\begin{frame}Body\\end{frame}", preamble, options))[0]!.attrs?.layout.aspect;
+
+  it("reads Beamer's named ratios and the digits rule for others", () => {
+    expect(aspect("[aspectratio=2013]")).toBe("20 / 13");
+    expect(aspect("[aspectratio=11]")).toBe("1 / 1");
+    expect(aspect("[aspectratio=34]")).toBe("3 / 4");
+    expect(aspect("[aspectratio=916]")).toBe("91 / 6");
+    expect(aspect("[aspectratio=1610]")).toBe("16 / 10");
+    expect(aspect("[aspectratio=169,aspectratio=43]")).toBe("4 / 3");
+    expect(aspect("[aspectratio=1]")).toBe("4 / 3");
+    expect(aspect()).toBe("4 / 3");
+  });
+
+  it("opens a poster in landscape unless it says portrait", () => {
+    expect(aspect("", "\\usepackage{beamerposter}\n")).toBe("1.414 / 1");
+    expect(aspect("", "\\usepackage[size=a1]{beamerposter}\n")).toBe("1.414 / 1");
+    expect(aspect("", "\\usepackage[orientation=portrait]{beamerposter}\n")).toBe("1 / 1.414");
+    expect(aspect("", "\\usepackage[size=custom,width=120,height=72]{beamerposter}\n")).toBe(
+      "120 / 72",
+    );
+    expect(aspect("", "\\usepackage[width=120,height=72]{beamerposter}\n")).toBe("1.414 / 1");
+  });
+});
