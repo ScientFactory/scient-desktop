@@ -112,6 +112,7 @@ export function latexSelectedBlocksSource(
   let first: number | null = null;
   let last: number | null = null;
   let exact = true;
+  let whole = true;
   doc.forEach((node, position, index) => {
     const end = position + node.nodeSize;
     if (to <= position || from >= end) return;
@@ -119,9 +120,8 @@ export function latexSelectedBlocksSource(
     const inside = node.isTextblock ? 1 : 0;
     const block = projection.blocks[index];
     const signature = latexVisualNodeSignature(node.toJSON());
+    if (from > position + inside || to < end - inside) whole = false;
     if (
-      from > position + inside ||
-      to < end - inside ||
       !block ||
       latexVisualNodeSignature(block.node) !== signature ||
       latexVisualNodeSignature(block.sourceNode ?? block.node) !== signature ||
@@ -132,7 +132,18 @@ export function latexSelectedBlocksSource(
     last = index;
   });
   if (!exact || first === null || last === null) return null;
-  return source.slice(projection.blocks[first]!.from, projection.blocks[last]!.to);
+  if (whole) return source.slice(projection.blocks[first]!.from, projection.blocks[last]!.to);
+  // A whole box inside one unchanged block copies as the source that block read it from.
+  const box = doc.nodeAt(from);
+  const raw = box?.attrs.raw;
+  return first === last &&
+    box &&
+    from + box.nodeSize === to &&
+    protectedSource(box) &&
+    typeof raw === "string" &&
+    projection.blocks[first]!.source.includes(raw)
+    ? raw
+    : null;
 }
 
 /**

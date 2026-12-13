@@ -251,6 +251,33 @@ describe("generic environment container clipboard", () => {
   });
 });
 
+describe("nested environment container clipboard", () => {
+  it("copies a selected inner box as its exact source", async () => {
+    await using fixture = createFixture();
+    fixture.cleanup.defer(async () => {
+      await fixture.root.unmount();
+      fixture.container.remove();
+      clearVisualDraft(DRAFT);
+    });
+    // The review's probe: the copy lost the box and the macro, giving `Some  text.`.
+    const inner = "\\begin{widget}\nSome \\sample{x} text.\n\\end{widget}";
+    const original = `\\documentclass{article}\n\\newcommand{\\sample}[1]{Red: #1}\n\\begin{document}\n\\begin{widget}\nOutside.\n\n${inner}\n\\end{widget}\n\\end{document}\n`;
+    const mounted = await mountEditor(fixture, original);
+    const live = mounted.editor();
+    live.view.focus();
+    let box = -1;
+    live.state.doc.descendants((node, position) => {
+      if (node.type.name === "latexScientific") box = position;
+    });
+    live.view.dispatch(live.state.tr.setSelection(NodeSelection.create(live.state.doc, box)));
+    const data = new DataTransfer();
+    live.view.dom.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    expect(data.getData("text/plain")).toBe(inner);
+  });
+});
+
 function createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();
