@@ -112,10 +112,7 @@ exit "$(cat "$D/$K.exit" 2>/dev/null || echo 0)"
       return NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8").trim().split("\n") : [];
     },
     release: (key: string) => NodeFS.rmSync(NodePath.join(dir, `${key}.hold`), { force: true }),
-    // A released helper can still be exiting and writing calls.log or sync.ran as the folder goes,
-    // which fails the removal with ENOTEMPTY; Node retries that error for us.
-    cleanup: () =>
-      NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    cleanup: () => NodeFS.rmSync(dir, { recursive: true, force: true }),
   };
 }
 
@@ -468,14 +465,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
       ({ fake, storeDir }) =>
         Effect.gen(function* () {
           const service = yield* WhatsAppService;
-          yield* statusWhere((state) => state._tag === "Linked");
+          // Linked precedes the sync process. Let it finish writing its startup files before
+          // testing that a failed unlink leaves that connection running.
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
           const whatsappDir = NodePath.dirname(storeDir);
           NodeFS.chmodSync(whatsappDir, 0o555);
           const error = yield* Effect.flip(service.unlink).pipe(
             Effect.ensuring(Effect.sync(() => NodeFS.chmodSync(whatsappDir, 0o755))),
           );
           expect(error.message).toContain("can't write to its WhatsApp folder");
-          expect((yield* service.status).state._tag).toBe("Linked");
+          expect((yield* service.status).state).toMatchObject({
+            _tag: "Linked",
+            connection: "connected",
+          });
           expect(fake.calls().some((call) => call.includes("auth logout"))).toBe(false);
           expect(NodeFS.existsSync(storeDir)).toBe(true);
         }),
@@ -489,7 +493,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
       ({ storeDir }) =>
         Effect.gen(function* () {
           const service = yield* WhatsAppService;
-          yield* statusWhere((state) => state._tag === "Linked");
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
           // A folder inside the store whose entries can't be removed.
           const locked = NodePath.join(storeDir, "locked");
           NodeFS.mkdirSync(locked);
