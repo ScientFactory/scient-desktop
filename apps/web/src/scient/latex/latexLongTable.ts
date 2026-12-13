@@ -1,5 +1,6 @@
 import type { DocumentMathMacro } from "./latexDocumentMacros";
 import { latexWithoutComments } from "./latexSourceSyntax";
+import { latexTableRowTerminator } from "./latexTableAuthoring";
 
 function argument(source: string, from: number) {
   while (/\s/u.test(source[from] ?? "")) from++;
@@ -109,7 +110,9 @@ export function longTableVisibleBody(
     const caption = /^\s*(?:\\caption\b)/u.exec(clean.slice(first.from, first.to));
     if (caption) {
       const separator = clean.indexOf("\\\\", first.from + caption[0].length);
-      if (separator >= 0 && separator < first.to) mask(first.from, separator + 2);
+      // The whole terminator, with a spacing option TeX reads after a comment.
+      const end = separator < 0 ? null : latexTableRowTerminator(source, separator);
+      if (end !== null && separator < first.to) mask(first.from, Math.min(end, first.to));
     }
   }
   return text.join("");

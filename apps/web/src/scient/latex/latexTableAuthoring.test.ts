@@ -708,3 +708,83 @@ describe("column delete beside a comment", () => {
     );
   });
 });
+
+describe("literal code in a cell", () => {
+  it("keeps a separator inside \\verb in its cell, locked", () => {
+    const source = document(r`\begin{tabular}{lll}\verb|A&B| & C\\\end{tabular}`);
+    const { table } = open(source);
+    expect(table.attrs?.rows).toEqual([[r`\verb|A&B|`, "C", ""]]);
+    expect(table.attrs?.cellRanges[0][0]).toBeNull();
+    expect(typeInCell(source, 0, 1)).toBe(source.replace("& C", "& CX"));
+  });
+
+  it("keeps a row break inside \\verb in its row", () => {
+    const source = document(r`\begin{tabular}{ll}\verb|A\\B| & C\\D & E\\\end{tabular}`);
+    const { table } = open(source);
+    expect(table.attrs?.rows).toEqual([
+      [r`\verb|A\\B|`, "C"],
+      ["D", "E"],
+    ]);
+    expect(typeInCell(source, 1, 0)).toBe(source.replace("D &", "DX &"));
+  });
+
+  it("locks a cell holding \\verb even without a separator inside it", () => {
+    const source = document(r`\begin{tabular}{ll}\verb|x| & C\\\end{tabular}`);
+    expect(open(source).table.attrs?.cellRanges[0][0]).toBeNull();
+  });
+
+  it("keeps a table whose \\verb does not close on its line as source", () => {
+    const source = document("\\begin{tabular}{ll}\\verb|A&B\n& C\\\\\\end{tabular}");
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      nodes(projection.content).some(
+        (node) => node.attrs?.editable === true && node.attrs?.kind === "table",
+      ),
+    ).toBe(false);
+  });
+
+  it("moves a row with \\verb as one cell", () => {
+    const source = document(r`\begin{tabular}{ll}\verb|A&B| & C\\D & E\\\end{tabular}`);
+    expect(control(source, { kind: "row", operation: "next" })).toBe(
+      source.replace(r`\verb|A&B| & C\\D & E`, r`D & E\\\verb|A&B| & C`),
+    );
+  });
+});
+
+describe("row break options after a comment", () => {
+  it("reads a spacing option on the line after a comment as the row break's", () => {
+    const source = document("\\begin{tabular}{ll}A&B\\\\% memo\n[2pt] C&D\\\\\\end{tabular}");
+    const { table } = open(source);
+    expect(table.attrs?.rows).toEqual([
+      ["A", "B"],
+      ["C", "D"],
+    ]);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.rows[1][0] = "X";
+      }),
+    ).toBe(source.replace("[2pt] C&", "[2pt] X&"));
+  });
+
+  it("does not read an option across a blank line", () => {
+    const source = document("\\begin{tabular}{ll}A&B\\\\\n\n[2pt] C&D\\\\\\end{tabular}");
+    const projection = projectLatexVisualDocument(source);
+    const table = nodes(projection.content).find((node) => node.attrs?.kind === "table");
+    expect(table?.attrs?.rows?.[1]?.[0]).not.toBe("C");
+  });
+
+  it.each([
+    ["longtable", r`\begin{longtable}{ll}`, r`\end{longtable}`],
+    ["xltabular", r`\begin{xltabular}{\linewidth}{lX}`, r`\end{xltabular}`],
+  ])("keeps a %s caption's spacing option out of the first cell", (_name, begin, end) => {
+    const source = document(
+      `${begin}\\caption{Title}\\\\[2pt]\nA&B\\\\\\endhead C&D\\\\${end}`,
+      "\\usepackage{longtable,xltabular}",
+    );
+    const result = edit(source, (node) => {
+      expect(node.attrs!.rows[0][0]).toBe("A");
+      node.attrs!.rows[0][0] = "X";
+    });
+    expect(result).toBe(source.replace("\nA&B", "\nX&B"));
+  });
+});

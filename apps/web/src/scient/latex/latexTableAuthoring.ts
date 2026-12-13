@@ -389,7 +389,8 @@ export function latexTableSourceShape(source: string) {
     }
     const spec = arg(source, at);
     const end = source.lastIndexOf(`\\end{${env.value}}`);
-    if (!spec || end < spec.end) return null;
+    if (!spec || end < spec.end || latexTableHasUnclosedLiteral(source.slice(spec.end, end)))
+      return null;
     const columns = latexTableColumns(spec.value);
     if (!columns) return null;
     return {
@@ -409,24 +410,80 @@ export function latexTableSourceShape(source: string) {
 }
 
 /**
+ * Where TeX's look-ahead after a row break lands: past spaces, one line end and
+ * whole comment lines, but never across a blank line. Null when nothing follows.
+ */
+function rowBreakLookahead(source: string, at: number): number | null {
+  let lineStart = false;
+  for (;;) {
+    at += /^[\t ]*/u.exec(source.slice(at))![0].length;
+    if (source[at] === "%") {
+      const newline = source.indexOf("\n", at);
+      if (newline < 0) return null;
+      at = newline + 1;
+      lineStart = true;
+    } else if (source[at] === "\n" || source.startsWith("\r\n", at)) {
+      // An empty line is a paragraph break: TeX stops looking there.
+      if (lineStart) return null;
+      at += source[at] === "\n" ? 1 : 2;
+      lineStart = true;
+    } else return at < source.length ? at : null;
+  }
+}
+
+/**
  * The end of the row terminator at `at`: `\\`, `\\*` or `\tabularnewline`, with
- * the optional `[length]` TeX reads after spaces and one line end. The option
- * belongs to the row it ends, never to the next row's first cell.
+ * the star and `[length]` TeX reads after spaces, one line end and comments.
+ * The option belongs to the row it ends, never to the next row's first cell.
  */
 export function latexTableRowTerminator(source: string, at: number): number | null {
   let end: number;
-  if (source.startsWith("\\\\", at)) {
-    end = at + 2;
-    if (source[end] === "*") end++;
-  } else if (/^\\tabularnewline(?![A-Za-z@])/u.test(source.slice(at, at + 16))) {
+  if (source.startsWith("\\\\", at)) end = at + 2;
+  else if (/^\\tabularnewline(?![A-Za-z@])/u.test(source.slice(at, at + 16)))
     end = at + "\\tabularnewline".length;
-  } else return null;
-  const space = /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(end))![0];
-  if (source[end + space.length] === "[") {
-    const option = arg(source, end + space.length, "[", "]");
+  else return null;
+  let next = rowBreakLookahead(source, end);
+  if (next !== null && source[next] === "*") {
+    end = next + 1;
+    next = rowBreakLookahead(source, end);
+  }
+  if (next !== null && source[next] === "[") {
+    const option = arg(source, next, "[", "]");
     if (option) end = option.end;
   }
   return end;
+}
+
+/**
+ * The end of `\verb|…|`, `\Verb|…|` or `\lstinline[…]|…|` at `at`; -1 when its
+ * delimiter does not close on the same line, null when `at` starts no literal.
+ */
+function literalEnd(source: string, at: number): number | null {
+  const command = /^\\(verb\*?|Verb\*?|lstinline)(?![A-Za-z@])/u.exec(source.slice(at, at + 12));
+  if (!command) return null;
+  let start = at + command[0].length;
+  if (command[1] === "lstinline") start = arg(source, start, "[", "]")?.end ?? start;
+  const open = source[start];
+  if (!open || /\s/u.test(open)) return -1;
+  const close = open === "{" && command[1] === "lstinline" ? "}" : open;
+  for (let index = start + 1; index < source.length; index++) {
+    if (source[index] === "\n" || source[index] === "\r") return -1;
+    if (source[index] === close) return index + 1;
+  }
+  return -1;
+}
+
+/** Literal code such as `\verb` that does not close on its line: TeX reads it differently. */
+export function latexTableHasUnclosedLiteral(source: string): boolean {
+  for (let at = source.indexOf("\\"); at >= 0; at = source.indexOf("\\", at + 2)) {
+    if (literalEnd(source, at) === -1) return true;
+  }
+  return false;
+}
+
+/** A cell holding literal code shows its source and is never an editable field. */
+export function latexTableHasLiteral(source: string): boolean {
+  return /\\(?:verb|Verb|lstinline)(?![A-Za-z@])/u.test(source);
 }
 
 /**
@@ -525,39 +582,59 @@ export function latexTableRowPrefix(
   }
 }
 
-function split(source: string, separator: "&" | "\\\\", offset: number) {
-  const ranges: (LatexSourceRange & { next: number })[] = [];
+export interface LatexTableSlice extends LatexSourceRange {
+  /** The end of the separator or row terminator (with its option), or `to` for the last slice. */
+  next: number;
+}
+
+/**
+ * Splits table source at top-level cell separators or row terminators. `\&` is
+ * text; groups, maths, nested environments, comments and literal code such as
+ * `\verb|A&B|` never split.
+ */
+export function latexTableSplit(
+  source: string,
+  separator: "&" | "row",
+  offset = 0,
+): LatexTableSlice[] {
+  const ranges: LatexTableSlice[] = [];
   let start = 0,
     depth = 0,
     env = 0;
   let math: string | null = null;
+  const top = () => !depth && !env && math === null;
   for (let at = 0; at < source.length; at++) {
-    const terminator =
-      separator === "\\\\" && !depth && !env && math === null
-        ? latexTableRowTerminator(source, at)
-        : null;
-    if (source[at] === "%") {
+    const ch = source[at];
+    if (ch === "%") {
       const end = source.indexOf("\n", at);
       if (end < 0) break;
       at = end;
-    } else if (source[at] === "$") math = math === "$" ? null : (math ?? "$");
-    else if (source.startsWith("\\(", at) || source.startsWith("\\)", at)) {
-      math = source[at + 1] === "(" ? "paren" : null;
-      at++;
-    } else if (source[at] === "{") depth++;
-    else if (source[at] === "}") depth--;
-    else if (
-      terminator !== null ||
-      (separator === "&" && !depth && !env && math === null && source[at] === "&")
-    ) {
-      const end = terminator ?? at + 1;
-      ranges.push({ from: start + offset, to: at + offset, next: end + offset });
-      at = end - 1;
-      start = end;
-    } else if (source[at] === "\\") {
-      const token = /^\\(begin|end)\{/u.exec(source.slice(at));
-      if (token && !depth) env += token[1] === "begin" ? 1 : -1;
-      at++;
+    } else if (ch === "$") math = math === "$" ? null : (math ?? "$");
+    else if (ch === "{") depth++;
+    else if (ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === "&" && separator === "&" && top()) {
+      ranges.push({ from: start + offset, to: at + offset, next: at + 1 + offset });
+      start = at + 1;
+    } else if (ch === "\\") {
+      const literal = literalEnd(source, at);
+      if (literal !== null) {
+        const line = source.slice(at).search(/[\r\n]/u);
+        at = (literal >= 0 ? literal : line < 0 ? source.length : at + line) - 1;
+        continue;
+      }
+      const terminator = separator === "row" && top() ? latexTableRowTerminator(source, at) : null;
+      if (terminator !== null) {
+        ranges.push({ from: start + offset, to: at + offset, next: terminator + offset });
+        at = terminator - 1;
+        start = terminator;
+        continue;
+      }
+      if (source.startsWith("\\(", at) || source.startsWith("\\)", at))
+        math = source[at + 1] === "(" ? "paren" : null;
+      const token = /^\\(begin|end)\{/u.exec(source.slice(at, at + 7));
+      if (token && !depth) env = Math.max(0, env + (token[1] === "begin" ? 1 : -1));
+      const word = /^\\[A-Za-z@]+/u.exec(source.slice(at, at + 64));
+      at += word ? word[0].length - 1 : 1;
     }
   }
   ranges.push({ from: start + offset, to: source.length + offset, next: source.length + offset });
@@ -604,7 +681,7 @@ function tableRows(source: string, shape: NonNullable<ReturnType<typeof latexTab
     ? [first, { from: parts!.bodyFrom, to: shape.to }]
     : [{ from: shape.from, to: shape.to }];
   return bands.flatMap((band, bandIndex) =>
-    split(source.slice(band.from, band.to), "\\\\", band.from).flatMap((range) => {
+    latexTableSplit(source.slice(band.from, band.to), "row", band.from).flatMap((range) => {
       const from = skipRowPrefix(source, range);
       // A longtable caption owns a whole alignment row, independently of data cells.
       if (from === null || source.startsWith("\\caption", from)) return [];
@@ -614,7 +691,7 @@ function tableRows(source: string, shape: NonNullable<ReturnType<typeof latexTab
               ...range,
               contentFrom: from,
               band: bandIndex,
-              cells: split(source.slice(from, range.to), "&", from),
+              cells: latexTableSplit(source.slice(from, range.to), "&", from),
             },
           ]
         : [];
@@ -683,7 +760,8 @@ export function editLatexTable(
         const option = arg(source, at, "[", "]");
         const title = arg(source, option?.end ?? at);
         const separator = title ? source.indexOf("\\\\", title.end) : -1;
-        return separator >= 0 && separator < band.to ? separator + 2 : band.from;
+        const end = separator < 0 ? null : latexTableRowTerminator(source, separator);
+        return end !== null && end <= band.to ? end : band.from;
       }),
     );
     if (action.color)

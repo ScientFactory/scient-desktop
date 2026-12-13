@@ -33,6 +33,9 @@ import {
   latexTableWrapper,
   latexTableRowPrefix,
   latexTableRowTerminator,
+  latexTableSplit,
+  latexTableHasLiteral,
+  latexTableHasUnclosedLiteral,
   latexTableSourceShape,
   type LatexTableRule,
 } from "./latexTableAuthoring";
@@ -3020,55 +3023,10 @@ interface EditableTableCell {
 }
 
 function splitTable(source: string, delimiter: "row" | "cell"): TableSourceSlice[] {
-  const values: TableSourceSlice[] = [];
-  let from = 0;
-  let depth = 0;
-  let environments = 0;
-  let math: string | null = null;
-  for (let index = 0; index < source.length; index++) {
-    if (source[index] === "%") {
-      const newline = source.indexOf("\n", index);
-      if (newline < 0) break;
-      index = newline;
-      continue;
-    }
-    if (source[index] === "$") {
-      math = math === "$" ? null : (math ?? "$");
-    } else if (source.startsWith("\\(", index) || source.startsWith("\\)", index)) {
-      math = source[index + 1] === "(" ? "paren" : null;
-      index++;
-    } else if (source[index] === "{") depth++;
-    else if (source[index] === "}") depth = Math.max(0, depth - 1);
-    else if (
-      depth === 0 &&
-      environments === 0 &&
-      math === null &&
-      delimiter === "cell" &&
-      source[index] === "&"
-    ) {
-      values.push({ source: source.slice(from, index), from, to: index, next: index + 1 });
-      from = index + 1;
-    } else if (
-      depth === 0 &&
-      environments === 0 &&
-      math === null &&
-      delimiter === "row" &&
-      source[index] === "\\" &&
-      latexTableRowTerminator(source, index) !== null
-    ) {
-      const next = latexTableRowTerminator(source, index)!;
-      values.push({ source: source.slice(from, index), from, to: index, next });
-      index = next - 1;
-      from = next;
-    } else if (source[index] === "\\") {
-      const environment = /^\\(begin|end)\{/u.exec(source.slice(index));
-      if (environment && depth === 0)
-        environments = Math.max(0, environments + (environment[1] === "begin" ? 1 : -1));
-      index++;
-    }
-  }
-  values.push({ source: source.slice(from), from, to: source.length, next: source.length });
-  return values;
+  return latexTableSplit(source, delimiter === "row" ? "row" : "&").map((slice) => ({
+    ...slice,
+    source: source.slice(slice.from, slice.to),
+  }));
 }
 
 const TABLE_CELL_WRAPPER = /^(?:\\(?:textbf|textit|emph|texttt|textsc|underline|mbox))\s*\{/u;
@@ -3167,6 +3125,8 @@ function editableTableCell(
   }
 
   const core = source.slice(from, to);
+  // Literal code keeps its exact bytes: it is shown, never edited as text.
+  if (latexTableHasLiteral(core)) return null;
   const display = allowMath
     ? latexTableInlineContent(core)
       ? foldedInlineSource(core)
@@ -3614,6 +3574,8 @@ function parseTablePreview(
     return null;
   const body = preparedBody ?? tabularBody(source);
   if (body === null || body.source.length > 100_000) return null;
+  // An unclosed literal changes how TeX reads the rest of the grid.
+  if (latexTableHasUnclosedLiteral(body.source)) return null;
   // A table grid owns the floats, centering, boxes and declarations around it,
   // but not arbitrary prose or artwork: a compositional float renders those.
   const outside = source.slice(0, body.openingFrom) + source.slice(body.endingTo);
@@ -7057,16 +7019,9 @@ function tableMetadataPatches(node: JSONContent, source: string) {
       after = removedLabel.to;
     const trivia = /^(?:\s|%[^\r\n]*(?:\r?\n|$))*/u.exec(source.slice(after))![0];
     const from = after + trivia.length;
-    const separator = /^(?:\\\\\*?|\\tabularnewline\b)/u.exec(source.slice(from));
-    if (separator) {
-      const option = latexSourceArgument(source, from + separator[0].length, "[", "]");
-      patches.push({
-        from,
-        to: option?.end ?? from + separator[0].length,
-        value: "",
-        outsideExpansion: true,
-      });
-    }
+    const separator = latexTableRowTerminator(source, from);
+    if (separator !== null)
+      patches.push({ from, to: separator, value: "", outsideExpansion: true });
   }
   if (removeCaption) return patches;
   // An unreadable caption or label is not missing: it stays as written, and a
