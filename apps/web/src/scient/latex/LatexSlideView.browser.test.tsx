@@ -1,0 +1,189 @@
+import { render as _fixtureRender, type Screen } from "../../../test/render";
+import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { useState, type ReactNode } from "react";
+
+import type { Editor } from "@tiptap/core";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vitest/browser";
+vi.mock("~/scient/presentation/ScientTooltip", () => ({
+  ScientTooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+import { LatexVisualEditor } from "./LatexVisualEditor";
+import { clearVisualDraft } from "./visualDrafts";
+import "~/index.css";
+import "./scient-latex.css";
+import { userEvent } from "vitest/browser";
+
+let source = "";
+const draftKey = "beamer-slides-review";
+async function _cleanupFixture0(_fixture: _Fixture) {
+  await _fixture.root0?.unmount();
+  _fixture.host?.remove();
+  clearVisualDraft(draftKey);
+}
+async function mount(_fixture: _Fixture, input: string) {
+  await page.viewport(1300, 1750);
+  source = input;
+  clearVisualDraft(draftKey);
+  _fixture.host = document.createElement("div");
+  _fixture.host.style.cssText = "width:1100px;height:1700px";
+  document.body.append(_fixture.host);
+  _fixture.root0 = _fixture.stack.use(
+    await _fixtureRender(null, { container: _fixture.host, router: false }),
+  );
+  function Harness() {
+    const [text, setText] = useState(input);
+    const owner = useLatexVisualTestOwner(text);
+    return (
+      <LatexVisualEditor
+        sourceSnapshot={owner.snapshot}
+        source={text}
+        draftKey={draftKey}
+        fileRevision="r1"
+        disabled={false}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={(request) => {
+          const result = owner.edit(request);
+          if (result.accepted) {
+            source = result.snapshot.source;
+            setText(source);
+          }
+          return result;
+        }}
+      />
+    );
+  }
+  await _fixture.root0.rerender(<Harness />);
+  await expect
+    .poll(
+      () =>
+        _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
+          ".scient-latex-visual-document",
+        )?.editor,
+    )
+    .toBeTruthy();
+  const editor = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
+    ".scient-latex-visual-document",
+  )!.editor;
+  await expect
+    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
+    .toBe(false);
+  return editor;
+}
+const deck = String.raw`\documentclass[aspectratio=169]{beamer}
+\title{Visual decks}
+\author{Ada}
+\begin{document}
+\begin{frame}{First idea}{Why it matters}
+Plain text with \alert{an alert}.
+\begin{itemize}
+\item<1-> One
+\item<2-> Two
+\end{itemize}
+\pause
+Final line.
+\end{frame}
+
+\begin{frame}
+\frametitle{Second idea}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\begin{block}{Claim}
+Body of block.
+\end{block}
+\end{column}
+\begin{column}{0.5\textwidth}
+\begin{alertblock}{Caveat}
+\only<2>{Shown later.}
+\end{alertblock}
+\end{column}
+\end{columns}
+\note{Say this slowly.}
+\end{frame}
+\end{document}
+`;
+
+function textblockEnd(editor: Editor, text: string): number {
+  let at = -1;
+  editor.state.doc.descendants((node, position) => {
+    if (at < 0 && node.isTextblock && node.textContent.trim() === text)
+      at = position + node.nodeSize - 1;
+    return at < 0;
+  });
+  expect(at).toBeGreaterThan(0);
+  return at;
+}
+
+it("shows frames as slide cards with editable titles and moves between them by keyboard", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const editor = await mount(_fixture, deck);
+
+  const slides = [..._fixture.host.querySelectorAll<HTMLElement>(".scient-latex-slide")];
+  expect(slides).toHaveLength(2);
+  expect(_fixture.host.querySelector(".node-latexRawBlock")).toBeNull();
+  const card = slides[0]!.getBoundingClientRect();
+  expect(card.width / card.height).toBeCloseTo(16 / 9, 1);
+  const titles = slides.map((slide) =>
+    slide.querySelector<HTMLElement>('.scient-latex-slide-title[data-role="title"]'),
+  );
+  expect(titles.map((title) => title?.textContent)).toEqual(["First idea", "Second idea"]);
+  expect(titles[0]!.closest("[contenteditable=false]")).toBeNull();
+  expect(slides[1]!.querySelectorAll(".scient-latex-slide-block")).toHaveLength(2);
+  expect(slides[1]!.querySelector('[data-latex-beamer="only"]')?.textContent).toBe("Shown later.");
+  expect(slides[0]!.querySelector('[data-latex-beamer="alert"]')?.textContent).toBe("an alert");
+
+  const directory = import.meta.env.VITE_SCIENT_LATEX_SLIDES_SCREENSHOTS;
+  if (directory) {
+    await page.screenshot({ path: `${directory}/slides-light.png` });
+    document.documentElement.classList.add("dark");
+    try {
+      await page.screenshot({ path: `${directory}/slides-dark.png` });
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  }
+
+  const titleEnd = textblockEnd(editor, "First idea");
+  editor.commands.focus(titleEnd);
+  expect(_fixture.host.querySelector(".sr-only[role=status]")?.textContent).toContain(
+    "Slide title",
+  );
+  editor.view.dispatch(editor.state.tr.insertText(" now", titleEnd));
+  await expect
+    .poll(() => source)
+    .toContain(String.raw`\begin{frame}{First idea now}{Why it matters}`);
+  expect(source).toBe(deck.replace("{First idea}", "{First idea now}"));
+
+  editor.commands.focus(textblockEnd(editor, "Final line."));
+  await userEvent.keyboard("{ArrowDown}");
+  // Between two frames the caret first stops in the gap, where a section may go.
+  await expect.poll(() => editor.state.selection.toJSON().type).toBe("gapcursor");
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.poll(() => editor.state.selection.$from.parent.textContent).toBe("Second idea");
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.poll(() => editor.state.selection.toJSON().type).toBe("gapcursor");
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.poll(() => editor.state.selection.$from.parent.textContent).toBe(" Final line.");
+});
+
+function _createFixture() {
+  const stack = new AsyncDisposableStack();
+  const cleanup = new AsyncDisposableStack();
+  return {
+    host: undefined! as HTMLDivElement,
+    stack,
+    cleanup,
+    root0: undefined! as Screen,
+    async [Symbol.asyncDispose]() {
+      try {
+        await cleanup.disposeAsync();
+      } finally {
+        await stack.disposeAsync();
+      }
+    },
+  };
+}
+type _Fixture = ReturnType<typeof _createFixture>;

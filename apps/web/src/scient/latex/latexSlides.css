@@ -1,0 +1,243 @@
+/* Beamer frames in Visual: one calm card per frame. Paper is always light, so
+   these are print colours. One accent marks `\alert` and block titles. */
+.scient-latex-visual-document {
+  --scient-latex-slide-accent: #b3261e;
+  --scient-latex-slide-rule: #d3d8de;
+  --scient-latex-slide-muted: #7b8590;
+}
+
+.scient-latex-slide {
+  display: flex;
+  flex-direction: column;
+  margin: 1.5em 0;
+  padding: 1.1em 1.6em;
+  border: 1px solid var(--scient-latex-slide-rule);
+  border-radius: 6px;
+  aspect-ratio: var(--scient-latex-slide-aspect, 4 / 3);
+  --scient-latex-par-indent: 0em;
+}
+.scient-latex-slide[data-poster] {
+  padding: 1.6em 2em;
+}
+.scient-latex-slide-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.scient-latex-slide-body > [data-node-view-content-react] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.scient-latex-slide-body > [data-node-view-content-react] > * {
+  flex: 0 0 auto;
+}
+/* Beamer centres a frame's body vertically under its title unless the frame
+   asks for top or bottom placement. */
+.scient-latex-slide[data-align="c"]
+  > .scient-latex-slide-body
+  > [data-node-view-content-react]
+  > :is(:first-child, [data-latex-page-layout="slideTitle"] + *):not(
+    [data-latex-page-layout="slideTitle"]
+  ),
+.scient-latex-slide[data-align="b"]
+  > .scient-latex-slide-body
+  > [data-node-view-content-react]
+  > :is(:first-child, [data-latex-page-layout="slideTitle"] + *):not(
+    [data-latex-page-layout="slideTitle"]
+  ) {
+  margin-top: auto;
+}
+.scient-latex-slide[data-align="c"]
+  > .scient-latex-slide-body
+  > [data-node-view-content-react]
+  > :last-child:not([data-latex-page-layout="slideTitle"]) {
+  margin-bottom: auto;
+}
+
+.scient-latex-slide-title {
+  margin: 0;
+  font-size: var(--scient-latex-section-size, 1.44em);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.scient-latex-slide-title p {
+  margin: 0;
+  text-indent: 0;
+}
+.scient-latex-slide-title[data-role="subtitle"] {
+  margin-top: 0.15em;
+  font-size: 1.05em;
+  font-weight: 400;
+}
+[data-latex-page-layout="slideTitle"]:has(+ [data-latex-page-layout="slideTitle"])
+  > .scient-latex-slide-title[data-role="title"] {
+  margin-bottom: 0;
+}
+[data-latex-page-layout="slideTitle"]:has(> .scient-latex-slide-title:not([data-role="block"])) {
+  margin-bottom: 0.6em;
+}
+[data-latex-page-layout="slideTitle"]
+  + [data-latex-page-layout="slideTitle"]:has(> .scient-latex-slide-title[data-role="subtitle"]) {
+  margin-top: -0.45em;
+}
+
+.scient-latex-slide-columns-body > [data-node-view-content-react] {
+  display: flex;
+  gap: 1.2em;
+  align-items: flex-start;
+}
+.scient-latex-slide-columns-body > [data-node-view-content-react] > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.scient-latex-slide-columns-body
+  > [data-node-view-content-react]
+  > .node-latexRichPreview:has(.scient-latex-beamer-piece) {
+  flex: 0 0 auto;
+}
+.scient-latex-slide-region-body > [data-node-view-content-react] > :first-child,
+.scient-latex-slide-block-body > [data-node-view-content-react] > :first-child {
+  margin-top: 0;
+}
+.scient-latex-slide-region-body > [data-node-view-content-react] > :last-child,
+.scient-latex-slide-block-body > [data-node-view-content-react] > :last-child {
+  margin-bottom: 0;
+}
+
+.scient-latex-slide-block {
+  margin: 0.7em 0;
+  border-radius: 4px;
+  background: #f5f6f8;
+}
+.scient-latex-slide-block-body > [data-node-view-content-react] {
+  padding: 0 0.8em 0.6em;
+}
+.scient-latex-slide-block-body
+  > [data-node-view-content-react]
+  > [data-latex-page-layout="slideTitle"] {
+  margin: 0 -0.8em 0.5em;
+  padding: 0.35em 0.8em;
+  border-bottom: 1px solid #e3e6ea;
+}
+.scient-latex-slide-title[data-role="block"] {
+  color: var(--scient-latex-slide-accent);
+  font-size: 1em;
+}
+
+.scient-latex-slide-note {
+  margin: 0.8em 0 0;
+  padding-inline-start: 0.7em;
+  border-inline-start: 2px solid var(--scient-latex-slide-rule);
+  color: #5b646e;
+  font-size: 0.86em;
+}
+
+/* Locked pieces. */
+.scient-latex-beamer-piece[data-role="setup"] {
+  margin: 0.2em 0;
+  overflow: hidden;
+  color: var(--scient-latex-slide-muted);
+  font-size: 0.78em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scient-latex-beamer-source {
+  font-family: var(--font-mono);
+}
+.scient-latex-beamer-piece[data-role="pause"] {
+  margin: 0.15em 0;
+  line-height: 1;
+}
+.scient-latex-beamer-pause,
+.scient-latex-beamer-atom[data-kind="pause"] > span,
+.scient-latex-beamer-atom[data-kind="onslide"] > span {
+  display: inline-block;
+  width: 0.34em;
+  height: 0.75em;
+  margin: 0 0.15em;
+  border-inline: 1.5px solid #9aa3ad;
+  vertical-align: -0.05em;
+}
+.scient-latex-beamer-atom[data-kind="onslide"] > span {
+  width: 0.5em;
+  height: 0.5em;
+  border: 1.5px solid #9aa3ad;
+  border-radius: 50%;
+  vertical-align: 0.05em;
+}
+.scient-latex-beamer-piece[data-selected],
+.scient-latex-beamer-atom.ProseMirror-selectednode {
+  border-radius: 3px;
+  outline: 1.5px solid var(--ring, #4c8bf5);
+}
+.scient-latex-beamer-alternative + .scient-latex-beamer-alternative::before {
+  content: " / ";
+  color: var(--scient-latex-slide-muted);
+}
+.scient-latex-slide-titlepage {
+  display: grid;
+  gap: 0.35em;
+  margin: 0.5em 0;
+  text-align: center;
+}
+.scient-latex-slide-titlepage [data-field="title"] {
+  font-size: 1.6em;
+  font-weight: 700;
+}
+.scient-latex-slide-titlepage [data-field="subtitle"] {
+  font-size: 1.15em;
+}
+.scient-latex-slide-titlepage [data-field="author"] {
+  margin-top: 0.8em;
+}
+.scient-latex-slide-titlepage :is([data-field="institute"], [data-field="date"]) {
+  font-size: 0.86em;
+}
+.scient-latex-slide-contents {
+  margin: 0.5em 0;
+  padding: 0;
+  list-style: none;
+}
+.scient-latex-slide-contents > li {
+  margin: 0.3em 0;
+}
+.scient-latex-slide-contents > li[data-level="2"] {
+  padding-inline-start: 1.4em;
+  font-size: 0.9em;
+}
+
+/* Inline Beamer styles. Overlay wrappers keep their text visible with a
+   faint hint that it appears on some slides only. */
+[data-latex-beamer="alert"] {
+  color: var(--scient-latex-slide-accent);
+}
+[data-latex-beamer="structure"] {
+  font-weight: 600;
+}
+[data-latex-beamer="textbf"] {
+  font-weight: 700;
+}
+:is([data-latex-beamer="textit"], [data-latex-beamer="emph"], [data-latex-beamer="textsl"]) {
+  font-style: italic;
+}
+[data-latex-beamer="texttt"] {
+  font-family: var(--font-mono);
+}
+[data-latex-beamer="textsc"] {
+  font-variant: small-caps;
+}
+[data-latex-beamer="underline"] {
+  text-decoration: underline;
+}
+:is(
+  [data-latex-beamer="only"],
+  [data-latex-beamer="uncover"],
+  [data-latex-beamer="visible"],
+  [data-latex-beamer="invisible"],
+  [data-latex-beamer="onslide"],
+  [data-latex-beamer="action"]
+) {
+  text-decoration: underline dotted #aab2bb;
+  text-underline-offset: 0.2em;
+}

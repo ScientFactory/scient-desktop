@@ -170,6 +170,14 @@ import { LatexSourceResizeHandle } from "./LatexSourceResizeHandle";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { EditorView } from "@tiptap/pm/view";
 import { LatexInsertMenu, LatexInsertMenuContent, type LatexInsertAction } from "./LatexInsertMenu";
+import {
+  LatexBeamerAtomView,
+  LatexBeamerMark,
+  LatexBeamerPieceView,
+  LatexSlideCaret,
+  LatexSlideView,
+} from "./LatexSlideView";
+import { LATEX_BEAMER_ATOM, isLatexSlideLayout } from "./latexBeamer";
 import { LatexDocumentSettings, type LatexDocumentSettingsSection } from "./LatexDocumentSettings";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
 import { LatexContextTools } from "./LatexContextTools";
@@ -2864,9 +2872,9 @@ function LatexRichPreviewInWorkspace({
 }: Omit<Parameters<typeof LatexRichPreviewView>[0], "workspace"> & {
   readonly created: LatexVisualWorkspace;
 }) {
-  return (
-    <LatexRichPreviewView {...props} workspace={useContext(LatexWorkspaceContext) ?? created} />
-  );
+  const workspace = useContext(LatexWorkspaceContext) ?? created;
+  if (props.node.attrs.kind === "beamer") return <LatexBeamerPieceView {...props} />;
+  return <LatexRichPreviewView {...props} workspace={workspace} />;
 }
 
 function LatexRichPreviewView({
@@ -5131,11 +5139,19 @@ const LatexInlineCommand = Node.create({
     return ["span", { ...HTMLAttributes, "data-latex-command": "" }];
   },
   addNodeView() {
-    return ReactNodeViewRenderer(LatexInlineCommandView, {
-      stopEvent: ({ event }) =>
-        event.target instanceof Element &&
-        Boolean(event.target.closest("input,textarea,.scient-latex-inline-field")),
-    });
+    return ReactNodeViewRenderer(
+      (props: NodeViewProps) =>
+        props.node.attrs.name === LATEX_BEAMER_ATOM ? (
+          <LatexBeamerAtomView {...props} />
+        ) : (
+          <LatexInlineCommandView {...props} />
+        ),
+      {
+        stopEvent: ({ event }) =>
+          event.target instanceof Element &&
+          Boolean(event.target.closest("input,textarea,.scient-latex-inline-field")),
+      },
+    );
   },
 });
 
@@ -5288,6 +5304,7 @@ function LatexScientificView(props: NodeViewProps) {
   const environment = String(node.attrs.environment);
   if (node.attrs.layout?.kind === "environment")
     return <LatexEnvironmentContainerView node={node} />;
+  if (isLatexSlideLayout(node.attrs.layout?.kind)) return <LatexSlideView node={node} />;
   if (environment === "abstract")
     return (
       <NodeViewWrapper className="scient-latex-abstract-preview">
@@ -5890,7 +5907,8 @@ const LatexScientific = Node.create({
               "contentGroup",
               "fullWidthTitle",
               "macroHeading",
-            ].includes(String(oldNode.attrs.layout?.kind));
+            ].includes(String(oldNode.attrs.layout?.kind)) ||
+            isLatexSlideLayout(oldNode.attrs.layout?.kind);
           if (!wrapperOnly || oldNode.attrs !== newNode.attrs || oldDecorations !== newDecorations)
             updateProps();
           return true;
@@ -5907,6 +5925,7 @@ const LatexScientific = Node.create({
               layout?.kind === "minipage"
                 ? `width: ${layout.width}; min-width: 0; flex-shrink: 0; margin-inline-start: ${node.attrs.layoutGap ?? "0px"};`
                 : "",
+              layout?.kind === "slideColumn" && layout.width ? `flex: 0 1 ${layout.width}` : "",
             ]
               .filter(Boolean)
               .join(";"),
@@ -6129,6 +6148,7 @@ const inlineFieldExtensions = [
   LatexMonospace,
   LatexInlineMath,
   LatexInlineCommand,
+  LatexBeamerMark,
 ];
 
 const baseExtensions = [
@@ -6170,6 +6190,8 @@ const baseExtensions = [
   LatexInlineMath,
   LatexDisplayMath,
   LatexInlineCommand,
+  LatexBeamerMark,
+  LatexSlideCaret,
   LatexRawBlock,
   LatexScientific,
 ];
@@ -9766,6 +9788,8 @@ function LatexVisualEditorReady(
       return at("Equation", caretGt`Equation`);
     const contentLabel = (item: ProseMirrorNode) => {
       const kind = item.attrs.layout?.kind;
+      if (kind === "slideTitle") return at("Slide title", caretGt`Slide title`);
+      if (kind === "slide") return at("Slide", caretGt`Slide`);
       return kind === "sourceColumns"
         ? at("Columns", caretGt`Columns`)
         : kind === "macroHeading"

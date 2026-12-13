@@ -226,6 +226,7 @@ function measured(
           "minipage",
           "row",
           "columns",
+          "slide",
         ].includes(String(node.attrs.layout?.kind)) ||
         (node.attrs.layout?.kind === "colorBox" && !node.attrs.layout.breakable);
       if (node.isTextblock) paragraphs.push({ node, position, element: copy });
