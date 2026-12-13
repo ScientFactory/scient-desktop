@@ -35,6 +35,7 @@ import {
   composeLatexSourcePatches,
   latexCommentRanges as sourceCommentRanges,
   latexVerbatimArgumentEnd,
+  latexOpensConditional,
 } from "./latexSourceSyntax";
 import {
   applyDocumentSourcePatches,
@@ -1659,6 +1660,23 @@ function documentDefines(name: string, setup: LatexVisualSetup | undefined): boo
   return latexDocumentDefines(name) || (!!setup && preambleLiteralDefinitions(setup).has(name));
 }
 
+/**
+ * Whether `source` calls a command the document defines whose reading Visual cannot prove free
+ * of counter changes: one it cannot read, or one that calls another of the document's own.
+ */
+function callsUnprovedOwnCommand(source: string, setup: LatexVisualSetup): boolean {
+  const calls = (text: string) =>
+    [...maskLatexSource(text, { literals: true }).matchAll(/\\([A-Za-z@]+)/gu)]
+      .map((call) => call[1]!)
+      .filter((name) => documentDefines(name, setup));
+  return calls(source).some((name) => {
+    const definition = latexDocumentDefines(name)
+      ? latexDocumentDefinition(name)
+      : (preambleLiteralDefinitions(setup).get(name) ?? null);
+    return !definition || calls(definition.body).length > 0;
+  });
+}
+
 // Commands a reader other than `parseInline` knows by name: sectioning, floats, lists,
 // tables, titles, notes, references, breaks and spacing.
 const NAMED_BY_READERS = new Set(
@@ -2186,8 +2204,20 @@ function parseList(
   }[] = [];
   // Comments and literal text (`\verb`, verbatim) never open an item.
   const scan = maskLatexSource(body, { literals: true });
+  // An opener inside a conditional may not run: it opens no item, and what it would count is
+  // not proved.
+  let conditionals = 0;
+  const hidden: number[] = [];
   for (let cursor = 0; cursor < body.length; cursor++) {
-    if (scan[cursor] === "{") {
+    const word =
+      scan[cursor] === "\\" ? /^\\([A-Za-z@]+)/u.exec(scan.slice(cursor, cursor + 96)) : null;
+    if (word && (word[1] === "fi" || word[1] === "newif" || latexOpensConditional(word[1]!))) {
+      cursor += word[0].length - 1;
+      if (word[1] === "fi") conditionals = Math.max(0, conditionals - 1);
+      else if (word[1] !== "newif") conditionals++;
+      // `\newif\iffoo` declares a conditional; it opens none.
+      else cursor += /^\s*\\[A-Za-z@]+/u.exec(scan.slice(cursor + 1))?.[0].length ?? 0;
+    } else if (scan[cursor] === "{") {
       const close = closingBrace(scan, cursor);
       if (close === null) return null;
       cursor = close;
@@ -2195,6 +2225,12 @@ function parseList(
       const close = matchingEnvironmentEnd(body, cursor);
       if (close === null) return null;
       cursor = close - 1;
+    } else if (conditionals > 0 && scan[cursor] === "\\") {
+      const opener = exam
+        ? latexExamItemOpening(body.slice(cursor), exam.kind, setup.exam!)
+        : latexItemOpeningEnd(body.slice(cursor));
+      if (opener !== null) hidden.push(cursor);
+      cursor += word ? word[0].length - 1 : 1;
     } else if (exam && scan[cursor] === "\\") {
       const item = latexExamItemOpening(body.slice(cursor), exam.kind, setup.exam!);
       if (item === "refused") return null;
@@ -2233,7 +2269,12 @@ function parseList(
     : environment === "enumerate"
       ? { name: latexEnumerateCounter() ?? "", css: "list-item" }
       : null;
-  const leading = counter?.name ? latexCounterChange(lead, counter.name) : null;
+  const leading =
+    hidden[0]! < matches[0]!.index || (counter && callsUnprovedOwnCommand(lead, setup))
+      ? "unknown"
+      : counter?.name
+        ? latexCounterChange(lead, counter.name)
+        : null;
   let numbersKnown = leading !== "unknown";
   let carried = leading === "unknown" ? null : leading;
   const items: JSONContent[] = [];
@@ -2275,7 +2316,13 @@ function parseList(
         ? latexCounterStepStyle(carried, counter!.css)
         : null;
     if (step) carried = null;
-    const own = counter?.name ? latexCounterChange(item, counter.name) : null;
+    const own =
+      hidden.some((at) => at >= start && at < end) ||
+      (counter && callsUnprovedOwnCommand(item, setup))
+        ? "unknown"
+        : counter?.name
+          ? latexCounterChange(item, counter.name)
+          : null;
     if (own === "unknown") numbersKnown = false;
     else carried = latexCounterChangeThen(carried, own);
     items.push({

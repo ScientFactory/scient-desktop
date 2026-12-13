@@ -365,3 +365,43 @@ it("cuts a whole plain choice", async () => {
   cut(editor);
   await vi.waitFor(() => expect(latest).toBe(choices("\\choice One\n\\choice Gamma")));
 });
+
+const examWith = (preamble: string, body: string) =>
+  `\\documentclass{exam}\n${preamble}\\begin{document}\n\\begin{questions}\n${body}\n\\end{questions}\n\\end{document}\n`;
+
+/** What Chromium draws for the item whose own first line starts with `text`. */
+async function drawn(editor: Editor, text: string) {
+  const item = await vi.waitFor(() => {
+    const found = [...editor.view.dom.querySelectorAll("li")].find((li) =>
+      li.querySelector(":scope > p")?.textContent?.startsWith(text),
+    );
+    expect(found, text).toBeTruthy();
+    return found!;
+  });
+  return {
+    marker: getComputedStyle(item, "::marker").content,
+    weight: getComputedStyle(item).fontWeight,
+  };
+}
+
+it("counts no question inside a conditional and withholds the numbers after it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    exam("\\question Alpha\n\\ifprintanswers\n\\question[5] Secret\n\\fi\n\\question Beta"),
+  );
+  expect((await drawn(editor, "Beta")).marker).toBe('""');
+  expect(editor.view.dom.querySelectorAll("li")).toHaveLength(2);
+});
+
+it("withholds the numbers after a call to a command that may step the counter", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    examWith(
+      "\\newcommand{\\skipone}{\\stepcounter{question}}\n",
+      "\\question Alpha\n\n\\skipone\n\n\\question Gamma",
+    ),
+  );
+  expect((await drawn(editor, "Gamma")).marker).toBe('""');
+});
