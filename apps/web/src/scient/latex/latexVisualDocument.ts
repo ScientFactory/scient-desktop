@@ -9546,8 +9546,11 @@ interface LatexLockedSpan {
 }
 
 /** Locked atoms in document order, each with its exact source. */
+/** An algorithm's keywords go with their step; its own mapper keeps their source. */
+const guardedAtom = (node: JSONContent) => isLatexLockedAtom(node) && !algorithmAtom(node);
+
 function lockedAtoms(node: JSONContent): JSONContent[] {
-  return isLatexLockedAtom(node) ? [node] : (node.content ?? []).flatMap(lockedAtoms);
+  return guardedAtom(node) ? [node] : (node.content ?? []).flatMap(lockedAtoms);
 }
 
 /**
@@ -9632,7 +9635,7 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
     );
   const before = units(previous);
   const after = units(next);
-  if (!before.some(isLatexLockedAtom) && !after.some(isLatexLockedAtom)) return true;
+  if (!before.some(guardedAtom) && !after.some(guardedAtom)) return true;
   const beforeKeys = before.map(latexVisualNodeSignature);
   const afterKeys = after.map(latexVisualNodeSignature);
   let prefix = 0;
@@ -9650,8 +9653,8 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
   )
     suffix++;
   return (
-    !before.slice(prefix, before.length - suffix).some(isLatexLockedAtom) &&
-    !after.slice(prefix, after.length - suffix).some(isLatexLockedAtom)
+    !before.slice(prefix, before.length - suffix).some(guardedAtom) &&
+    !after.slice(prefix, after.length - suffix).some(guardedAtom)
   );
 }
 
