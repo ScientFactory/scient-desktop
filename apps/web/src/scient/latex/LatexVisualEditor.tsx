@@ -1731,6 +1731,9 @@ function LatexMathView({
   );
 }
 
+/** Sent by Insert › Footnote to the new note's view, which opens its text field. */
+const LATEX_EDIT_FOOTNOTE_TEXT = "scient-latex-edit-footnote-text";
+
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
   if (!LATEX_REFERENCE_COMMANDS.has(name)) return null;
   const references = latexEquationReferencesKey.getState(state);
@@ -1895,6 +1898,25 @@ function LatexInlineCommandView({
       window.removeEventListener("resize", schedule);
     };
   }, [name, textEditing]);
+  const editFootnoteText = () => {
+    const position = getPos();
+    if (typeof position === "number") navigateToFootnote(editor.view, position, false);
+    setTextEditing(true);
+    requestAnimationFrame(() =>
+      root.current
+        ?.querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Footnote text`)}]`)
+        ?.focus({ preventScroll: true }),
+    );
+  };
+  const openFootnoteText = useEffectEvent(editFootnoteText);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Insert › Footnote asking the new note to open its text field
+  useEffect(() => {
+    const element = root.current;
+    if (name !== "footnote" || !element) return;
+    const open = () => openFootnoteText();
+    element.addEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
+    return () => element.removeEventListener(LATEX_EDIT_FOOTNOTE_TEXT, open);
+  }, [name]);
   const leaveFootnote = (direction: -1 | 1) => {
     setTextEditing(false);
     const position = getPos();
@@ -2343,16 +2365,7 @@ function LatexInlineCommandView({
                 ? undefined
                 : gt`This footnote contains source-only content. Edit it in Source.`
             }
-            onClick={() => {
-              const position = getPos();
-              if (typeof position === "number") navigateToFootnote(editor.view, position, false);
-              setTextEditing(true);
-              requestAnimationFrame(() =>
-                root.current
-                  ?.querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Footnote text`)}]`)
-                  ?.focus({ preventScroll: true }),
-              );
-            }}
+            onClick={editFootnoteText}
           >
             <T>Edit text</T>
           </button>
@@ -9673,7 +9686,7 @@ function LatexVisualEditorReady(
           return;
         }
         const argument = source === "\\par" ? "" : source;
-        editor
+        const inserted = editor
           .chain()
           .focus()
           .command(({ tr }) => {
@@ -9689,6 +9702,25 @@ function LatexVisualEditorReady(
             return true;
           })
           .run();
+        if (!inserted) return;
+        // The note's text field opens, so typing goes into the note.
+        const position = editor.state.selection.from;
+        let attempts = 0;
+        const openText = () => {
+          if (editor.isDestroyed || editor.state.selection.from !== position) return;
+          const dom = editor.view.nodeDOM(position);
+          const note =
+            dom instanceof HTMLElement
+              ? dom.matches("[data-prose-command]")
+                ? dom
+                : dom.querySelector("[data-prose-command]")
+              : null;
+          note?.dispatchEvent(new Event(LATEX_EDIT_FOOTNOTE_TEXT));
+          if (note?.hasAttribute("data-footnote-editor")) return;
+          attempts += 1;
+          if (attempts < 10) requestAnimationFrame(openText);
+        };
+        requestAnimationFrame(openText);
       },
     },
     ...(

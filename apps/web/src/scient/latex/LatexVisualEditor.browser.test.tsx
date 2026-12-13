@@ -294,6 +294,54 @@ Body.
     expect(_fixture.container.querySelector(".scient-latex-visual-raw")).toBeNull();
   });
 
+  it("opens a new footnote's text field, so typing goes into the note", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: the next keystroke replaced the empty note.
+    const original =
+      "\\documentclass{article}\n\\begin{document}\nDelta paragraph mentions Equation.\n\\end{document}";
+    let current = original;
+    function Harness() {
+      const [source, setSource] = useState(current);
+      const owner = useLatexVisualTestOwner(source);
+      return (
+        <LatexVisualEditor
+          draftKey="browser-footnote-insert-test"
+          fileRevision="r1"
+          source={source}
+          sourceSnapshot={owner.snapshot}
+          disabled={false}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={(request) => {
+            const outcome = owner.edit(request, request.edit.source === current);
+            if (!outcome.accepted) return outcome;
+            current = outcome.snapshot.source;
+            setSource(current);
+            return outcome;
+          }}
+        />
+      );
+    }
+    await _fixture.root0.rerender(<Harness />);
+    await readingViewReady(_fixture);
+    const live = readMountedLatexVisualTestEditor(_fixture.container)!;
+    live.commands.setTextSelection(1 + "Delta paragraph mentions".length);
+    live.view.focus();
+    await userEvent.click(page.getByRole("button", { name: "Insert", exact: true }));
+    await userEvent.click(page.getByRole("menuitem", { name: "References" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /^Footnote/u }));
+    await expect
+      .poll(() => document.activeElement?.closest("[data-footnote-editor]") != null)
+      .toBe(true);
+    await userEvent.keyboard("New note.");
+    await expect
+      .poll(() => current)
+      .toBe(original.replace("mentions", "mentions\\footnote{New note.}"));
+  });
+
   it("edits the exact source of a scientific block with unsupported commands", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
