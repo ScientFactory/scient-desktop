@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vite-plus/test";
+import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+const declarations = (preamble: string) =>
+  latexEnvironmentDeclarations(
+    `\\documentclass{book}\n${preamble}\n\\begin{document}\n\\end{document}`,
+  );
+
+describe("theorem-like declarations Visual reads", () => {
+  it("opens statements numbered by a sectioning counter without inventing their number", () => {
+    const { environments, unsupported } = declarations(
+      "\\usepackage{amsthm}\n\\theoremstyle{plain}\n\\newtheorem{theorem}[subsection]{Theorem}\n\\newtheorem{lemma}[theorem]{Lemma}\n\\theoremstyle{remark}\n\\newtheorem{remark}{Remark}[subsection]",
+    );
+    expect(unsupported.size).toBe(0);
+    expect(environments.get("theorem")).toMatchObject({ title: "Theorem", counter: null });
+    expect(environments.get("lemma")).toMatchObject({
+      title: "Lemma",
+      style: "plain",
+      counter: null,
+    });
+    expect(environments.get("remark")).toMatchObject({ style: "remark", counter: null });
+  });
+
+  it("keeps counters it can follow", () => {
+    const { environments } = declarations(
+      "\\newtheorem{thm}{Theorem}[section]\n\\newtheorem{lemma}[thm]{Lemma}\n\\newtheorem*{claim}{Claim}",
+    );
+    expect(environments.get("lemma")).toMatchObject({ counter: "thm", within: "section" });
+    expect(environments.get("claim")).toMatchObject({ counter: null });
+  });
+
+  it("reads thmtools declarations with their names, styles and numbering", () => {
+    const { environments, unsupported } = declarations(
+      [
+        "\\usepackage{thmtools}",
+        "\\declaretheoremstyle[headfont=\\bfseries\\sffamily, bodyfont=\\normalfont]{thmremark}",
+        "\\declaretheoremstyle[bodyfont=\\itshape]{slanted}",
+        "\\newcommand{\\lemmaname}{Lemma}",
+        "\\declaretheorem[style=plain,name=Theorem,numberwithin=chapter]{theorem}",
+        "\\declaretheorem[name=\\lemmaname,sibling=theorem,style=slanted]{lem}",
+        "\\declaretheorem[\n  style=definition,\n  numbered=no]{defn}",
+        "\\declaretheorem[name=Remark,style=thmremark,unnumbered]{remark}",
+        "\\declaretheorem[name=\\undefinedname]{prob}",
+        "\\declaretheorem{exercise}",
+      ].join("\n"),
+    );
+    expect(environments.get("theorem")).toMatchObject({ counter: "theorem", within: "chapter" });
+    expect(environments.get("lem")).toMatchObject({
+      title: "Lemma",
+      style: "plain",
+      counter: "theorem",
+      within: "chapter",
+    });
+    expect(environments.get("defn")).toMatchObject({
+      title: "Defn",
+      style: "definition",
+      counter: null,
+    });
+    expect(environments.get("remark")).toMatchObject({ style: "definition", counter: null });
+    expect(environments.get("exercise")).toMatchObject({ title: "Exercise", counter: "exercise" });
+    // A name that is not literal text is not guessed.
+    expect(environments.has("prob")).toBe(false);
+    expect(unsupported.has("prob")).toBe(true);
+  });
+
+  it("reads amsthm custom styles by their fonts and mdframed and llncs forms", () => {
+    const { environments } = declarations(
+      [
+        "\\newtheoremstyle{exercise}{}{}{\\itshape \\small}{}{\\bfseries \\itshape \\small}{:}{.5em}{}",
+        "\\newtheoremstyle{example}{}{}{}{}{\\bfseries}{:}{.5em}{}",
+        "\\theoremstyle{exercise}\n\\newtheorem{exercise}{Exercise}[section]",
+        "\\theoremstyle{example}\n\\newtheorem{example}{Example}",
+        "\\newmdtheoremenv[linecolor=blue]{boxed}{Boxed}",
+        "\\spnewtheorem{conj}{Conjecture}{\\bfseries}{\\itshape}",
+      ].join("\n"),
+    );
+    expect(environments.get("exercise")).toMatchObject({ style: "plain", within: "section" });
+    expect(environments.get("example")).toMatchObject({ style: "definition" });
+    expect(environments.get("boxed")).toMatchObject({ title: "Boxed", counter: "boxed" });
+    expect(environments.get("conj")).toMatchObject({ title: "Conjecture", style: "plain" });
+  });
+
+  it("does not read declarations under a condition, a group or an unknown style", () => {
+    const { environments, unsupported } = declarations(
+      [
+        "\\ifdraft\\newtheorem{draft}{Draft}\\fi",
+        "\\AtBeginDocument{\\newtheorem{late}{Late}}",
+        "\\theoremstyle{fancy}\\newtheorem{fancy}{Fancy}",
+        "\\ifthenelse{\\boolean{x}}{}{}",
+        "\\theoremstyle{plain}\\newtheorem{after}{After}",
+      ].join("\n"),
+    );
+    expect(unsupported.has("draft")).toBe(true);
+    expect(unsupported.has("fancy")).toBe(true);
+    expect(environments.has("late")).toBe(false);
+    // An argument-taking `\if…` macro is not an open condition.
+    expect(environments.get("after")).toMatchObject({ title: "After" });
+  });
+});
+
+describe("a statement declared against a sectioning counter in Visual", () => {
+  const source = [
+    "\\documentclass{article}",
+    "\\usepackage{amsthm}",
+    "\\newtheorem{theorem}[subsection]{Theorem}",
+    "\\newtheorem{lemma}[theorem]{Lemma}",
+    "\\begin{document}",
+    "\\begin{lemma}",
+    "\\label{lemma-one}",
+    "Every bounded sequence has a convergent subsequence.",
+    "\\end{lemma}",
+    "\\end{document}",
+  ].join("\n");
+
+  it("opens as an editable statement and saves only the changed bytes", () => {
+    const projection = projectLatexVisualDocument(source);
+    const statement = projection.blocks.find((block) => block.node.type === "latexScientific");
+    expect(statement?.editable).toBe(true);
+    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+      source,
+    );
+    const content = structuredClone(projection.content);
+    const lemma = content.content!.find((node) => node.type === "latexScientific")!;
+    const paragraph = lemma.content!.find((node) => JSON.stringify(node).includes("convergent"))!;
+    const text = paragraph.content!.find((node) => node.text?.includes("convergent"))!;
+    text.text = text.text!.replace("convergent", "Cauchy");
+    const changed = applyLatexVisualDocumentChange(source, projection, content);
+    expect(changed?.source).toBe(source.replace("convergent", "Cauchy"));
+    expect(changed?.edit.patches).toHaveLength(1);
+  });
+});
