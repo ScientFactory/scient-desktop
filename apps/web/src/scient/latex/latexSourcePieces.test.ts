@@ -10,7 +10,6 @@ import {
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
 const packages = String.raw`\usepackage{siunitx}
 \usepackage{todonotes}
