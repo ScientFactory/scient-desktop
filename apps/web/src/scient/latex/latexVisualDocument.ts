@@ -10081,6 +10081,25 @@ function planLatexVisualDocumentChange(
   )
     ? authoredListParagraphs(oldChanged)
     : [];
+  // A heading's label belongs to one heading: a split or paste that would
+  // repeat it is refused rather than saving a duplicate label.
+  const headingLabels = (nodes: readonly JSONContent[]) =>
+    nodes.flatMap((node) =>
+      node.type === "heading" && typeof node.attrs?.referenceLabel === "string"
+        ? [node.attrs.referenceLabel]
+        : [],
+    );
+  const previousLabels = headingLabels(oldChanged.map((block) => block.node));
+  const nextLabels = headingLabels(newChanged);
+  const count = (labels: readonly string[], label: string) =>
+    labels.filter((item) => item === label).length;
+  if (
+    nextLabels.some((label) => count(nextLabels, label) > Math.max(1, count(previousLabels, label)))
+  )
+    return null;
+  // Retained headings keep their own source (short title, label, separators):
+  // each is matched by its source owner, which only one heading may inherit.
+  const claimedHeadings = new Set<LatexVisualSourceBlock>();
   const serialized =
     split ??
     newChanged.map((liveNode, index) => {
@@ -10088,6 +10107,27 @@ function planLatexVisualDocumentChange(
         oldChanged.length === newChanged.length && oldChanged[index]
           ? rebasedOnSource(oldChanged[index]!, liveNode)
           : [null, liveNode];
+      const owners =
+        node.type === "heading" && node.attrs?.sourceId != null
+          ? oldChanged.filter(
+              (block) =>
+                block.node.type === "heading" &&
+                block.node.attrs?.sourceId === node.attrs!.sourceId,
+            )
+          : [];
+      if (owners.length === 1) {
+        const owner = owners[0]!;
+        const shortTitle = latexHeadingSource(owner.source)?.shortTitle;
+        if (claimedHeadings.has(owner)) {
+          if (shortTitle) return null;
+        } else {
+          claimedHeadings.add(owner);
+          if (owner !== previousBlock) {
+            const patched = minimallyPatchedBlock(owner, node);
+            if (patched !== null || shortTitle) return patched;
+          }
+        }
+      }
       if (
         previousBlock &&
         ["bulletList", "orderedList"].includes(previousBlock.node.type ?? "") &&

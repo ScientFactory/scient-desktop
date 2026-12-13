@@ -649,3 +649,47 @@ describe("figure appearance", () => {
     });
   });
 });
+
+describe("heading splits and moves", () => {
+  it("refuses a split that would give the short title or label to two headings", () => {
+    for (const body of [
+      "\\section[S]{Long}\n\\label{s}",
+      "\\section[S]{Long}",
+      "\\section{Long}\n\\label{s}",
+    ])
+      bothEndings(body, (body) => {
+        const source = document(body);
+        const projection = projectLatexVisualDocument(source);
+        const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+        const heading = doc.content![0]!;
+        const second = structuredClone(heading);
+        heading.content = [{ type: "text", text: "Lo" }];
+        second.content = [{ type: "text", text: "ng" }];
+        doc.content!.splice(1, 0, second);
+        expect(applyLatexVisualDocumentChange(source, projection, doc), body).toBeNull();
+      });
+    // A plain heading still splits.
+    const plain = document("\\section{Long}");
+    const projection = projectLatexVisualDocument(plain);
+    const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+    const second = structuredClone(doc.content![0]!);
+    doc.content![0]!.content = [{ type: "text", text: "Lo" }];
+    second.content = [{ type: "text", text: "ng" }];
+    doc.content!.splice(1, 0, second);
+    expect(applyLatexVisualDocumentChange(plain, projection, doc)?.source).toBe(
+      document("\\section{Lo}\n\n\\section{ng}"),
+    );
+  });
+
+  it("keeps each heading's short title with its own heading when headings swap", () => {
+    bothEndings("\\section[S]{A}\n\n\\section[T]{B}\n\\label{b}", (body, eol) => {
+      const source = document(body);
+      const projection = projectLatexVisualDocument(source);
+      const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+      doc.content!.splice(0, 2, doc.content![1]!, doc.content![0]!);
+      expect(applyLatexVisualDocumentChange(source, projection, doc)?.source).toBe(
+        document(`\\section[T]{B}${eol}\\label{b}${eol}${eol}\\section[S]{A}`),
+      );
+    });
+  });
+});
