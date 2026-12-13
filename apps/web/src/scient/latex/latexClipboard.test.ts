@@ -189,6 +189,13 @@ describe("pasted LaTeX", () => {
     ]);
   });
 
+  it("pastes a Windows path from elsewhere as typed", () => {
+    // The review's probes: one was refused, the other became C:æø.
+    for (const path of [String.raw`C:\Users\foo`, String.raw`C:\ae\o`])
+      expect(latexClipboardContent(path, setup, true), path).toBeNull();
+    expect(latexClipboardContent("C:\\Users\\foo\n\\todo{X}", setup, true)).toBe("source");
+  });
+
   it("refuses a note or piece that ordinary deletion could not remove", () => {
     // The review's probes: the planner accepted each and refused deleting it again.
     for (const piece of [

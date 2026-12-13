@@ -61,7 +61,7 @@ const COMPLETE_FORMULA = /(?<!\\)\$(?=\S)(?:[^$\\]|\\.)*?(?<=\S)\$(?!\d)/u;
 
 /**
  * Pasted LaTeX as the destination reads it; null for ordinary text, including `plainText` (not
- * LaTeX) with no backslash or complete formula. Refused ("source") unless every byte would be
+ * LaTeX) with no backslash or complete formula, or a Windows path. Refused ("source") unless every byte would be
  * written back as it is and nothing in it needs an explicit edit (a piece, a definition, a box,
  * a layout switch or a block Visual keeps as source).
  */
@@ -72,6 +72,8 @@ export function latexClipboardContent(
 ): JSONContent[] | "source" | null {
   if (!/[\\$]/u.test(source)) return null;
   if (plainText && !source.includes("\\") && !COMPLETE_FORMULA.test(source)) return null;
+  // A Windows path from elsewhere is text, whatever its folder names spell in TeX.
+  if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
   const parsed = projectLatexVisualDocument(source, 0, setupSource);
   const blocks = parsed.content.content ?? [];
   if (parsed.rawBlocks > 0 || blocks.some(holdsProtectedSource))

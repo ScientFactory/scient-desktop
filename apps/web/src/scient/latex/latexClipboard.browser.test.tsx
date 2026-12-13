@@ -229,7 +229,7 @@ it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock"
     transfer.setData("text/plain", text);
     clipboard(editor, "paste", transfer);
   };
-  for (const text of [String.raw`\todo{X}`, String.raw`\mbox{x}`, String.raw`C:\Users\foo`]) {
+  for (const text of [String.raw`\todo{X}`, String.raw`\mbox{x}`]) {
     paste(text);
     await expect
       .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
@@ -265,6 +265,15 @@ it("pastes text from elsewhere as typed and refuses LaTeX it would respell", asy
   // The review's probe: the percent sign once hid the rest of the text.
   paste("Save 10% on $50");
   await expect.poll(() => source).toBe(original.replace("Alpha.", "ASave 10\\% on \\$50lpha."));
+  paste(String.raw`C:\ae\o`);
+  await expect
+    .poll(() => source)
+    .toBe(
+      original.replace(
+        "Alpha.",
+        String.raw`AC:\textbackslash{}ae\textbackslash{}oSave 10\% on \$50lpha.`,
+      ),
+    );
 });
 
 function _createFixture() {
