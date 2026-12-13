@@ -40,8 +40,9 @@ if engine == "supertonic":
 elif engine == "chatterbox":
     import numpy as np
     import torch
+    from chatterbox import mtl_tts
     from chatterbox.mtl_tts import (
-        ChatterboxMultilingualTTS, Conditionals, MTLTokenizer, S3Gen, T3, T3Config, VoiceEncoder
+        ChatterboxMultilingualTTS, Conditionals, MTLTokenizer, S3Gen, T3Config, VoiceEncoder
     )
     from safetensors.torch import load_file
 
@@ -52,7 +53,7 @@ elif engine == "chatterbox":
     voice_encoder.load_state_dict(torch.load(root / "ve.pt", map_location=cpu, weights_only=True))
     voice_encoder.eval()
 
-    t3 = T3(T3Config.multilingual())
+    t3 = mtl_tts.T3(T3Config.multilingual())
     # The upstream loader retains this 2 GB checkpoint while loading S3Gen.
     t3.load_state_dict(load_file(root / "t3_mtl23ls_v3.safetensors"))
     t3.eval()

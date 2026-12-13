@@ -38,7 +38,6 @@ import {
   KOKORO_WEIGHTS,
 } from "@t3tools/shared/kokoroAssets";
 
-export const podcastAssetPrefix = KOKORO_ASSET_PREFIX;
 class PodcastAssetStreamError extends Schema.TaggedError<PodcastAssetStreamError>()(
   "PodcastAssetStreamError",
   { cause: Schema.Defect() },
@@ -247,7 +246,7 @@ export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path)
   }
 
   return async function servePodcastModelRequest(request: Request, url: URL) {
-    const requested = url.pathname.slice(podcastAssetPrefix.length);
+    const requested = url.pathname.slice(KOKORO_ASSET_PREFIX.length);
     const asset = requested.startsWith(KOKORO_REVISION + "/")
       ? requested.slice(KOKORO_REVISION.length + 1)
       : requested;

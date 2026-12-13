@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { makePodcastModelAssetHandler, podcastAssetPrefix } from "./PodcastModelAssets.ts";
+import { KOKORO_ASSET_PREFIX } from "@t3tools/shared/kokoroAssets";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -211,10 +211,11 @@ function isDocumentRequest(request: Request) {
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
-  const servePodcastModelRequest = makePodcastModelAssetHandler(
-    yield* FileSystem.FileSystem,
-    yield* Path.Path,
-  );
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let podcastAssets:
+    | Promise<ReturnType<typeof import("./PodcastModelAssets.ts").makePodcastModelAssetHandler>>
+    | undefined;
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const runPromise = Effect.runPromiseWith(context);
 
@@ -229,7 +230,12 @@ export const make = Effect.gen(function* () {
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
               const url = new URL(request.url);
-              if (url.host === DESKTOP_HOST && url.pathname.startsWith(podcastAssetPrefix)) {
+              if (url.host === DESKTOP_HOST && url.pathname.startsWith(KOKORO_ASSET_PREFIX)) {
+                podcastAssets ??= import("./PodcastModelAssets.ts").then(
+                  ({ makePodcastModelAssetHandler }) =>
+                    makePodcastModelAssetHandler(fileSystem, path),
+                );
+                const servePodcastModelRequest = await podcastAssets;
                 return servePodcastModelRequest(request, url);
               }
               const custom = input.custom();
