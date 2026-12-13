@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import { bytesRevision } from "../workspace/RetainedFileMutation.ts";
 import * as NotebookStore from "./NotebookStore.ts";
 import { indexNotebook, notebookBytes } from "./notebookIndex.ts";
 
@@ -46,11 +47,14 @@ const path = "study.ipynb";
 let refuseWrites = false;
 /** Completed by the next write that succeeds. */
 let written: Deferred.Deferred<void> | undefined;
+/** What File versions lists for the notebook. */
+let history: Array<{ versionId: string; revision: string; retainedPath: string }> = [];
 const files = Layer.effect(
   WorkspaceFileSystem.WorkspaceFileSystem,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     return {
+      listFileVersions: () => Effect.succeed({ versions: history }),
       writeBinaryFile: (input: { cwd: string; relativePath: string; bytes: Uint8Array }) =>
         refuseWrites
           ? Effect.fail(new NotebookError({ message: "No space left on device" }))
@@ -177,6 +181,39 @@ describe("NotebookStore", () => {
         expect(refreshed._tag).toBe("Failure");
         yield* Effect.exit(store.flush({ cwd, path: other }));
         expect(Buffer.from(yield* fs.readFile(`${cwd}/${other}`)).equals(latin1)).toBe(true);
+      }),
+    ),
+  );
+
+  // regression: restoring a Latin-1 version and editing at once saved U+FFFD in its place.
+  it.effect("restores a version that is not UTF-8 exactly, then takes no edit", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { cwd, store } = yield* fixture;
+        const fs = yield* FileSystem.FileSystem;
+        const latin1 = Buffer.from(
+          JSON.stringify(notebook, null, 1).replace("# Title", "Caf\u00e9"),
+          "latin1",
+        );
+        const retainedPath = `${cwd}/kept.ipynb`;
+        yield* fs.writeFile(retainedPath, latin1);
+        const revision = bytesRevision(latin1);
+        history = [{ versionId: `history:1-${"a".repeat(64)}.ipynb`, revision, retainedPath }];
+        yield* store.read({ cwd, path });
+
+        yield* store.edit({
+          cwd,
+          path,
+          edits: [{ _tag: "restore-file-version", versionId: history[0]!.versionId }],
+        });
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/${path}`)).equals(latin1)).toBe(true);
+        const edited = yield* store
+          .edit({ cwd, path, edits: [{ _tag: "set-source", cellId: "title", source: "Café!" }] })
+          .pipe(Effect.exit);
+        expect(edited._tag).toBe("Failure");
+        yield* Effect.exit(store.flush({ cwd, path }));
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/${path}`)).equals(latin1)).toBe(true);
+        history = [];
       }),
     ),
   );

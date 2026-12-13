@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- a notebook is held as its bytes, keyed by size and mtime.
+import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -920,6 +921,12 @@ export const makeNotebookStore = Effect.gen(function* () {
               keepPreviousVersion: true,
             })
             .pipe(Effect.mapError((cause) => fail(describe(cause))));
+          // A version that is not UTF-8 keeps its exact bytes but is not edited: it leaves
+          // memory, so the next look reads it as unreadable.
+          if (!NodeBuffer.isUtf8(fileBytes)) {
+            notebooks.delete(notebook.absolutePath);
+            return remember({ refused: [], expired: [] });
+          }
           const state = yield* fileState(notebook.absolutePath);
           notebook.index = index;
           notebook.fileBytes = fileBytes;
