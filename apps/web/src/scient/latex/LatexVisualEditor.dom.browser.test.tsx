@@ -1230,7 +1230,10 @@ describe("writing editor source transactions", () => {
     const numbered = _fixture.container.querySelector<HTMLElement>("ol")!;
     expect(numbered.dataset.latexListFont).toBe("textbf");
     expect(numbered.style.getPropertyValue("--scient-latex-list-prefix")).toBe('"A"');
-    expect(numbered.style.counterReset).toBe("list-item 6");
+    // The counter line is a small piece; the item after it shows one past the value it set.
+    expect(numbered.querySelector<HTMLElement>("li")!.style.getPropertyValue("counter-set")).toBe(
+      "list-item 7",
+    );
   });
 
   it("draws a letter as the letter class prints it and writes its opening narrowly", async (testContext) => {
