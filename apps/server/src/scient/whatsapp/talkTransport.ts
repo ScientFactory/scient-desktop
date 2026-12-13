@@ -83,7 +83,7 @@ export interface WhatsAppTalkTransport {
   readonly selfChat: () => Effect.Effect<string, WhatsAppToolError>;
   /**
    * Only the owner's original messages qualify. Without `mention`: own chat or a proven solo
-   * group. With `mention`: any person's chat or group, starting with `@scient` unless
+   * group. With `mention`: any person's chat or group, containing `@scient` unless
    * `allowUnprefixed` (the caller opted this chat in: dedicated group or follow-up window).
    */
   readonly message: (
@@ -224,7 +224,11 @@ const PRIVATE_GROUP_CANDIDATES = 200;
 const MEDIA_KINDS = new Set(["audio", "image", "video", "document"]);
 
 const GROUP_JID = /^[\d-]+@g\.us$/u;
-export const talkPrefix = /^@scient(?:\s+|$)/iu;
+export const talkPrefix = /^@scient(?=\s|$)/iu;
+// Match a standalone tag, including in a sentence, without treating an email,
+// URL or a longer handle as a request.
+export const talkMention =
+  /(?<!\S)[\u200e\u200f]*(?:\(@scient\)|\*@scient\*|@scient)[\u200e\u200f]*(?=$|[\s,:;!?…]|\.(?![\p{L}\p{N}]))/iu;
 export const canMentionIn = (chat: string) =>
   GROUP_JID.test(chat) || /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(chat);
 const MESSAGE_ID = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -485,7 +489,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     const found = talkMessageFrom(row, { chat, id, ownChat: own });
     if (!found) return undefined;
     const unprefixed = mention && allowUnprefixed;
-    if (mention && !unprefixed && !talkPrefix.test(found.text.trim())) return undefined;
+    if (mention && !unprefixed && !talkMention.test(found.text)) return undefined;
     if (yield* deps.sent.has(id)) return undefined;
     // Without a prefix, only the sender tells the owner from Scient. A send whose id never came
     // back can't be remembered by id, so its text stands in.
@@ -745,7 +749,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
         !owner ||
         owner.quotedId !== request.quotedId ||
         !talkMessageFrom(owner, { chat: request.chat, id: request.id, ownChat: yield* ownChat }) ||
-        (!allowUnprefixed && !talkPrefix.test((owner.text || owner.caption).trim())) ||
+        (!allowUnprefixed && !talkMention.test(owner.text || owner.caption)) ||
         (yield* deps.sent.has(request.id)) ||
         (allowUnprefixed &&
           (owner.text || owner.caption).trim() !== "" &&

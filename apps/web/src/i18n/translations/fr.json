@@ -27801,11 +27801,6 @@
   "e208a786a0f92040": "Oh My Pi n’a encore aucun modèle. Ajoutez un modèle personnalisé, ou connectez-vous à un fournisseur de modèles dans Oh My Pi.",
   "20d7e00212e21868": "Disponible quand cet environnement se reconnecte.",
   "623742aa7c2eb4d9": "Une autre mise à jour de fournisseur est en préparation.",
-  "110d08cbe7745719": "Mise à jour du fournisseur…",
-  "74068c891f69ff47": [["provider"], " est en cours de mise à jour."],
-  "38547928dd8642e4": "Le fournisseur est en cours de mise à jour.",
-  "780e9dc7f83b60a1": ["Mise à jour de ", ["provider"], " en cours"],
-  "480ceea3d1c17cc1": "Mise à jour du fournisseur en cours",
   "1d4ed7b19f389559": "Ouvrez la page de connexion pour continuer.",
   "0107d298c7f7b49e": "Ouverture de la page de connexion dans votre navigateur…",
   "1d83cd0ea6c6baf8": "Could not prepare recording context.",
@@ -32611,10 +32606,10 @@
   "848e07bb9189d78f": "Change WhatsApp chat",
   "aa39c8d4b0caedfb": "Previous",
   "77970bbb6c1a1f71": "No conversations found in this project.",
-  "256b4c364c7b6d6b": [
-    "Start with ",
+  "6b991b7bc6922a8d": [
+    "Écrivez ",
     { "t": "code", "i": 1, "c": "@scient" },
-    " in any chat. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+    " où vous voulez dans votre message. Scient répond dans la même discussion depuis votre numéro. Répondez directement ou poursuivez dans les 3 minutes. Vous seul pouvez lancer une tâche."
   ],
   "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
   "7636e9a52c29e8f9": "New Scient group",

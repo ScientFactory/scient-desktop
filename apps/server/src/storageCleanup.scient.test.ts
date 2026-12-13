@@ -679,12 +679,21 @@ const taskFolderCleanupFixture = Effect.gen(function* () {
   });
   const api = yield* trackedRepository("api");
   const web = yield* trackedRepository("web");
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const context = yield* Layer.build(
     layerTaskFoldersWithGit({
       workspaceRoot: repo,
       trackedFolders: [api, web],
       thread: null,
     }).pipe(Layer.provide(NodeCrypto.layer)),
+  ).pipe(
+    // Cleanup immediately checks index.lock. Finish Git's checkout refresh before inspecting
+    // the worktrees, so only the fixture's intended guards can keep them.
+    Effect.provideService(GitVcsDriver.GitVcsDriver, {
+      ...git,
+      createWorktree: (input, options) =>
+        git.createWorktree(input, { ...options, refreshIndexBeforeReturning: true }),
+    }),
   );
   const taskFolders = Context.get(context, TaskFolders.TaskFolders);
   const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });

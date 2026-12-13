@@ -11,6 +11,7 @@ import {
   isRuntimeModeAbove,
   type OrchestrationV2ThreadShell,
   type WhatsAppTalkCommand,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -75,19 +76,52 @@ function available(thread: OrchestrationV2ThreadShell) {
 export function answerFor(
   run: Pick<OrchestrationV2Run, "id" | "rootNodeId">,
   items: readonly OrchestrationV2TurnItem[],
+  nodes: readonly Pick<
+    OrchestrationV2ExecutionNode,
+    "id" | "runId" | "rootNodeId" | "parentNodeId" | "kind" | "status"
+  >[],
 ) {
+  // Codex puts the final message on its own node directly under the turn.
+  // A delegated agent's message can share the run but has a different parent.
+  if (!run.rootNodeId) return;
+  const answerNodes = new Set([run.rootNodeId]);
+  // The projection orders nodes by start time. With no provider phase,
+  // a message before further work may just be progress text.
+  let lastDirect = run.rootNodeId;
+  for (const node of nodes) {
+    if (
+      node.runId === run.id &&
+      node.rootNodeId === run.rootNodeId &&
+      node.parentNodeId === run.rootNodeId
+    ) {
+      if (
+        node.kind === "assistant_message" ||
+        node.kind === "tool_call" ||
+        node.kind === "subagent" ||
+        node.kind === "approval_request" ||
+        node.kind === "user_input_request"
+      )
+        lastDirect = node.id;
+      if (node.kind === "assistant_message" && node.status === "completed")
+        answerNodes.add(node.id);
+    }
+  }
   const answers = items.filter(
     (item): item is Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> =>
       item.type === "assistant_message" &&
       item.runId === run.id &&
-      item.nodeId === run.rootNodeId &&
+      item.nodeId !== null &&
+      answerNodes.has(item.nodeId) &&
       item.status === "completed" &&
       !item.streaming &&
       item.delivery !== "async" &&
       (item.phase === "final_answer" || item.phase === undefined) &&
       item.text.trim() !== "",
   );
-  return (answers.findLast((item) => item.phase === "final_answer") ?? answers.at(-1))?.text;
+  return (
+    answers.findLast((item) => item.phase === "final_answer") ??
+    answers.findLast((item) => item.nodeId === run.rootNodeId || item.nodeId === lastDirect)
+  )?.text;
 }
 
 export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(function* (
@@ -372,14 +406,47 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
             ? "The task failed. Open Scient for details."
             : "The task stopped.",
       };
-    const { turnItems } = yield* threads.getProjectThreadRecords(target, ["turnItems"], {
-      turnItemRunId: run.id,
-      turnItemTypes: ["assistant_message"],
-    });
+    const { turnItems, nodes } = yield* threads.getProjectThreadRecords(
+      target,
+      ["turnItems", "nodes"],
+      {
+        nodeRunId: run.id,
+        turnItemRunId: run.id,
+        turnItemTypes: ["assistant_message"],
+      },
+    );
     return {
       runId: run.id,
-      text: answerFor(run, turnItems) ?? "Finished. Open Scient for details.",
+      text: answerFor(run, turnItems, nodes) ?? "Finished. Open Scient for details.",
     };
+  });
+  const followUpContext = Effect.fn("WhatsApp.followUpContext")(function* (
+    target: Destination,
+    runId: RunId,
+    pending: boolean,
+  ) {
+    const { turnItems, runs, nodes, messages } = yield* threads.getProjectThreadRecords(
+      target,
+      ["turnItems", "runs", "nodes", "messages"],
+      {
+        runIds: [runId],
+        messageRunIds: [runId],
+        messageRoles: ["user"],
+        nodeRunId: runId,
+        turnItemRunId: runId,
+        turnItemTypes: ["assistant_message"],
+      },
+    );
+    const run = runs.find((r) => r.id === runId);
+    const owner = messages.find(
+      (message) => message.id === run?.userMessageId && message.id.startsWith("wa-"),
+    );
+    // Exclude routing metadata and quoted third-party material from classification.
+    const request = owner?.text.split(
+      /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
+      1,
+    )[0];
+    return { request, answer: !pending && run ? answerFor(run, turnItems, nodes) : undefined };
   });
   const workspace = Effect.fn("WhatsApp.workspace")(function* (target: Destination) {
     const [project] = yield* projects.listShells({ projectIds: [target.projectId] });
@@ -393,10 +460,11 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     });
     const message = messages.find((m) => m.id === id && m.role === "assistant");
     if (message?.runId) {
-      const { turnItems, runs } = yield* threads.getProjectThreadRecords(
+      const { turnItems, runs, nodes } = yield* threads.getProjectThreadRecords(
         target,
-        ["turnItems", "runs"],
+        ["turnItems", "runs", "nodes"],
         {
+          nodeRunId: message.runId,
           turnItemRunId: message.runId,
           turnItemTypes: ["assistant_message"],
           runIds: [message.runId],
@@ -408,6 +476,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         answerFor(
           run,
           turnItems.filter((t) => t.type === "assistant_message" && t.messageId === id),
+          nodes,
         );
       if (text) return text;
     }
@@ -417,6 +486,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   });
   return {
     workspace,
+    followUpContext,
     shareText,
     setup,
     search,

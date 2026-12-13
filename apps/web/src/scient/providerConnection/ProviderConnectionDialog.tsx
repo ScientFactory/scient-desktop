@@ -40,6 +40,7 @@ import {
 import {
   hasActiveProviderRuntimeOperation,
   isActiveProviderConnectionOperation,
+  isActiveProviderRuntimeOperation,
   isProviderAccountPresentedAsConnected,
   isSafeProviderAuthorizationUrl,
   preferredProviderConnectionMethod,
@@ -212,7 +213,11 @@ function DisabledProviderConnectionDialog(props: ProviderConnectionDialogProps) 
 function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContentProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [accountActionPending, setAccountActionPending] = useState(false);
-  const isRuntimeWorking = hasActiveProviderRuntimeOperation(props.provider);
+  // The setup below this dialog's runtime section draws any active operation
+  // itself, a waiting one included, so the section stays the only one shown.
+  const isRuntimeWorking = isActiveProviderRuntimeOperation(
+    props.provider.connection?.runtime?.operation,
+  );
   const isConnected = isProviderAccountPresentedAsConnected(props.provider);
   const isAntigravity = props.provider.driver === "antigravity";
   const isClaude = props.provider.driver === "claudeAgent";

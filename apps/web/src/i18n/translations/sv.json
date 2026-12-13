@@ -27162,11 +27162,6 @@
   "e208a786a0f92040": "Oh My Pi har inga modeller än. Lägg till en anpassad modell eller logga in hos en modelleverantör i Oh My Pi.",
   "20d7e00212e21868": "Tillgängligt när den här miljön ansluter igen.",
   "623742aa7c2eb4d9": "En annan leverantörsuppdatering förbereds.",
-  "110d08cbe7745719": "Uppdaterar leverantör…",
-  "74068c891f69ff47": [["provider"], " uppdateras."],
-  "38547928dd8642e4": "Leverantören uppdateras.",
-  "780e9dc7f83b60a1": ["Uppdatering av ", ["provider"], " pågår"],
-  "480ceea3d1c17cc1": "Leverantörsuppdatering pågår",
   "1d4ed7b19f389559": "Öppna inloggningssidan för att fortsätta.",
   "0107d298c7f7b49e": "Öppnar inloggningssidan i webbläsaren…",
   "1d83cd0ea6c6baf8": "Could not prepare recording context.",
@@ -31804,10 +31799,10 @@
   "848e07bb9189d78f": "Change WhatsApp chat",
   "aa39c8d4b0caedfb": "Previous",
   "77970bbb6c1a1f71": "No conversations found in this project.",
-  "256b4c364c7b6d6b": [
-    "Start with ",
+  "6b991b7bc6922a8d": [
+    "Skriv ",
     { "t": "code", "i": 1, "c": "@scient" },
-    " in any chat. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+    " var som helst i meddelandet. Scient svarar i samma chatt från ditt nummer. Svara direkt eller ställ en följdfråga inom 3 minuter. Bara du kan starta en uppgift."
   ],
   "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
   "7636e9a52c29e8f9": "New Scient group",

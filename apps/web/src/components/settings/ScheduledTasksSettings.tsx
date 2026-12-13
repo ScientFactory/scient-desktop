@@ -1796,16 +1796,18 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
       return;
     }
+    // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
     const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
       draft.workspaceMode === "root"
         ? { type: "root" }
         : draft.workspaceMode === "existing_worktree"
-          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
+          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath }
           : {
               type: "worktree",
               baseRef: worktreeBaseRef,
               startFromOrigin: draft.startFromOrigin,
             };
+    // SCIENT-FORK:END
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),

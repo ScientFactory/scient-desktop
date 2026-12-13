@@ -178,8 +178,14 @@ export function providerAccountIdentity(provider: ServerProvider): string | null
   return provider.auth.email?.trim() || provider.auth.label?.trim() || null;
 }
 
+/**
+ * A runtime change that is under way. One that waits for the provider to go
+ * idle has changed nothing yet: the provider works as before and its account
+ * can still be signed in or out, so it does not count.
+ */
 export function hasActiveProviderRuntimeOperation(provider: ServerProvider | undefined): boolean {
-  return isActiveProviderRuntimeOperation(provider?.connection?.runtime?.operation);
+  const operation = provider?.connection?.runtime?.operation;
+  return isActiveProviderRuntimeOperation(operation) && operation?.waitingForIdle !== true;
 }
 
 /**
