@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   podcastGrokInstance,
+  podcastNarrationEngineForPlatform,
   podcastNarrationLanguages,
   podcastNarratorIssue,
   podcastSpeechProvider,
@@ -86,6 +87,41 @@ describe("podcast narrator availability", () => {
     expect(
       podcastNarrationLanguages(() => resolvePodcastNarrator({}, environmentId, phonon)),
     ).toEqual(["en"]);
+  });
+
+  it.each([
+    { podcastNarrationEngine: "local", podcastSpeechModel: "q8" },
+    { podcastNarrationEngine: "chatterbox", podcastSpeechModel: "q8" },
+    { podcastNarrationEngine: undefined, podcastSpeechModel: "fp32" },
+  ] as const)("uses browser Automatic for a saved desktop preference %j", (desktop) => {
+    const preference = Object.freeze({
+      ...(desktop.podcastNarrationEngine === undefined
+        ? {}
+        : { podcastNarrationEngine: desktop.podcastNarrationEngine }),
+      podcastSpeechModel: desktop.podcastSpeechModel,
+      podcastCloudSelection: selection,
+    });
+    expect(
+      podcastNarrationEngineForPlatform(
+        desktop.podcastNarrationEngine,
+        desktop.podcastSpeechModel,
+        false,
+      ),
+    ).toBe("auto");
+    expect(resolvePodcastNarrator(preference, environmentId, phonon, phonon)).toEqual({
+      kind: "phonon",
+      engineId: phonon,
+    });
+    expect(resolvePodcastNarrator(preference, environmentId, undefined, phonon)).toEqual({
+      kind: "phonon-unavailable",
+    });
+    expect(
+      podcastNarrationEngineForPlatform(
+        desktop.podcastNarrationEngine,
+        desktop.podcastSpeechModel,
+        true,
+      ),
+    ).toBe(desktop.podcastNarrationEngine);
   });
 
   it("requires the configured cloud key in the active environment", () => {

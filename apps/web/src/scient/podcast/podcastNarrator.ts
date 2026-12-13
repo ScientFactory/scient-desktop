@@ -44,6 +44,22 @@ export function podcastGrokInstance(
   return providers?.find(canNarrateWithGrok)?.instanceId;
 }
 
+/** A browser uses Automatic for desktop preferences without changing the saved preference. */
+export function podcastNarrationEngineForPlatform(
+  engine: NarrationPreference["podcastNarrationEngine"],
+  model: NarrationPreference["podcastSpeechModel"],
+  desktop: boolean,
+) {
+  if (
+    !desktop &&
+    (engine === "local" ||
+      DesktopPodcastNarrator.literals.some((narrator) => narrator === engine) ||
+      (engine === undefined && model === "fp32"))
+  )
+    return "auto";
+  return engine;
+}
+
 export function resolvePodcastNarrator(
   preference: NarrationPreference,
   environmentId: EnvironmentId,
@@ -56,7 +72,12 @@ export function resolvePodcastNarrator(
     language: PodcastLanguage;
   },
 ): PodcastNarrator {
-  const { podcastNarrationEngine: engine, podcastCloudSelection: cloud } = preference;
+  const engine = podcastNarrationEngineForPlatform(
+    preference.podcastNarrationEngine,
+    preference.podcastSpeechModel,
+    local !== undefined,
+  );
+  const cloud = preference.podcastCloudSelection;
   const desktop = DesktopPodcastNarrator.literals.find((value) => value === engine);
   if (desktop)
     return {

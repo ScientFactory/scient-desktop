@@ -2,9 +2,10 @@ import "../../index.css";
 
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { EpisodeNarrationSelect } from "../voice/PodcastNarrationSettings";
 import { ThreadPodcastComposer } from "./ThreadPodcastComposer";
 import { PodcastScriptText } from "./PodcastScriptText";
 import { formatPodcastDocument, readPodcastDocument } from "./podcastDocument";
@@ -48,6 +49,28 @@ function sampleComposer(id: string) {
     />
   );
 }
+
+it("shows Automatic for a stale Kokoro choice in the browser without saving it", async () => {
+  const onChange = vi.fn();
+  await using screen = await render(
+    <EpisodeNarrationSelect
+      environmentId={project.environmentId}
+      choice={{ podcastNarrationEngine: "local", podcastSpeechModel: "q8" }}
+      onChange={onChange}
+      cloudChoices={[]}
+    />,
+  );
+  const narrator = screen.getByRole("combobox", { name: "Narrate with" });
+  await expect.element(narrator).toHaveTextContent("Automatic");
+  await narrator.click();
+  await expect.element(page.getByRole("option", { name: "Automatic" })).toBeVisible();
+  await expect
+    .element(
+      page.getByRole("option", { name: /Kokoro|Chatterbox|Supertonic|Pocket TTS|KittenTTS/u }),
+    )
+    .not.toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+});
 
 it("keeps the listening-time row and disabled second speaker visible at desktop panel widths", async () => {
   await using viewport = new AsyncDisposableStack();

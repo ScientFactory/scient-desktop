@@ -52,6 +52,7 @@ import {
   automaticHebrewNarrator,
   cloudChoiceSupportsNarration,
   podcastGrokInstance,
+  podcastNarrationEngineForPlatform,
 } from "../podcast/podcastNarrator";
 
 type CloudOption = {
@@ -114,7 +115,11 @@ function NarrationSettings({
       <SettingsRow
         id="podcast-narration-model"
         title={gt`Narrate with`}
-        description={gt`Automatic uses ${{ narrator: DESKTOP_PODCAST_NARRATOR_NAMES[automaticHebrewNarrator] }} for Hebrew and Phonon for English, with Kokoro as the English fallback. Cloud engines send the script to their providers.`}
+        description={
+          supportsPodcastModelManagement()
+            ? gt`Automatic uses ${{ narrator: DESKTOP_PODCAST_NARRATOR_NAMES[automaticHebrewNarrator] }} for Hebrew and Phonon for English, with Kokoro as the English fallback. Cloud engines send the script to their providers.`
+            : undefined
+        }
         descriptionSize="compact"
         control={
           <div className="w-full @min-[32rem]/settings-row:w-60">
@@ -638,11 +643,16 @@ function NarrationEngineSelect({
   const installed = useInstalledPodcastModels();
   const models = useNarrationModels();
   const installedDesktop = useInstalledDesktopNarrators();
+  const local = supportsPodcastModelManagement();
   const configuredEngine = useClientSettings((s) => s.podcastNarrationEngine);
   const configuredModel = useClientSettings((s) => s.podcastSpeechModel);
   const configuredCloud = useClientSettings((s) => s.podcastCloudSelection);
-  const engine = episode?.choice?.podcastNarrationEngine ?? configuredEngine;
   const model = episode?.choice?.podcastSpeechModel ?? configuredModel;
+  const engine = podcastNarrationEngineForPlatform(
+    episode?.choice?.podcastNarrationEngine ?? configuredEngine,
+    model,
+    local,
+  );
   const cloud = episode?.choice?.podcastCloudSelection ?? configuredCloud;
   const selected =
     engine === "cloud"
@@ -654,7 +664,7 @@ function NarrationEngineSelect({
           : engine;
   const selectedDesktop = DesktopPodcastNarrator.literals.find((entry) => entry === selected);
   const automaticName =
-    episode?.language === "he" && supportsPodcastModelManagement()
+    episode?.language === "he" && local
       ? DESKTOP_PODCAST_NARRATOR_NAMES[automaticHebrewNarrator]
       : undefined;
   const defaultName = selectedDesktop
@@ -674,7 +684,8 @@ function NarrationEngineSelect({
                 : (cloudOptions.find((option) => option.value === selected)?.label ??
                   gt`Unavailable`);
   const value = episode && !episode.choice ? "default" : selected;
-  const availableModels = supportsPodcastModelManagement() ? installed : [model];
+  const kokoroModels = local ? models.filter((entry) => installed.includes(entry.value)) : [];
+  const desktopModels = local ? installedDesktop : [];
   const options: { value: string; label: string; disabled?: boolean }[] = [
     ...(episode
       ? [
@@ -697,13 +708,11 @@ function NarrationEngineSelect({
     ...((phonon || phononDownloads.length > 0) && phononEnabled
       ? [{ value: "phonon", label: gt`Phonon 31M` }]
       : []),
-    ...models
-      .filter((entry) => availableModels.includes(entry.value))
-      .map((entry) => ({
-        value: "kokoro:" + entry.value,
-        label: entry.label,
-      })),
-    ...installedDesktop.map((value) => ({ value, label: DESKTOP_PODCAST_NARRATOR_NAMES[value] })),
+    ...kokoroModels.map((entry) => ({
+      value: "kokoro:" + entry.value,
+      label: entry.label,
+    })),
+    ...desktopModels.map((value) => ({ value, label: DESKTOP_PODCAST_NARRATOR_NAMES[value] })),
     ...(grokAvailable || selected === "grok"
       ? [{ value: "grok", label: gt`Grok sign-in`, disabled: !grokAvailable }]
       : []),
@@ -727,9 +736,9 @@ function NarrationEngineSelect({
         if (value === "default") return onChange(undefined);
         if (value === "auto" || value === "phonon" || value === "grok" || value === "off")
           return onChange({ podcastNarrationEngine: value });
-        const desktop = DesktopPodcastNarrator.literals.find((entry) => entry === value);
+        const desktop = desktopModels.find((entry) => entry === value);
         if (desktop) return onChange({ podcastNarrationEngine: desktop });
-        const build = models.find((entry) => "kokoro:" + entry.value === value);
+        const build = kokoroModels.find((entry) => "kokoro:" + entry.value === value);
         if (build)
           return onChange({
             podcastNarrationEngine: "local",
