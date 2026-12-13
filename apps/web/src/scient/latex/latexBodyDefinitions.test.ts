@@ -813,16 +813,18 @@ After.`),
   });
 
   it("stops after an argument that a macro passes on without a group", () => {
-    expect(
-      kinds(
-        document(String.raw`\def\pass#1{#1}
-\let\applyit\pass
+    for (const call of ["\\applyit{", "\\applyit%\n{"])
+      expect(
+        kinds(
+          document(`\\def\\pass#1{#1}
+\\let\\applyit\\pass
 
-\applyit{\def\emph#1{}}
+${call}\\def\\emph#1{}}
 
-\emph{Secret.}`),
-      ).at(-1),
-    ).toBe("latexRawBlock");
+\\emph{Secret.}`),
+        ).at(-1),
+        call,
+      ).toBe("latexRawBlock");
     // A brace group of its own keeps the definition inside it.
     expect(
       kinds(

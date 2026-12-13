@@ -6483,7 +6483,8 @@ function changesFollowingSyntax(source: string): boolean {
         "renewenvironment",
       ].includes(command.name) &&
       (global ||
-        (environments === 0 && (command.depth === 0 || onlyArguments(active, command.from))))
+        (environments === 0 &&
+          (command.depth === 0 || onlyArguments(maskLatexSource(active), command.from))))
     )
       return true;
     global = false;
@@ -6492,17 +6493,25 @@ function changesFollowingSyntax(source: string): boolean {
 }
 
 /**
- * Whether every brace open at `at` holds a command's argument, which expansion may unbrace,
- * so a definition there can outlast the braces; a brace group of its own is local.
+ * Whether every brace open at `at` in comment-masked source holds a command's argument, which
+ * expansion may unbrace, so a definition there can outlast the braces; a group of its own is local.
  */
-function onlyArguments(source: string, at: number): boolean {
+function onlyArguments(masked: string, at: number): boolean {
   let closed = 0;
   for (let index = at - 1; index >= 0; index--) {
-    if (source[index - 1] === "\\" || !"{}".includes(source[index]!)) continue;
-    if (source[index] === "}") closed++;
+    if (masked[index - 1] === "\\" || !"{}".includes(masked[index]!)) continue;
+    if (masked[index] === "}") closed++;
     else if (closed > 0) closed--;
-    else if (!/(?:\\[A-Za-z@]+\*?|[\]}])\s*$/u.test(source.slice(Math.max(0, index - 64), index)))
-      return false;
+    else {
+      // What stands before the brace, past spaces and comments: a command, `]` or `}`.
+      let end = index;
+      while (/\s/u.test(masked[end - 1] ?? "")) end--;
+      if (masked[end - 1] === "]" || masked[end - 1] === "}") continue;
+      if (masked[end - 1] === "*") end--;
+      let start = end;
+      while (/[A-Za-z@]/u.test(masked[start - 1] ?? "")) start--;
+      if (start === end || masked[start - 1] !== "\\") return false;
+    }
   }
   return true;
 }
