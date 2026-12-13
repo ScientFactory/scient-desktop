@@ -278,3 +278,42 @@ describe("back matter", () => {
     expect(list?.attrs?.items.map((item: { label: string }) => item.label)).toEqual(["a", "b"]);
   });
 });
+
+describe("notes", () => {
+  const note = (node: JSONContent, name: string) =>
+    nodes(node).find((item) => item.type === "latexInlineCommand" && item.attrs?.name === name)!;
+
+  it("keeps a numbered footnote's number when its text or the paragraph changes", () => {
+    bothEndings("Beta\\footnote[2]{Note~3--5} end.", (body) => {
+      const source = document(body);
+      const [paragraph] = blocks(source);
+      expect(paragraph?.type).toBe("paragraph");
+      expect(note(paragraph!, "footnote").attrs?.argument).toBe("Note~3--5");
+      expect(edit(source, append("Beta", "X"))).toBe(document(body.replace("Beta", "BetaX")));
+      expect(
+        edit(source, (paragraph) => {
+          note(paragraph, "footnote").attrs!.argument = "Note~3--5 more";
+        }),
+      ).toBe(document(body.replace("3--5", "3--5 more")));
+    });
+  });
+
+  it("keeps note marks, separate note texts and margin notes in editable prose", () => {
+    for (const body of [
+      "Beta\\footnotemark{} end.\n\\footnotetext{The note $x$.}",
+      "Beta\\footnotemark[5] end. \\footnotetext[5]{The note.}",
+      "Beta\\marginpar{Margin $x$} end.",
+      "Beta\\marginpar[Left]{Right} end.",
+    ]) {
+      bothEndings(body, (body) => {
+        const source = document(body);
+        const [paragraph] = blocks(source);
+        expect(paragraph?.type, body).toBe("paragraph");
+        expect(edit(source, append("Beta", "X"))).toBe(document(body.replace("Beta", "BetaX")));
+        expect(edit(source, append("end.", "X"))).toBe(document(body.replace("end.", "end.X")));
+      });
+    }
+    const [paragraph] = blocks(document("Beta\\footnotemark[5] end."));
+    expect(note(paragraph!, "footnotemark").attrs?.argument).toBe("5");
+  });
+});

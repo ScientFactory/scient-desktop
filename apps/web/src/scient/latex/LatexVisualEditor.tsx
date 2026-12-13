@@ -2256,7 +2256,16 @@ function LatexInlineCommandView({
               </span>
             </ScientTooltip>
           ) : (
-            <span>{name === "label" ? `(${argument || "label"})` : `[${argument || name}]`}</span>
+            <span>
+              {name === "label" ? (
+                `(${argument || "label"})`
+              ) : name === "footnotemark" ? (
+                // The mark of a note whose text is given separately.
+                <sup>{argument || "*"}</sup>
+              ) : (
+                `[${argument || name}]`
+              )}
+            </span>
           )}
         </button>
       )}

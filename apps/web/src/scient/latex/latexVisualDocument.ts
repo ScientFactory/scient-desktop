@@ -71,6 +71,7 @@ import {
 } from "./latexDocumentStructure";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
+import { latexNoteSource } from "./latexNoteSource";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexListOptionsSource, parseLatexListOptions } from "./latexListOptions";
 import {
@@ -510,6 +511,9 @@ export function updateLatexVisualLayoutSource(
 }
 
 const INLINE_ATOMS = new Set([
+  "footnotemark",
+  "footnotetext",
+  "marginpar",
   "includegraphics",
   "proseMacro",
   "hfill",
@@ -1014,6 +1018,21 @@ function inlinePiece(
       }),
     };
   }
+  // A numbered footnote edits like \footnote; marks and separate note texts
+  // are kept whole, so their paragraph stays editable around them.
+  const note = latexNoteSource(source, at);
+  if (note)
+    return {
+      end: note.end,
+      node: marked({
+        type: "latexInlineCommand",
+        attrs: {
+          name: note.name,
+          argument: note.text ? source.slice(note.text.from, note.text.to) : (note.option ?? ""),
+          raw: source.slice(at, note.end),
+        },
+      }),
+    };
   const atomCommand = /^\\([A-Za-z]+)[\t\r\n ]*(\{|\[)/u.exec(rest);
   if (!atomCommand || !isSupportedLatexInlineCommand(atomCommand[1]!)) return null;
   const name = atomCommand[1]!;
@@ -5109,13 +5128,24 @@ export function latexInlineCommandSource(
     if (citation.argument === argument) return raw.slice(0, citation.end);
     return `${citation.prefix}{${argument}}`;
   }
-  if (name === "footnote" && /^\\footnote(?![A-Za-z*[])/u.test(raw)) {
+  const note = latexNoteSource(raw, 0);
+  if (note?.name === name && note.end === raw.length && name !== "footnote") {
+    // Note marks, separate note texts and margin notes are kept whole.
+    const current = note.text ? raw.slice(note.text.from, note.text.to) : (note.option ?? "");
+    if (current === argument || !note.text) return raw;
+    return raw.slice(0, note.text.from) + argument + raw.slice(note.text.to);
+  }
+  if (name === "footnote" && /^\\footnote(?![A-Za-z*])/u.test(raw)) {
     // The note's field writes its whole text; keep the spelling of unchanged text.
-    const previous = requiredArgument(raw, "\\footnote".length);
+    // A numbered note keeps its number: the text follows `[2]`.
+    const previous = note?.text
+      ? { ...note.text, source: raw.slice(note.text.from, note.text.to) }
+      : requiredArgument(raw, "\\footnote".length);
     const patched =
       previous && patchedFieldSource(previous.source, latexTableInlineContent(argument));
     if (previous && patched !== null)
       return raw.slice(0, previous.from) + patched + raw.slice(previous.to);
+    if (note?.text) return raw.slice(0, note.text.from) + argument + raw.slice(note.text.to);
   }
   const first = name === "hyperref" ? `[${argument}]` : `{${argument}}`;
   return `\\${name}${first}${["href", "hyperref", "hyperlink", "hypertarget"].includes(name) ? `{${linkText}}` : ""}`;

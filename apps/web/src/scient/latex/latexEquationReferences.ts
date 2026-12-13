@@ -576,9 +576,11 @@ function equationReferences(
           });
       }
       if (node.attrs.name === "footnote") {
-        footnote++;
+        // `\footnote[2]{…}` prints its own number and leaves the counter alone.
+        const own = /^\\footnote[\t ]*\[[\t ]*(\d+)[\t ]*\]/u.exec(String(node.attrs.raw ?? ""));
+        if (!own) footnote++;
         result.footnotes.set(position, {
-          number: footnotesReliable ? String(footnote) : null,
+          number: own ? own[1]! : footnotesReliable ? String(footnote) : null,
           body: String(node.attrs.argument),
         });
       }
