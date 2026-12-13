@@ -2483,8 +2483,11 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
       editor.view.dispatch(editor.state.tr.setSelection(selection));
   };
   const disabled = !editor.isEditable || !source || source.disabled;
+  const reason = node.attrs.reason
+    ? messages(node.attrs.reason as string | Msg)
+    : gt`This block needs LaTeX source editing.`;
   return (
-    <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false}>
+    <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false} title={reason}>
       <div className="scient-latex-visual-raw-label">
         <span>
           {active ? gt`Source only · editing LaTeX` : gt`Source only · click to edit LaTeX`}
@@ -2519,11 +2522,6 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
           </Button>
         </span>
       </div>
-      <p className="scient-latex-visual-raw-reason">
-        {node.attrs.reason
-          ? messages(node.attrs.reason as string | Msg)
-          : gt`This block needs LaTeX source editing.`}
-      </p>
       {active ? (
         <textarea
           ref={sourceField}

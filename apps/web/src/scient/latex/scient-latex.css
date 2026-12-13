@@ -1752,7 +1752,18 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   border: 1px solid #8aafda;
   padding: 2px 5px;
 }
+/* Source is shown as written: left to right, one face and size, whatever the surrounding paragraph or title sets. */
 .scient-latex-visual-raw {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+  text-indent: 0;
+  font: 12px/1.6 var(--font-mono, monospace);
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  hyphens: manual;
+  color: var(--foreground);
   margin: 1.2em 0;
   border: 1px solid #dbe0e7;
   border-left: 3px solid #a3b3c5;
@@ -1787,8 +1798,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: 5px;
 }
 .scient-latex-visual-raw pre {
+  margin: 0;
   white-space: pre-wrap;
-  font: 12px/1.6 var(--font-mono);
+  text-align: left;
+  font: 12px/1.6 var(--font-mono, monospace);
 }
 
 .scient-latex-content-layout[data-layout="titlepage"] {

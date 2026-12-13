@@ -340,6 +340,45 @@ Body.
     await expect.poll(() => current).toContain("$t > 0$");
     expect(current).toContain("$u_0 \\in L^2(\\Omega)$");
   });
+
+  it("shows a source box as left-to-right monospace with its reason in the tooltip", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const raw =
+      "\\begin{theorem}\nA long line of words that would be justified.\n\\custom{Keep}\n\\end{theorem}";
+    const text = "\\documentclass{article}\n\\begin{document}\n" + raw + "\n\\end{document}";
+    function Harness() {
+      const owner = useLatexVisualTestOwner(text);
+      return (
+        <LatexVisualEditor
+          draftKey="browser-raw-look-test"
+          fileRevision="r1"
+          source={text}
+          sourceSnapshot={owner.snapshot}
+          disabled={false}
+          onOpenResult={() => {}}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={(request) => owner.edit(request, false)}
+        />
+      );
+    }
+    await _fixture.root0.rerender(<Harness />);
+    const box = () => _fixture.container.querySelector<HTMLElement>(".scient-latex-visual-raw");
+    await expect.poll(box).toBeTruthy();
+    const pre = box()!.querySelector("pre")!;
+    const style = getComputedStyle(pre);
+    expect([style.textAlign, style.direction, style.fontSize, style.textIndent]).toEqual([
+      "left",
+      "ltr",
+      "12px",
+      "0px",
+    ]);
+    expect(box()!.getAttribute("title")).toBeTruthy();
+    expect(box()!.querySelectorAll(":scope > p")).toHaveLength(0);
+  });
 });
 
 function _createFixture() {
