@@ -28,9 +28,7 @@ export const buildScientBrowserAwareness = (tools: ScientToolProjection): string
     .replaceAll(
       /`(preview_[\w*]+)`/g,
       (_match, name: `preview_${string}`) => `\`${tools.name(name)}\``,
-    ) +
-  " Shared Chrome tabs are part of preview. Default to Scient's own browser. Use a shared tab without asking again when requested or when its sign-in or current state matters. Respect the user's choice of browser and profile. Preserve unsaved work. Don't navigate a borrowed tab away from the user's page unless the task calls for it." +
-  (tools.browserNote === undefined ? "" : ` ${tools.browserNote}`);
+    ) + (tools.browserNote === undefined ? "" : ` ${tools.browserNote}`);
 
 /** Included only when the session may build project documents. */
 const buildScientDocumentAwareness = (tools: ScientToolProjection): string => `## Scient PDF builds

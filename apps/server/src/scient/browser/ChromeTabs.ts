@@ -337,7 +337,7 @@ export class ChromeTabs {
       );
     if (profiles.length)
       notes.push(
-        "Use owned tabIds directly. For other tabs, pass only tabId to preview_open within two minutes to bring the tab forward. Pass its returned tabId to every action. scient_preview_close releases it and keeps it open.",
+        "Respect the user's browser and profile choice. Preserve unsaved work. Only navigate away if the task requires it. Use owned tabIds directly. For other tabs, pass only tabId to preview_open within two minutes to bring the tab forward. Pass its returned tabId to every action. scient_preview_close releases it and keeps it open.",
       );
     if (!notes.length)
       notes.push(

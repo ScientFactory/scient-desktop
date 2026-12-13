@@ -132,6 +132,7 @@ it("invalidates a disconnected handle, a stale grant and an ambiguous relay", as
   const remaining = await invoke("status", undefined, { browser: "chrome" });
   expect(remaining.profiles?.map((p) => p.id)).toEqual(["first"]);
   expect(remaining.accountsNote).toContain("Multiple relays");
+  expect(remaining.accountsNote).toContain("Preserve unsaved work");
   profiles.push(profiles[0]!);
   const ambiguous = await invoke("status", undefined, { browser: "chrome" });
   expect(ambiguous.profiles).toEqual([]);
