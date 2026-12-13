@@ -25,6 +25,15 @@ function changesTopLevel(transaction: Transaction): boolean {
   });
 }
 
+/**
+ * Input that ends loading names the position it acts on: that line, rather
+ * than the top one, stays where it is through the layout that follows.
+ */
+export function anchorLatexReadingLine(view: EditorView, position: number): void {
+  view.dom.dispatchEvent(new CustomEvent(READING_LINE, { detail: position }));
+}
+const READING_LINE = "scient-latex-reading-line";
+
 /** Blocks rendered per frame to learn their real heights. */
 const MEASURE_CHUNK = 48;
 
@@ -47,6 +56,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
     let structural = false;
     let affectsAnchor = false;
     let scroller: () => HTMLElement | null = () => null;
+    let anchorAbove = () => {};
     // The text at the top of the reading area: its document position (mapped
     // through edits) and, when it has none, its block. `offset` is its
     // distance from the top of the reading area, scrolled to `scrollTop`.
@@ -78,9 +88,13 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
         },
         filterTransaction(transaction) {
           if (!transaction.docChanged) return true;
+          const loading = transaction.getMeta(LATEX_VISUAL_LOADING) !== undefined;
           const appending =
-            transaction.getMeta(LATEX_VISUAL_LOADING) !== undefined &&
-            !transaction.steps.some((step) => (step as { from?: number }).from === 0);
+            loading && !transaction.steps.some((step) => (step as { from?: number }).from === 0);
+          // Blocks loading above move the reading line even at the paper's top,
+          // and a scroll whose capture still waits for its frame has left the anchor.
+          const moved = !anchor || Math.abs((scroller()?.scrollTop ?? 0) - anchor.scrollTop) > 0.5;
+          if (loading && !appending && moved) anchorAbove();
           pending = appending ? "append" : (scroller()?.scrollTop ?? null);
           return true;
         },
@@ -92,14 +106,15 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             const width = view.dom.offsetWidth;
             return width ? view.dom.getBoundingClientRect().width / width : 1;
           };
-          const capture = () => {
+          const capture = (above = false) => {
             frame = 0;
             const scroll = scroller();
             anchor = null;
             if (!scroll || !view.dom.isConnected) return;
             const box = scroll.getBoundingClientRect();
             const paper = view.dom.getBoundingClientRect();
-            if (paper.top >= box.top) return; // nothing above can move the reading position
+            // Nothing above can move the reading position, unless blocks are loading there.
+            if (paper.top >= box.top && !above) return;
             const target = readLatexVisibleReadingTarget(view, box, paper);
             if (!target) return;
             const { element, left, top: y } = target;
@@ -127,6 +142,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             if (top === null) anchor = null;
             else anchor.offset = top - box.top;
           };
+          anchorAbove = () => capture(true);
           /** Where the anchored line is now, in viewport coordinates. */
           const anchorTop = () => {
             if (!anchor) return null;
@@ -156,7 +172,10 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             // old-line content movement only when reading moved down; shrink-clamped ranges are not
             // reader movement.
             const scrolled = scroll.scrollTop - anchor.scrollTop;
-            if (Math.abs(scrolled) > 0.5) {
+            // Content above shrank so far that the browser clamped the offset to the new end.
+            const clamped =
+              scrolled < 0 && scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1;
+            if (Math.abs(scrolled) > 0.5 && !clamped) {
               const drift = top - box.top - (anchor.offset - scrolled);
               if (scrolled > 0 && Math.abs(drift) > 0.5) {
                 scroll.scrollTop += drift;
@@ -208,7 +227,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             }
             own = null;
             cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(capture);
+            frame = requestAnimationFrame(() => capture());
           };
           // Any block changing size after layout, before it is painted.
           const observed = new Map<Element, () => void>();
@@ -337,9 +356,36 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               (event as CustomEvent<{ pending?: boolean }>).detail?.pending;
             if (!pending) queueCorrection();
           };
+          const readingLine = (event: Event) => {
+            const position = (event as CustomEvent<number>).detail;
+            const scroll = scroller();
+            if (!scroll) return;
+            let block: globalThis.Node | null = null;
+            try {
+              block = view.domAtPos(position).node;
+            } catch {
+              return;
+            }
+            while (block && block.parentNode !== view.dom) block = block.parentNode;
+            if (!(block instanceof Element)) return;
+            cancelAnimationFrame(frame);
+            anchor = {
+              position,
+              element: block,
+              offset: 0,
+              scrollTop: scroll.scrollTop,
+              scale: scale(),
+            };
+            const top = anchorTop();
+            if (top === null) anchor = null;
+            else anchor.offset = top - scroll.getBoundingClientRect().top;
+            // The input's own scroll is not the reader moving.
+            own = scroll.scrollTop;
+          };
           view.dom.addEventListener("scient-latex-math-preview", contentChanged);
           view.dom.addEventListener("load", contentChanged, true);
           view.dom.addEventListener("scient-latex-layout", correct);
+          view.dom.addEventListener(READING_LINE, readingLine);
           attach();
           sync();
           scheduleMeasure();
@@ -378,6 +424,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               view.dom.removeEventListener("scient-latex-math-preview", contentChanged);
               view.dom.removeEventListener("load", contentChanged, true);
               view.dom.removeEventListener("scient-latex-layout", correct);
+              view.dom.removeEventListener(READING_LINE, readingLine);
               cancelAnimationFrame(frame);
               for (const stop of observed.values()) stop();
               observed.clear();

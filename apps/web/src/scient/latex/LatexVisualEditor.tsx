@@ -109,7 +109,7 @@ import {
   setLatexPageMarkers,
   type LatexSourcePageAnchors,
 } from "./latexPageMarkers";
-import { LatexReadingAnchor } from "./latexReadingAnchor";
+import { anchorLatexReadingLine, LatexReadingAnchor } from "./latexReadingAnchor";
 import { LatexColumnBreaks } from "./latexColumnBreaks";
 import {
   LatexPagedPresentation,
@@ -10983,6 +10983,7 @@ function LatexVisualEditorReady(
       const mapped = target === undefined || !mapping ? null : mapping.map(target);
       const now = mapped === null ? null : topOf(mapped);
       if (scroll && top !== null && now !== null) scroll.scrollTop += now - top;
+      if (mapped !== null) anchorLatexReadingLine(view, mapped);
       if (pointer && (mapped === null || view.posAtCoords(pointer)?.pos !== mapped)) {
         event.preventDefault();
         event.stopImmediatePropagation();

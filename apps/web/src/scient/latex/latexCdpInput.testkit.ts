@@ -1,0 +1,94 @@
+import { cdp } from "vitest/browser";
+
+/** One event as the browser receives it from the keyboard or mouse, not from script. */
+export type CdpInput =
+  | {
+      readonly method: "Input.dispatchKeyEvent";
+      readonly event: {
+        readonly type: "keyDown" | "keyUp";
+        readonly key: string;
+        readonly code: string;
+        readonly windowsVirtualKeyCode: number;
+        readonly modifiers?: number;
+        readonly text?: string;
+        readonly commands?: string[];
+      };
+    }
+  | {
+      readonly method: "Input.dispatchMouseEvent";
+      readonly event: {
+        readonly type: "mousePressed" | "mouseReleased";
+        readonly x: number;
+        readonly y: number;
+        readonly button: "left";
+        readonly buttons: number;
+        readonly clickCount: number;
+      };
+    };
+
+const MAC = navigator.platform.startsWith("Mac");
+const META = 4;
+const CONTROL = 2;
+
+export const press = (
+  key: string,
+  code: string,
+  keyCode: number,
+  options: { text?: string; modifiers?: number; commands?: string[] } = {},
+): CdpInput[] => [
+  {
+    method: "Input.dispatchKeyEvent",
+    event: { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, ...options },
+  },
+  {
+    method: "Input.dispatchKeyEvent",
+    event: {
+      type: "keyUp",
+      key,
+      code,
+      windowsVirtualKeyCode: keyCode,
+      ...(options.modifiers ? { modifiers: options.modifiers } : {}),
+    },
+  },
+];
+
+/** Each character as a key; one outside the letters arrives as text, as an input method sends it. */
+export const typing = (text: string): CdpInput[] =>
+  [...text].flatMap((character) => {
+    if (character === " ") return press(" ", "Space", 32, { text: " " });
+    if (/^[a-z]$/iu.test(character)) {
+      const upper = character.toUpperCase();
+      return press(character, `Key${upper}`, upper.charCodeAt(0), { text: character });
+    }
+    return press(character, "", 0, { text: character });
+  });
+
+export const ENTER = press("Enter", "Enter", 13, { text: "\r" });
+export const TAB = press("Tab", "Tab", 9);
+export const ESCAPE = press("Escape", "Escape", 27);
+export const ARROW_LEFT = press("ArrowLeft", "ArrowLeft", 37);
+// Chrome on macOS runs editing shortcuts in the browser process; a dispatched key names its command.
+export const UNDO = press("z", "KeyZ", 90, {
+  modifiers: MAC ? META : CONTROL,
+  ...(MAC ? { commands: ["undo"] } : {}),
+});
+
+/** A left click at a point of this test's frame. */
+export const click = (x: number, y: number): CdpInput[] => {
+  const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const at = { x: frame.left + x, y: frame.top + y, button: "left", clickCount: 1 } as const;
+  return [
+    { method: "Input.dispatchMouseEvent", event: { type: "mousePressed", buttons: 1, ...at } },
+    { method: "Input.dispatchMouseEvent", event: { type: "mouseReleased", buttons: 0, ...at } },
+  ];
+};
+
+/** Sends every event at once, as a fast typist's keys reach the page before any frame. */
+export const batch = (inputs: readonly CdpInput[]) =>
+  Promise.all(
+    inputs.map((input) =>
+      input.method === "Input.dispatchKeyEvent"
+        ? cdp().send(input.method, input.event)
+        : cdp().send(input.method, input.event),
+    ),
+  );
