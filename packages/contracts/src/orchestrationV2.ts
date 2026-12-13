@@ -973,7 +973,9 @@ const ExistingWorkspaceLaunchStrategies = [
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
-    worktreePath: TrimmedNonEmptyString,
+    // SCIENT-FORK:START — an existing worktree as written; `/repo/feature ` is not `/repo/feature`.
+    worktreePath: NonBlankString,
+    // SCIENT-FORK:END
     branch: Schema.optional(GitRefName),
   }),
 ] as const;
@@ -3729,7 +3731,9 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
-    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    // SCIENT-FORK:START — the worktree as written, as the thread stores it.
+    worktreePath: Schema.NullOr(NonBlankString),
+    // SCIENT-FORK:END
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
@@ -3917,8 +3921,10 @@ export const OrchestrationV2Command = Schema.Union([
     title: Schema.optional(TrimmedNonEmptyString),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(GitRefName)),
-    worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-    expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    // SCIENT-FORK:START — the worktree as written, as the thread stores it.
+    worktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
+    expectedWorktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
+    // SCIENT-FORK:END
     expectedBranch: Schema.optional(Schema.NullOr(GitRefName)),
     /** A message queued in the same commit, so a workspace change cannot settle the thread first. */
     continuation: Schema.optional(Schema.Struct({ messageId: MessageId, text: Schema.String })),
@@ -4002,7 +4008,9 @@ export const OrchestrationV2Command = Schema.Union([
     expected: Schema.Struct({
       workspaceRoot: TrimmedNonEmptyString,
       branch: Schema.NullOr(GitRefName),
-      worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+      // SCIENT-FORK:START — the worktree as written, as the thread stores it.
+      worktreePath: Schema.NullOr(NonBlankString),
+      // SCIENT-FORK:END
       linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
       branchPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
     }),

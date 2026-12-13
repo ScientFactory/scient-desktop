@@ -14,6 +14,7 @@ import {
   OrchestrationV2ProviderTurnJson,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  OrchestrationV2ThreadLaunchInput,
 } from "./orchestrationV2.ts";
 
 const isCitationPresentation = Schema.is(ProviderCitationPresentation);
@@ -285,6 +286,12 @@ const decodeCheckpointScope = Schema.decodeSync(checkpointScopeCodec);
 const encodeCheckpointScope = Schema.encodeSync(checkpointScopeCodec);
 const decodeCheckpointScopeJson = Schema.decodeSync(OrchestrationV2CheckpointScopeJson);
 const decodeWorktreeThreadIdsInput = Schema.decodeSync(OrchestrationV2GetWorktreeThreadIdsInput);
+const launchInputCodec = Schema.toCodecJson(OrchestrationV2ThreadLaunchInput);
+const decodeLaunchInput = Schema.decodeUnknownSync(launchInputCodec);
+const encodeLaunchInput = Schema.encodeSync(launchInputCodec);
+const commandCodec = Schema.toCodecJson(OrchestrationV2Command);
+const decodeCommandJson = Schema.decodeUnknownSync(commandCodec);
+const encodeCommandJson = Schema.encodeSync(commandCodec);
 
 describe("worktree paths with edge whitespace", () => {
   // Imported sessions can live in `/repo/feature `; trimming names its sibling `/repo/feature`.
@@ -316,5 +323,86 @@ describe("worktree paths with edge whitespace", () => {
       worktreePath: literal,
     });
     expect(() => decodeWorktreeThreadIdsInput({ worktreePath: " " })).toThrow();
+  });
+
+  it("launches a new thread on an existing worktree as written", () => {
+    const input = {
+      commandId: "command:new-thread-on-branch",
+      projectId: "project",
+      title: "New thread",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: literal, branch: "feature" },
+      createdBy: "user",
+    };
+    const launch = decodeLaunchInput(input);
+    expect(launch.workspaceStrategy).toEqual({
+      type: "existing_worktree",
+      worktreePath: literal,
+      branch: "feature",
+    });
+    expect(decodeLaunchInput(encodeLaunchInput(launch)).workspaceStrategy).toEqual(
+      launch.workspaceStrategy,
+    );
+    expect(() =>
+      decodeLaunchInput({
+        ...input,
+        workspaceStrategy: { type: "existing_worktree", worktreePath: " " },
+      }),
+    ).toThrow();
+  });
+
+  it("keeps the worktree as written in commands that bind or expect it", () => {
+    const commands = [
+      {
+        type: "thread.create",
+        commandId: "create",
+        threadId: "thread",
+        projectId: "project",
+        title: "Thread",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: literal,
+        createdBy: "user",
+        creationSource: "web",
+      },
+      {
+        type: "thread.metadata.update",
+        commandId: "update",
+        threadId: "thread",
+        worktreePath: literal,
+        expectedWorktreePath: literal,
+      },
+      {
+        type: "thread.pull-request.sync",
+        commandId: "sync",
+        threadId: "thread",
+        projectId: "project",
+        snapshotSequence: 1,
+        expected: {
+          workspaceRoot: "/repo",
+          branch: "feature",
+          worktreePath: literal,
+          linkedPullRequest: null,
+          branchPullRequest: null,
+        },
+        branchPullRequest: null,
+      },
+    ];
+    for (const command of commands) {
+      const decoded = decodeCommandJson(command);
+      expect(decoded).toMatchObject(
+        command.type === "thread.pull-request.sync"
+          ? { expected: { worktreePath: literal } }
+          : { worktreePath: literal },
+      );
+      expect(decodeCommandJson(encodeCommandJson(decoded))).toEqual(decoded);
+      if ("expectedWorktreePath" in command) {
+        expect(decoded).toMatchObject({ expectedWorktreePath: literal });
+      }
+    }
   });
 });

@@ -195,8 +195,9 @@ export interface EventSinkV2Shape {
       // SCIENT-FORK: provider output for a child can arrive after its creation was refused.
       readonly requireLiveThreadIds?: ReadonlyArray<ThreadId>;
       readonly guardPendingRequestCancellations?: boolean;
-      // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+      // SCIENT-FORK:START — provider lifecycle ingestion keeps committed question answers.
       readonly retainCommittedQuestionAnswers?: boolean;
+      // SCIENT-FORK:END
       /** Internal history position/group repair; retain the payload current at commit. */
       readonly guardTurnItemPositionRepairs?: boolean;
       readonly guardLegacyCitationRepairs?: boolean;
@@ -221,8 +222,9 @@ export interface EventSinkV2Shape {
       >;
       readonly onlyIf?: Effect.Effect<boolean>;
       readonly guardPendingRequestCancellations?: boolean;
-      // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+      // SCIENT-FORK:START — provider lifecycle ingestion keeps committed question answers.
       readonly retainCommittedQuestionAnswers?: boolean;
+      // SCIENT-FORK:END
       readonly guardTurnItemPositionRepairs?: boolean;
       readonly guardLegacyCitationRepairs?: boolean;
       readonly guardLegacyQuestionInsertions?: boolean;
@@ -237,8 +239,9 @@ export interface EventSinkV2Shape {
     };
     readonly nativeModelCapacityOwner?: NativeModelCapacityOwner;
     readonly guardPendingRequestCancellations?: boolean;
-    // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+    // SCIENT-FORK:START — provider lifecycle ingestion keeps committed question answers.
     readonly retainCommittedQuestionAnswers?: boolean;
+    // SCIENT-FORK:END
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -269,8 +272,9 @@ export interface EventSinkV2Shape {
   /** Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts. */
   readonly writeIfProviderThreadOwner: (input: {
     readonly guardPendingRequestCancellations?: boolean;
-    // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+    // SCIENT-FORK:START — provider lifecycle ingestion keeps committed question answers.
     readonly retainCommittedQuestionAnswers?: boolean;
+    // SCIENT-FORK:END
     readonly commandId?: CommandId;
     readonly providerThreadId: ProviderThreadId;
     readonly runId: RunId;
@@ -524,17 +528,6 @@ const layerBase: Layer.Layer<
           }
         });
       });
-
-    // SCIENT-FORK:START — provider lifecycle ingestion keeps an answer the app already
-    // committed, whichever lifecycle event it writes; canonical edits do not opt in.
-    const retainIngestedQuestionAnswers = (
-      input: { readonly retainCommittedQuestionAnswers?: boolean },
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
-    ) =>
-      input.retainCommittedQuestionAnswers === true
-        ? retainCommittedQuestionAnswers(sql, events)
-        : Effect.succeed(events);
-    // SCIENT-FORK:END
 
     // Live adapters report a resolved question from their own pending copy, which
     // never carries the user's answer. Keep the answer the orchestrator recorded.
@@ -809,7 +802,10 @@ const layerBase: Layer.Layer<
           const legacyRepairs = applyLegacyHistoryRepairGuards(sql, input, prepared);
           const repaired = legacyRepairs === undefined ? prepared : yield* legacyRepairs;
           // Provider lifecycle ingestion keeps committed question answers.
-          const positionGuarded = yield* retainIngestedQuestionAnswers(input, repaired);
+          const positionGuarded =
+            input.retainCommittedQuestionAnswers === true
+              ? yield* retainCommittedQuestionAnswers(sql, repaired)
+              : repaired;
           // SCIENT-FORK:END
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -965,7 +961,10 @@ const layerBase: Layer.Layer<
                 ? yield* withCurrentDelegatedCompletion(input)
                 : input.events;
             // Provider lifecycle ingestion keeps committed question answers.
-            const events = yield* retainIngestedQuestionAnswers(input, cohortEvents);
+            const events =
+              input.retainCommittedQuestionAnswers === true
+                ? yield* retainCommittedQuestionAnswers(sql, cohortEvents)
+                : cohortEvents;
             // SCIENT-FORK:END
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
@@ -1055,13 +1054,17 @@ const layerBase: Layer.Layer<
             };
           }
 
-          // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
-          const events = yield* retainIngestedQuestionAnswers(input, input.events);
+          // SCIENT-FORK:START — provider lifecycle ingestion keeps committed question answers.
+          const events =
+            input.retainCommittedQuestionAnswers === true
+              ? yield* retainCommittedQuestionAnswers(sql, input.events)
+              : input.events;
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
               : events,
           );
+          // SCIENT-FORK:END
           const storedEvents = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
