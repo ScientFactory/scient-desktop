@@ -188,6 +188,19 @@ function protectedLatexSources(nodes: readonly JSONContent[]): string[] {
   );
 }
 
+/**
+ * Inline pieces Visual keeps locked (note marks, separate note texts, margin
+ * notes), with their formatting: no edit may drop, replace or format one.
+ */
+function lockedInlineSources(nodes: readonly JSONContent[]): string[] {
+  return nodes.flatMap((node) =>
+    node.type === "latexInlineCommand" &&
+    ["footnotemark", "footnotetext", "marginpar"].includes(String(node.attrs?.name))
+      ? [`${String(node.attrs?.raw ?? "")}\u0000${JSON.stringify(node.marks ?? [])}`]
+      : lockedInlineSources(node.content ?? []),
+  );
+}
+
 interface LatexVisualSetup {
   readonly contentCalls: ReturnType<typeof latexContentCallCounts>;
   readonly contentHeadings: ReturnType<typeof latexContentHeadingMacros>;
@@ -10051,8 +10064,11 @@ function planLatexVisualDocumentChange(
     return null;
   // Body definitions change how later blocks read: revalidate the whole document.
   const definitions = previous.some((block) => isLatexBodyDefinition(block.node));
-  const retainedOpaque = protectedLatexSources(newChanged);
-  for (const raw of protectedLatexSources(oldChanged.map((block) => block.node))) {
+  const retainedOpaque = [...protectedLatexSources(newChanged), ...lockedInlineSources(newChanged)];
+  for (const raw of [
+    ...protectedLatexSources(oldChanged.map((block) => block.node)),
+    ...lockedInlineSources(oldChanged.map((block) => block.node)),
+  ]) {
     const at = retainedOpaque.indexOf(raw);
     if (at < 0) return null;
     retainedOpaque.splice(at, 1);

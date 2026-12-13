@@ -837,3 +837,45 @@ describe("item markers after a comment", () => {
     expect(blocks(document(comment))[0]?.type).toBe("bulletList");
   });
 });
+
+describe("locked note pieces", () => {
+  const pieces = ["\\marginpar[L]{R}", "\\footnotemark[3]", "\\footnotetext[2]{Txt}"];
+  const locked = (paragraph: JSONContent) =>
+    paragraph.content!.findIndex((node) => node.type === "latexInlineCommand");
+
+  it("refuses a paste, cut or replacement that drops a locked piece", () => {
+    for (const piece of pieces)
+      bothEndings(`A${piece} B`, (body) => {
+        const source = document(body);
+        // Cut: the piece goes, the text around it stays.
+        expect(
+          edit(source, (paragraph) => {
+            paragraph.content!.splice(locked(paragraph), 1);
+          }),
+          piece,
+        ).toBeNull();
+        // Paste over it.
+        expect(
+          edit(source, (paragraph) => {
+            paragraph.content!.splice(locked(paragraph), 1, { type: "text", text: "Hello" });
+          }),
+        ).toBeNull();
+      });
+  });
+
+  it("refuses formatting across a locked piece", () => {
+    const source = document("A\\marginpar[L]{R} B");
+    expect(
+      edit(source, (paragraph) => {
+        for (const node of paragraph.content!) node.marks = [{ type: "bold" }];
+      }),
+    ).toBeNull();
+  });
+
+  it("still accepts typing beside a locked piece", () => {
+    for (const piece of pieces) {
+      const source = document(`A${piece} B`);
+      expect(edit(source, append(" B", "X"))).toBe(document(`A${piece} BX`));
+    }
+  });
+});
