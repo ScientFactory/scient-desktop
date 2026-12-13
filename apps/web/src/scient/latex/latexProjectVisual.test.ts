@@ -1089,6 +1089,23 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.source).not.toContain("Start.");
   });
 
+  it("reads the rest of an \\endinput line and marks inputs it does not follow", () => {
+    const { assembled } = assemble("main.tex", {
+      "main.tex": document("\\input{gate}"),
+      "gate.tex": "Text.\\endinput\\input{chapter}\nIgnored.\n",
+      "chapter.tex": "Chapter.\n",
+    });
+    expect(assembled.paths).toEqual(["main.tex", "gate.tex", "chapter.tex"]);
+    expect(assembled.source).toContain("Chapter.");
+    expect(assembled.source).not.toContain("Ignored.");
+    expect(assembled.incomplete).toBe(false);
+    const other = assemble("main.tex", {
+      "main.tex": document("\\InputIfFileExists{chapter.tex}{}{}"),
+      "chapter.tex": "Chapter.\n",
+    }).assembled;
+    expect(other.incomplete).toBe(true);
+  });
+
   it("keeps a missing file's include in place once the file is known not to exist", () => {
     const root = document("Before.\n\n\\include{gone}\n\nAfter.");
     const waiting = assembleVisualProject("main.tex", files({ "main.tex": root }));

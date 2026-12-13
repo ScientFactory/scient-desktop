@@ -75,8 +75,9 @@ export function readablePackageDeclarations(text: string): string {
   let depth = 0;
   let conditional = 0;
   const conditionals = new Set<string>();
+  let stop = clean.length;
   let token: RegExpExecArray | null;
-  while ((token = tokens.exec(clean))) {
+  while ((token = tokens.exec(clean)) && token.index < stop) {
     if (token[0] === "{" || token[1] === "begingroup") {
       depth++;
       continue;
@@ -103,7 +104,13 @@ export function readablePackageDeclarations(text: string): string {
       conditional = Math.max(0, conditional - 1);
       continue;
     }
-    if (depth === 0 && conditional === 0 && name === "endinput") break;
+    if (depth === 0 && conditional === 0 && name === "endinput") {
+      // TeX reads the rest of this line, then stops reading the file.
+      const lineEnd = clean.slice(after).search(/[\r\n]/u);
+      if (lineEnd < 0) break;
+      stop = Math.min(stop, after + lineEnd);
+      continue;
+    }
     if (!PACKAGE_DECLARATIONS.has(name)) continue;
     // The command, an optional star, a defined name and its bracket and brace groups.
     let end = after;

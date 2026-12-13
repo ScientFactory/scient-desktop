@@ -10,6 +10,7 @@ import {
 } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
+import { visualProjectContext } from "./latexProjectContext";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
 import { ProjectReadFileError } from "@t3tools/contracts";
@@ -19,6 +20,8 @@ import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 const isReadFailure = Schema.is(ProjectReadFileError);
+// Files that can declare for a document: packages, classes and a subfile's main document.
+const DECLARATION_FILE = /\.(?:sty|cls|tex)$/iu;
 
 /**
  * Whether a failed read says nothing exists at this path. TeX finds no such file either, so its
@@ -102,7 +105,7 @@ export async function prepareLatexDocument(
       const files = new Map<string, VisualProjectFile>();
       // Included paths with no file: TeX reports them, the document keeps their commands.
       const absent = new Set<string>();
-      const load = async (path: string) => {
+      const load = async (path: string, declarations = false) => {
         const file = { ...target, relativePath: path };
         // A watcher hint may still be in flight when an outside edit introduces
         // another chapter. Verify owned source before discovering its includes.
@@ -131,7 +134,12 @@ export async function prepareLatexDocument(
           try {
             disk = await read(file);
           } catch (error) {
-            if (path === target.relativePath || !latexReadFoundNothing(error, file)) throw error;
+            // A declarations file that cannot be read only leaves its declarations unknown.
+            if (
+              path === target.relativePath ||
+              (!declarations && !latexReadFoundNothing(error, file))
+            )
+              throw error;
             absent.add(path);
             return;
           }
@@ -146,10 +154,39 @@ export async function prepareLatexDocument(
       await load(target.relativePath);
       let document = assembleVisualProject(target.relativePath, files, { absent });
       while (document.missing.length > 0) {
-        await Promise.all(document.missing.map(load));
+        await Promise.all(document.missing.map((path) => load(path)));
         document = assembleVisualProject(target.relativePath, files, { absent });
       }
-      const paths = new Set(document.paths);
+      // Project packages and classes, and a subfile's main document, are inputs too, never
+      // written here. TeX reads them from disk, so they are read only while a file of that kind
+      // outside the document has unsaved work.
+      const own = new Set(document.paths);
+      const declarationsPending = () =>
+        pendingPaths(target).some((path) => !own.has(path) && DECLARATION_FILE.test(path)) ||
+        registry
+          .getSnapshot()
+          .some(
+            (file) =>
+              file.environmentId === target.environmentId &&
+              file.cwd === target.cwd &&
+              !own.has(file.relativePath) &&
+              DECLARATION_FILE.test(file.relativePath) &&
+              (file.pending || file.attention),
+          );
+      const readsDeclarations = declarationsPending();
+      let context = readsDeclarations
+        ? visualProjectContext(target.relativePath, document, files, { absent })
+        : null;
+      while (document.missing.length > 0 || (context?.missing.length ?? 0) > 0) {
+        await Promise.all([
+          ...document.missing.map((path) => load(path)),
+          ...(context?.missing ?? []).map((path) => load(path, true)),
+        ]);
+        // A package read now can change what a path macro means.
+        document = assembleVisualProject(target.relativePath, files, { absent });
+        context = visualProjectContext(target.relativePath, document, files, { absent });
+      }
+      const paths = new Set([...document.paths, ...(context?.paths ?? [])]);
       if (options.selected && !paths.has(options.selected.target.relativePath)) {
         await load(options.selected.target.relativePath);
         paths.add(options.selected.target.relativePath);
@@ -164,20 +201,21 @@ export async function prepareLatexDocument(
             latexWithoutComments(file.contents),
           ),
         );
-      // Unknown dependencies must not silently skip independently pending work.
+      // Unknown dependencies must not silently skip independently pending work, nor may a file
+      // an include names that is not there yet.
+      const outside = (path: string) => (incomplete ? !paths.has(path) : absent.has(path));
       const unknownPending = () =>
-        incomplete &&
-        (pendingPaths(target).some((path) => !paths.has(path)) ||
-          inputs.unknownPending(target, paths) ||
-          registry
-            .getSnapshot()
-            .some(
-              (file) =>
-                file.environmentId === target.environmentId &&
-                file.cwd === target.cwd &&
-                !paths.has(file.relativePath) &&
-                (file.pending || file.attention),
-            ));
+        pendingPaths(target).some(outside) ||
+        (incomplete && inputs.unknownPending(target, paths)) ||
+        registry
+          .getSnapshot()
+          .some(
+            (file) =>
+              file.environmentId === target.environmentId &&
+              file.cwd === target.cwd &&
+              outside(file.relativePath) &&
+              (file.pending || file.attention),
+          );
       if (unknownPending())
         return blocked(
           m(
@@ -237,6 +275,7 @@ export async function prepareLatexDocument(
         }
         const isCurrent = () =>
           !unknownPending() &&
+          (readsDeclarations || !declarationsPending()) &&
           !inputs.pending(target, paths) &&
           [...paths].every((path) => fileMatches(path, revisions.get(path)!));
         if (isCurrent()) return { ok: true, revisions, isCurrent };

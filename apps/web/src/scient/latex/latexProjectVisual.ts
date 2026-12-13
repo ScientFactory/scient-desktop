@@ -286,6 +286,9 @@ export function assembleVisualProject(
       return;
     }
     const clean = maskLatexSource(source, { literals: true, opaqueEnvironments: ["comment"] });
+    // Inputs Visual does not follow: what they read is not known here.
+    if (/\\(?:InputIfFileExists|@@?input|@iinput|@input@)(?![A-Za-z@])/u.test(clean))
+      result.incomplete = true;
     let start = 0,
       end = source.length;
     if (subfile) {
@@ -383,6 +386,12 @@ export function assembleVisualProject(
         break;
       }
       if (name === "endinput" && depth === 0 && conditional === 0) {
+        // TeX stops reading the file at the end of this line; the rest of the line is read.
+        const line = /^[^\r\n]*/u.exec(clean.slice(after, end))![0];
+        if (/\S/u.test(line)) {
+          end = after + line.length;
+          continue;
+        }
         end = at;
         break;
       }

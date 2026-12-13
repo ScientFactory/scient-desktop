@@ -144,6 +144,65 @@ describe("document preparation without a mounted Visual editor", () => {
     if (prepared.ok) expect([...prepared.revisions.keys()]).toEqual(["main.tex", "locked.tex"]);
   });
 
+  it("does not report a document current while a file TeX reads is unsaved elsewhere", async () => {
+    // The review's three probes: \InputIfFileExists, a project package, and an \input on the
+    // line of an \endinput, each with text another editor has not saved.
+    const unsaved = async (root: string, files: Record<string, string>, pending: string) => {
+      const h = setup({ "main.tex": root, ...files });
+      h.optimistic.set(pending, "New");
+      return prepareLatexDocument(target, h.options);
+    };
+    expect(
+      (
+        await unsaved(
+          "\\InputIfFileExists{chapter.tex}{}{}",
+          { "chapter.tex": "Old" },
+          "chapter.tex",
+        )
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        await unsaved(
+          "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText.\n\\end{document}",
+          { "notes.sty": "Old" },
+          "notes.sty",
+        )
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        await unsaved(
+          "\\input{gate}",
+          { "gate.tex": "Text.\\endinput\\input{chapter}\nIgnored.", "chapter.tex": "Old" },
+          "chapter.tex",
+        )
+      ).ok,
+    ).toBe(false);
+    // A file an include names that is not there yet, with unsaved text for it.
+    expect((await unsaved("\\input{gone}", {}, "gone.tex")).ok).toBe(false);
+    // An open package with unsaved work is saved first and becomes one of the document's files.
+    const h = setup({
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\n\\input{gate}\n\\end{document}",
+      "notes.sty": "Old",
+      "gate.tex": "Text.\\endinput\\input{chapter}",
+      "chapter.tex": "Old",
+    });
+    expect(await prepareLatexDocument(target, h.options)).toMatchObject({ ok: true });
+    const notes = await h.open("notes.sty");
+    notes.change("New", notes.getSnapshot().editVersion);
+    notes.release();
+    const prepared = await prepareLatexDocument(target, h.options);
+    expect(h.disk.get("notes.sty")).toBe("New");
+    expect(prepared.ok && [...prepared.revisions.keys()].toSorted()).toEqual([
+      "chapter.tex",
+      "gate.tex",
+      "main.tex",
+      "notes.sty",
+    ]);
+  });
+
   it("ignores unrelated dirty files but refuses a failed included save", async () => {
     const h = setup({
       "main.tex": "\\input{chapter}",
