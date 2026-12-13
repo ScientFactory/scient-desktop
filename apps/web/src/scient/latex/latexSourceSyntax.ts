@@ -185,3 +185,22 @@ export function latexOpensConditional(
   if (TEX_CONDITIONALS.has(name) || declared?.has(name)) return true;
   return !/^\s*\{/u.test(following);
 }
+
+/**
+ * The end of a `\loop … \repeat` whose body starts at `from`, in source with comments masked.
+ * `\loop` reads its body up to `\repeat` as one argument, so a condition in the body is not
+ * open where it stands. Null when no `\repeat` closes the loop.
+ */
+export function latexLoopEnd(clean: string, from: number): number | null {
+  const tokens = /\\(?:repeat(?![A-Za-z@])|[A-Za-z@]+|[^])|[{}]/gu;
+  tokens.lastIndex = from;
+  let depth = 0;
+  let token: RegExpExecArray | null;
+  while ((token = tokens.exec(clean))) {
+    if (token[0] === "{") depth++;
+    else if (token[0] === "}") {
+      if (--depth < 0) return null;
+    } else if (depth === 0 && token[0] === "\\repeat") return token.index + token[0].length;
+  }
+  return null;
+}

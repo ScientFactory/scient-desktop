@@ -31,6 +31,18 @@ describe("theorem-like declarations Visual reads", () => {
     expect(environments.get("fact")).toMatchObject({ title: "Fact" });
   });
 
+  it("reads past a closed \\loop and not past an unclosed one", () => {
+    // The condition in a loop's body is part of the loop, not open after it.
+    expect(
+      declarations(
+        `\\newcount\\mycount\\loop\\advance\\mycount by1\\ifnum\\mycount<2\\repeat\n\\newtheorem{claim}{Claim}`,
+      ).environments.has("claim"),
+    ).toBe(true);
+    expect(
+      declarations("\\loop\\ifnum1<2\n\\newtheorem{claim}{Claim}").environments.has("claim"),
+    ).toBe(false);
+  });
+
   it("keeps counters it can follow", () => {
     const { environments } = declarations(
       "\\newtheorem{thm}{Theorem}[section]\n\\newtheorem{lemma}[thm]{Lemma}\n\\newtheorem*{claim}{Claim}",

@@ -1150,6 +1150,22 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.incomplete).toBe(true);
   });
 
+  it("reads the chapters after a closed \\loop and keeps those in an unclosed one in place", () => {
+    // The review's probe, and the shape of the pathology book's preamble.
+    const closed = assemble("main.tex", {
+      "main.tex": `\\newcount\\mycount\\loop\\advance\\mycount by1\\ifnum\\mycount<2\\repeat\n${document("\\input{chapter}")}`,
+      "chapter.tex": "Text.\n",
+    }).assembled;
+    expect(closed.source).toContain("Text.");
+    expect(closed.incomplete).toBe(false);
+    const open = assemble("main.tex", {
+      "main.tex": document("\\loop\\ifnum1<2\n\n\\input{chapter}"),
+      "chapter.tex": "Text.\n",
+    }).assembled;
+    expect(open.source).toContain("\\input{chapter}");
+    expect(open.incomplete).toBe(true);
+  });
+
   it("names a file TeX tries first even when it reads a later one", () => {
     // Inside \subimport{d/}, \input{a} tries d/a.tex before a.tex: created later, it is read.
     const { assembled } = assemble("main.tex", {

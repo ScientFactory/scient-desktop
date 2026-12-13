@@ -11,6 +11,7 @@ import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPl
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   latexDocumentBoundary,
+  latexLoopEnd,
   latexOpensConditional,
   latexUncertainLiterals,
   maskLatexSource,
@@ -103,6 +104,7 @@ const INSPECTED = new Set([
   "bgroup",
   "egroup",
   "newif",
+  "loop",
   "csname",
   "end",
   "endinput",
@@ -354,6 +356,13 @@ export function assembleVisualProject(
           skipTo = after + declaration[0].length;
           conditionals.add(declaration[1]!);
         }
+        continue;
+      }
+      if (name === "loop") {
+        const loopEnd = latexLoopEnd(clean, after);
+        // An unclosed loop reads the rest of the file as its body.
+        if (loopEnd === null) conditional++;
+        else skipTo = loopEnd;
         continue;
       }
       if (name === "csname") {

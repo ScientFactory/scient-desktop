@@ -98,6 +98,14 @@ describe("declarations other files make for a document", () => {
     expect(latexDocumentMathSetup(`${unknown}\\begin{document}`).macros["myop"]).toBeUndefined();
   });
 
+  it("reads a package's declarations after a closed \\loop", () => {
+    expect(
+      readablePackageDeclarations(
+        `\\newcount\\mycount\\loop\\advance\\mycount by1\\ifnum\\mycount<2\\repeat\\newtheorem{claim}{Claim}`,
+      ),
+    ).toBe("\\newtheorem{claim}{Claim}\n");
+  });
+
   it("names the package files it looked for that are not there", () => {
     // The review's probe: a package created later must be read, so its lookup stays known.
     const { context } = open("main.tex", {

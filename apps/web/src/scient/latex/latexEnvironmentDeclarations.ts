@@ -1,6 +1,7 @@
 import { latexPackageInventory } from "./latexPackages";
 import {
   latexCommands,
+  latexLoopEnd,
   latexOpensConditional,
   latexSourceArgument as argument,
   latexWithoutComments,
@@ -172,6 +173,12 @@ export function latexEnvironmentDeclarations(source: string) {
         tokens.lastIndex += name[0].length;
         conditionals.add(name[1]!);
       }
+      continue;
+    }
+    if (command === "loop") {
+      const loopEnd = latexLoopEnd(preamble, tokens.lastIndex);
+      if (loopEnd === null) conditional++;
+      else tokens.lastIndex = loopEnd;
       continue;
     }
     if (

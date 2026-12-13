@@ -7,6 +7,7 @@ import {
 } from "./latexProjectVisual";
 import {
   latexDocumentBoundary,
+  latexLoopEnd,
   latexOpensConditional,
   latexPreambleEnd,
   maskLatexSource,
@@ -189,6 +190,12 @@ export function readablePackageDeclarations(text: string): string {
         tokens.lastIndex = after + declared[0].length;
         conditionals.add(declared[1]!);
       }
+      continue;
+    }
+    if (name === "loop") {
+      const loopEnd = latexLoopEnd(clean, after);
+      if (loopEnd === null) conditional++;
+      else tokens.lastIndex = loopEnd;
       continue;
     }
     if (latexOpensConditional(name, clean.slice(after, after + 64), conditionals)) {
