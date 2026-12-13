@@ -11669,12 +11669,24 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
 
 const atomOffsetCache = new Map<string, readonly number[] | null>();
 
-/** Where the source holds these bytes as a whole token, never as the start of a longer control word. */
+/**
+ * Where the source holds these bytes as a whole token: never as the start of a longer
+ * control word, nor after a backslash that makes them part of another (`\\data`).
+ */
 function atomPlaces(masked: string, raw: string): number[] {
   const word = /\\[A-Za-z]+$/u.test(raw);
+  const escaped = (at: number) => {
+    let slashes = 0;
+    while (masked[at - 1 - slashes] === "\\") slashes++;
+    return slashes % 2 === 1;
+  };
   const found: number[] = [];
   for (let at = masked.indexOf(raw); at >= 0; at = masked.indexOf(raw, at + 1))
-    if (!word || !/[A-Za-z]/u.test(masked[at + raw.length] ?? "")) found.push(at);
+    if (
+      (!word || !/[A-Za-z]/u.test(masked[at + raw.length] ?? "")) &&
+      !(raw.startsWith("\\") && escaped(at))
+    )
+      found.push(at);
   return found;
 }
 

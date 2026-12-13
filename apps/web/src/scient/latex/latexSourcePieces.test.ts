@@ -193,6 +193,24 @@ See \cref{sec:a} and \todo{x}.`);
     expect(keeps(marks, String.raw`A\footnotemark[3] Bee\footnotemark[4] C`)).toBe(true);
   });
 
+  it("never takes the second slash of a line break for a piece", () => {
+    // The review's probe: \\data is a line break, then text; it is no copy of \data.
+    const original = document(
+      String.raw`The \data{} are ready. \\data follow.
+
+Later.`,
+      String.raw`\newcommand{\data}{D}
+`,
+    );
+    const projection = projectLatexVisualDocument(original);
+    const content = structuredClone(projection.content);
+    const later = content.content![1]!.content![0]!;
+    later.text = `${later.text}X`;
+    expect(applyLatexVisualDocumentChange(original, projection, content)?.source).toBe(
+      original.replace("Later.", "Later.X"),
+    );
+  });
+
   it("tells identical pieces apart by position", () => {
     const original = document(String.raw`One \todo{x} two \todo{x} three.`);
     const projection = projectLatexVisualDocument(original);
