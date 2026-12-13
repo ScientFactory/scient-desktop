@@ -342,25 +342,25 @@ a stable commit callback so a render does not redefine that boundary.
 This table summarizes the implemented editing surface. The sections that follow
 record important exceptions; no row means arbitrary package support.
 
-| Construct                                   | Reading                                                                       | Editing and creation boundary                                                                                                                                            |
-| ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Prose, headings, inline styles              | Native editable text and supported marks.                                     | Narrow token edits; supported heading/style commands. Custom formatting/macros can fall back to source.                                                                  |
-| Lists and description lists                 | Supported nested lists and literal numbering options.                         | Bullet/numbered conversion, removal, supported description terms and item controls; rich/nested conversions can be refused.                                              |
-| Math                                        | Passive MathLive markup until activated; locked formulas render the same.     | Structured input, placement, brackets, matrices, cases, symbols and bounded source edits; protected numbering restricts structure. Locked formulas are Source-only.      |
-| Tables                                      | Supported ordinary, stretch, spanned and longtable projections.               | Inline cell content and bounded source-owned structure/styles. Generated/imported grids have stricter operations.                                                        |
-| Figures and images                          | Supported image/boxed/subfigure layout.                                       | Image selection/import, captions and owned properties; unsupported structural artwork remains source-owned.                                                              |
-| Statements and abstract                     | Editable native body with generated heading/counter presentation.             | Supported prose/math/children, literal title/label and declaration conversion. Unsupported formulas lock alone; dynamic definitions remain source-only.                  |
-| Columns, minipages and alignment containers | Bounded CSS layout with editable children.                                    | Owned body/property changes; TeX global flow remains approximate.                                                                                                        |
-| Color/frame boxes                           | Bounded literal options and editable regions.                                 | Supported content/title/appearance; generators have separate materialization limits.                                                                                     |
-| Literal code                                | Exact body with optional syntax backdrop and listing presentation.            | Native body/caption fields; closing the environment through body input is refused.                                                                                       |
-| Algorithms                                  | Supported algpseudocode lines, comments, indentation and counters.            | Line/caption edits; bounded step/block insertion, wrapping, branches, comments, moving and deletion. Unknown commands or drawing overlays use fallback/compiled preview. |
-| Citations and links                         | Bounded reference labels, targets and preserved notes.                        | Key/target/argument editing and insertion where supported; no general project key rename.                                                                                |
-| Footnotes                                   | Live markers and generated note bands.                                        | Supported inline body editing; custom counters/minipage semantics and multi-page fragmentation are not complete.                                                         |
-| Bibliography                                | Manual entries or bounded compiled BibTeX presentation.                       | References edits original manual entries or linked `.bib`; generated `.bbl` is never a save target.                                                                      |
-| Title and document controls                 | Supported standard title, chapter/appendix/page controls and generated lists. | Title/authors/date and bounded document settings. Custom title/class code remains Source-owned.                                                                          |
-| Literal count loops                         | Bounded expansion into the existing document model.                           | An edit can materialize generated source; document-loop and color-box-loop safety differ.                                                                                |
-| TikZ/pgfplots                               | Exact source until explicitly admitted compiled preview.                      | Drawing source/caption editing; no drawing editor. Opening/editing does not itself admit TeX execution.                                                                  |
-| Unknown/executable syntax                   | Exact-source block with reason and source access.                             | Apply checks the captured source generation and original block. It does not evaluate arbitrary TeX.                                                                      |
+| Construct                                   | Reading                                                                                                               | Editing and creation boundary                                                                                                                                       |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prose, headings, inline styles              | Native editable text and supported marks.                                                                             | Narrow token edits; supported heading/style commands. Custom formatting/macros can fall back to source.                                                             |
+| Lists and description lists                 | Supported nested lists and literal numbering options.                                                                 | Bullet/numbered conversion, removal, supported description terms and item controls; rich/nested conversions can be refused.                                         |
+| Math                                        | Passive MathLive markup until activated; locked formulas render the same.                                             | Structured input, placement, brackets, matrices, cases, symbols and bounded source edits; protected numbering restricts structure. Locked formulas are Source-only. |
+| Tables                                      | Supported ordinary, stretch, spanned and longtable projections.                                                       | Inline cell content and bounded source-owned structure/styles. Generated/imported grids have stricter operations.                                                   |
+| Figures and images                          | Supported image/boxed/subfigure layout.                                                                               | Image selection/import, captions and owned properties; unsupported structural artwork remains source-owned.                                                         |
+| Statements and abstract                     | Editable native body with generated heading/counter presentation.                                                     | Supported prose/math/children, literal title/label and available declaration conversion. Unsupported formulas lock alone; dynamic definitions remain source-only.   |
+| Columns, minipages and alignment containers | Bounded CSS layout with editable children.                                                                            | Owned body/property changes; TeX global flow remains approximate.                                                                                                   |
+| Color/frame boxes                           | Bounded literal options and editable regions.                                                                         | Supported content/title/appearance; generators have separate materialization limits.                                                                                |
+| Literal code                                | Exact body with optional syntax backdrop and listing/fancyvrb presentation; included code files as locked references. | Native body/caption fields; closing the environment through body input is refused. Captions the text mapper cannot edit stay locked.                                |
+| Algorithms                                  | algpseudocode, uppercase algorithmic and algorithm2e rows, comments, indentation and counters.                        | Row text/comment/caption patches; locked keyword atoms. algpseudocode/algorithmic: bounded step operations rewriting only changed rows. algorithm2e: text only.     |
+| Citations and links                         | Bounded reference labels, targets and preserved notes.                                                                | Key/target/argument editing and insertion where supported; no general project key rename.                                                                           |
+| Footnotes                                   | Live markers and generated note bands.                                                                                | Supported inline body editing; custom counters/minipage semantics and multi-page fragmentation are not complete.                                                    |
+| Bibliography                                | Manual entries or bounded compiled BibTeX presentation.                                                               | References edits original manual entries or linked `.bib`; generated `.bbl` is never a save target.                                                                 |
+| Title and document controls                 | Supported standard title, chapter/appendix/page controls and generated lists.                                         | Title/authors/date and bounded document settings. Custom title/class code remains Source-owned.                                                                     |
+| Literal count loops                         | Bounded expansion into the existing document model.                                                                   | An edit can materialize generated source; document-loop and color-box-loop safety differ.                                                                           |
+| TikZ/pgfplots                               | Exact source until explicitly admitted compiled preview.                                                              | Drawing source/caption editing; no drawing editor. Opening/editing does not itself admit TeX execution.                                                             |
+| Unknown/executable syntax                   | Exact-source block with reason and source access.                                                                     | Apply checks the captured source generation and original block. It does not evaluate arbitrary TeX.                                                                 |
 
 ### Prose, formatting, lists and language
 
@@ -616,27 +616,47 @@ continuation frames are an approximation.
 
 ### Literal text and algorithms
 
-Inline `verb` is one command atom. Structure/comment/package scans skip its payload;
-edits retain its delimiter or choose an unused one. Multiline input cannot become
-inline literal source. `verbatim`, `verbatim*` and `lstlisting` retain exact body
-and option ranges. Body changes patch the body; a line that would close its
-own environment is refused. Caption fields use the existing inline mapper.
+Inline `verb`, `lstinline` and `mintinline` (any delimiter, or a balanced brace
+group for the listings commands) are one command atom. Structure/comment/package
+scans, including the shared lexer in `scient-document`, skip their payload; edits
+retain the command, options and language and keep the delimiter or choose an
+unused one. Multiline input cannot become inline literal source. `verbatim(*)`,
+fancyvrb `Verbatim(*)`, `lstlisting` and `minted` retain exact body, option and
+language ranges; an option bracket may start the next line, and a next-line
+bracket that does not parse as options stays body text. Body changes patch the
+body; a line that would close its own environment is refused. Caption fields use
+the existing inline mapper; a caption it cannot map stays visible as source and
+locked, and the code remains editable. A `listing` float holding one `minted`
+block projects as that block with the float's caption and label, numbered by its
+own counter. `\inputminted`, `\lstinputlisting`, `\verbatiminput` and
+`\VerbatimInput` are locked file references.
 
 Listing presentation combines supported root `lstset` with local options:
 language, simple captions/labels, common font/style/color settings, line-number
 placement/start/step, blank-line numbering, tab width, supported frames, wrapping,
 string-space visibility and caption position. Unknown options remain in source;
 named styles and executable TeX are not evaluated. Numbering is the bounded
-Visual listing sequence rather than an arbitrary custom counter.
+Visual listing sequence rather than an arbitrary custom counter. fancyvrb and
+minted options map line numbers, frames, font size, first/step number, tab width
+and wrapping; Pygments styles and other options are approximated and stay in source.
 The native textarea owns input and selection. A noninteractive CodeMirror/Lezer
 backdrop paints supported syntax and separate numbers; language-load failure
 leaves plain editable code. This adds no competing editor/session authority.
 
-Standard `algorithm` floats with `algorithmic` have bounded algpseudocode line
-editing: requirements/guarantees, State/Return, loops and if/else branches,
-comments, indentation and line numbers. Captions and existing lines patch their
-ranges. Enter/Add step inserts State; a row-count change serializes only the
-algorithmic body. The mounted Steps menu also inserts supported step kinds or
+`latexAlgorithm.ts` reads three dialects into one row model: algpseudocode
+(`\State`, `\Procedure`/`\Function`, inline `\Call`), uppercase algorithmic
+(`\STATE`, `\IF`, `\COMMENT`, inline `\AND`/`\TO`…) and algorithm2e (`\KwData`,
+`\SetKwInOut`, brace blocks `\For`/`\While`/`\If`/`\uIf`/`\eIf`/`\ElseIf`/`\Else`/
+`\Repeat`, `\tcp`, `\;`, `\LinesNumbered`). Each row keeps the source ranges of its
+text and comment. Dialect keywords, and text the inline mapper cannot edit
+exactly, become locked atoms that show their keyword and serialize their source;
+the rest of the row stays editable. A caption and label may precede or follow
+the steps. Edited text patches only its own range. Enter/Add step inserts State;
+a row-count change rewrites only the rows between the unchanged start and end,
+in the neighbouring row's indentation, and new uppercase rows are written in
+uppercase. algorithm2e rows are pieces of brace structure: Visual edits their
+text but refuses row additions, removals and numbering changes, hides Steps and
+consumes Enter and joining keys. The mounted Steps menu also inserts supported step kinds or
 balanced condition/loop blocks, wraps selected steps, adds comments or Else/Else
 if branches, and moves/deletes complete supported structures. Paired ends and
 branch boundaries move as editing units rather than separate loose lines; an

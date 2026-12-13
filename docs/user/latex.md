@@ -789,7 +789,8 @@ cannot preserve the object's setup.
 
 ### Code and literal text
 
-Inline `\verb` text and `verbatim` blocks are editable directly on the page.
+Inline `\verb`, `\lstinline` and `\mintinline` text and `verbatim`, `Verbatim`
+(fancyvrb) and `minted` blocks are editable directly on the page.
 Their contents remain literal: commands, percent signs and braces are printed,
 without creating headings, equations or comments. Code edits preserve the
 surrounding LaTeX delimiters.
@@ -799,8 +800,12 @@ supported root-preamble `\lstset` settings and local listing options for languag
 font size, syntax colors, frames, wrapping and line numbers. Captions appear as
 **Listing 1: …** above or below the code according to `captionpos`. Highlighting
 uses the editor's existing language parsers; no external highlighter is launched.
-Unsupported listing styles retain exact-source fallback. Visual approximates
-the listing layout; the compiled PDF remains authoritative.
+Unsupported listing styles retain exact-source fallback. `minted` blocks show
+their language's highlighting, line numbers and frame; inside a `listing` float
+they show the float's numbered caption. A caption Visual cannot edit exactly,
+such as one with a formula, is shown but locked. Code included from a file with
+`\inputminted`, `\lstinputlisting` or `\VerbatimInput` shows the file's path.
+Visual approximates the listing layout; the compiled PDF remains authoritative.
 
 The code footer shows **Language**, **Appearance**, **Caption**, and a compact
 **Label** for captioned listings. Language has search and retains the imported
@@ -813,8 +818,9 @@ to the listing. Literal `verbatim` blocks remain editable without listing contro
 
 ### Algorithms
 
-Standard `algorithm` / `algpseudocode` blocks show their caption, line numbers,
-indentation, keywords and comments. Edit prose, formulas, comments and captions
+Standard `algorithm` / `algpseudocode` blocks, uppercase `algorithmic` (`\STATE`)
+and `algorithm2e` blocks show their caption, line numbers, indentation, keywords
+and comments. Procedures, functions and calls are shown too. Edit prose, formulas, comments and captions
 directly on paper. Press Enter in a step, or use **Steps → Insert** in the footer,
 to add a step, return, input/output, condition or loop. Insert creates new content;
 Wrap encloses existing steps. Steps also groups comments, branches, movement and
@@ -827,7 +833,9 @@ another delete in the empty field returns the caret to the body. Captioned float
 show a compact Label field with duplicate checking and single-file reference
 renaming. Existing algorithm references navigate to the numbered float.
 Standalone `algorithmic` blocks show Steps and Appearance with line-number settings,
-without float placement, captions or labels. Unsupported pseudocode remains available in Source.
+without float placement, captions or labels. In `algorithm2e` blocks you edit the
+text of each line, the caption and the placement; add or remove lines in Source.
+Unsupported pseudocode remains available in Source.
 
 Algorithms can retain a size declaration such as `\small` before their steps.
 
