@@ -74,6 +74,25 @@ const ARGUMENTS: Readonly<Record<string, number>> = {
   fontsize: 2,
   setlength: 2,
   addtolength: 2,
+  // Commands that print nothing where they stand.
+  linenumbers: 0,
+  nolinenumbers: 0,
+  FloatBarrier: 0,
+  nobreak: 0,
+  goodbreak: 0,
+  smallbreak: 0,
+  medbreak: 0,
+  bigbreak: 0,
+  phantomsection: 0,
+  allowdisplaybreaks: 0,
+  frontmatter: 0,
+  mainmatter: 0,
+  backmatter: 0,
+  selectlanguage: 1,
+  hypersetup: 1,
+  nocite: 1,
+  pdfbookmark: 2,
+  definecolor: 3,
 };
 
 /** Commands that do nothing visible on their own; a run of only these is not a switch. */
@@ -155,7 +174,7 @@ export function latexBlockSwitchRun(
       const count = ARGUMENTS[name];
       if (count === undefined) break;
       if (command[2] && !["vspace", "hspace"].includes(name)) break;
-      if (name === "color") {
+      if (["color", "definecolor", "pdfbookmark", "allowdisplaybreaks"].includes(name)) {
         const option = latexSourceArgument(source, cursor, "[", "]");
         if (option && !/[\r\n]/u.test(source.slice(cursor, option.end))) cursor = option.end;
       }

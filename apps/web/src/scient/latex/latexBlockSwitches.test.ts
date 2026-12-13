@@ -316,3 +316,58 @@ describe("a declaration declared again", () => {
     expect(styled("\\centering\nCentered.\\par\nAlso.")).toEqual(["Centered. Also."]);
   });
 });
+
+describe("commands that print nothing", () => {
+  it.each([
+    "\\linenumbers",
+    "\\FloatBarrier",
+    "\\nobreak",
+    "\\medbreak",
+    "\\selectlanguage{english}",
+    "\\definecolor{mine}{rgb}{1,0,0}",
+    "\\hypersetup{hidelinks}",
+    "\\nocite{*}",
+    "\\pdfbookmark[0]{Title}{title}",
+    "\\backmatter",
+    "\\allowdisplaybreaks[1]",
+  ])("keeps %s a small piece between editable paragraphs", (command) => {
+    const source = document(`First.\r\n\r\n${command} % kept\r\n\r\nSecond.`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.content.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
+      "paragraph",
+      "switch",
+      "paragraph",
+    ]);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))
+        ?.source,
+    ).toBe(source);
+    expectNarrow(source, "Second", "Next");
+  });
+
+  it("reads \\cleardoublepage as a page break", () => {
+    const kinds = projectLatexVisualDocument(
+      document("Text.\n\n\\cleardoublepage\n\nAfter."),
+    ).content.content!.map((node) => node.attrs?.kind ?? node.type);
+    expect(kinds).toEqual(["paragraph", "pagebreak", "paragraph"]);
+  });
+
+  it("folds a comment environment into a piece only where it prints nothing", () => {
+    const body = "Text.\n\n\\begin{comment}\nHidden $x$ and \\mystery.\n\\end{comment}\n\nAfter.";
+    const withPackage = (preamble: string) =>
+      projectLatexVisualDocument(
+        `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}\n`,
+      );
+    const folded = withPackage("\\usepackage{comment}");
+    expect(folded.rawBlocks).toBe(0);
+    expect(folded.content.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
+      "paragraph",
+      "switch",
+      "paragraph",
+    ]);
+    // Unknown without the package; printed when the preamble includes it.
+    expect(withPackage("").rawBlocks).toBe(1);
+    expect(withPackage("\\usepackage{comment}\\includecomment{comment}").rawBlocks).toBe(1);
+  });
+});

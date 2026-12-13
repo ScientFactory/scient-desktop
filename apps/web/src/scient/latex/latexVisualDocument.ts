@@ -2999,7 +2999,7 @@ function parseDocumentFrontMatter(
       attrs: { kind: "toc", environment: source.trim().slice(1), raw: source, editable: true },
     };
   }
-  if (/^\\(?:newpage|clearpage)$/u.test(source.trim())) {
+  if (/^\\(?:newpage|clearpage|cleardoublepage)$/u.test(source.trim())) {
     return {
       type: "latexRichPreview",
       attrs: { kind: "pagebreak", raw: source, editable: true },
@@ -4918,12 +4918,32 @@ export function latexVisualScientificSource(environment: string): string | null 
   return `\\begin{${environment}}\n\n\\end{${environment}}`;
 }
 
+/**
+ * A `comment` environment (comment or verbatim package) prints nothing: a small protected
+ * piece. One the preamble makes print, or defines itself, stays source.
+ */
+function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONContent | null {
+  if (!/^\\begin\{comment\}[^]*\\end\{comment\}$/u.test(source)) return null;
+  const { loaded, preamble } = setup.math.packages;
+  if (!loaded.has("comment") && !loaded.has("verbatim")) return null;
+  if (
+    /\\(?:includecomment|specialcomment|processcomment|(?:re)?newenvironment\s*\{comment\})/u.test(
+      preamble,
+    )
+  )
+    return null;
+  // The body is read verbatim: only its own end closes it.
+  if (source.indexOf("\\end{comment}") !== source.length - "\\end{comment}".length) return null;
+  return latexBlockSwitchNode(source);
+}
+
 function parseRichPreview(
   source: string,
   documentSource: string,
   setup = visualSetup(documentSource),
 ): JSONContent | null {
   return (
+    parseCommentEnvironment(source, setup) ??
     parseDocumentFrontMatter(source, documentSource, setup.math.packages.preamble) ??
     parsePartPreview(source) ??
     parseSimpleLayout(source, setup.math.packages.preamble) ??
@@ -6331,7 +6351,8 @@ function classifyBlock(
       attrs: { kind: "spacing", environment: spacing, raw: source, editable: true },
     };
   const switchEnd = latexBlockSwitchEnd(source);
-  if (switchEnd !== null && !source.slice(switchEnd).trim()) return latexBlockSwitchNode(source);
+  if (switchEnd !== null && !withoutVisualComments(source.slice(switchEnd)).trim())
+    return latexBlockSwitchNode(source);
   return (
     centeredTablePreview(source, setup) ??
     parseLatexBeamerBlock(source, depth, setup.beamer, beamerHooks(depth, setup, null)) ??

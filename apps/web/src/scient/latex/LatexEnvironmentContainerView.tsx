@@ -48,7 +48,10 @@ export function LatexBlockSwitchView({ source }: { source: string }) {
       contentEditable={false}
       aria-label={gt`Layout command`}
     >
-      {latexWithoutComments(source).replace(/\s+/gu, " ").trim()}
+      {/^\\begin\{comment\}/u.test(source)
+        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX source, folded because it never prints
+          "\\begin{comment}\u2026\\end{comment}"
+        : latexWithoutComments(source).replace(/\s+/gu, " ").trim()}
     </NodeViewWrapper>
   );
 }
