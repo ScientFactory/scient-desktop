@@ -6,6 +6,7 @@ import {
   applyLatexVisualDocumentChange,
   latexCitationParts,
   latexCitationSource,
+  latexFootnoteSource,
   latexInlineCommandSource,
   latexReferenceRetargetable,
   latexTableInlineContent,
@@ -796,6 +797,68 @@ describe("enumitem spacing options", () => {
           numbering(list, next);
         }),
       ).toBe(document(body.replace(`{enumerate}${options}`, `{enumerate}${expected}`), enumitem));
+    }
+  });
+});
+
+const oneCellTable = (cell: string) => `\\begin{tabular}{ll}\n${cell} & B\\\\\n\\end{tabular}`;
+
+describe("fields whose source shows nothing", () => {
+  it("keeps an empty formatting command when text is typed beside it", () => {
+    const note = document("Note\\footnote{\\textbf{}}.");
+    expect(
+      edit(note, (block) => {
+        const attrs = nodes(block).find((node) => node.attrs?.name === "footnote")!.attrs!;
+        attrs.argument = "X";
+        attrs.raw = latexFootnoteSource(attrs.raw, "X");
+      }),
+    ).toBe(document("Note\\footnote{X\\textbf{}}."));
+    for (const wrapper of ["\\textbf{}", "\\emph{}"]) {
+      expect(
+        edit(document(oneCellTable(wrapper)), (node) => {
+          node.attrs!.rows[0][0] = "X";
+        }),
+      ).toBe(document(oneCellTable(`X${wrapper}`)));
+    }
+  });
+
+  it("fills an empty formatting command with text in the same format", () => {
+    expect(
+      edit(document(oneCellTable("\\textbf{}")), (node) => {
+        node.attrs!.rows[0][0] = "\\textbf{X}";
+      }),
+    ).toBe(document(oneCellTable("\\textbf{X}")));
+  });
+
+  it("clears a field whose text is all deleted", () => {
+    const cell = "Before \\(y^2\\) after \\textbf{bold}";
+    expect(
+      edit(document(oneCellTable(cell)), (node) => {
+        node.attrs!.rows[0][0] = "";
+      }),
+    ).toBe(document(oneCellTable("")));
+  });
+});
+
+describe("multiline titles", () => {
+  it("changes only the edited line and keeps the breaks", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      for (const title of [
+        "Beta--one\\\\Two",
+        `Beta--one\\\\${eol}Two`,
+        `Beta--one\\\\${eol}  Two`,
+      ]) {
+        const source = `\\documentclass{article}${eol}\\title{${title}}${eol}\\begin{document}${eol}\\maketitle${eol}\\end{document}`;
+        const titleEdit = (change: (title: string) => string) =>
+          edit(source, (node) => {
+            node.attrs!.title = change(node.attrs!.title);
+          });
+        expect(titleEdit((text) => `${text}X`)).toBe(source.replace("Two}", "TwoX}"));
+        expect(titleEdit((text) => text.replace("one", "onX"))).toBe(source.replace("one", "onX"));
+        expect(titleEdit((text) => `${text}\nThree`)).toBe(
+          source.replace("Two}", `Two\\\\${eol}Three}`),
+        );
+      }
     }
   });
 });

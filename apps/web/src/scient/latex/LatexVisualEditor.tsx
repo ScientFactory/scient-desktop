@@ -392,6 +392,7 @@ import {
   latexInlineCommandSource,
   latexCitationParts,
   latexCitationSource,
+  latexFootnoteSource,
   latexReferenceRetargetable,
   LATEX_REFERENCE_COMMANDS,
   metadataText,
@@ -2038,15 +2039,10 @@ function LatexInlineCommandView({
                   const current = editor.state.doc.nodeAt(position);
                   if (current?.type !== node.type || current.attrs.name !== "footnote")
                     return false;
-                  updateAttributes({
-                    argument: value,
-                    raw: latexInlineCommandSource(
-                      name,
-                      value,
-                      linkText,
-                      String(current.attrs.raw ?? ""),
-                    ),
-                  });
+                  // Refused when the note's text cannot change exactly; the field keeps its value.
+                  const raw = latexFootnoteSource(String(current.attrs.raw ?? ""), value);
+                  if (raw === null) return false;
+                  updateAttributes({ argument: value, raw });
                   return editor.state.doc.nodeAt(position)?.attrs.argument === value;
                 }}
                 onTab={leaveFootnote}

@@ -605,6 +605,8 @@ const ESCAPES: Readonly<Record<string, string>> = {
  * read as `\\foo`: such source is not a known macro call.
  */
 const LATEX_CONTROL_WORD = /^\\([A-Za-z]+)(?![\p{L}\p{M}])/u;
+/** Source ending in a control word; `\\\\Two` ends in a line break and a word. */
+const ENDS_WITH_CONTROL_WORD = /(?:^|[^\\])(?:\\\\)*\\[A-Za-z]+$/u;
 /** Text that would extend a control word written before it, or be eaten as its delimiter. */
 const CONTROL_WORD_CONTINUATION = /^[\p{L}\p{M}\t\r\n ]/u;
 
@@ -2648,15 +2650,17 @@ function serializeTableCellValue(value: string): string {
   return latexTableInlineContent(value) ? value : escapeText(value);
 }
 
-/** A cell edit keeps the source spelling of the text it leaves unchanged. */
+/**
+ * A cell edit keeps the source spelling of the text it leaves unchanged.
+ * Null when the cell has source but no exact patch exists: refuse the edit.
+ */
 function tableCellPatchValue(
   source: string,
   range: { readonly from: number; readonly to: number },
   value: string,
-): string {
-  return (
-    patchedFieldSource(source.slice(range.from, range.to), latexTableInlineContent(value)) ??
-    serializeTableCellValue(value)
+): string | null {
+  return fieldPatch(source.slice(range.from, range.to), latexTableInlineContent(value), () =>
+    serializeTableCellValue(value),
   );
 }
 
@@ -3736,13 +3740,12 @@ function serializeFigureLayout(node: JSONContent): string | null {
       return false;
     if (!range) return value === "";
     if (range.from < 0 || range.to < range.from || range.to > raw.length) return false;
-    if (value !== range.original)
-      patches.push({
-        from: range.from,
-        to: range.to,
-        value:
-          label || path ? value : patchedPlainFieldSource(raw.slice(range.from, range.to), value),
-      });
+    if (value !== range.original) {
+      const text =
+        label || path ? value : patchedPlainFieldSource(raw.slice(range.from, range.to), value);
+      if (text === null) return false;
+      patches.push({ from: range.from, to: range.to, value: text });
+    }
     return true;
   };
   for (const [index, panel] of meta.panels.entries()) {
@@ -5287,14 +5290,10 @@ export function latexCitationSource(
       const value = notes.at(-index)!;
       if (value === range.source || metadataText(value) === metadataText(range.source)) continue;
       const text = metadataText(value);
-      patches.push({
-        from: range.from,
-        to: range.to,
-        value:
-          text !== null && !/[[\]]/u.test(text)
-            ? patchedPlainFieldSource(range.source, text)
-            : value,
-      });
+      const written =
+        text !== null && !/[[\]]/u.test(text) ? patchedPlainFieldSource(range.source, text) : value;
+      if (written === null) return null;
+      patches.push({ from: range.from, to: range.to, value: written });
     }
     if (ranges.length > notes.length) {
       // Removed notes are the leading ones; take each with the gap after it.
@@ -5450,8 +5449,25 @@ export function latexInlineCommandSource(
 function patchedFieldSource(source: string, next: readonly JSONContent[] | null): string | null {
   if (!next) return null;
   const content = parseInline(source);
-  // An empty field has no spelling to keep; its new text replaces any empty wrapper.
-  if (!content?.length || hasLatexComment(source)) return null;
+  // A blank field has no spelling to keep. Source that renders nothing, such
+  // as \textbf{}, is still source: the new text goes beside it.
+  if (!content || !source.trim() || hasLatexComment(source)) return null;
+  // Deleting everything the field shows clears it; it holds no comment.
+  if (!next.length) return "";
+  if (!content.length) {
+    // Typing formatted text into an empty \textbf{} fills it; other text goes beside it.
+    const empty = /^(\s*)\\([A-Za-z]+)\{\}(\s*)$/u.exec(source);
+    const mark = empty ? LATEX_INLINE_MARKS[empty[2]!] : undefined;
+    if (mark && next.every((node) => node.marks?.some((item) => latexMarkKey(item) === mark))) {
+      const inner = serializeInline(
+        next.map((node) => ({
+          ...node,
+          marks: node.marks!.filter((item) => latexMarkKey(item) !== mark),
+        })),
+      );
+      return `${empty![1]}\\${empty![2]}{${inner}}${empty![3]}`;
+    }
+  }
   const block: LatexVisualSourceBlock = {
     id: "field",
     from: 0,
@@ -5463,9 +5479,36 @@ function patchedFieldSource(source: string, next: readonly JSONContent[] | null)
   return minimallyPatchedBlock(block, { type: "paragraph", content: [...next] });
 }
 
+/**
+ * A field's new source: an exact patch of its old source, or the new value
+ * written whole when the field was blank. Null refuses the edit: a field with
+ * source is never rewritten whole. A value that is not inline content keeps
+ * the caller's writer.
+ */
+function fieldPatch(
+  source: string,
+  next: readonly JSONContent[] | null,
+  write: () => string,
+): string | null {
+  if (next === null) return write();
+  return patchedFieldSource(source, next) ?? (source.trim() ? null : write());
+}
+
 /** A plain-text field edit, keeping the source spelling of the text it leaves unchanged. */
-function patchedPlainFieldSource(source: string, text: string): string {
-  return patchedFieldSource(source, text ? [{ type: "text", text }] : []) ?? escapeText(text);
+function patchedPlainFieldSource(source: string, text: string): string | null {
+  return fieldPatch(source, text ? [{ type: "text", text }] : [], () => escapeText(text));
+}
+
+/**
+ * A footnote after its field changes, or null when its text cannot change
+ * exactly: the field then keeps its previous value.
+ */
+export function latexFootnoteSource(raw: string, argument: string): string | null {
+  if (!/^\\footnote(?![A-Za-z*[])/u.test(raw)) return null;
+  const previous = requiredArgument(raw, "\\footnote".length);
+  if (!previous || previous.next !== raw.length) return null;
+  const patched = fieldPatch(previous.source, latexTableInlineContent(argument), () => argument);
+  return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);
 }
 
 function serializeInline(nodes: readonly JSONContent[] | undefined): string {
@@ -5889,14 +5932,12 @@ function tableMetadataPatches(node: JSONContent, source: string) {
       if (name === "caption") removedCaption = command;
       else removedLabel = command;
     } else if (value !== range.original) {
-      patches.push({
-        from: range.from,
-        to: range.to,
-        value:
-          name === "caption"
-            ? patchedPlainFieldSource(source.slice(range.from, range.to), value)
-            : value,
-      });
+      const text =
+        name === "caption"
+          ? patchedPlainFieldSource(source.slice(range.from, range.to), value)
+          : value;
+      if (text === null) return null;
+      patches.push({ from: range.from, to: range.to, value: text });
     }
   }
   if (removedCaption && meta.longtable) {
@@ -5968,7 +6009,8 @@ function preservedTableCells(node: JSONContent, rows: string[][]): string[][] {
         text === cell.display
           ? cell.raw
           : cell.raw.slice(0, cell.from) +
-            tableCellPatchValue(cell.raw, cell, text) +
+            // A structural rewrite of the table writes cells it cannot patch.
+            (tableCellPatchValue(cell.raw, cell, text) ?? serializeTableCellValue(text)) +
             cell.raw.slice(cell.to);
       if (
         rowIndex === 0 &&
@@ -6079,11 +6121,9 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
     }
     if (value === range.original) continue;
     if (value === "" && range === meta.labelRange) return undefined;
-    patches.push({
-      from: range.from,
-      to: range.to,
-      value: text ? patchedPlainFieldSource(raw.slice(range.from, range.to), value) : value,
-    });
+    const written = text ? patchedPlainFieldSource(raw.slice(range.from, range.to), value) : value;
+    if (written === null) return null;
+    patches.push({ from: range.from, to: range.to, value: written });
   }
   let changed = raw;
   for (const patch of patches.sort((left, right) => right.from - left.from))
@@ -6446,6 +6486,25 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           })
         )
           return null;
+        const label =
+          item.label === original.label
+            ? null
+            : patchedPlainFieldSource(
+                original.raw.slice(original.labelFrom, original.labelTo),
+                item.label,
+              );
+        const body =
+          item.body === original.body
+            ? null
+            : patchedPlainFieldSource(
+                original.raw.slice(original.bodyFrom, original.bodyTo),
+                item.body,
+              );
+        if (
+          (item.label !== original.label && label === null) ||
+          (item.body !== original.body && body === null)
+        )
+          return null;
         const replacements = [
           ...(item.label === original.label
             ? []
@@ -6453,10 +6512,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
                 {
                   from: original.labelFrom,
                   to: original.labelTo,
-                  value: patchedPlainFieldSource(
-                    original.raw.slice(original.labelFrom, original.labelTo),
-                    item.label,
-                  ),
+                  value: label!,
                 },
               ]),
           ...(item.body === original.body
@@ -6465,10 +6521,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
                 {
                   from: original.bodyFrom,
                   to: original.bodyTo,
-                  value: patchedPlainFieldSource(
-                    original.raw.slice(original.bodyFrom, original.bodyTo),
-                    item.body,
-                  ),
+                  value: body!,
                 },
               ]),
         ].sort((left, right) => right.from - left.from);
@@ -6523,12 +6576,11 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             typeof range.original !== "string"
           )
             return null;
-          if (value !== range.original)
-            patches.push({
-              from: range.from,
-              to: range.to,
-              value: tableCellPatchValue(meta.virtualRaw, range, value),
-            });
+          if (value !== range.original) {
+            const written = tableCellPatchValue(meta.virtualRaw, range, value);
+            if (written === null) return null;
+            patches.push({ from: range.from, to: range.to, value: written });
+          }
         }
       }
       return physicalLongTablePatches(raw, meta.virtualRaw, meta.expansions, patches);
@@ -6662,6 +6714,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           return null;
         if (value === range.original) continue;
         const escaped = tableCellPatchValue(raw, range, value);
+        if (escaped === null) return null;
         const needsRuleSeparator =
           range.from === range.to &&
           /\\(?:toprule|midrule|bottomrule|hline)$/u.test(raw.slice(0, range.from));
@@ -7257,23 +7310,30 @@ function updateTitleMetadata(
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let changed = source;
   const declarations = latexTitleDeclarations(source);
-  // One-line text keeps the source spelling of what it leaves unchanged.
+  // Text keeps the source spelling of what it leaves unchanged. Lines are
+  // text between hard breaks, so editing one line leaves the others and the
+  // breaks as written. Null: no exact patch, so the edit is refused.
   const argumentSource = (key: string, text: string) => {
+    const lines = text.split(/\r?\n/u);
+    const write = () => lines.map(escapeText).join(`\\\\${eol}`);
     const before = declarations.get(key)?.value;
-    return before !== undefined && !/[\r\n]/u.test(text) && !/\\\\/u.test(before)
-      ? patchedPlainFieldSource(before, text)
-      : text.split(/\r?\n/u).map(escapeText).join(`\\\\${eol}`);
+    if (before === undefined) return write();
+    const content = lines.flatMap((line, index): JSONContent[] => [
+      ...(index ? [{ type: "hardBreak" }] : []),
+      ...(line ? [{ type: "text", text: line }] : []),
+    ]);
+    const patched = fieldPatch(before, content, write);
+    // A one-line argument cannot show the file's line ending; new breaks use it.
+    return patched !== null && eol === "\r\n" && !before.includes("\n")
+      ? patched.replace(/\\\\\n/gu, "\\\\\r\n")
+      : patched;
   };
-  const authorSource = argumentSource("author", node.attrs.author);
+  const authorSource = node.attrs.authorEnabled ? argumentSource("author", node.attrs.author) : "";
+  const titleSource =
+    node.attrs.title === previous.attrs?.title ? "" : argumentSource("title", node.attrs.title);
+  if (authorSource === null || titleSource === null) return null;
   if (node.attrs.title !== previous.attrs?.title)
-    changed =
-      setPreambleCommandArgument(
-        changed,
-        "title",
-        argumentSource("title", node.attrs.title),
-        eol,
-        onPatches,
-      ) ?? changed;
+    changed = setPreambleCommandArgument(changed, "title", titleSource, eol, onPatches) ?? changed;
   if (
     node.attrs.authorEnabled !== previous.attrs?.authorEnabled ||
     node.attrs.author !== previous.attrs?.author
@@ -7292,13 +7352,7 @@ function updateTitleMetadata(
       changed = applyDocumentSourcePatches(changed, [patch]);
     }
     changed =
-      setPreambleCommandArgument(
-        changed,
-        "author",
-        node.attrs.authorEnabled ? authorSource : "",
-        eol,
-        onPatches,
-      ) ?? changed;
+      setPreambleCommandArgument(changed, "author", authorSource, eol, onPatches) ?? changed;
   }
   if (
     node.attrs.dateMode !== previous.attrs?.dateMode ||
@@ -7312,6 +7366,7 @@ function updateTitleMetadata(
           : previous.attrs?.dateMode === "explicit"
             ? argumentSource("date", node.attrs.date)
             : escapeText(node.attrs.date);
+    if (dateValue === null) return null;
     changed = setPreambleCommandArgument(changed, "date", dateValue, eol, onPatches) ?? changed;
   }
   return changed;
@@ -8198,17 +8253,21 @@ function minimallyPatchedBlock(
             )
           )
             continue;
-          const inserted = serializeInline(
+          const serialized = serializeInline(
             changed.map((node) => ({
               ...node,
               marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
             })),
           );
+          // A new hard break uses the source's line ending.
+          const inserted = block.source.includes("\r\n")
+            ? serialized.replace(/\\\\\n/gu, "\\\\\r\n")
+            : serialized;
           const before = block.source.slice(0, start);
           // Inserted or remaining text must not extend a control word: \foo test
           // without its space would run \footest.
           const delimiter =
-            /\\[A-Za-z]+$/u.test(before) &&
+            ENDS_WITH_CONTROL_WORD.test(before) &&
             CONTROL_WORD_CONTINUATION.test(inserted + block.source.slice(end))
               ? "{}"
               : "";
