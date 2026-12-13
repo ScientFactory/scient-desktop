@@ -619,7 +619,12 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
   );
 
   const refreshRuntimeInstances = Effect.fn("ProviderRuntimeManager.refreshRuntimeInstances")(
-    function* (provider: ProviderDriverKind, target: ProviderInstanceId) {
+    function* (
+      provider: ProviderDriverKind,
+      target: ProviderInstanceId,
+      // Runs before each instance's sessions are closed.
+      beforeInstance: Effect.Effect<void> = Effect.void,
+    ) {
       const providers = yield* affectedRuntimeInstances(provider, target);
       const refreshCauses = yield* Effect.forEach(
         providers,
@@ -629,6 +634,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             // Runtime selection happens while constructing the provider. Reload
             // first so removing a private runtime can discover a healthy system
             // fallback before the durable summary is published.
+            yield* beforeInstance;
             yield* providerSessions.closeInstance(candidate.instanceId);
             yield* providerRegistry.reloadInstanceStrict(candidate.instanceId);
             const actions = yield* providerRegistry.getProviderManagedRuntimeActionsForInstance(
@@ -930,8 +936,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         yield* Scope.close(hold, Exit.void);
       }).pipe(Effect.forkIn(switchScope));
     });
-    // The reload gets the whole limit, so the hold cannot lapse between two instances and let a
-    // turn start on one the reload is about to close. False when the hold has already lapsed.
+    // Extends the hold by the whole limit. False when it has already lapsed.
     const renewSwitchHold = Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         Ref.modify(switchHeldUntil, (until) =>
@@ -1032,22 +1037,27 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
           if (result._tag === "Success") {
             const current = (yield* Ref.get(activeRef)).get(input.instanceId);
             if (current?.operationId !== operationId) return;
-            // Successful provider action is the durable commit boundary. User cancellation cannot
-            // then claim the previous runtime survived; report finishing, not cancellable
-            // waitingForIdle. An action that switched without the activation window waits for
-            // turns before reload, while keeping reconciliation interruptible for layer shutdown.
-            if (!(yield* renewSwitchHold)) {
-              // Sessions that would not close are left to the reload.
-              yield* enterSwitch(
-                publishProgress({
-                  status: "activating",
-                  message: `Finishing: ${displayName} restarts once its running work completes.`,
-                }),
-              ).pipe(Effect.ignore);
-            }
+            // Successful provider action is the durable commit boundary: report finishing, not
+            // cancellable waitingForIdle. Each instance is reloaded under the hold; a switch made
+            // without the activation window, or a reload that outlived the hold, waits for turns
+            // first. Reconciliation stays interruptible for layer shutdown.
+            const holdForReload = renewSwitchHold.pipe(
+              Effect.flatMap((held) =>
+                held
+                  ? Effect.void
+                  : // Sessions that would not close are left to the reload.
+                    enterSwitch(
+                      publishProgress({
+                        status: "activating",
+                        message: `Finishing: ${displayName} restarts once its running work completes.`,
+                      }),
+                    ).pipe(Effect.ignore),
+              ),
+            );
             const reconciliation = yield* refreshRuntimeInstances(
               target.provider,
               input.instanceId,
+              holdForReload,
             ).pipe(Effect.result);
             if (reconciliation._tag === "Failure") {
               // The new runtime is already active; only restarting its sessions failed.
@@ -1230,16 +1240,25 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
       ([, active]) => active.background !== undefined,
     );
     for (const [instanceId, active] of background) {
-      const claim = yield* active.transitionLock.withPermits(1)(
+      // A claimed operation is settled by its claimant alone, so a caller that disconnects
+      // between the two must not leave it claimed for good.
+      yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          if (yield* Ref.get(active.committedRef)) return undefined;
-          return yield* takeIfCurrent(instanceId, active.operationId);
+          const claim = yield* active.transitionLock.withPermits(1)(
+            Effect.gen(function* () {
+              if (yield* Ref.get(active.committedRef)) return undefined;
+              return yield* takeIfCurrent(instanceId, active.operationId);
+            }),
+          );
+          if (!claim) return;
+          yield* interruptStartup(active.operationId, "yielded");
+          yield* settleActive(
+            claim,
+            "interrupt",
+            publishCancelled(instanceId, claim),
+            "yielded",
+          ).pipe(Effect.ignore);
         }),
-      );
-      if (!claim) continue;
-      yield* interruptStartup(active.operationId, "yielded");
-      yield* settleActive(claim, "interrupt", publishCancelled(instanceId, claim), "yielded").pipe(
-        Effect.ignore,
       );
     }
     for (const [operationId, starting] of yield* Ref.get(startupsRef)) {
