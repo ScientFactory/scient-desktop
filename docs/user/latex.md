@@ -1316,8 +1316,10 @@ blocks. A document selection cannot delete across a protected preview/source
 block or an included-file boundary; use the owning Source file for that change.
 Typing at the very start or end of an included file, with or without a final
 line break, is saved to that file, also when it is the file you opened.
-Protected pieces also keep their order: an edit that would move one past another
-is not applied.
+Protected pieces also keep their order: an edit that would move one past another,
+repeat one, or move text past a layout command is not applied. A selection that
+crosses the first or last line of a box is not applied either; select the whole
+box to delete it.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 

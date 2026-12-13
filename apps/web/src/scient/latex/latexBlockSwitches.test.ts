@@ -133,8 +133,8 @@ describe("block-level switches", () => {
       });
     expect(change(body.filter((node) => node.attrs?.kind !== "switch"))).toBeNull();
     expect(change([body[0]!, body[3]!, body[2]!, body[1]!, body[4]!])).toBeNull();
-    // Moving the user's own paragraph is an ordinary edit; the switches keep their bytes.
-    expect(change([body[0]!, body[1]!, body[3]!, body[2]!, body[4]!])).not.toBeNull();
+    // Moving a paragraph past a switch would change what applies to it.
+    expect(change([body[0]!, body[1]!, body[3]!, body[2]!, body[4]!])).toBeNull();
   });
 
   it("leaves page breaks and front matter to their own pieces", () => {

@@ -112,6 +112,90 @@ describe("generic environment container keys", () => {
   });
 });
 
+async function mountEditor(fixture: ReturnType<typeof createFixture>, original: string) {
+  clearVisualDraft(DRAFT);
+  await page.viewport(1400, 900);
+  fixture.container = document.createElement("div");
+  Object.assign(fixture.container.style, { width: "1200px", height: "900px" });
+  document.body.append(fixture.container);
+  fixture.root = fixture.stack.use(
+    await _fixtureRender(null, { container: fixture.container, router: false }),
+  );
+  const state = { current: original };
+  function Harness() {
+    const [source, setSource] = useState(state.current);
+    const owner = useLatexVisualTestOwner(source);
+    return (
+      <LatexVisualEditor
+        draftKey={DRAFT}
+        fileRevision="r1"
+        source={source}
+        sourceSnapshot={owner.snapshot}
+        disabled={false}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={(request) => {
+          const outcome = owner.edit(request, request.edit.source === state.current);
+          if (!outcome.accepted) return outcome;
+          state.current = outcome.snapshot.source;
+          setSource(state.current);
+          return outcome;
+        }}
+      />
+    );
+  }
+  await fixture.root.rerender(<Harness />);
+  const editor = () => readMountedLatexVisualTestEditor(fixture.container) as Editor | null;
+  await expect
+    .poll(() => !!editor() && editor()!.view.dom.dataset.latexLoading === undefined, {
+      timeout: 5_000,
+    })
+    .toBe(true);
+  const find = (text: string) => {
+    let at = -1;
+    editor()!.state.doc.descendants((node, position) => {
+      if (node.isText && node.text?.includes(text)) at = position + node.text.indexOf(text);
+    });
+    return at;
+  };
+  return { editor: () => editor()!, find, source: () => state.current };
+}
+
+describe("generic environment container edges", () => {
+  it("refuses Backspace and typing over a selection that crosses the opening line", async () => {
+    await using fixture = createFixture();
+    fixture.cleanup.defer(async () => {
+      await fixture.root.unmount();
+      fixture.container.remove();
+      clearVisualDraft(DRAFT);
+    });
+    const original =
+      "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\begin{exercise}[Hard]\nFirst line.\n\\end{exercise}\n\nAfter.\n\\end{document}\n";
+    const mounted = await mountEditor(fixture, original);
+    const live = mounted.editor();
+    live.view.focus();
+    const select = () =>
+      live.view.dispatch(
+        live.state.tr.setSelection(
+          TextSelection.create(
+            live.state.doc,
+            mounted.find("Before.") + 3,
+            mounted.find("First line.") + "First".length,
+          ),
+        ),
+      );
+    select();
+    await userEvent.keyboard("{Backspace}");
+    select();
+    await userEvent.keyboard("X");
+    // Both wrapper lines and the text on either side stay; nothing was saved.
+    await expect.poll(() => live.state.doc.textContent).toContain("Before.");
+    expect(mounted.source()).toBe(original);
+    expect(live.state.doc.textContent).toContain("First line.");
+    expect(fixture.container.querySelector(".scient-latex-environment-label")).toBeTruthy();
+  });
+});
+
 function createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

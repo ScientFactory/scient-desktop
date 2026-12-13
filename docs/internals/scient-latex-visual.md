@@ -800,11 +800,16 @@ scope is provable: a size environment, a declaration running to the end of the
 document or group, or a size switch that opens a container body with no later
 size command in it.
 
-`latexProtectedSourceKept` replaces the old multiset check on raw pieces.
-Raw blocks and switches must survive as an ordered subsequence. Containers are
-matched by their wrapper source, never by parser ids, and may disappear only
-whole. When containers disappear, the remaining ones must be unchanged, so two
-bodies cannot be joined across a lost `\end`/`\begin` pair.
+`latexProtectedSourceKept` replaces the old multiset check on raw pieces. Raw
+blocks, switches and spacing nodes are pieces keyed by their bytes; containers
+and declaration groups (`contentGroup`) are wrappers keyed by the source around
+their body, never by parser ids. Each level compares one ordered sequence of
+pieces and wrappers, with the path of ordinary nodes above each, so nothing is
+added, repeated, reordered or re-nested. A wrapper may disappear only whole, and
+only when every other node at its level is unchanged; that refuses a selection
+that crosses a wrapper line while keeping or joining what it held. With the
+sequence unchanged, one change stays inside one wrapper body or outside them
+all, and no ordinary node may move from one side of a piece to the other.
 
 ### Columns, panels and boxes
 

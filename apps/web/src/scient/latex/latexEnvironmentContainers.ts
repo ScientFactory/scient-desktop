@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexBlockSwitchEnd } from "./latexBlockSwitches";
+import { latexContentWrapper } from "./latexContentLayouts";
 import { inlineLatexLiteral, LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
 
@@ -451,82 +452,195 @@ export function latexEnvironmentContainerLayout(environment: string, body = "") 
   };
 }
 
-function isEnvironmentContainer(node: JSONContent): boolean {
-  return (
-    node.type === "latexScientific" && node.attrs?.layout?.kind === LATEX_ENVIRONMENT_CONTAINER
-  );
-}
-
-/** The protected wrapper of a container: its opening and closing source. */
-function wrapperKey(node: JSONContent): string | null {
-  const raw = String(node.attrs?.raw ?? "");
-  const range = latexEnvironmentContainer(raw);
-  return range ? `${raw.slice(0, range.from)}\u0000${raw.slice(range.to)}` : null;
-}
-
-function protectedPieces(
-  nodes: readonly JSONContent[],
-  deleted: ReadonlySet<JSONContent>,
-): string[] {
-  return nodes.flatMap((node) =>
-    node.type === "latexRawBlock" ||
-    (node.type === "latexRichPreview" && node.attrs?.kind === "switch")
-      ? [String(node.attrs?.raw ?? "")]
-      : deleted.has(node)
-        ? []
-        : protectedPieces(node.content ?? [], deleted),
-  );
+/** Exact-source atoms: locked source, block switches and spacing. Their bytes are the key. */
+function pieceKey(node: JSONContent): string | null {
+  if (node.type === "latexRawBlock") return `raw\u0000${String(node.attrs?.raw ?? "")}`;
+  if (
+    node.type === "latexRichPreview" &&
+    (node.attrs?.kind === "switch" || node.attrs?.kind === "spacing")
+  )
+    return `${node.attrs.kind}\u0000${String(node.attrs?.raw ?? "")}`;
+  return null;
 }
 
 /**
- * Exact-source pieces and block switches keep their order through a Visual change. Containers
- * are matched by wrapper source and may only disappear whole; when one does, the rest must be
- * unchanged, so two bodies cannot be joined across a lost `\end`/`\begin` pair.
+ * The protected wrapper of a container or a declaration group: its source before and after
+ * the body. Undefined for any other node; null for a wrapper whose source no longer reads.
+ */
+function wrapperKey(node: JSONContent): string | null | undefined {
+  if (node.type !== "latexScientific") return undefined;
+  const kind = node.attrs?.layout?.kind;
+  if (kind !== LATEX_ENVIRONMENT_CONTAINER && kind !== "contentGroup") return undefined;
+  const raw = String(node.attrs?.raw ?? "");
+  const group = kind === "contentGroup" ? latexContentWrapper(raw) : null;
+  const range =
+    kind === LATEX_ENVIRONMENT_CONTAINER
+      ? latexEnvironmentContainer(raw)
+      : group?.layout.kind === "contentGroup"
+        ? group
+        : null;
+  return range ? `${kind}\u0000${raw.slice(0, range.from)}\u0000${raw.slice(range.to)}` : null;
+}
+
+interface ProtectedItem {
+  readonly key: string | null;
+  readonly node: JSONContent;
+  readonly wrapper: boolean;
+  /** The ordinary nodes between this level and the item, so nesting changes are seen. */
+  readonly path: string;
+}
+
+function protectedItems(nodes: readonly JSONContent[], path = ""): ProtectedItem[] {
+  return nodes.flatMap((node) => {
+    const piece = pieceKey(node);
+    if (piece !== null) return [{ key: piece, node, wrapper: false, path }];
+    const wrapper = wrapperKey(node);
+    if (wrapper !== undefined) return [{ key: wrapper, node, wrapper: true, path }];
+    return protectedItems(node.content ?? [], `${path}/${node.type ?? ""}`);
+  });
+}
+
+/**
+ * An ordinary node may not move across an exact-source piece at its level: a paragraph
+ * dragged past `\raggedright` would silently change its alignment. A node whose count falls
+ * in one segment and rises in another has moved.
+ */
+function segmentsKept(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): boolean {
+  const counts = (nodes: readonly JSONContent[]) => {
+    const result = new Map<string, number[]>();
+    let segment = 0;
+    for (const node of nodes) {
+      if (pieceKey(node) !== null) {
+        segment++;
+        continue;
+      }
+      const key = signature(node);
+      const list = result.get(key) ?? [];
+      list[segment] = (list[segment] ?? 0) + 1;
+      result.set(key, list);
+    }
+    return result;
+  };
+  const previous = counts(before);
+  const next = counts(after);
+  for (const key of new Set([...previous.keys(), ...next.keys()])) {
+    const old = previous.get(key) ?? [];
+    const now = next.get(key) ?? [];
+    let lost = false;
+    let gained = false;
+    for (let segment = 0; segment < Math.max(old.length, now.length); segment++) {
+      const delta = (now[segment] ?? 0) - (old[segment] ?? 0);
+      if (delta < 0) lost = true;
+      if (delta > 0) gained = true;
+    }
+    if (lost && gained) return false;
+  }
+  return true;
+}
+
+/** Whole wrappers removed at this level, with every other node here unchanged. */
+function wholeWrappersRemoved(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): boolean {
+  let at = 0;
+  let removed = false;
+  for (const node of before) {
+    if (at < after.length && signature(node) === signature(after[at]!)) {
+      at++;
+      continue;
+    }
+    if (wrapperKey(node) === undefined) return false;
+    removed = true;
+  }
+  return removed && at === after.length;
+}
+
+/** The same nodes at this level, with the difference further down. */
+function pairedLevels(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): boolean {
+  if (before.length !== after.length) return false;
+  const changed = before.flatMap((node, index) =>
+    signature(node) === signature(after[index]!) ? [] : [index],
+  );
+  if (changed.length !== 1) return false;
+  const node = before[changed[0]!]!;
+  const other = after[changed[0]!]!;
+  return (
+    node.type === other.type &&
+    !!node.content &&
+    !!other.content &&
+    wrapperKey(node) === wrapperKey(other) &&
+    protectedSourceKept(node.content, other.content, signature)
+  );
+}
+
+/** This level with every wrapper's body left out: what changes outside the wrappers. */
+function outsideKey(
+  nodes: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): string {
+  return nodes
+    .map((node) => {
+      const key = wrapperKey(node);
+      if (key !== undefined) return `W${key}`;
+      if (!protectedItems(node.content ?? []).some((item) => item.wrapper)) return signature(node);
+      return `${signature({ ...node, content: [] })}(${outsideKey(node.content ?? [], signature)})`;
+    })
+    .join("\u0000");
+}
+
+function protectedSourceKept(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): boolean {
+  const previous = protectedItems(before);
+  const next = protectedItems(after);
+  if (previous.some((item) => item.key === null) || next.some((item) => item.key === null))
+    return false;
+  const same =
+    previous.length === next.length &&
+    previous.every(
+      (item, index) => item.key === next[index]!.key && item.path === next[index]!.path,
+    );
+  if (same) {
+    // One change stays on one side of each wrapper line: inside one body, or outside them all.
+    const regions =
+      Number(outsideKey(before, signature) !== outsideKey(after, signature)) +
+      previous.filter(
+        (item, index) => item.wrapper && signature(item.node) !== signature(next[index]!.node),
+      ).length;
+    return (
+      regions <= 1 &&
+      previous.every(
+        (item, index) =>
+          !item.wrapper ||
+          protectedSourceKept(item.node.content ?? [], next[index]!.node.content ?? [], signature),
+      ) &&
+      segmentsKept(before, after, signature)
+    );
+  }
+  return wholeWrappersRemoved(before, after, signature) || pairedLevels(before, after, signature);
+}
+
+/**
+ * Wrappers and exact-source pieces keep one ordered sequence: none added, repeated, moved or
+ * re-nested. A wrapper disappears only whole, with everything else at its level unchanged, so
+ * no selection crossing its edge drops it while keeping what it held.
  */
 export function latexProtectedSourceKept(
   before: readonly JSONContent[],
   after: readonly JSONContent[],
   signature: (node: JSONContent) => string,
 ): boolean {
-  const containers = (nodes: readonly JSONContent[]) =>
-    nodes.filter(isEnvironmentContainer).map((node) => ({
-      node,
-      key: wrapperKey(node),
-      content: signature({ type: "doc", content: node.content ?? [] }),
-    }));
-  const previous = containers(before);
-  const next = containers(after);
-  if (previous.some((item) => item.key === null) || next.some((item) => item.key === null))
-    return false;
-  const deleted = new Set<JSONContent>();
-  if (next.length === previous.length) {
-    if (next.some((item, index) => item.key !== previous[index]!.key)) return false;
-  } else if (next.length > previous.length) {
-    let at = 0;
-    for (const item of previous) {
-      while (at < next.length && next[at]!.key !== item.key) at++;
-      if (at === next.length) return false;
-      at++;
-    }
-  } else {
-    let at = 0;
-    for (const item of next) {
-      while (
-        at < previous.length &&
-        (previous[at]!.key !== item.key || previous[at]!.content !== item.content)
-      )
-        deleted.add(previous[at++]!.node);
-      if (at === previous.length) return false;
-      at++;
-    }
-    while (at < previous.length) deleted.add(previous[at++]!.node);
-  }
-  const remaining = protectedPieces(after, new Set());
-  let at = 0;
-  for (const piece of protectedPieces(before, deleted)) {
-    while (at < remaining.length && remaining[at] !== piece) at++;
-    if (at === remaining.length) return false;
-    at++;
-  }
-  return true;
+  return protectedSourceKept(before, after, signature);
 }

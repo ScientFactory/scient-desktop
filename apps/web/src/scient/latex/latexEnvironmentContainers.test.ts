@@ -268,3 +268,106 @@ describe("generic environment containers", () => {
     });
   });
 });
+
+const paragraph = (text: string): JSONContent => ({
+  type: "paragraph",
+  content: [{ type: "text", text }],
+});
+
+/** The change from the projected body to `content`, or null when Visual refuses it. */
+function changeBody(source: string, edit: (content: JSONContent[]) => JSONContent[]) {
+  const projection = projectLatexVisualDocument(source);
+  const content = structuredClone(projection.content.content!);
+  return applyLatexVisualDocumentChange(source, projection, {
+    type: "doc",
+    content: edit(content),
+  });
+}
+
+describe("protected wrappers and pieces", () => {
+  const exercise = document(
+    "Before.\n\n\\begin{exercise}[Hard]\nFirst line.\n\\end{exercise}\n\nAfter.",
+  );
+
+  it("refuses a selection that crosses one edge of a container", () => {
+    // From after "Bef" through "First": deleting, typing or pasting at the join.
+    for (const joined of ["Bef line.", "BefX line.", "BefHello line."])
+      expect(
+        changeBody(exercise, ([, , after]) => [paragraph(joined), after!]),
+        joined,
+      ).toBeNull();
+    // From after "First" through "Aft": the text after the box is pulled inside.
+    expect(
+      changeBody(exercise, ([before, box]) => [
+        before!,
+        { ...box!, content: [paragraph("Firster.")] },
+      ]),
+    ).toBeNull();
+    // The same crossings inside a list item.
+    const listed = document(
+      "\\begin{itemize}\n\\item Before.\n\n\\begin{exercise}\nFirst line.\n\\end{exercise}\n\nAfter.\n\\end{itemize}",
+    );
+    const item = (content: JSONContent[]) => (nodes: JSONContent[]) => {
+      const list = nodes[0]!;
+      return [{ ...list, content: [{ ...list.content![0]!, content }] }];
+    };
+    expect(changeBody(listed, item([paragraph("Bef line."), paragraph("After.")]))).toBeNull();
+    // Deleting the whole box is still one edit, and its wrapper goes with its body.
+    expect(changeBody(exercise, ([before, , after]) => [before!, after!])?.source).toBe(
+      document("Before.\n\nAfter."),
+    );
+  });
+
+  it("refuses removing or crossing spacing and declaration groups inside a container", () => {
+    const spaced = document(
+      "\\begin{exercise}[Hard]\nFirst line.\n\n\\vspace{1ex}\n\nSecond.\n\\end{exercise}",
+    );
+    expect(
+      changeBody(spaced, ([box]) => [{ ...box!, content: [paragraph("Firstond.")] }]),
+    ).toBeNull();
+    const skipped = document("\\begin{widget}\nPlain.\n\n\\medskip\n\nNext.\n\\end{widget}");
+    expect(
+      changeBody(skipped, ([box]) => [
+        { ...box!, content: [box!.content![0]!, box!.content![2]!] },
+      ]),
+    ).toBeNull();
+    for (const declaration of ["\\centering", "\\footnotesize"]) {
+      const grouped = document(
+        `\\begin{widget}\nFirst.\n\n${declaration}\n\nSecond.\n\\end{widget}`,
+      );
+      expect(
+        changeBody(grouped, ([box]) => {
+          expect(box!.content![1]!.attrs?.layout?.kind).toBe("contentGroup");
+          return [{ ...box!, content: [paragraph("First."), paragraph("Second.")] }];
+        }),
+        declaration,
+      ).toBeNull();
+    }
+  });
+
+  it("refuses reordering, repeating or crossing a switch", () => {
+    const reversed = document(
+      "\\setlength{\\parindent}{0pt}\n\n\\begin{widget}\nB.\n\\end{widget}",
+    );
+    expect(changeBody(reversed, ([piece, box]) => [box!, piece!])).toBeNull();
+    const middle = document("A.\n\n\\setlength{\\parindent}{0pt}\n\nB.");
+    expect(changeBody(middle, ([a, piece, b]) => [a!, piece!, piece!, b!])).toBeNull();
+    expect(changeBody(middle, ([a, piece, b]) => [a!, piece!, b!, piece!])).toBeNull();
+    const aligned = document("First.\n\n\\raggedright\n\nSecond.");
+    expect(changeBody(aligned, ([first, piece, second]) => [first!, second!, piece!])).toBeNull();
+    // Editing on either side of the switch is still a narrow edit.
+    expectNarrow(aligned, "Second.", "Second line.");
+  });
+
+  it("deletes a nested container whole even when it holds locked source", () => {
+    for (const inner of ["B.\n\n\\foo{bar}", "B."]) {
+      const source = document(
+        `\\begin{widget}\nA.\n\n\\begin{widget}\n${inner}\n\\end{widget}\n\\end{widget}`,
+      );
+      expect(
+        changeBody(source, ([box]) => [{ ...box!, content: [box!.content![0]!] }])?.source,
+        inner,
+      ).toBe(document("\\begin{widget}\nA.\n\\end{widget}"));
+    }
+  });
+});
