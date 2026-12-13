@@ -1010,3 +1010,17 @@ describe("formulas and prose inside lists and quotes", () => {
     ).toBe(document(body.replace("Beta--one", "Beta--oneX"), amsmath));
   });
 });
+
+describe("commented-out float captions", () => {
+  it("edits the live caption, not one in a comment", () => {
+    const body =
+      "\\begin{table}\n% \\caption{Fake}\n\\caption{Real}\n\\begin{tabular}{ll}A & B\\\\\\end{tabular}\n\\end{table}";
+    const source = document(body);
+    expect(firstBlock(source).attrs?.caption).toBe("Real");
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption += "X";
+      }),
+    ).toBe(document(body.replace("{Real}", "{RealX}")));
+  });
+});

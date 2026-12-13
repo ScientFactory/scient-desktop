@@ -2409,8 +2409,22 @@ function parseBibliographyPreview(source: string): JSONContent | null {
   };
 }
 
+/**
+ * The first use of `\\command{` that TeX reads: one in a comment or in
+ * literal text (\\verb, verbatim) is not the command, so a commented-out
+ * \\caption never stands in for the live one.
+ */
+function liveCommandMatch(
+  source: string,
+  command: string,
+  pattern = new RegExp(`\\\\${command}\\s*\\{`, "u"),
+): RegExpExecArray | null {
+  if (!pattern.test(source)) return null;
+  return pattern.exec(maskLatexSource(source, { literals: true }));
+}
+
 function commandArgument(source: string, command: string): string | null {
-  const match = new RegExp(`\\\\${command}\\s*\\{`, "u").exec(source);
+  const match = liveCommandMatch(source, command);
   if (!match) return null;
   const opening = match.index + match[0].lastIndexOf("{");
   const close = closingBrace(source, opening);
@@ -3399,7 +3413,7 @@ function commandFullRange(
     `\\\\${command}(?![A-Za-z@*])(?:[\\t ]*\\[(?:[^[\\]{}%\\r\\n]|\\{[^{}%\\r\\n]*\\})*\\])?\\s*\\{`,
     "u",
   );
-  const match = pattern.exec(source);
+  const match = liveCommandMatch(source, command, pattern);
   if (!match) return null;
   const opening = match.index + match[0].lastIndexOf("{");
   const close = closingBrace(source, opening);
