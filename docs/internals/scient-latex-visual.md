@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-10-19
-Last updated: 2026-11-10
+Last updated: 2026-12-13
 Purpose: Describe current LaTeX Visual capabilities, source and editing authorities, presentation, integration boundaries, and qualification limits.
 Doc type: Current implementation
 
@@ -373,6 +373,23 @@ quotes/dashes and explicit breaks have distinct source handling. `\\` and
 Single ordinary source line endings/spaces collapse as TeX prose, while the active
 session retains unfinished repeated spaces without moving the caret.
 
+Headings are read by `latexHeadingSource.ts`: an optional short title, spaces or
+one line break before the title brace and a `\label` on the same or the next line.
+The short title and separators are retained bytes outside the projected title.
+A level, star or label change patches only the command name, star or label
+argument before any narrow title patch; if a heading with a short title cannot be
+patched narrowly, the edit is refused rather than reserialized. Headings with an
+inline `\texorpdfstring` still depend on the inline parser.
+
+Lists read `\item[label]` in `itemize` and `enumerate`: the label stays in the
+item's retained prefix bytes and its plain-text form is `sourceMeta.itemLabel`,
+which the list-item schema renders as `data-latex-item-label` for a CSS `::marker`
+that does not step the counter. Comments inside a list are skipped by the item
+scanner, so a commented `\item` is not an item; a comment stays inside the item
+it follows. Comments before the first item are retained leading bytes. Deleting
+an item keeps its comments through the general comment-retention path, which
+can move them after the list.
+
 Supported inline styles include bold, italic/emphasis, typewriter, small capitals,
 underline, roman/sans families and bounded standard font/size declarations.
 The LaTeX 2.09 switches `\bf \it \rm \em \sc \sl \tt \sf` read as scoped
@@ -706,6 +723,14 @@ Choosing a local file in the insertion dialog creates only a preview candidate;
 upload starts when Insert is confirmed. Existing
 uploaded assets can remain after a later stale-insertion refusal.
 
+Simple figure and table captions accept `\caption[Short]{Long}`: the shared
+`commandFullRange` reads an optional short caption, the caption field edits the
+long argument, and removing a caption removes the whole command. Figure captions
+with math, citations or formatting still make a simple figure fall back to
+source, and table captions of that kind show their source text and stay locked:
+both need a rich caption field in the figure and table views. `\caption*`,
+`\captionof` and `\subcaption` are not yet recognized by those parsers.
+
 Visual resolves images from the root directory and supported graphics search
 paths/options. Literal boxed artwork/subfigures can project `fbox`, fixed-height
 `parbox`, zero-width height rules, `rotatebox` and `includegraphics`, including a
@@ -748,6 +773,11 @@ containment so its field remains reachable. Enter/Tab/Escape or outside interact
 finishes that editor. Custom counters suppress inferred numbers; minipage-specific
 numbering/placement and oversized multi-page note splitting are not complete.
 Bands never enter source or history.
+`latexNoteSource.ts` reads `\footnote[n]{…}`, `\footnotemark[n]`,
+`\footnotemark{}`, `\footnotetext[n]{…}` and `\marginpar[…]{…}` as inline
+command atoms. A numbered footnote uses the footnote editor; its source writer
+patches only the text after `[n]`, and the counter shows `n` without stepping.
+Marks, separate note texts and margin notes keep their raw source whole.
 
 Document > References opens the adjacent panel, or a right-edge overlay on narrow
 panes. Citation footer actions can open that panel at a key; insertion pickers
@@ -794,7 +824,21 @@ metadata. Editing metadata does not itself insert a title block, and there is no
 paragraph-to-title command. Clearing author/date can hide the corresponding
 field. Default/today date presentation intentionally uses the current date; it
 is not evidence of an unwanted source mutation. Custom title formatting/pages
-remain Source-owned.
+remain Source-owned. `latexTitleDeclarationList` collects every title-block
+declaration before `\maketitle` (deduplicating the setup copy): several authors
+(authblk `\author[1]`), `\affil`, `\institute`, `\email`, `\orcid`, `\address`
+and `\affiliation` form a locked compound author. Locked title, author and date
+fields display `latexFrontMatterText` (names, `\and`, `\\`, `\thanks` and
+superscript marks, IEEE author blocks) rather than LaTeX source; that text is
+display-only and never written back. Those commands inside `document` are
+hidden document-command blocks. `\title[Short]{Long}` patches only the long
+title. Keyword lists (`\keywords`, `IEEEkeywords`, elsarticle `keyword`),
+`frontmatter`, `\subtitle` and acmart CCS concepts are not yet recognized.
+
+`\printbibliography` (with options on one line) projects as an external
+bibliography like `\bibliography`. `\printindex`, `\printglossary`,
+`\printglossaries`, `\printnoidxglossary` and `\printacronyms` are hidden
+document commands like `\appendix`; options keep their bytes.
 
 Document settings reads supported current values, retains an opening source
 snapshot and applies only changed fields. It exposes supported page, style,
