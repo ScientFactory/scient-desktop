@@ -219,25 +219,40 @@ export function LatexTitleView({
         onValueChange={(title) => updateAttributes({ title })}
         onRemoveEmpty={removeEmptyTitle}
       />
-      {frontMatter.map((entry, index) => (
-        <LatexTextField
-          // oxlint-disable-next-line react/no-array-index-key -- entries are the declarations in source order; an edit never adds or removes one
-          key={index}
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field like "Document author"; latexVisualObjectSourceRange.ts reads its index
-          aria-label={`Document ${entry.name}`}
-          data-front-matter={entry.name}
-          data-front-matter-index={entry.index}
-          rows={1}
-          disabled={!editable || !entry.editable}
-          draftKey={draftKey ? `${draftKey}:front-matter:${entry.index}` : undefined}
-          value={entry.text}
-          onValueChange={(text) =>
-            updateAttributes({
-              frontMatter: frontMatter.map((item, at) => (at === index ? { ...item, text } : item)),
-            })
-          }
-        />
-      ))}
+      {frontMatter.map((entry, index) => {
+        const field = (
+          <LatexTextField
+            // oxlint-disable-next-line react/no-array-index-key -- entries are the declarations in source order; an edit never adds or removes one
+            key={index}
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field like "Document author"; latexVisualObjectSourceRange.ts reads its index
+            aria-label={`Document ${entry.name}`}
+            data-front-matter={entry.name}
+            data-front-matter-index={entry.index}
+            rows={1}
+            disabled={!editable || !entry.editable}
+            draftKey={draftKey ? `${draftKey}:front-matter:${entry.index}` : undefined}
+            value={entry.text}
+            onValueChange={(text) =>
+              updateAttributes({
+                frontMatter: frontMatter.map((item, at) =>
+                  at === index ? { ...item, text } : item,
+                ),
+              })
+            }
+          />
+        );
+        if (!entry.mark) return field;
+        // An affiliation mark prints beside the line's text and is never part of the field.
+        const mark = <sup className="scient-latex-front-matter-mark">{entry.mark}</sup>;
+        return (
+          // oxlint-disable-next-line react/no-array-index-key -- as above
+          <span key={index} className="scient-latex-front-matter-line">
+            {entry.markAfter ? null : mark}
+            {field}
+            {entry.markAfter ? mark : null}
+          </span>
+        );
+      })}
       {showAuthor && !frontMatter.length ? (
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label

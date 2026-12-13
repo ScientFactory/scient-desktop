@@ -6,6 +6,15 @@ import {
 } from "./latexParagraphDirectionSetup";
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
+import { latexFrontMatterLayout } from "./latexFrontMatterLayout";
+import {
+  frontMatterMark,
+  frontMatterMarks,
+  frontMatterVerified,
+  MARKED_FRONT_MATTER,
+  printedFrontMatter,
+  usesAuthblk,
+} from "./latexFrontMatterLines";
 import {
   latexSourceArgument,
   latexSourceCommands,
@@ -2992,7 +3001,7 @@ function authorBlockDeclarations(source: string, setupPreamble: string) {
   );
   const setup = maskLatexSource(`${setupPreamble}\n${source}`, { literals: true });
   const additive =
-    /\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\bauthblk\b/u.test(setup) ||
+    usesAuthblk(setup) ||
     /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:amsart|amsproc|amsbook|elsarticle|revtex4(?:-\d)?|cas-sc|cas-dc|acmart)\s*\}/u.test(
       setup,
     );
@@ -3011,55 +3020,43 @@ export interface LatexFrontMatterEntry {
   readonly editable: boolean;
   /** The declaration's place among the document's own, or -1 for one another file makes. */
   readonly index: number;
+  /** An affiliation mark printed with the line, apart from its text. */
+  readonly mark?: string;
+  /** The mark follows the text (an author's), instead of leading it (an affiliation's). */
+  readonly markAfter?: boolean;
 }
 
 /** Commands that print nothing in the title block itself. */
 const SILENT_FRONT_MATTER = new Set(["orcid", "noaffiliation"]);
 
-/**
- * Affiliation marks as printed: authblk's numbers stay numbers; Elsevier's names
- * (`inst1`) print as letters in the order their affiliations are declared.
- */
-function frontMatterMarks(
-  commands: readonly { name: string; option: string | null }[],
-): ReadonlyMap<string, string> {
-  const names = commands.flatMap((command) =>
-    ["affil", "affiliation", "address"].includes(command.name) && command.option
-      ? command.option.split(",").map((label) => label.trim())
-      : [],
-  );
-  return new Map(
-    [...new Set(names)].map((label, index) => [
-      label,
-      /^[\d*]+$/u.test(label) ? label : String.fromCharCode(97 + (index % 26)),
-    ]),
-  );
-}
-
-function frontMatterMark(option: string | null, marks: ReadonlyMap<string, string>): string {
-  if (option === null) return "";
-  const labels = option.split(",").map((label) => marks.get(label.trim()) ?? label.trim());
-  return `$^{${labels.join(",")}}$`;
-}
-
 function frontMatterEntry(
   { command, index }: ReturnType<typeof authorBlockDeclarations>[number],
   marks: ReadonlyMap<string, string>,
+  verified: boolean,
 ): LatexFrontMatterEntry | null {
   if (SILENT_FRONT_MATTER.has(command.name)) return null;
-  const plain = command.option === null && index >= 0 ? metadataText(command.value) : null;
-  if (plain !== null) return { name: command.name, text: plain, editable: true, index };
-  const marked = ["author", "affil", "affiliation", "address"].includes(command.name)
-    ? frontMatterMark(command.option, marks) + latexAffiliationParts(command.value)
+  // A mark stands apart from the text: a plain name or address with one is still edited.
+  const mark = frontMatterMark(command, marks);
+  const line = {
+    name: command.name,
+    index,
+    ...(mark ? { mark, markAfter: command.name === "author" } : {}),
+  };
+  // An address in parts (`organization={…}`, `\institution{…}`) is never plain text.
+  const parts = MARKED_FRONT_MATTER.has(command.name)
+    ? latexAffiliationParts(command.value)
+    : command.value;
+  const plain =
+    (mark || command.option === null) && index >= 0 && parts === command.value
+      ? metadataText(command.value)
+      : null;
+  if (plain !== null) return { ...line, text: plain, editable: verified };
+  const text = MARKED_FRONT_MATTER.has(command.name)
+    ? parts
     : command.option !== null && command.name === "altaffiliation"
       ? `${command.option}${command.value}`
       : command.value;
-  return {
-    name: command.name,
-    text: latexFrontMatterText(marked),
-    editable: false,
-    index,
-  };
+  return { ...line, text: latexFrontMatterText(text), editable: false };
 }
 
 function titleMetadata(source: string, setupPreamble = "") {
@@ -3074,20 +3071,31 @@ function titleMetadata(source: string, setupPreamble = "") {
   // Several authors (authblk), a subtitle, or affiliation, email and note declarations
   // print as lines under the title, one per declaration; a plain title block keeps its
   // one author field.
-  const declared = authorBlockDeclarations(source, setupPreamble);
-  const marks = frontMatterMarks(declared.map(({ command }) => command));
+  // A journal class's lines are those it prints there, as its class file lays them out.
+  const layout = latexFrontMatterLayout(setupPreamble || preamble);
+  const declared = printedFrontMatter(authorBlockDeclarations(source, setupPreamble), layout);
+  const verified = frontMatterVerified(
+    declared,
+    layout,
+    usesAuthblk(maskLatexSource(`${setupPreamble}\n${preamble}`, { literals: true })),
+  );
+  const marks = frontMatterMarks(declared, layout);
   const frontMatter =
     declared.length > 1 || (declared.length > 0 && author === null)
-      ? declared.flatMap((declaration) => frontMatterEntry(declaration, marks) ?? [])
+      ? declared.flatMap((declaration) => frontMatterEntry(declaration, marks, verified) ?? [])
       : [];
+  // A class layout Visual has not read keeps who wrote it and when locked; an anonymous one
+  // shows no author, and a class that prints no date shows none.
+  const locked = layout !== null && !layout.verified;
+  const anonymous = layout?.anonymous === true;
   // Journal classes print a date only when one is declared.
   const undated =
     /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:acmart|llncs|IEEEtran|elsarticle|cas-sc|cas-dc|revtex4(?:-\d)?|amsart|amsproc|svjour3|sn-jnl)\s*\}/u.test(
       maskLatexSource(setupPreamble || preamble, { literals: true }),
     );
   const dateMode =
-    date === null
-      ? undated
+    date === null || (layout !== null && !layout.date)
+      ? undated || layout !== null
         ? "hidden"
         : "default"
       : date.trim() === "\\today"
@@ -3097,12 +3105,14 @@ function titleMetadata(source: string, setupPreamble = "") {
           : "explicit";
   return {
     title: title === null ? "" : (metadataText(title) ?? latexFrontMatterText(title)),
-    author: frontMatter.length
-      ? ""
-      : author === null || !author.trim()
-        ? hiddenAuthor(preamble)
-        : (metadataText(author) ?? latexFrontMatterText(author)),
-    authorEnabled: frontMatter.length > 0 || (author !== null && author.trim() !== ""),
+    author:
+      frontMatter.length || anonymous
+        ? ""
+        : author === null || !author.trim()
+          ? hiddenAuthor(preamble)
+          : (metadataText(author) ?? latexFrontMatterText(author)),
+    authorEnabled:
+      !anonymous && (frontMatter.length > 0 || (author !== null && author.trim() !== "")),
     date:
       dateMode === "default" || dateMode === "today"
         ? currentDateLabel()
@@ -3113,11 +3123,16 @@ function titleMetadata(source: string, setupPreamble = "") {
     sourceMeta: {
       titleEditable: !unread.has("title") && (title === null || metadataText(title) !== null),
       authorEditable:
+        !locked &&
+        !anonymous &&
         !unread.has("author") &&
         !frontMatter.length &&
         (author === null || metadataText(author) !== null),
       dateEditable:
-        !unread.has("date") && (dateMode !== "explicit" || metadataText(date ?? "") !== null),
+        !locked &&
+        (layout === null || layout.date) &&
+        !unread.has("date") &&
+        (dateMode !== "explicit" || metadataText(date ?? "") !== null),
     },
   };
 }

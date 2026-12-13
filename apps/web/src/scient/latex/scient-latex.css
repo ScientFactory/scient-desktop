@@ -2000,6 +2000,15 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: calc(var(--scient-latex-font-size) + var(--scient-latex-par-gap, 0px));
 }
 /* Each declaration of a journal title block on its own line, in reading order. */
+.scient-latex-front-matter-line {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+}
+.scient-latex-front-matter-mark {
+  font-size: 0.7em;
+  line-height: 0;
+}
 .scient-latex-title-preview textarea[data-front-matter="subtitle"] {
   margin-top: calc(-1 * var(--scient-latex-font-size));
   margin-bottom: var(--scient-latex-font-size);

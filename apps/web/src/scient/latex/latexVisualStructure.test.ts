@@ -476,9 +476,19 @@ describe("captions", () => {
 });
 
 /** The author lines as shown: one field, or one line per declaration. */
+/** The title block's lines, an affiliation mark written ^mark where it prints. */
 const printedAuthors = (block: JSONContent) => {
-  const entries = block.attrs?.frontMatter as { text: string; editable: boolean }[] | undefined;
-  return entries?.length ? entries.map((entry) => entry.text).join("\n") : block.attrs?.author;
+  const entries = block.attrs?.frontMatter as
+    | { text: string; mark?: string; markAfter?: boolean }[]
+    | undefined;
+  return entries?.length
+    ? entries
+        .map(({ text, mark, markAfter }) => {
+          const printed = mark ? `^${mark}` : "";
+          return markAfter ? text + printed : printed + text;
+        })
+        .join("\n")
+    : block.attrs?.author;
 };
 
 describe("front matter", () => {
@@ -494,7 +504,7 @@ describe("front matter", () => {
       [
         "\\title{T}\n\\author[1]{Ann}\n\\author[2]{Bo}\n\\affil[1]{Uni A}\n\\affil[2]{Uni B}\n\\maketitle",
         "\\usepackage{authblk}",
-        "¹Ann\n²Bo\n¹Uni A\n²Uni B",
+        "Ann^1\nBo^2\n^1Uni A\n^2Uni B",
       ],
       [
         "\\title{T}\n\\author{\\IEEEauthorblockN{Ann Lee}\n\\IEEEauthorblockA{Uni A\\\\ ann@a.org}}\n\\maketitle",
@@ -667,7 +677,7 @@ describe("author blocks as printed", () => {
         "\\usepackage{authblk}",
       ),
     );
-    expect(printedAuthors(authblk)).toBe("¹A\n¹A\n¹Lab");
+    expect(printedAuthors(authblk)).toBe("A^1\nA^1\n^1Lab");
     expect(authblk.attrs?.sourceMeta?.authorEditable).toBe(false);
   });
 
@@ -679,7 +689,7 @@ describe("author blocks as printed", () => {
       "\\title{T}\n\\author[1]{Ann % private\n Lee}\n\\affil[1]{Lab}\n\\maketitle",
       (body) => {
         expect(printedAuthors(title(document(body, "\\usepackage{authblk}")))).toBe(
-          "¹Ann Lee\n¹Lab",
+          "Ann Lee^1\n^1Lab",
         );
       },
     );
