@@ -360,6 +360,7 @@ import {
 import {
   latexBlockStart,
   latexBlockTarget,
+  latexBlockUnwrapEdit,
   latexParagraphFormatChoices,
   latexParagraphFormatEdit,
   latexParagraphSelection,
@@ -8911,6 +8912,28 @@ function LatexVisualEditorReady(
     if (changed) editor.view.focus();
     return changed;
   };
+  /**
+   * The selected paragraphs of one top-level heading or quote as plain paragraphs, written by
+   * removing only the wrapper. Null when the selection is not in one such block.
+   */
+  const unwrapBlock = (types: readonly string[]) => {
+    if (!editor) return null;
+    const { selection, doc } = editor.state;
+    const { $from, $to } = selection;
+    const index = $from.index(0);
+    const block = doc.maybeChild(index);
+    const last = selection instanceof NodeSelection ? index : $to.index(0);
+    if (!block || !types.includes(block.type.name) || last !== index) return null;
+    const children =
+      $from.depth >= 2 && $to.depth >= 2
+        ? { first: $from.index(1), last: $to.index(1) + 1 }
+        : undefined;
+    const changed = formatBlocks(index, index, (context, target) =>
+      latexBlockUnwrapEdit(context, target, children),
+    );
+    if (changed) editor.view.focus();
+    return changed;
+  };
   // The menus' choices for the selection; null while there is no editor.
   const textBlock = useEditorState({
     editor,
@@ -9105,6 +9128,8 @@ function LatexVisualEditorReady(
         .run();
       return;
     }
+    // A heading or quote keeps its content's bytes; the wrapper alone goes, or nothing changes.
+    if (unwrapBlock(["heading", "blockquote"]) !== null) return;
     editor.chain().focus().clearNodes().setParagraph().run();
   };
 

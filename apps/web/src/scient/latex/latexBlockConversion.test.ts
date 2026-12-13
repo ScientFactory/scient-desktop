@@ -1,6 +1,10 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
-import { latexParagraphFormatEdit, type LatexParagraphFormat } from "./latexBlockConversion";
+import {
+  latexBlockUnwrapEdit,
+  latexParagraphFormatEdit,
+  type LatexParagraphFormat,
+} from "./latexBlockConversion";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const tex = (body: string, eol = "\n") =>
@@ -101,5 +105,55 @@ describe("LaTeX paragraph formats written around the original source", () => {
     expect(format("~- Alpha.", bullets, { typed: "- " })).toBeNull();
     // Nothing is left once the prefix is gone.
     expect(format("\\# ", section, { typed: "# ", first: "\\#" })).toBeNull();
+  });
+});
+
+/** Removes the wrapper of the first block, or lifts its children `[first, last)`. */
+function unwrap(body: string, children?: { first: number; last: number }, eol = "\n") {
+  const source = tex(body, eol);
+  const projection = projectLatexVisualDocument(source);
+  const edit = latexBlockUnwrapEdit(
+    { projection, setup: source },
+    { index: 0, count: 1 },
+    children,
+  );
+  return edit ? applyDocumentSourcePatches(edit.source, edit.patches) : null;
+}
+
+describe("LaTeX paragraphs from a heading or quote", () => {
+  it("keeps the content's own bytes and removes only the wrapper", () => {
+    // The review's probes: spacing, a dash and an italic command stay as written.
+    expect(unwrap("\\section{A -- B  C \\textit{kept}}\n\nNext.")).toBe(
+      tex("A -- B  C \\textit{kept}\n\nNext."),
+    );
+    // The comment stays on Alpha's line.
+    expect(unwrap("\\begin{quote}\nAlpha % note\nBeta\n\\end{quote}\n\nNext.")).toBe(
+      tex("Alpha % note\nBeta\n\nNext."),
+    );
+    expect(unwrap("\\begin{quote}\r\nAlpha  a\r\n\\end{quote}", undefined, "\r\n")).toBe(
+      tex("Alpha  a", "\r\n"),
+    );
+  });
+
+  it("lifts the selected paragraphs of a quote and keeps the others quoted", () => {
+    expect(
+      unwrap("\\begin{quote}\n  A  a\n\n  B  b\n\n  C  c\n\\end{quote}\n\nNext.", {
+        first: 1,
+        last: 2,
+      }),
+    ).toBe(
+      tex(
+        "\\begin{quote}\n  A  a\n\\end{quote}\n\nB  b\n\n\\begin{quote}\nC  c\n\\end{quote}\n\nNext.",
+      ),
+    );
+  });
+
+  it("refuses when a label, a short title or the following prose would change", () => {
+    // The review's probe: the reference would lose its label.
+    expect(unwrap("\\section[Short]{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();
+    expect(unwrap("\\section{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();
+    expect(unwrap("\\section[Short]{Alpha}\n\nNext.")).toBeNull();
+    // Without the closing line Beta would join the next paragraph.
+    expect(unwrap("\\begin{quote}\nBeta\n\\end{quote}\nNext.")).toBeNull();
   });
 });

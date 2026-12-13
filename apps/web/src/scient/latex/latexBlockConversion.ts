@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
+import { latexHeadingSource } from "./latexHeadingSource";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import {
   LATEX_HEADING_STYLES,
@@ -313,6 +314,86 @@ function paragraphFormatEdit(
             (node, index) => node.type === "paragraph" && same(text(node), text(paragraphs[index])),
           );
   return proved ? latexBlockReplacement(source, first.from, last.to, replacement) : null;
+}
+
+/**
+ * Plain paragraphs from one top-level heading or quote, written by removing only its wrapper:
+ * the content keeps its own bytes, comments included. For a quote, `children` lifts only its
+ * paragraphs `[first, last)` and the others stay quoted. Null when something would be lost with
+ * the wrapper, such as a short title, a label or a comment between the quote's paragraphs.
+ */
+export function latexBlockUnwrapEdit(
+  context: LatexBlockSource,
+  target: LatexBlockTarget,
+  children?: { readonly first: number; readonly last: number },
+): LatexSourceEdit | null {
+  const { source, blocks } = context.projection;
+  const block = blocks[target.index];
+  if (!block || target.count !== 1) return null;
+  if (context.owns && !context.owns(block.from, block.to)) return null;
+  const text = source.slice(block.from, block.to);
+  const eol = latexSourceLineEnding(source);
+  const type = block.node.type;
+  let replacement: string;
+  let expected: (original: JSONContent) => JSONContent[];
+  if (type === "heading") {
+    const heading = latexHeadingSource(text);
+    if (!heading || heading.shortTitle || heading.label || text.slice(heading.end).trim())
+      return null;
+    replacement = text.slice(heading.title.from, heading.title.to);
+    expected = (original) => [{ type: "paragraph", content: original.content ?? [] }];
+  } else if (type === "blockquote") {
+    const opening = /^\\begin\{quote\}[\t ]*(?:\r?\n)?/u.exec(text);
+    const closing = /(?:\r?\n)?[\t ]*\\end\{quote\}$/u.exec(text);
+    if (!opening || !closing || opening[0].length > closing.index) return null;
+    const body = text.slice(opening[0].length, closing.index);
+    const count = block.node.content?.length ?? 0;
+    const { first, last } = children ?? { first: 0, last: count };
+    if (first < 0 || last > count || first >= last) return null;
+    if (first === 0 && last === count) replacement = body;
+    else {
+      const parts = projectLatexVisualDocument(body, 1, context.setup).blocks;
+      if (parts.length !== count) return null;
+      // The source between the lifted paragraphs and the quoted ones is replaced: blank only.
+      const gaps = [
+        first > 0 ? body.slice(parts[first - 1]!.to, parts[first]!.from) : "",
+        last < count ? body.slice(parts[last - 1]!.to, parts[last]!.from) : "",
+      ];
+      if (gaps.some((gap) => gap.trim())) return null;
+      replacement = [
+        ...(first > 0
+          ? [`${text.slice(0, opening[0].length + parts[first - 1]!.to)}${eol}\\end{quote}`]
+          : []),
+        body.slice(parts[first]!.from, parts[last - 1]!.to),
+        ...(last < count
+          ? [`\\begin{quote}${eol}${body.slice(parts[last]!.from)}${text.slice(closing.index)}`]
+          : []),
+      ].join(eol + eol);
+    }
+    expected = (original) => {
+      const all = original.content ?? [];
+      return [
+        ...(first > 0 ? [{ ...original, content: all.slice(0, first) }] : []),
+        ...all.slice(first, last),
+        ...(last < count ? [{ ...original, content: all.slice(last) }] : []),
+      ];
+    };
+  } else return null;
+  if (!replacement.trim()) return null;
+  const proof = latexBlockReplacementProof(context, target, block.from, block.to, replacement);
+  const original = proof?.targets[0];
+  if (!proof || !original || original.type !== type) return null;
+  const wanted = expected(original);
+  const proved =
+    proof.result.length === wanted.length &&
+    proof.result.every((node, index) => {
+      const want = wanted[index]!;
+      return node.type === "paragraph"
+        ? want.type === "paragraph" &&
+            same(latexTrimmedInline(node.content ?? []), latexTrimmedInline(want.content ?? []))
+        : same(node, want);
+    });
+  return proved ? latexBlockReplacement(source, block.from, block.to, replacement) : null;
 }
 
 /** Which formats the selected top-level paragraphs can take exactly; null for other selections. */

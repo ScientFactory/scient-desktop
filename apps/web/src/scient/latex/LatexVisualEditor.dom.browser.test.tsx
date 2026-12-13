@@ -467,6 +467,28 @@ describe("writing editor source transactions", () => {
     );
   });
 
+  it("returns a heading or quote to Paragraph by removing only its wrapper", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probes: spacing, dashes, commands and the comment's line stay as written.
+    const labelled = "\\section[Short]{Gamma}\\label{sec:g}\n\nSee \\ref{sec:g}.";
+    await mount(
+      _fixture,
+      `\\section{A -- B  C \\textit{kept}}\n\n\\begin{quote}\nAlpha % note\nBeta\n\\end{quote}\n\n${labelled}`,
+    );
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "kept")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Beta")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+    expect(current).toBe(tex(`A -- B  C \\textit{kept}\n\nAlpha % note\nBeta\n\n${labelled}`));
+    // The reference would lose its label: nothing changes.
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+    expect(current).toBe(tex(`A -- B  C \\textit{kept}\n\nAlpha % note\nBeta\n\n${labelled}`));
+  });
+
   it("disables a paragraph style it cannot write exactly, and leaves that prefix literal", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
