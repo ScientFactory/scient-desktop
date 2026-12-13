@@ -873,9 +873,9 @@ describe("a name the document overrides, wherever a built-in reader would read i
     expect(kinds(document("\\section{hello}", "\\renewcommand{\\section}[1]{Hidden}\n"))).toEqual([
       "latexRawBlock",
     ]);
-    // Defined in the body after the call, it is still the document's own.
+    // Defined in the body after the call, it means the built-in there: the definition comes later.
     expect(kinds(document("\\section{hello}\n\n\\renewcommand{\\section}[1]{Hidden}", ""))[0]).toBe(
-      "latexRawBlock",
+      "heading",
     );
     // A command the document adds, and a setting inside a table, read as before.
     expect(

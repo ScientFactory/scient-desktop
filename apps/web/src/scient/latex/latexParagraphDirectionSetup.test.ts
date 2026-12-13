@@ -113,7 +113,7 @@ describe("paragraph direction setup", () => {
   });
   it("requires permission to update a separate root and then retains the child source", () => {
     const source = "Child paragraph.";
-    const root = document("\\input{preamble}\n");
+    const root = document("\\usepackage{amsmath}\n");
     const projection = projectLatexVisualDocument(source, 0, root);
     const next = projectLatexVisualDocument(
       "\\begin{RTL}\nChild paragraph.\n\\end{RTL}",

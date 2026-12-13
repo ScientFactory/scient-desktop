@@ -61,11 +61,6 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
   return map;
 })();
 
-/** Whether some package or the kernel gives `name` an argument grammar Visual reads. */
-export function latexCommandHasSignature(name: string): boolean {
-  return LATEX_COMMAND_SIGNATURES.has(name);
-}
-
 /** The argument grammar of `name` when a package that defines it is loaded. */
 export function latexCommandSignature(name: string, loaded: ReadonlySet<string>): string | null {
   const found = LATEX_COMMAND_SIGNATURES.get(name)?.filter(

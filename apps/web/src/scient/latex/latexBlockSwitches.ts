@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import type { LatexBodyDefinition } from "./latexDocumentMacros";
+import type { LatexDocumentNames } from "./latexDocumentRedefinitions";
 import { latexSourceArgument, latexSpacesEnd, latexWithoutComments } from "./latexSourceSyntax";
 
 /**
@@ -165,30 +166,26 @@ let documentDefined: ReadonlyMap<string, LatexBodyDefinition | null> = new Map()
 export function withLatexDocumentDefinitions<T>(
   definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
   read: () => T,
-  overrides: ReadonlySet<string> = new Set(),
+  names: LatexDocumentNames | null = null,
 ): T {
   const previous = documentDefined;
-  const previousOverrides = documentOverrides;
+  const previousNames = documentNames;
   documentDefined = previous.size ? new Map([...definitions, ...previous]) : definitions;
-  documentOverrides = previousOverrides.size
-    ? new Set([...overrides, ...previousOverrides])
-    : overrides;
+  // A nested run reads part of the same document: the whole document's meanings stand.
+  documentNames = previousNames ?? names;
   try {
     return read();
   } finally {
     documentDefined = previous;
-    documentOverrides = previousOverrides;
+    documentNames = previousNames;
   }
 }
 
-let documentOverrides: ReadonlySet<string> = new Set();
+let documentNames: LatexDocumentNames | null = null;
 
-/**
- * The names the document defines with a form that can replace a command already defined
- * (`\renewcommand`, `\def`, `\let`, `\csdef`, …): a built-in reader may know them otherwise.
- */
-export function latexDocumentOverriddenNames(): ReadonlySet<string> {
-  return documentOverrides;
+/** The meanings of the names the document being read defines, by place. */
+export function latexDocumentNamesInForce(): LatexDocumentNames | null {
+  return documentNames;
 }
 
 /** Whether the document being read defines `name` itself, in its preamble or body. */

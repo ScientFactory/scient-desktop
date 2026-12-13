@@ -119,6 +119,11 @@ import {
   latexDocumentMathSetup,
   type LatexBodyDefinition,
 } from "./latexDocumentMacros";
+import {
+  latexDefinitionSpans,
+  latexDocumentNames,
+  latexUnreadEffects,
+} from "./latexDocumentRedefinitions";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
@@ -205,7 +210,7 @@ import {
   latexBlockSwitchEnd,
   latexDocumentDefines,
   latexDocumentDefinition,
-  latexDocumentOverriddenNames,
+  latexDocumentNamesInForce,
   withLatexDocumentDefinitions,
   latexBlockSwitchNode,
   latexDeclarationSwitchEnd,
@@ -220,7 +225,6 @@ import {
   withinLatexEnumerate,
 } from "./latexListCounters";
 import {
-  latexCommandHasSignature,
   latexCommandSignature,
   latexDefinitionSites,
   latexPreambleDefinedNames,
@@ -1671,6 +1675,10 @@ function preambleLiteralDefinitions(
     /\\(?![A-Za-z]*(?:newcommand|renewcommand)\b|def\b)[A-Za-z]+\*?\s*\{?\s*\\([A-Za-z@]+)/gu,
   ))
     if (latexPreambleDefinedNames(match[0]).size) definitions.set(match[1]!, null);
+  // A name with another definition of any form, `\csdef{name}` or a hook included, is unknown.
+  const names = latexDocumentNames(masked, "");
+  for (const [name, definition] of definitions)
+    if (definition && names.count(name) !== 1) definitions.set(name, null);
   preambleDefinitions.set(setup.math, definitions);
   return definitions;
 }
@@ -1711,42 +1719,21 @@ function callsStatefulOwnCommand(source: string, setup: LatexVisualSetup): boole
   );
 }
 
-// Commands a reader other than `parseInline` knows by name: sectioning, floats, lists,
-// tables, titles, notes, references, breaks and spacing.
-const NAMED_BY_READERS = new Set(
-  (
-    "part chapter section subsection subsubsection paragraph subparagraph addchap addsec " +
-    "caption captionof subcaption subfloat label includegraphics centering raggedleft " +
-    "raggedright item title subtitle author date maketitle thanks and address email " +
-    "affiliation affil institute keywords abstract hline toprule midrule bottomrule cline " +
-    "cmidrule addlinespace multicolumn multirow footnote footnotetext footnotemark bibitem " +
-    "newpage clearpage cleardoublepage pagebreak linebreak newline par noindent indent " +
-    "vspace hspace vfill hfill smallskip medskip bigskip rule tableofcontents listoffigures " +
-    "listoftables appendix frontmatter mainmatter backmatter onecolumn twocolumn columnbreak " +
-    "url href cite citep citet ref eqref pageref autoref cref Cref textcolor colorbox " +
-    "fcolorbox color textbf textit emph texttt textsc textsf textrm underline mbox " +
-    "opening closing signature ps cc encl frame frametitle framesubtitle pause alert only"
-  ).split(" "),
-);
+const ownDefinitionsCache = new Map<string, ReadonlyMap<string, LatexBodyDefinition | null>>();
 
-/** Whether Visual reads `name` with a built-in meaning anywhere, so overriding it matters. */
-function visualReadsByName(name: string): boolean {
-  return (
-    NAMED_BY_READERS.has(name) ||
-    Object.hasOwn(LATEX_INLINE_MARKS, name) ||
-    Object.hasOwn(LATEX_KERNEL_TEXT, name) ||
-    INLINE_ATOMS.has(name) ||
-    latexCommandHasSignature(name)
-  );
+/** The text between `\begin{document}` and `\end{document}`, or the whole of a fragment. */
+function documentBody(source: string): string {
+  const boundary = latexDocumentBoundary(source);
+  return boundary ? source.slice(boundary.bodyFrom, boundary.bodyTo) : source;
 }
 
-const ownDefinitionsCache = new Map<string, ReadonlyMap<string, LatexBodyDefinition | null>>();
-const overriddenNames = new WeakMap<object, ReadonlySet<string>>();
-
-/** The document's own definitions, with the names it overrides, for one reading. */
+/** The document's own definitions and the meaning of each name by place, for one reading. */
 function withDocumentDefinitions<T>(source: string, setup: LatexVisualSetup, read: () => T): T {
-  const definitions = documentOwnDefinitions(source, setup);
-  return withLatexDocumentDefinitions(definitions, read, overriddenNames.get(definitions));
+  return withLatexDocumentDefinitions(
+    documentOwnDefinitions(source, setup),
+    read,
+    latexDocumentNames(setup.math.packages.preamble, documentBody(source)),
+  );
 }
 
 /**
@@ -1771,20 +1758,16 @@ function documentOwnDefinitions(
   // The preamble is read as the setup masks it; written files and verbatim text never run.
   const boundary = latexDocumentBoundary(source);
   const body = maskLatexSource(boundary ? source.slice(boundary.from) : source, { literals: true });
-  const overrides = new Set<string>();
-  // `\let\copy\name` before `\name` is overridden saves the built-in; `\let\name\copy`
-  // restores it, after which the name is the built-in again (uses in between are opaque).
-  const saved = new Map<string, string>();
   for (const masked of [setup.math.packages.preamble, body])
-    for (const site of latexDefinitionSites(masked)) {
+    for (const site of latexDefinitionSites(masked))
       record(site.name, latexBodyDefinitionRun(masked, site.index)?.definitions[0]);
-      const copy = /^\\let\s*\\([A-Za-z@]+)\s*=?\s*\\([A-Za-z@]+)/u.exec(masked.slice(site.index));
-      if (copy && !overrides.has(copy[2]!) && !definitions.has(copy[2]!))
-        saved.set(copy[1]!, copy[2]!);
-      if (copy && saved.get(copy[2]!) === site.name) overrides.delete(site.name);
-      else if (site.overrides && visualReadsByName(site.name)) overrides.add(site.name);
-    }
-  overriddenNames.set(definitions, overrides);
+  // Rule T: a name the text can redefine anywhere is the document's own everywhere, and one
+  // with a definition out of place has no meaning Visual can read.
+  for (const [name, statement] of latexDocumentNames(
+    setup.math.packages.preamble,
+    documentBody(source),
+  ).names)
+    if (!statement || !definitions.has(name)) definitions.set(name, null);
   for (const [name, definition] of setup.opaque?.commands ?? []) record(name, definition);
   for (const name of documentOwnNames(source, setup))
     if (!definitions.has(name)) definitions.set(name, null);
@@ -7421,38 +7404,109 @@ function opaqueUsesInPieces(source: string, node: JSONContent, setup: LatexVisua
   return !usesOpaqueName(rest, setup);
 }
 
-/**
- * Whether active source calls a name the document overrides, other than at the sites that
- * define it: every reader that knows a command by name meets this one test first.
- */
-function usesOverriddenName(source: string): boolean {
-  const overridden = latexDocumentOverriddenNames();
-  if (!overridden.size) return false;
-  const uses = new Map<string, number>();
-  for (const name of calledNames(source))
-    if (name !== null && overridden.has(name)) uses.set(name, (uses.get(name) ?? 0) + 1);
-  if (!uses.size) return false;
-  for (const site of latexDefinitionSites(maskLatexSource(source, { literals: true })))
-    if (uses.has(site.name)) uses.set(site.name, uses.get(site.name)! - 1);
-  return [...uses.values()].some((count) => count > 0);
+// Math environments: their formulas are the math reader's, kept as written.
+const MATH_TEXT =
+  /\\begin\s*\{((?:equation|align|alignat|flalign|gather|multline|eqnarray|displaymath|math)\*?)\}([\s\S]*?)\\end\s*\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?:\\.|[^$\\])*\$/gu;
+
+/** Calls in masked source: control words, environments begun and ended, literal built names. */
+function namedCalls(masked: string): { readonly name: string; readonly at: number }[] {
+  return [
+    ...Array.from(masked.matchAll(/\\([A-Za-z@]+)/gu), (call) => ({
+      name: call[1]!,
+      at: call.index,
+    })),
+    ...Array.from(masked.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/gu), (call) => ({
+      name: `${call[1] === "end" ? "end" : ""}${call[2]!.trim()}`,
+      at: call.index,
+    })),
+    ...Array.from(
+      masked.matchAll(
+        /\\(?:csname(?![A-Za-z@])\s*([A-Za-z@]+)\s*\\endcsname|(?:UseName|use:c|@nameuse|csuse)(?![A-Za-z@:_])\s*\{\s*([A-Za-z@]+)\s*\})/gu,
+      ),
+      (call) => ({ name: (call[1] ?? call[2])!, at: call.index }),
+    ),
+  ];
 }
 
-/** Whether every overridden name lies inside a source piece or a call drawn by its own definition. */
-function overriddenUsesAccounted(source: string, node: JSONContent): boolean {
-  const raws = (item: JSONContent): string[] =>
-    item.type === "latexInlineCommand" &&
-    (item.attrs?.name === LATEX_SOURCE_PIECE || item.attrs?.name === "proseMacro")
-      ? [String(item.attrs.raw ?? "")]
-      : (item.content ?? []).flatMap(raws);
-  let rest = maskLatexSource(source, { literals: true });
+/**
+ * The block's masked source without what its node keeps as written, or draws from the
+ * document's own proved definition: source pieces, raw blocks, formulas, definitions, and the
+ * document's macros, headings and environments.
+ */
+function unaccountedSource(
+  raw: string,
+  node: JSONContent,
+  proved: (name: string, at: number) => boolean,
+): string {
+  // Formulas are drawn by the math reader with the document's macros, and kept as written.
+  let masked = maskLatexSource(raw, { literals: true }).replace(
+    MATH_TEXT,
+    (math, environment?: string) => {
+      if (!environment) return " ".repeat(math.length);
+      const open = /^\\begin\s*\{[^{}]*\}/u.exec(math)![0];
+      const close = /\\end\s*\{[^{}]*\}$/u.exec(math)![0];
+      return open + " ".repeat(math.length - open.length - close.length) + close;
+    },
+  );
   let cursor = 0;
-  for (const raw of raws(node)) {
-    const at = rest.indexOf(raw, cursor);
-    if (at < 0) return false;
-    rest = rest.slice(0, at) + " ".repeat(raw.length) + rest.slice(at + raw.length);
-    cursor = at + raw.length;
-  }
-  return !usesOverriddenName(rest);
+  const blank = (text: string, keep?: (at: number) => boolean) => {
+    const at = text ? raw.indexOf(text, cursor) : -1;
+    if (at < 0 || (keep && !keep(at))) return;
+    masked = masked.slice(0, at) + " ".repeat(text.length) + masked.slice(at + text.length);
+    cursor = at + text.length;
+  };
+  const visit = (item: JSONContent) => {
+    const attrs = item.attrs ?? {};
+    const name = String(attrs.name ?? "");
+    const itemRaw = String(attrs.raw ?? "");
+    if (item.type === "latexInlineCommand" && name === LATEX_SOURCE_PIECE) return blank(itemRaw);
+    if (item.type === "latexInlineCommand" && name === "proseMacro")
+      return blank(itemRaw, (at) => proved(LATEX_CONTROL_WORD.exec(itemRaw)?.[1] ?? "", at));
+    if (item.type === "latexRawBlock" || isLatexBodyDefinition(item)) return blank(itemRaw);
+    // A caption Visual cannot draw is shown as written.
+    const meta = attrs.sourceMeta as { captionLocked?: boolean } | undefined;
+    if (meta?.captionLocked) blank(String(attrs.caption ?? ""));
+    const layout = attrs.layout as { kind?: string; environment?: string } | undefined;
+    const head = /^\s*\\([A-Za-z@]+)/u.exec(raw.slice(cursor));
+    if (item.type === "latexScientific" && layout?.kind === "macroHeading" && head)
+      blank(`\\${head[1]!}`, (at) => proved(head[1]!, at));
+    const opening = /^\s*\\begin\s*\{([^{}]+)\}/u.exec(raw.slice(cursor));
+    const environment = layout?.kind === "environment" ? opening?.[1]?.trim() : undefined;
+    if (environment) blank(opening![0].trim(), (at) => proved(environment, at));
+    for (const child of item.content ?? []) visit(child);
+    if (environment) blank(`\\end{${environment}}`, (at) => proved(`end${environment}`, at));
+  };
+  visit(node);
+  return masked;
+}
+
+/**
+ * Whether a block reads a name with a meaning Visual has not proved: one the document may
+ * define, called outside what `node` keeps as written, with a meaning at the call other than
+ * the built-in one (Rule T). `block` is the block's body offset, null where it is not known.
+ */
+function readsUnprovedName(raw: string, node: JSONContent | null, block: number | null): boolean {
+  const names = latexDocumentNamesInForce();
+  if (!names) return false;
+  const meaning = (name: string, at: number) =>
+    names.meaning(name, block === null ? null : block + at, block ?? 0);
+  const proved = (name: string, at: number) =>
+    meaning(name, at).kind === "defined" && names.count(name) === 1;
+  const masked = node
+    ? unaccountedSource(raw, node, proved)
+    : maskLatexSource(raw, { literals: true });
+  // A name only ever created by the document has no built-in meaning for a reader to assume.
+  const unproved = namedCalls(masked).filter((call) => {
+    const found = meaning(call.name, call.at);
+    return (
+      found.kind === "unknown" ||
+      (found.kind === "defined" && !(found.created && names.count(call.name) === 1))
+    );
+  });
+  if (!unproved.length) return false;
+  // A definition in the block names what it defines and stores text it does not run there.
+  const spans = latexDefinitionSpans(masked);
+  return unproved.some((call) => !spans.some(([from, to]) => from <= call.at && call.at < to));
 }
 
 /** Whether active source (not comments or literal text) mentions an opaque name. */
@@ -7702,9 +7756,22 @@ function projectWithSetup(
   const body = source.slice(bodyFrom, boundary?.bodyTo);
   const blocks: LatexVisualSourceBlock[] = [];
   const manualContents: { from: number; level: number; number: string; title: string }[] = [];
-  let dynamicSyntax = /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom)));
+  // The meanings of the document's own names by place, when they were read from this body.
+  const names = latexDocumentNamesInForce();
+  // Effects the text cannot name stop drawing where they are set up or first used (Rule U).
+  const unread = depth === 0 ? latexUnreadEffects(setup.math.packages.preamble, body) : null;
+  let dynamicSyntax =
+    !!unread?.preamble || /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom)));
   // Body definitions extend this copy; the returned setup stays the preamble's.
-  let blockSetup = setup;
+  let blockSetup: LatexVisualSetup = unread?.firstUse.size
+    ? {
+        ...setup,
+        opaque: {
+          commands: setup.opaque?.commands ?? new Map(),
+          leaky: new Set([...(setup.opaque?.leaky ?? []), ...unread.firstUse]),
+        },
+      }
+    : setup;
   let cursor = 0;
   while (cursor < body.length) {
     const whitespace = /^\s+/u.exec(body.slice(cursor));
@@ -7718,7 +7785,11 @@ function projectWithSetup(
     if (depth === 0 && documentOwn?.source === source) documentOwn.place = bodyFrom + cursor;
     // Nested structures must retain commands in their own serialization path.
     const entry = dynamicSyntax || depth > 0 ? null : contentsEntry(body, cursor);
-    if (entry) {
+    // An entry whose command the document may define is the block check's, not the contents'.
+    if (
+      entry &&
+      !readsUnprovedName(body.slice(cursor, entry.end), null, names?.body === body ? cursor : null)
+    ) {
       manualContents.push({
         from: bodyFrom + cursor,
         level: entry.level,
@@ -7741,6 +7812,7 @@ function projectWithSetup(
     }
     let rawEnd = Math.max(cursor + 1, relativeEnd);
     let raw = body.slice(cursor, rawEnd).replace(/[\r\n]+$/u, "");
+    if (!dynamicSyntax && unread?.stops.some((stop) => stop < rawEnd)) dynamicSyntax = true;
     const from = bodyFrom + cursor;
     let to = from + raw.length;
     // A paragraph terminator after content does not itself produce an empty
@@ -7854,11 +7926,13 @@ function projectWithSetup(
     let classified = dynamicSyntax ? null : atPlace(() => classifyBlock(raw, depth, blockSetup));
     // A use of a body definition stays only inside an exact source piece; a name the
     // document overrides only there or drawn by its own definition, never by a built-in reader.
-    const opaqueUse =
+    let opaqueUse =
       !dynamicSyntax &&
-      ((usesOpaqueName(raw, blockSetup) &&
-        !(classified?.type === "paragraph" && opaqueUsesInPieces(raw, classified, blockSetup))) ||
-        (usesOverriddenName(raw) && !(classified && overriddenUsesAccounted(raw, classified))));
+      usesOpaqueName(raw, blockSetup) &&
+      !(classified?.type === "paragraph" && opaqueUsesInPieces(raw, classified, blockSetup));
+    // No reader draws a name the document may define from its built-in meaning (Rule T).
+    const place = names?.body === body ? cursor : null;
+    if (!opaqueUse && classified && readsUnprovedName(raw, classified, place)) opaqueUse = true;
     if (opaqueUse) classified = null;
     const supportedColors = (node: JSONContent): boolean =>
       (node.marks ?? []).every(
@@ -7877,14 +7951,18 @@ function projectWithSetup(
       !(environment && setup.declarations.unsupported.has(environment))
         ? atPlace(() => parseRichPreview(raw, source, blockSetup))
         : null;
-    const preview = candidate?.attrs?.editable === true ? candidate : null;
-    const container =
+    let preview = candidate?.attrs?.editable === true ? candidate : null;
+    let container =
       classified === null &&
       candidate === null &&
       !dynamicSyntax &&
       !(environment && blockSetup.opaque?.commands?.has(environment))
         ? atPlace(() => parseEnvironmentContainer(raw, depth, blockSetup))
         : null;
+    if ((preview ?? container) && readsUnprovedName(raw, preview ?? container, place)) {
+      preview = container = null;
+      opaqueUse = true;
+    }
     // A bare switch in front of content that would otherwise open as source stays a small
     // protected piece; what follows it is projected on its own.
     const switchEnd =
