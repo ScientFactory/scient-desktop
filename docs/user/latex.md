@@ -1623,9 +1623,9 @@ Visual looks for a file in the project folder the way TeX does:
 A chapter is editable only when Visual can tell from the text which file TeX reads:
 the path is written out, and exactly one file in the folders searched matches it.
 
-Literal top-level `\includeonly` is supported. It is compared with the name
-`\include` is given, import folder included, and `\include` keeps its page breaks.
-Edits save back to the file that owns the content; the original include commands
+`\includeonly` chooses which chapters a build prints; it never changes which file
+`\include` reads, so Visual shows and edits every included chapter whatever it
+says. Edits save back to the file that owns the content; the original include commands
 stay intact. An edit that could equally belong to the end of one file and the start
 of another, such as deleting one of a run of equal letters at a chapter boundary, is
 refused rather than guessed.
@@ -1646,15 +1646,19 @@ of the document opens. This covers:
 - A cycle.
 - An include inside a group, a loop or a condition other than a literal `\iftrue` or
   `\iffalse`, up to the condition's `\fi`. An include in an `\iffalse` branch is not
-  read at all.
+  read at all. The chapters after it still open, unless its file changes how includes
+  are read, cannot be read, or reads text Visual cannot follow.
 - A path that uses a macro.
 - A name that matches files in more than one of the folders searched.
 - A bare `\input name` inside an imported file, where TeX does not search the import
   folders.
+- A chapter that one of the project's own packages also reads.
 - Every include of a project that may read includes differently: one that loads a
-  project package Visual cannot read, sets `\input@path`, uses `\includeonly`
-  anywhere but as one top-level statement of the root preamble, or redefines or
-  patches an include command. For a `subfiles` chapter, its main document counts too.
+  project package Visual cannot read, or where the document, a project package or a
+  file one reads sets `\input@path` or redefines or patches an include command. For a
+  `subfiles` chapter, its main document counts too. Packages installed with TeX are
+  not read, as TeX's own files are not, and do not count. Until every project package
+  is read, the chapters wait in place.
 - Includes past Visual's limits in a very large project.
 
 An `\end{document}` inside an included file ends the document there; later chapters

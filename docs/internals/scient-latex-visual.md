@@ -125,9 +125,8 @@ Paths resolve as TeX resolves them inside the project folder:
 - A subfile's main document adds its own directory.
 - Paths are compared as written. `TEXINPUTS` and the distribution are not searched.
 
-Literal `includeonly` in the root preamble, at the top level and outside every
-condition, is compared with the name `include` receives, import path included,
-before the file is read.
+`includeonly` is ignored: it chooses what a run prints, never which file
+`include` names, so every `include` is followed.
 
 An include is followed only when its file is proved by plain reading: a literal
 path, a lookup the assembler knows exactly, no search path it does not apply, no
@@ -143,22 +142,36 @@ more, so there the bare form stays in place.
 `assembleLatexProject` in `latexProjectContext.ts` decides once per project
 whether includes are followed at all. The project is plain when every local
 package and class it loads (nested loads included) was read, and nothing in them,
-the root preamble or the files on the way to an include sets `changesIncludes`:
-`\input@path` anywhere, `\includeonly` other than the literal top-level preamble
-statement above, an include command defined, let or patched (`\patchcmd`,
-`\pretocmd`, `\NewCommandCopy` and similar), a hook on file loading, a `\fi`,
-`\else` or `\or` with nothing open, or a load whose name is a macro. For a subfile
-opened on its own, the main document's preamble and packages are checked the same
-way. A project that is not plain is assembled again with `locked`, which keeps
-every include in place. A package's own inputs, or a macro whose body includes a
-file, also make it not plain.
+the root preamble or the files read on the way sets `changesIncludes`:
+`\input@path` anywhere, an include command defined, let or patched (`\patchcmd`,
+`\pretocmd`, `\NewCommandCopy` and similar), a hook on file loading, or a load
+whose name is a macro. In the document's own files a `\fi`, `\else` or `\or` with
+nothing open counts too; a package's own unbalanced conditions do not. For a
+subfile opened on its own, the main document's preamble and packages are checked the
+same way. A project that is not plain is assembled again with `locked`, which keeps
+every include in place. Until every local package is read (`context.missing` is
+empty) the project is assembled `locked` too, so nothing is followed or owned on a
+guess. Packages installed with TeX are outside the check.
+
+Files a local package reads itself are collected in `packageInputs`
+(`PACKAGE_INPUT` in `latexProjectContext.ts`) and checked the same way, at any
+depth. A literal name that resolves to no project file is outside the project. A
+name built at run time keeps its literal pieces in `builtPackageInputs`, a bare
+extension dropped, so `\jobname.pyg` names nothing. An include whose file a package
+reads, or whose path contains those pieces in order, stays in place (option
+`held`): it has two owners.
 
 Conditions are read by `latexOpensConditional` and `latexLoopEnd` in
 `latexSourceSyntax.ts`, shared with the package filter and environment
 declarations. Every `\if…` name but `\iff` opens a condition, whatever follows it;
 no name is taken to read its branches as arguments. A literal `\iffalse` branch is
 skipped and a literal `\iftrue` branch read; any other condition leaves its
-includes, and every include after an include left unread, in place. A closed
+includes in place. The file of an include kept in place (a group, a box, an
+argument, a condition, several candidates, a package's file) is assembled on its
+own for the check (`settle`), never shown: if it sets `changesIncludes` the project
+is not plain; if it cannot be read, is `unsettled` (reads text Visual does not
+follow, or ends the document) or has errors, every later include stays in place.
+A file that does not exist adds nothing. A closed
 `\loop … \repeat` is skipped as one unit; an include in its body marks the
 document `incomplete`. `\endinput` ends the file after the rest of its line. An
 `\end{document}` outside every condition, in the root or a followed input, ends the
