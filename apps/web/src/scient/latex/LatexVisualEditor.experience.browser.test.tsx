@@ -246,3 +246,66 @@ it.each([
     expect(style.outlineColor).toBe(frame);
   } else expect(style.outlineColor).toBe("rgba(0, 0, 0, 0)");
 });
+
+const nestedLists = `\\begin{itemize}
+\\item One
+\\begin{itemize}
+\\item Two
+\\begin{itemize}
+\\item Three
+\\begin{itemize}
+\\item Four
+\\end{itemize}
+\\end{itemize}
+\\end{itemize}
+\\end{itemize}
+
+\\begin{enumerate}
+\\item One
+\\begin{enumerate}
+\\item Two
+\\begin{enumerate}
+\\item Three
+\\begin{enumerate}
+\\item Four
+\\end{enumerate}
+\\end{enumerate}
+\\end{enumerate}
+\\end{enumerate}`;
+
+function markers(container: HTMLElement) {
+  return [...container.querySelectorAll<HTMLElement>(".scient-latex-visual-document li")].map(
+    (item) => {
+      const list = item.parentElement!;
+      const content = getComputedStyle(item, "::marker").content;
+      return list.tagName === "UL" ? getComputedStyle(list).listStyleType : content;
+    },
+  );
+}
+
+it.each([
+  ["", true],
+  [
+    "\\renewcommand{\\labelitemii}{$\\star$}\n\\usepackage{enumitem}\n\\setlist[enumerate,2]{label=\\arabic*)}\n",
+    false,
+  ],
+])(
+  "nested lists take LaTeX's standard markers unless the document sets them (%j)",
+  async (preamble, standard) => {
+    await using stack = new AsyncDisposableStack();
+    const { container } = await mount(stack, doc(nestedLists, preamble));
+    await vi.waitFor(() => expect(markers(container)).toHaveLength(8));
+    const shown = markers(container);
+    if (standard) {
+      expect(shown[1]).toMatch(/^"–/u);
+      expect(shown[2]).toMatch(/^"∗/u);
+      expect(shown[3]).toMatch(/^"·/u);
+      expect(shown[5]).toMatch(/^"\(" counter\(list-item, lower-alpha\) "\) "$/u);
+      expect(shown[6]).toContain("lower-roman");
+      expect(shown[7]).toContain("upper-alpha");
+    } else {
+      expect(shown.slice(1, 4)).toEqual(["disc", "disc", "disc"]);
+      expect(shown.slice(5).join(" ")).not.toMatch(/alpha|roman/u);
+    }
+  },
+);

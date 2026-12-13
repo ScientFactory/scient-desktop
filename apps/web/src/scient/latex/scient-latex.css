@@ -1071,6 +1071,40 @@ tr[data-latex-longtable-band] {
   content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
     var(--scient-latex-list-suffix) " ";
 }
+/* LaTeX's standard labels for nested lists; each kind counts only its own depth. */
+[data-standard-itemize] .scient-latex-visual-document ul ul:not([data-latex-list-style]) {
+  list-style-type: "\2013\a0\a0";
+}
+[data-standard-itemize] .scient-latex-visual-document ul ul ul:not([data-latex-list-style]) {
+  list-style-type: "\2217\a0\a0";
+}
+[data-standard-itemize] .scient-latex-visual-document ul ul ul ul:not([data-latex-list-style]) {
+  list-style-type: "\b7\a0\a0";
+}
+[data-standard-enumerate]
+  .scient-latex-visual-document
+  ol
+  ol:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: "(" counter(list-item, lower-alpha) ") ";
+}
+[data-standard-enumerate]
+  .scient-latex-visual-document
+  ol
+  ol
+  ol:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: counter(list-item, lower-roman) ". ";
+}
+[data-standard-enumerate]
+  .scient-latex-visual-document
+  ol
+  ol
+  ol
+  ol:not([data-latex-list-style])
+  > li:not([data-latex-item-label])::marker {
+  content: counter(list-item, upper-alpha) ". ";
+}
 .scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label] {
   /* LaTeX does not step the counter for an item with its own label. */
   counter-increment: list-item 0;

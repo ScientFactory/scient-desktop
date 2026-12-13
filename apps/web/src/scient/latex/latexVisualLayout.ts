@@ -110,6 +110,31 @@ function optionList(value: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Whether nested itemize and enumerate lists keep LaTeX's standard labels (–, ∗, · and
+ * (a), i., A.). A document that names a label command or sets an enumitem label keeps
+ * the plain marker instead, since Visual cannot draw its own labels.
+ */
+let standardLabels: [string, { itemize: boolean; enumerate: boolean }] | null = null;
+export function latexStandardListLabels(source: string) {
+  if (standardLabels?.[0] === source) return standardLabels[1];
+  const text = withoutComments(source);
+  const labelled = (kind: "itemize" | "enumerate") =>
+    [...text.matchAll(/\\setlist\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/gu)].some((match) => {
+      const types = optionList(match[1] ?? "").filter((target) => !/^\d+$/u.test(target));
+      return (
+        (types.length === 0 || types.includes(kind)) &&
+        optionList(match[2] ?? "").some((option) => /^label\*?\s*=/u.test(option))
+      );
+    });
+  const labels = {
+    itemize: !/\\labelitem[iv]/u.test(text) && !labelled("itemize"),
+    enumerate: !/\\(?:labelenum|theenum|p@enum)[iv]/u.test(text) && !labelled("enumerate"),
+  };
+  standardLabels = [source, labels];
+  return labels;
+}
+
 /** A bounded interpretation of familiar class/geometry settings, never a TeX evaluator. */
 const profileCache = new Map<string, LatexVisualLayoutProfile>();
 

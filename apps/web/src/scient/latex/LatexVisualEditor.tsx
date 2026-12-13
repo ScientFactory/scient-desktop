@@ -437,6 +437,7 @@ import { installLatexTextareaCompletion } from "./latexTextCompletion";
 import {
   CSS_PIXELS_PER_INCH,
   TEX_POINTS_PER_INCH,
+  latexStandardListLabels,
   latexVisualFontMetrics,
 } from "./latexVisualLayout";
 import "katex/dist/katex-swap.min.css";
@@ -9989,6 +9990,7 @@ function LatexVisualEditorReady(
     />
   );
   const layout = latexVisualLayoutProfile(mathSetupSource);
+  const listLabels = latexStandardListLabels(mathSetupSource);
   const titlePage = useEditorState({
     editor,
     selector: ({ editor: current }) =>
@@ -12007,6 +12009,8 @@ function LatexVisualEditorReady(
                                       }
                                       data-indent-after-heading={layout.indentAfterHeading}
                                       data-document-class={layout.documentClass}
+                                      data-standard-itemize={listLabels.itemize || undefined}
+                                      data-standard-enumerate={listLabels.enumerate || undefined}
                                       data-title-page={titlePage || undefined}
                                       onDragOver={(event) => {
                                         if (!event.dataTransfer.types.includes("Files")) return;
