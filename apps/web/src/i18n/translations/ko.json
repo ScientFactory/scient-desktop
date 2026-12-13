@@ -27366,10 +27366,10 @@
   "848e07bb9189d78f": "Change WhatsApp chat",
   "aa39c8d4b0caedfb": "Previous",
   "77970bbb6c1a1f71": "No conversations found in this project.",
-  "256b4c364c7b6d6b": [
-    "Start with ",
+  "6b991b7bc6922a8d": [
+    "메시지 어디에든 ",
     { "t": "code", "i": 1, "c": "@scient" },
-    " in any chat. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+    " 를 입력하세요. Scient가 내 번호로 해당 채팅에 답합니다. 직접 답장하거나 3분 이내에 후속 질문을 하세요. 나만 작업을 시작할 수 있습니다."
   ],
   "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
   "7636e9a52c29e8f9": "New Scient group",

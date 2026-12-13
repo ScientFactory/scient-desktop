@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   MessageId,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -52,6 +53,7 @@ const fixture = Effect.gen(function* () {
     storeId: "one",
     offline: false,
     fail: false,
+    uncertainPart: "",
     expired: false,
     hang: false,
     ready: false,
@@ -130,6 +132,11 @@ const fixture = Effect.gen(function* () {
         });
         return RunId.make(key);
       }),
+    followUpContext: (_target, runId, pending) =>
+      Effect.succeed({
+        request: calls.find((c) => c.key === runId)?.text,
+        answer: pending ? undefined : data.result,
+      }),
     answer: (_target, runId) =>
       runId === data.badRun
         ? Effect.fail(new ThreadManagementRunNotFoundError({ threadId: _target.threadId, runId }))
@@ -166,10 +173,14 @@ const fixture = Effect.gen(function* () {
     chatInfo: (chat) =>
       Effect.succeed({ name: "Chat " + chat, unavailable: data.gone && chat === group }),
     send: (chat, text, reply) =>
-      data.offline || data.fail
+      data.offline || data.fail || (data.uncertainPart && text.includes(data.uncertainPart))
         ? Effect.fail(
             new WhatsAppToolError({
-              code: data.offline ? "not-connected" : "failed",
+              code: data.offline
+                ? "not-connected"
+                : data.uncertainPart
+                  ? "send-uncertain"
+                  : "failed",
               message: "send failed",
             }),
           )
@@ -198,7 +209,16 @@ const fixture = Effect.gen(function* () {
     makeBridge({
       updates: (_ids, after, limit) =>
         Effect.succeed(data.updates.filter((u) => u.at > after).slice(0, limit)),
-      followUp: (_shell, _cwd, _answer, text) => Effect.succeed(text === "Cheaper?"),
+      followUp: (_shell, _cwd, previous, text) =>
+        Effect.succeed(
+          text === "Cheaper?" ||
+            (previous.request === "Are you there?" &&
+              previous.answer === "Yes, I'm here." &&
+              text === "תוכל לסכם את הדוח?") ||
+            (previous.request === "Compare these results" &&
+              previous.answer === undefined &&
+              text === "Include the percentages."),
+        ),
       outbox: (_root, path) =>
         Effect.succeed(path === "outbox/file.pdf" ? "/test/" + path : undefined),
       home: {
@@ -458,10 +478,150 @@ it("selects only a completed root answer from the requested run", () => {
       { streaming: true },
     ].map((row) => ({ ...base, ...row, text: "other" })),
   ] as OrchestrationV2TurnItem[];
-  expect(answerFor(run, items)).toBe("correct");
-  expect(answerFor(run, items.slice(1))).toBeUndefined();
+  expect(answerFor(run, items, [])).toBe("correct");
+  expect(answerFor(run, items.slice(1), [])).toBeUndefined();
   expect(matches(destination(shell("a")), shell("a", { worktreePath: "elsewhere" }))).toBe(false);
 });
+
+it("delivers a Codex final answer only from a completed direct assistant node", () => {
+  const run = { id: RunId.make("r"), rootNodeId: NodeId.make("root") };
+  const direct = {
+    id: NodeId.make("codex"),
+    runId: run.id,
+    rootNodeId: run.rootNodeId,
+    parentNodeId: run.rootNodeId,
+    kind: "assistant_message",
+    status: "completed",
+  } as const;
+  const nodes = [
+    direct,
+    { ...direct, id: NodeId.make("nested"), parentNodeId: NodeId.make("subagent") },
+    { ...direct, id: NodeId.make("wrong-run"), runId: RunId.make("other") },
+    { ...direct, id: NodeId.make("wrong-root"), rootNodeId: NodeId.make("other") },
+    { ...direct, id: NodeId.make("tool"), kind: "tool_call" },
+    { ...direct, id: NodeId.make("unfinished"), status: "running" },
+  ] as const;
+  const items = nodes.map(({ id }) => ({
+    type: "assistant_message",
+    runId: run.id,
+    nodeId: id,
+    phase: "final_answer",
+    status: "completed",
+    text: id === "codex" ? "18%" : "excluded",
+  })) as OrchestrationV2TurnItem[];
+  expect(answerFor(run, items, nodes)).toBe("18%");
+  expect(answerFor(run, items.slice(1), nodes)).toBeUndefined();
+});
+
+it("uses the last phase-less answer but never progress before more work", () => {
+  const run = { id: RunId.make("r"), rootNodeId: NodeId.make("root") };
+  const nodes = ["progress", "tool", "answer"].map((id) => ({
+    id: NodeId.make(id),
+    runId: run.id,
+    rootNodeId: run.rootNodeId,
+    parentNodeId: run.rootNodeId,
+    kind: id === "tool" ? ("tool_call" as const) : ("assistant_message" as const),
+    status: "completed" as const,
+  }));
+  const items = ["progress", "answer"].map((text) => ({
+    type: "assistant_message",
+    runId: run.id,
+    nodeId: NodeId.make(text),
+    status: "completed",
+    text,
+  })) as OrchestrationV2TurnItem[];
+  expect(answerFor(run, items, nodes)).toBe("answer");
+  for (const kind of ["tool_call", "subagent", "approval_request", "user_input_request"] as const) {
+    expect(answerFor(run, items.slice(0, 1), [nodes[0]!, { ...nodes[1]!, kind }])).toBeUndefined();
+  }
+});
+
+it.effect("keeps later parts without repeating an unconfirmed part", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("Write a report", { chat: group });
+    f.data.ready = true;
+    f.data.result = "A".repeat(4000) + "B".repeat(4000) + "Last part";
+    f.data.uncertainPart = "BBBB";
+    yield* f.bridge.tick;
+    expect(f.data.saved?.problem).toContain("confirm");
+    f.data.uncertainPart = "";
+    yield* (yield* f.build()).tick;
+    expect(f.sent.slice(1).map((x) => x.text.slice(-9))).toEqual(["AAAAAAAAA", "Last part"]);
+  }),
+);
+
+it.effect("warns when a desktop share is unconfirmed", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.uncertainPart = "Shared reply";
+    const error = yield* Effect.flip(
+      f.bridge.command({
+        action: "share",
+        chat: group,
+        threadId: ThreadId.make("a"),
+        messageId: MessageId.make("reply"),
+      }),
+    );
+    expect(error.message).toContain("confirm delivery");
+  }),
+);
+
+it.effect("throttles a verification code that might have been delivered", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.uncertainPart = "Enter ";
+    yield* Effect.flip(f.test());
+    f.data.uncertainPart = "";
+    expect((yield* Effect.flip(f.test())).message).toContain("Wait");
+    yield* TestClock.adjust("15 seconds");
+    yield* f.test();
+    expect(f.sent).toHaveLength(1);
+  }),
+);
+
+it.effect("preserves punctuation separated from a leading tag by whitespace", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup();
+    const requests = ["./deploy.sh failed", ".env is missing", "?"];
+    for (const request of requests) f.add("@scient " + request);
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => c.text)).toEqual(requests);
+  }),
+);
+
+it.effect("keeps mentions inside the body of a dedicated group message", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    const text = "Tell Dana about the @scient feature";
+    f.add(text, { chat: group });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => c.text)).toEqual([text]);
+  }),
+);
+
+it.effect("handles punctuation, formatting and a tag alone on a quoted document", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("@scient, what time?", { chat: family });
+    f.add("hi (@scient)", { chat: family });
+    f.add("*@scient*\u200f hello", { chat: family });
+    f.add("@scient", { chat: family, quotedId: "doc" });
+    yield* f.bridge.tick;
+    expect(f.calls.map((x) => x.text)).toEqual([
+      "what time?",
+      "hi",
+      "hello",
+      expect.stringContaining("Quoted reference"),
+    ]);
+    expect(f.calls.at(-1)?.media).toBe("document");
+  }),
+);
 
 it.effect("skips unreadable records without disabling a dedicated group", () =>
   Effect.gen(function* () {
@@ -658,7 +818,7 @@ it.effect(
       expect((yield* restarted.command({ action: "inspect" })).anywhere).toBe(true);
       yield* TestClock.adjust("2 seconds");
       const dm = "456@s.whatsapp.net";
-      f.add("hi @scient", { chat: group });
+      f.add("email hi@scient.org", { chat: group });
       f.add("@scientist wrong", { chat: group });
       f.add("plain reply", { chat: group, quotedId: "s1" });
       f.add("@scient /use 2", { chat: group });
@@ -692,6 +852,37 @@ it.effect(
       ]);
     }),
 );
+it.effect("answers inline group and trailing direct mentions in their original chats", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.test("self", true);
+    yield* f.enable("self", false, undefined, true);
+    const live = yield* f.build();
+    yield* TestClock.adjust("2 seconds");
+    const dm = "456@s.whatsapp.net";
+    f.add("שלום @SCIENT מה השעה?", { chat: group, id: "inline" });
+    f.add("Summarize this @scient", { chat: dm, id: "end" });
+    f.add("Remember this @scient!", { id: "self-tag" });
+    f.add("@scient.", { chat: group });
+    f.add("✦ *Scient*", { chat: group, media: "document" });
+    f.data.ready = true;
+    yield* live.tick;
+    yield* live.tick;
+    expect(f.calls.map((c) => c.text)).toEqual([
+      "שלום מה השעה?",
+      "Summarize this",
+      "Remember this",
+    ]);
+    expect(
+      f.sent.filter((s) => s.text.includes("Task complete")).map((s) => [s.chat, s.reply]),
+    ).toEqual([
+      [self, "self-tag"],
+      [group, "inline"],
+      [dm, "end"],
+    ]);
+  }),
+);
+
 it.effect("never backfills earlier mentions or carries the opt-in across a disable", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
@@ -967,6 +1158,59 @@ it.effect("intelligently filters unaddressed follow-ups for three minutes only",
     expect(f.sent.at(-1)?.reply).toBe("m4");
   }),
 );
+it.effect("picks up a pending follow-up first synced after delivery and restart", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("@scient Restaurants?", { chat: family });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("2 seconds");
+    f.add("Are you there Dave?", { chat: family, at: 4000 });
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(1);
+    yield* TestClock.adjust("5 seconds");
+    f.data.ready = true;
+    yield* f.bridge.tick;
+    expect(f.data.saved?.jobs).toHaveLength(0);
+    f.add("Cheaper?", { chat: family, at: 7000 });
+    const restarted = yield* f.build();
+    yield* restarted.tick;
+    yield* restarted.tick;
+    expect(f.calls.map((c) => c.text)).toEqual(["Restaurants?", "Cheaper?"]);
+    expect(f.sent.at(-1)).toMatchObject({ chat: family, reply: "m2" });
+  }),
+);
+
+it.effect("lets a greeting lead to a request and considers extra details while working", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.ready = true;
+    f.data.result = "Yes, I'm here.";
+    f.add("@scient Are you there?", { chat: dm });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("29 seconds");
+    f.add("תוכל לסכם את הדוח?", { chat: dm, at: 31000 });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => c.text)).toEqual(["Are you there?", "תוכל לסכם את הדוח?"]);
+    expect(f.sent.at(-1)).toMatchObject({ chat: dm, reply: "m1" });
+
+    f.data.ready = false;
+    f.add("@scient Compare these results", { chat: family, at: 31000 });
+    f.add("Include the percentages.", { chat: family, at: 31000 });
+    yield* f.bridge.tick;
+    expect(f.calls.slice(2).map((c) => c.text)).toEqual([
+      "Compare these results",
+      "Include the percentages.",
+    ]);
+    expect(f.calls[3]?.threadId).toBe(f.calls[2]?.threadId);
+    expect(f.calls[3]?.threadId).not.toBe(f.calls[0]?.threadId);
+    yield* TestClock.adjust("181 seconds");
+    f.add("Cheaper?", { chat: family, at: 212000 });
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(4);
+  }),
+);
 it.effect("acknowledges once, then quotes the original on reconnect even the next day", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
@@ -1033,6 +1277,9 @@ it.effect("handles timely offline requests, targeted cancellation and a deleted 
     yield* f.bridge.tick;
     expect(f.calls).toHaveLength(1);
     expect(f.calls[0]).toMatchObject({ context: expect.stringContaining("Delayed request") });
+    f.add("stop", { chat: family, at: 93600000 });
+    yield* f.bridge.tick;
+    expect(f.data.stops).toBe(0);
     f.add("stop", { chat: family, quotedId: "m1", at: 93600000 });
     yield* f.bridge.tick;
     expect(f.data.stops).toBe(1);

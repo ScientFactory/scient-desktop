@@ -28,7 +28,8 @@ import type { TalkHome } from "./talkHome.ts";
 import { Destination, destination, matches, reviewOf, type TalkThreads } from "./talkThreads.ts";
 import {
   canMentionIn,
-  talkPrefix as prefix,
+  talkMention,
+  talkPrefix,
   type TalkGroup,
   type TalkMessage,
   type WhatsAppTalkTransport,
@@ -55,6 +56,7 @@ const Receipt = Schema.Struct({
   threadId: ThreadId,
   chat: Schema.optional(Schema.String),
   at: Schema.optional(Schema.Number),
+  requestedAt: Schema.optional(Schema.Number),
   runId: Schema.optional(RunId),
   origin: Schema.optional(Schema.String),
   originalId: Schema.optional(Schema.String),
@@ -67,6 +69,7 @@ const Job = Schema.Struct({
   replyTo: Schema.optional(Schema.String),
   chat: Schema.optional(Schema.String),
   startedAt: Schema.optional(Schema.Number),
+  requestedAt: Schema.optional(Schema.Number),
   ack: Schema.optional(Schema.Boolean),
   runThreadId: Schema.optional(ThreadId),
   background: Schema.optional(Schema.Boolean),
@@ -144,6 +147,22 @@ const help =
   "Send a message, voice note, photo or file. In Message Yourself, start with @scient or reply to my message.\n/threads · list conversations\n/use 2 · switch\n/new Title · start here\n/status · check work\n/stop · interrupt this thread";
 const clip = (text: string, length: number) =>
   text.length <= length ? text : text.slice(0, length).replace(/[\uD800-\uDBFF]$/u, "") + "…";
+// WhatsApp timestamps have second precision. Use the owner's send time for
+// pending requests so a reconnect cannot give yesterday's message a new window.
+function recentExchange(state: TalkState, message: TalkMessage) {
+  const recent = (at: number | undefined) =>
+    at !== undefined && message.at >= at - 999 && message.at - at < 180_000;
+  const pending = state.jobs.findLast(
+    (job) => job.chat === message.chat && !job.background && recent(job.requestedAt),
+  );
+  if (pending) return { runId: pending.runId, pending: true };
+  // A follow-up sent while the job was pending can first sync after delivery.
+  const sent = state.sent.findLast(
+    (r) => r.chat === message.chat && r.runId && !r.ack && (recent(r.at) || recent(r.requestedAt)),
+  );
+  return sent?.runId ? { runId: sent.runId, pending: false } : undefined;
+}
+
 function activate(state: TalkState, message: TalkMessage, now: number) {
   if (
     !accepts(state, message.chat) ||
@@ -152,7 +171,7 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     message.at > now + 30_000 ||
     state.seen.includes(receipt(state, message.chat, message.id)) ||
     state.sent.some((sent) => sent.id === message.id) ||
-    message.text.startsWith(signature) ||
+    message.text.startsWith(signature.trimEnd()) ||
     message.text.startsWith(legacySignature)
   )
     return;
@@ -161,7 +180,8 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     (item) => item.id === message.quotedId && (item.chat ?? state.self) === message.chat,
   );
   const text = message.text.trim();
-  const tagged = prefix.test(text);
+  const tag = (state.anywhere ? talkMention : talkPrefix).exec(text);
+  const tagged = !!tag;
   if (
     message.chat === state.self &&
     !reply &&
@@ -171,19 +191,24 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
   )
     return;
   if (external && message.at <= (state.anywhereSince ?? state.since)) return;
-  const body = text.replace(prefix, "").trim();
+  let body = text;
+  // In the dedicated group the whole message is already a request.
+  if (tag && (tag.index === 0 || external || message.chat === state.self)) {
+    const before = text.slice(0, tag.index).trimEnd();
+    const after = text
+      .slice(tag.index + tag[0].length)
+      .replace(/^[,:;!?….]+/u, "")
+      .trimStart();
+    body = [before, after].filter(Boolean).join(" ");
+    if (!body && !message.media && message.quotedId && !reply && message.chat !== state.self)
+      body = "Summarize the quoted content.";
+  }
   if (!body && !message.media) return;
+  // A plain "stop" between people isn't a cancellation.
+  if (external && !tagged && !message.quotedId && /^\/?stop[.!]?$/iu.test(body)) return;
   const followup =
     external && !tagged && !reply && !message.quotedId && !message.media
-      ? state.sent.findLast(
-          (r) =>
-            r.chat === message.chat &&
-            r.at !== undefined &&
-            r.runId &&
-            !r.ack &&
-            message.at >= r.at - 999 &&
-            message.at - r.at < 180_000,
-        )
+      ? recentExchange(state, message)
       : undefined;
   const stop =
     !message.media && /^\/?stop[.!]?$/iu.test(body)
@@ -410,17 +435,25 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     let resolved = yield* resolveChat(input.chat);
     const { self, chat } = resolved;
     if (input.action === "test") {
-      lastTest = now;
       challenge = undefined;
       const { storeId } = yield* transport.checkpoint();
       const code = String(NodeCrypto.randomInt(100000, 1000000));
-      const id = yield* transport.send(
-        self,
-        signature +
-          "Enter " +
-          code +
-          " in Scient to enable this conversation. This code expires in five minutes.",
-      );
+      const id = yield* transport
+        .send(
+          self,
+          signature +
+            "Enter " +
+            code +
+            " in Scient to enable this conversation. This code expires in five minutes.",
+        )
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (error.code === "send-uncertain") lastTest = now;
+            }),
+          ),
+        );
+      lastTest = yield* Clock.currentTimeMillis;
       challenge = {
         id,
         code,
@@ -428,7 +461,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         self,
         storeId,
         anywhere: input.anywhere ?? false,
-        expires: now + maxAge,
+        expires: lastTest + maxAge,
         attempts: 0,
       };
       return;
@@ -593,6 +626,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     const chat = delivery.chat ?? state.self;
     const parts = formatReply(text);
     const total = parts.length + files.length;
+    let uncertain = false;
     for (let i = job?.delivered ?? 0; i < total; i++) {
       if (paused || !state) return;
       yield* threads.current(target);
@@ -612,7 +646,15 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           jobs: before.jobs.map((j) => (j.runId === job.runId ? { ...j, delivered: i + 1 } : j)),
         });
       const id = yield* send.pipe(
-        Effect.catch((error) => Effect.succeed(error.code === "not-connected" ? null : undefined)),
+        Effect.catch((error) =>
+          Effect.succeed(
+            error.code === "not-connected"
+              ? null
+              : error.code === "send-uncertain"
+                ? (false as const)
+                : undefined,
+          ),
+        ),
       );
       if (id === null) {
         if (job) yield* save(before);
@@ -623,16 +665,20 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           ...state,
           problem: "WhatsApp didn’t confirm a reply. Check the conversation in Scient.",
         });
-        return;
+        // Never repeat a possibly delivered part. Later parts have their own receipts.
+        if (id !== false) return;
+        uncertain = true;
+        continue;
       }
       const at = yield* Clock.currentTimeMillis;
-      const { problem: _previous, ...rest }: TalkState = state;
+      const { problem, ...rest }: TalkState = state;
       yield* save({
         ...rest,
+        ...(uncertain ? { problem } : {}),
         sent: [...state.sent, { id, threadId: target.threadId, at, ...delivery }].slice(-1024),
       });
     }
-    return true;
+    return uncertain ? undefined : true;
   });
 
   const notice = (config: TalkState, text: string) =>
@@ -725,7 +771,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       target = peer;
       next = { ...next, peers: [...(next.peers ?? []), peer] };
     }
-    if (!target) return;
+    if (!target) {
+      yield* save(next);
+      return yield* notice(
+        config,
+        "That conversation changed. Ask again with @scient in the original chat.",
+      );
+    }
     if (peerChat && next.peers)
       next = {
         ...next,
@@ -747,17 +799,16 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       return;
     }
     if (input.followup) {
-      const previous = input.followup.runId;
+      const { runId, pending } = input.followup;
       if (
         !options.followUp ||
-        !previous ||
         !(yield* Effect.gen(function* () {
-          const last = yield* threads.answer(route, previous);
-          if (!last) return false;
+          const previous = yield* threads.followUpContext(route, runId, pending);
+          if (!previous.request && !previous.answer) return false;
           return yield* options.followUp!(
             yield* threads.current(route),
             yield* threads.workspace(route),
-            last.text,
+            previous,
             body,
           );
         }).pipe(Effect.orElseSucceed(() => false)))
@@ -915,6 +966,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           replyTo,
           chat,
           startedAt: observedAt,
+          ...(input.external ? { requestedAt: message.at } : {}),
         },
       ],
     });
@@ -1031,7 +1083,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       const delivery: Delivery = asking
         ? { chat: state.chat, origin: job.chat, originalId: job.replyTo }
         : job.chat
-          ? { chat: job.chat, runId: answer.runId }
+          ? { chat: job.chat, runId: answer.runId, requestedAt: job.requestedAt }
           : {};
       const files: string[] = [];
       if (parts.files.length && options.outbox && job.startedAt !== undefined && !asking) {
