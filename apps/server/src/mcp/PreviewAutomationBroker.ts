@@ -390,7 +390,7 @@ const classifyResponseError = (
 };
 
 export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
-  // SCIENT-FORK:START — Defer all relay discovery until explicitly asked for Chrome.
+  // SCIENT-FORK:START — Only a Chrome-targeted preview call should contact the relay.
   const config = yield* Effect.serviceOption(ServerConfig);
   const home = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;

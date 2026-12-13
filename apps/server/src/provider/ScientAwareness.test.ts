@@ -47,6 +47,15 @@ describe("Scient awareness", () => {
     expect(blocksFor(capabilities)[0]).toBe(SCIENT_CORE_AWARENESS);
   });
 
+  it("keeps Scient first and gives only browser-enabled sessions guidance on shared Chrome", () => {
+    const browser = blocksFor(["preview"]).join("\n");
+    expect(browser).toContain("Default to Scient's own browser");
+    expect(browser).toContain("Preserve unsaved work");
+    expect(browser).toContain("without asking again");
+    expect(browser).toContain("sign-in or current state");
+    expect(blocksFor([]).join("\n")).not.toContain("Shared Chrome");
+  });
+
   it("requires an explicit delivery decision for every built-in provider", () => {
     const builtInKinds = BUILT_IN_DRIVERS.map((driver) => String(driver.driverKind)).toSorted();
     expect(Object.keys(SCIENT_AWARENESS_DELIVERY).toSorted()).toEqual(builtInKinds);

@@ -74,9 +74,9 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
 
 const PreviewStatusTool = Tool.make("preview_status", {
-  // SCIENT-FORK:START — Only discover external profiles on request.
+  // SCIENT-FORK:START — Prefer Scient and use shared Chrome tabs when relevant.
   description:
-    "Scient tabs, profiles, owner, URL, title and dialogs. No tab? Use preview_open. Read any Scient tab. Act on yours or unclaimed tabs without human control. Use browser=chrome only on user request. Borrow via preview_open(tabId).",
+    "Scient tabs, profiles, owner, URL, title and dialogs. No tab? Use preview_open. Read any Scient tab. Act on yours or unclaimed tabs without human control. Default to Scient. Use browser=chrome when requested or a shared profile’s sign-in or open tab helps the task. Borrow via preview_open(tabId).",
   parameters: Schema.Struct({
     ...PreviewAutomationTabTargetInput.fields,
     browser: Schema.optional(Schema.Literal("chrome")),
