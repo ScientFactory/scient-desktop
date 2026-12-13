@@ -3537,7 +3537,13 @@ const TABLE_RULE_SUFFIX = /(?:\s*\\(?:toprule|midrule|bottomrule|hline)\b)+\s*$/
 
 function trimSourceRange(source: string, from: number, to: number): [number, number] {
   while (from < to && /\s/u.test(source[from]!)) from++;
-  while (to > from && /\s/u.test(source[to - 1]!)) to--;
+  while (to > from && /\s/u.test(source[to - 1]!)) {
+    // A space after an odd run of backslashes is a control space: part of its command.
+    let slashes = 0;
+    while (to - 2 - slashes >= from && source[to - 2 - slashes] === "\\") slashes++;
+    if (slashes % 2) break;
+    to--;
+  }
   return [from, to];
 }
 

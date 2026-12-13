@@ -368,6 +368,36 @@ describe("notes", () => {
     });
   });
 
+  /**
+   * Types into a footnote's field as the editor does: each step is the field's whole text,
+   * patched over the source it last published, then written into the note.
+   */
+  const typeIntoNote = (body: string, steps: readonly string[]) => {
+    let source = document(body);
+    for (const text of steps) {
+      const next = edit(source, (paragraph) => {
+        const attrs = note(paragraph, "footnote").attrs!;
+        const value = patchLatexInlineSource(attrs.argument, {
+          type: "paragraph",
+          content: text ? [{ type: "text", text }] : [],
+        });
+        if (value === null) throw new Error(`the field refused ${JSON.stringify(text)}`);
+        attrs.raw = latexFootnoteSource(attrs.raw, value);
+        attrs.argument = value;
+      });
+      if (next === null) throw new Error(`the note refused ${JSON.stringify(text)}`);
+      source = next;
+    }
+    return source;
+  };
+
+  it("keeps a control space when the number after it is retyped", () => {
+    // The review's probe: delete 1, publish, type 2.
+    expect(typeIntoNote(r`A\footnote{See Fig.\ 1}.`, ["See Fig. ", "See Fig. 2"])).toBe(
+      document(r`A\footnote{See Fig.\ 2}.`),
+    );
+  });
+
   it("keeps note marks, separate note texts and margin notes in editable prose", () => {
     for (const body of [
       "Beta\\footnotemark{} end.\n\\footnotetext{The note $x$.}",

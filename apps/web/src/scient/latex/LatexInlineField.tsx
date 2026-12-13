@@ -84,6 +84,8 @@ export function LatexInlineField(props: {
   const id = useId();
   const [initialSource] = useState(() => restoredLatexFieldDraft(props.draftKey, props.source));
   const pending = useRef<string | null>(initialSource === props.source ? null : initialSource);
+  // Typed input the writer could not place: it stays on screen and finishing fails.
+  const unwritten = useRef(false);
   const acknowledged = useRef(props.source);
   const root = useRef<HTMLDivElement>(null);
   const innerEditor = useRef<Editor | null>(null);
@@ -98,6 +100,7 @@ export function LatexInlineField(props: {
   };
   const publishPending = () => {
     publication.cancel();
+    if (unwritten.current) return false;
     const source = pending.current;
     if (source === null) return true;
     journal();
@@ -187,7 +190,11 @@ export function LatexInlineField(props: {
     const paragraph = field.getJSON().content?.[0];
     // Only the edited bytes change; the cell's other source keeps its spelling.
     const source = paragraph ? patchLatexInlineSource(acknowledged.current, paragraph) : "";
-    if (source === null || source === undefined) return;
+    unwritten.current = source === null || source === undefined;
+    if (unwritten.current) {
+      reportDraft(id, true);
+      return;
+    }
     pending.current = source === acknowledged.current ? null : source;
     reportDraft(id, pending.current !== null);
     publication.schedule(() => flushCell.current());
@@ -269,11 +276,12 @@ export function LatexInlineField(props: {
     editor.setEditable(!props.disabled, false);
     editor.view.dom.setAttribute("aria-label", props.label);
     editor.view.dom.setAttribute("data-table-cell", props.cell);
-    if (props.source !== acknowledged.current && pending.current === null) {
+    if (props.source !== acknowledged.current && pending.current === null && !unwritten.current) {
       let cancelled = false;
       // React node views must update after the enclosing document's commit.
       queueMicrotask(() => {
-        if (cancelled || editor.isDestroyed || pending.current !== null) return;
+        if (cancelled || editor.isDestroyed || pending.current !== null || unwritten.current)
+          return;
         const { from, to, anchor, head } = editor.state.selection;
         const marks = editor.state.storedMarks;
         whileAdopting(adopting, () =>
@@ -303,6 +311,7 @@ export function LatexInlineField(props: {
     const replace = (event: Event) => {
       if (!(event instanceof CustomEvent) || typeof event.detail !== "string") return;
       pending.current = null;
+      unwritten.current = false;
       publication.cancel();
       cancelJournal.current?.();
       acknowledged.current = event.detail;
