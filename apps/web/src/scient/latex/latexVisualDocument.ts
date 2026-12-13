@@ -5024,14 +5024,9 @@ function parseScientificEnvironment(source: string): JSONContent | null {
   };
 }
 
+/** The width as the options parser reads it: spaces beside `=` and the value trimmed. */
 function graphicsWidth(options: string): string {
-  return (
-    options
-      .split(",")
-      .map((option) => option.trim())
-      .find((option) => option.startsWith("width="))
-      ?.slice("width=".length) ?? ""
-  );
+  return latexGraphicsOptions(options)?.width ?? "";
 }
 
 export interface LatexFigureArtwork {

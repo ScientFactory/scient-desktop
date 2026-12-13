@@ -1579,6 +1579,33 @@ describe("figures whose caption has maths, references or citations", () => {
     ).toBe(plain.replace("width=2 cm", "width=3cm"));
   });
 
+  it("changes a width with spaces beside the equals sign, keeping them", () => {
+    // The re-check's probe: `width= 2 cm` showed " 2 cm" and `width = 2 cm` no width, so the
+    // reprojected field never matched and the toolbar's change was refused.
+    for (const [written, value] of [
+      ["width= 2 cm", "2 cm"],
+      ["width = 2 cm", "2 cm"],
+      ["width= 2cm", "2cm"],
+      ["width= 0.8 \\textwidth", "0.8 \\textwidth"],
+    ] as const)
+      for (const caption of ["", "\n\\caption{A plain one.}", "\n\\caption{A \\mystery{x}}"]) {
+        const source = document(
+          `\\begin{figure}\n\\includegraphics[${written}]{f}${caption}\n\\end{figure}`,
+          graphicx,
+        );
+        const figure = projectLatexVisualDocument(source).content.content!.find(
+          (node) => node.attrs?.kind === "figure",
+        );
+        expect(figure?.attrs?.figureWidth, written + caption).toBe(value);
+        expect(
+          edit(source, (node) => {
+            node.attrs!.figureWidth = "3cm";
+          }),
+          written + caption,
+        ).toBe(source.replace(written, written.replace(value, "3cm")));
+      }
+  });
+
   it("changes only the width's own bytes when the image options hold a comment", () => {
     // The re-check's probes: the comment moved after \end{figure}, or a second width appeared.
     const after = document(
