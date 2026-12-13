@@ -233,6 +233,31 @@ export async function sendPodcastJob(
   return response;
 }
 
+/** Follow the admitted job to its terminal event even when the originating view unmounts. */
+export function followPodcastJob(
+  episode: Episode,
+  start: Promise<PodcastJobState | null>,
+  release: () => void,
+  finished: (state: PodcastJobState) => void,
+) {
+  void start.then((started) => {
+    if (!started) return release();
+    const settle = () => {
+      const { server, checked, lookupError } = episode.store.getState();
+      if (server?.jobId === started.jobId && isActivePodcastJob(server)) return;
+      if (!server && (!checked || lookupError)) return;
+      unsubscribe();
+      try {
+        if (server?.jobId === started.jobId) finished(server);
+      } finally {
+        release();
+      }
+    };
+    const unsubscribe = episode.store.subscribe(settle);
+    settle();
+  }, release);
+}
+
 /**
  * Applies one project event. `episodes` also arrives on every (re)subscription, so it reconciles
  * every shown episode, including those whose job looked active before a disconnect.

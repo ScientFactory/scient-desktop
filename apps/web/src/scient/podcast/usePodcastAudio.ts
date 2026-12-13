@@ -6,8 +6,10 @@ import {
   DESKTOP_PODCAST_NARRATOR_NAMES,
   WS_METHODS,
   type EnvironmentId,
+  type PodcastJobState,
   type PodcastLanguage,
   type ProjectId,
+  type ProjectPodcastJobInput,
 } from "@t3tools/contracts";
 import {
   createEnvironmentRpcCommand,
@@ -55,6 +57,7 @@ import type { PodcastVersion } from "./podcastVersions";
 import {
   checkPodcastEpisode,
   emptyEpisode,
+  followPodcastJob,
   isActivePodcastJob,
   isPodcastFileMovePending,
   lookUpPodcastEpisode,
@@ -165,6 +168,7 @@ export function usePodcastAudio({
   transcript,
   savedScriptCwd,
   browseNarrators = false,
+  onSaved,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | undefined;
@@ -177,6 +181,7 @@ export function usePodcastAudio({
   /** The workspace where the transcript already lives at this episode's relative output path. */
   savedScriptCwd?: string | undefined;
   browseNarrators?: boolean;
+  onSaved?: (versionId: string | undefined, path: string) => void;
 }) {
   const gt = useGT();
   const project = useProject(projectId ? { environmentId, projectId } : null);
@@ -420,6 +425,32 @@ export function usePodcastAudio({
       });
       return false;
     }
+    const versionId = next.scriptVersionId;
+    const saved =
+      onSaved &&
+      ((state: PodcastJobState) => {
+        if (state.phase === "ready" && state.audioPath) onSaved(versionId, state.audioPath);
+      });
+    const submit = (
+      input: Extract<ProjectPodcastJobInput, { action: "start" | "publish-local" }>,
+      noJob: string,
+      finished = saved,
+    ) => {
+      const releaseEpisode = finished ? retainPodcastEpisode(nextKey, nextEntry) : undefined;
+      const releaseProject = finished ? watchProject(environmentId, projectId, client) : undefined;
+      const start = sendPodcastJob(nextKey, nextEntry, client, input, noJob);
+      if (finished)
+        followPodcastJob(
+          nextEntry,
+          start,
+          () => {
+            releaseProject?.();
+            releaseEpisode?.();
+          },
+          finished,
+        );
+      return start;
+    };
     const runLocal = (localNarrator: LocalPodcastNarrator, alreadySaved = requireSaved) => {
       if (moving()) return;
       const controller = opening?.controller ?? new AbortController();
@@ -469,10 +500,7 @@ export function usePodcastAudio({
         if (transcriptResult.status === "rejected") throw transcriptResult.reason;
         if (audioResult.status === "rejected") throw audioResult.reason;
         const rendered = audioResult.value;
-        await sendPodcastJob(
-          nextKey,
-          nextEntry,
-          client,
+        await submit(
           {
             action: "publish-local",
             projectId,
@@ -539,14 +567,7 @@ export function usePodcastAudio({
       : narrator.kind === "phonon"
         ? narrator.fallback
         : undefined;
-    const releaseFallbackEpisode = fallback ? retainPodcastEpisode(nextKey, nextEntry) : undefined;
-    const releaseFallbackProject = fallback
-      ? watchProject(environmentId, projectId, client)
-      : undefined;
-    const start = sendPodcastJob(
-      nextKey,
-      nextEntry,
-      client,
+    void submit(
       {
         action: "start",
         projectId,
@@ -571,32 +592,14 @@ export function usePodcastAudio({
           : {}),
       },
       gt`The project did not start the narration job.`,
-    );
-    if (fallback) {
-      void start.then((started) => {
-        let unsubscribe: (() => void) | undefined;
-        const release = () => {
-          unsubscribe?.();
-          releaseFallbackProject?.();
-          releaseFallbackEpisode?.();
-        };
-        if (!started) return release();
-        const reconcile = () => {
-          const { server } = nextEntry.store.getState();
-          if (!server) return;
-          if (server.jobId !== started.jobId) return release();
-          if (isActivePodcastJob(server)) return;
-          if (server.phase === "failed" && server.canFallbackToKokoro && !server.audioStaged) {
-            // Start the local job before handing off the watchers that held this episode.
-            unsubscribe?.();
-            runLocal({ kind: "kokoro", model: fallback, installed: true }, true);
+      fallback
+        ? (state) => {
+            if (state.phase === "failed" && state.canFallbackToKokoro && !state.audioStaged)
+              runLocal({ kind: "kokoro", model: fallback, installed: true }, true);
+            else saved?.(state);
           }
-          release();
-        };
-        unsubscribe = nextEntry.store.subscribe(reconcile);
-        reconcile();
-      });
-    }
+        : saved,
+    );
     return true;
   };
 

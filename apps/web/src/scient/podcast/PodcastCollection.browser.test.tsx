@@ -23,7 +23,11 @@ import { scientPodcastSurface } from "../rightPanel/surfaces";
 import { PodcastsPage } from "./PodcastCollection";
 import { jobs, useThreadPodcastHasEpisode } from "./podcastComposerJobs";
 import {
+  completeThreadPodcast,
+  deleteThreadPodcast,
+  hasUnfinishedThreadPodcast,
   openPodcastCollection,
+  releasePodcastInputs,
   startThreadPodcast,
   updatePodcastDraft,
   useThreadPodcastDraft,
@@ -332,7 +336,11 @@ function ComposerState({ threadRef }: { threadRef: ScopedThreadRef }) {
   const hasEpisode = useThreadPodcastHasEpisode(threadRef);
   return (
     <>
-      <output aria-label="Composer">{draft.showEpisode || hasEpisode ? "episode" : "setup"}</output>
+      <output aria-label="Composer">
+        {draft.showEpisode || hasEpisode || draft.savedEpisode ? "episode" : "setup"}
+      </output>
+      <output aria-label="Saved recording">{draft.savedEpisode}</output>
+      <output aria-label="Uploads">{draft.sources.files.map(({ name }) => name).join(", ")}</output>
       <output aria-label="Inputs">
         {JSON.stringify([draft.title, draft.text, draft.folder ?? null, draft.sources.paths])}
       </output>
@@ -383,6 +391,10 @@ it("starts in a distinct fresh draft while leaving an ongoing podcast job in pla
   await expect
     .element(screen.getByLabelText("Preferences"))
     .toHaveTextContent(JSON.stringify([defaultEpisode.language, false]));
+  expect(hasUnfinishedThreadPodcast(threadRef)).toBe(true);
+  deleteThreadPodcast(threadRef);
+  expect(writing.signal.aborted).toBe(true);
+  expect(jobs.getState()[threadKey]).toBeUndefined();
 });
 
 it("keeps an edited review script when starting over is cancelled", async () => {
@@ -400,11 +412,16 @@ it("keeps an edited review script when starting over is cancelled", async () => 
     sources: [],
   };
   jobs.setState({ [key]: { submitted: {} as never, reviewFirst: true, episode } });
+  updatePodcastDraft(key, {
+    text: "Review notes",
+    sources: { paths: [], library: [], files: [new File(["notes"], "notes.txt")] },
+  });
   openPodcastCollection(threadRef, "project");
   await using screen = await render(
     <>
       <PodcastsPage project={talks} threadRef={threadRef} />
       <ConfirmDialogHost />
+      <ComposerState threadRef={threadRef} />
     </>,
   );
   const start = screen.getByRole("button", { name: "New podcast" });
@@ -418,9 +435,30 @@ it("keeps an edited review script when starting over is cancelled", async () => 
     .toEqual(scientPodcastSurface);
   expect(fixture.draftRequests).toEqual([]);
   expect(jobs.getState()[key]?.episode?.script).toBe("Edited script");
+  const openScient = useRightPanelStore.getState().openScient;
+  const open = vi
+    .spyOn(useRightPanelStore.getState(), "openScient")
+    .mockImplementation((ref, surface) => {
+      if (ref.threadId === next.threadId) throw new Error("Could not open the new composer.");
+      openScient(ref, surface);
+    });
+  try {
+    await start.click();
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect.element(screen.getByText("Could not open the new composer.")).toBeVisible();
+    expect(jobs.getState()[key]?.episode?.script).toBe("Edited script");
+    await expect.element(screen.getByLabelText("Uploads")).toHaveTextContent("notes.txt");
+  } finally {
+    open.mockRestore();
+  }
+  fixture.draftRequests.length = 0;
   await start.click();
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect.poll(() => jobs.getState()[key]).toBeUndefined();
+  await expect.element(screen.getByLabelText("Uploads")).toBeEmptyDOMElement();
+  await expect
+    .element(screen.getByLabelText("Inputs"))
+    .toHaveTextContent(JSON.stringify(["", "", null, []]));
   expect(fixture.draftRequests).toEqual([{ threadId: next.threadId, freshDraft: true }]);
   expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, next)).toEqual(
     scientPodcastSurface,
@@ -477,6 +515,49 @@ it("checks the previous review before creating a draft for Files and Library sou
     .toHaveTextContent('["","",null,["new.pdf"]]');
   await expect.element(screen.getByLabelText("Library items")).toHaveTextContent('["new-paper"]');
   expect(jobs.getState()[oldKey]).toBeUndefined();
+});
+
+it("drops submitted sources after writing and keeps a disk link after publication", async () => {
+  const ref = scopeThreadRef(environmentId, ThreadId.make("finished-podcast-retention"));
+  const key = scopedThreadKey(ref);
+  const version = "00000000-0000-4000-8000-000000000001";
+  const episode = {
+    settings: defaultEpisode,
+    scriptVersionId: version,
+    script: "A completed script.",
+    stem: "Field notes",
+    focus: "",
+    library: [],
+    sources: [],
+  };
+  const submitted = { language: defaultEpisode.language, twoHosts: false };
+  const writing = new AbortController();
+  updatePodcastDraft(key, {
+    text: "Source text",
+    sources: { paths: [], library: [], files: [new File(["notes"], "notes.txt")] },
+  });
+  jobs.setState({ [key]: { submitted, episode, writing } });
+  await using screen = await render(<ComposerState threadRef={ref} />);
+  completeThreadPodcast(key, version, "Podcasts/Field notes.mp3");
+  expect(jobs.getState()[key]?.writing).toBe(writing);
+  await expect.element(screen.getByLabelText("Uploads")).toHaveTextContent("notes.txt");
+
+  jobs.setState({ [key]: { submitted, episode } });
+  releasePodcastInputs(key);
+  await expect.element(screen.getByLabelText("Uploads")).toBeEmptyDOMElement();
+  expect(jobs.getState()[key]?.episode?.script).toBe(episode.script);
+  completeThreadPodcast(key, "old-version", "Podcasts/Old.mp3");
+  expect(jobs.getState()[key]?.episode).toBe(episode);
+  completeThreadPodcast(key, version, "Podcasts/Field notes.mp3");
+  expect(jobs.getState()[key]).toBeUndefined();
+  expect(hasUnfinishedThreadPodcast(ref)).toBe(false);
+  await expect
+    .element(screen.getByLabelText("Saved recording"))
+    .toHaveTextContent("Podcasts/Field notes.mp3");
+
+  deleteThreadPodcast(ref);
+  await expect.element(screen.getByLabelText("Composer")).toHaveTextContent("setup");
+  await expect.element(screen.getByLabelText("Saved recording")).toBeEmptyDOMElement();
 });
 
 it("trashes only the selected recording if an extension-case sibling appears", async () => {

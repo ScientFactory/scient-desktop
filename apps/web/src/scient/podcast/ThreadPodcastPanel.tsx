@@ -4,7 +4,7 @@ import type { ModelSelection, ScopedThreadRef } from "@t3tools/contracts";
 import { PodcastsPage } from "./PodcastCollection";
 import { useThreadPodcastHasEpisode } from "./podcastComposerJobs";
 import { ThreadPodcastComposer } from "./ThreadPodcastComposer";
-import { openThreadPodcast, updatePodcastDraft } from "./threadPodcastDraft";
+import { openThreadPodcast, updatePodcastDraft, useThreadPodcastDraft } from "./threadPodcastDraft";
 
 export function ThreadPodcastPanel({
   project,
@@ -24,6 +24,8 @@ export function ThreadPodcastPanel({
   onDraftPrompt: (request: string) => void;
 }) {
   const hasCurrentEpisode = useThreadPodcastHasEpisode(threadRef);
+  const key = scopedThreadKey(threadRef);
+  const { savedEpisode } = useThreadPodcastDraft(key);
 
   if (collection) {
     return (
@@ -35,9 +37,9 @@ export function ThreadPodcastPanel({
           ? {
               scopeProject: project,
               ...(collection === "project" && { project }),
-              ...(hasCurrentEpisode && {
+              ...((hasCurrentEpisode || savedEpisode) && {
                 onResume: () => {
-                  updatePodcastDraft(scopedThreadKey(threadRef), { showEpisode: true });
+                  if (hasCurrentEpisode) updatePodcastDraft(key, { showEpisode: true });
                   openThreadPodcast(threadRef);
                 },
               }),

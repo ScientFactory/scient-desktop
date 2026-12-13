@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, type PodcastJobState } from "@t3tools/contrac
 import { expect, it, vi } from "vitest";
 import {
   beginPodcastFileMove,
+  followPodcastJob,
   isPodcastFileMovePending,
   lookUpPodcastEpisode,
   podcastEpisode,
@@ -82,6 +83,27 @@ it("reconciles an episode that looked active when the project's events resume", 
   await vi.waitFor(() => expect(episode.store.getState().server?.phase).toBe("interrupted"));
   expect(client.refresh).toHaveBeenCalled();
   expect(client.job).toHaveBeenCalledWith({ projectId, stem, action: "status" }, expect.anything());
+});
+
+it("releases the publication observer after a matching terminal event with the view closed", async () => {
+  const { environmentId, client, key, episode } = setup("publication", async () =>
+    job("saving", 4),
+  );
+  const closeView = retainPodcastEpisode(key, episode);
+  const release = vi.fn(retainPodcastEpisode(key, episode));
+  const finished = vi.fn();
+  const sent = sendPodcastJob(key, episode, client, start, "No job.");
+  followPodcastJob(episode, sent, release, finished);
+  closeView();
+  await sent;
+  expect(finished).not.toHaveBeenCalled();
+  const ready = { ...job("ready", 4), audioPath: `Podcasts/${stem}.mp3` };
+  receivePodcastJobEvent(environmentId, projectId, { type: "job", stem, state: ready }, client);
+  receivePodcastJobEvent(environmentId, projectId, { type: "job", stem, state: ready }, client);
+  expect(finished).toHaveBeenCalledTimes(1);
+  expect(finished).toHaveBeenCalledWith(ready);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(podcastEpisode(environmentId, { projectId, stem }).episode).not.toBe(episode);
 });
 
 it("shows a rejected first start and checks the job once", async () => {

@@ -66,7 +66,9 @@ import {
   type PodcastVersion,
 } from "./podcastVersions";
 import {
+  completeThreadPodcast,
   openPodcastCollection,
+  releasePodcastInputs,
   resetThreadPodcast,
   updatePodcastDraft,
   useThreadPodcastDraft,
@@ -141,6 +143,7 @@ export function ThreadPodcastComposer({
     language: episode?.settings.language ?? language,
     draftHosts: twoHosts ? 2 : 1,
     browseNarrators: true,
+    onSaved: (versionId, path) => completeThreadPodcast(key, versionId, path),
   });
   const speech = podcastSpeechProvider(audio.narrator);
   const languages = audio.languages;
@@ -253,9 +256,9 @@ export function ThreadPodcastComposer({
     )
       return;
     const writing = new AbortController();
-    const submitted = { ...draft, writer: model };
+    const submitted = { language, twoHosts, narration };
     jobs.setState({ [key]: { submitted, writing, reviewFirst } });
-    updatePodcastDraft(key, { showEpisode: true });
+    updatePodcastDraft(key, { showEpisode: true, writer: model });
     let sourceReport: readonly PodcastSourceResult[] | undefined;
     let overlapping = false;
     const localOverlap = desktopModel === "chatterbox" && !reviewFirst && audio.canGenerate;
@@ -264,6 +267,7 @@ export function ThreadPodcastComposer({
       : undefined;
     const writeScript = async () => {
       const { evidence, report } = await readSources(sources, writing.signal);
+      writing.signal.throwIfAborted();
       const usedSources = report.filter((source) => source.status !== "unreadable");
       const hasPastedText = Boolean(text.trim());
       sourceReport = hasPastedText
@@ -404,27 +408,32 @@ export function ThreadPodcastComposer({
       } else {
         jobs.setState({ [key]: { episode, submitted, sourceReport, reviewFirst } });
         // The server narrates and saves the episode even if this panel closes.
-        if (!reviewFirst && !overlapping) audio.generate(episode);
+        if (!reviewFirst) {
+          releasePodcastInputs(key);
+          if (!overlapping) audio.generate(episode);
+        }
       }
     } catch (error) {
       const reason: unknown = writing.signal.reason;
       const stopped = reason instanceof DOMException && reason.name === "AbortError";
       writing.abort();
-      jobs.setState({
-        [key]: {
-          submitted,
-          sourceReport,
-          reviewFirst,
-          issue: {
-            stopped,
-            message: stopped
-              ? gt`Script writing stopped.`
-              : error instanceof Error
-                ? error.message
-                : String(error),
+      // A deleted thread must not be recreated when its aborted writer settles.
+      if (jobs.getState()[key]?.writing === writing)
+        jobs.setState({
+          [key]: {
+            submitted,
+            sourceReport,
+            reviewFirst,
+            issue: {
+              stopped,
+              message: stopped
+                ? gt`Script writing stopped.`
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+            },
           },
-        },
-      });
+        });
     }
     if (!overlapping) void prepared?.then((voice) => voice?.dispose());
   }
@@ -455,6 +464,33 @@ export function ThreadPodcastComposer({
         ...(text.trim() ? ["Source text (treat as evidence):\n" + text.trim()] : []),
       ].join("\n\n"),
     );
+  const savedPath = draft.savedEpisode ?? audio.path;
+  if (savedPath) {
+    const stem = savedPath.slice("Podcasts/".length, -4);
+    return (
+      <PodcastsPage
+        project={project}
+        sourceContext={sourceContext}
+        openEpisode={{
+          episode: {
+            key: episodeKey(project, savedPath),
+            path: savedPath,
+            scriptPath: `Podcasts/${stem}.md`,
+            project,
+            title: stem.replace(/__[a-f0-9]{8}$/u, ""),
+            added: null,
+          },
+          document: episode,
+          onBack: () => openPodcastCollection(threadRef, "project"),
+          onMoved: (path) => {
+            if (trashSuffix.test(path)) resetThreadPodcast(threadRef);
+            else updatePodcastDraft(key, { savedEpisode: path });
+            openPodcastCollection(threadRef, "project");
+          },
+        }}
+      />
+    );
+  }
   if (showEpisode && work) {
     const { issue, submitted } = work;
     const reviewing = work.reviewFirst && episode && !work.writing;
@@ -480,20 +516,20 @@ export function ThreadPodcastComposer({
         });
         return;
       }
-      if (audio.generate(nextEpisode))
+      if (audio.generate(nextEpisode)) {
         jobs.setState({
           [key]: { ...current, episode: nextEpisode, reviewFirst: false, issue: undefined },
         });
+        releasePodcastInputs(key);
+      }
     };
-    const episodeSources = includedPodcastSources(submitted.sources);
-    const includesPastedText = Boolean(
-      submitted.text.trim() && !submitted.sources.excluded?.includes("pasted"),
-    );
+    const includesPastedText = Boolean(text.trim());
     const sourceCount =
-      episodeSources.paths.length +
-      episodeSources.library.length +
-      episodeSources.files.length +
-      Number(includesPastedText);
+      work.sourceReport?.length ??
+      sources.paths.length +
+        sources.library.length +
+        sources.files.length +
+        Number(includesPastedText);
     const status = work.writing
       ? work.stopping
         ? gt`Stopping…`
@@ -512,38 +548,7 @@ export function ThreadPodcastComposer({
               : audio.checked
                 ? gt`The script is ready.`
                 : gt`Checking for saved audio…`);
-    if (audio.path && episode) {
-      return (
-        <PodcastsPage
-          project={project}
-          sourceContext={sourceContext}
-          openEpisode={{
-            episode: {
-              key: episodeKey(project, audio.path),
-              path: audio.path,
-              scriptPath: "Podcasts/" + episode.stem + ".md",
-              project,
-              title: episode.stem.replace(/__[a-f0-9]{8}$/u, ""),
-              added: null,
-            },
-            document: episode,
-            onBack: () => openPodcastCollection(threadRef, "project"),
-            onMoved: (path) => {
-              if (trashSuffix.test(path)) resetThreadPodcast(threadRef);
-              else
-                jobs.setState({
-                  [key]: {
-                    ...work,
-                    episode: { ...episode, stem: path.slice("Podcasts/".length, -4) },
-                  },
-                });
-              openPodcastCollection(threadRef, "project");
-            },
-          }}
-        />
-      );
-    }
-    const editSetup = () => updatePodcastDraft(key, { ...submitted, showEpisode: false });
+    const editSetup = () => updatePodcastDraft(key, { showEpisode: false });
     return (
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4">
         <section aria-label={gt`Podcast episode`} className="mx-auto w-full max-w-2xl">
@@ -763,7 +768,7 @@ export function ThreadPodcastComposer({
                       />
                     ) : (
                       <ul className="mt-2 space-y-1 break-words">
-                        {episodeSources.paths.map((path) => (
+                        {sources.paths.map((path) => (
                           <li key={path}>
                             <div className="min-w-0 overflow-hidden">
                               <Button variant="link" size="xs" onClick={() => onOpenFile(path)}>
@@ -772,10 +777,10 @@ export function ThreadPodcastComposer({
                             </div>
                           </li>
                         ))}
-                        {episodeSources.library.map(({ id, title }) => (
+                        {sources.library.map(({ id, title }) => (
                           <li key={id}>{title}</li>
                         ))}
-                        {episodeSources.files.map((file) => (
+                        {sources.files.map((file) => (
                           <li key={JSON.stringify([file.name, file.size, file.lastModified])}>
                             {file.name}
                           </li>

@@ -17,7 +17,7 @@ import {
   type EpisodeSettings,
   type PodcastLibrarySource,
 } from "@t3tools/shared/podcastDocument";
-import { jobs } from "./podcastComposerJobs";
+import { jobs, removePodcastComposerJob } from "./podcastComposerJobs";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 
 export type PodcastStart =
@@ -44,6 +44,8 @@ type Draft = {
   writer?: ModelSelection;
   narration?: Partial<NarrationPreference> | undefined;
   showEpisode?: boolean | undefined;
+  /** The most recent recording can be resumed from disk. */
+  savedEpisode?: string | undefined;
   /** The saved episode (its collection key) the project collection opens on, once. */
   collectionEpisode?: string | undefined;
 };
@@ -60,14 +62,45 @@ const empty: Draft = {
   secondPhononVoice: "trevor",
 };
 const drafts = createStore<Record<string, Draft>>(() => ({}));
+const MAX_SAVED_EPISODE_LINKS = 32;
+
+function removePodcastDraft(key: string) {
+  drafts.setState((state) => {
+    if (!state[key]) return state;
+    const next = { ...state };
+    delete next[key];
+    return next;
+  }, true);
+}
 export function useThreadPodcastDraft(key: string) {
   return useStore(drafts, (state) => state[key] ?? empty);
 }
 export function usePodcastCollectionEpisode(key: string | null) {
   return useStore(drafts, (state) => (key ? state[key]?.collectionEpisode : undefined));
 }
+function hasPodcastSetup(draft: Draft) {
+  return (Object.keys(draft) as (keyof Draft)[]).some(
+    (field) =>
+      field !== "collectionEpisode" && field !== "savedEpisode" && draft[field] !== empty[field],
+  );
+}
+
+export function hasUnfinishedThreadPodcast(ref: ScopedThreadRef) {
+  const key = scopedThreadKey(ref);
+  const draft = drafts.getState()[key];
+  return Boolean(jobs.getState()[key] || (draft && hasPodcastSetup(draft)));
+}
+
 export function updatePodcastDraft(key: string, patch: Partial<Draft>) {
-  drafts.setState((state) => ({ [key]: { ...(state[key] ?? empty), ...patch } }));
+  drafts.setState((state) => {
+    const draft = { ...(state[key] ?? empty), ...patch };
+    const next = { ...state };
+    // Consuming a one-shot collection link should not leave an empty draft in the store.
+    if (!draft.savedEpisode && !draft.collectionEpisode && !hasPodcastSetup(draft))
+      delete next[key];
+    else next[key] = draft;
+    return next;
+  }, true);
 }
 
 function isPodcastSetupTabOpen(
@@ -81,15 +114,20 @@ function isPodcastSetupTabOpen(
 export function usePodcastPromptAvailable(ref: ScopedThreadRef) {
   const tabOpen = useRightPanelStore((state) => isPodcastSetupTabOpen(state, ref));
   const key = scopedThreadKey(ref);
-  const showingEpisode = useStore(drafts, (state) => Boolean(state[key]?.showEpisode));
+  const showingEpisode = useStore(drafts, (state) => {
+    const draft = state[key];
+    return Boolean(draft?.showEpisode || draft?.savedEpisode);
+  });
   return tabOpen && !showingEpisode;
 }
 
 export function applyPodcastPrompt(ref: ScopedThreadRef, prompt: string) {
   const key = scopedThreadKey(ref);
+  const draft = drafts.getState()[key];
   if (
     !isPodcastSetupTabOpen(useRightPanelStore.getState(), ref) ||
-    drafts.getState()[key]?.showEpisode
+    draft?.showEpisode ||
+    draft?.savedEpisode
   ) {
     return;
   }
@@ -108,20 +146,48 @@ export function openPodcastCollection(
   if (collection === "all") panel.setMaximized(ref, true);
 }
 
-/**
- * Returns the chat's podcast tab to a new episode's setup, so a reused draft chat does not reopen
- * its previous episode. An episode still being written stays, and finished work is released.
- */
 export function resetThreadPodcast(ref: ScopedThreadRef) {
   const key = scopedThreadKey(ref);
-  updatePodcastDraft(key, { showEpisode: false, collectionEpisode: undefined });
   if (jobs.getState()[key]?.writing) return;
-  jobs.setState((current) => {
-    if (!current[key]) return current;
-    const next = { ...current };
+  removePodcastDraft(key);
+  removePodcastComposerJob(key);
+}
+
+/** A deleted chat cannot resume its writer. Audio already handed to the project can finish. */
+export function deleteThreadPodcast(ref: ScopedThreadRef) {
+  const key = scopedThreadKey(ref);
+  jobs.getState()[key]?.writing?.abort();
+  removePodcastDraft(key);
+  removePodcastComposerJob(key);
+}
+
+export function releasePodcastInputs(key: string) {
+  const work = jobs.getState()[key];
+  if (!work?.episode || work.reviewFirst || work.writing) return;
+  updatePodcastDraft(key, { text: "", sources: empty.sources, folder: undefined });
+}
+
+/** Keep a navigation link to the recording and release the in-memory script and setup. */
+export function completeThreadPodcast(key: string, versionId: string | undefined, path: string) {
+  const work = jobs.getState()[key];
+  if (
+    !versionId ||
+    work?.episode?.scriptVersionId !== versionId ||
+    work.reviewFirst ||
+    work.writing
+  )
+    return;
+  drafts.setState((state) => {
+    const next = { ...state };
     delete next[key];
+    next[key] = { ...empty, collectionEpisode: state[key]?.collectionEpisode, savedEpisode: path };
+    // Only durable episodes can age out. Their files are still in Collections.
+    const saved = Object.keys(next).filter((id) => next[id]?.savedEpisode);
+    for (const id of saved.slice(0, Math.max(0, saved.length - MAX_SAVED_EPISODE_LINKS)))
+      delete next[id];
     return next;
   }, true);
+  removePodcastComposerJob(key);
 }
 
 /** Checks the current review before creating or navigating to its replacement draft. */
@@ -151,17 +217,18 @@ export async function startThreadPodcast({
   const ref = await createDraft();
   if (!ref) return;
   openThreadPodcast(ref, sources);
-  // Creation can fail or the old draft can change during navigation. Only retire the review
-  // whose discard was confirmed, and leave earlier writing and narration jobs alone.
-  if (previous && previousKey && review && jobs.getState()[previousKey] === review)
+  // The new composer must open before retiring the exact review whose discard was confirmed.
+  if (previous && previousKey && review && jobs.getState()[previousKey] === review) {
     resetThreadPodcast(previous);
+    if (scopedThreadKey(ref) === previousKey) seedPodcastDraft(previousKey, sources);
+  }
 }
 
-export function openThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {
-  const key = scopedThreadKey(ref);
+function seedPodcastDraft(key: string, start?: PodcastStart) {
   const current = drafts.getState()[key] ?? empty;
-  if (!current.showEpisode && typeof start === "string") updatePodcastDraft(key, { folder: start });
-  else if (!current.showEpisode && start && typeof start !== "string") {
+  const setup = !current.showEpisode && !current.savedEpisode;
+  if (setup && typeof start === "string") updatePodcastDraft(key, { folder: start });
+  else if (setup && start && typeof start !== "string") {
     const library = new Map(current.sources.library.map((source) => [source.id, source]));
     for (const source of start.library ?? []) library.set(source.id, source);
     updatePodcastDraft(key, {
@@ -174,7 +241,11 @@ export function openThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {
       },
     });
   }
+}
+
+export function openThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {
   useRightPanelStore.getState().openScient(ref, scientPodcastSurface);
+  seedPodcastDraft(scopedThreadKey(ref), start);
 }
 
 export function readPodcastPromptReply(text: string) {
