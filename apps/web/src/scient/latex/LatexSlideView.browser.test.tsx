@@ -309,6 +309,18 @@ it("shows a title page's source when the body sets its fields", async () => {
   expect(piece.querySelector(".scient-latex-slide-titlepage")).toBeNull();
 });
 
+it("saves typing after a contents or title command in a slide", async () => {
+  for (const command of ["\\tableofcontents", "\\maketitle"]) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`${command}\n\nBody`);
+    const editor = await mount(_fixture, input);
+    editor.chain().focus().setTextSelection(textblockEnd(editor, "Body")).run();
+    await userEvent.keyboard("X");
+    await expect.poll(() => source).toBe(input.replace("Body", "BodyX"));
+  }
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();
