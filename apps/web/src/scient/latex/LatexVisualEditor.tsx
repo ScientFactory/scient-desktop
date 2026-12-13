@@ -89,6 +89,7 @@ import {
   latexLanguageLabels,
 } from "./latexLanguage";
 import { LatexLanguageContext } from "./LatexLanguageContext";
+import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
 import { LATEX_RUNNING_FRONT_MATTER } from "./latexDocumentStructure";
 import "./latexDirection.css";
 import type { NodeViewProps } from "@tiptap/react";
@@ -4288,14 +4289,26 @@ function LatexRichPreviewView({
     return (
       <NodeViewWrapper className="scient-latex-keywords" contentEditable={false}>
         {continued ? null : <strong>{label}</strong>}
-        <LatexTextField
-          aria-label={label}
-          draftKey={fieldDraft("body")}
-          disabled={!editorEditable || !structureEditable || sourceMeta?.bodyEditable !== true}
-          rows={1}
-          value={String(node.attrs.body ?? "")}
-          onValueChange={(body) => updateAttributes({ body })}
-        />
+        {Array.isArray(node.attrs.pieces) ? (
+          <LatexFieldPiecesView
+            aria-label={label}
+            draftKey={fieldDraft("body")}
+            disabled={!editorEditable || !structureEditable}
+            pieces={node.attrs.pieces}
+            onPiecesChange={(pieces) =>
+              updateAttributes({ pieces, body: pieces.map((piece) => piece.text).join("") })
+            }
+          />
+        ) : (
+          <LatexTextField
+            aria-label={label}
+            draftKey={fieldDraft("body")}
+            disabled={!editorEditable || !structureEditable || sourceMeta?.bodyEditable !== true}
+            rows={1}
+            value={String(node.attrs.body ?? "")}
+            onValueChange={(body) => updateAttributes({ body })}
+          />
+        )}
       </NodeViewWrapper>
     );
   }
@@ -5540,8 +5553,10 @@ const LatexRichPreview = Node.create<LatexVisualWorkspace>({
       date: { default: null },
       authorEnabled: { default: false },
       frontMatter: { default: null },
+      titlePieces: { default: null },
+      pieces: { default: null },
       dateEnabled: { default: true },
-      dateMode: { default: "default" },
+      dateMode: { default: "hidden" },
       tocEntries: { default: null, rendered: false },
       descriptionStyle: { default: "standard" },
       descriptionLeftMargin: { default: null },

@@ -475,15 +475,20 @@ describe("captions", () => {
   });
 });
 
-/** The author lines as shown: one field, or one line per declaration. */
+interface Entry {
+  name: string;
+  pieces: { text: string; editable: boolean }[];
+  mark?: string;
+  markAfter?: boolean;
+}
+
 /** The title block's lines, an affiliation mark written ^mark where it prints. */
 const printedAuthors = (block: JSONContent) => {
-  const entries = block.attrs?.frontMatter as
-    | { text: string; mark?: string; markAfter?: boolean }[]
-    | undefined;
+  const entries = block.attrs?.frontMatter as Entry[] | undefined;
   return entries?.length
     ? entries
-        .map(({ text, mark, markAfter }) => {
+        .map(({ pieces, mark, markAfter }) => {
+          const text = pieces.map((piece) => piece.text).join("");
           const printed = mark ? `^${mark}` : "";
           return markAfter ? text + printed : printed + text;
         })
@@ -491,25 +496,38 @@ const printedAuthors = (block: JSONContent) => {
     : block.attrs?.author;
 };
 
+/** Types into one piece of one declaration, as the title view does. */
+const editEntry = (entry: number, piece: number, text: string) => (block: JSONContent) => {
+  const entries = structuredClone(block.attrs!.frontMatter as Entry[]);
+  entries[entry]!.pieces[piece]!.text = text;
+  block.attrs!.frontMatter = entries;
+};
+
 describe("front matter", () => {
   const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
 
-  it("shows real author blocks roughly as printed and keeps them locked", () => {
-    for (const [body, preamble, author] of [
+  it("shows real author blocks with their commands as written and edits the names", () => {
+    for (const [body, preamble, author, piece, name] of [
       [
         "\\title{T}\n\\author{Ann Lee\\thanks{Funded.} \\and Bo Chen\\\\ Uni~A}\n\\maketitle",
         "",
-        "Ann Lee*\n\nBo Chen\nUni\u00a0A",
+        "Ann Lee\\thanks{Funded.}\nBo Chen\nUni\u00a0A",
+        0,
+        "Ann Lee",
       ],
       [
         "\\title{T}\n\\author[1]{Ann}\n\\author[2]{Bo}\n\\affil[1]{Uni A}\n\\affil[2]{Uni B}\n\\maketitle",
         "\\usepackage{authblk}",
         "Ann^1\nBo^2\n^1Uni A\n^2Uni B",
+        0,
+        "Ann",
       ],
       [
         "\\title{T}\n\\author{\\IEEEauthorblockN{Ann Lee}\n\\IEEEauthorblockA{Uni A\\\\ ann@a.org}}\n\\maketitle",
         "",
-        "Ann Lee\nUni A\nann@a.org",
+        "\\IEEEauthorblockN{Ann Lee} \\IEEEauthorblockA{Uni A\nann@a.org}",
+        1,
+        "Ann Lee",
       ],
     ] as const) {
       bothEndings(`${body}\n\nNext.`, (body) => {
@@ -521,6 +539,10 @@ describe("front matter", () => {
         const block = title(source);
         expect(printedAuthors(block)).toBe(author);
         expect(block.attrs?.sourceMeta?.authorEditable).toBe(false);
+        const at = blocks(source).findIndex((node) => node.attrs?.kind === "title");
+        expect(edit(source, editEntry(0, piece, `${name}x`), at)).toBe(
+          document(body.replace(name, `${name}x`), preamble),
+        );
         const index = blocks(source).findIndex((node) => node.type === "paragraph");
         expect(edit(source, append("Next.", "X"), index)).toBe(
           document(body.replace("Next.", "Next.X"), preamble),
@@ -548,10 +570,23 @@ describe("front matter", () => {
     );
   });
 
-  it("shows a title with maths as text and keeps it locked", () => {
-    const block = title(document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle"));
-    expect(block.attrs?.title).toBe("Beta x and y");
+  it("shows maths and marks in a title as written and edits the words beside them", () => {
+    const source = document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle");
+    const block = title(source);
+    expect(block.attrs?.titlePieces).toEqual([
+      { text: "Beta", editable: true },
+      { text: " $x$ ", editable: false },
+      { text: "and", editable: true },
+      { text: " \\emph{y}", editable: false },
+    ]);
     expect(block.attrs?.sourceMeta?.titleEditable).toBe(false);
+    const and = (node: JSONContent) => {
+      const pieces = structuredClone(node.attrs!.titlePieces as Entry["pieces"]);
+      pieces[2]!.text = "or";
+      node.attrs!.titlePieces = pieces;
+      node.attrs!.title = pieces.map((piece) => piece.text).join("");
+    };
+    expect(edit(source, and)).toBe(document("\\title{Beta $x$ or \\emph{y}}\n\\maketitle"));
   });
 });
 
@@ -662,10 +697,12 @@ describe("label rename", () => {
 describe("author blocks as printed", () => {
   const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
 
-  it("shows the last author of a standard class and every repeated authblk author", () => {
-    expect(
-      title(document("\\title{T}\n\\author{Old}\n\\author{New}\n\\maketitle")).attrs?.author,
-    ).toBe("New");
+  it("shows every repeated author declaration where it stands", () => {
+    const repeated = document("\\title{T}\n\\author{Old}\n\\author{New}\n\\maketitle");
+    expect(printedAuthors(title(repeated))).toBe("Old\nNew");
+    expect(edit(repeated, editEntry(1, 0, "Newer"))).toBe(
+      document("\\title{T}\n\\author{Old}\n\\author{Newer}\n\\maketitle"),
+    );
     const authblk = title(
       document(
         "\\title{T}\n\\author[1]{A}\n\\author[1]{A}\n\\affil[1]{Lab}\n\\maketitle",
@@ -678,7 +715,7 @@ describe("author blocks as printed", () => {
 
   it("never shows commented text in an author block", () => {
     bothEndings("\\title{T}\n\\author{A\\\\% secret\nB}\n\\maketitle", (body) => {
-      expect(title(document(body)).attrs?.author).toBe("A\nB");
+      expect(printedAuthors(title(document(body)))).toBe("A\nB");
     });
     bothEndings(
       "\\title{T}\n\\author[1]{Ann % private\n Lee}\n\\affil[1]{Lab}\n\\maketitle",
@@ -751,19 +788,23 @@ describe("table captions with a short caption", () => {
 describe("title beside authors Visual cannot edit", () => {
   const source = (title: string, date: string) =>
     document(r`\maketitle`, `\\title{${title}}\n\\author{A. One \\and B. Two}\n\\date{${date}}`);
-  const change = (before: string, key: "title" | "date" | "author") => {
+  const change = (before: string, update: (title: JSONContent) => void) => {
     const projected = projectLatexVisualDocument(before);
     const next = structuredClone(projected.content);
-    const title = next.content!.find((node) => node.attrs?.kind === "title")!;
-    title.attrs![key] += "x";
+    update(next.content!.find((node) => node.attrs?.kind === "title")!);
     return applyLatexVisualDocumentChange(before, projected, next)?.source ?? null;
   };
 
-  it("edits the title and the date, and still refuses the authors", () => {
+  it("edits the title, the date and each author name in its own declaration", () => {
     const before = source("Soil", "May 2026");
-    expect(change(before, "title")).toBe(source("Soilx", "May 2026"));
-    expect(change(before, "date")).toBe(source("Soil", "May 2026x"));
-    expect(change(before, "author")).toBeNull();
+    const title = (node: JSONContent) => {
+      node.attrs!.title += "x";
+    };
+    expect(change(before, title)).toBe(source("Soilx", "May 2026"));
+    expect(change(before, editEntry(1, 0, "May 2026x"))).toBe(source("Soil", "May 2026x"));
+    expect(change(before, editEntry(0, 2, "B. Twox"))).toBe(
+      source("Soil", "May 2026").replace("B. Two", "B. Twox"),
+    );
   });
 });
 
@@ -1175,14 +1216,14 @@ describe("copying and pasting headings", () => {
 });
 
 describe("titles and markers with maths", () => {
-  it("shows the printed form of \\texorpdfstring and maths symbols", () => {
+  it("shows a title's commands as written and maths symbols in item labels", () => {
     const [title] = blocks(
       document(
         "\\title{$\\alpha$ and \\texorpdfstring{TeX}{PDF}}\n\\maketitle",
         "\\usepackage{hyperref}",
       ),
     ).filter((node) => node.attrs?.kind === "title");
-    expect(title?.attrs?.title).toBe("α and TeX");
+    expect(title?.attrs?.title).toBe("$\\alpha$ and \\texorpdfstring{TeX}{PDF}");
     const [list] = blocks(
       document("\\begin{enumerate}\n\\item[$\\alpha$] Hi\n\\item Second\n\\end{enumerate}"),
     );

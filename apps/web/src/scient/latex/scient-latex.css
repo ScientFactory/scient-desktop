@@ -2017,7 +2017,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   font: inherit;
   text-align: center;
 }
-.scient-latex-title-preview textarea[aria-label="Document title"] {
+.scient-latex-title-preview textarea[aria-label="Document title"],
+.scient-latex-field-pieces[data-title-pieces] {
   margin-bottom: calc(1.5 * var(--scient-latex-font-size));
   font-size: var(--scient-latex-title-size, 1.728em);
   font-weight: 400;
@@ -2049,46 +2050,56 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   font-size: 0.7em;
   line-height: 0;
 }
-.scient-latex-title-preview textarea[data-front-matter="subtitle"] {
+.scient-latex-field-pieces[data-front-matter="subtitle"] {
   margin-top: calc(-1 * var(--scient-latex-font-size));
   margin-bottom: var(--scient-latex-font-size);
   font-size: var(--scient-latex-author-size, 1.2em);
   line-height: var(--scient-latex-baseline-large);
 }
-.scient-latex-title-preview textarea[data-front-matter="author"],
-.scient-latex-title-preview textarea[data-front-matter="collaboration"] {
+.scient-latex-field-pieces:is([data-front-matter="author"], [data-front-matter="collaboration"]) {
   margin-top: calc(0.5 * var(--scient-latex-font-size));
   font-size: var(--scient-latex-author-size, 1.2em);
   line-height: var(--scient-latex-baseline-large);
 }
-.scient-latex-title-preview
-  textarea:is(
-    [data-front-matter="affiliation"],
-    [data-front-matter="affil"],
-    [data-front-matter="address"],
-    [data-front-matter="institute"],
-    [data-front-matter="altaffiliation"]
-  ) {
+.scient-latex-field-pieces:is(
+  [data-front-matter="affiliation"],
+  [data-front-matter="affil"],
+  [data-front-matter="address"],
+  [data-front-matter="institute"],
+  [data-front-matter="altaffiliation"]
+) {
   font-size: var(--scient-latex-size-small, 0.9em);
   font-style: italic;
   line-height: var(--scient-latex-baseline-small, 1.2222);
 }
-.scient-latex-title-preview
-  textarea:is(
-    [data-front-matter="email"],
-    [data-front-matter="ead"],
-    [data-front-matter="homepage"],
-    [data-front-matter="thanks"],
-    [data-front-matter="tnotetext"],
-    [data-front-matter="cortext"],
-    [data-front-matter="fntext"],
-    [data-front-matter="authornote"]
-  ) {
+.scient-latex-field-pieces:is(
+  [data-front-matter="email"],
+  [data-front-matter="ead"],
+  [data-front-matter="homepage"],
+  [data-front-matter="thanks"],
+  [data-front-matter="tnotetext"],
+  [data-front-matter="cortext"],
+  [data-front-matter="fntext"],
+  [data-front-matter="authornote"]
+) {
   font-size: var(--scient-latex-size-small, 0.9em);
   line-height: var(--scient-latex-baseline-small, 1.2222);
 }
 .scient-latex-title-preview textarea:focus {
   outline: none;
+}
+/* A declared field as written: its text runs are fields and the commands between them sit
+   beside them as source, sized by the line they belong to. */
+.scient-latex-field-pieces {
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+.scient-latex-field-pieces > textarea:is([aria-label], [data-front-matter], *) {
+  margin: 0;
+  font: inherit;
+}
+.scient-latex-field-source {
+  color: #8090a4;
 }
 .scient-latex-title-preview textarea::placeholder {
   color: #8090a4;
@@ -4661,8 +4672,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   font-size: var(--scient-latex-size-small, 0.9em);
   line-height: var(--scient-latex-baseline-small, 1.2222);
 }
-.scient-latex-keywords textarea {
+.scient-latex-keywords > :is(textarea, .scient-latex-field-pieces) {
   flex: 1 1 12em;
+}
+.scient-latex-keywords textarea {
   min-width: 2ch;
   overflow: hidden;
   resize: none;

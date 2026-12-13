@@ -1285,7 +1285,7 @@ describe("writing editor source transactions", () => {
     ).toEqual([
       ["Document title", "Gap", false],
       ["Document author", "Ann", false],
-      ["Document affiliation", "Lab", true],
+      ["Document affiliation", "Lab", false],
       ["Document author", "Bo", false],
     ]);
     // REVTeX prints no date unless one is declared.
@@ -1336,6 +1336,104 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body.replace("{Ann }", "{Ann X}")));
     await setField(author(), "Ann XY");
     expect(current).toBe(tex(body.replace("{Ann }", "{Ann XY}")));
+  });
+
+  it("saves typing at either edge of a spaced or multi-line affiliation", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "revtex4-2";
+    const body =
+      "\\title{T}\n\\author{Ann}\n\\affiliation{ Lab }\n\\author{Bo}\n\\affiliation{%\n First institution\\\\\n Second line}\n\\maketitle\nBody.";
+    await mount(_fixture, body);
+    const field = (index: number) =>
+      _fixture.container.querySelectorAll<HTMLTextAreaElement>(
+        "textarea[aria-label='Document affiliation']",
+      )[index]!;
+    const spaced = field(0).value;
+    await setField(field(0), `${spaced}X`);
+    let expected = body.replace("{ Lab }", `{${spaced}X}`);
+    expect(current).toBe(tex(expected));
+    await setField(field(0), `Y${spaced}X`);
+    expected = body.replace("{ Lab }", `{Y${spaced}X}`);
+    expect(current).toBe(tex(expected));
+    const lines = field(1).value;
+    expect(lines.endsWith("Second line")).toBe(true);
+    await setField(field(1), `${lines}X`);
+    expected = expected.replace("Second line}", "Second lineX}");
+    expect(current).toBe(tex(expected));
+    await setField(field(1), `Z${lines}X`);
+    expect(current).toBe(tex(expected.replace(" First", " ZFirst")));
+  });
+
+  it("shows a REVTeX switch as source and still saves the author beside it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "revtex4-2";
+    const body = "\\title{T}\n\\author{Ann}\n\\noaffiliation\n\\maketitle\nBody.";
+    await mount(_fixture, body);
+    const block = _fixture.container.querySelector(".scient-latex-title-preview")!;
+    expect(
+      [...block.querySelectorAll("textarea")].map((field) => field.getAttribute("aria-label")),
+    ).toEqual(["Document title", "Document author"]);
+    expect(
+      [...block.querySelectorAll(".scient-latex-field-source")].map((piece) => piece.textContent),
+    ).toEqual(["\\noaffiliation"]);
+    const author = block.querySelector<HTMLTextAreaElement>(
+      "textarea[aria-label='Document author']",
+    )!;
+    await setField(author, "AnnX");
+    expect(current).toBe(tex(body.replace("{Ann}", "{AnnX}")));
+    await setField(author, "AnnXY");
+    expect(current).toBe(tex(body.replace("{Ann}", "{AnnXY}")));
+  });
+
+  it("never takes typing into an Elsevier value declared before the document", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "elsarticle";
+    const body = "\\begin{frontmatter}\n\\title{T}\n\\end{frontmatter}\nBody.";
+    const preamble = "\\author{Ann}\n";
+    await mount(_fixture, body, preamble);
+    const block = _fixture.container.querySelector(".scient-latex-title-preview")!;
+    // The preamble author is drawn where it prints, as source no field writes to.
+    expect(block.textContent).toContain("Ann");
+    expect(
+      [...block.querySelectorAll<HTMLTextAreaElement>("textarea:not(:disabled)")].map(
+        (field) => field.value,
+      ),
+    ).toEqual(["T"]);
+    const title = block.querySelector<HTMLTextAreaElement>(
+      "textarea[aria-label='Document title']",
+    )!;
+    await setField(title, "TX");
+    const saved = (next: string) =>
+      tex(next).replace("\\begin{document}", `${preamble}\\begin{document}`);
+    expect(current).toBe(saved(body.replace("{T}", "{TX}")));
+    await setField(title, "TXY");
+    expect(current).toBe(saved(body.replace("{T}", "{TXY}")));
+  });
+
+  it("edits the LNCS names beside their institute marks", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "llncs";
+    const body =
+      "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{Lab}\n\\maketitle\nBody.";
+    await mount(_fixture, body);
+    const names = () => [
+      ...(_fixture.container.querySelectorAll<HTMLTextAreaElement>(
+        "textarea[aria-label='Document author']",
+      ) ?? []),
+    ];
+    expect(names().map((field) => field.value)).toEqual(["Ann", "Bo"]);
+    await setField(names()[0]!, "AnnX");
+    expect(current).toBe(tex(body.replace("{Ann", "{AnnX")));
+    await setField(names()[1]!, "BoY");
+    expect(current).toBe(tex(body.replace("{Ann", "{AnnX").replace("Bo\\", "BoY\\")));
   });
 
   it("saves typing in a quote inside a list item and keeps its line breaks", async (testContext) => {

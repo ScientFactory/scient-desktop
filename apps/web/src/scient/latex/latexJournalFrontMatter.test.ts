@@ -22,7 +22,14 @@ function nodes(node: JSONContent): JSONContent[] {
 const blocks = (source: string) => projectLatexVisualDocument(source).content.content!;
 const all = (source: string) => blocks(source).flatMap(nodes);
 const title = (source: string) => all(source).find((node) => node.attrs?.kind === "title")!;
-const entries = (source: string) => title(source).attrs?.frontMatter as LatexFrontMatterEntry[];
+/** An entry with the text its pieces show, editable when it is one text field. */
+const shown = (entry: LatexFrontMatterEntry) => ({
+  ...entry,
+  text: entry.pieces.map((piece) => piece.text).join(""),
+  editable: entry.pieces.length === 1 && entry.pieces[0]!.editable,
+});
+const entries = (source: string) =>
+  ((title(source).attrs?.frontMatter ?? []) as LatexFrontMatterEntry[]).map(shown);
 
 /** Applies `action` to the whole document and returns the accepted source, or null when refused. */
 function edit(source: string, action: (doc: JSONContent) => void) {
@@ -37,13 +44,23 @@ function edit(source: string, action: (doc: JSONContent) => void) {
   return change?.source ?? null;
 }
 
-/** Changes one line of the title block. */
-const editEntry = (index: number, text: string) => (doc: JSONContent) => {
-  const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
-  block.attrs!.frontMatter = (block.attrs!.frontMatter as LatexFrontMatterEntry[]).map(
-    (entry, at) => (at === index ? { ...entry, text } : entry),
-  );
-};
+/** Changes one text field (`piece`) of one line of the title block. */
+const editEntry =
+  (index: number, text: string, piece = 0) =>
+  (doc: JSONContent) => {
+    const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
+    block.attrs!.frontMatter = (block.attrs!.frontMatter as LatexFrontMatterEntry[]).map(
+      (entry, at) =>
+        at === index
+          ? {
+              ...entry,
+              pieces: entry.pieces.map((item, where) =>
+                where === piece ? { ...item, text } : item,
+              ),
+            }
+          : entry,
+    );
+  };
 
 function bothEndings(body: string, run: (body: string) => void) {
   run(body);
@@ -93,9 +110,15 @@ describe("REVTeX front matter", () => {
         ["altaffiliation", "Physics Department, XYZ University.", true, undefined],
         ["author", "Bo Author", true, undefined],
         ["email", "bo@example.org", true, undefined],
-        // A comment in the argument keeps the line as written but locked.
+        // A comment prints nothing: a locked piece, and the text after it a field.
         ["affiliation", "First institution\nSecond line", false, undefined],
         ["collaboration", "MUSO Collaboration", true, undefined],
+        // \today is a command: shown as written.
+        ["date", "\\today", false, undefined],
+      ]);
+      expect(entries(source)[5]!.pieces).toEqual([
+        { text: "", editable: false },
+        { text: "First institution\nSecond line", editable: true },
       ]);
     });
   });
@@ -111,6 +134,9 @@ describe("REVTeX front matter", () => {
       );
       expect(edit(source, editEntry(2, "Physics Department, ABC University."))).toBe(
         document(body.replace("XYZ", "ABC"), "revtex4-2"),
+      );
+      expect(edit(source, editEntry(5, "First institution\nSecond line, Lab", 1))).toBe(
+        document(body.replace("Second line}", "Second line, Lab}"), "revtex4-2"),
       );
     });
   });
@@ -169,13 +195,24 @@ Body.`;
     expect(
       entries(source).map(({ name, text, mark, editable }) => [name, text, mark, editable]),
     ).toEqual([
-      // A note reference is a locked piece of source.
+      // A note reference is a locked piece of source beside the name.
       ["author", "Fatima El Idrissi\\corref{c1}", undefined, false],
       ["ead", "fz@example.ma", undefined, true],
       ["author", "Jonas Becker", undefined, true],
       ["cortext", "Corresponding author", undefined, true],
       ["address", "Mohammed V University, Rabat", undefined, true],
-      ["affiliation", "University of Freiburg, Freiburg, Germany", undefined, false],
+      [
+        "affiliation",
+        "organization={University of Freiburg},city={Freiburg},country={Germany}",
+        undefined,
+        false,
+      ],
+    ]);
+    // Each value is a field; the keys and braces stay as written.
+    expect(entries(source)[5]!.pieces.filter((piece) => piece.editable)).toEqual([
+      { text: "University of Freiburg", editable: true },
+      { text: "Freiburg", editable: true },
+      { text: "Germany", editable: true },
     ]);
   });
 
@@ -210,7 +247,9 @@ Body.`;
             const lines = block.attrs!.frontMatter as LatexFrontMatterEntry[];
             if (lines.length)
               block.attrs!.frontMatter = lines.map((entry) =>
-                entry.name === "author" ? { ...entry, text: "AnnX" } : entry,
+                entry.name === "author"
+                  ? { ...entry, pieces: [{ text: "AnnX", editable: true }] }
+                  : entry,
               );
             else block.attrs!.author = "AnnX";
           });
@@ -252,7 +291,13 @@ Body.`;
       expect(edit(source, editEntry(4, "Mohammed V University, Rabat, Morocco"))).toBe(
         document(body.replace("Rabat}", "Rabat, Morocco}"), "elsarticle"),
       );
-      expect(edit(source, editEntry(0, "Fatima Idrissi"))).toBeNull();
+      // The name beside a note reference is a field; the reference stays as written.
+      expect(edit(source, editEntry(0, "Fatima Idrissi"))).toBe(
+        document(body.replace("{Fatima El Idrissi", "{Fatima Idrissi"), "elsarticle"),
+      );
+      expect(edit(source, editEntry(5, "Freiburg im Breisgau", 3))).toBe(
+        document(body.replace("city={Freiburg}", "city={Freiburg im Breisgau}"), "elsarticle"),
+      );
       expect(
         edit(source, (doc) => {
           nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += " now";
@@ -289,7 +334,11 @@ Body.`;
       ["subtitle", "A Log Study", true],
       ["author", "Naledi Dlamini", true],
       ["orcid", "0000-0002-1825-0097", true],
-      ["affiliation", "University of Cape Town, Cape Town, South Africa", false],
+      [
+        "affiliation",
+        "\\institution{University of Cape Town}\\city{Cape Town}\\country{South Africa}",
+        false,
+      ],
       ["email", "nd@example.ac.za", true],
     ]);
     const order = blocks(source).map((node) =>
@@ -316,6 +365,10 @@ Body.`;
       expect(edit(source, editEntry(0, "A Large Log Study"))).toBe(
         document(body.replace("{A Log Study}", "{A Large Log Study}"), "acmart"),
       );
+      // An address part is a field between the commands that name it.
+      expect(edit(source, editEntry(3, "Rondebosch", 3))).toBe(
+        document(body.replace("\\city{Cape Town}", "\\city{Rondebosch}"), "acmart"),
+      );
       expect(
         edit(source, (doc) => {
           nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body =
@@ -332,7 +385,7 @@ Body.`;
     });
   });
 
-  it("draws an LNCS abstract with its keywords, the keywords locked when separated by \\and", () => {
+  it("draws LNCS names, institutes and keywords as fields between their commands", () => {
     const body = String.raw`\title{Lazy Grounding}
 \titlerunning{Lazy}
 \author{Chiara Russo\inst{1}\orcidID{0000-0001-5109-3700} \and Mateo Garcia\inst{2}}
@@ -350,50 +403,155 @@ Grounding dominates.
         .filter((node) => node.attrs?.kind === "documentCommand")
         .map((node) => node.attrs?.environment),
     ).toEqual(["titlerunning", "author", "authorrunning", "institute", "maketitle"]);
-    expect(entries(source).map(({ text }) => text)).toEqual([
-      "Chiara Russo¹\n\nMateo Garcia²",
-      "Free University of Bozen-Bolzano\ncr@example.it\n\nValencia",
+    expect(entries(source).map(({ pieces }) => pieces)).toEqual([
+      [
+        { text: "Chiara Russo", editable: true },
+        { text: "¹\\orcidID{0000-0001-5109-3700}\n", editable: false },
+        { text: "Mateo Garcia", editable: true },
+        { text: "²", editable: false },
+      ],
+      [
+        { text: "Free University of Bozen-Bolzano\n", editable: true },
+        { text: " \\email{cr@example.it}\n", editable: false },
+        { text: "Valencia", editable: true },
+      ],
     ]);
     const keywords = all(source).find((node) => node.attrs?.environment === "keywords")!;
     expect(keywords.attrs?.body).toBe("planning · grounding");
-    expect(keywords.attrs?.sourceMeta).toBeUndefined();
+    expect(keywords.attrs?.pieces).toEqual([
+      { text: "planning", editable: true },
+      { text: " · ", editable: false },
+      { text: "grounding", editable: true },
+    ]);
+    bothEndings(body, (body) => {
+      const source = document(body, "llncs");
+      expect(edit(source, editEntry(0, "Mateo García", 2))).toBe(
+        document(body.replace("Mateo Garcia", "Mateo García"), "llncs"),
+      );
+      expect(
+        edit(source, (doc) => {
+          const line = nodes(doc).find((node) => node.attrs?.environment === "keywords")!;
+          line.attrs!.pieces = [
+            { text: "planning", editable: true },
+            { text: " · ", editable: false },
+            { text: "lazy grounding", editable: true },
+          ];
+          line.attrs!.body = "planning · lazy grounding";
+        }),
+      ).toBe(document(body.replace("\\and grounding", "\\and lazy grounding"), "llncs"));
+    });
   });
 });
 
 describe("author text", () => {
-  it("never shows lengths or picture arguments, and prints logos by name", () => {
-    const source = document(
-      "\\author{Tommaso Green\\textsuperscript{1\\,*} \\hspace{0.35em} Ava Batch\\\\\n  {\\normalfont \\textsuperscript{1}\\affillogo{\\includegraphics[height=1.05em]{figures/logos/a.pdf}}University}}\n\\date{}\n\\maketitle",
-      "article",
-      "\\title{T}",
-    );
-    expect(title(source).attrs?.author).toBe("Tommaso Green¹* Ava Batch\n¹University");
+  it("shows lengths, pictures and note marks as written beside the names", () => {
+    const pieces = (author: string, preamble = "") =>
+      entries(document("\\maketitle", "article", `${preamble}\\title{T}\n\\author{${author}}`))[0]!
+        .pieces;
+    expect(pieces("Ann\\hspace{1em} Bo")).toEqual([
+      { text: "Ann", editable: true },
+      { text: "\\hspace{1em} ", editable: false },
+      { text: "Bo", editable: true },
+    ]);
+    // A logo prints its name; the text after it is still a field.
+    expect(pieces("The Tufte-\\LaTeX\\ Developers")).toEqual([
+      { text: "The Tufte-", editable: true },
+      { text: "LaTeX", editable: false },
+      { text: " Developers", editable: true },
+    ]);
+    // Two notes are two different pieces, each with its text.
+    expect(pieces("Ann\\thanks{Funded} \\and Bo\\thanks{Other}")).toEqual([
+      { text: "Ann", editable: true },
+      { text: "\\thanks{Funded}\n", editable: false },
+      { text: "Bo", editable: true },
+      { text: "\\thanks{Other}", editable: false },
+    ]);
+    expect(pieces("A\\footnotemark[3] and B\\footnotemark")).toEqual([
+      { text: "A", editable: true },
+      { text: "\\footnotemark[3] ", editable: false },
+      { text: "and B", editable: true },
+      { text: "\\footnotemark", editable: false },
+    ]);
+    const authblk = "\\usepackage{authblk}\n";
     expect(
-      title(
-        document("\\maketitle", "article", "\\title{T}\n\\author{The Tufte-\\LaTeX\\ Developers}"),
-      ).attrs?.author,
-    ).toBe("The Tufte-LaTeX Developers");
+      entries(
+        document(
+          "\\maketitle",
+          "article",
+          `${authblk}\\title{T}\n\\author[1]{A}\n\\affil[1]{Lab, \\href{mailto:a@lab.org}{a@lab.org}}`,
+        ),
+      )[1]!.pieces,
+    ).toEqual([
+      { text: "Lab,", editable: true },
+      { text: " \\href{mailto:a@lab.org}{a@lab.org}", editable: false },
+    ]);
   });
 
-  it("shows no argument of a note mark, an empty address part or a link target", () => {
-    const article = (author: string, preamble = "") =>
-      document("\\maketitle", "article", `${preamble}\\title{T}\n\\author{${author}}`);
-    expect(title(article("A\\footnotemark[3] and B\\footnotemark")).attrs?.author).toBe(
-      "A* and B*",
+  it("edits a name beside a command and leaves the command byte for byte", () => {
+    bothEndings(
+      "\\title{T}\n\\author{Ann\\thanks{Funded} \\and Bo\\thanks{Other}}\n\\maketitle",
+      (body) => {
+        const source = document(body, "article");
+        expect(edit(source, editEntry(0, "Bo Chen", 2))).toBe(
+          document(body.replace("Bo\\thanks", "Bo Chen\\thanks"), "article"),
+        );
+        // A locked piece refuses typing.
+        expect(edit(source, editEntry(0, "\\thanks{More}\n", 1))).toBeNull();
+      },
     );
-    expect(title(article("A\\footnotetext[3]{Shared note.}")).attrs?.author).toBe("A");
-    // The Elsevier template's empty address prints nothing.
-    const template = document(
-      "\\begin{frontmatter}\n\\title{T}\n\\author{A}\n\\affiliation{organization={},%Department and Organization\n            addressline={}, \n            city={},\n            postcode={}, \n            state={},\n            country={}}\n\\end{frontmatter}",
-      "elsarticle",
+  });
+
+  it("edits the given and family names inside Springer Nature's name commands", () => {
+    const body =
+      "\\title{T}\n\\author*[1]{\\fnm{Ann} \\sur{Lee}}\\email{a@b.org}\n\\affil[1]{Lab}\n\\maketitle";
+    const source = document(body, "sn-jnl");
+    expect(entries(source)[0]!.pieces).toEqual([
+      { text: "\\fnm{", editable: false },
+      { text: "Ann", editable: true },
+      { text: "} \\sur{", editable: false },
+      { text: "Lee", editable: true },
+      { text: "}", editable: false },
+    ]);
+    expect(edit(source, editEntry(0, "Lees", 3))).toBe(
+      document(body.replace("{Lee}", "{Lees}"), "sn-jnl"),
     );
-    expect(entries(template).map(({ text }) => text)).toEqual(["A"]);
-    const authblk = document(
-      "\\maketitle",
-      "article",
-      "\\usepackage{authblk}\n\\title{T}\n\\author[1]{A}\n\\affil[1]{Lab, \\href{mailto:a@lab.org}{a@lab.org}}",
+  });
+
+  it("edits the words after a bare command and keeps the character that ends its name", () => {
+    bothEndings("\\title{\\revtex~4.2 Guide}\n\\author{A}\n\\maketitle", (body) => {
+      const source = document(body, "revtex4-2");
+      expect(title(source).attrs?.titlePieces).toEqual([
+        { text: "\\revtex~", editable: false },
+        { text: "4.2 Guide", editable: true },
+      ]);
+      expect(
+        edit(source, (doc) => {
+          const node = nodes(doc).find((item) => item.attrs?.kind === "title")!;
+          node.attrs!.titlePieces = [
+            { text: "\\revtex~", editable: false },
+            { text: "4.2 Authors Guide", editable: true },
+          ];
+          node.attrs!.title = "\\revtex~4.2 Authors Guide";
+        }),
+      ).toBe(document(body.replace("4.2 Guide", "4.2 Authors Guide"), "revtex4-2"));
+    });
+  });
+
+  it("draws an empty address part as an empty field and fills it", () => {
+    const body =
+      "\\begin{frontmatter}\n\\title{T}\n\\author{A}\n\\affiliation{organization={},%Department\n            city={}}\n\\end{frontmatter}";
+    const source = document(body, "elsarticle");
+    expect(entries(source)[1]!.pieces).toEqual([
+      { text: "organization={", editable: false },
+      { text: "", editable: true },
+      // The comment prints nothing.
+      { text: "},city={", editable: false },
+      { text: "", editable: true },
+      { text: "}", editable: false },
+    ]);
+    expect(edit(source, editEntry(1, "Paris", 3))).toBe(
+      document(body.replace("city={}", "city={Paris}"), "elsarticle"),
     );
-    expect(entries(authblk).map(({ text }) => text)).toEqual(["A", "Lab, a@lab.org"]);
   });
 
   it("edits amsart's long title and keeps its short title", () => {
@@ -443,7 +601,11 @@ describe("abstract and keyword forms", () => {
     );
     // \\sep prints a comma; a classification command is a locked piece of source.
     expect(keywordsOf(elsevier).attrs?.body).toBe("ECG, calibration \\MSC[2020] 92C55, 68T07");
-    expect(keywordsOf(elsevier).attrs?.sourceMeta).toBeUndefined();
+    expect(
+      (keywordsOf(elsevier).attrs!.pieces as { text: string; editable: boolean }[]).filter(
+        (piece) => piece.editable,
+      ),
+    ).toEqual(["ECG", "calibration", "92C55", "68T07"].map((text) => ({ text, editable: true })));
     const body =
       "\\begin{IEEEkeywords}\n  energy harvesting, duty cycling\n\\end{IEEEkeywords}\nBody.";
     bothEndings(body, (body) => {
@@ -465,12 +627,18 @@ describe("abstract and keyword forms", () => {
     });
   });
 
-  it("prints no date in a journal class unless one is declared", () => {
+  it("draws no date unless one is declared, and \\today as written", () => {
     expect(title(document("\\title{T}\n\\maketitle", "acmart")).attrs?.dateMode).toBe("hidden");
     expect(title(document("\\title{T}\n\\date{May 2026}\n\\maketitle", "acmart")).attrs?.date).toBe(
       "May 2026",
     );
-    expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.dateMode).toBe("default");
+    expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.dateMode).toBe("hidden");
+    expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.date).toBe("");
+    const today = document("\\maketitle", "article", "\\title{T}\n\\author{A}\n\\date{\\today}");
+    expect(entries(today).map(({ name, pieces }) => [name, pieces])).toEqual([
+      ["author", [{ text: "A", editable: true }]],
+      ["date", [{ text: "\\today", editable: false }]],
+    ]);
   });
 });
 
@@ -665,15 +833,43 @@ describe("front matter by class", () => {
       "\\title{T}\n\\author{\\IEEEauthorblockN{Ann\\IEEEauthorrefmark{1}}}\n\\maketitle",
       "IEEEtran",
     );
-    expect(title(ieee).attrs?.author).toBe("Ann\\IEEEauthorrefmark{1}");
-    expect(title(ieee).attrs?.sourceMeta?.authorEditable).toBe(false);
+    expect(entries(ieee)[0]!.pieces).toEqual([
+      { text: "\\IEEEauthorblockN{", editable: false },
+      { text: "Ann", editable: true },
+      { text: "\\IEEEauthorrefmark{1}}", editable: false },
+    ]);
     unchanged(ieee);
-    const lncs = document(
-      "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{East \\and West}\n\\maketitle",
+    expect(edit(ieee, editEntry(0, "Ann Lee", 1))).toBe(ieee.replace("{Ann\\", "{Ann Lee\\"));
+    const body =
+      "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{East \\and West}\n\\maketitle";
+    bothEndings(body, (body) => {
+      const lncs = document(body, "llncs");
+      expect(lines(lncs)).toEqual(["author:Ann¹\nBo²", "institute:East\nWest"]);
+      unchanged(lncs);
+      expect(edit(lncs, editEntry(0, "Ann Lee"))).toBe(
+        document(body.replace("{Ann\\inst", "{Ann Lee\\inst"), "llncs"),
+      );
+      expect(edit(lncs, editEntry(1, "North West", 2))).toBe(
+        document(body.replace("\\and West}", "\\and North West}"), "llncs"),
+      );
+    });
+    // A class command the document redefines is shown as written, not as its class meaning.
+    const own = document(
+      "\\title{T}\n\\author{Ann\\inst{1}}\n\\maketitle",
       "llncs",
+      "\\renewcommand{\\inst}[1]{}",
     );
-    expect(lines(lncs)).toEqual(["author:Ann¹\n\nBo²", "institute:East\n\nWest"]);
-    unchanged(lncs);
+    expect(lines(own)).toEqual(["author:Ann\\inst{1}"]);
+    const city = document(
+      "\\title{T}\n\\author{Ann}\n\\affiliation{\\institution{East}\\city{Paris}}\n\\maketitle",
+      "acmart",
+      "\\renewcommand{\\city}[1]{}",
+    );
+    expect(entries(city)[1]!.pieces).toEqual([
+      { text: "\\institution{", editable: false },
+      { text: "East", editable: true },
+      { text: "}\\city{Paris}", editable: false },
+    ]);
   });
 
   it("reads only the standard fields in a class it does not know", () => {
@@ -790,17 +986,13 @@ describe("where the title block is drawn", () => {
     );
   };
 
-  it("draws the title before an abstract the class collects, and the abstract editable", () => {
-    for (const documentClass of ["amsart", "acmart", "revtex4-2"]) {
+  it("draws the title before the abstracts and keywords declared with it, all editable", () => {
+    for (const documentClass of ["amsart", "acmart", "revtex4-2", "sn-jnl"]) {
       const body =
         "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\keywords{k}\n\\maketitle\nBody.";
       const source = document(body, documentClass, "\\title{T}\n\\author{Jane}");
-      expect(order(source).slice(0, 4), documentClass).toEqual([
-        "title",
-        "latexScientific",
-        "keywords",
-        "maketitle",
-      ]);
+      const shown = order(source).filter((kind) => kind !== "latexRawBlock");
+      expect(shown.slice(0, 2), documentClass).toEqual(["title", "latexScientific"]);
       expect(
         edit(source, (doc) => {
           const run = nodes(doc).find((node) => node.text === "Summary.")!;
@@ -809,21 +1001,23 @@ describe("where the title block is drawn", () => {
         documentClass,
       ).toBe(source.replace("Summary.", "Short summary."));
     }
-    // Printed text between a collected abstract and \maketitle keeps the abstract in source.
-    const apart = document(
-      "\\begin{abstract}\nSummary.\n\\end{abstract}\n\nA preface.\n\n\\maketitle\nBody.",
-      "amsart",
-      "\\title{T}\n\\author{Jane}",
-    );
-    expect(order(apart)[0]).toBe("latexRawBlock");
-    unchanged(apart);
-    // In article the abstract prints where it stands.
-    const article = document(
-      "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\maketitle\nBody.",
-      "article",
-      "\\title{T}\n\\author{Jane}",
-    );
-    expect(order(article)[0]).not.toBe("latexRawBlock");
+    // A teaser figure or a PACS line before \maketitle changes nothing about the abstract.
+    for (const [documentClass, between] of [
+      ["acmart", "\\begin{teaserfigure}\n\\caption{Example}\n\\end{teaserfigure}"],
+      ["revtex4-2", "\\pacs{11.11}"],
+    ] as const) {
+      const source = document(
+        `\\title{T}\n\\author{Ann}\n\\begin{abstract}\nSummary.\n\\end{abstract}\n${between}\n\\maketitle\nBody.`,
+        documentClass,
+      );
+      expect(
+        edit(source, (doc) => {
+          const run = nodes(doc).find((node) => node.text === "Summary.")!;
+          run.text = "Short summary.";
+        }),
+        documentClass,
+      ).toBe(source.replace("Summary.", "Short summary."));
+    }
   });
 
   it("draws the title at \\maketitle when printed text lies between it and the declarations", () => {
@@ -901,5 +1095,17 @@ describe("two-column headers", () => {
     // A balanced header is drawn across the columns.
     const balanced = document("\\twocolumn[\nHeader\n]\n\nBody.", "article");
     expect(JSON.stringify(blocks(balanced))).toContain("fullWidthTitle");
+  });
+});
+
+describe("a hidden author left by an older version", () => {
+  it("stays as written when the active author is edited", () => {
+    const preamble = "% scient-hidden-author: Old Name\n\\title{T}\n\\author{Ann}";
+    const source = document("\\maketitle\nBody.", "article", preamble);
+    expect(
+      edit(source, (doc) => {
+        nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.author = "Annx";
+      }),
+    ).toBe(document("\\maketitle\nBody.", "article", preamble.replace("{Ann}", "{Annx}")));
   });
 });

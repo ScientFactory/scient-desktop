@@ -13,41 +13,27 @@ export interface LatexFrontMatterFields {
   readonly ownPlace: ReadonlySet<string>;
   /** Keyword environments, drawn where they stand. */
   readonly keywordEnvironments: ReadonlySet<string>;
-  /** The class prints an abstract declared before `\maketitle` in its title block. */
-  readonly collectsAbstract: boolean;
-  /** A later `\author` adds an author instead of replacing the earlier one. */
-  readonly additive: boolean;
   /** authblk: `\author[…]` and `\affil[…]` print their label as written, as a superscript. */
   readonly literalLabels: boolean;
-  /** A journal class: its own commands inside a field are locked source pieces. */
-  readonly journal: boolean;
 }
 
 interface ClassFields {
   readonly titleBlock: string;
   readonly ownPlace?: string;
   readonly keywordEnvironments?: string;
-  readonly collectsAbstract?: boolean;
-  readonly additive?: boolean;
 }
 
 const AMS: ClassFields = {
   titleBlock: "address curraddr email urladdr dedicatory thanks subjclass",
   ownPlace: "keywords",
-  collectsAbstract: true,
-  additive: true,
 };
 const REVTEX: ClassFields = {
   titleBlock: "affiliation altaffiliation noaffiliation collaboration email homepage thanks",
   ownPlace: "keywords",
-  collectsAbstract: true,
-  additive: true,
 };
 const ELSEVIER: ClassFields = {
   titleBlock: "address affiliation ead tnotetext cortext fntext",
   keywordEnvironments: "keyword",
-  collectsAbstract: true,
-  additive: true,
 };
 
 /** Known journal classes; any other class has the standard `\title`, `\author` and `\date`. */
@@ -64,12 +50,10 @@ const CLASSES: Readonly<Record<string, ClassFields>> = {
   acmart: {
     titleBlock: "subtitle affiliation email orcid authornote thanks",
     ownPlace: "keywords ccsdesc",
-    collectsAbstract: true,
-    additive: true,
   },
   llncs: { titleBlock: "subtitle institute email", ownPlace: "keywords" },
   svjour3: { titleBlock: "subtitle institute email", ownPlace: "keywords" },
-  "sn-jnl": { titleBlock: "affil email", ownPlace: "keywords", additive: true },
+  "sn-jnl": { titleBlock: "affil email", ownPlace: "keywords" },
   IEEEtran: { titleBlock: "", keywordEnvironments: "IEEEkeywords" },
 };
 
@@ -92,10 +76,7 @@ export function latexFrontMatterFields(source: string): LatexFrontMatterFields {
     titleBlock: words(`title author date ${row?.titleBlock ?? ""} ${authblk ? "affil" : ""}`),
     ownPlace: words(row?.ownPlace),
     keywordEnvironments: words(row?.keywordEnvironments),
-    collectsAbstract: row?.collectsAbstract === true,
-    additive: row?.additive === true || authblk,
     literalLabels: authblk,
-    journal: row !== null,
   };
   if (cache.size >= 8) cache.delete(cache.keys().next().value!);
   cache.set(source, fields);

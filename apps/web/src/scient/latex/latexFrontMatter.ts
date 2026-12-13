@@ -170,37 +170,6 @@ export function latexFrontMatterText(source: string, journal = false): string {
     .replace(/\uE000(\d+)\uE001/gu, (_, index: string) => held[Number(index)]!);
 }
 
-const ADDRESS_PARTS =
-  "institution|department|streetaddress|city|state|postcode|country|position|organization|addressline";
-
-/**
- * An address in parts, as acmart (`\institution{…}\city{…}`) and elsarticle
- * (`organization={…}, city={…}`) declare it, as the comma-separated line they print.
- * Display only.
- */
-export function latexAffiliationParts(source: string): string {
-  const text = latexDisplayWithoutComments(source);
-  const parts: string[] = [];
-  let found = false;
-  const keyed = new RegExp(`^\\s*(?:${ADDRESS_PARTS})\\s*=`, "u").test(text);
-  const pattern = keyed
-    ? new RegExp(`(?:${ADDRESS_PARTS})\\s*=\\s*(?=\\{)`, "gu")
-    : new RegExp(`\\\\(?:${ADDRESS_PARTS})(?![A-Za-z@])\\s*(?:\\[[^\\]]*\\]\\s*)?(?=\\{)`, "gu");
-  let rest = text;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    const argument = latexSourceArgument(text, match.index + match[0].length);
-    if (!argument) return source;
-    found = true;
-    if (argument.value.trim()) parts.push(argument.value.trim());
-    pattern.lastIndex = argument.end;
-    rest = rest.replace(text.slice(match.index, argument.end), "");
-  }
-  if (!found) return source;
-  // Anything else in the address (separators, line breaks) prints as written.
-  const remainder = rest.replace(/[,\s]+/gu, " ").trim();
-  return [...parts, ...(remainder ? [remainder] : [])].join(", ");
-}
-
 /**
  * Display text without TeX comments: a comment ends with its line break and
  * the next line's indentation, as TeX reads it. Never written back.

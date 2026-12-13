@@ -12,8 +12,9 @@ export function latexDocumentCommand(source: string, from = 0) {
   if (!match) return null;
   const name = (match[1] ?? match[2])!;
   let end = from + match[0].length;
+  // A switch has no text argument.
   if (name === "appendix" || name === "noaffiliation")
-    return { name, from: end, to: end, end, value: "", option: null };
+    return { name, from: end, to: end, end, value: "", option: null, switch: true };
   end = latexSpacesEnd(source, end);
   let option: string | null = null;
   if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {

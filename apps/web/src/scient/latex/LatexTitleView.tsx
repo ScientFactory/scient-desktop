@@ -20,6 +20,8 @@ import { focusNextFrame } from "../writing/heldKeys";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
+import type { LatexFieldPiece } from "./latexFieldPieces";
+import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
 import { LatexLanguageContext } from "./LatexLanguageContext";
 import { latexLanguageLabels } from "./latexLanguage";
 import { useGT } from "gt-react";
@@ -47,12 +49,10 @@ export function LatexTitleView({
   const [addingDate, setAddingDate] = useState(false);
   const authorEnabled = node.attrs.authorEnabled === true;
   const showAuthor = authorEnabled || addingAuthor;
-  const dateMode =
-    node.attrs.dateMode === "hidden"
-      ? "hidden"
-      : node.attrs.dateMode === "explicit"
-        ? "explicit"
-        : "automatic";
+  const dateMode = node.attrs.dateMode === "explicit" ? "explicit" : "hidden";
+  const titlePieces = (Array.isArray(node.attrs.titlePieces) ? node.attrs.titlePieces : null) as
+    | readonly LatexFieldPiece[]
+    | null;
   const frontMatter = (
     Array.isArray(node.attrs.frontMatter) ? node.attrs.frontMatter : []
   ) as readonly LatexFrontMatterEntry[];
@@ -212,34 +212,50 @@ export function LatexTitleView({
       }}
       onPointerDown={activate}
     >
-      <LatexTextField
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
-        aria-label="Document title"
-        placeholder={gt({ context: "document title placeholder" })`Title`}
-        rows={1}
-        disabled={!editable || sourceMeta?.titleEditable === false}
-        draftKey={draftKey ? `${draftKey}:title` : undefined}
-        value={String(node.attrs.title ?? "")}
-        onValueChange={(title) => updateAttributes({ title })}
-        onRemoveEmpty={removeEmptyTitle}
-      />
+      {titlePieces ? (
+        <LatexFieldPiecesView
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
+          aria-label="Document title"
+          data-title-pieces=""
+          disabled={!editable}
+          draftKey={draftKey ? `${draftKey}:title` : undefined}
+          pieces={titlePieces}
+          onPiecesChange={(pieces) =>
+            updateAttributes({
+              titlePieces: pieces,
+              title: pieces.map((piece) => piece.text).join(""),
+            })
+          }
+        />
+      ) : (
+        <LatexTextField
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
+          aria-label="Document title"
+          placeholder={gt({ context: "document title placeholder" })`Title`}
+          rows={1}
+          disabled={!editable || sourceMeta?.titleEditable === false}
+          draftKey={draftKey ? `${draftKey}:title` : undefined}
+          value={String(node.attrs.title ?? "")}
+          onValueChange={(title) => updateAttributes({ title })}
+          onRemoveEmpty={removeEmptyTitle}
+        />
+      )}
       {frontMatter.map((entry, index) => {
         const field = (
-          <LatexTextField
+          <LatexFieldPiecesView
             // oxlint-disable-next-line react/no-array-index-key -- entries are the declarations in source order; an edit never adds or removes one
             key={index}
             // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field like "Document author"; latexVisualObjectSourceRange.ts reads its index
             aria-label={`Document ${entry.name}`}
             data-front-matter={entry.name}
             data-front-matter-index={entry.index}
-            rows={1}
-            disabled={!editable || !entry.editable}
+            disabled={!editable}
             draftKey={draftKey ? `${draftKey}:front-matter:${entry.index}` : undefined}
-            value={entry.text}
-            onValueChange={(text) =>
+            pieces={entry.pieces}
+            onPiecesChange={(pieces) =>
               updateAttributes({
                 frontMatter: frontMatter.map((item, at) =>
-                  at === index ? { ...item, text } : item,
+                  at === index ? { ...item, pieces } : item,
                 ),
               })
             }

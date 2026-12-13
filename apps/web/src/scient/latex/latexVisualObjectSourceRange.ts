@@ -121,7 +121,8 @@ export function latexVisualObjectSourceRange(
           : label === "Document date"
             ? "date"
             : null;
-    if (title && node.attrs?.kind === "title") {
+    // A field of pieces holds only part of its declaration: nothing maps it by its label.
+    if (title && node.attrs?.kind === "title" && !field.closest(".scient-latex-field-pieces")) {
       const declaration = latexTitleDeclarations(documentSource).get(title);
       if (!declaration) return null;
       source = documentSource;
