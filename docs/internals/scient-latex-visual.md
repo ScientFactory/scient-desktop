@@ -578,12 +578,23 @@ spaces keeps the older path, where Enter takes the space. A block inserted
 after another (`latexBlockInsertion`) goes after that block's closing line and
 its trailing comment and keeps the following gap.
 
-A new empty top-level paragraph is pending: `latexPendingParagraphs` tells it
-from an authored empty paragraph (an authored `\par` keeps its source id) and
-every write path drops it, so the source gains nothing until it has text, and
-then only the separator and the text. Each reprojection puts it back after the
-block it followed (`withLatexPendingParagraphs`), which carries it through Undo
-and outside source changes; a lost anchor drops it. Projection block lookups by
+A paragraph is pending only when Enter made it (`latexPendingMarks`): the mark is
+set when a split adds an empty textblock or leaving a list lifts one out, moves
+with its node through every transaction, and is computed once per document, so
+the source guard (a filterTransaction) reads it before the plugin applies. A
+paragraph the user empties is a deletion. Pending paragraphs are found at any
+depth except in a list item; every write path drops them, so the source gains
+nothing until one has text, and then only a blank line and the text after the
+block before it (`latexBlockInsertion`, beside any block). Each reprojection puts
+them back (`withLatexPendingParagraphs`): the boundary is held by the
+neighbours' source mapped through the change between revisions, after the block
+before while its end survives, else before the block after; nested, the index
+holds while its container does. Enter with only spaces after the caret is Enter
+at the end. `latexRestoredBytes` remembers the source states the editor's own
+writes produced, forgetting them on an outside change; when a planned write
+leaves a paragraph, heading or quote, or a gap between two such neighbours, with
+remembered content and touched it, the remembered bytes are written. It wraps
+the structural planner and the typing worker's conversion. Projection block lookups by
 live index go through `projectedBlockAt`, which skips pending paragraphs. Joining two paragraphs uses
 `exactlyJoinedParagraphs`: when the joined content is exactly the two inline
 sequences, it removes one blank line (or nothing) between them and keeps the
