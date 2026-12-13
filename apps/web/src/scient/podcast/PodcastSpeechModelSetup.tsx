@@ -3,7 +3,6 @@ import { KOKORO_WEIGHTS } from "@t3tools/shared/kokoroAssets";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
-import { Button } from "~/components/ui/button";
 import type { PodcastRequest } from "./podcastModels";
 
 type SpeechModel = PodcastRequest["speech"];
@@ -34,7 +33,7 @@ const modelIds = Object.keys(KOKORO_WEIGHTS) as SpeechModel[];
 
 const modelUrl = (model: LocalNarrationDownload) => `/_scient/podcast-assets/models/${model}`;
 
-export async function readPodcastModelStatus(model: LocalNarrationDownload, signal?: AbortSignal) {
+async function readPodcastModelStatus(model: LocalNarrationDownload, signal?: AbortSignal) {
   const response = await fetch(modelUrl(model), { cache: "no-store", signal: signal ?? null });
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
     throw new Error("Scient could not check the speech model.");
@@ -65,10 +64,6 @@ async function changePodcastModel(
   window.dispatchEvent(new Event(modelChanges));
 }
 
-export function downloadPodcastModel(model: SpeechModel, signal?: AbortSignal) {
-  return changePodcastModel(model, "POST", signal);
-}
-
 export function downloadPhononVoice(voice: PhononPodcastVoice, signal?: AbortSignal) {
   return changePodcastModel(`phonon/${voice}`, "POST", signal);
 }
@@ -89,7 +84,8 @@ function useInstalledModels<T extends ModelId>(models: readonly T[]) {
     const controller = new AbortController();
     let revision = 0;
     const refresh = async () => {
-      const request = ++revision;
+      revision += 1;
+      const request = revision;
       const statuses = await Promise.allSettled(
         models.map((model) => readPodcastModelStatus(model, controller.signal)),
       );
@@ -169,9 +165,8 @@ export function usePodcastModelSetup(
       await onRemoved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not remove the speech model.`);
-    } finally {
-      setRemoving(false);
     }
+    setRemoving(false);
   };
 
   return { status, downloading, removing, error, download, remove };
@@ -180,32 +175,4 @@ export function usePodcastModelSetup(
 export function useInstalledPhononVoices() {
   const { status } = usePodcastModelSetup("phonon");
   return status?.voices ?? [];
-}
-
-export function PodcastSpeechModelSetup({ model }: { model: ModelId }) {
-  const gt = useGT();
-  const { status, downloading, error, download } = usePodcastModelSetup(model);
-  if (status?.ready && !downloading) return null;
-  if (downloading || status?.downloading) {
-    return (
-      <span role="status" className="text-sm text-muted-foreground">
-        {status
-          ? gt`Downloading · ${{ installed: status.installed }} of ${{ total: status.total }} files`
-          : gt`Starting download…`}
-      </span>
-    );
-  }
-  if (!status && !error) return null;
-  return (
-    <div className="grid justify-items-start gap-1">
-      <Button type="button" size="sm" variant="outline" onClick={() => void download()}>
-        {error ? gt`Retry download` : gt`Download model`}
-      </Button>
-      {error && (
-        <span role="alert" className="text-sm text-destructive">
-          {error}
-        </span>
-      )}
-    </div>
-  );
 }

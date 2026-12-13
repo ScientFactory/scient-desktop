@@ -51,7 +51,7 @@ export function usePhononProvider(environmentId: EnvironmentId | null | undefine
     : undefined;
 }
 
-export function useAgentPhononVoices(
+function useAgentPhononVoices(
   environmentId: EnvironmentId | null | undefined,
 ): readonly PhononPodcastVoice[] {
   return usePhononProvider(environmentId) ? DEFAULT_PHONON_PODCAST_VOICES : [];

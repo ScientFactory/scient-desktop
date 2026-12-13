@@ -4,7 +4,7 @@ import {
   type EpisodeSettings,
 } from "./podcastVersions";
 
-export type PodcastWritingSource = { name: string; text: string };
+type PodcastWritingSource = { name: string; text: string };
 type Source = PodcastWritingSource & { id: string };
 const sectionEvidenceLimit = 32_000;
 const excerptSize = 2_400;

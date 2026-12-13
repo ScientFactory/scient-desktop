@@ -193,18 +193,18 @@ function VoiceCatalog<T extends string>({
     setInstallation({ voice });
     try {
       await download(voice, AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]));
-      if (controller.signal.aborted) return;
-      setVoices((current) => [...new Set([...current, ...voices, voice])]);
-      setInstallation(undefined);
+      if (!controller.signal.aborted) {
+        setVoices((current) => [...new Set([...current, ...voices, voice])]);
+        setInstallation(undefined);
+      }
     } catch (cause) {
       if (!controller.signal.aborted)
         setInstallation({
           voice,
           error: cause instanceof Error ? cause.message : gt`Could not download this voice.`,
         });
-    } finally {
-      installer.current = null;
     }
+    installer.current = null;
   }
 
   const query = search.trim().toLowerCase();

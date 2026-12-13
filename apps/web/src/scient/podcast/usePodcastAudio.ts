@@ -39,7 +39,11 @@ import {
   useInstalledPodcastModels,
 } from "./PodcastSpeechModelSetup";
 import { formatPodcastDocument } from "./podcastDocument";
-import type { LocalPodcastNarrator, PodcastOpening } from "./renderLocalPodcast";
+import {
+  renderLocalPodcast,
+  type LocalPodcastNarrator,
+  type PodcastOpening,
+} from "./renderLocalPodcast";
 import {
   podcastCloudProviderNames,
   podcastGrokInstance,
@@ -59,7 +63,7 @@ import {
   type PodcastJobClient,
 } from "./podcastEpisodeJobs";
 
-export const narratePassage = createEnvironmentRpcCommand(connectionAtomRuntime, {
+const narratePassage = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "voice:narrate",
   tag: WS_METHODS.voiceNarrate,
   concurrency: { mode: "parallel" },
@@ -374,85 +378,85 @@ export function usePodcastAudio({
       const releaseProject = watchProject(environmentId, projectId, client);
       let previewUrl: string | undefined;
       nextEntry.store.setState({ local: { controller }, requestError: undefined });
-      void (async () => {
-        try {
-          const { renderLocalPodcast } = await import("./renderLocalPodcast");
-          const finalTranscript = opening
-            ? opening.remainder.then((remainder) =>
-                formatPodcastDocument({ ...next, script: next.script + "\n\n" + remainder }),
-              )
-            : Promise.resolve(contents);
-          const saved = finalTranscript.then(async (complete) => {
-            await saveLocalScript(next.stem, complete, controller.signal);
-            return complete;
-          });
-          if (!opening) await saved;
-          const rendering = renderLocalPodcast(
-            localNarrator,
-            next.script,
-            next.settings,
-            controller.signal,
-            (completed, total) => {
+      const renderAndPublish = async () => {
+        const finalTranscript = opening
+          ? opening.remainder.then((remainder) =>
+              formatPodcastDocument({ ...next, script: next.script + "\n\n" + remainder }),
+            )
+          : Promise.resolve(contents);
+        const saved = finalTranscript.then(async (complete) => {
+          await saveLocalScript(next.stem, complete, controller.signal);
+          return complete;
+        });
+        if (!opening) await saved;
+        const rendering = renderLocalPodcast(
+          localNarrator,
+          next.script,
+          next.settings,
+          controller.signal,
+          (completed, total) => {
+            nextEntry.store.setState({
+              local: {
+                ...nextEntry.store.getState().local,
+                controller,
+                ...(total === undefined ? {} : { progress: { completed, total } }),
+              },
+            });
+          },
+          opening && {
+            remainder: opening.remainder,
+            prepared: opening.prepared,
+            onPreview: (audio) => {
+              if (controller.signal.aborted) return;
+              previewUrl = URL.createObjectURL(new Blob([audio], { type: "audio/mpeg" }));
               nextEntry.store.setState({
-                local: {
-                  ...nextEntry.store.getState().local,
-                  controller,
-                  ...(total === undefined ? {} : { progress: { completed, total } }),
-                },
+                local: { ...nextEntry.store.getState().local, controller, previewUrl },
               });
             },
-            opening && {
-              remainder: opening.remainder,
-              prepared: opening.prepared,
-              onPreview: (audio) => {
-                if (controller.signal.aborted) return;
-                previewUrl = URL.createObjectURL(new Blob([audio], { type: "audio/mpeg" }));
-                nextEntry.store.setState({
-                  local: { ...nextEntry.store.getState().local, controller, previewUrl },
-                });
-              },
+          },
+        );
+        const [audioResult, transcriptResult] = await Promise.allSettled([rendering, saved]);
+        controller.signal.throwIfAborted();
+        if (transcriptResult.status === "rejected") throw transcriptResult.reason;
+        if (audioResult.status === "rejected") throw audioResult.reason;
+        const rendered = audioResult.value;
+        await sendPodcastJob(
+          nextKey,
+          nextEntry,
+          client,
+          {
+            action: "publish-local",
+            projectId,
+            stem: next.stem,
+            ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
+            narrator: {
+              provider: "desktop",
+              engineId: rendered.engineId,
+              language: next.settings.language,
+              dual: next.settings.hosts === 2,
+              voices: rendered.voices,
             },
-          );
-          const [audioResult, transcriptResult] = await Promise.allSettled([rendering, saved]);
-          controller.signal.throwIfAborted();
-          if (transcriptResult.status === "rejected") throw transcriptResult.reason;
-          if (audioResult.status === "rejected") throw audioResult.reason;
-          const rendered = audioResult.value;
-          await sendPodcastJob(
-            nextKey,
-            nextEntry,
-            client,
-            {
-              action: "publish-local",
-              projectId,
-              stem: next.stem,
-              ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
-              narrator: {
-                provider: "desktop",
-                engineId: rendered.engineId,
-                language: next.settings.language,
-                dual: next.settings.hosts === 2,
-                voices: rendered.voices,
-              },
-              transcript: transcriptResult.value,
-              audio: rendered.mp3,
-            },
-            gt`The project did not save the narration.`,
-          );
-        } catch (error) {
+            transcript: transcriptResult.value,
+            audio: rendered.mp3,
+          },
+          gt`The project did not save the narration.`,
+        );
+      };
+      void renderAndPublish()
+        .catch((error: unknown) => {
           if (!controller.signal.aborted) {
             nextEntry.store.setState({
               checked: true,
               requestError: error instanceof Error ? error.message : String(error),
             });
           }
-        } finally {
+        })
+        .finally(() => {
           if (previewUrl) URL.revokeObjectURL(previewUrl);
           nextEntry.store.setState({ local: undefined });
           releaseProject();
           releaseEpisode();
-        }
-      })();
+        });
     };
     const { settings } = next;
     const extraPhononVoice = [settings.phononVoice, settings.secondPhononVoice].some(

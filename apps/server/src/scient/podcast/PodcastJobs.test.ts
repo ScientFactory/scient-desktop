@@ -295,7 +295,7 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       });
       expect(yield* project.until("ready")).toMatchObject({ jobId: started?.jobId });
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
-      expect(yield* test.fs.readFile(test.audioPath)).toEqual(test.audio);
+      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
       expect(test.calls()).toBe(0);
       expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
     }),

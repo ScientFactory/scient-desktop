@@ -76,6 +76,7 @@ import {
   useThreadPodcastDraft,
 } from "./threadPodcastDraft";
 import { usePodcastAudio } from "./usePodcastAudio";
+import { openLocalPodcastVoice } from "./renderLocalPodcast";
 import {
   PHONON_VOICES,
   useDesktopPodcastVoices,
@@ -279,9 +280,7 @@ export function ThreadPodcastComposer({
     let overlapping = false;
     const localOverlap = desktopModel === "chatterbox" && !reviewFirst && audio.canGenerate;
     const prepared = localOverlap
-      ? import("./renderLocalPodcast")
-          .then(({ openLocalPodcastVoice }) => openLocalPodcastVoice("chatterbox", writing.signal))
-          .catch(() => null)
+      ? openLocalPodcastVoice("chatterbox", writing.signal).catch(() => null)
       : undefined;
     const writeScript = async (): Promise<PodcastVersion> => {
       const { evidence, report } = await readSources(sources, writing.signal);
@@ -431,9 +430,8 @@ export function ThreadPodcastComposer({
           },
         },
       });
-    } finally {
-      if (!overlapping) void prepared?.then((voice) => voice?.dispose());
     }
+    if (!overlapping) void prepared?.then((voice) => voice?.dispose());
   }
   const hasInput = Boolean(
     title.trim() ||

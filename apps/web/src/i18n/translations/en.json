@@ -37037,7 +37037,6 @@
   "0bf02b7a1346c0b8": "Couldn’t download the speech model.",
   "e87a6a36c0f1bd9c": "Could not remove the speech model.",
   "0c9f8d90e197fc57": ["Downloading · ", ["installed"], " of ", ["total"], " files"],
-  "ce27ece97b36fefe": "Retry download",
   "6a93d4c571518087": "Add voices to the podcast picker. Keep at least one voice per language.",
   "7b2e010fde73271a": "Add voices to the podcast picker. Two-speaker episodes require two enabled voices.",
   "71de610ac902ad23": "Preview any voice. The first voice download also installs the shared Phonon model (about 65 MB).",
