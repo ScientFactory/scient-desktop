@@ -582,6 +582,9 @@ let reading: {
   body: string;
   settings?: ReturnType<typeof literalSettings>;
   bodySettings?: ReturnType<typeof bodySettings>;
+  /** The source whose text from `offset` on is `body`, and where in `body` code is read. */
+  origin?: { source: string; offset: number };
+  place?: number;
 } | null = null;
 
 /**
@@ -589,9 +592,14 @@ let reading: {
  * `body` before the code, as if it held there, since groups in the body are not followed.
  * An outer read keeps its own settings.
  */
-export function withLatexLiteralSettings<T>(preamble: string, body: string, read: () => T): T {
+export function withLatexLiteralSettings<T>(
+  preamble: string,
+  body: string,
+  read: () => T,
+  origin?: { source: string; offset: number },
+): T {
   if (reading) return read();
-  reading = { preamble, body };
+  reading = { preamble, body, ...(origin ? { origin } : {}) };
   try {
     return read();
   } finally {
@@ -599,11 +607,23 @@ export function withLatexLiteralSettings<T>(preamble: string, body: string, read
   }
 }
 
+/** Reads code that ends by `to` in `source`: only body settings before `to` count for it. */
+export function withLatexLiteralPlace<T>(source: string, to: number, read: () => T): T {
+  const context = reading;
+  if (context?.origin?.source !== source || context.place !== undefined) return read();
+  context.place = to - context.origin.offset;
+  try {
+    return read();
+  } finally {
+    delete context.place;
+  }
+}
+
 /**
  * How code must be shown: "source" when it prints only some of its lines, "locked" when TeX
  * is active in it or the settings in force cannot be read, else null. Local options, the
- * document's defaults (minted ones for the code's language too) and listings styles count.
- * Settings in the body count before `raw`'s last place there, all of them when it is not found.
+ * document's defaults (minted ones for the code's language too) and body settings before the
+ * code's place (else `raw`'s last place; else all of them) count.
  */
 function literalState(
   family: "listings" | "fancyvrb" | "minted",
@@ -617,7 +637,7 @@ function literalState(
   const preamble = context
     ? (context.settings ??= literalSettings(context.preamble))
     : literalSettings("");
-  const place = context && raw ? context.body.lastIndexOf(raw) : -1;
+  const place = context?.place ?? (context && raw ? context.body.lastIndexOf(raw) : -1);
   const layers = [
     preamble,
     ...(context ? (context.bodySettings ??= bodySettings(context.body)) : [])

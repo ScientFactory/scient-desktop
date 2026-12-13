@@ -440,6 +440,25 @@ describe("review findings", () => {
     lockedCode(source, (content) => content.content![2]!);
   });
 
+  // Re-check R12: identical listings on either side of a setting are read where each stands.
+  it.each([
+    ["\\lstset{escapechar=@}", ""],
+    ["\\lstset{style=demo}", "\\lstdefinestyle{demo}{escapechar=@}"],
+  ])("scopes %s to the identical listing after it", (setting, preamble) => {
+    const code = "\\begin{lstlisting}\n@\\textbf{hi}@\n\\end{lstlisting}";
+    const source = document(
+      `${code}\n\n${setting}\n\n${code}`,
+      `\\usepackage{listings}\n${preamble}`,
+    );
+    expect(codeBlock(project(source).content).attrs!.sourceMeta.codeLocked).toBeUndefined();
+    expect(
+      save(source, (content) => {
+        codeBlock(content).attrs!.body = "bye";
+      }),
+    ).toBe(source.replace("@\\textbf{hi}@", "bye"));
+    lockedCode(source, (content) => content.content![2]!);
+  });
+
   // Re-check R7: a macro that sets options or selects a style, through another macro too.
   it.each([
     ["\\newcommand{\\activate}{\\lstset{style=demo}}", "\\activate"],

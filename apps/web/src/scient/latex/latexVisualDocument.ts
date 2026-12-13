@@ -202,6 +202,7 @@ import {
   latexLiteralFileInput,
   latexLiteralObject,
   latexLiteralBlockState,
+  withLatexLiteralPlace,
   withLatexLiteralSettings,
   latexVerbatimPresentation,
   LATEX_LITERAL_BLOCK_ENVIRONMENTS,
@@ -7227,6 +7228,7 @@ export function projectLatexVisualDocument(
         setup.math.packages.preamble,
         literalSettingsBody(source, typeof root === "string" ? root : null),
         () => projectWithSetup(source, depth, setup),
+        root === source ? { source, offset: latexPreambleEnd(source) } : undefined,
       ),
     ),
   );
@@ -7423,7 +7425,9 @@ function projectWithSetup(
         rawEnd = cursor + raw.length;
       } else if (followingSyntax) dynamicSyntax = true;
     }
-    let classified = dynamicSyntax ? null : classifyBlock(raw, depth, blockSetup);
+    // Code settings in the body count for this block's code up to its end.
+    const atPlace = <T>(read: () => T) => withLatexLiteralPlace(source, to, read);
+    let classified = dynamicSyntax ? null : atPlace(() => classifyBlock(raw, depth, blockSetup));
     // A use of a body definition stays only inside an exact source piece.
     const opaqueUse =
       !dynamicSyntax &&
@@ -7445,7 +7449,7 @@ function projectWithSetup(
       !dynamicSyntax &&
       !opaqueUse &&
       !(environment && setup.declarations.unsupported.has(environment))
-        ? parseRichPreview(raw, source, blockSetup)
+        ? atPlace(() => parseRichPreview(raw, source, blockSetup))
         : null;
     const preview = candidate?.attrs?.editable === true ? candidate : null;
     const container =
@@ -7453,7 +7457,7 @@ function projectWithSetup(
       candidate === null &&
       !dynamicSyntax &&
       !(environment && blockSetup.opaque?.commands?.has(environment))
-        ? parseEnvironmentContainer(raw, depth, blockSetup)
+        ? atPlace(() => parseEnvironmentContainer(raw, depth, blockSetup))
         : null;
     // A bare switch in front of content that would otherwise open as source stays a small
     // protected piece; what follows it is projected on its own.
