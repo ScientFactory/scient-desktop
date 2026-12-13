@@ -143,6 +143,7 @@ import {
   latexInlineWrapper,
   latexItemOpeningEnd,
   latexItemSpecificationEnd,
+  latexListOverlayShown,
   latexInlineWrapperMark,
   latexInlineWrapperSource,
   parseLatexBeamerBlock,
@@ -2059,8 +2060,11 @@ function parseList(
   const environment = exam?.kind ?? opening![1]!;
   const optionRange = exam ? null : optionalArgumentRange(source, opening![0].length);
   const options = parseLatexListOptions(optionRange?.source ?? "");
+  // Beamer's default overlay for the items (`[<+->]`) must leave them printed in this mode.
+  const overlay = /^\s*</u.test(optionRange?.source ?? "");
   if (
     !options ||
+    (overlay && !latexListOverlayShown(optionRange!.source, setup.beamer)) ||
     (environment === "enumerate"
       ? options.label !== null && !latexListLabelPresentation(options.label)
       : (options.label !== null && latexListBullet(options.label) === null) ||

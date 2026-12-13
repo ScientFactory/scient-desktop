@@ -307,6 +307,14 @@ function latexOverlayModeVisibility(spec: string, mode: string): "shown" | "hidd
   return hidden || bare ? "hidden" : "shown";
 }
 
+/**
+ * Whether a list's default overlay specification (`[<+->]`) leaves its items printed in the
+ * deck's mode: it applies to every item without one of its own.
+ */
+export function latexListOverlayShown(spec: string, beamer: LatexBeamerSetup): boolean {
+  return beamer.enabled && latexOverlayModeVisibility(spec.trim(), beamer.mode) === "shown";
+}
+
 /** Whether every overlay specification in `head` prints in the deck's mode. */
 function shownInMode(head: string, beamer: LatexBeamerSetup): boolean {
   return [...head.matchAll(/<[^<>{}\r\n]*>/gu)].every(

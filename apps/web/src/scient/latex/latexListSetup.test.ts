@@ -161,6 +161,35 @@ describe("Beamer lists", () => {
       );
   });
 
+  it("keeps a list in source when its default overlay leaves the items out of the slides", () => {
+    for (const option of ["<article>", "<beamer:0>", "<0>", "<beamer:1| article>"]) {
+      const source = deck(`\\begin{enumerate}[${option}]\n\\item hidden\n\\end{enumerate}`);
+      const all = projectLatexVisualDocument(source).content.content!.flatMap(nodes);
+      expect(
+        all.some((node) => node.type === "orderedList"),
+        option,
+      ).toBe(false);
+      const projection = projectLatexVisualDocument(source);
+      expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+        source,
+      );
+    }
+    // A specification for another mode only leaves the slides' items in place.
+    const handout = deck("\\begin{enumerate}[<handout:0>]\n\\item shown\n\\end{enumerate}");
+    expect(
+      projectLatexVisualDocument(handout)
+        .content.content!.flatMap(nodes)
+        .some((node) => node.type === "orderedList"),
+    ).toBe(true);
+    // Outside a Beamer document an overlay is not a list option.
+    const article = `\\documentclass{article}\n\\begin{document}\n\\begin{itemize}[<+->]\n\\item A.\n\\end{itemize}\n\\end{document}\n`;
+    expect(
+      projectLatexVisualDocument(article)
+        .content.content!.flatMap(nodes)
+        .some((node) => node.type === "bulletList"),
+    ).toBe(false);
+  });
+
   it("refuses a numbering change to an overlay option", () => {
     const source = deck("\\begin{enumerate}[<+->]\n\\item A.\n\\end{enumerate}");
     expect(
