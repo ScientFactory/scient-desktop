@@ -748,6 +748,36 @@ describe("retiring the project's recovery copy", () => {
     ).toHaveLength(0);
   });
 
+  it("confirms a reference without saving another file's draft it does not prove it reads", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: `\input{a}` inside an import may read x/a.tex or a.tex, so neither is
+    // shown, and a draft of a.tex in another tab is not the reference's to publish.
+    disk.set(path, {
+      source: tex(
+        "\\import{x/}{b}\n\\begin{thebibliography}{99}\n\\bibitem{known} Entry\n\\end{thebibliography}",
+      ).replace("\\begin{document}", "\\usepackage{import}\n\\begin{document}"),
+      revision: "r1",
+    });
+    disk.set("x/b.tex", { source: "\\input{a}\n", revision: "b1" });
+    disk.set("x/a.tex", { source: "Inner.\n", revision: "x1" });
+    disk.set("a.tex", { source: "Outer.\n", revision: "a1" });
+    const selected = acquire(path);
+    const candidate = acquire("a.tex");
+    await mount(_fixture, <Surface lease={selected} />);
+    await settle(20);
+    await act(() => candidate.change("Outer, edited.\n", 0));
+    let flushed!: Promise<boolean>;
+    await act(() => {
+      flushed = visual.props!.flushReferenceEdits();
+    });
+    expect(await flushed).toBe(false);
+    expect(writePaths).toEqual([]);
+    expect(disk.get("a.tex")!.source).toBe("Outer.\n");
+  });
+
   it("keeps it when a second view opens while the file's session still has that source unsaved", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -1403,6 +1433,28 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.source).toBe(root);
     expect(visual.props?.disabled).toBe(false);
     expect(visual.props?.sourceError).toBeNull();
+  });
+
+  it("keeps the includes in place when a package of the document may not be read", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: the package may set a search path, so `\input{a}` may not be a.tex.
+    const root = tex("Before.\n\n\\input{a}").replace(
+      "\\begin{document}",
+      "\\usepackage{notes}\n\\begin{document}",
+    );
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("notes.sty", { source: "\\def\\input@path{{shared/}}\n", revision: "n1" });
+    disk.set("a.tex", { source: "Wrong.\n", revision: "a1" });
+    disk.set("shared/a.tex", { source: "Right.\n", revision: "s1" });
+    denied.add("notes.sty");
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    await settle(20);
+    expect(visual.props?.source).toContain("\\input{a}");
+    expect(visual.props?.source).not.toMatch(/Wrong\.|Right\./u);
   });
 
   it("still saves and builds after an include is removed", async () => {

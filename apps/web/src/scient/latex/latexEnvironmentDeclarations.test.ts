@@ -22,13 +22,14 @@ describe("theorem-like declarations Visual reads", () => {
     expect(environments.get("remark")).toMatchObject({ style: "remark", counter: null });
   });
 
-  it("reads TeX's own and \\newif conditions as conditions, whatever follows them", () => {
+  it("reads every \\if… name as a condition, whatever follows it", () => {
     const { environments } = declarations(
       "\\iffalse{}\\newtheorem{claim}{Claim}\\fi\n\\newif\\ifdraft\n\\ifdraft{}\\newtheorem{note}{Note}\\fi\n\\ifthenelse{\\boolean{x}}{}{}\\newtheorem{fact}{Fact}",
     );
     expect(environments.has("claim")).toBe(false);
     expect(environments.has("note")).toBe(false);
-    expect(environments.get("fact")).toMatchObject({ title: "Fact" });
+    // A name does not show whether `\ifthenelse` takes its branches as arguments.
+    expect(environments.has("fact")).toBe(false);
   });
 
   it("reads past a closed \\loop and not past an unclosed one", () => {
@@ -128,8 +129,8 @@ describe("theorem-like declarations Visual reads", () => {
     expect(unsupported.has("draft")).toBe(true);
     expect(unsupported.has("fancy")).toBe(true);
     expect(environments.has("late")).toBe(false);
-    // An argument-taking `\if…` macro is not an open condition.
-    expect(environments.get("after")).toMatchObject({ title: "After" });
+    // An `\if…` macro may be a condition still open: what follows it is not read.
+    expect(environments.has("after")).toBe(false);
   });
 });
 

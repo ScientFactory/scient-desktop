@@ -2,6 +2,7 @@ import {
   assembleVisualProject,
   latexPathDirectory,
   resolveLatexPath,
+  type VisualProjectAssemblyOptions,
   type VisualProjectDocument,
   type VisualProjectFile,
 } from "./latexProjectVisual";
@@ -26,11 +27,21 @@ export interface VisualProjectContext {
   readonly missing: readonly string[];
   /** Files looked for and known not to be there; one created later changes the context. */
   readonly absent: readonly string[];
+  /**
+   * Local packages and classes loaded for certain: by a literal statement outside every group
+   * and condition, in the document's own preamble or in a package loaded so. A save may write
+   * them.
+   */
+  readonly owned: readonly string[];
+  /**
+   * A package or class loaded, or the main document a subfile is read with, may change how
+   * TeX finds inputs: it could not be read, it reads files of its own, or it shows a sign.
+   */
+  readonly changesIncludes: boolean;
 }
 
 const PACKAGE_LIMIT = 64;
-const LOADS =
-  /\\(usepackage|RequirePackage|documentclass|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/gu;
+const LOADS = new Set(["usepackage", "RequirePackage", "LoadClass", "documentclass"]);
 
 // How a class built on exam prints points, labels and answers; some take no argument.
 const EXAM_SETTINGS = [
@@ -81,9 +92,6 @@ const PACKAGE_DECLARATIONS = new Set([
   "def",
   "DeclareMathOperator",
   "numberwithin",
-  "usepackage",
-  "RequirePackage",
-  "LoadClass",
   "PassOptionsToClass",
   ...EXAM_SETTINGS,
 ]);
@@ -209,6 +217,13 @@ function optionDeclaration(statement: string, certain: boolean): string {
 }
 
 /**
+ * Read a load statement where it stands: the text to place after it, the declarations of the
+ * files it loads. `names` is null when they are not literal; `certain` when the statement is made
+ * outside every group and condition.
+ */
+type LoadAt = (command: string, names: string | null, certain: boolean) => string;
+
+/**
  * The declarations of a package or class Visual can read, as preamble text: each made at the
  * top level and unconditionally, in order; the rest is package code Visual never runs.
  * `declared` holds what earlier files declared, in load order, so a later change to it counts.
@@ -217,8 +232,24 @@ export function readablePackageDeclarations(
   text: string,
   declared: Set<string> = new Set(),
 ): string {
+  return readDeclarations(text, declared, false);
+}
+
+/**
+ * Read `text` in order, a package's or the document's own (`own`: kept whole), noting what it
+ * declares. Each package it loads is read at its load statement, so what it declares is known
+ * to the statements after it.
+ */
+function readDeclarations(
+  text: string,
+  declared: Set<string>,
+  own: boolean,
+  load: LoadAt = () => "",
+): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
+  let ownText = "";
+  let cursor = 0;
   const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
   let depth = 0;
   let conditional = 0;
@@ -256,14 +287,20 @@ export function readablePackageDeclarations(
       conditional = Math.max(0, conditional - 1);
       continue;
     }
-    if (depth === 0 && conditional === 0 && name === "endinput") {
+    if (!own && depth === 0 && conditional === 0 && name === "endinput") {
       // TeX reads the rest of this line, then stops reading the file.
       const lineEnd = clean.slice(after).search(/[\r\n]/u);
       if (lineEnd < 0) break;
       stop = Math.min(stop, after + lineEnd);
       continue;
     }
-    if (!PACKAGE_DECLARATIONS.has(name) && !TOUCHES.has(name) && name !== "DeclareOption") continue;
+    if (
+      !PACKAGE_DECLARATIONS.has(name) &&
+      !TOUCHES.has(name) &&
+      !LOADS.has(name) &&
+      name !== "DeclareOption"
+    )
+      continue;
     // The command, an optional star, a defined name and its bracket and brace groups.
     let end = after;
     const star = /^\s*\*/u.exec(clean.slice(end, end + 64));
@@ -292,6 +329,18 @@ export function readablePackageDeclarations(
     // An exam setting such as `\printanswers` takes no argument.
     const certain =
       depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
+    if (LOADS.has(name)) {
+      const names = /^\\[A-Za-z]+\s*(?:\[[^\]]*\]\s*)?\{([^{}\\]*)\}/u.exec(statement)?.[1] ?? null;
+      const inserted = load(name, names, certain);
+      if (own) {
+        ownText += text.slice(cursor, end) + inserted;
+        cursor = end;
+      } else {
+        if (certain && name !== "documentclass") kept.push(statement);
+        if (inserted) kept.push(inserted.replace(/\n$/u, ""));
+      }
+      continue;
+    }
     if (
       certain &&
       PACKAGE_DECLARATIONS.has(name) &&
@@ -344,51 +393,51 @@ export function readablePackageDeclarations(
     if (certain && name !== "let") kept.push(statement);
     else kept.push(...invalidated.map(unknownDeclaration));
   }
+  if (own) return ownText + text.slice(cursor);
   return kept.join("\n") + (kept.length ? "\n" : "");
-}
-
-/** A relative TeX path from one workspace directory to a workspace file. */
-function relativeTexPath(from: string, to: string): string {
-  const base = from.split("/").filter(Boolean);
-  const target = to.split("/");
-  let shared = 0;
-  while (shared < base.length && shared < target.length - 1 && base[shared] === target[shared])
-    shared++;
-  return [...base.slice(shared).map(() => ".."), ...target.slice(shared)].join("/");
 }
 
 /**
  * The project context of an assembled document: what a subfile's main document declares, and
- * what local `.sty` and `.cls` files loaded by `\usepackage`, `\RequirePackage` or
- * `\documentclass` declare. The context only adds declarations; the document's own text and
- * every edit stay with the assembled document.
+ * what local `.sty` and `.cls` files loaded by `\usepackage`, `\RequirePackage`, `\LoadClass` or
+ * `\documentclass` declare, each read where it is loaded. The context only adds declarations;
+ * the document's own text and every edit stay with the assembled document.
  */
 export function visualProjectContext(
   root: string,
   document: VisualProjectDocument,
   files: ReadonlyMap<string, VisualProjectFile>,
-  options: { readonly absent?: { has(path: string): boolean } } = {},
+  options: Pick<VisualProjectAssemblyOptions, "absent" | "unreadable"> = {},
 ): VisualProjectContext {
-  const none: VisualProjectContext = {
-    setupSource: document.source,
-    paths: [],
-    missing: [],
-    absent: [],
-  };
   const boundary = latexDocumentBoundary(document.source);
-  if (!boundary) return none;
+  if (!boundary)
+    return {
+      setupSource: document.source,
+      paths: [],
+      missing: [],
+      absent: [],
+      owned: [],
+      changesIncludes: false,
+    };
   const preambleEnd = latexPreambleEnd(document.source);
   const rootDirectory = latexPathDirectory(root);
   const directories = [rootDirectory];
+  const paths = new Set<string>();
   const missing = new Set<string>();
   const absent = new Set<string>();
-  const known = (path: string) => files.has(path) || options.absent?.has(path) === true;
+  const owned = new Set<string>();
+  let changesIncludes = false;
   /** The first candidate that exists; unknown candidates before it are read first. */
   const find = (candidates: readonly (string | null)[]): string | null => {
     for (const candidate of candidates) {
       if (candidate === null) continue;
-      if (files.has(candidate)) return candidate;
-      if (!known(candidate)) {
+      if (files.has(candidate) && !files.get(candidate)!.truncated) return candidate;
+      if (files.has(candidate) || options.unreadable?.has(candidate)) {
+        // There, and not read whole: what it does is not known.
+        changesIncludes = true;
+        return null;
+      }
+      if (!options.absent?.has(candidate)) {
         missing.add(candidate);
         return null;
       }
@@ -397,7 +446,6 @@ export function visualProjectContext(
     return null;
   };
   let prefix = "";
-  let mainPath: string | null = null;
   let ownPreamble = document.source.slice(0, preambleEnd);
   // A subfile is compiled with its main document's preamble, from the subfile's directory.
   const masked = maskLatexSource(ownPreamble, { literals: true });
@@ -412,32 +460,59 @@ export function visualProjectContext(
             resolveLatexPath(rootDirectory, mainName),
           ],
     );
-    const mainSource = main === null ? undefined : files.get(main)?.contents;
-    if (main !== null && mainSource !== undefined && main !== root) {
-      mainPath = main;
+    if (main !== null && main !== root) {
+      paths.add(main);
       directories.push(latexPathDirectory(main));
-      prefix = mainSource.slice(0, latexPreambleEnd(mainSource));
+      // The main preamble with the files it inputs, read as TeX reads it for this subfile.
+      const mainSource = files.get(main)!.contents;
+      const setupPath = `${rootDirectory ? `${rootDirectory}/` : ""}\u0000main-preamble.tex`;
+      const setup = assembleVisualProject(
+        setupPath,
+        new Map(files).set(setupPath, {
+          contents: mainSource.slice(0, latexPreambleEnd(mainSource)),
+          revision: "",
+          truncated: false,
+        }),
+        { ...options, directories },
+      );
+      // Its `\includeonly` does not apply to the subfile Visual shows.
+      if (
+        setup.changesIncludes ||
+        setup.incomplete ||
+        setup.errors.length > 0 ||
+        /\\includeonly(?![A-Za-z@])/u.test(maskLatexSource(setup.source, { literals: true }))
+      )
+        changesIncludes = true;
+      for (const path of setup.paths) if (path !== setupPath) paths.add(path);
+      for (const path of setup.missing) missing.add(path);
+      for (const path of setup.absent) absent.add(path);
+      prefix = setup.source;
       ownPreamble = ownPreamble.slice(subfile.index + subfile[0].length);
     }
   }
   // Local packages and classes are read where TeX finds them: in a directory it reads from.
-  const overlay = new Map(files);
   const packages = new Set<string>();
   // Names asked for, found or not: the class and every package name count.
   let asked = 0;
   // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
   // counters. A package that changes one of them later invalidates it.
   const declared = new Set<string>();
-  const withPackages = (text: string): string => {
-    const clean = maskLatexSource(text, { literals: true });
-    let result = "";
-    let cursor = 0;
-    for (const load of clean.matchAll(LOADS)) {
-      readablePackageDeclarations(text.slice(cursor, load.index), declared);
-      const extension = /class/iu.test(load[1]!) ? ".cls" : ".sty";
-      const found: string[] = [];
-      for (const name of load[2]!.split(",").map((item) => item.trim())) {
-        if (!name || !/^[^\\#$%{}]+$/u.test(name) || asked >= PACKAGE_LIMIT) continue;
+  const loadIn =
+    (owner: boolean): LoadAt =>
+    (command, names, certain) => {
+      // A load Visual cannot name may load a file that changes how includes are read.
+      if (names === null) {
+        changesIncludes = true;
+        return "";
+      }
+      const extension = /class/iu.test(command) ? ".cls" : ".sty";
+      let inserted = "";
+      for (const name of names.split(",").map((item) => item.trim())) {
+        if (!name) continue;
+        if (!/^[^\\#$%{}]+$/u.test(name) || asked >= PACKAGE_LIMIT) {
+          changesIncludes = true;
+          continue;
+        }
         asked += 1;
         const path = find(
           directories.map((base) =>
@@ -446,46 +521,87 @@ export function visualProjectContext(
         );
         if (path === null || packages.has(path)) continue;
         packages.add(path);
+        if (owner && certain) owned.add(path);
+        // Read for what it does to inputs, then for what it declares.
+        const scan = assembleVisualProject(path, files, { locked: true });
+        if (scan.changesIncludes || scan.incomplete || scan.errors.length > 0)
+          changesIncludes = true;
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
-        // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`.
-        const contents = readablePackageDeclarations(files.get(path)!.contents, declared).replace(
-          /\\[A-Za-z@]*@[A-Za-z@]*/gu,
-          (name) => name.replaceAll("@", "atZ"),
-        );
-        overlay.set(path, { ...files.get(path)!, contents: withPackages(contents) });
-        found.push(path);
+        // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`. One
+        // loaded only maybe declares nothing for certain.
+        const text = readDeclarations(
+          files.get(path)!.contents,
+          certain ? declared : new Set(declared),
+          false,
+          loadIn(owner && certain),
+        ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
+        if (certain) inserted += text;
+        if (!inserted.endsWith("\n")) inserted += "\n";
       }
-      if (found.length === 0) continue;
-      const end = load.index + load[0].length;
-      result += text.slice(cursor, end);
-      result += found.map((path) => `\\input{${relativeTexPath(rootDirectory, path)}}`).join("");
-      cursor = end;
-    }
-    return result + text.slice(cursor);
-  };
-  const preamble = withPackages(prefix ? `${prefix}\n${ownPreamble}` : ownPreamble);
-  if (!prefix && packages.size === 0)
-    return { ...none, missing: [...missing], absent: [...absent] };
-  const contextRoot = `${rootDirectory ? `${rootDirectory}/` : ""}\u0000visual-context.tex`;
-  overlay.set(contextRoot, {
-    contents: `${preamble}\\begin{document}\\end{document}`,
-    revision: "",
-    truncated: false,
-  });
-  const context = assembleVisualProject(contextRoot, overlay, {
-    ...(options.absent ? { absent: options.absent } : {}),
-    directories,
-  });
-  for (const path of context.missing) missing.add(path);
+      return inserted;
+    };
+  const setupPreamble =
+    (prefix ? `${readDeclarations(prefix, declared, true, loadIn(false))}\n` : "") +
+    readDeclarations(ownPreamble, declared, true, loadIn(true));
   const own = new Set(document.paths);
   return {
-    setupSource:
-      context.source.slice(0, latexPreambleEnd(context.source)) +
-      document.source.slice(preambleEnd),
-    paths: [...(mainPath ? [mainPath] : []), ...context.paths].filter(
-      (path) => path !== contextRoot && !own.has(path),
-    ),
+    setupSource: setupPreamble + document.source.slice(preambleEnd),
+    paths: [...paths, ...packages].filter((path) => !own.has(path)),
     missing: [...missing].filter((path) => !own.has(path)),
-    absent: [...absent, ...context.absent].filter((path) => !own.has(path)),
+    absent: [...absent].filter((path) => !own.has(path)),
+    owned: [...owned],
+    changesIncludes,
   };
+}
+
+export interface VisualProject {
+  readonly document: VisualProjectDocument;
+  readonly context: VisualProjectContext;
+}
+
+/**
+ * Assemble a document with its project context. Includes are followed only in a plain project,
+ * where no file read shows that how TeX finds inputs was changed; otherwise every include stays
+ * in place, and the files the plain reading read are still read, so the answer holds.
+ */
+export function assembleLatexProject(
+  root: string,
+  files: ReadonlyMap<string, VisualProjectFile>,
+  options: VisualProjectAssemblyOptions = {},
+): VisualProject {
+  const context = {
+    ...(options.absent ? { absent: options.absent } : {}),
+    ...(options.unreadable ? { unreadable: options.unreadable } : {}),
+  };
+  const read = (locked: boolean): VisualProject => {
+    const document = assembleVisualProject(root, files, { ...options, locked });
+    return { document, context: visualProjectContext(root, document, files, context) };
+  };
+  const plain = read(false);
+  if (!plain.document.changesIncludes && !plain.context.changesIncludes) return plain;
+  const locked = read(true);
+  const wasRead = (paths: readonly string[]) => paths.filter((path) => files.has(path));
+  const paths = new Set([...locked.document.paths, ...wasRead(plain.document.paths)]);
+  return {
+    document: { ...locked.document, paths: [...paths], incomplete: true, changesIncludes: true },
+    context: {
+      ...locked.context,
+      paths: [...new Set([...locked.context.paths, ...wasRead(plain.context.paths)])].filter(
+        (path) => !paths.has(path),
+      ),
+    },
+  };
+}
+
+/**
+ * The files preparing this document may save: its root, the files whose text it shows, and the
+ * packages it loads for certain. A candidate, an include kept in place, a skipped branch and a
+ * file after the document's end are read, never saved here.
+ */
+export function latexProjectOwners(root: string, project: VisualProject): ReadonlySet<string> {
+  return new Set([
+    root,
+    ...project.document.spans.flatMap((span) => (span.path === null ? [] : [span.path])),
+    ...project.context.owned,
+  ]);
 }

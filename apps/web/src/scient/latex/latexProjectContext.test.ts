@@ -129,6 +129,25 @@ describe("declarations other files make for a document", () => {
     expect(statement(opened("% nothing\n"))?.node.type).toBe("latexScientific");
   });
 
+  it("reads a nested package where it is loaded, before the change its parent makes", () => {
+    // The review's probe: base.sty declares the theorem, notes.sty loads it and then changes it.
+    const nested = open("main.tex", {
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{amsthm}\n\\usepackage{notes}\n\\begin{document}\n\\begin{claim}Start.\\end{claim}\n\\end{document}\n",
+      "notes.sty": "\\RequirePackage{base}\\renewenvironment{claim}[1]{#1}{}\n",
+      "base.sty": "\\newtheorem{claim}{Claim}\n",
+    });
+    const setup = nested.context.setupSource;
+    expect(setup.indexOf("\\newtheorem{claim}")).toBeGreaterThanOrEqual(0);
+    expect(setup.indexOf("\\renewenvironment{claim}")).toBeGreaterThan(
+      setup.indexOf("\\newtheorem{claim}"),
+    );
+    const claim = nested.projection.blocks.find((block) =>
+      block.source.startsWith("\\begin{claim}"),
+    );
+    expect(claim?.node.type).not.toBe("latexScientific");
+  });
+
   it("reads a package's declarations after a closed \\loop", () => {
     expect(
       readablePackageDeclarations(

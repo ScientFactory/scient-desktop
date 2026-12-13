@@ -13,6 +13,7 @@ import {
   latexDocumentBoundary,
   latexLoopEnd,
   latexOpensConditional,
+  latexPreambleEnd,
   latexUncertainLiterals,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -35,13 +36,6 @@ export interface VisualProjectDocument {
   source: string;
   spans: SourceSpan[];
   paths: string[];
-  /** Project packages and classes the document loads: read for what they do, never written. */
-  packages: string[];
-  /**
-   * Packages and classes asked for and not read yet. The document does not wait for them, so
-   * an edit that loads one is not held up; preparation reads them before it trusts the files.
-   */
-  pendingPackages: string[];
   /** Included files not read yet; the document waits for them. */
   missing: string[];
   /**
@@ -55,6 +49,12 @@ export interface VisualProjectDocument {
    * outside `paths`.
    */
   incomplete: boolean;
+  /**
+   * A file read shows a sign that how TeX finds inputs was changed: a search path, an
+   * `\includeonly` other than the root's own, a stray `\fi`, or a command that redefines,
+   * patches or aliases an include. No include of the project is then proved.
+   */
+  changesIncludes: boolean;
   errors: string[];
 }
 
@@ -71,6 +71,8 @@ export interface VisualProjectAssemblyOptions {
    * its includes stay in place as source.
    */
   readonly fragment?: boolean;
+  /** Every include stays in place: the files are read only for what they show. */
+  readonly locked?: boolean;
   /**
    * Paths that exist but could not be read. An include of one stays in place as source; TeX
    * would read that file, so no later candidate is tried.
@@ -99,6 +101,26 @@ const INCLUDE_COMMANDS = new Set([
   "includefrom",
   "subincludefrom",
 ]);
+// The include commands and the kernel's steps between them and the file TeX opens.
+const INCLUDE_MACHINERY = [
+  ...INCLUDE_COMMANDS,
+  "includeonly",
+  "InputIfFileExists",
+  "IfFileExists",
+  "@input",
+  "@iinput",
+  "@@input",
+  "@input@",
+  "@include",
+];
+const MACHINERY = new Set(INCLUDE_MACHINERY);
+// Text that changes how includes are read without naming a command a definition changes.
+const REWIRING = new RegExp(
+  String.raw`input@path|\\csname\s*(?:${INCLUDE_MACHINERY.join("|")})\s*\\endcsname|\\AddToHook\s*\{\s*(?:file|include|cmd/(?:${INCLUDE_MACHINERY.join("|")}))`,
+  "u",
+);
+// Inputs Visual does not follow: what they read is not known here.
+const UNFOLLOWED = /\\(?:InputIfFileExists|@@?input|@iinput|@input@)(?![A-Za-z@])/u;
 const DEFINITION_COMMANDS = new Set([
   "newcommand",
   "renewcommand",
@@ -110,20 +132,36 @@ const DEFINITION_COMMANDS = new Set([
   "xdef",
   "let",
 ]);
-const PACKAGE_LOADS = new Set(["usepackage", "RequirePackage", "documentclass", "LoadClass"]);
+// Commands that change a command named after them: a patch, a copy or a new definition.
+const PATCHES = new Set([
+  "patchcmd",
+  "pretocmd",
+  "apptocmd",
+  "xpatchcmd",
+  "xpretocmd",
+  "xapptocmd",
+  "robustify",
+  "NewCommandCopy",
+  "RenewCommandCopy",
+  "DeclareCommandCopy",
+  "NewDocumentCommand",
+  "RenewDocumentCommand",
+  "ProvideDocumentCommand",
+  "DeclareDocumentCommand",
+]);
 const INSPECTED = new Set([
   ...DEFINITION_COMMANDS,
-  ...PACKAGE_LOADS,
+  ...PATCHES,
   "newif",
   "loop",
   "fi",
+  "else",
+  "or",
   "end",
   "endinput",
   "includeonly",
 ]);
 const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
-// A setting of the input search path, whose directories TeX tries before its own.
-const SEARCH_PATH = /\\input@path(?![A-Za-z@])/u;
 
 export const latexPathDirectory = (path: string) => path.split("/").slice(0, -1).join("/");
 const directory = latexPathDirectory;
@@ -181,7 +219,8 @@ function groupEnd(source: string, from: number): number | null {
 /**
  * Assemble a root and the files it reads, with a source map to each file. An include is
  * followed only when plain reading proves its file: a literal path, a known lookup, no condition
- * around it and one existing candidate. Any other stays in place as its parent's locked source.
+ * around it, no text Visual did not read before it, and one existing candidate. Any other stays
+ * in place as its parent's locked source.
  */
 export function assembleVisualProject(
   root: string,
@@ -192,11 +231,10 @@ export function assembleVisualProject(
     source: "",
     spans: [],
     paths: [],
-    packages: [],
-    pendingPackages: [],
     missing: [],
     absent: [],
     incomplete: false,
+    changesIncludes: false,
     errors: [],
   };
   const directories = options.directories?.length ? options.directories : [directory(root)];
@@ -207,8 +245,11 @@ export function assembleVisualProject(
   const visited = new Set<string>();
   const absent = new Set<string>();
   let includeOnly: Set<string> | null = null;
-  // Once a search path Visual does not apply may be set, no later include is proved.
-  let searchPath = false;
+  // TeX may already have read text Visual did not, or stopped where Visual cannot tell: what
+  // that text did to later includes is not known, so none is proved.
+  let unread = false;
+  // The document ended inside an input: its parents read nothing more.
+  let ended = false;
   let occurrences = 0;
   // The document's text so far, joined once at the end: its pieces, length and last character.
   const chunks: string[] = [];
@@ -242,54 +283,6 @@ export function assembleVisualProject(
     }
     return true;
   };
-  const packages = new Set<string>();
-  /**
-   * Read a project package or class for what it does to inputs: a search path makes later
-   * includes unproved, and an input of its own is a file Visual does not follow. One that is
-   * there but cannot be read could do either.
-   */
-  const loadPackage = (name: string, extension: string) => {
-    if (!name) return;
-    if (/[\\#{}$%]/u.test(name)) {
-      searchPath = true;
-      return;
-    }
-    const file = name.endsWith(extension) ? name : `${name}${extension}`;
-    for (const base of new Set(directories)) {
-      const path = resolveLatexPath(base, file);
-      if (path === null) continue;
-      const loaded = files.get(path);
-      if (loaded && !loaded.truncated) {
-        if (packages.has(path)) return;
-        packages.add(path);
-        const clean = maskLatexSource(loaded.contents, { literals: true });
-        if (SEARCH_PATH.test(clean)) searchPath = true;
-        if (
-          INCLUDE_PATTERN.test(clean) ||
-          /\\(?:InputIfFileExists|@@?input|@iinput|@input@)(?![A-Za-z@])/u.test(clean)
-        )
-          result.incomplete = true;
-        for (const load of clean.matchAll(
-          /\\(RequirePackage|usepackage|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/gu,
-        ))
-          for (const item of load[2]!.split(","))
-            loadPackage(item.trim(), load[1] === "LoadClass" ? ".cls" : ".sty");
-        return;
-      }
-      if (loaded || options.unreadable?.has(path)) {
-        packages.add(path);
-        searchPath = true;
-        result.incomplete = true;
-        return;
-      }
-      if (!options.absent?.has(path)) {
-        // Past a limit it stays unknown.
-        if (result.pendingPackages.length >= BATCH_LIMIT) searchPath = true;
-        else if (!result.pendingPackages.includes(path)) result.pendingPackages.push(path);
-        return;
-      }
-    }
-  };
   /**
    * The existing files an include may read, one per directory TeX tries: in each, the first of
    * its names that exists. `unknown` is true while a name TeX would try first is not known yet.
@@ -320,7 +313,7 @@ export function assembleVisualProject(
         }
         if (!options.absent?.has(candidate)) {
           if (request(candidate)) visited.add(candidate);
-          else result.incomplete = true;
+          else result.incomplete = unread = true;
           unknown = true;
           break;
         }
@@ -363,9 +356,10 @@ export function assembleVisualProject(
       return;
     }
     const clean = maskLatexSource(source, { literals: true, opaqueEnvironments: ["comment"] });
-    // Inputs Visual does not follow: what they read is not known here.
-    if (/\\(?:InputIfFileExists|@@?input|@iinput|@input@)(?![A-Za-z@])/u.test(clean))
-      result.incomplete = true;
+    if (REWIRING.test(clean)) result.changesIncludes = true;
+    if (UNFOLLOWED.test(clean)) result.incomplete = unread = true;
+    // Only the root's own preamble may choose the chapters `\include` reads.
+    const preamble = path === root && !options.locked ? latexPreambleEnd(source) : -1;
     let start = 0,
       end = source.length;
     if (subfile) {
@@ -378,7 +372,9 @@ export function assembleVisualProject(
     let cursor = start;
     const firstSpan = result.spans.length;
     let depth = 0;
-    let conditional = 0;
+    // Open conditions, innermost last. Only a literal `\iffalse` or `\iftrue` is known to skip
+    // or read its branch; any other `\if…` may take arguments or test anything.
+    const conditions: ("skip" | "read" | "unknown")[] = [];
     let skipTo = start;
     const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
     tokens.lastIndex = start;
@@ -402,6 +398,7 @@ export function assembleVisualProject(
       if (!(latexOpensConditional(name) || INCLUDE_COMMANDS.has(name) || INSPECTED.has(name)))
         continue;
       const rest = clean.slice(after, Math.min(end, after + 4096));
+      const skipped = conditions.includes("skip");
       if (name === "newif") {
         // The flag it declares is not opened here.
         const declaration = /^\s*\\[A-Za-z@]+/u.exec(rest);
@@ -411,18 +408,12 @@ export function assembleVisualProject(
       if (name === "loop") {
         const loopEnd = latexLoopEnd(clean, after);
         // An unclosed loop reads the rest of the file as its body.
-        if (loopEnd === null) conditional++;
+        if (loopEnd === null) conditions.push("unknown");
         else {
           // How often the body runs is not known: an include in it reads what it reads.
-          if (INCLUDE_PATTERN.test(clean.slice(after, loopEnd))) result.incomplete = true;
+          if (INCLUDE_PATTERN.test(clean.slice(after, loopEnd))) result.incomplete = unread = true;
           skipTo = loopEnd;
         }
-        continue;
-      }
-      if (PACKAGE_LOADS.has(name)) {
-        const loaded = /^\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/u.exec(rest);
-        for (const item of loaded?.[1]?.split(",") ?? [])
-          loadPackage(item.trim(), /class/iu.test(name) ? ".cls" : ".sty");
         continue;
       }
       if (DEFINITION_COMMANDS.has(name)) {
@@ -430,20 +421,37 @@ export function assembleVisualProject(
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
+      if (PATCHES.has(name)) {
+        const patched = /^\s*\*?\s*\{?\s*\\([A-Za-z@]+)/u.exec(rest);
+        if (patched && MACHINERY.has(patched[1]!)) result.changesIncludes = true;
+        continue;
+      }
       if (latexOpensConditional(name)) {
-        conditional++;
+        conditions.push(name === "iffalse" ? "skip" : name === "iftrue" ? "read" : "unknown");
         continue;
       }
-      if (name === "fi") {
-        conditional = Math.max(0, conditional - 1);
+      if (name === "fi" || name === "else" || name === "or") {
+        // A closing with nothing open: a command Visual cannot see opened a condition.
+        if (conditions.length === 0) result.changesIncludes = true;
+        else if (name === "fi") conditions.pop();
+        else if (name === "else" && conditions.at(-1) !== "unknown")
+          conditions.push(conditions.pop() === "skip" ? "read" : "skip");
         continue;
       }
-      if (name === "end" && depth === 0 && conditional === 0 && /^\s*\{document\}/u.test(rest)) {
-        // TeX ignores the remainder after the root's document environment.
-        end = after + /^\s*\{document\}/u.exec(rest)![0].length;
-        break;
-      }
-      if (name === "endinput" && depth === 0 && conditional === 0) {
+      if (name === "end" || name === "endinput") {
+        const document = name === "end" && /^\s*\{document\}/u.exec(rest);
+        if ((name === "end" && !document) || skipped) continue;
+        if (depth !== 0 || conditions.length !== 0) {
+          // It may stop here or not.
+          unread = true;
+          continue;
+        }
+        if (document) {
+          // TeX reads nothing after the document's end, in this file or the ones around it.
+          end = after + document[0].length;
+          ended = true;
+          break;
+        }
         // TeX stops reading the file at the end of this line; the rest of the line is read.
         const line = /^[^\r\n]*/u.exec(clean.slice(after, end))![0];
         if (/\S/u.test(line)) {
@@ -453,23 +461,23 @@ export function assembleVisualProject(
         end = at;
         break;
       }
-      if (name === "includeonly" && depth === 0 && conditional === 0) {
-        const args = /^\s*\{([^{}]*)\}/u.exec(rest);
-        if (args)
+      if (name === "includeonly") {
+        const args = /^\s*\{([^{}\\]*)\}/u.exec(rest);
+        if (at < preamble && depth === 0 && conditions.length === 0 && !includeOnly && args)
           includeOnly = new Set(
             args[1]!.split(",").map((item) => item.trim().replace(/\.tex$/u, "")),
           );
+        else result.changesIncludes = true;
         continue;
       }
       if (!INCLUDE_COMMANDS.has(name)) continue;
-      if (name === "input" && rest.startsWith("@")) {
-        // `\input@path`, read with `@` as a letter.
-        if (rest.startsWith("@path")) searchPath = true;
-        continue;
-      }
+      // `\input@path`, read with `@` as a letter: a sign found above.
+      if (name === "input" && rest.startsWith("@")) continue;
+      // A branch TeX skips for certain reads nothing.
+      if (skipped) continue;
       // From here on an include either expands or stays in place as source.
-      if (depth !== 0 || conditional !== 0 || options.fragment || searchPath) {
-        result.incomplete = true;
+      if (depth !== 0 || conditions.length !== 0 || options.fragment || options.locked || unread) {
+        result.incomplete = unread = true;
         continue;
       }
       const imported = /^(?:sub)?(?:import|inputfrom|includefrom)$/u.test(name);
@@ -493,7 +501,7 @@ export function assembleVisualProject(
         (imported && /\\/u.test(args[2]!)) ||
         (bare && (imports.length > 0 || directories.length > 1))
       ) {
-        result.incomplete = true;
+        result.incomplete = unread = true;
         continue;
       }
       const consumed = star + args[0]!.length;
@@ -502,7 +510,7 @@ export function assembleVisualProject(
       const rawDirectory = imported ? args[1]!.trim() : "";
       if (bare === null && /^".*"$/su.test(target)) target = target.slice(1, -1);
       if (/"/u.test(target)) {
-        result.incomplete = true;
+        result.incomplete = unread = true;
         continue;
       }
       let nextImports = imports;
@@ -516,7 +524,7 @@ export function assembleVisualProject(
         if (extension && !extension.endsWith("/")) extension += "/";
         const current = name.startsWith("sub") ? (imports[0] ?? "") : "";
         if (importDirectory(`${current}${extension}`) === null) {
-          result.incomplete = true;
+          result.incomplete = unread = true;
           continue;
         }
         nextImports = [`${current}${extension}`, ...imports];
@@ -543,16 +551,17 @@ export function assembleVisualProject(
           ]
         : directories;
       if (asked.size >= READ_LIMIT) {
-        result.incomplete = true;
+        result.incomplete = unread = true;
         continue;
       }
       const { found, unknown } = candidates(bases, target, pageBreak);
-      // Read in batches; the include stays in place until every candidate is known.
+      // Read in batches; the include stays in place until every candidate is known. One that
+      // is not there reads nothing.
       if (unknown || found.length === 0) continue;
       if (found.length > 1) {
         // Which file TeX reads depends on where it searches: none is proved.
         for (const candidate of found) visited.add(candidate);
-        result.incomplete = true;
+        result.incomplete = unread = true;
         continue;
       }
       const targetPath = found[0]!;
@@ -560,7 +569,7 @@ export function assembleVisualProject(
       if (!included) {
         // There, and the workspace refused the read.
         visited.add(targetPath);
-        result.incomplete = true;
+        result.incomplete = unread = true;
         continue;
       }
       const circular = [...stack, path].includes(targetPath);
@@ -581,7 +590,7 @@ export function assembleVisualProject(
         // Kept in place. A file already read stays part of the document's inputs; past a
         // limit its own includes are not known.
         visited.add(targetPath);
-        if (!circular) result.incomplete = true;
+        if (!circular) result.incomplete = unread = true;
         continue;
       }
       append(source.slice(cursor, at), path, cursor, occurrence);
@@ -590,6 +599,10 @@ export function assembleVisualProject(
       expand(targetPath, [...stack, path], nextImports, nextSubfile, tail);
       // File EOF ends a TeX input line, including an unterminated comment.
       if (last !== "\n") append("\n", null, 0, occurrence);
+      if (ended) {
+        end = cursor;
+        break;
+      }
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
       tokens.lastIndex = cursor;
     }
@@ -601,15 +614,17 @@ export function assembleVisualProject(
   };
   /**
    * Skip a definition starting after its command and return where it ends: its body is not
-   * read where it stands. A definition that includes files when used, or changes an include
-   * command or the search path, makes the inputs unknowable here.
+   * read where it stands. One that changes an include command, or makes a name close a
+   * condition, changes how includes are read; one that includes files when used reads text
+   * Visual does not know.
    */
   const definition = (command: string, clean: string, after: number, end: number): number => {
     const rest = clean.slice(after, Math.min(end, after + 65536));
     if (command === "let") {
-      const assignment = /^\s*\\([A-Za-z@]+)\s*=?\s*(?:\\(?:[A-Za-z@]+|[^\r\n])|[^\s])/u.exec(rest);
+      const assignment = /^\s*\\([A-Za-z@]+)\s*=?\s*(?:\\([A-Za-z@]+|[^\r\n])|[^\s])/u.exec(rest);
       if (!assignment) return after;
-      if (INCLUDE_COMMANDS.has(assignment[1]!) || assignment[1] === "input@path") searchPath = true;
+      if (MACHINERY.has(assignment[1]!) || /^(?:fi|else|or)$/u.test(assignment[2] ?? ""))
+        result.changesIncludes = true;
       return after + assignment[0].length;
     }
     const latex = !/^[gex]?def$/u.test(command);
@@ -619,18 +634,16 @@ export function assembleVisualProject(
         )
       : /^\s*\\([A-Za-z@]+)([^{]*)/u.exec(rest);
     if (!head) return after;
-    const name = (head[1] ?? head[2])!;
-    if (INCLUDE_COMMANDS.has(name) || name === "input@path") searchPath = true;
+    if (MACHINERY.has((head[1] ?? head[2])!)) result.changesIncludes = true;
     const bodyFrom = after + head[0].length;
     const bodyEnd = groupEnd(clean, bodyFrom);
     if (bodyEnd === null) return bodyFrom;
-    if (INCLUDE_PATTERN.test(clean.slice(bodyFrom, bodyEnd))) result.incomplete = true;
+    if (INCLUDE_PATTERN.test(clean.slice(bodyFrom, bodyEnd))) result.incomplete = unread = true;
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
   result.source = chunks.join("");
   result.paths = [...visited];
-  result.packages = [...packages];
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
   result.errors = [...new Set(result.errors)];
@@ -932,11 +945,10 @@ export function planVisualFileEdit(
       source: file.contents,
       spans: [{ from: 0, to: file.contents.length, path, sourceFrom: 0, occurrence: 1 }],
       paths: [path],
-      packages: [],
-      pendingPackages: [],
       missing: [],
       absent: [],
       incomplete: false,
+      changesIncludes: false,
       errors: [],
     },
     edit,

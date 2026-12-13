@@ -9,7 +9,6 @@ import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 import { documentFailureReason } from "~/scient/markdownEditor/persistence/documentFailureReason";
 import { onDocumentSaved } from "~/scient/markdownEditor/persistence/documentPublication";
 import { useMarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
-import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { projectEnvironment } from "~/state/projects";
 import {
   LatexVisualEditor,
@@ -19,7 +18,6 @@ import {
 import type { LatexBuildPageAnchors } from "./latexPageMarkers";
 import { LatexDocumentPreparation } from "./latexOpeningPresentation";
 import {
-  assembleVisualProject,
   placeBuildPageAnchors,
   planVisualProjectEdit,
   selectedVisualFileEdit,
@@ -27,7 +25,16 @@ import {
   type PhysicalLatexSourceEdit,
   type VisualProjectDocument,
 } from "./latexProjectVisual";
-import { type VisualProjectContext, visualProjectContext } from "./latexProjectContext";
+import {
+  assembleLatexProject,
+  latexProjectOwners,
+  type VisualProject,
+  type VisualProjectContext,
+} from "./latexProjectContext";
+import {
+  markdownPersistenceRegistry,
+  type MarkdownPersistenceLease,
+} from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { latexReadFoundNothing } from "./prepareLatexDocument";
 import { checkpointVisualDraft, confirmVisualDraft } from "./visualDrafts";
 import {
@@ -309,15 +316,8 @@ function ProjectFileSession(props: {
 
   // A session's own draft of a deleted file still counts as its text. A file the system says
   // is not there, such as one of the TeX distribution's own, keeps its include in place; other
-  // read failures stay errors. A declarations file that cannot be read only leaves its
-  // declarations unknown.
-  const absent =
-    gone ||
-    (!selected &&
-      snapshot === null &&
-      props.declarationsOnly &&
-      query.error !== null &&
-      query.authoritativeData === null);
+  // read failures stay errors, for an include and for a package alike.
+  const absent = gone;
   if (ownsSession && released !== gone) setReleased(gone);
   const { pending, failure, reported, update } = props;
   const isPending = snapshot?.pending ?? false;
@@ -537,26 +537,21 @@ export function LatexProjectVisualEditor(props: Props) {
   // With no document found to include this file, it opens alone, as a fragment.
   const fragment =
     props.rootRelativePath === null && !props.rootResolutionPending && !props.onRetryRootResolution;
-  const root = props.rootRelativePath ?? (fragment ? props.relativePath : null);
   const absent = absentPaths(states);
   // A chapter that is there but cannot be read stays in place; the rest of the document opens.
   const unreadable = unreadablePaths(states);
   const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
-  // An accepted edit has already assembled the files it leaves.
-  const accepted = sameAssembly(editorProjection, root, files, absent, unreadable)
-    ? editorProjection
-    : null;
-  const document = accepted
-    ? accepted.document
-    : root
-      ? assembleVisualProject(root, files, { absent, unreadable, fragment })
-      : null;
+  /** The document at `path`; an accepted edit has already assembled the files it leaves. */
+  const projectAt = (path: string, fragment: boolean): VisualProject =>
+    sameAssembly(editorProjection, path, files, absent, unreadable)
+      ? { document: editorProjection.document, context: editorProjection.context! }
+      : assembleLatexProject(path, files, { absent, unreadable, fragment });
+  const root = props.rootRelativePath ?? (fragment ? props.relativePath : null);
+  const project = root === null ? null : projectAt(root, fragment);
+  const document = project?.document ?? null;
   // Declarations other files make for this document, read and never written.
-  const context = accepted
-    ? accepted.context
-    : root && document
-      ? visualProjectContext(root, document, files, { absent })
-      : null;
+  const context = project?.context ?? null;
+  const owners = project && root ? latexProjectOwners(root, project) : new Set<string>();
   const setupSource = context === null ? null : context.setupSource;
   // Watched while the document loads them, found or not, so a file created later is read.
   const declarationPaths =
@@ -638,6 +633,8 @@ export function LatexProjectVisualEditor(props: Props) {
   const snapshot = useRef<{
     root: string | null;
     document: VisualProjectDocument | null;
+    /** The files a save made for this document may write. */
+    owners: ReadonlySet<string>;
     files: ReadonlyMap<string, VisualProjectFile>;
     states: ReadonlyMap<string, FileState>;
     selectedSnapshot: LatexEditorSourceSnapshot;
@@ -691,12 +688,22 @@ export function LatexProjectVisualEditor(props: Props) {
     snapshot.current = {
       root,
       document,
+      owners,
       files,
       states,
       selectedSnapshot,
       editorSnapshot,
     };
-  }, [root, document, files, states, props.relativePath, props.sourceSnapshot, editorSnapshot]);
+  }, [
+    root,
+    document,
+    owners,
+    files,
+    states,
+    props.relativePath,
+    props.sourceSnapshot,
+    editorSnapshot,
+  ]);
   const resolveSourceOwner: ResolveLatexSourceOwner = (source, from, to) => {
     const current = snapshot.current;
     if (!root || !current || current.document?.source !== source || from >= to) return null;
@@ -813,16 +820,15 @@ export function LatexProjectVisualEditor(props: Props) {
     }
     const nextAbsent = absentPaths(nextStates);
     const nextUnreadable = unreadablePaths(nextStates);
-    const nextDocument = plan.edits.size
-      ? assembleVisualProject(root, nextFiles, {
+    const next = plan.edits.size
+      ? assembleLatexProject(root, nextFiles, {
           absent: nextAbsent,
           unreadable: nextUnreadable,
           fragment,
         })
-      : current.document;
-    const nextContext = plan.edits.size
-      ? visualProjectContext(root, nextDocument, nextFiles, { absent: nextAbsent })
       : null;
+    const nextDocument = next?.document ?? current.document;
+    const nextContext = next?.context ?? null;
     const nextSnapshot = nextContext
       ? createLatexEditorSourceSnapshot(
           nextDocument.source,
@@ -833,6 +839,7 @@ export function LatexProjectVisualEditor(props: Props) {
     snapshot.current = {
       root,
       document: nextDocument,
+      owners: next ? latexProjectOwners(root, next) : current.owners,
       files: nextFiles,
       states: nextStates,
       selectedSnapshot,
@@ -1005,9 +1012,33 @@ export function LatexProjectVisualEditor(props: Props) {
           onEdit={onEdit}
           prepareIncludedFiles={prepareIncludedFiles}
           flushReferenceEdits={async () => {
+            const current = snapshot.current;
+            if (!current?.document) return false;
+            // Only files the document owns are saved here; unsaved work in another file it reads
+            // stops the confirmation.
+            const unresolved = (path: string) => {
+              if (current.states.get(path)?.unsaved()) return true;
+              const saved = markdownPersistenceRegistry.getTargetSnapshot({
+                environmentId: props.environmentId,
+                cwd: props.cwd,
+                relativePath: path,
+              });
+              return (
+                saved !== null && (saved.pending || saved.draftSource !== saved.baselineSource)
+              );
+            };
+            if (
+              current.document.paths.some(
+                (path) =>
+                  path !== props.relativePath && !current.owners.has(path) && unresolved(path),
+              )
+            )
+              return false;
             const results = await Promise.all([
               props.flushReferenceEdits?.() ?? Promise.resolve(false),
-              ...[...(snapshot.current?.states.values() ?? [])].map((file) => file.flush()),
+              ...[...current.states]
+                .filter(([path]) => current.owners.has(path))
+                .map(([, file]) => file.flush()),
             ]);
             return results.every(Boolean);
           }}
@@ -1029,11 +1060,11 @@ export function LatexProjectVisualEditor(props: Props) {
                 confirmed.set(path, file.data);
               }
             }
-            const published = assembleVisualProject(root!, confirmed, {
+            const published = assembleLatexProject(root!, confirmed, {
               absent: absentPaths(snapshot.current?.states ?? new Map()),
               unreadable: unreadablePaths(snapshot.current?.states ?? new Map()),
               fragment,
-            });
+            }).document;
             return published.missing.length || published.errors.length ? null : published.source;
           }}
           documentPersistence={[

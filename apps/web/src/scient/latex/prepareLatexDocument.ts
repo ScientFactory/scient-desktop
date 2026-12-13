@@ -9,8 +9,8 @@ import {
   type MarkdownPersistenceTarget,
 } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
-import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
-import { visualProjectContext } from "./latexProjectContext";
+import { type VisualProjectFile } from "./latexProjectVisual";
+import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
 import { ProjectReadFileError } from "@t3tools/contracts";
@@ -191,36 +191,23 @@ export async function prepareLatexDocument(
       };
       // One discovery, as Visual makes it: the document, its packages and its main document.
       await load(target.relativePath);
-      let document = assembleVisualProject(target.relativePath, files, { absent });
-      let context = visualProjectContext(target.relativePath, document, files, { absent });
-      while (
-        document.missing.length > 0 ||
-        document.pendingPackages.length > 0 ||
-        context.missing.length > 0
-      ) {
+      let project = assembleLatexProject(target.relativePath, files, { absent });
+      while (project.document.missing.length > 0 || project.context.missing.length > 0) {
         await Promise.all(
-          [...new Set([...document.missing, ...document.pendingPackages, ...context.missing])].map(
-            load,
-          ),
+          [...new Set([...project.document.missing, ...project.context.missing])].map(load),
         );
-        document = assembleVisualProject(target.relativePath, files, { absent });
-        context = visualProjectContext(target.relativePath, document, files, { absent });
+        project = assembleLatexProject(target.relativePath, files, { absent });
       }
-      // Proved files are those whose text the document shows, its packages and its main
-      // document: only these are saved here. Others it reads, such as an include kept in place
-      // with more than one candidate, are dependencies that must already be saved.
-      const proved = new Set<string>([
-        target.relativePath,
-        ...document.spans.flatMap((span) => (span.path === null ? [] : [span.path])),
-        ...document.packages,
-        ...context.paths,
-      ]);
+      const { document, context } = project;
+      // Only the files the document proves it owns, and the open file, are saved here. Others
+      // it reads, such as an include kept in place, are dependencies that must already be saved.
+      const proved = new Set(latexProjectOwners(target.relativePath, project));
       if (options.selected) {
         if (!files.has(options.selected.target.relativePath))
           await load(options.selected.target.relativePath);
         proved.add(options.selected.target.relativePath);
       }
-      const paths = new Set([...document.paths, ...proved]);
+      const paths = new Set([...document.paths, ...context.paths, ...proved]);
       // The Visual graph covers literal TeX includes. Ancillary file commands
       // require TeX/recorder evidence; they cannot establish complete ownership.
       const incomplete =
@@ -264,6 +251,12 @@ export async function prepareLatexDocument(
         return blocked(
           m(msg("Finish or resolve the pending text in this document before continuing.")),
         );
+      // Finished input may change what the document reads: read it again before any save.
+      const finished = [...files].some(([path, file]) => {
+        const current = snapshotOf({ ...target, relativePath: path });
+        return current !== null && current.draftSource !== file.contents;
+      });
+      if (finished) continue;
       // Before anything is written: every file read is still what disk holds, and every path
       // looked for is still not there. A read refused now stops here, not after a save.
       if (!(await onDisk(paths, absent, files))) continue;

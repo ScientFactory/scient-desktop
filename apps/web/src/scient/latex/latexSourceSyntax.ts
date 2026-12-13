@@ -134,61 +134,13 @@ export function composeLatexSourcePatches(
   return result;
 }
 
-// `\if…` macros of LaTeX packages that read their branches as arguments (ifthen, etoolbox,
-// babel) instead of skipping to `\fi`.
-const ARGUMENT_CONDITIONALS = new Set([
-  "ifthenelse",
-  "ifboolexpr",
-  "ifboolexpe",
-  "ifbool",
-  "ifnotbool",
-  "iftoggle",
-  "ifnottoggle",
-  "ifdef",
-  "ifndef",
-  "ifcsdef",
-  "ifcsndef",
-  "ifundef",
-  "ifcsundef",
-  "ifdefmacro",
-  "ifcsmacro",
-  "ifdefempty",
-  "ifcsempty",
-  "ifdefvoid",
-  "ifcsvoid",
-  "ifdefequal",
-  "ifcsequal",
-  "ifdefstring",
-  "ifcsstring",
-  "ifdefstrequal",
-  "ifcsstrequal",
-  "ifstrequal",
-  "ifstrempty",
-  "ifblank",
-  "ifnumcomp",
-  "ifnumequal",
-  "ifnumgreater",
-  "ifnumless",
-  "ifnumodd",
-  "ifdimcomp",
-  "ifdimequal",
-  "ifdimgreater",
-  "ifdimless",
-  "ifinlist",
-  "ifinlistcs",
-  "iflanguage",
-  // KOMA-Script: the inner footer and its page test.
-  "ifoot",
-  "ifthispageodd",
-]);
-
 /**
  * Whether the control word `\name` may open a conditional closed by `\fi`. Every `\if…` name
- * does except a known macro that reads its branches as arguments and `\iff`, a relation symbol:
- * a flag a package declares cannot be told from an unknown macro, so it is read as a condition.
+ * may, whether it is a TeX condition, a flag or a macro that takes its branches as arguments: a
+ * name does not show which. `\iff` is a relation symbol.
  */
 export function latexOpensConditional(name: string): boolean {
-  return /^if[A-Za-z@]*$/u.test(name) && name !== "iff" && !ARGUMENT_CONDITIONALS.has(name);
+  return /^if[A-Za-z@]*$/u.test(name) && name !== "iff";
 }
 
 /**

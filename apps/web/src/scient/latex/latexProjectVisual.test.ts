@@ -17,6 +17,7 @@ import {
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
+import { assembleLatexProject } from "./latexProjectContext";
 
 const nativeFile = (contents: string, documentId: string, editVersion = 0): VisualProjectFile => ({
   contents,
@@ -992,7 +993,7 @@ describe("include resolution as TeX reads it", () => {
 
   it("reads a quoted bare \\input name whole and keeps a name that runs on in place", () => {
     // The review's probe: `\input "a b" ` names a b.tex, not a.tex.
-    const root = document('\\input "a b" \n\n\\input a\\relax\n\n\\input a%\nb\n\n\\input{"a b"}');
+    const root = document('\\input "a b" \n\n\\input{"a b"}\n\n\\input a\\relax\n\n\\input a%\nb');
     const { assembled } = assemble("main.tex", {
       "main.tex": root,
       "a b.tex": "Real.\n",
@@ -1023,21 +1024,19 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("keeps an include in place where its lookup is not the one Visual knows", () => {
-    const opened = (
-      entries: Record<string, string>,
-      unreadable: readonly string[] = [],
-    ): ReturnType<typeof assembleVisualProject> => {
+    const opened = (entries: Record<string, string>, unreadable: readonly string[] = []) => {
       const map = files({ "a.tex": "Start.\n", ...entries });
-      return assembleVisualProject("main.tex", map, {
+      return assembleLatexProject("main.tex", map, {
         absent: absentUnless(map),
         unreadable: new Set(unreadable),
-      });
+      }).document;
     };
-    const locked = (assembled: ReturnType<typeof assembleVisualProject>, command: string) => {
+    const locked = (assembled: ReturnType<typeof opened>, command: string) => {
       expect(assembled.source).toContain(command);
       expect(assembled.source).not.toContain("Start.");
-      expect(assembled.paths).not.toContain("a.tex");
-      expect(assembled.paths).not.toContain("x/a.tex");
+      expect(assembled.spans.map((span) => span.path)).toEqual(
+        expect.not.arrayContaining(["a.tex", "x/a.tex"]),
+      );
       expect(assembled.incomplete).toBe(true);
     };
     // The review's probes. A bare \input goes to TeX's primitive, which ignores the import's
@@ -1073,21 +1072,23 @@ describe("include resolution as TeX reads it", () => {
       locked(assembled, "\\input{a}");
       expect(assembled.source).not.toContain("Shared.");
     }
-    // A flag a package declares is a condition whose branch Visual cannot tell.
-    locked(
-      opened({
-        "main.tex": document("\\usepackage{flags}\n\\ifdraft{}\n\n\\input{a}\n\n\\fi"),
-        "flags.sty": "\\newif\\ifdraft\n",
-      }),
-      "\\input{a}",
-    );
+    // Any `\if…`, a flag a package declares or a macro that may take its branches as
+    // arguments: what it covers, up to its `\fi` or else the end of the file, is not proved.
+    for (const body of [
+      "\\usepackage{flags}\n\\ifdraft{}\n\n\\input{a}\n\n\\fi",
+      "\\ifthenelse{\\boolean{draft}}{}{}\n\\input{a}",
+      "\\ifoot{Page}\n\\input{a}",
+    ])
+      locked(
+        opened({ "main.tex": document(body), "flags.sty": "\\newif\\ifdraft\n" }),
+        "\\input{a}",
+      );
     // Neighbours that stay as they were: a bare \input outside an import, a package that sets
-    // no search path, and argument conditionals that close before the include.
+    // no search path, and a condition closed before the include.
     for (const body of [
       "\\input a \n",
       "\\usepackage{notes}\n\\input{a}",
-      "\\ifthenelse{\\boolean{draft}}{}{}\n\\input{a}",
-      "\\ifoot{Page}\n\\input{a}",
+      "\\ifdefined\\note\\else\\fi\n\\input{a}",
     ]) {
       const assembled = opened({
         "main.tex": document(body),
@@ -1099,18 +1100,153 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("marks inputs it does not follow as unknown: a loop body and a package's own input", () => {
-    for (const [body, extra] of [
-      ["\\loop\\input{a}\\iffalse\\repeat", {}],
-      ["\\usepackage{notes}", { "notes.sty": "\\input{a}\n" }],
+    for (const [main, extra] of [
+      [document("\\loop\\input{a}\\iffalse\\repeat"), {}],
+      [
+        document("Body.").replace("\\begin", "\\usepackage{notes}\n\\begin"),
+        { "notes.sty": "\\input{a}\n" },
+      ],
     ] as const) {
-      const { assembled } = assemble("main.tex", {
-        "main.tex": document(body),
-        "a.tex": "Start.\n",
-        ...extra,
+      const map = files({ "main.tex": main, "a.tex": "Start.\n", ...extra });
+      const { document: assembled } = assembleLatexProject("main.tex", map, {
+        absent: absentUnless(map),
       });
       expect(assembled.paths).toEqual(["main.tex"]);
       expect(assembled.incomplete).toBe(true);
     }
+  });
+
+  it("locks the includes of a project that may read them otherwise: the re-check's probes", () => {
+    const opened = (root: string, entries: Record<string, string>, unreadable: string[] = []) => {
+      const map = files({ "a.tex": "Wrong.\n", "shared/a.tex": "Right.\n", ...entries });
+      return assembleLatexProject(root, map, {
+        absent: absentUnless(map),
+        unreadable: new Set(unreadable),
+      }).document;
+    };
+    const article = (preamble: string, body: string) =>
+      `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
+    const locked = (assembled: ReturnType<typeof opened>) => {
+      expect(assembled.source).not.toMatch(/Wrong\.|Right\.|Shown\./u);
+      expect(assembled.spans.map((span) => span.path)).not.toContain("a.tex");
+      expect(assembled.incomplete).toBe(true);
+    };
+    const imported = { "x/b.tex": "\\input{a}\n" };
+    // 1. A search path set by a package Visual may not read, by a macro, or by the main
+    // document of a subfile opened on its own.
+    locked(
+      opened(
+        "main.tex",
+        {
+          "main.tex": article("\\usepackage{import}\\usepackage{notes}", "\\import{x/}{b}"),
+          "notes.sty": "\\def\\input@path{{shared/}}\n",
+          ...imported,
+        },
+        ["notes.sty"],
+      ),
+    );
+    locked(
+      opened("main.tex", {
+        "main.tex": article(
+          "\\usepackage{import}\\makeatletter\\newcommand{\\findchapters}{\\def\\input@path{{shared/}}}\\makeatother\\findchapters",
+          "\\import{x/}{b}",
+        ),
+        ...imported,
+      }),
+    );
+    locked(
+      opened("part.tex", {
+        "main.tex": article("\\usepackage{subfiles}\\usepackage{notes}", "\\subfile{part}"),
+        "notes.sty": "\\def\\input@path{{shared/}}\n",
+        "part.tex":
+          "\\documentclass[main]{subfiles}\n\\begin{document}\n\\input{a}\n\\end{document}",
+      }),
+    );
+    // 2. A condition is read by what TeX does, not by its name: a flag a package declares, one
+    // the root declares, and a name let to one.
+    for (const [preamble, open] of [
+      ["\\usepackage{flags}", "\\ifblank"],
+      ["\\newif\\ifblank", "\\ifblank"],
+      ["\\newif\\ifdraft\\let\\draftmode\\ifdraft", "\\draftmode"],
+    ] as const)
+      locked(
+        opened("main.tex", {
+          "main.tex": article(preamble, `${open}\n\n\\input{a}\n\n\\fi`),
+          "flags.sty": "\\newif\\ifblank\n",
+        }),
+      );
+    // 3. A selection inside a condition or a package, and a package that replaces \input.
+    for (const [preamble, body, notes] of [
+      ["\\iftrue\\includeonly{b}\\fi", "\\include{a}", ""],
+      ["\\usepackage{notes}", "\\include{a}", "\\includeonly{b}\n"],
+      ["\\usepackage{notes}", "\\input{a}", "\\renewcommand{\\input}[1]{}\n"],
+    ] as const)
+      locked(opened("main.tex", { "main.tex": article(preamble, body), "notes.sty": notes }));
+    // 8. A document ended inside an input ends for its parents too.
+    const ended = opened("main.tex", {
+      "main.tex": article("", "\\input{finish}\n\\input{a}"),
+      "finish.tex": "Finish.\n\\end{document}\n",
+    });
+    expect(ended.source).toContain("Finish.");
+    expect(ended.paths).toEqual(["main.tex", "finish.tex"]);
+    expect(ended.source).not.toContain("Wrong.");
+    expect(ended.spans.map((span) => span.path)).not.toContain("a.tex");
+  });
+
+  it("still opens the includes of an ordinary project", () => {
+    const opened = (root: string, entries: Record<string, string>) => {
+      const map = files(entries);
+      return assembleLatexProject(root, map, { absent: absentUnless(map) });
+    };
+    const article = (preamble: string, body: string) =>
+      `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
+    for (const [main, extra, followed] of [
+      [
+        article("", "\\input{chapters/intro}"),
+        { "chapters/intro.tex": "Intro.\n" },
+        "chapters/intro.tex",
+      ],
+      [
+        article("\\includeonly{a}", "\\include{a}\n\\include{b}"),
+        { "a.tex": "Intro.\n", "b.tex": "Other.\n" },
+        "a.tex",
+      ],
+      [
+        article("\\usepackage{subfiles}", "\\subfile{part}"),
+        {
+          "part.tex": "\\documentclass[main]{subfiles}\n\\begin{document}\nIntro.\n\\end{document}",
+        },
+        "part.tex",
+      ],
+      [
+        article("\\usepackage{import}", "\\import{dir/}{file}"),
+        { "dir/file.tex": "Intro.\n" },
+        "dir/file.tex",
+      ],
+      [
+        article("\\usepackage{theorems}", "\\begin{claim}Intro.\\end{claim}"),
+        { "theorems.sty": "\\newtheorem{claim}{Claim}\n" },
+        null,
+      ],
+    ] as const) {
+      const { document: assembled, context } = opened("main.tex", { "main.tex": main, ...extra });
+      expect(assembled.source).toContain("Intro.");
+      expect(assembled.source).not.toContain("Other.");
+      expect(assembled.incomplete).toBe(false);
+      expect(context.changesIncludes).toBe(false);
+      if (followed) expect(assembled.paths).toEqual(["main.tex", followed]);
+    }
+    // A literal search path opens as before: the document, with the include in place.
+    const searched = opened("main.tex", {
+      "main.tex": article(
+        "\\makeatletter\\def\\input@path{{dir/}}\\makeatother",
+        "Intro.\n\\input{a}",
+      ),
+      "dir/a.tex": "Other.\n",
+    }).document;
+    expect(searched.errors).toEqual([]);
+    expect(searched.source).toContain("Intro.");
+    expect(searched.source).toContain("\\input{a}");
   });
 
   it("keeps an include whose path uses a macro in place, whatever the macro holds", () => {
@@ -1150,7 +1286,7 @@ describe("include resolution as TeX reads it", () => {
 
   it("keeps an include with an unprovable macro path in place as the parent's source", () => {
     const root =
-      "\\documentclass{book}\n\\newcommand{\\dir}{a}\n\\ifdraft\\renewcommand{\\dir}{b}\\fi\n\\newcommand{\\file}[1]{#1}\n\\begin{document}\n\\input{\\dir/x}\n\n\\input{\\file{y}}\n\n\\input{\\unknown/z}\n\n\\input{ok}\n\\end{document}";
+      "\\documentclass{book}\n\\newcommand{\\dir}{a}\n\\ifdraft\\renewcommand{\\dir}{b}\\fi\n\\newcommand{\\file}[1]{#1}\n\\begin{document}\n\\input{ok}\n\n\\input{\\dir/x}\n\n\\input{\\file{y}}\n\n\\input{\\unknown/z}\n\\end{document}";
     const { map, assembled } = assemble("main.tex", { "main.tex": root, "ok.tex": "Fine.\n" });
     expect(assembled.errors).toEqual([]);
     expect(assembled.incomplete).toBe(true);
@@ -1172,7 +1308,7 @@ describe("include resolution as TeX reads it", () => {
     );
   });
 
-  it("assembles everything else around an include inside a group or condition", () => {
+  it("keeps an include inside a group or condition in place, and every include after it", () => {
     const root = document(
       "\\input{first}\n\n{\\small\\input{grouped}}\n\n\\ifanswers\n\\input{answers}\n\\fi\n\n\\iftoggle{x}{\\input{toggled}}{}\n\n$a \\iff b$\n\n\\input{last}",
     );
@@ -1185,22 +1321,21 @@ describe("include resolution as TeX reads it", () => {
       "last.tex": "Last.\n",
     });
     expect(assembled.errors).toEqual([]);
-    expect(assembled.paths).toEqual(["main.tex", "first.tex", "last.tex"]);
+    // What the grouped file did is not read, so no later include is proved.
+    expect(assembled.paths).toEqual(["main.tex", "first.tex"]);
     expect(assembled.incomplete).toBe(true);
-    expect(assembled.source).toBe(
-      root.replace("\\input{first}", "First.\n").replace("\\input{last}", "Last.\n"),
-    );
+    expect(assembled.source).toBe(root.replace("\\input{first}", "First.\n"));
     const projection = projectLatexVisualDocument(assembled.source);
     const raw = projection.blocks.filter((block) => block.node.type === "latexRawBlock");
     expect(raw.some((block) => block.source.includes("\\input{answers}"))).toBe(true);
     expect(projection.blocks.some((block) => block.source === "First.")).toBe(true);
-    expect(projection.blocks.some((block) => block.source === "Last.")).toBe(true);
+    expect(raw.some((block) => block.source.includes("\\input{last}"))).toBe(true);
   });
 
   it("keeps an include in a skipped branch in place, whatever follows the condition", () => {
     // The review's probe: `\iffalse{}` is TeX's own condition, not a macro reading `{}`.
     const root = document(
-      "\\iffalse{}\n\n\\input{a}\n\n\\fi\n\n\\newif\\ifshow\n\\ifshow{\\input{a}}\\fi\n\n\\input{b}",
+      "\\iffalse{}\n\n\\input{a}\n\n\\fi\n\n\\input{b}\n\n\\newif\\ifshow\n\\ifshow{\\input{a}}\\fi",
     );
     const { assembled } = assemble("main.tex", {
       "main.tex": root,

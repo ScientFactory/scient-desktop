@@ -354,6 +354,63 @@ describe("document preparation without a mounted Visual editor", () => {
     chapter.release();
   });
 
+  it("saves no file a finished field removes from the document", async () => {
+    // The review's probe: finishing the root's field removed `\input{a}`, then a.tex was saved.
+    const h = setup({ "main.tex": "\\input{a}", "a.tex": "Old." });
+    const root = await h.open("main.tex");
+    const chapter = await h.open("a.tex");
+    chapter.change("New.", chapter.getSnapshot().editVersion);
+    let pending = true;
+    h.inputs.register({
+      target,
+      root: "main.tex",
+      pending: () => pending,
+      finish: () => {
+        if (pending) root.change("No input.", root.getSnapshot().editVersion);
+        pending = false;
+        return true;
+      },
+      inspect: () => (pending ? "unconverted" : "clean"),
+      commit: () => (pending ? "unconverted" : "clean"),
+    });
+    const result = await prepareLatexDocument(target, h.options);
+    expect(h.writes).toEqual(["main.tex"]);
+    expect(h.disk.get("a.tex")).toBe("Old.");
+    if (result.ok) expect([...result.revisions.keys()]).toEqual(["main.tex"]);
+    root.release();
+    chapter.release();
+  });
+
+  it("saves only packages and chapters TeX reads for certain", async () => {
+    // The review's probes: a skipped package, a package a loaded one skips, and a chapter after
+    // a document ended in another input.
+    for (const [root, extra, drafted] of [
+      [
+        "\\documentclass{article}\n\\iffalse\\usepackage{notes}\\fi\n\\begin{document}\nText.\n\\end{document}",
+        { "notes.sty": "\\newcommand{\\note}{N}\n" },
+        "notes.sty",
+      ],
+      [
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText.\n\\end{document}",
+        { "notes.sty": "\\iffalse\\RequirePackage{extra}\\fi\n", "extra.sty": "\\relax\n" },
+        "extra.sty",
+      ],
+      [
+        "\\documentclass{article}\n\\begin{document}\n\\input{finish}\n\\input{a}\n\\end{document}",
+        { "finish.tex": "Finish.\n\\end{document}\n", "a.tex": "Old.\n" },
+        "a.tex",
+      ],
+    ] as const) {
+      const h = setup({ "main.tex": root, ...extra });
+      const session = await h.open(drafted);
+      session.change("% New.\n", session.getSnapshot().editVersion);
+      await prepareLatexDocument(target, h.options);
+      expect(h.writes).toEqual([]);
+      expect(h.disk.get(drafted)).toBe(extra[drafted as keyof typeof extra]);
+      session.release();
+    }
+  });
+
   it("refuses an unfinished field in a separately opened included chapter", async () => {
     const h = setup({ "main.tex": "\\input{chapter}", "chapter.tex": "old" });
     h.inputs.register({
