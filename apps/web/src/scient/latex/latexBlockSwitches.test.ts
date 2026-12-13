@@ -57,11 +57,11 @@ describe("block-level switches", () => {
     expectNarrow(source, "More words", "Most words");
   });
 
-  it("keeps a switch apart when what follows makes the rest of the document source", () => {
+  it("keeps a switch apart when a definition follows in the body", () => {
     const source = document("\\footnotesize\nSmall words.\n\n\\newcommand{\\x}{y}\nMore words.");
     const projection = projectLatexVisualDocument(source);
     const kinds = projection.content.content!.map((node) => node.attrs?.kind ?? node.type);
-    expect(kinds).toEqual(["switch", "paragraph", "latexRawBlock"]);
+    expect(kinds).toEqual(["switch", "paragraph", "documentCommand", "paragraph"]);
     expect(projection.content.content![0]!.attrs?.raw).toBe("\\footnotesize");
     expectNarrow(source, "Small words", "Tiny words");
   });
