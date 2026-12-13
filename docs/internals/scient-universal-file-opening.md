@@ -67,8 +67,9 @@ uses decoded text plus the extension. UTF-8 and BOM-marked UTF-16 are supported.
 A workspace text file that is not valid UTF-8 but reads as Windows-1252
 ("Latin-1") opens read-only in Files: saving that text as UTF-8 would change the
 file's bytes. Its revision stays the hash of the bytes on disk, and other server
-readers still refuse it as binary. A file is read as Windows-1252 only when it
-has no byte order mark, no binary signature (PDF, PNG, GIF, JPEG, BMP, ZIP,
+readers still refuse it as binary. A file is read as Windows-1252 only when the
+preview read holds all of it (1 MiB), so the full download never decodes it
+differently, and when it has no byte order mark, no binary signature (PDF, PNG, GIF, JPEG, BMP, ZIP,
 RIFF, Ogg, MP3, FLAC, Netpbm), no control byte other than tab, line feed, form
 feed or carriage return, none of the five bytes the encoding leaves undefined,
 and no well-formed multi-byte UTF-8 character (damaged UTF-8). Anything else is

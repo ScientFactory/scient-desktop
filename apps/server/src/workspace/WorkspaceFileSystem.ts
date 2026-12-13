@@ -758,9 +758,11 @@ export const make = Effect.gen(function* () {
             catch: binaryFileError,
           }).pipe(
             // SCIENT-FORK:START — Files shows a Windows-1252 ("Latin-1") text file read-only,
-            // since saving it as UTF-8 would silently change its bytes. Other readers refuse it.
+            // since saving it as UTF-8 would silently change its bytes. Other readers refuse it,
+            // and so does a partial read: the full download that follows decodes as UTF-8.
             Effect.catch((error) => {
-              const legacy = purpose === "view" ? decodeWindows1252Text(fileBytes) : null;
+              const legacy =
+                purpose === "view" && !truncated ? decodeWindows1252Text(fileBytes) : null;
               return legacy === null
                 ? Effect.fail(error)
                 : Effect.succeed({ contents: legacy, legacyEncoding: true });

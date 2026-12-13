@@ -466,6 +466,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
+    // regression: a large Latin-1 file showed "Café", then "Caf\uFFFD" once its full download decoded.
+    it.effect("gives no preview of a large file whose first part is not UTF-8", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const bytes = new Uint8Array(5 + 1024 * 1024).fill(0x61);
+        bytes.set([0x43, 0x61, 0x66, 0xe9, 0x0a]); // "Café\n" in Windows-1252
+        yield* fs.writeFile(path.join(cwd, "large.txt"), bytes);
+        // Windows-1252 is guessed only from a whole file, so no partial guess can change later.
+        expect(
+          yield* service.viewFile({ cwd, relativePath: "large.txt" }).pipe(Effect.flip),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+      }),
+    );
+
     // regression: a pending draft saved as UTF-8 over a Latin-1 file, turning é (E9) into C3 A9.
     it.effect("refuses a text save over a file that is not UTF-8, up to the last check", () =>
       Effect.gen(function* () {
