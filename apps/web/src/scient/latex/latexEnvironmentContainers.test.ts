@@ -320,6 +320,53 @@ describe("protected wrappers and pieces", () => {
     );
   });
 
+  it("refuses a selection that crosses the edge of a layout, quote, centred group or slide", () => {
+    for (const [preamble, box] of [
+      ["\\usepackage{multicol}\n", "\\begin{multicols}{2}\nFirst line.\n\\end{multicols}"],
+      ["", "\\begin{center}\nFirst line.\n\\end{center}"],
+      ["", "\\begin{quote}\nFirst line.\n\\end{quote}"],
+    ] as const) {
+      const source = document(`Before.\n\n${box}\n\nAfter.`, preamble);
+      expect(
+        changeBody(source, ([, , after]) => [paragraph("Bef line."), after!]),
+        box,
+      ).toBeNull();
+      expect(
+        changeBody(source, ([before, inside]) => [
+          before!,
+          { ...inside!, content: [paragraph("Firster.")] },
+        ]),
+        box,
+      ).toBeNull();
+      // Whole blocks still go, and move in or out of the box.
+      expect(changeBody(source, ([before, , after]) => [before!, after!])?.source, box).toBe(
+        document("Before.\n\nAfter.", preamble),
+      );
+      expect(
+        changeBody(source, ([before, inside, after]) => [
+          { ...inside!, content: [before!, ...inside!.content!] },
+          after!,
+        ]),
+        box,
+      ).not.toBeNull();
+    }
+    const quoted = document("Before.\n\n\\begin{quote}\nFirst line.\n\\end{quote}");
+    expect(changeBody(quoted, ([before, quote]) => [before!, ...quote!.content!])?.source).toBe(
+      document("Before.\n\nFirst line."),
+    );
+    const frames = (body: string) =>
+      `\\documentclass{beamer}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    const slides = frames(
+      "\\begin{frame}\nBefore.\n\\end{frame}\n\n\\begin{frame}\nFirst line.\n\\end{frame}",
+    );
+    expect(
+      changeBody(slides, ([first]) => [{ ...first!, content: [paragraph("Bef line.")] }]),
+    ).toBeNull();
+    expect(changeBody(slides, ([, second]) => [second!])?.source).toBe(
+      frames("\\begin{frame}\nFirst line.\n\\end{frame}"),
+    );
+  });
+
   it("refuses removing or crossing spacing and declaration groups inside a container", () => {
     const spaced = document(
       "\\begin{exercise}[Hard]\nFirst line.\n\n\\vspace{1ex}\n\nSecond.\n\\end{exercise}",

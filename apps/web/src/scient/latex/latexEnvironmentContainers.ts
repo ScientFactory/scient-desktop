@@ -849,15 +849,60 @@ function protectedSourceKept(
   return wholeWrappersRemoved(before, after, signature) || pairedLevels(before, after, signature);
 }
 
+/** The blocks inside quotes, layouts, boxes, statements and slides, with the box each is in. */
+function boxedBlocks(
+  nodes: readonly JSONContent[],
+  box = "",
+): { node: JSONContent; box: string }[] {
+  return nodes.flatMap((node, index) =>
+    (node.type === "blockquote" || node.type === "latexScientific") && node.content?.length
+      ? boxedBlocks(node.content, `${box}/${index}`)
+      : [{ node, box }],
+  );
+}
+
+/**
+ * Whether the edit joins text across a box's edge: the changed blocks begin in one box and end in
+ * another, and something is left in their place. Moving, wrapping or lifting whole blocks, and
+ * deleting a box whole, change no block at both ends.
+ */
+function crossesBoxEdge(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+  signature: (node: JSONContent) => string,
+): boolean {
+  const old = boxedBlocks(before);
+  const next = boxedBlocks(after);
+  let start = 0;
+  while (
+    start < old.length &&
+    start < next.length &&
+    signature(old[start]!.node) === signature(next[start]!.node)
+  )
+    start++;
+  let end = 0;
+  while (
+    end < old.length - start &&
+    end < next.length - start &&
+    signature(old[old.length - 1 - end]!.node) === signature(next[next.length - 1 - end]!.node)
+  )
+    end++;
+  const changed = old.slice(start, old.length - end);
+  return (
+    next.length - start - end > 0 && changed.length > 1 && changed[0]!.box !== changed.at(-1)!.box
+  );
+}
+
 /**
  * Wrappers and exact-source pieces keep one ordered sequence: none added, repeated, moved or
  * re-nested. A wrapper disappears only whole, with everything else at its level unchanged, so
- * no selection crossing its edge drops it while keeping what it held.
+ * no selection crossing its edge drops it while keeping what it held. No edit joins text across
+ * the edge of a quote, layout, statement or slide either.
  */
 export function latexProtectedSourceKept(
   before: readonly JSONContent[],
   after: readonly JSONContent[],
   signature: (node: JSONContent) => string,
 ): boolean {
-  return protectedSourceKept(before, after, signature);
+  return protectedSourceKept(before, after, signature) && !crossesBoxEdge(before, after, signature);
 }
