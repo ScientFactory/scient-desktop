@@ -4312,18 +4312,53 @@ function LatexRichPreviewView({
               {languageLabels.figure} {figurePresentation.number}:
             </span>
           ) : null}
-          <LatexTextField
-            aria-label={gt`Figure caption`}
-            rows={1}
-            disabled={!figureEditable || node.attrs.sourceMeta?.captionLocked === true}
-            onRemoveEmpty={removeEmptyCaption}
-            draftKey={fieldDraft("caption")}
-            value={caption}
-            onFocus={() => setCaptionEditing(true)}
-            onBlur={() => setCaptionEditing(false)}
-            // Deleting the text leaves an empty caption; removing it is a separate step.
-            onValueChange={(caption) => updateAttributes({ caption })}
-          />
+          {node.attrs.sourceMeta?.captionLocked === true ? (
+            // A label written in the caption prints nothing there.
+            <LatexProsePreview
+              source={caption.replace(/\\label\s*\{[^{}]*\}/gu, "")}
+              editor={editor}
+              rootSource={authoring?.source}
+            />
+          ) : node.attrs.sourceMeta?.captionRich === true ? (
+            <LatexInlineField
+              owner={editor}
+              source={caption}
+              label={gt`Figure caption`}
+              cell="caption"
+              width="paragraph"
+              extensions={inlineFieldExtensions}
+              disabled={!figureEditable}
+              draftKey={fieldDraft("caption")}
+              onFocus={() => setCaptionEditing(true)}
+              onChange={(value) => {
+                updateAttributes({ caption: value });
+                const position = getPos();
+                // Refused when the caption cannot change exactly; the field keeps its value.
+                return (
+                  typeof position === "number" &&
+                  editor.state.doc.nodeAt(position)?.attrs.caption === value
+                );
+              }}
+              onTab={() => setCaptionEditing(false)}
+              onExit={() => {
+                setCaptionEditing(false);
+                editor.commands.focus(undefined, { scrollIntoView: false });
+              }}
+            />
+          ) : (
+            <LatexTextField
+              aria-label={gt`Figure caption`}
+              rows={1}
+              disabled={!figureEditable}
+              onRemoveEmpty={removeEmptyCaption}
+              draftKey={fieldDraft("caption")}
+              value={caption}
+              onFocus={() => setCaptionEditing(true)}
+              onBlur={() => setCaptionEditing(false)}
+              // Deleting the text leaves an empty caption; removing it is a separate step.
+              onValueChange={(caption) => updateAttributes({ caption })}
+            />
+          )}
         </figcaption>
       ) : null;
     return (

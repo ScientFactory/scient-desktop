@@ -4831,30 +4831,39 @@ function parseFigurePreview(source: string): JSONContent | null {
   const captionRange = commandArgumentRange(source, "caption");
   const labelRange = commandArgumentRange(source, "label");
   const caption = captionRange ? editableTableCell(captionRange.source, captionRange.from) : null;
-  // A comment inside the caption keeps the caption read-only; the image and
-  // label stay editable because their ranges are mapped on their own.
-  const captionLocked =
-    captionRange !== null && caption === null && hasLatexComment(captionRange.source);
+  // A caption with maths, references or citations is an inline field written back by patch.
+  const richCaption =
+    captionRange && !caption
+      ? editableTableCell(captionRange.source, captionRange.from, true)
+      : null;
+  // Any other caption is drawn read-only; the image and label stay editable because their
+  // ranges are mapped on their own.
+  const captionLocked = captionRange !== null && caption === null && richCaption === null;
   const label = labelRange ? editableTableCell(labelRange.source, labelRange.from) : null;
   const options = include[1] ?? "";
   if (!latexGraphicsOptions(options)) return null;
   const captionCommand = commandFullRange(source, "caption");
   const labelCommand = commandFullRange(source, "label");
+  // A label written inside the caption is part of the caption's source.
+  const labelInCaption =
+    captionCommand !== null &&
+    labelCommand !== null &&
+    labelCommand.from > captionCommand.from &&
+    labelCommand.to <= captionCommand.to;
   const known = [
     { from: 0, to: opening[0].length },
     { from: include.index, to: pathClose + 1 },
     ...(captionCommand ? [{ from: captionCommand.from, to: captionCommand.to }] : []),
-    ...(labelCommand ? [{ from: labelCommand.from, to: labelCommand.to }] : []),
+    ...(labelCommand && !labelInCaption ? [{ from: labelCommand.from, to: labelCommand.to }] : []),
     { from: endingFrom, to: endingFrom + endingSource.length },
   ].sort((left, right) => right.from - left.from);
   let residual = source;
   for (const range of known) residual = residual.slice(0, range.from) + residual.slice(range.to);
-  residual = residual.replace(/\\(?:centering|raggedleft|raggedright)\b/gu, "").trim();
-  const editable =
-    path !== null &&
-    (captionRange === null || caption !== null || captionLocked) &&
-    (labelRange === null || label !== null) &&
-    residual === "";
+  // Comments between the lines stay where they are: every edit patches its own range.
+  residual = withoutVisualComments(residual)
+    .replace(/\\(?:centering|raggedleft|raggedright)\b/gu, "")
+    .trim();
+  const editable = path !== null && (labelRange === null || label !== null) && residual === "";
   const alignment = /\\raggedleft\b/u.test(source)
     ? "right"
     : /\\raggedright\b/u.test(source)
@@ -4866,7 +4875,8 @@ function parseFigurePreview(source: string): JSONContent | null {
       kind: "figure",
       raw: source,
       path: path?.display ?? exactMetadataSource(source.slice(pathOpening + 1, pathClose)),
-      caption: caption?.display ?? exactMetadataSource(captionRange?.source ?? ""),
+      caption:
+        caption?.display ?? richCaption?.display ?? exactMetadataSource(captionRange?.source ?? ""),
       label: label?.display ?? exactMetadataSource(labelRange?.source ?? ""),
       figureWidth: graphicsWidth(options),
       figureOptions: options,
@@ -4878,11 +4888,18 @@ function parseFigurePreview(source: string): JSONContent | null {
       sourceMeta: editable
         ? {
             pathRange: { from: path!.from, to: path!.to, original: path!.display },
-            captionRange: caption
-              ? { from: caption.from, to: caption.to, original: caption.display }
-              : null,
+            captionRange:
+              (caption ?? richCaption)
+                ? {
+                    from: (caption ?? richCaption)!.from,
+                    to: (caption ?? richCaption)!.to,
+                    original: (caption ?? richCaption)!.display,
+                  }
+                : null,
             labelRange: label ? { from: label.from, to: label.to, original: label.display } : null,
             ...(captionLocked ? { captionLocked: true } : {}),
+            ...(richCaption ? { captionRich: true } : {}),
+            ...(labelInCaption ? { labelInCaption: true } : {}),
             includeFrom: include.index,
             includeTo: pathClose + 1,
             outerInsertAt: include.index,
@@ -8211,6 +8228,8 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
   const label = safeLatexLabel(node.attrs?.label ?? "");
   const caption = node.attrs?.caption;
   if (path === null || label === null || typeof caption !== "string") return null;
+  // A label written inside the caption is part of the caption's text: renaming it is a source edit.
+  if (meta.labelInCaption && label !== original.label) return null;
   type Field = [{ from: number; to: number; original: string } | null, string, boolean];
   const fields: Field[] = [
     [meta.pathRange, path, false],
@@ -8229,7 +8248,12 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
       removed.push("label");
       continue;
     }
-    const written = text ? patchedPlainFieldSource(raw.slice(range.from, range.to), value) : value;
+    const field = raw.slice(range.from, range.to);
+    const written = !text
+      ? value
+      : meta.captionRich
+        ? fieldPatch(field, latexTableInlineContent(value), () => value)
+        : patchedPlainFieldSource(field, value);
     if (written === null) return null;
     patches.push({ from: range.from, to: range.to, value: written });
   }

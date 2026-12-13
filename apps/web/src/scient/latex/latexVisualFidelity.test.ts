@@ -1209,6 +1209,88 @@ describe("figure caption removal and read-only captions", () => {
   });
 });
 
+describe("figures whose caption has maths, references or citations", () => {
+  const figure = (caption: string, tail = "\\label{fig:a}") =>
+    `\\begin{figure}[t]\n\\centering\n\\includegraphics{f} % art\n\\caption{${caption}}\n${tail}\n\\end{figure}`;
+
+  it.each([
+    ["maths", "Rate $N=1000$ and $\\mu=0.5$."],
+    ["a reference", "As in Figure~\\ref{fig:b}."],
+    ["a citation", "Data from \\cite{key}."],
+  ])("draws the figure with %s and edits only the typed caption bytes", (_name, caption) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const body = figure(caption).replaceAll("\n", eol);
+      const source = document(body, graphicx);
+      const block = firstBlock(source);
+      expect(block.attrs?.kind).toBe("figure");
+      expect(block.attrs?.editable).toBe(true);
+      expect(block.attrs?.sourceMeta?.captionRich).toBe(true);
+      expect(block.attrs?.caption).toBe(caption);
+      expect(
+        edit(source, (node) => {
+          node.attrs!.caption = `${caption} More`;
+        }),
+      ).toBe(document(body.replace(`${caption}}`, `${caption} More}`), graphicx));
+      expect(
+        edit(source, (node) => {
+          node.attrs!.label = "fig:z";
+        }),
+      ).toBe(document(body.replace("fig:a}", "fig:z}"), graphicx));
+    }
+  });
+
+  it("keeps the source spelling the caption edit leaves alone", () => {
+    const body = figure("Rate  $N$\\,and~more.");
+    const source = document(body, graphicx);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption = String(node.attrs!.caption).replace("more", "less");
+      }),
+    ).toBe(document(body.replace("more.", "less."), graphicx));
+  });
+
+  it("keeps a label written inside the caption with the caption", () => {
+    const body = figure("Rate $N$.\\label{fig:a}", "");
+    const source = document(body, graphicx);
+    const block = firstBlock(source);
+    expect(block.attrs?.editable).toBe(true);
+    expect(block.attrs?.label).toBe("fig:a");
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption = String(node.attrs!.caption).replace("Rate", "Speed");
+      }),
+    ).toBe(document(body.replace("Rate", "Speed"), graphicx));
+    // Renaming it is a source edit (the label rename), not a field patch.
+    expect(
+      edit(source, (node) => {
+        node.attrs!.label = "fig:z";
+      }),
+    ).toBeNull();
+  });
+
+  it("draws a caption Visual cannot edit exactly read-only", () => {
+    const source = document(figure("A \\mystery{x}."), graphicx);
+    const block = firstBlock(source);
+    expect(block.attrs?.editable).toBe(true);
+    expect(block.attrs?.sourceMeta?.captionLocked).toBe(true);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption = "Other";
+      }),
+    ).toBeNull();
+    expect(
+      edit(source, (node) => {
+        node.attrs!.label = "fig:z";
+      }),
+    ).toBe(source.replace("fig:a}", "fig:z}"));
+  });
+
+  it("keeps a figure with unknown material beside the image as source", () => {
+    const source = document(figure("A $x$.", "\\mysterybox{y}"), graphicx);
+    expect(firstBlock(source).type).toBe("latexRawBlock");
+  });
+});
+
 // Re-check B7/B8 class: a text field publishes several edits at once after a pause.
 describe("several prose edits published together", () => {
   it.each([
