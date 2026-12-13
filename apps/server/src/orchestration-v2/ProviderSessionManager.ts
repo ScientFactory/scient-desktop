@@ -4447,12 +4447,21 @@ export const layerWithOptions = (
                     }
                   }
                   const key = sessionKey(input.providerSessionId);
-                  const retiring = [...closingSessions.values()].find(
-                    (owner) =>
-                      sessionKey(owner.entry.runtime.providerSessionId) === key ||
-                      (owner.entry.runtime.instanceId === input.modelSelection.instanceId &&
-                        owner.entry.attachedThreadIds.has(input.threadId)),
-                  );
+                  const findRetiring = () =>
+                    [...closingSessions.values()].find(
+                      (owner) =>
+                        sessionKey(owner.entry.runtime.providerSessionId) === key ||
+                        (owner.entry.runtime.instanceId === input.modelSelection.instanceId &&
+                          owner.entry.attachedThreadIds.has(input.threadId)),
+                    );
+                  let retiring = findRetiring();
+                  // SCIENT-FORK:START — a runtime switch closes idle sessions while it holds the
+                  // gate. A message sent meanwhile waits for the switch, not for a retry.
+                  if (retiring !== undefined && retiring.state !== "failed") {
+                    yield* installationGate.execute(input.modelSelection.instanceId, Effect.void);
+                    retiring = findRetiring();
+                  }
+                  // SCIENT-FORK:END
                   if (retiring)
                     return yield* new ProviderSessionOpenError({
                       instanceId: input.modelSelection.instanceId,
