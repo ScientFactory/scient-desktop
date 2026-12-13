@@ -324,14 +324,7 @@ it("saves typing after a contents or title command in a slide", async () => {
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`${command}\n\nBody`);
     const editor = await mount(_fixture, input);
-    const end = textblockEnd(editor, "Body");
-    editor.chain().focus().setTextSelection(end).run();
-    // Focus is deferred: type only once the editor has it and the caret is after Body.
-    await expect
-      .poll(
-        () => editor.view.hasFocus() && editor.state.selection.empty && editor.state.selection.from,
-      )
-      .toBe(end);
+    await select(editor, textblockEnd(editor, "Body"));
     await userEvent.keyboard("X");
     await expect.poll(() => source).toBe(input.replace("Body", "BodyX"));
   }
@@ -346,19 +339,11 @@ it("keeps two equal colour wrappers side by side as two", async () => {
     const editor = await mount(_fixture, input);
     expect(_fixture.host.querySelectorAll("[data-latex-color]")).toHaveLength(2);
     const first = textRange(editor, "AXYB").from;
-    editor
-      .chain()
-      .focus()
-      .setTextSelection({ from: first, to: first + 1 })
-      .run();
-    await press(editor, "W");
+    await select(editor, { from: first, to: first + 1 });
+    await userEvent.keyboard("W");
     await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}"));
-    editor
-      .chain()
-      .focus()
-      .setTextSelection({ from: first + 2, to: first + 3 })
-      .run();
-    await press(editor, "Z");
+    await select(editor, { from: first + 2, to: first + 3 });
+    await userEvent.keyboard("Z");
     await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
   }
 });
@@ -375,22 +360,32 @@ it("keeps typing over a wrapper's last letters inside the wrapper", async () => 
     const input = overlayDeck(`A ${wrapper}{AX} tail`);
     const editor = await mount(_fixture, input);
     const word = textRange(editor, "AX ");
-    editor
-      .chain()
-      .focus()
-      .setTextSelection({ from: word.from + 2 - selected.length, to: word.from + 2 })
-      .run();
-    await press(editor, typed);
+    await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
+    await userEvent.keyboard(typed);
     const replaced = input.replace(`{AX}`, `{${"AX".slice(0, 2 - selected.length)}${typed}}`);
     await expect.poll(() => source, { message: wrapper }).toBe(replaced);
     // Typing after the wrapper stays outside it.
-    editor.chain().focus().setTextSelection(textRange(editor, " tail").from).run();
-    await press(editor, "Q");
+    await select(editor, textRange(editor, " tail").from);
+    await userEvent.keyboard("Q");
     await expect
       .poll(() => source, { message: wrapper })
       .toBe(replaced.replace("} tail", "}Q tail"));
   }
 });
+
+/** Focus is deferred: keys go only once the editor has it, with this selection. */
+async function select(editor: Editor, range: number | { from: number; to: number }) {
+  editor.chain().focus().setTextSelection(range).run();
+  const { from, to } = typeof range === "number" ? { from: range, to: range } : range;
+  await expect
+    .poll(
+      () =>
+        editor.view.hasFocus() &&
+        editor.state.selection.from === from &&
+        editor.state.selection.to === to,
+    )
+    .toBe(true);
+}
 
 function _createFixture() {
   const stack = new AsyncDisposableStack();
