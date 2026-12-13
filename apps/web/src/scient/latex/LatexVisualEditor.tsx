@@ -7049,6 +7049,7 @@ function LatexVisualEditorReady(
   const [rawCheckpointPending, setRawCheckpointPending] = useState(false);
   const finishRawCheckpoint = useRef<() => boolean>(() => true);
   const removeRawBlock = useRef<(position: number, original: string) => void>(() => {});
+  const closeRawDraft = useRef<(() => void) | null>(null);
   const [blockSource, setBlockSource] = useState<{
     id: string;
     position: number;
@@ -8135,6 +8136,12 @@ function LatexVisualEditorReady(
       },
       handleKeyDown(view, event) {
         if (event.isComposing || view.composing || !view.editable) return false;
+        // Escape anywhere in the document cancels an open source box, as it does in its field.
+        if (event.key === "Escape" && closeRawDraft.current) {
+          event.preventDefault();
+          closeRawDraft.current();
+          return true;
+        }
         // A selected source box: the keys do what its Delete button does. A held key does not.
         const { selection } = view.state;
         if (
@@ -10690,9 +10697,10 @@ function LatexVisualEditorReady(
         );
     },
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the source box Delete for the editor's keys
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the source box Delete and Cancel for the editor's keys
   useLayoutEffect(() => {
     removeRawBlock.current = blockSourceContext.remove;
+    closeRawDraft.current = blockSource ? blockSourceContext.close : null;
   });
   // Only an explicit Apply or a selected-piece Delete writes a locked atom's bytes.
   const applySourcePiece = useStableCallback(
