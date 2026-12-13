@@ -670,7 +670,7 @@ Value & \\unsupported{x^2} \\\\
 
   it("rejects unsupported pasted nodes and preserves optional arguments", () => {
     expect(edit(document("Hello"), [{ type: "image", attrs: { src: "x" } }])).toBeNull();
-    expect(projectLatexVisualDocument(document("\\section[short]{Long title}")).rawBlocks).toBe(1);
+    expect(projectLatexVisualDocument(document("\\section[short]{Long title}")).rawBlocks).toBe(0);
     const source = document("\\cite[page 1]{key}");
     const projection = projectLatexVisualDocument(source);
     expect(projection.rawBlocks).toBe(0);

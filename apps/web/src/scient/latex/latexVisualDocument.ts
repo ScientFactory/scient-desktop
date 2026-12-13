@@ -70,6 +70,7 @@ import {
   latexTitleDeclarations,
 } from "./latexDocumentStructure";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
+import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexListOptionsSource, parseLatexListOptions } from "./latexListOptions";
 import {
@@ -1138,26 +1139,18 @@ function withSourceId(node: JSONContent, id: string): JSONContent {
 }
 
 function parseHeading(source: string): JSONContent | null {
-  const match = /^\\(chapter|section|subsection|subsubsection|paragraph|subparagraph)(\*)?\{/u.exec(
-    source,
-  );
-  if (!match) return null;
-  const opening = match[0].length - 1;
-  const close = closingBrace(source, opening);
-  if (close === null) return null;
-  const tail = source.slice(close + 1).trim();
-  const label = /^\\label\{([^{}\\%\s]+)\}$/u.exec(tail);
-  if (tail && !label) return null;
-  const content = parseInline(source.slice(opening + 1, close));
+  const heading = latexHeadingSource(source);
+  if (!heading || source.slice(heading.end).trim()) return null;
+  const content = parseInline(source.slice(heading.title.from, heading.title.to));
   if (content === null) return null;
-  const level = LATEX_HEADING_STYLES.find((style) => style.command === match[1])!.level;
+  const level = LATEX_HEADING_STYLES.find((style) => style.command === heading.command)!.level;
   return {
     type: "heading",
     attrs: {
       level,
-      latexCommand: match[1],
-      unnumbered: match[2] === "*",
-      referenceLabel: label?.[1] ?? null,
+      latexCommand: heading.command,
+      unnumbered: heading.starred,
+      referenceLabel: heading.label?.value ?? null,
     },
     content,
   };
@@ -1564,6 +1557,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (codeFile) return codeFile.end;
   const contentsEntry = contentsEntryRange(body, from);
   if (contentsEntry) return contentsEntry.end;
+  const heading = latexHeadingSource(body, from);
+  if (heading) return heading.end;
   if (
     /^\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{/u.test(
       body.slice(from),
@@ -1623,6 +1618,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       // `$$` display maths inside a paragraph is its own block, like `\[`.
       if (body.startsWith("$$", index) && body[index - 1] !== "\\") return index;
       if (/^\r?\n[\t ]*\r?\n/u.test(body.slice(index))) return index;
+      if (body[index] === "\\" && latexHeadingSource(body, index)) return index;
       if (
         /^\\(?:begin\{|\[|maketitle\b|tableofcontents\b|newpage\b|clearpage\b|par\b|smallskip\b|medskip\b|bigskip\b|vfill\b|addcontentsline\b|(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{)/u.test(
           body.slice(index),
@@ -7183,20 +7179,14 @@ export function latexVisualInlineSourceRange(
 ) {
   if (!["paragraph", "heading"].includes(block.node.type ?? "") || from < 0 || to < from)
     return null;
-  const heading =
-    block.node.type === "heading"
-      ? /^\\(?:chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{/u.exec(
-          block.source,
-        )
-      : null;
+  const heading = block.node.type === "heading" ? latexHeadingSource(block.source) : null;
   const trimmed = trimSourceRange(block.source, 0, block.source.length);
   const prefix =
     block.node.type === "paragraph"
       ? /^\\noindent\b\s*/u.exec(block.source.slice(trimmed[0]))
       : null;
-  const start = heading?.[0].length ?? trimmed[0] + (prefix?.[0].length ?? 0);
-  const end = heading ? closingBrace(block.source, start - 1) : trimmed[1];
-  if (end === null) return null;
+  const start = heading?.title.from ?? trimmed[0] + (prefix?.[0].length ?? 0);
+  const end = heading ? heading.title.to : trimmed[1];
   const nodes = inlineEditorUnits(block.node.content ?? []);
   const matches = (units: readonly InlineSourceUnit[] | null) =>
     units &&
@@ -7636,17 +7626,44 @@ function minimallyPatchedBlock(
   }
   if (block.node.type !== next.type || !["paragraph", "heading"].includes(next.type ?? ""))
     return null;
+  if (next.type === "heading") {
+    // A level, star or label change patches only those bytes; the title,
+    // short title and the separator before a label keep their spelling.
+    const heading = latexHeadingSource(block.source);
+    const command = LATEX_HEADING_STYLES.find(
+      (style) => style.level === next.attrs?.level,
+    )?.command;
+    const starred = next.attrs?.unnumbered === true;
+    const label = next.attrs?.referenceLabel ?? null;
+    if (!heading || !command || (label !== null && typeof label !== "string")) return null;
+    if (
+      command !== heading.command ||
+      starred !== heading.starred ||
+      label !== (heading.label?.value ?? null)
+    ) {
+      const source = patchLatexHeadingSource(block.source, heading, { command, starred, label });
+      if (source === null) return null;
+      const attrs = {
+        ...block.node.attrs,
+        level: next.attrs?.level,
+        unnumbered: next.attrs?.unnumbered,
+        referenceLabel: next.attrs?.referenceLabel,
+        latexCommand: next.attrs?.latexCommand,
+      };
+      return minimallyPatchedBlock(
+        { ...block, source, node: { ...block.node, attrs } },
+        next,
+        preserveIslands,
+      );
+    }
+  }
   if (
     latexVisualNodeSignature({ ...block.node, content: [] }) !==
     latexVisualNodeSignature({ ...next, content: [] })
   )
     return null;
-  const heading =
-    next.type === "heading"
-      ? /^\\(?:chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{/u.exec(
-          block.source,
-        )
-      : null;
+  const heading = next.type === "heading" ? latexHeadingSource(block.source) : null;
+  if (next.type === "heading" && !heading) return null;
   const plain = (block.node.content ?? []).every(
     (node) => node.type === "text" && !node.marks?.length,
   )
@@ -7671,9 +7688,8 @@ function minimallyPatchedBlock(
     (plain !== null && block.source === escapeText(plain)) || completeMatches
       ? [0, block.source.length]
       : trimSourceRange(block.source, 0, block.source.length);
-  const from = heading?.[0].length ?? trimmed[0];
-  const to = heading ? closingBrace(block.source, from - 1) : trimmed[1];
-  if (to === null) return null;
+  const from = heading?.title.from ?? trimmed[0];
+  const to = heading ? heading.title.to : trimmed[1];
   // Plain prose needs no per-character LaTeX tokenization. Keep the general
   // mapper for commands, marks, nonbreaking spaces and original TeX spelling.
   const plainText = (nodes: readonly JSONContent[] | undefined) =>
@@ -8435,6 +8451,19 @@ export function applyLatexVisualDocumentChange(
         return serializeLatexVisualBlock(node);
       const authored = minimal ?? joinedListParagraphSource(authoredParagraphs, node);
       if (authored !== null) return authored;
+      if (node.type === "heading") {
+        // A short title has no place in the heading model: patch its source or refuse.
+        const authoredHeading = oldChanged.find(
+          (block) =>
+            block.node.type === "heading" &&
+            node.attrs?.sourceId != null &&
+            block.node.attrs?.sourceId === node.attrs.sourceId,
+        );
+        if (authoredHeading && latexHeadingSource(authoredHeading.source)?.shortTitle)
+          return authoredHeading === previousBlock
+            ? null
+            : minimallyPatchedBlock(authoredHeading, node);
+      }
       const rendered = serializeLatexVisualBlock(node);
       // A retained-source serializer already owns its unchanged whitespace.
       // Normalizing the whole result can alter mixed LF/CRLF table headers.

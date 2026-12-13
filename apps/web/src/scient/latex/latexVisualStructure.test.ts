@@ -1,0 +1,141 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+// Document structure (headings, lists, notes, front and back matter) renders
+// in Visual, and an accepted edit changes only the bytes the person changed.
+
+const r = String.raw;
+const document = (body: string, preamble = "", documentClass = "article") =>
+  `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
+const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
+
+function nodes(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(nodes)];
+}
+
+function blocks(source: string): JSONContent[] {
+  return projectLatexVisualDocument(source).content.content!;
+}
+
+/** Applies `action` to the projection and returns the accepted source, or null when refused. */
+function edit(source: string, action: (doc: JSONContent) => void, index = 0) {
+  const projection = projectLatexVisualDocument(source);
+  const doc = structuredClone(projection.content);
+  // A no-change save is byte-identical.
+  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
+    source,
+  );
+  action(doc.content![index]!);
+  const change = applyLatexVisualDocumentChange(source, projection, doc);
+  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
+  return change?.source ?? null;
+}
+
+/** Inserts `suffix` after `text` in the first text run that contains it. */
+const append = (text: string, suffix: string) => (node: JSONContent) => {
+  const run = nodes(node).find((item) => item.text?.includes(text));
+  if (!run) throw new Error(`no text run containing ${text}`);
+  run.text = run.text!.replace(text, text + suffix);
+};
+
+/** Each case runs with LF and with CRLF line endings. */
+function bothEndings(body: string, run: (body: string, eol: string) => void) {
+  run(body, "\n");
+  run(crlf(body), "\r\n");
+}
+
+describe("headings", () => {
+  it("opens headings with short titles, spacing and labels as editable headings", () => {
+    for (const body of [
+      r`\section[Short]{Long title}`,
+      r`\section*[Short]{Long title}`,
+      r`\chapter[Short {a} title]{Long title}`,
+      "\\section {Long title} \\label{abc}",
+      "\\section\n{Long title}\n\\label{abc}",
+      "\\subsection [Short]\n  {Long title}",
+      r`\section{Long title $x$ and \cite{k}, \ref{a} \emph{e}~3--5}`,
+    ]) {
+      const source = document(body, "", "report");
+      const [heading] = blocks(source);
+      expect(heading?.type, body).toBe("heading");
+      bothEndings(body, (body) => {
+        const source = document(body, "", "report");
+        expect(edit(source, append("Long title", "X"))).toBe(
+          document(body.replace("Long title", "Long titleX"), "", "report"),
+        );
+      });
+    }
+  });
+
+  it("keeps the short title and label when the long title changes", () => {
+    const body = "\\section[Short]{Beta~3--5}\n\\label{sec:beta}";
+    const source = document(body);
+    expect(blocks(source)[0]?.attrs?.referenceLabel).toBe("sec:beta");
+    expect(edit(source, append("5", " more"))).toBe(
+      document("\\section[Short]{Beta~3--5 more}\n\\label{sec:beta}"),
+    );
+  });
+
+  it("changes a heading's level without touching its title or the line before its label", () => {
+    bothEndings("\\chapter[Short]{Beta~3--5  {a% keep\nb}}\n\\label{chap:methods}", (body) => {
+      const source = document(body, "", "report");
+      expect(
+        edit(source, (heading) => {
+          heading.attrs!.level = 2;
+        }),
+      ).toBe(document(body.replace("\\chapter", "\\subsection"), "", "report"));
+    });
+  });
+
+  it("toggles the number and changes the label in place", () => {
+    const body = "\\section{Methods}\n\\label{sec:m}";
+    const source = document(body);
+    expect(
+      edit(source, (heading) => {
+        heading.attrs!.unnumbered = true;
+      }),
+    ).toBe(document("\\section*{Methods}\n\\label{sec:m}"));
+    expect(
+      edit(document("\\section*{Methods}"), (heading) => {
+        heading.attrs!.unnumbered = false;
+      }),
+    ).toBe(document("\\section{Methods}"));
+    expect(
+      edit(source, (heading) => {
+        heading.attrs!.referenceLabel = "sec:new";
+      }),
+    ).toBe(document("\\section{Methods}\n\\label{sec:new}"));
+    expect(
+      edit(source, (heading) => {
+        heading.attrs!.referenceLabel = null;
+      }),
+    ).toBe(document("\\section{Methods}"));
+    expect(
+      edit(document("\\section[S]{Methods}"), (heading) => {
+        heading.attrs!.referenceLabel = "sec:m";
+        heading.attrs!.level = 2;
+      }),
+    ).toBe(document("\\subsection[S]{Methods}\\label{sec:m}"));
+  });
+
+  it("changes the level and the title in one edit", () => {
+    const body = "\\section[Short]{Methods~A}\n\\label{sec:m}";
+    expect(
+      edit(document(body), (heading) => {
+        heading.attrs!.level = 3;
+        append("A", "B")(heading);
+      }),
+    ).toBe(document("\\subsubsection[Short]{Methods~AB}\n\\label{sec:m}"));
+  });
+
+  it("leaves a heading byte-identical when the next paragraph changes", () => {
+    bothEndings("\\section [Short] {Beta~3--5}  \\label{a}\n\nNext text.", (body) => {
+      const source = document(body);
+      expect(edit(source, append("Next text.", "X"), 1)).toBe(
+        document(body.replace("Next text.", "Next text.X")),
+      );
+    });
+  });
+});
