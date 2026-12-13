@@ -977,9 +977,12 @@ delimiter; an edit that would need a new one is refused.
 
 Code in which TeX still reads commands (escape characters, `escapeinside`,
 `mathescape`, `texcl`, fancyvrb `commandchars`, from local options, a style, or
-`\lstset`, `\fvset` or `\setminted` defaults) opens as source, as do blocks that
-print only some of their lines (`firstline`, `lastline`, `linerange`). Inline code
-whose end Visual cannot find leaves label renaming and Visual page loading to Source.
+`\lstset`, `\fvset` or `\setminted` settings, including ones earlier in the body) is
+shown on the page but locked: its text cannot be edited in Visual, while the text
+around it can. Only blocks that print some of their lines (`firstline`, `lastline`,
+`linerange`) open as source, because the page would show lines the PDF leaves out.
+Inline code whose end Visual cannot find leaves label renaming and Visual page
+loading to Source.
 
 `lstlisting` code and plain captions are also editable on the page. Visual reads
 supported root-preamble `\lstset` settings and local listing options for language,

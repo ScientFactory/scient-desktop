@@ -668,9 +668,12 @@ indentation keep their bytes. The field draws align-like rows in `aligned`, gath
 rows in `gathered` and `multline` as the field's root. The field publishes
 MathLive's spelling together with its spelling of the acknowledged value;
 `narrowMathFieldEdit` maps each changed run of tokens onto the authored body (a
-deleted token takes the spaces after it) and refuses an unprovable mapping, including
-a change whose place among repeated tokens is ambiguous and would give different source
-when matched from the start and from the end. A `multline` only toggles its star: other
+deleted token takes the spaces after it) and refuses an unprovable mapping. The field
+also publishes its spelling after the caret where the user edited (the shortest since the
+last publication), which places the edit among repeated tokens; without it, a place that
+is ambiguous and gives different source from the start and from the end is refused. A
+one-character script argument reads as braced (`x^2` as `x^{2}`), so the author's braces
+match MathLive's spelling, and writing more into an unbraced one writes its braces. A `multline` only toggles its star: other
 placements would nest an outer display, and the adapter refuses any changed
 formula containing one.
 
@@ -1069,8 +1072,10 @@ shown, body read-only, a changed body refused) when TeX still reads commands in 
 `moredelim` and similar, from local options, a style resolved through
 `\lstdefinestyle`, top-level `\lstset`/`\fvset`/`\setminted` defaults, or minted's
 `\setminted[language]` for the block's language; a setting in the document body counts
-wherever it stands; an unresolved style or an unread setting counts as active), and keeps
-it as source when only some lines print (`firstline`, `lastline`, `linerange`). Body changes are spliced line by line
+for code after it, and for all code when the reader cannot find the code's place; an
+unresolved style or an unread setting counts as active), and keeps it as source when only
+some lines print (`firstline`, `lastline`, `linerange`, also when written where Visual
+does not read settings). Body changes are spliced line by line
 in LF space and mapped back, so every untouched line keeps its own ending and a new
 line copies a neighbour's; when one publication holds several edits, the lines between
 them are matched so each kept line keeps its ending, and a match that differs from the
