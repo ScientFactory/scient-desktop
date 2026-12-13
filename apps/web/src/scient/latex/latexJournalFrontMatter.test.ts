@@ -705,7 +705,7 @@ describe("two-column headers", () => {
         ? `columns(${(node.content ?? []).map((child) => child.type).join(",")})`
         : node.type === "latexRichPreview" || node.type === "latexEnvironmentContainer"
           ? String(node.attrs?.kind ?? node.attrs?.environment ?? node.type)
-          : node.type,
+          : String(node.type),
     );
   const unchanged = (source: string) => {
     const projection = projectLatexVisualDocument(source);
