@@ -80,6 +80,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The app's disabled controls: faded and not pressable. */
+.scient-math-palette button:disabled {
+  opacity: 0.64;
+  pointer-events: none;
+}
 .scient-math-matrix-picker label {
   display: flex;
   gap: 4px;

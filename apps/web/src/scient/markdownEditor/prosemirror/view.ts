@@ -421,6 +421,8 @@ export class ScientMarkdownEditorView {
   private pendingLinkOpen: ReturnType<typeof globalThis.setTimeout> | null = null;
   private linkPointerOrigin: { readonly x: number; readonly y: number } | null = null;
   private linkPointerDragged = false;
+  /** A caret popup follows its text; see `followPopupTarget`. */
+  private popupTargetFollowed = false;
   private slashActiveIndex = 0;
   private citationCandidates: ReadonlyArray<LibraryCitationCandidate> = [];
   private citationActiveIndex = 0;
@@ -490,6 +492,7 @@ export class ScientMarkdownEditorView {
   followPopupTarget(follow: boolean): void {
     const view = this.editorView;
     if (!view) return;
+    this.popupTargetFollowed = follow;
     const { from, to } = view.state.selection;
     view.dispatch(
       setPopupTarget(view.state.tr, follow ? { from, to } : null)
@@ -499,15 +502,24 @@ export class ScientMarkdownEditorView {
   }
 
   /**
+   * Whether the followed text is lost: an edit changed it, or the document was replaced. Its
+   * popup stays open but must not act.
+   */
+  popupTargetLost(): boolean {
+    const target = this.editorView ? popupTarget(this.editorView.state) : null;
+    return this.popupTargetFollowed && (target === null || target === "deleted");
+  }
+
+  /**
    * Selects the followed text again, so a popup's action applies to it whatever moved the
    * selection since it opened (an undo, an outside update). "lost" once an edit changed that
    * text, and the action must not run; null when no text is followed.
    */
   selectPopupTarget(): "selected" | "lost" | null {
+    if (this.popupTargetLost()) return "lost";
     const view = this.editorView;
     const target = view ? popupTarget(view.state) : null;
-    if (!view || target === null) return null;
-    if (target === "deleted") return "lost";
+    if (!view || target === null || target === "deleted") return null;
     const { doc, selection } = view.state;
     if (selection.from === target.from && selection.to === target.to) return "selected";
     view.dispatch(

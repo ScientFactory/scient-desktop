@@ -152,9 +152,14 @@ async function mountDocumentPane(
 async function applyAgentEdit(
   controller: ScientMarkdownEditorView,
   edit: (source: string) => string,
+  { whole = false } = {},
 ) {
   const local = controller.session.session.draftSource;
-  const merged = reconcileMarkdown(local, local, edit(local));
+  const source = edit(local);
+  // `whole`: one patch over the whole document, as a writer that sends the full text does.
+  const merged = whole
+    ? { source, patches: [{ start: 0, end: local.length, replacement: source }] }
+    : reconcileMarkdown(local, local, source);
   expect(merged).not.toBeNull();
   const apply = controller.prepareExternalUpdate({
     ...merged!,
@@ -294,33 +299,6 @@ describe("keyboard popups with the formatting row hidden", () => {
     }
   });
 
-  // Once an edit removes the text a tool works on, the tool closes and the text has the focus.
-  it("closes the tools once an edit deletes their text", async () => {
-    await using resources = new AsyncDisposableStack();
-    const { controller, view, caretAt } = await mountDocumentPane(
-      resources,
-      { width: 400, height: 580 },
-      manyParagraphs("A paragraph of plain notes"),
-    );
-    for (const { field, open } of caretTools(controller)) {
-      let at = 0;
-      view.state.doc.forEach((node, offset) => {
-        if (node.textContent === "A paragraph of plain notes 8.") at = offset + 5;
-      });
-      await caretAt(at);
-      await act(open);
-      await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
-      await applyAgentEdit(controller, (local) =>
-        local.replace("A paragraph of plain notes 8.\n\n", ""),
-      );
-      await vi.waitFor(() => {
-        expect(popupOf(field)).toBeFalsy();
-        expect(view.dom.contains(document.activeElement)).toBe(true);
-      });
-      await act(() => controller.replaceUserSource(manyParagraphs("A paragraph of plain notes")));
-    }
-  });
-
   const targetDocument = "First line.\n\nKeep TARGET here.";
   const targetAt = (view: import("prosemirror-view").EditorView) => {
     let at = -1;
@@ -334,6 +312,85 @@ describe("keyboard popups with the formatting row hidden", () => {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
       view.focus();
     });
+
+  const drafts: Record<string, string> = {
+    "input[aria-label='Link destination']": "https://a.io",
+    "input[aria-label='Find a math symbol or command']": "alpha",
+  };
+  /** Position of the `occurrence`th `needle` in the document's text. */
+  const textAt = (view: import("prosemirror-view").EditorView, needle: string, occurrence = 0) => {
+    const found: number[] = [];
+    view.state.doc.descendants((node, pos) => {
+      for (let at = node.isText ? node.text!.indexOf(needle) : -1; at >= 0;) {
+        found.push(pos + at);
+        at = node.text!.indexOf(needle, at + 1);
+      }
+    });
+    return found[occurrence]!;
+  };
+  /**
+   * Opens each tool on the text `choose` picks, types a draft, then makes `change`, which loses
+   * that text. The tool stays open with its draft and the focus, its actions disabled; Enter
+   * writes nothing; Escape closes it back to the text. The document reads `expected`.
+   */
+  const inertOnChange = async (options: {
+    readonly source: string;
+    readonly choose: (view: import("prosemirror-view").EditorView) => Promise<unknown>;
+    readonly change: (
+      controller: ScientMarkdownEditorView,
+      view: import("prosemirror-view").EditorView,
+    ) => Promise<unknown>;
+    readonly expected: string;
+  }) => {
+    for (const tool of [0, 1]) {
+      await using resources = new AsyncDisposableStack();
+      const { area, controller, view } = await mountDocumentPane(
+        resources,
+        { width: 400, height: 580 },
+        options.source,
+      );
+      await options.choose(view);
+      const { field, open } = caretTools(controller)[tool]!;
+      await act(open);
+      await shownWithFocus(field, area);
+      await userEvent.keyboard(drafts[field]!);
+      await options.change(controller, view);
+      const source = () => controller.session.session.draftSource.trimEnd();
+      expect(source(), field).toBe(options.expected);
+      const input = await shownWithFocus(field, area);
+      expect(input.value).toBe(drafts[field]);
+      const actions = [
+        ...popupOf(field)!.querySelectorAll<HTMLButtonElement>(
+          "button[type='submit'], .scient-math-symbols button",
+        ),
+      ];
+      expect(actions.length, field).toBeGreaterThan(0);
+      for (const action of actions) expect(action.disabled, field).toBe(true);
+      await userEvent.keyboard("{Enter}");
+      expect(popupOf(field), field).toBeTruthy();
+      await userEvent.keyboard("xyz");
+      expect(input.value).toBe(`${drafts[field]}xyz`);
+      expect(document.activeElement).toBe(input);
+      expect(source(), field).toBe(options.expected);
+      await closeToText(field, view);
+      expect(source(), field).toBe(options.expected);
+    }
+  };
+
+  // Once an edit removes the text a tool works on, the tool closed under the typing, which went
+  // into the document. It stays open, unable to act, until Escape or a click away.
+  it("keeps the tools open but inert once an edit deletes their text", async () => {
+    const source = manyParagraphs("A paragraph of plain notes");
+    await inertOnChange({
+      source,
+      choose: (view) => select(view, textAt(view, "A paragraph of plain notes 8.") + 5),
+      change: (controller) =>
+        applyAgentEdit(controller, (local) =>
+          local.replace("A paragraph of plain notes 8.\n\n", ""),
+        ),
+      expected: source.replace("A paragraph of plain notes 8.\n\n", ""),
+    });
+  });
 
   // An undo while Cmd+K's field had focus moved the selection back to the first line, and
   // Enter linked `First` instead of the selected TARGET.
@@ -359,29 +416,16 @@ describe("keyboard popups with the formatting row hidden", () => {
     expect(controller.session.session.draftSource).toContain("First line.");
   });
 
-  // An outside edit to another word of the line rewrote the line's block, and both tools
-  // closed and sent the next keys into the document. The selected text is still there once.
-  it("keeps the draft and focus when an edit rewrites another word of the line", async () => {
-    await using resources = new AsyncDisposableStack();
-    const { area, controller, view } = await mountDocumentPane(
-      resources,
-      { width: 400, height: 580 },
-      targetDocument,
-    );
-    for (const { field, open } of caretTools(controller)) {
-      const at = targetAt(view);
-      await select(view, at, at + "TARGET".length);
-      await act(open);
-      await shownWithFocus(field, area);
-      await userEvent.keyboard("abc");
-      await applyAgentEdit(controller, (local) => local.replace("here", "here today"));
-      expect(controller.session.session.draftSource).toContain("TARGET here today");
-      const input = await shownWithFocus(field, area);
-      await userEvent.keyboard("xyz");
-      expect(input.value).toBe("abcxyz");
-      expect(controller.session.session.draftSource).not.toContain("xyz");
-      await closeToText(field, view);
-    }
+  // An outside edit to another word of the line rewrites the line's block, which loses the
+  // tools' text: they keep the draft and focus but write nothing, and no keys reach the document.
+  it("keeps the draft and focus but writes nothing when an edit rewrites another word", async () => {
+    await inertOnChange({
+      source: targetDocument,
+      choose: (view) => select(view, targetAt(view), targetAt(view) + "TARGET".length),
+      change: (controller) =>
+        applyAgentEdit(controller, (local) => local.replace("here", "here today")),
+      expected: "First line.\n\nKeep TARGET here today.",
+    });
   });
 
   // Enter in the maths palette after an edit above refused to insert: "The document or
@@ -412,60 +456,12 @@ describe("keyboard popups with the formatting row hidden", () => {
     }
   });
 
-  const drafts: Record<string, string> = {
-    "input[aria-label='Link destination']": "https://a.io",
-    "input[aria-label='Find a math symbol or command']": "alpha",
-  };
-  /** Position of the `occurrence`th `needle` in the document's text. */
-  const textAt = (view: import("prosemirror-view").EditorView, needle: string, occurrence = 0) => {
-    const found: number[] = [];
-    view.state.doc.descendants((node, pos) => {
-      for (let at = node.isText ? node.text!.indexOf(needle) : -1; at >= 0;) {
-        found.push(pos + at);
-        at = node.text!.indexOf(needle, at + 1);
-      }
-    });
-    return found[occurrence]!;
-  };
-  /**
-   * Opens each tool on the text `choose` picks, types a draft, then makes `change`: the tool
-   * closes, the document has the focus and reads `expected`, nothing written by the tool.
-   */
-  const endsOnChange = async (options: {
-    readonly source: string;
-    readonly choose: (view: import("prosemirror-view").EditorView) => Promise<void>;
-    readonly change: (
-      controller: ScientMarkdownEditorView,
-      view: import("prosemirror-view").EditorView,
-    ) => Promise<unknown>;
-    readonly expected: string;
-  }) => {
-    for (const tool of [0, 1]) {
-      await using resources = new AsyncDisposableStack();
-      const { area, controller, view } = await mountDocumentPane(
-        resources,
-        { width: 400, height: 580 },
-        options.source,
-      );
-      await options.choose(view);
-      const { field, open } = caretTools(controller)[tool]!;
-      await act(open);
-      await shownWithFocus(field, area);
-      await userEvent.keyboard(drafts[field]!);
-      await options.change(controller, view);
-      await vi.waitFor(() => {
-        expect(popupOf(field), field).toBeFalsy();
-        expect(view.dom.contains(document.activeElement)).toBe(true);
-      });
-      expect(controller.session.session.draftSource.trimEnd(), field).toBe(options.expected);
-    }
-  };
-
-  // An outside edit that replaced the chosen `dose` let both tools act on the other `dose`.
-  it("ends the tools when an outside edit replaces their word, never moving to its twin", async () => {
+  // An outside edit that replaced the chosen `dose` let both tools act on the other `dose`, and
+  // deleting `cat and ` let them write into `category`.
+  it("never moves the tools to another word when an outside edit replaces theirs", async () => {
     const chooseFirstDose = (view: import("prosemirror-view").EditorView) =>
       select(view, textAt(view, "dose"), textAt(view, "dose") + 4);
-    await endsOnChange({
+    await inertOnChange({
       source: "Old dose and new dose.",
       choose: chooseFirstDose,
       change: (controller) =>
@@ -473,7 +469,7 @@ describe("keyboard popups with the formatting row hidden", () => {
       expected: "Old amount and new dose.",
     });
     // One patch over the whole document, with the twin in an untouched paragraph.
-    await endsOnChange({
+    await inertOnChange({
       source: "Old dose.\n\nCurrent dose.\n\nEnd.",
       choose: chooseFirstDose,
       change: (controller) =>
@@ -482,18 +478,25 @@ describe("keyboard popups with the formatting row hidden", () => {
         }),
       expected: "Old amount.\n\nCurrent dose.\n\nNew end.",
     });
-    // Nor at the start of a longer word.
-    await endsOnChange({
+    const chooseCat = (view: import("prosemirror-view").EditorView) =>
+      select(view, textAt(view, "cat"), textAt(view, "cat") + 3);
+    await inertOnChange({
       source: "Check cat and category.",
-      choose: (view) => select(view, textAt(view, "cat"), textAt(view, "cat") + 3),
+      choose: chooseCat,
       change: (controller) => applyAgentEdit(controller, (local) => local.replace("cat ", "dog ")),
       expected: "Check dog and category.",
+    });
+    await inertOnChange({
+      source: "Check cat and category.",
+      choose: chooseCat,
+      change: (controller) => applyAgentEdit(controller, (local) => local.replace("cat and ", "")),
+      expected: "Check category.",
     });
   });
 
   // A caret's text on each side ended up in different places, and the tools wrote after `5`.
-  it("ends the tools when an outside edit inserts at their caret", async () => {
-    await endsOnChange({
+  it("writes nothing when an outside edit inserts at the tools' caret", async () => {
+    await inertOnChange({
       source: "Rates are 12%.",
       choose: (view) => select(view, textAt(view, "%")),
       change: (controller) =>
@@ -504,19 +507,19 @@ describe("keyboard popups with the formatting row hidden", () => {
 
   // An undo that restored a deleted word at the caret, or inside the selection, let maths
   // replace and Cmd+K link the restored text.
-  it("ends the tools when an undo restores text at their caret or inside their selection", async () => {
+  it("writes nothing when an undo restores text at the caret or inside the selection", async () => {
     const deleteOne = async (view: import("prosemirror-view").EditorView) => {
       const at = textAt(view, "one ");
       await act(() => view.dispatch(view.state.tr.delete(at, at + 4)));
       return at;
     };
-    await endsOnChange({
+    await inertOnChange({
       source: "Take one tablet.",
       choose: async (view) => select(view, await deleteOne(view)),
       change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
       expected: "Take one tablet.",
     });
-    await endsOnChange({
+    await inertOnChange({
       source: "Take one tablet.",
       choose: async (view) => {
         await deleteOne(view);
@@ -527,8 +530,8 @@ describe("keyboard popups with the formatting row hidden", () => {
     });
   });
 
-  // After an undo rewrote the chosen word, Remove stripped the other link.
-  it("closes Cmd+K once an undo rewrites its word, leaving the other link", async () => {
+  // After an undo rewrote the chosen word, Remove stripped the other link. Remove is disabled.
+  it("disables Remove once an undo rewrites its word, leaving the other link", async () => {
     await using resources = new AsyncDisposableStack();
     const source = "Old [the amount here today](https://old.io) and new [dose](https://new.io).";
     const { area, controller, view } = await mountDocumentPane(
@@ -544,7 +547,16 @@ describe("keyboard popups with the formatting row hidden", () => {
     const input = await shownWithFocus(field, area);
     expect(input.value).toBe("https://old.io");
     await act(() => undo(view.state, view.dispatch));
-    await vi.waitFor(() => expect(popupOf(field)).toBeFalsy());
+    await shownWithFocus(field, area);
+    // Remove is gone with the selection's link, or disabled; neither can strip a link.
+    const remove = [...popupOf(field)!.querySelectorAll("button")].find(
+      (button) => button.textContent === "Remove",
+    );
+    expect(remove?.disabled ?? true).toBe(true);
+    await act(() => remove?.click());
+    await userEvent.keyboard("{Enter}");
+    expect(controller.session.session.draftSource.trimEnd()).toBe(source);
+    await closeToText(field, view);
     expect(controller.session.session.draftSource.trimEnd()).toBe(source);
   });
 

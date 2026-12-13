@@ -52,6 +52,7 @@ export function MathInputTools({
   atCaret = false,
   boundary,
   popupRef,
+  targetLost = false,
 }: {
   readonly controller: MathInputController;
   readonly anchor?: ComponentProps<typeof PopoverPopup>["anchor"];
@@ -61,6 +62,8 @@ export function MathInputTools({
   readonly boundary?: Element | undefined;
   /** The palette's popup element, for an anchor that keeps room for it. */
   readonly popupRef?: Ref<HTMLDivElement>;
+  /** An edit changed the text the palette works on: it stays open but inserts nothing. */
+  readonly targetLost?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -88,6 +91,7 @@ export function MathInputTools({
   const symbols = useRef<HTMLSpanElement>(null);
   const matches = matchingMathCommands(panel.query, messages);
   const run = (id: string) => {
+    if (targetLost) return;
     if (controller.execute(id)) controller.close();
     else setError(gt`This command is unavailable at the current selection.`);
   };
@@ -172,16 +176,16 @@ export function MathInputTools({
                 </button>
               </span>
               <span className="scient-math-palette-actions">
-                <button type="button" onClick={() => run("math.inline")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.inline")}>
                   <T>Inline equation</T>
                 </button>
-                <button type="button" onClick={() => run("math.display")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.display")}>
                   <T>Display equation</T>
                 </button>
-                <button type="button" onClick={() => run("math.fraction")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.fraction")}>
                   <T>Fraction</T>
                 </button>
-                <button type="button" onClick={() => run("math.sqrt")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.sqrt")}>
                   √
                 </button>
               </span>
@@ -236,7 +240,7 @@ export function MathInputTools({
                       key={command.id}
                       content={`${group}: ${label}${shortcut ? " · " + shortcut : ""}`}
                     >
-                      <button type="button" onClick={() => run(command.id)}>
+                      <button type="button" disabled={targetLost} onClick={() => run(command.id)}>
                         {label}
                       </button>
                     </ScientTooltip>
@@ -283,6 +287,7 @@ export function MathInputTools({
                 </label>
                 <button
                   type="button"
+                  disabled={targetLost}
                   onClick={() => {
                     if (
                       controller.matrix(
@@ -306,6 +311,7 @@ export function MathInputTools({
                   <button
                     type="button"
                     key={action}
+                    disabled={targetLost}
                     onClick={() => {
                       if (controller.execute(`math.matrix.${action}`)) controller.close();
                       else setError(gt`Place the caret inside a supported matrix cell first.`);

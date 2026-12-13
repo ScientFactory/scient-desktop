@@ -945,10 +945,12 @@ function LinkEditorPopup({
     handle.close();
   };
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, closeToEditor, popupRef);
+  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, popupRef);
+  const lost = usePopupTargetLost(controller, open);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (lost) return;
     if (controller.setLink(href)) {
       setHref("");
       closeToEditor();
@@ -956,6 +958,7 @@ function LinkEditorPopup({
   };
 
   const remove = () => {
+    if (lost) return;
     controller.removeLink();
     setHref("");
     closeToEditor();
@@ -1009,7 +1012,8 @@ function LinkEditorPopup({
               {active ? (
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                  className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline disabled:pointer-events-none disabled:opacity-64"
+                  disabled={lost}
                   onClick={remove}
                 >
                   <Trash2 className="size-3" />
@@ -1030,7 +1034,7 @@ function LinkEditorPopup({
               <Button size="xs" type="button" variant="ghost" onClick={closeToEditor}>
                 <T>Cancel</T>
               </Button>
-              <Button disabled={!href.trim()} size="xs" type="submit">
+              <Button disabled={lost || !href.trim()} size="xs" type="submit">
                 <T context="button, applies the link">Apply</T>
               </Button>
             </div>
@@ -1482,9 +1486,9 @@ export function ScientMarkdownControls({
     controller,
     documentArea,
     mathPaletteOpen && !mathButton,
-    () => controller.mathInput.close(),
     mathPopupRef,
   );
+  const mathTargetLost = usePopupTargetLost(controller, mathPaletteOpen && !mathButton);
   const findDocumentArea = (element: HTMLSpanElement | null) => {
     const area = element
       ?.closest(".scient-markdown-rich-pane")
@@ -1696,6 +1700,7 @@ export function ScientMarkdownControls({
           popupRef={mathPopupRef}
           atCaret={!mathButton}
           boundary={mathButton ? undefined : (documentArea ?? undefined)}
+          targetLost={mathTargetLost}
         />
       ) : null}
 
@@ -1783,36 +1788,36 @@ const CARET_POPUP_MIN_HEIGHT = 160;
 /**
  * A caret popup sits beside its text when it fits in the document area, else pinned inside the
  * area at the nearest edge: never hidden or outside the panel while it holds focus. The text is
- * followed through edits; the popup closes once they remove it.
+ * followed through edits; once they change it, the popup stays where it was, unable to act.
  */
 function useCaretPopupAnchor(
   controller: ScientMarkdownEditorView,
   area: HTMLElement | null,
   open: boolean,
-  close: () => void,
   popupRef: RefObject<HTMLDivElement | null>,
 ) {
   const [anchor, setAnchor] = useState<{
     readonly contextElement: Element;
     readonly getBoundingClientRect: () => DOMRect;
   } | null>(null);
-  const closeRemoved = useEffectEvent(close);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the editor's document and the document area's size while a caret popup is open, placing it before paint
   useLayoutEffect(() => {
     const dom = controller.view?.dom;
     if (!open || !dom) return;
     controller.followPopupTarget(true);
+    const last: { rect: DOMRect | null } = { rect: null };
+    const target = () => {
+      last.rect = controller.popupTargetRect() ?? last.rect;
+      return last.rect;
+    };
     // A new anchor object makes the positioner measure again.
     const place = () =>
       setAnchor({
         contextElement: dom,
-        getBoundingClientRect: () => caretPopupRect(controller, area, popupRef.current),
+        getBoundingClientRect: () => caretPopupRect(controller, area, popupRef.current, target),
       });
     place();
-    const unsubscribe = controller.subscribe(() => {
-      if (controller.popupTargetRect() === null) closeRemoved();
-      else place();
-    });
+    const unsubscribe = controller.subscribe(place);
     const stopObserving = area ? observeResize(area, place) : () => {};
     return () => {
       unsubscribe();
@@ -1823,19 +1828,25 @@ function useCaretPopupAnchor(
   return open ? (anchor ?? undefined) : undefined;
 }
 
+/** Whether an open caret popup's text was lost, so its actions are disabled. */
+function usePopupTargetLost(controller: ScientMarkdownEditorView, open: boolean): boolean {
+  const lost = () => open && controller.popupTargetLost();
+  return useSyncExternalStore(controller.subscribe, lost, lost);
+}
+
 /** The box a caret popup is placed against; see `useCaretPopupAnchor`. */
 function caretPopupRect(
   controller: ScientMarkdownEditorView,
   area: HTMLElement | null,
   popup: HTMLElement | null,
+  followed: () => DOMRect | null,
 ): DOMRect {
   const box = area?.getBoundingClientRect();
   const top = Math.max(box?.top ?? 0, 0);
   const bottom = Math.min(box?.bottom ?? window.innerHeight, window.innerHeight);
   const left = Math.max(box?.left ?? 0, 0);
   const right = Math.min(box?.right ?? window.innerWidth, window.innerWidth);
-  const target =
-    controller.popupTargetRect() ?? controller.caretRect() ?? new DOMRect(left, top, 0, 0);
+  const target = followed() ?? controller.caretRect() ?? new DOMRect(left, top, 0, 0);
   const room =
     Math.min(popup?.getBoundingClientRect().height ?? 0, CARET_POPUP_MIN_HEIGHT) + CARET_POPUP_GAP;
   if (
