@@ -699,13 +699,19 @@ Tables in `tabular`, `tabular*`, `tabularx`, `tabulary`, `longtable`,
 `table*` or `\begin{center}`, with size and spacing declarations around them.
 Column types such as siunitx `S`, `*{3}{c}`, `@{}`, `>{…}`, `p{…}`, `X`, `D` and
 letters defined with `\newcolumntype` are read as written; booktabs rules,
-`\cmidrule`, `\addlinespace`, `\hline`, `\cline`, `\multicolumn`,
-`\multirow` and row spacing such as `\\[4pt]` are drawn and kept. Notes of a
-`threeparttable` appear under the table. A cell that holds something Visual
-cannot edit in place, such as a comment, an unknown command or a nested table,
-is shown read-only while the other cells stay editable; edit it in Source.
-Editing a cell, or adding, deleting or moving a row or column, changes only
-those bytes of the source. Click a cell, including its blank space, to edit it. Clicking existing
+`\cmidrule`, `\hhline`, `\hline`, `\cline`, `\multicolumn` and `\multirow`
+are drawn over the columns they cover, with any rule width written, and kept.
+Row spacing such as `\\[4pt]` and `\addlinespace` is kept but not drawn. A
+table whose rule runs through part of a merged cell, or that prints text
+between rows, stays in Source. Notes of a `threeparttable` appear under the
+table, with their markers raised. A cell that holds something Visual cannot
+edit in place, such as a comment, an unknown command, literal code such as
+`\verb` or a nested table, is shown read-only while the other cells stay
+editable; edit it in Source. `&` and `\\` inside braces, maths, literal code
+or a comment do not split cells. Editing a cell, or adding, deleting or moving
+a row or column, changes only those bytes of the source. When LaTeX would read
+the table differently after such a change, or a locked cell would move, the
+change is refused and the source is unchanged. Click a cell, including its blank space, to edit it. Clicking existing
 text keeps normal caret placement and selection. Type directly in cells and use
 Tab to move through the grid. At the last cell, Tab adds a row when
 structural editing is available; otherwise it leaves the table. The
@@ -754,7 +760,7 @@ calls. Structural changes to these imported tables remain in Source. Exact
 break positions and more complex template expansion require the compiled PDF.
 
 Ordinary supported cell, caption and label edits target their corresponding
-source ranges. Structural operations deliberately normalize only the supported table's
+source ranges. Width, style and header changes deliberately normalize only the supported table's
 `tabular` region so that its dimensions, column specification, and rules remain
 consistent; surrounding source outside the supported operation is retained. Imported `tabular` tables
 with simple `l`, `c`, and `r` columns can also edit plain cell contents inside

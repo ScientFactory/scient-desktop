@@ -679,20 +679,34 @@ maps each column back to the written token; such columns are `derived`, so
 column alignment and count changes are refused for them. siunitx, dcolumn and
 tabulary letters are known; any other letter is one column with its brace
 groups. `latexTableRowTerminator` reads `\\`, `\\*`, `\tabularnewline` and the
-spacing option as one row end, and `latexTableRowPrefix` reads rules, booktabs
-spacing, `\hhline`, `\noalign` and row colors before a row. Both the projection
-and the structural operations use them, so a new row starts after the old row's
-option and comment.
+star and spacing option as one row end, as TeX does: across spaces, one line
+end and comment lines, never across a blank line. `latexTableRowPrefix` reads
+rules (with their written width and, for `\hhline`, the columns covered),
+booktabs spacing, vertical-space `\noalign` and row colors before a row; any
+other `\noalign` makes the table raw. Both the projection and the structural
+operations use them, so a new row starts after the old row's option and
+comment. `latexTableSplit` is the one cell and row splitter: groups, maths,
+nested environments, comments and `\verb`/`\Verb`/`\lstinline` never split,
+and a table with an unclosed literal stays raw. A rule through part of a merged
+cell, or a column spec that makes `\\` a line break inside a cell (such as
+`>{\raggedright}` without `\arraybackslash`), keeps the table raw.
 
 A cell the one-line field cannot hold (a comment inside the text, an unknown
 command, a nested environment, a short row's missing cells) opens locked:
 `sourceMeta.lockedCells` holds its exact source, its range is null, the view
 renders it with the read-only prose preview, Tab and clearing skip it, and
 serialization refuses a changed value. One such cell no longer makes the table
-raw. Row and column controls on an imported grid apply `editLatexTable` source
-patches; the attribute path (canonical body) remains for grids Visual wrote
-with column modifiers. A table that is not one of the document's blocks takes
-the file's line endings when inserted.
+raw; literal code always opens locked. Row and column controls on an imported
+grid apply `editLatexTable` source patches; the attribute path (canonical body)
+remains for grids Visual wrote. After a row or column change `editLatexTable`
+reads the result again and refuses it unless TeX would see the intended grid,
+and it refuses color, merge and moves that would change a locked cell. Spanned
+tables carry a digest of their source and structural attributes, so an
+unchanged table serializes to its original bytes. Insert-before uses the real
+index, and Tab past the last cell adds a row through the same path. A table
+that is not one of the document's blocks takes the file's line endings when
+inserted; a changed table block keeps the line endings of the block it replaces.
+siunitx `S` cells refuse a value whose number siunitx cannot parse.
 
 The table adapter supports these column types, multicolumn cells with any
 single-column format, multirow with its options, width and negative counts,
