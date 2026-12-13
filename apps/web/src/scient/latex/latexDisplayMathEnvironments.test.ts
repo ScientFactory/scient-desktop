@@ -438,3 +438,18 @@ describe("a locked display outside statements", () => {
     ).toBe(document("Before.\n\nGone.\n\nAfter."));
   });
 });
+
+describe("two displays in one group", () => {
+  it("keeps two equations in one subequations group as source", () => {
+    const body = r`\begin{subequations}\begin{equation}a\end{equation}\begin{equation}b\end{equation}\end{subequations}`;
+    const source = document(`${body}\n\n${r`\begin{equation}c\label{c}\end{equation}`}`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(1);
+    expect(
+      projection.content
+        .content!.filter((node) => node.type === "latexDisplayMath")
+        .map((node) => node.attrs?.tex),
+    ).toEqual(["c"]);
+    expect(edited(source, () => {})).toBe(source);
+  });
+});

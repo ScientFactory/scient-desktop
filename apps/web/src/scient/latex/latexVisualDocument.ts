@@ -1403,6 +1403,8 @@ export function parseLatexVisualMathSource(
   }
   const environment = /^\\begin\{([^}]+)\}([\s\S]*)\\end\{\1\}$/u.exec(trimmed);
   if (!environment || !isEditableLatexDisplayEnvironment(environment[1]!)) return null;
+  // `\begin{equation}a\end{equation}\begin{equation}b\end{equation}` is two displays.
+  if (matchingEnvironmentEnd(trimmed, 0) !== trimmed.length) return null;
   return project({
     tex: environment[2]!.trim(),
     environment: environment[1]!,
