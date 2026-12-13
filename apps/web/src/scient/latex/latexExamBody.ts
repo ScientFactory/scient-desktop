@@ -52,7 +52,9 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
     if (list) {
       const { answers: _answers, ...rest } = list;
       next = withAttribute(next, "latexExamList", {
-        ...(state.labelsKnown ? rest : { ...rest, style: null, prefix: "", suffix: "" }),
+        ...(state.labelsKnown
+          ? rest
+          : { ...rest, style: null, prefix: "", suffix: "", emphasis: false }),
         ...(state.answers === true ? { answers: true } : {}),
       });
     }

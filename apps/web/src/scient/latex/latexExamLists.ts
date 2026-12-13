@@ -148,6 +148,9 @@ const HOOKS: Readonly<Record<LatexExamListKind, string>> = {
   oneparcheckboxes: "checkboxeshook",
 };
 
+/** A document's own way of setting a correct choice apart. */
+const CHOICE_EMPHASIS = /\\CorrectChoiceEmphasis(?![A-Za-z@])/u;
+
 /** Commands that make every question print another label. */
 const QUESTION_FORMATS = /\\(?:qformat|bonusqformat)(?![A-Za-z@])/u;
 
@@ -159,6 +162,8 @@ export interface LatexExamListPresentation {
   readonly suffix: string;
   /** The class prints answers: correct choices stand out. */
   readonly answers?: true;
+  /** The document sets how a correct choice stands out, which Visual does not draw. */
+  readonly emphasis?: false;
 }
 
 export interface LatexExamSetup {
@@ -311,6 +316,7 @@ export function latexExamSetup(preamble: string): LatexExamSetup | null {
           ? { kind, style: null, prefix: "", suffix: "" }
           : presentation(kind, masked, nested)),
         ...(answers ? { answers: true as const } : {}),
+        ...(CHOICE_EMPHASIS.test(masked) ? { emphasis: false as const } : {}),
       },
     ]),
   ) as Record<LatexExamListKind, LatexExamListPresentation>;
@@ -533,6 +539,7 @@ export function latexExamListAttributes(value: unknown): Record<string, string> 
   return {
     "data-latex-exam-list": list.kind,
     ...(list.answers ? { "data-latex-exam-answers": "" } : {}),
+    ...(list.emphasis === false ? { "data-latex-exam-emphasis": "unknown" } : {}),
     ...(typeof list.style === "string"
       ? {
           "data-latex-exam-label": list.style,

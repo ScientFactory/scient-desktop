@@ -1215,8 +1215,11 @@ tr[data-latex-longtable-band] {
 .scient-latex-visual-document li[data-latex-exam-correct]::marker {
   color: var(--success, #2f855a);
 }
-/* With answers printed, the class sets the correct choice in bold and ticks its checkbox. */
-.scient-latex-visual-document ol[data-latex-exam-answers] > li[data-latex-exam-correct] {
+/* With answers printed, the class sets the correct choice in bold and ticks its checkbox;
+   a document that sets it apart its own way gets no bold. */
+.scient-latex-visual-document
+  ol[data-latex-exam-answers]:not([data-latex-exam-emphasis])
+  > li[data-latex-exam-correct] {
   font-weight: bold;
 }
 .scient-latex-visual-document

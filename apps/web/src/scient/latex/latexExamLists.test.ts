@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
@@ -401,6 +402,25 @@ describe("exam questions, parts and choices", () => {
     ]);
     expectNarrow(source, "Why?", "How?");
     expectNarrow(source, "Done.", "Finished.");
+  });
+
+  it("draws no default bold where the document sets the correct choice apart its own way", () => {
+    const choices =
+      "\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\CorrectChoice Yes\n\\end{choices}\n\\end{questions}";
+    const attributes = (preamble: string) =>
+      latexExamListAttributes(
+        lists(projectLatexVisualDocument(exam(choices, "answers", preamble)).content)[1]!.attrs
+          ?.latexExamList,
+      );
+    expect(attributes("")["data-latex-exam-emphasis"]).toBeUndefined();
+    expect(attributes("\\CorrectChoiceEmphasis{\\itshape}\n")).toMatchObject({
+      "data-latex-exam-answers": "",
+      "data-latex-exam-emphasis": "unknown",
+    });
+    const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /ol\[data-latex-exam-answers\]:not\(\[data-latex-exam-emphasis\]\)\s*>\s*li\[data-latex-exam-correct\] \{\s*font-weight: bold;/u,
+    );
   });
 
   it("keeps answer blanks as small pieces in an editable prompt", () => {
