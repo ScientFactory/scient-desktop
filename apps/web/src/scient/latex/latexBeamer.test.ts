@@ -330,14 +330,15 @@ describe("set-up commands, comments and code", () => {
       "\\usetheme{metropolis}\n",
     );
     const pieces = walk(project(source).content)
-      .filter((node) => node.attrs?.kind === "beamer")
-      .map((node) => [node.attrs?.sourceMeta?.role, node.attrs?.raw]);
+      .filter((node) => ["beamer", "switch"].includes(node.attrs?.kind))
+      .map((node) => [node.attrs?.sourceMeta?.role ?? node.attrs?.kind, node.attrs?.raw]);
+    // Spacing inside a frame is a protected switch, as in any other document.
     expect(pieces).toEqual([
       [
         "setup",
         "\\mode<presentation>{\\usetheme{Madrid}}\n\\setbeamertemplate{navigation symbols}{}",
       ],
-      ["setup", "\\vspace{-1em}"],
+      ["switch", "\\vspace{-1em}"],
     ]);
     fidelity(source, ["First line.", "Top line."], ["Second line.", "Last line."]);
   });

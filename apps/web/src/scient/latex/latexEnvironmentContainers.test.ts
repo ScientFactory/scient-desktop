@@ -155,12 +155,16 @@ describe("generic environment containers", () => {
       "\\begin{odd}\n\\catcode`\\@=11 text\n\\end{odd}",
       "\\begin{answer}\nHidden here.\n\\end{answer}",
       "\\begin{circuitikz}\n\\draw (0,0) -- (1,1);\n\\end{circuitikz}",
-      "\\begin{frame}{Title}\nSlide text.\n\\end{frame}",
     ]) {
       const projection = projectLatexVisualDocument(document(body));
       expect(containers(projection.content), body).toHaveLength(0);
       expect(projection.rawBlocks, body).toBeGreaterThan(0);
     }
+    // A frame belongs to the slide reader, never to the generic container.
+    const frame = projectLatexVisualDocument(
+      document("\\begin{frame}{Title}\nSlide text.\n\\end{frame}"),
+    );
+    expect(containers(frame.content)).toHaveLength(0);
   });
 
   it("follows what the preamble shows about a definition", () => {
