@@ -564,6 +564,14 @@ provenance, migration, and provider seam tests where applicable. User-facing des
 requires an isolated synthetic-state app from the exact candidate head and a proportional visual and
 interaction review. Automated checks do not establish visual acceptance.
 
+### Visual acceptance
+
+For routine upstream alignments and their related fixes, the owner accepts the agent's visual
+review of the running app. Record this acceptance and the review evidence in each affected PR.
+Proceed without separate visual sign-off unless a major visual or product design decision needs
+the owner's judgment. In that case, leave the affected change unmerged and explain the decision
+in the report. All required checks, independent review and merge authorization still apply.
+
 ## 6. Record and review
 
 Create a dated receipt under `docs/internals/` that records:
