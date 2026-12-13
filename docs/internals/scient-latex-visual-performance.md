@@ -54,9 +54,25 @@ fixture is read locally and never copied. Scenarios (`--scenarios`):
   starting source exactly. Undo stops at that source receipt.
 - **memory**: repeated open/close cycles (`--cycles`), heap, nodes and
   listeners after garbage collection.
+- **wheel**: wheel-scrolls from the top as a reader does; every frame gap
+  (over 50 and 100 ms, p50, p95, worst) and long frames. `--wheel-steps`,
+  `--wheel-delta` and `--wheel-wait` shape the scroll. `--cpu-throttle 4`
+  slows the wheel and typing scenarios to a busy laptop's speed.
 
-`--profile open|typing|structure` adds a sampled CPU profile, `--shots dir`
-saves screenshots, `--skip-build` reuses the last build.
+`--profile open|typing|structure|wheel` adds a sampled CPU profile, `--shots dir`
+saves screenshots, `--skip-build` reuses the last build. A development build
+(`NODE_ENV=development`) shows the React render cost a dev app pays.
+
+Per-key stages (dispatch, React render, first frame, settled, second frame,
+renders per key) against the Markdown editor in the same run:
+
+```bash
+cd apps/web && vp test bench --run --project browser --maxWorkers=1 \
+  --reporter=verbose --silent=false src/scient/latex/LatexVisualEditor.typing.browser.bench.tsx
+```
+
+`LatexVisualEditor.typingRenders.browser.test.tsx` holds the cheap guard: typing
+renders no React component per key.
 
 ## Results
 
@@ -183,6 +199,13 @@ document on every transaction or frame:
 
 - per-object editor, document and window listeners (one shared set per editor
   instead);
+- editor state that changes on every page-plan revision: reading the plan's
+  revision through `useEditorState` rendered the whole editor after nearly every
+  key and while scrolling (about 13–16 ms per key in a development build). The
+  visible-page tracker follows the revision from transactions instead;
+- node views and controls that render when only their text changes: a theorem
+  or proof statement view, a wrapper such as the abstract (each transaction
+  brings new decoration arrays), and the list controls reading the list node;
 - `useEditorState` selectors in node views that recompute on every transaction
   (`useLatexReferenceState` recomputes when references are counted again);
 - a constructed stylesheet adopted by every formula's shadow root (one `<style>`

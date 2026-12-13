@@ -130,8 +130,10 @@ keeps your existing caret, and clicking a statement heading places the caret in
 its editable body.
 
 Visual tries to reopen at your reading position during the current session. The
-initial screen loads first, and the rest of the document loads around it in steps. Editing and the writing toolbar become available after the complete
-projection is loaded. Large or complex documents can take longer; loading speed
+initial screen loads first, and the rest of the document loads around it in steps. Typing,
+pasting or entering a field before then loads the rest at once, so nothing you type is lost;
+in a long document that first key can take a moment. The writing toolbar becomes available
+once the whole document is loaded. Large or complex documents can take longer; loading speed
 is not guaranteed by a particular page count. Formulas render in the background,
 visible ones first; a formula that cannot render shows its LaTeX. Visual adjusts scrolling to
 retain the reading line as formulas, images and edited content change size.

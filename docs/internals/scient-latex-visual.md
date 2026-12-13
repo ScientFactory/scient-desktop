@@ -1730,7 +1730,10 @@ remembered reading block with an approximately 8,000-character JSON budget, then
 adds slices above/below after animation frames. Its time estimate and minimum
 fraction of loaded content bound the number of slices. Loading transactions do
 not enter source publication/history and editing remains disabled until the
-full projection is installed. A changed projection stops old loading before
+full projection is installed. A key, `beforeinput`, paste or drop on the
+document, or focus entering a nested field, installs every remaining block in one
+loading transaction first, so the input lands instead of being refused (about
+0.3 s once on 120 synthetic pages in a development build). A changed projection stops old loading before
 adoption. Reference positions/counters account for the opening slice, then settle
 against the full document.
 
