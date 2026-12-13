@@ -11,7 +11,6 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
-import { parsePodcastDialogue } from "@t3tools/shared/podcastDialogue";
 import {
   DESKTOP_PODCAST_VOICES,
   desktopVoiceSupportsLanguage,
@@ -58,7 +57,13 @@ import { focusEpisodeHeading } from "./PodcastEpisodeView";
 import { podcastSpeechProvider } from "./podcastNarrator";
 import { PodcastNarratorStatus } from "./PodcastNarratorStatus";
 import { PodcastScriptText } from "./PodcastScriptText";
-import { parsePodcastWriterReply, validatePodcastScript } from "./podcastScriptWriter";
+import {
+  canPreviewPodcastOpening,
+  finishPodcastContinuation,
+  parsePodcastWriterReply,
+  reviewPodcastScript,
+  validatePodcastScript,
+} from "./podcastScriptWriter";
 import { PodcastSourceList } from "./PodcastSourceList";
 import { includedPodcastSources, PodcastSources, useReadEpisodeSources } from "./PodcastSources";
 import type { PodcastSourceResult } from "./podcastSourceReport";
@@ -282,7 +287,7 @@ export function ThreadPodcastComposer({
     const prepared = localOverlap
       ? openLocalPodcastVoice("chatterbox", writing.signal).catch(() => null)
       : undefined;
-    const writeScript = async (): Promise<PodcastVersion> => {
+    const writeScript = async () => {
       const { evidence, report } = await readSources(sources, writing.signal);
       const usedSources = report.filter((source) => source.status !== "unreadable");
       const hasPastedText = Boolean(text.trim());
@@ -375,7 +380,7 @@ export function ThreadPodcastComposer({
             : {}),
         },
       };
-      if (!prompts.overlap) return episode;
+      if (!prompts.overlap) return reviewPodcastScript(episode);
       const continuation = async () => {
         let script = opening;
         const count = Math.max(1, prompts.sections.length);
@@ -397,20 +402,35 @@ export function ThreadPodcastComposer({
         }
         return script.slice(opening.length + 2);
       };
-      const remainder = continuation();
-      if (localOverlap) {
+      const { completed, remainderForAudio } = finishPodcastContinuation(episode, continuation());
+      if (localOverlap && canPreviewPodcastOpening(episode)) {
+        const remainder = remainderForAudio();
+        void remainder.catch(() => {});
         overlapping = audio.generate(episode, { remainder, prepared, controller: writing });
         if (overlapping)
           jobs.setState({ [key]: { episode, submitted, writing, sourceReport, reviewFirst } });
       }
-      return { ...episode, script: opening + "\n\n" + (await remainder) };
+      return completed;
     };
     try {
-      const episode = await writeScript();
+      const { episode, issue } = await writeScript();
       writing.signal.throwIfAborted();
-      jobs.setState({ [key]: { episode, submitted, sourceReport, reviewFirst } });
-      // The server narrates and saves the episode even if this panel closes.
-      if (!reviewFirst && !overlapping) audio.generate(episode);
+      if (issue) {
+        writing.abort();
+        jobs.setState({
+          [key]: {
+            episode,
+            submitted,
+            sourceReport,
+            reviewFirst: true,
+            issue: { stopped: false, message: issue },
+          },
+        });
+      } else {
+        jobs.setState({ [key]: { episode, submitted, sourceReport, reviewFirst } });
+        // The server narrates and saves the episode even if this panel closes.
+        if (!reviewFirst && !overlapping) audio.generate(episode);
+      }
     } catch (error) {
       const reason: unknown = writing.signal.reason;
       const stopped = reason instanceof DOMException && reason.name === "AbortError";
@@ -466,30 +486,29 @@ export function ThreadPodcastComposer({
     const renderReviewedScript = () => {
       const current = jobs.getState()[key];
       const reviewed = current?.episode;
-      if (!current?.reviewFirst || !reviewed || !audio.canGenerate || busy) return;
+      if (!current?.reviewFirst || !reviewed || current.issue || !audio.canGenerate || busy) return;
       const script = reviewed.script.trim();
-      if (!script || script.length > MAX_PODCAST_SCRIPT_CHARACTERS) return;
-      if (reviewed.settings.hosts === 2) {
-        try {
-          parsePodcastDialogue(script, true);
-        } catch (error) {
-          jobs.setState({
-            [key]: {
-              ...current,
-              issue: {
-                stopped: false,
-                message: error instanceof Error ? error.message : String(error),
-              },
-            },
-          });
-          return;
-        }
-      }
       const nextEpisode = { ...reviewed, script };
-      jobs.setState({
-        [key]: { ...current, episode: nextEpisode, reviewFirst: false, issue: undefined },
-      });
-      audio.generate(nextEpisode);
+      try {
+        validatePodcastScript(script, gt);
+        const { issue } = reviewPodcastScript(nextEpisode);
+        if (issue) throw new Error(issue);
+      } catch (error) {
+        jobs.setState({
+          [key]: {
+            ...current,
+            issue: {
+              stopped: false,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          },
+        });
+        return;
+      }
+      if (audio.generate(nextEpisode))
+        jobs.setState({
+          [key]: { ...current, episode: nextEpisode, reviewFirst: false, issue: undefined },
+        });
     };
     const episodeSources = includedPodcastSources(submitted.sources);
     const includesPastedText = Boolean(
@@ -628,7 +647,9 @@ export function ThreadPodcastComposer({
                 )}
                 <div className="flex justify-end">
                   <Button
-                    disabled={!episode.script.trim() || !audio.canGenerate || busy}
+                    disabled={
+                      Boolean(issue) || !episode.script.trim() || !audio.canGenerate || busy
+                    }
                     onClick={renderReviewedScript}
                   >
                     {gt`Generate audio`}

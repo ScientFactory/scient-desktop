@@ -15,7 +15,11 @@ const possibleLabel =
 const labelHelp =
   'Start turns with "Host 1:" or "Host 2:", even when the dialogue is in another language.';
 
-export function parsePodcastDialogue(script: string, requireBoth: boolean): Turn[] {
+export function parsePodcastDialogue(
+  script: string,
+  requireBoth: boolean,
+  precedingLines = 0,
+): Turn[] {
   const turns: Turn[] = [];
   let turn: Turn | undefined;
   for (const [i, line] of script.split(/\r?\n/u).entries()) {
@@ -31,12 +35,14 @@ export function parsePodcastDialogue(script: string, requireBoth: boolean): Turn
     }
     const label = possibleLabel.exec(trimmed)?.[1]?.trim();
     if (label) {
-      throw scriptError(`Unexpected speaker label "${label}" on line ${i + 1}. ${labelHelp}`);
+      throw scriptError(
+        `Unexpected speaker label "${label}" on line ${precedingLines + i + 1}. ${labelHelp}`,
+      );
     }
     if (turn) {
       turn.text += "\n" + line;
     } else if (trimmed) {
-      throw scriptError(`Unassigned dialogue on line ${i + 1}. ${labelHelp}`);
+      throw scriptError(`Unassigned dialogue on line ${precedingLines + i + 1}. ${labelHelp}`);
     }
   }
   const spoken = turns.flatMap(({ speaker, text }) =>
