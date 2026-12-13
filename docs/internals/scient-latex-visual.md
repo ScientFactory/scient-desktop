@@ -765,6 +765,16 @@ is projected or a change is planned. One check at the top of `parseInline` sends
 name, or a group opening with one, past every built-in reader and wrapper (colour,
 direction, inline pieces, kernel names, `\url`): only the document's own drawn macro or a
 source piece with its own definition's arity reads it. Block switches skip it too.
+Every other reader that knows a command by name (block, heading, list, caption, figure,
+table, title, slide, layout) meets one test in the block loop first: a block that calls a
+name the document overrides (`usesOverriddenName`: defined with a form that can replace a
+command, such as `\renewcommand`, `\def`, `\let` or etoolbox's `\csdef{name}`, and that a
+reader knows by name, `visualReadsByName`; uses at its definition sites do not count) keeps its node only when each such call lies in a source piece or a
+`proseMacro` atom (`overriddenUsesAccounted`); otherwise it stays source. A name a body
+`\let` restores from a copy saved before it was overridden is the built-in again.
+`latexDefinitionSites` reads etoolbox's and the kernel's literal names (`\csdef`, `\csgdef`,
+`\csedef`, `\csxdef`, `\cslet`, `\csletcs`, `\csundef`, `\@namedef`, `\letcs`, and
+`\expandafter\def\csname name\endcsname`) and marks each site `overrides`.
 Before `sourcePieceAt`, `parseInline` tries `drawnMacroAt`: a literal
 preamble definition with required arguments only, an inert body, no comments or
 verbatim, whose expansion with the call's arguments parses as drawable prose and

@@ -161,14 +161,30 @@ let documentDefined: ReadonlyMap<string, LatexBodyDefinition | null> = new Map()
 export function withLatexDocumentDefinitions<T>(
   definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
   read: () => T,
+  overrides: ReadonlySet<string> = new Set(),
 ): T {
   const previous = documentDefined;
+  const previousOverrides = documentOverrides;
   documentDefined = previous.size ? new Map([...definitions, ...previous]) : definitions;
+  documentOverrides = previousOverrides.size
+    ? new Set([...overrides, ...previousOverrides])
+    : overrides;
   try {
     return read();
   } finally {
     documentDefined = previous;
+    documentOverrides = previousOverrides;
   }
+}
+
+let documentOverrides: ReadonlySet<string> = new Set();
+
+/**
+ * The names the document defines with a form that can replace a command already defined
+ * (`\renewcommand`, `\def`, `\let`, `\csdef`, …): a built-in reader may know them otherwise.
+ */
+export function latexDocumentOverriddenNames(): ReadonlySet<string> {
+  return documentOverrides;
 }
 
 /** Whether the document being read defines `name` itself, in its preamble or body. */

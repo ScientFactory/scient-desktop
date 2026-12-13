@@ -171,11 +171,13 @@ import {
   latexBlockSwitchEnd,
   latexDocumentDefines,
   latexDocumentDefinition,
+  latexDocumentOverriddenNames,
   withLatexDocumentDefinitions,
   latexBlockSwitchNode,
   latexRedeclaredSwitchEnd,
 } from "./latexBlockSwitches";
 import {
+  latexCommandHasSignature,
   latexCommandSignature,
   latexDefinitionSites,
   latexPreambleDefinedNames,
@@ -1624,7 +1626,43 @@ function documentDefines(name: string, setup: LatexVisualSetup | undefined): boo
   return latexDocumentDefines(name) || (!!setup && preambleLiteralDefinitions(setup).has(name));
 }
 
+// Commands a reader other than `parseInline` knows by name: sectioning, floats, lists,
+// tables, titles, notes, references, breaks and spacing.
+const NAMED_BY_READERS = new Set(
+  (
+    "part chapter section subsection subsubsection paragraph subparagraph addchap addsec " +
+    "caption captionof subcaption subfloat label includegraphics centering raggedleft " +
+    "raggedright item title subtitle author date maketitle thanks and address email " +
+    "affiliation affil institute keywords abstract hline toprule midrule bottomrule cline " +
+    "cmidrule addlinespace multicolumn multirow footnote footnotetext footnotemark bibitem " +
+    "newpage clearpage cleardoublepage pagebreak linebreak newline par noindent indent " +
+    "vspace hspace vfill hfill smallskip medskip bigskip rule tableofcontents listoffigures " +
+    "listoftables appendix frontmatter mainmatter backmatter onecolumn twocolumn columnbreak " +
+    "url href cite citep citet ref eqref pageref autoref cref Cref textcolor colorbox " +
+    "fcolorbox color textbf textit emph texttt textsc textsf textrm underline mbox " +
+    "opening closing signature ps cc encl frame frametitle framesubtitle pause alert only"
+  ).split(" "),
+);
+
+/** Whether Visual reads `name` with a built-in meaning anywhere, so overriding it matters. */
+function visualReadsByName(name: string): boolean {
+  return (
+    NAMED_BY_READERS.has(name) ||
+    Object.hasOwn(LATEX_INLINE_MARKS, name) ||
+    Object.hasOwn(LATEX_KERNEL_TEXT, name) ||
+    INLINE_ATOMS.has(name) ||
+    latexCommandHasSignature(name)
+  );
+}
+
 const ownDefinitionsCache = new Map<string, ReadonlyMap<string, LatexBodyDefinition | null>>();
+const overriddenNames = new WeakMap<object, ReadonlySet<string>>();
+
+/** The document's own definitions, with the names it overrides, for one reading. */
+function withDocumentDefinitions<T>(source: string, setup: LatexVisualSetup, read: () => T): T {
+  const definitions = documentOwnDefinitions(source, setup);
+  return withLatexDocumentDefinitions(definitions, read, overriddenNames.get(definitions));
+}
 
 /**
  * Every command the document defines itself, in its preamble, this body or an outer body,
@@ -1648,9 +1686,20 @@ function documentOwnDefinitions(
   // The preamble is read as the setup masks it; written files and verbatim text never run.
   const boundary = latexDocumentBoundary(source);
   const body = maskLatexSource(boundary ? source.slice(boundary.from) : source, { literals: true });
+  const overrides = new Set<string>();
+  // `\let\copy\name` before `\name` is overridden saves the built-in; `\let\name\copy`
+  // restores it, after which the name is the built-in again (uses in between are opaque).
+  const saved = new Map<string, string>();
   for (const masked of [setup.math.packages.preamble, body])
-    for (const site of latexDefinitionSites(masked))
+    for (const site of latexDefinitionSites(masked)) {
       record(site.name, latexBodyDefinitionRun(masked, site.index)?.definitions[0]);
+      const copy = /^\\let\s*\\([A-Za-z@]+)\s*=?\s*\\([A-Za-z@]+)/u.exec(masked.slice(site.index));
+      if (copy && !overrides.has(copy[2]!) && !definitions.has(copy[2]!))
+        saved.set(copy[1]!, copy[2]!);
+      if (copy && saved.get(copy[2]!) === site.name) overrides.delete(site.name);
+      else if (site.overrides && visualReadsByName(site.name)) overrides.add(site.name);
+    }
+  overriddenNames.set(definitions, overrides);
   for (const [name, definition] of setup.opaque?.commands ?? []) record(name, definition);
   for (const name of documentOwnNames(source, setup))
     if (!definitions.has(name)) definitions.set(name, null);
@@ -7132,6 +7181,40 @@ function opaqueUsesInPieces(source: string, node: JSONContent, setup: LatexVisua
   return !usesOpaqueName(rest, setup);
 }
 
+/**
+ * Whether active source calls a name the document overrides, other than at the sites that
+ * define it: every reader that knows a command by name meets this one test first.
+ */
+function usesOverriddenName(source: string): boolean {
+  const overridden = latexDocumentOverriddenNames();
+  if (!overridden.size) return false;
+  const uses = new Map<string, number>();
+  for (const name of calledNames(source))
+    if (name !== null && overridden.has(name)) uses.set(name, (uses.get(name) ?? 0) + 1);
+  if (!uses.size) return false;
+  for (const site of latexDefinitionSites(maskLatexSource(source, { literals: true })))
+    if (uses.has(site.name)) uses.set(site.name, uses.get(site.name)! - 1);
+  return [...uses.values()].some((count) => count > 0);
+}
+
+/** Whether every overridden name lies inside a source piece or a call drawn by its own definition. */
+function overriddenUsesAccounted(source: string, node: JSONContent): boolean {
+  const raws = (item: JSONContent): string[] =>
+    item.type === "latexInlineCommand" &&
+    (item.attrs?.name === LATEX_SOURCE_PIECE || item.attrs?.name === "proseMacro")
+      ? [String(item.attrs.raw ?? "")]
+      : (item.content ?? []).flatMap(raws);
+  let rest = maskLatexSource(source, { literals: true });
+  let cursor = 0;
+  for (const raw of raws(node)) {
+    const at = rest.indexOf(raw, cursor);
+    if (at < 0) return false;
+    rest = rest.slice(0, at) + " ".repeat(raw.length) + rest.slice(at + raw.length);
+    cursor = at + raw.length;
+  }
+  return !usesOverriddenName(rest);
+}
+
 /** Whether active source (not comments or literal text) mentions an opaque name. */
 function usesOpaqueName(source: string, setup: LatexVisualSetup): boolean {
   const commands = setup.opaque?.commands;
@@ -7247,7 +7330,7 @@ export function projectLatexVisualDocument(
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
   return withLatexBeamerSetup(setup.beamer, () =>
-    withLatexDocumentDefinitions(documentOwnDefinitions(source, setup), () =>
+    withDocumentDefinitions(source, setup, () =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, typeof root === "string" ? root : null),
@@ -7452,11 +7535,13 @@ function projectWithSetup(
     // Code settings in the body count for this block's code up to its end.
     const atPlace = <T>(read: () => T) => withLatexLiteralPlace(source, to, read);
     let classified = dynamicSyntax ? null : atPlace(() => classifyBlock(raw, depth, blockSetup));
-    // A use of a body definition stays only inside an exact source piece.
+    // A use of a body definition stays only inside an exact source piece; a name the
+    // document overrides only there or drawn by its own definition, never by a built-in reader.
     const opaqueUse =
       !dynamicSyntax &&
-      usesOpaqueName(raw, blockSetup) &&
-      !(classified?.type === "paragraph" && opaqueUsesInPieces(raw, classified, blockSetup));
+      ((usesOpaqueName(raw, blockSetup) &&
+        !(classified?.type === "paragraph" && opaqueUsesInPieces(raw, classified, blockSetup))) ||
+        (usesOverriddenName(raw) && !(classified && overriddenUsesAccounted(raw, classified))));
     if (opaqueUse) classified = null;
     const supportedColors = (node: JSONContent): boolean =>
       (node.marks ?? []).every(
@@ -13142,7 +13227,7 @@ export function applyLatexVisualDocumentChange(
     : (projection.setup ?? visualSetup(source));
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
   return withLatexBeamerSetup(setup.beamer, () =>
-    withLatexDocumentDefinitions(documentOwnDefinitions(source, setup), () =>
+    withDocumentDefinitions(source, setup, () =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),

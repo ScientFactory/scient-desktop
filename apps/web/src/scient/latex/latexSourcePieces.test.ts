@@ -772,6 +772,82 @@ And \figurename~2.`),
   });
 });
 
+describe("a name the document overrides, wherever a built-in reader would read it", () => {
+  const texts = (node: JSONContent): string[] =>
+    node.type === "text" ? [node.text ?? ""] : (node.content ?? []).flatMap(texts);
+  const kinds = (source: string) =>
+    projectLatexVisualDocument(source).blocks.map((block) =>
+      String(block.node.attrs?.kind ?? block.node.type),
+    );
+
+  it("keeps a caption or heading that calls an overridden name as source", () => {
+    // The re-check's probes: the caption reader stripped \textbf and the heading reader took
+    // \section, so "hello" was shown editable although both calls print "Hidden".
+    const figure =
+      "\\begin{figure}\n\\includegraphics{f}\n\\caption{\\textbf{hello}}\n\\end{figure}";
+    expect(
+      kinds(document(figure, "\\usepackage{graphicx}\n\\renewcommand{\\textbf}[1]{Hidden}\n")),
+    ).toEqual(["latexRawBlock"]);
+    expect(kinds(document("\\section{hello}", "\\renewcommand{\\section}[1]{Hidden}\n"))).toEqual([
+      "latexRawBlock",
+    ]);
+    // Defined in the body after the call, it is still the document's own.
+    expect(kinds(document("\\section{hello}\n\n\\renewcommand{\\section}[1]{Hidden}", ""))[0]).toBe(
+      "latexRawBlock",
+    );
+    // A command the document adds, and a setting inside a table, read as before.
+    expect(
+      kinds(
+        document(
+          figure.replace("\\textbf{hello}", "Ours: \\sys{}"),
+          "\\usepackage{graphicx}\n\\newcommand{\\sys}{Sys}\n",
+        ),
+      ),
+    ).toEqual(["figure"]);
+    // A command \def or \DeclareRobustCommand makes new is no reader's built-in either.
+    for (const definition of ["\\def\\sys{Sys}", "\\DeclareRobustCommand{\\sys}{Sys}"])
+      expect(
+        kinds(
+          document(
+            figure.replace("\\textbf{hello}", "Ours: \\sys{}"),
+            `\\usepackage{graphicx}\n${definition}\n`,
+          ),
+        ),
+        definition,
+      ).toEqual(["figure"]);
+    expect(
+      kinds(
+        document(
+          "\\begin{table}\n\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{l}\nA\\\\\n\\end{tabular}\n\\end{table}",
+          "",
+        ),
+      ),
+    ).not.toContain("latexRawBlock");
+  });
+
+  it("reads etoolbox's literal names as definitions", () => {
+    // The re-check's probe: \csdef{textcolor} replaces both arguments, so "hello" never prints.
+    const paragraph = "A \\textcolor{red}{hello} now.";
+    for (const definition of [
+      "\\csdef{textcolor}#1#2{Hidden}",
+      "\\csgdef{textcolor}#1#2{Hidden}",
+      "\\csletcs{textcolor}{relax}",
+      "\\cslet{textcolor}\\relax",
+      "\\expandafter\\def\\csname textcolor\\endcsname#1#2{Hidden}",
+    ]) {
+      const preamble = "\\usepackage{xcolor}\n\\usepackage{etoolbox}\n";
+      for (const source of [
+        document(paragraph, `${preamble}${definition}\n`),
+        document(`${definition}\n\n${paragraph}`, preamble),
+      ]) {
+        const blocks = projectLatexVisualDocument(source).blocks;
+        const last = blocks.at(-1)!;
+        expect(texts(last.node).join(""), definition).not.toContain("hello");
+      }
+    }
+  });
+});
+
 describe("a project's text macro drawn with TeX's token boundaries", () => {
   const preview = (preamble: string, body: string) =>
     projectLatexVisualDocument(document(body, preamble)).blocks[0]!.node.content?.find(

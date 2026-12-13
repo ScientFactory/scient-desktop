@@ -59,6 +59,11 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
   return map;
 })();
 
+/** Whether some package or the kernel gives `name` an argument grammar Visual reads. */
+export function latexCommandHasSignature(name: string): boolean {
+  return LATEX_COMMAND_SIGNATURES.has(name);
+}
+
 /** The argument grammar of `name` when a package that defines it is loaded. */
 export function latexCommandSignature(name: string, loaded: ReadonlySet<string>): string | null {
   const found = LATEX_COMMAND_SIGNATURES.get(name)?.filter(
@@ -70,19 +75,41 @@ export function latexCommandSignature(name: string, loaded: ReadonlySet<string>)
 }
 
 const DEFINERS =
-  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|csdef|csletcs)\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs)\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+
+// etoolbox and the kernel also name the command as letters: `\csdef{name}`, `\cslet{name}`,
+// `\@namedef{name}`, and `\expandafter\def\csname name\endcsname`.
+const LITERAL_DEFINERS =
+  /\\(?:cs[egx]?def|cslet|csletcs|csundef|@namedef)\s*\{\s*([A-Za-z@]+)\s*\}|\\expandafter\s*(?:\\(?:global|long|protected)\s*)*\\(?:[egx]?def|let|newcommand|renewcommand|providecommand)\*?\s*\{?\s*\\csname\s*([A-Za-z@]+)\s*\\endcsname/gu;
+
+// Forms that error on, or keep, a name already defined never change a built-in command.
+const FRESH_DEFINER =
+  /^\\(?:newcommand|providecommand|(?:New|Provide)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|newrobustcmd|providerobustcmd)|^\\expandafter[^]*\\(?:newcommand|providecommand)/u;
 
 /** Every command name the masked preamble defines, however it is defined. */
 export function latexPreambleDefinedNames(maskedPreamble: string): ReadonlySet<string> {
-  return new Set(Array.from(maskedPreamble.matchAll(DEFINERS), (match) => match[1]!));
+  return new Set(latexDefinitionSites(maskedPreamble).map((site) => site.name));
 }
 
-/** Where masked source defines a command, however it is defined, and the name it defines. */
-export function latexDefinitionSites(masked: string): { name: string; index: number }[] {
-  return Array.from(masked.matchAll(DEFINERS), (match) => ({
-    name: match[1]!,
-    index: match.index,
-  }));
+/**
+ * Where masked source defines a command, however it is defined, and the name it defines;
+ * `overrides` when the form can replace a command already defined, as a built-in one.
+ */
+export function latexDefinitionSites(
+  masked: string,
+): { name: string; index: number; overrides: boolean }[] {
+  return [
+    ...Array.from(masked.matchAll(DEFINERS), (match) => ({
+      name: match[1]!,
+      index: match.index,
+      overrides: !FRESH_DEFINER.test(match[0]),
+    })).filter((site) => site.name !== "csname"),
+    ...Array.from(masked.matchAll(LITERAL_DEFINERS), (match) => ({
+      name: (match[1] ?? match[2])!,
+      index: match.index,
+      overrides: !FRESH_DEFINER.test(match[0]),
+    })),
+  ].sort((left, right) => left.index - right.index);
 }
 
 /** Whitespace TeX skips between arguments: spaces and at most one line break. */
