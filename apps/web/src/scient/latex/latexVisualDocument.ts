@@ -10421,6 +10421,8 @@ function projectLocalSourceEdit(
     node.attrs?.layout?.kind === "sourceColumns" ||
     protectedLatexSources([node]).length > 0;
   if (before.some((block) => needsContext(block.node)) || after.some(needsContext)) return null;
+  // A window holding a body definition changes how the blocks after it read.
+  if (before.some((block) => isLatexBodyDefinition(block.node))) return null;
   for (let index = 0; index < first; index++)
     if (
       old[index]!.node !== nodes[index] &&
@@ -10437,9 +10439,14 @@ function projectLocalSourceEdit(
       return null;
   }
   const windowSource = source.slice(from, to + delta);
-  const parsed = projectLatexVisualDocument(windowSource, 0, setup);
+  // The window reads with the setup earlier body definitions give it, as on reopening.
+  const windowSetup = old.slice(0, first).some((block) => isLatexBodyDefinition(block.node))
+    ? blockReadingSetups(previous)[first]!()
+    : setup;
+  const parsed = projectLatexVisualDocument(windowSource, 0, windowSetup);
   if (
     parsed.generated ||
+    parsed.blocks.some((block) => isLatexBodyDefinition(block.node)) ||
     parsed.blocks.length !== after.length ||
     roundTripSignature(parsed.content) !== roundTripSignature({ type: "doc", content: after })
   )
@@ -10632,6 +10639,8 @@ function lockedAtoms(node: JSONContent): JSONContent[] {
   return guardedAtom(node) ? [node] : (node.content ?? []).flatMap(lockedAtoms);
 }
 
+const extendedSetups = new WeakMap<LatexVisualSetup, Map<string, LatexVisualSetup>>();
+
 /** The setup each block was read with: the preamble's, extended by earlier body definitions. */
 function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisualSetup)[] {
   let setup: LatexVisualSetup | null = null;
@@ -10641,8 +10650,19 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
     if (isLatexBodyDefinition(block.node)) {
       const before = current;
       let extended: LatexVisualSetup | null = null;
-      current = () =>
-        (extended ??= bodyDefinitionSpan(block.source, 0, before())?.setup ?? before());
+      current = () => {
+        if (extended) return extended;
+        const base = before();
+        const known = extendedSetups.get(base) ?? new Map<string, LatexVisualSetup>();
+        extendedSetups.set(base, known);
+        extended = known.get(block.source) ?? null;
+        if (!extended) {
+          extended = bodyDefinitionSpan(block.source, 0, base)?.setup ?? base;
+          if (known.size >= 64) known.clear();
+          known.set(block.source, extended);
+        }
+        return extended;
+      };
     }
     return read;
   });
@@ -11500,19 +11520,35 @@ function planLatexVisualDocumentChange(
     ...(rootEdit ? { root: rootEdit } : {}),
   };
   if (applyDocumentSourcePatches(source, edit.patches) !== changedSource) return null;
+  // Earlier body definitions decide how a block reads. An edit that neither removes nor
+  // makes one leaves every later block's reading as it was, so it is checked locally too.
+  const readingSetups =
+    definitions &&
+    !rootEdit &&
+    !preamblePatches.length &&
+    (setupSource ? visualSetup(setupSource) : setup) ===
+      (projection.setup ?? visualSetup(projection.source))
+      ? blockReadingSetups(projection)
+      : null;
+  const localSetup = !definitions
+    ? (setupSource ?? setup)
+    : readingSetups && oldChanged.length === 1 && !isLatexBodyDefinition(oldChanged[0]!.node)
+      ? readingSetups[prefix]!()
+      : null;
   // Local edits cannot change neighboring syntax. Validate only the replacement
   // block; keep the original source and mappings for all unaffected blocks.
   if (
-    !definitions &&
+    localSetup !== null &&
     oldChanged.length === 1 &&
     newChanged.length === 1 &&
     changedSource === source.slice(0, from) + replacement + source.slice(to) &&
     !["bulletList", "orderedList"].includes(newChanged[0]!.type ?? "") &&
     !["title", "toc"].includes(String(newChanged[0]!.attrs?.kind))
   ) {
-    const parsed = projectLatexVisualDocument(replacement, 0, setupSource ?? setup);
+    const parsed = projectLatexVisualDocument(replacement, 0, localSetup);
     if (
       parsed.blocks.length === 1 &&
+      !isLatexBodyDefinition(parsed.blocks[0]!.node) &&
       roundTripSignature(parsed.blocks[0]!.node) === roundTripSignature(newChanged[0]!)
     ) {
       const delta = replacement.length - (to - from);
@@ -11543,7 +11579,7 @@ function planLatexVisualDocumentChange(
         structural: false,
         projection: {
           ...projection,
-          ...(parsed.setup ? { setup: parsed.setup } : {}),
+          ...(parsed.setup && !definitions ? { setup: parsed.setup } : {}),
           source: changedSource,
           content: nextContent,
           blocks,
@@ -11560,7 +11596,7 @@ function planLatexVisualDocumentChange(
     }
   }
   // Reject a transaction that the supported projection cannot round-trip.
-  if (!rootEdit && !preamblePatches.length && !definitions) {
+  if (!rootEdit && !preamblePatches.length && (!definitions || readingSetups)) {
     const local = projectLocalSourceEdit(
       projection,
       changedSource,

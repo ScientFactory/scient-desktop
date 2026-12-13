@@ -1,9 +1,11 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { latexBodyDefinitionRun } from "./latexDocumentMacros";
+import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import {
   applyLatexVisualDocumentChange,
   isLatexBodyDefinition,
+  projectLatexSourceEdit,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
 
@@ -278,6 +280,86 @@ Text.`);
       source.slice(0, block.from) + "\\newcommand{\\C}{\\mathbb{C}}" + source.slice(block.to);
     expect(projectLatexVisualDocument(replaced).blocks[0]!.source).toBe(
       "\\newcommand{\\C}{\\mathbb{C}}",
+    );
+  });
+});
+
+describe("edits in a paper with a body definition", () => {
+  const paragraph = `Alpha ${"plain text ".repeat(45)}end.`;
+  const appendX = (content: JSONContent, index: number): JSONContent => {
+    const blocks = content.content!.slice();
+    const text = blocks[index]!.content![0]!;
+    blocks[index] = { ...blocks[index]!, content: [{ ...text, text: `${text.text}x` }] };
+    return { ...content, content: blocks };
+  };
+  const reading = (blocks: ReturnType<typeof projectLatexVisualDocument>["blocks"]) =>
+    blocks.map((block) => [block.from, block.to, block.editable, block.node.type]);
+
+  // regression: one inert definition made every edit reread the whole paper (0.5 s at 1 MB).
+  it("checks an ordinary edit locally and reads every block as reopening does", () => {
+    const source = document(
+      [
+        String.raw`\newcommand{\zoo}{Z}`,
+        String.raw`Uses \zoo{} here.`,
+        ...Array.from({ length: 200 }, () => paragraph),
+      ].join("\n\n"),
+    );
+    const projection = projectLatexVisualDocument(source);
+    const at = projection.blocks[100]!.from + paragraph.length;
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      appendX(projection.content, 100),
+    );
+    expect(changed?.source).toBe(`${source.slice(0, at)}x${source.slice(at)}`);
+    expect(reading(changed!.projection.blocks)).toEqual(
+      reading(projectLatexVisualDocument(changed!.source).blocks),
+    );
+    // Blocks before the edit were not reread: a whole reread builds every block anew.
+    expect(changed!.projection.blocks[50]).toBe(projection.blocks[50]);
+    // Undo goes through the explicit source path and reads the same way.
+    const undone = projectLatexSourceEdit(
+      {
+        source: changed!.source,
+        patches: invertLatexSourcePatches(source, changed!.edit.patches),
+      },
+      projection.content,
+      changed!.source,
+      changed!.projection,
+    );
+    expect(undone?.source).toBe(source);
+    expect(reading(undone!.projection.blocks)).toEqual(reading(projection.blocks));
+    expect(undone!.projection.blocks[50]).toBe(changed!.projection.blocks[50]);
+  });
+
+  it("checks a split next to the definition against the definition's reading", () => {
+    const source = document(String.raw`\newcommand{\zoo}{Z}
+
+One two.
+
+Three.`);
+    const projection = projectLatexVisualDocument(source);
+    const content = projection.content.content!;
+    const changed = applyLatexVisualDocumentChange(source, projection, {
+      type: "doc",
+      content: [
+        content[0]!,
+        { type: "paragraph", content: [{ type: "text", text: "One" }] },
+        { type: "paragraph", content: [{ type: "text", text: "two." }] },
+        content[2]!,
+      ],
+    });
+    expect(changed?.source).toBe(
+      document(String.raw`\newcommand{\zoo}{Z}
+
+One
+
+two.
+
+Three.`),
+    );
+    expect(reading(changed!.projection.blocks)).toEqual(
+      reading(projectLatexVisualDocument(changed!.source).blocks),
     );
   });
 });
