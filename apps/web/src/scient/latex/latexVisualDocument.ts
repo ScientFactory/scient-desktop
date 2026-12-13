@@ -1605,6 +1605,13 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
         latexContentBoundary(body.slice(index), setup?.contentHeadings, setup?.contentCalls) != null
       )
         return index;
+      // Code included from a file on its own line is a block of its own.
+      if (
+        body[index] === "\\" &&
+        /\n[\t ]*$/u.test(body.slice(from, index)) &&
+        latexLiteralFileInput(body, index)
+      )
+        return index;
       if (
         (body[index] === "\\" &&
           Object.keys(latexContentDeclarations(body.slice(index)).style).length > 0) ||

@@ -192,6 +192,36 @@ describe("verbatim-like blocks", () => {
   });
 });
 
+describe("listings Visual does not fully model", () => {
+  it("renders with an approximate style and edits only the body", () => {
+    const source = document(
+      "\\begin{lstlisting}[language=C,escapeinside={(*@}{@*)},firstnumber=10]\nsum += a[i]; (*@\\label{ln:dot}@*)\n\\end{lstlisting}",
+      "\\usepackage{listings}\n\\lstdefinestyle{mine}{basicstyle=\\ttfamily}\n\\lstset{style=mine}",
+    );
+    expect(first(source).attrs!.sourceMeta.listingPresentation).toMatchObject({
+      language: "C",
+      firstNumber: 10,
+    });
+    fidelity(source, "sum +=", "sum -=");
+  });
+
+  it("splits a code file reference on its own line from the paragraph before it", () => {
+    const source = document(
+      "The settings file is included verbatim:\n\\lstinputlisting[language={},firstline=1]{settings.cfg}",
+    );
+    const blocks = project(source).content.content!;
+    expect(blocks[0]!.type).toBe("paragraph");
+    expect(blocks[1]!.attrs).toMatchObject({ environment: "lstinputlisting" });
+    expect(save(source, () => {})).toBe(source);
+    expect(
+      save(source, (content) => {
+        const text = walk(content).find((node) => node.text?.includes("included"))!;
+        text.text = text.text!.replace("included", "read");
+      }),
+    ).toBe(source.replace("included", "read"));
+  });
+});
+
 describe("inline code", () => {
   const paragraph = (body: string) => document(`${body}\n`);
   const literals = (content: JSONContent) =>

@@ -439,33 +439,62 @@ function textStyle(value: string, colors: Record<string, string>) {
   return rest.trim() || !result.color ? null : result;
 }
 
-/** The supported presentation stays data; it never evaluates preamble TeX. */
-export function latexListingPresentation(preamble: string, local: Map<string, { value: string }>) {
-  const options = latexListingDefaults(preamble);
-  if (!options) return null;
+/**
+ * The supported presentation stays data; it never evaluates preamble TeX. Styles,
+ * escapes and other keys Visual does not model are approximated with the defaults,
+ * so the code still renders; the source keeps every option.
+ */
+export function latexListingPresentation(
+  preamble: string,
+  local: Map<string, { value: string }>,
+): LatexListingPresentation {
+  const strict = strictListingPresentation(latexListingDefaults(preamble), local, preamble);
+  if (strict) return strict;
+  const modelled = (options: Map<string, { value: string }> | Map<string, string> | null) =>
+    new Map(
+      [...(options ?? [])]
+        .filter(([key]) => LISTING_KEYS.has(key))
+        .map(([key, entry]) => [key, typeof entry === "string" ? entry : entry.value]),
+    );
+  const defaults = modelled(latexListingDefaults(preamble));
+  const own = new Map([...modelled(local)].map(([key, value]) => [key, { value }]));
+  return (
+    strictListingPresentation(defaults, own, preamble) ??
+    strictListingPresentation(new Map(), new Map(), preamble)!
+  );
+}
+
+const LISTING_KEYS = new Set([
+  "language",
+  "caption",
+  "label",
+  "basicstyle",
+  "keywordstyle",
+  "commentstyle",
+  "stringstyle",
+  "numberstyle",
+  "numbers",
+  "frame",
+  "breaklines",
+  "showstringspaces",
+  "firstnumber",
+  "stepnumber",
+  "numberblanklines",
+  "tabsize",
+  "captionpos",
+  "numbersep",
+  "columns",
+]);
+
+function strictListingPresentation(
+  defaults: Map<string, string> | null,
+  local: Map<string, { value: string }>,
+  preamble: string,
+) {
+  if (!defaults) return null;
+  const options = new Map(defaults);
   for (const [key, entry] of local) options.set(key, entry.value);
-  const supported = new Set([
-    "language",
-    "caption",
-    "label",
-    "basicstyle",
-    "keywordstyle",
-    "commentstyle",
-    "stringstyle",
-    "numberstyle",
-    "numbers",
-    "frame",
-    "breaklines",
-    "showstringspaces",
-    "firstnumber",
-    "stepnumber",
-    "numberblanklines",
-    "tabsize",
-    "captionpos",
-    "numbersep",
-    "columns",
-  ]);
-  if ([...options.keys()].some((key) => !supported.has(key))) return null;
+  if ([...options.keys()].some((key) => !LISTING_KEYS.has(key))) return null;
   const colors = latexDocumentColors(preamble);
   const basic = textStyle(options.get("basicstyle") ?? "", colors),
     keyword = textStyle(options.get("keywordstyle") ?? "\\bfseries", colors),
@@ -530,7 +559,7 @@ export function latexListingPresentation(preamble: string, local: Map<string, { 
     numberBlankLines: bool("numberblanklines", true),
   };
 }
-export type LatexListingPresentation = NonNullable<ReturnType<typeof latexListingPresentation>>;
+export type LatexListingPresentation = NonNullable<ReturnType<typeof strictListingPresentation>>;
 
 /**
  * fancyvrb (`Verbatim`) and minted presentation from local options. Pygments styles, colors and escapes are
