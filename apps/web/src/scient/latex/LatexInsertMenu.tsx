@@ -133,18 +133,20 @@ export function LatexInsertMenuContent(props: {
 }
 
 export function LatexInsertMenu(props: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   actions: readonly LatexInsertAction[];
   disabled: boolean;
   unavailableReason?: string | undefined;
   onInsertTable: (rows: number, columns: number) => void;
   onReturnFocus: () => void;
+  anchorOnly?: boolean;
 }) {
   return (
     <InsertMenu
       open={props.open}
       onOpenChange={props.onOpenChange}
+      anchorOnly={props.anchorOnly}
       actions={withIcons(props.actions)}
       layout={latexInsertLayout(props.actions)}
       disabled={props.disabled}

@@ -48,6 +48,7 @@ import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { reloadKeyboardPreferences } from "../keyboard/preferences";
+import { FORMATTING_ROW_VISIBLE_KEY } from "../writing/formattingRowPreference";
 
 const advance = async (ms = 320) => await act(() => vi.advanceTimersByTimeAsync(ms));
 const settleTyping = async (published: () => Promise<void>) => {
@@ -94,6 +95,8 @@ describe("writing editor source transactions", () => {
     clearVisualDraft("synthetic-editor-test");
     clearTypingDraft("synthetic-editor-test");
     localStorage.clear();
+    // Most cases drive the writing row's menus; the row case below starts from the default.
+    localStorage.setItem(FORMATTING_ROW_VISIBLE_KEY, "true");
     reloadKeyboardPreferences();
     _fixture.container = document.createElement("div");
     // The application bounds this surface; auto height feeds pagination back into its observer.
@@ -129,14 +132,14 @@ describe("writing editor source transactions", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
-  // Find and replace is in the writing row's Document menu.
+  // Find and replace is in the writing row's Document menu, or in More when the row is narrow.
   async function openFindAndReplace(_fixture: _Fixture, _headerSlot: HTMLElement) {
+    const row = _fixture.container.querySelector('[role="toolbar"][aria-label="Writing tools"]')!;
     await act(() =>
-      _fixture.container
-        .querySelector<HTMLButtonElement>(
-          '[role="toolbar"][aria-label="Writing tools"] button[aria-label="Document"]',
-        )!
-        .click(),
+      (
+        row.querySelector<HTMLButtonElement>('button[aria-label="Document"]') ??
+        row.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!
+      ).click(),
     );
     const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (element) => element.textContent?.trim() === "Find and replace",
@@ -460,6 +463,88 @@ describe("writing editor source transactions", () => {
     await act(() => editor(_fixture).commands.redo());
     await advance();
     expect(current).toBe(split);
+  });
+
+  it("starts with the writing row hidden, remembers the toggle, and runs Insert from / at any width", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    localStorage.removeItem(FORMATTING_ROW_VISIBLE_KEY);
+
+    await mount(_fixture);
+    const row = _fixture.container.querySelector<HTMLElement>(
+      '[role="toolbar"][aria-label="Writing tools"]',
+    )!;
+    const toggle = (label: string) =>
+      row.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
+
+    await act(() => toggle("Show formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).not.toBeNull();
+    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("true");
+
+    await act(() => toggle("Hide formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
+    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+
+    const menu = () => document.body.querySelector('[role="menu"][data-latex-insert-menu]');
+    // "/" in a new empty paragraph after "Hello" opens Insert, wherever its button is.
+    const slash = async () => {
+      await act(async () => {
+        editor(_fixture).commands.setTextSelection(6);
+        editor(_fixture).commands.splitBlock();
+      });
+      const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+      await act(() => editor(_fixture).view.dom.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(menu()).not.toBeNull());
+    };
+    const closed = async () => {
+      await advance();
+      await vi.waitFor(() => expect(menu()).toBeNull());
+      expect(toggle("Show formatting tools")).not.toBeNull();
+      expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+    };
+    let pageBreaks = 0;
+    for (const width of [800, 400]) {
+      _fixture.container.style.width = `${width}px`;
+      await advance();
+
+      await slash();
+      await act(() =>
+        menu()!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        ),
+      );
+      await closed();
+
+      await slash();
+      const item = [...menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) =>
+        element.textContent?.includes("Page break"),
+      )!;
+      await act(() => item.click());
+      await closed();
+      pageBreaks += 1;
+      expect(current.split("\\newpage").length - 1).toBe(pageBreaks);
+
+      // The explicit toggle still shows and hides the row afterwards.
+      await act(() => toggle("Show formatting tools")!.click());
+      expect(toggle("Hide formatting tools")).not.toBeNull();
+      await act(() => toggle("Hide formatting tools")!.click());
+      expect(toggle("Show formatting tools")).not.toBeNull();
+      expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+    }
+
+    // A refused storage write still shows and hides the row for this session.
+    const refused = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await act(() => toggle("Show formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).not.toBeNull();
+    await act(() => toggle("Hide formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
+    refused.mockRestore();
   });
 
   it("does not write on mount; spaces, Enter and undo save real source", async (testContext) => {

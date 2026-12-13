@@ -1441,11 +1441,6 @@ export function ScientMarkdownControls({
   );
   const active = new Set(snapshot.activeMarks);
   const undoShortcut = scientMarkdownShortcut("undo");
-  const mathPanel = useSyncExternalStore(
-    controller.mathInput.subscribe,
-    controller.mathInput.getSnapshot,
-    controller.mathInput.getSnapshot,
-  );
   const redoShortcut = scientMarkdownShortcut("redo");
   const [linkEditorHandle] = useState(createLinkEditorHandle);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1462,18 +1457,14 @@ export function ScientMarkdownControls({
           messages,
         );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the toolbar chrome when a link-edit request targets an empty selection
-  useEffect(() => {
-    if (snapshot.linkEditRequest !== 0 && snapshot.selectionEmpty) {
-      onExpandedChange(true);
-    }
-  }, [onExpandedChange, snapshot.linkEditRequest, snapshot.selectionEmpty]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the toolbar chrome when the math panel is opened by keyboard
-  useEffect(() => {
-    // A keyboard-opened palette must also work when formatting chrome is closed.
-    if (mathPanel.open && snapshot.editable) onExpandedChange(true);
-  }, [mathPanel.open, onExpandedChange, snapshot.editable]);
+  // The caret link editor and the math palette open from the row's anchors, which stay mounted
+  // while the row is hidden or narrow; the palette prefers the Math button when it is shown.
+  const rowAnchor = useRef<HTMLSpanElement>(null);
+  const [mathPaletteAnchor] = useState(() => ({
+    get current(): HTMLElement | null {
+      return mathMenuAnchor.current ?? rowAnchor.current;
+    },
+  }));
 
   // Overflow order: direction goes first, then insert, history (undo covers
   // it), lists, and style; core inline formatting is pinned. A table's tools
@@ -1551,15 +1542,6 @@ export function ScientMarkdownControls({
           bar: (
             <>
               <InsertBlockMenu controller={controller} openLinkEditor={openLinkEditor} />
-              {/* Where the link editor opens from: Link is in Insert, Cmd+K anywhere. */}
-              <LinkEditorTrigger
-                controller={controller}
-                handle={linkEditorHandle}
-                openRequest={snapshot.selectionEmpty ? snapshot.linkEditRequest : 0}
-                shortcut={scientMarkdownShortcut("link")}
-                triggerId={dockLinkEditorTriggerId}
-                anchorOnly
-              />
               <DockDivider />
             </>
           ),
@@ -1618,6 +1600,22 @@ export function ScientMarkdownControls({
         overflowButtonIcon={<FileText className="size-4" />}
         expanded={expanded}
         onExpandedChange={onExpandedChange}
+        anchors={
+          snapshot.editable ? (
+            <>
+              {/* Where the link editor opens from: Link is in Insert, Cmd+K anywhere. */}
+              <LinkEditorTrigger
+                controller={controller}
+                handle={linkEditorHandle}
+                openRequest={snapshot.selectionEmpty ? snapshot.linkEditRequest : 0}
+                shortcut={scientMarkdownShortcut("link")}
+                triggerId={dockLinkEditorTriggerId}
+                anchorOnly
+              />
+              <span ref={rowAnchor} className="inline-block h-7 w-0" aria-hidden="true" />
+            </>
+          ) : undefined
+        }
         groups={dockGroups}
         overflowItems={
           <>
@@ -1665,7 +1663,7 @@ export function ScientMarkdownControls({
         handle={linkEditorHandle}
       />
       {snapshot.editable ? (
-        <MathInputTools controller={controller.mathInput} anchor={mathMenuAnchor} />
+        <MathInputTools controller={controller.mathInput} anchor={mathPaletteAnchor} />
       ) : null}
 
       {snapshot.editable && snapshot.citationItems.length > 0 ? (
