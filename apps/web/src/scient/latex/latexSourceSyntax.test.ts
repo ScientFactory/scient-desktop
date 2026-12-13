@@ -3,6 +3,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   composeLatexSourcePatches,
   latexCommands,
+  latexCommentRanges,
   latexDocumentBoundary,
   latexPreambleEnd,
   latexSourceArgument,
@@ -10,7 +11,7 @@ import {
   maskLatexSource,
 } from "./latexSourceSyntax";
 import { latexPackageInventory } from "./latexPackages";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 describe("lossless native lexical boundaries", () => {
   it.each(["\\verb|\\begin{document}|\n", "\\begin{comment}\\begin{document}\\end{comment}\n"])(
@@ -63,6 +64,34 @@ describe("lossless native lexical boundaries", () => {
       [],
     );
     expect(latexCommands(source).map((command) => command[1])).not.toContain("usepackage");
+  });
+
+  it("reads a top-level \\url as typed, so a percent escape there is no comment", () => {
+    const top = "See \\url{https://example.org/a%20b#page} now.";
+    expect(latexCommentRanges(top)).toEqual([]);
+    expect(latexCommands(top).map((command) => command[1])).toEqual(["url"]);
+    // Inside another argument or a definition, TeX has already read the `%` as a comment.
+    for (const nested of [
+      "\\textbf{\\url{a%20b}} now.",
+      "\\newcommand{\\site}{\\url{a%20b}} now.",
+      "\\url{a%20b\nc} now.",
+    ])
+      expect(latexCommentRanges(nested)).toHaveLength(1);
+  });
+
+  it("opens a top-level \\url with a percent escape or a fragment as a link, and edits beside it", () => {
+    for (const address of ["https://example.org/a%20b", "https://example.org/a#page"]) {
+      const source = `\\documentclass{article}\n\\usepackage{url}\n\\begin{document}\nSee \\url{${address}} now.\n\\end{document}`;
+      const projection = projectLatexVisualDocument(source);
+      const paragraph = projection.content.content![0]!;
+      expect(paragraph.type).toBe("paragraph");
+      expect(paragraph.content![1]!.attrs).toMatchObject({ name: "url", argument: address });
+      const next = structuredClone(projection.content);
+      next.content![0]!.content![2]!.text = " later.";
+      expect(applyLatexVisualDocumentChange(source, projection, next)?.source).toBe(
+        source.replace(" now.", " later."),
+      );
+    }
   });
 
   it("keeps active TeX in alltt unless a display consumer explicitly treats it as literal", () => {

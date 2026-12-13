@@ -33,6 +33,7 @@ import {
   maskLatexSource,
   composeLatexSourcePatches,
   latexCommentRanges as sourceCommentRanges,
+  latexVerbatimArgumentEnd,
 } from "./latexSourceSyntax";
 import {
   applyDocumentSourcePatches,
@@ -1473,7 +1474,11 @@ function inlinePiece(
   if ((name === "hyperref") !== (atomCommand[2] === "[")) return null;
   const opening = at + atomCommand[0].length - 1;
   const close =
-    name === "hyperref" ? source.indexOf("]", opening + 1) : closingBrace(source, opening);
+    name === "hyperref"
+      ? source.indexOf("]", opening + 1)
+      : name === "url" && !scoped && !marks.length
+        ? latexVerbatimArgumentEnd(source, opening)
+        : closingBrace(source, opening);
   if (close === null || close < 0) return null;
   const argument = source.slice(opening + 1, close);
   if (name === "hyperref" && /[{}\\%\s[\]]/u.test(argument)) return null;

@@ -94,6 +94,20 @@ function definitionEnd(source: string, at: number, command: string): number {
   return at;
 }
 
+/**
+ * The balancing `}` of a brace argument read as typed, on one line, or null: how url and
+ * hyperref read a top-level `\url{…}`, so `%` and `#` there are part of the address.
+ */
+export function latexVerbatimArgumentEnd(source: string, opening: number): number | null {
+  for (let index = opening + 1, braces = 1; index < source.length; index++) {
+    const ch = source[index];
+    if (ch === "\n" || ch === "\r") return null;
+    if (ch === "{") braces++;
+    else if (ch === "}" && --braces === 0) return index;
+  }
+  return null;
+}
+
 /** Bounded lexical facts only: alltt retains active TeX unless a display consumer opts out. */
 function lexicalFacts(
   source: string,
@@ -124,6 +138,16 @@ function lexicalFacts(
       if (at >= definitionTo) {
         const to = definitionEnd(source, end, name);
         if (to > end) definitionTo = to;
+      }
+      // At the top level, url and hyperref read `\url{…}` as typed: `%` and `#` there are
+      // address characters, not a comment. Inside another argument TeX has already read it.
+      if (at >= definitionTo && name === "url" && depth === 0 && source[end] === "{") {
+        const close = latexVerbatimArgumentEnd(source, end);
+        if (close !== null) {
+          literals.push({ from: end + 1, to: close });
+          at = close;
+          continue;
+        }
       }
       if (at >= definitionTo && ["verb", "lstinline", "mintinline"].includes(name)) {
         // Spaces may precede each argument and the delimiter. listings ends a brace form at
