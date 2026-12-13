@@ -473,7 +473,7 @@ function equationReferences(
   const statementCounters = new Map<string, { value: number; scope: string }>();
   let statementsReliable =
     standardClass &&
-    !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|numberwithin|catcode|frontmatter|backmatter|includeonly|newtheoremstyle)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\the[A-Za-z]+/u.test(
+    !/\\(?:setcounter|addtocounter|(?:ref)?stepcounter|counterwithin|counterwithout|numberwithin|catcode|frontmatter|backmatter|includeonly|newtheoremstyle)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\the[A-Za-z]+/u.test(
       clean,
     ) &&
     !/\\(?:newtheorem|theoremstyle|newenvironment|renewenvironment)\b/u.test(

@@ -92,6 +92,28 @@ describe("reference counter dependencies", () => {
     expect(numbers(String.raw`\setcounter{section}{5}`)).toEqual(["1", null]);
   });
 
+  it("numbers no statement whose counter a \\stepcounter moves", () => {
+    // The review's probe: `\stepcounter{claim}` makes the first claim 2, not 1.
+    const number = (preamble: string) => {
+      const label = schema.node("latexInlineCommand", { name: "label", argument: "c:one" });
+      const native = `\\documentclass{article}\n\\newtheorem{claim}{Claim}\n${preamble}\n\\begin{document}\n\\begin{claim}\\label{c:one}\\end{claim}\n\\end{document}`;
+      const state = EditorState.create({
+        schema,
+        doc: schema.node("doc", null, [
+          schema.node("latexScientific", { environment: "claim" }, [
+            schema.node("paragraph", null, [label]),
+          ]),
+        ]),
+        plugins: [latexEquationReferences(() => native)],
+      });
+      return latexEquationReferencesKey.getState(state)?.labels.get("c:one")?.number;
+    };
+    expect(number("")).toBe("1");
+    expect(number("\\stepcounter{claim}")).toBeNull();
+    expect(number("\\refstepcounter{claim}")).toBeNull();
+    expect(number("\\setcounter{claim}{8}")).toBeNull();
+  });
+
   it("rechecks label ownership when a label moves out of its statement", () => {
     const native = source(String.raw`\begin{theorem}\label{thm:one}\end{theorem}`);
     const label = schema.node("latexInlineCommand", { name: "label", argument: "thm:one" });
