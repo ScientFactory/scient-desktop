@@ -1,0 +1,299 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { renameLatexLabel } from "./latexLabelAuthoring";
+import {
+  applyLatexVisualDocumentChange,
+  latexSourceEditKeepsLocks,
+  projectLatexVisualDocument,
+  serializeLatexVisualBlock,
+} from "./latexVisualDocument";
+
+const packages = String.raw`\usepackage{siunitx}
+\usepackage{todonotes}
+\usepackage{glossaries}
+\usepackage{acronym}
+\usepackage{soul}
+\usepackage{changes}
+\usepackage{cleveref}
+\newcommand{\note}[1]{\emph{#1}}
+\newcommand{\foo}{foo}
+\newcommand{\footest}{other}
+`;
+const document = (body: string, preamble = packages) =>
+  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+
+const pieces = (node: JSONContent): string[] =>
+  node.type === "latexInlineCommand" && ["source", "proseMacro"].includes(String(node.attrs?.name))
+    ? [String(node.attrs.raw)]
+    : (node.content ?? []).flatMap(pieces);
+
+/** Replaces the first text node's matching text, keeping every atom in place. */
+const editText = (content: JSONContent, from: string, to: string): JSONContent => {
+  let done = false;
+  const visit = (node: JSONContent): JSONContent => {
+    if (!done && node.type === "text" && node.text?.includes(from)) {
+      done = true;
+      return { ...node, text: node.text.replace(from, to) };
+    }
+    return node.content ? { ...node, content: node.content.map(visit) } : node;
+  };
+  return visit(content);
+};
+
+const paragraph = (...content: JSONContent[]): JSONContent => ({ type: "paragraph", content });
+const text = (value: string): JSONContent => ({ type: "text", text: value });
+
+describe("source pieces", () => {
+  const body = String.raw`We measured \SI{3}{\metre} and \qty[mode=text]{4}{\second}.\todo{check} See \gls{api}, \ac*{NASA}, \hl{this}, \added[id=A]{new} and \note{x}.`;
+  const source = document(body);
+
+  it("keeps calls with a known grammar as exact pieces inside an editable paragraph", () => {
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.blocks).toHaveLength(1);
+    expect(pieces(projection.blocks[0]!.node)).toEqual([
+      String.raw`\SI{3}{\metre}`,
+      String.raw`\qty[mode=text]{4}{\second}`,
+      String.raw`\todo{check}`,
+      String.raw`\gls{api}`,
+      String.raw`\ac*{NASA}`,
+      String.raw`\hl{this}`,
+      String.raw`\added[id=A]{new}`,
+      String.raw`\note{x}`,
+    ]);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+  });
+
+  it("changes only the edited bytes around pieces", () => {
+    const projection = projectLatexVisualDocument(source);
+    for (const [from, to] of [
+      ["We measured ", "We weighed "],
+      [" and ", " plus "],
+      [". See ", ". Read "],
+    ] as const) {
+      const changed = applyLatexVisualDocumentChange(
+        source,
+        projection,
+        editText(projection.content, from, to),
+      );
+      expect(changed?.source, from).toBe(source.replace(from, to));
+    }
+  });
+
+  it("keeps the whole-paragraph fallback when the grammar is unknown or unproved", () => {
+    for (const [paragraphSource, preamble] of [
+      // The package is not loaded.
+      [String.raw`A \todo{x}.`, ""],
+      // Another preamble definition shadows the package grammar.
+      [
+        String.raw`A \todo{x}.`,
+        String.raw`\usepackage{todonotes}\NewDocumentCommand{\todo}{m}{}` + "\n",
+      ],
+      // A required argument without braces.
+      [String.raw`A \hl x.`, packages],
+      // A comment inside an argument.
+      ["A \\todo{x % y\n}.", packages],
+      // A preamble macro whose replacement reaches past its call.
+      [String.raw`A \loud{x} b.`, String.raw`\newcommand{\loud}[1]{#1\color{red}}` + "\n"],
+      // An unknown command.
+      [String.raw`A \mystery{x}.`, packages],
+    ] as const) {
+      const projection = projectLatexVisualDocument(document(paragraphSource, preamble));
+      expect(projection.blocks[0]!.node.type, paragraphSource).toBe("latexRawBlock");
+    }
+    // Native commands stay native.
+    const native = projectLatexVisualDocument(document(String.raw`A \textbf{b} \cite{c}.`));
+    expect(pieces(native.blocks[0]!.node)).toEqual([]);
+    expect(native.rawBlocks).toBe(0);
+  });
+
+  it("refuses to move a piece even when every character stays in order", () => {
+    // The review's probe: A \foo. B. -> A . B\foo.
+    for (const atom of [String.raw`\foo`, String.raw`\todo{x}`]) {
+      const original = document(`A ${atom}. B.`);
+      const projection = projectLatexVisualDocument(original);
+      const content = projection.blocks[0]!.node.content!;
+      const piece = content.find((node) => node.type === "latexInlineCommand")!;
+      expect(
+        applyLatexVisualDocumentChange(original, projection, {
+          type: "doc",
+          content: [paragraph(text("A . B"), piece, text("."))],
+        }),
+        atom,
+      ).toBeNull();
+    }
+  });
+
+  it("never lets text join a control word into another command", () => {
+    // The review's probe: with \foo and \footest defined, deleting the space in \foo test.
+    const original = document(String.raw`A \foo test.`);
+    const projection = projectLatexVisualDocument(original);
+    const changed = applyLatexVisualDocumentChange(
+      original,
+      projection,
+      editText(projection.content, " test", "test"),
+    );
+    expect(changed?.source).toBe(document(String.raw`A \foo{}test.`));
+  });
+
+  it("refuses a rename that would write inside locked source", () => {
+    for (const reference of [
+      // A locked paragraph, as in the review.
+      String.raw`See \cref{sec:a} \mystery.`,
+      // A source piece.
+      String.raw`See \todo{\cref{sec:a}}.`,
+    ]) {
+      const original = document(`\\section{Target}\\label{sec:a}\n\n${reference}`);
+      const renamed = renameLatexLabel(original, "sec:a", "sec:b");
+      if ("error" in renamed) throw new Error(renamed.error);
+      expect(renamed.edit.patches.length, reference).toBe(2);
+      expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(original), renamed.edit)).toBe(
+        false,
+      );
+    }
+    const editable = document(String.raw`\section{Target}\label{sec:a}
+
+See \cref{sec:a} and \todo{x}.`);
+    const renamed = renameLatexLabel(editable, "sec:a", "sec:b");
+    if ("error" in renamed) throw new Error(renamed.error);
+    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(editable), renamed.edit)).toBe(
+      true,
+    );
+  });
+
+  it("tells identical pieces apart by position", () => {
+    const original = document(String.raw`One \todo{x} two \todo{x} three.`);
+    const projection = projectLatexVisualDocument(original);
+    const content = projection.blocks[0]!.node.content!;
+    const [first, second] = content.filter((node) => node.type === "latexInlineCommand");
+    // Editing between them changes only those bytes.
+    expect(
+      applyLatexVisualDocumentChange(
+        original,
+        projection,
+        editText(projection.content, " two ", " 2 "),
+      )?.source,
+    ).toBe(document(String.raw`One \todo{x} 2 \todo{x} three.`));
+    // Deleting the first one (and its neighbour text) is refused, though one identical piece survives.
+    expect(
+      applyLatexVisualDocumentChange(original, projection, {
+        type: "doc",
+        content: [paragraph(text("One two "), second!, text(" three."))],
+      }),
+    ).toBeNull();
+    // Typing over a selection that contains a piece is refused.
+    expect(
+      applyLatexVisualDocumentChange(original, projection, {
+        type: "doc",
+        content: [paragraph(text("One X"), second!, text(" three."))],
+      }),
+    ).toBeNull();
+    expect(first).toEqual(second);
+  });
+
+  it("refuses formatting across a piece and allows formatting beside it", () => {
+    const original = document(String.raw`Alpha \hl{x} beta.`);
+    const projection = projectLatexVisualDocument(original);
+    const [before, piece, after] = projection.blocks[0]!.node.content!;
+    const bold = (node: JSONContent): JSONContent => ({ ...node, marks: [{ type: "bold" }] });
+    expect(
+      applyLatexVisualDocumentChange(original, projection, {
+        type: "doc",
+        content: [paragraph(bold(before!), bold(piece!), bold(after!))],
+      }),
+    ).toBeNull();
+    expect(
+      applyLatexVisualDocumentChange(original, projection, {
+        type: "doc",
+        content: [paragraph(text("Alpha "), piece!, text(" "), bold(text("beta")), text("."))],
+      })?.source,
+    ).toBe(document(String.raw`Alpha \hl{x} \textbf{beta}.`));
+  });
+
+  it("splits and joins paragraphs beside a piece", () => {
+    const original = document(String.raw`Alpha \todo{x} beta.`);
+    const projection = projectLatexVisualDocument(original);
+    const [, piece] = projection.blocks[0]!.node.content!;
+    const split = applyLatexVisualDocumentChange(original, projection, {
+      type: "doc",
+      content: [paragraph(text("Alpha "), piece!), paragraph(text("beta."))],
+    });
+    expect(split?.source).toBe(
+      document(String.raw`Alpha \todo{x}
+
+beta.`),
+    );
+  });
+
+  it("keeps a following star or bracket from filling an empty optional argument", () => {
+    const original = document(String.raw`Note\footnotemark{} here.`);
+    const projection = projectLatexVisualDocument(original);
+    const changed = applyLatexVisualDocumentChange(
+      original,
+      projection,
+      editText(projection.content, " here.", "[1] here."),
+    );
+    const reopened = changed && projectLatexVisualDocument(changed.source);
+    expect(reopened && pieces(reopened.blocks[0]!.node)).toEqual(
+      changed ? [String.raw`\footnotemark`] : null,
+    );
+  });
+
+  it("copies a piece as its exact source", () => {
+    const projection = projectLatexVisualDocument(source);
+    expect(serializeLatexVisualBlock(projection.blocks[0]!.node)).toBe(body);
+  });
+
+  it("keeps every piece byte for byte under random text edits", () => {
+    const fixtures = [
+      String.raw`A \SI{3}{\metre} b \todo[inline]{c d} e.`,
+      String.raw`\hl{x} start and end \gls{y}`,
+      String.raw`Mid \foo and \foo{} twice \note{z}.`,
+      String.raw`Text with $x$ and \ac{A} and \cite{k}.`,
+    ];
+    let seed = 7;
+    const random = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % limit;
+    };
+    for (const fixture of fixtures) {
+      const original = document(fixture);
+      const projection = projectLatexVisualDocument(original);
+      const before = pieces(projection.blocks[0]!.node);
+      let accepted = 0;
+      for (let round = 0; round < 40; round++) {
+        const content = structuredClone(projection.blocks[0]!.node.content!);
+        const texts = content.flatMap((node, index) =>
+          node.type === "text" && node.text ? [index] : [],
+        );
+        const index = texts[random(texts.length)]!;
+        const value = content[index]!.text!;
+        const at = random(value.length + 1);
+        const inserted = ["", "x", " ", "[", "*", "q r"][random(6)]!;
+        const removed = random(3);
+        content[index] = {
+          ...content[index]!,
+          text: value.slice(0, at) + inserted + value.slice(Math.min(value.length, at + removed)),
+        };
+        const next = {
+          type: "doc",
+          content: [
+            {
+              ...projection.blocks[0]!.node,
+              content: content.filter((node) => node.type !== "text" || node.text),
+            },
+          ],
+        };
+        const changed = applyLatexVisualDocumentChange(original, projection, next);
+        if (!changed) continue;
+        accepted++;
+        // Every accepted edit reopens with the same pieces, in order, byte for byte.
+        const reopened = projectLatexVisualDocument(changed.source);
+        expect(pieces(reopened.content), `${fixture} / ${changed.source}`).toEqual(before);
+      }
+      expect(accepted, fixture).toBeGreaterThan(20);
+    }
+  });
+});

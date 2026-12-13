@@ -82,10 +82,15 @@ Plain text stays editable.`);
     expect(projection.blocks.map((block) => block.node.type)).toEqual([
       "paragraph",
       "latexRichPreview",
-      "latexRawBlock",
+      "paragraph",
       "paragraph",
     ]);
-    expect(projection.blocks[2]!.editable).toBe(false);
+    // The formula reads the body definition, so it stays exact source inside its paragraph.
+    expect(projection.blocks[2]!.node.content).toContainEqual({
+      type: "latexInlineCommand",
+      attrs: { name: "source", argument: "", linkText: "", raw: "$\\R$" },
+    });
+    expect(projection.rawBlocks).toBe(0);
   });
 
   it("treats a preamble macro that mentions a body name as opaque too", () => {
@@ -99,8 +104,16 @@ Plain text.`,
 `,
     );
     const projection = projectLatexVisualDocument(source);
-    expect(projection.blocks[1]!.node.type).toBe("latexRawBlock");
+    expect(projection.blocks[1]!.node.content).toContainEqual({
+      type: "latexInlineCommand",
+      attrs: { name: "source", argument: "\\vect", linkText: "m", raw: "\\vect{x}" },
+    });
     expect(projection.blocks[2]!.node.type).toBe("paragraph");
+    // A use the piece grammar cannot bound keeps its block as source.
+    const unbounded = projectLatexVisualDocument(
+      source.replace("Use \\vect{x} here.", "Use \\vect x here."),
+    );
+    expect(unbounded.blocks[1]!.node.type).toBe("latexRawBlock");
   });
 
   it("keeps today's rule for global definitions", () => {

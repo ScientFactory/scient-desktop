@@ -89,6 +89,11 @@ import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSourc
 import { latexNoteSource } from "./latexNoteSource";
 import { latexFrontMatterText } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import {
+  latexCommandSignature,
+  latexPreambleDefinedNames,
+  readLatexSignature,
+} from "./latexCommandSignatures";
 import { latexListOptionsSource, parseLatexListOptions } from "./latexListOptions";
 import {
   latexPageLayoutOpening,
@@ -273,6 +278,40 @@ export function latexVisualBlockSourceEdit(
 ): LatexSourceEdit | null {
   if (source.slice(block.from, block.to) !== block.source) return null;
   const patch = latexOwnedSourcePatch(source, block.from, block.to, replacement);
+  return { source, patches: patch ? [patch] : [] };
+}
+
+/**
+ * The explicit edit of one locked atom: the `occurrence`-th in its block, in document
+ * order, replaced by `replacement`. Null unless the atom still holds exactly `original`.
+ * A `{}` keeps text after it from joining a control word before it.
+ */
+export function latexSourcePieceEdit(
+  source: string,
+  projection: LatexVisualDocument,
+  blockIndex: number,
+  occurrence: number,
+  original: string,
+  replacement: string,
+): LatexSourceEdit | null {
+  const block = projection.blocks[blockIndex];
+  if (!block || source !== projection.source || source.slice(block.from, block.to) !== block.source)
+    return null;
+  const spans = lockedSourceSpans({ ...projection, blocks: [block] });
+  const span = spans[occurrence];
+  if (
+    !span ||
+    span.raw !== original ||
+    spans.length !== lockedAtoms(block.node).length ||
+    isLatexBodyDefinition(block.node)
+  )
+    return null;
+  const before = source.slice(0, span.from);
+  const after = source.slice(span.to);
+  const word = /\\[A-Za-z]+$/u;
+  const leading = replacement && word.test(before) && /^[A-Za-z]/u.test(replacement) ? "{}" : "";
+  const joined = word.test(before + replacement) && /^[A-Za-z]/u.test(after) ? "{}" : "";
+  const patch = latexOwnedSourcePatch(source, span.from, span.to, leading + replacement + joined);
   return { source, patches: patch ? [patch] : [] };
 }
 
@@ -595,7 +634,25 @@ const SOURCE_ONLY_INLINE_COMMANDS = new Set([
 ]);
 
 export function isSupportedLatexInlineCommand(name: string): boolean {
-  return INLINE_ATOMS.has(name) && !SOURCE_ONLY_INLINE_COMMANDS.has(name);
+  return (
+    (INLINE_ATOMS.has(name) || name === LATEX_SOURCE_PIECE) &&
+    !SOURCE_ONLY_INLINE_COMMANDS.has(name)
+  );
+}
+
+/** An inline atom holding exact source Visual shows but never writes into. */
+export const LATEX_SOURCE_PIECE = "source";
+
+/** Atoms whose bytes only an explicit source edit may change. */
+export function isLatexLockedAtom(node: {
+  type?: string | { name: string };
+  attrs?: Record<string, unknown> | null;
+}): boolean {
+  const type = typeof node.type === "string" ? node.type : node.type?.name;
+  return (
+    type === "latexInlineCommand" &&
+    (node.attrs?.name === LATEX_SOURCE_PIECE || node.attrs?.name === "proseMacro")
+  );
 }
 const STRUCTURED_MATH_ENVIRONMENTS = [
   "matrix",
@@ -1075,7 +1132,8 @@ function inlinePiece(
       }),
     };
   const atomCommand = /^\\([A-Za-z]+)[\t\r\n ]*(\{|\[)/u.exec(rest);
-  if (!atomCommand || !isSupportedLatexInlineCommand(atomCommand[1]!)) return null;
+  if (!atomCommand || !INLINE_ATOMS.has(atomCommand[1]!) || atomCommand[1] === "proseMacro")
+    return null;
   const name = atomCommand[1]!;
   if ((name === "hyperref") !== (atomCommand[2] === "[")) return null;
   const opening = at + atomCommand[0].length - 1;
@@ -1110,6 +1168,94 @@ function inlinePiece(
   };
 }
 
+function sourcePieceNode(
+  raw: string,
+  label: string,
+  args: string,
+  marks: readonly string[],
+): JSONContent {
+  return {
+    type: "latexInlineCommand",
+    attrs: { name: LATEX_SOURCE_PIECE, argument: label, linkText: args, raw },
+    ...(marks.length ? { marks: marks.map(latexMarkNode) } : {}),
+  };
+}
+
+const preambleDefinitions = new WeakMap<object, ReadonlyMap<string, LatexBodyDefinition | null>>();
+
+/**
+ * Preamble command definitions by name: the literal definition when it is the name's
+ * only one and `latexBodyDefinitionRun` reads it, otherwise null.
+ */
+function preambleLiteralDefinitions(
+  setup: LatexVisualSetup,
+): ReadonlyMap<string, LatexBodyDefinition | null> {
+  const cached = preambleDefinitions.get(setup.math);
+  if (cached) return cached;
+  const masked = setup.math.packages.preamble;
+  const definitions = new Map<string, LatexBodyDefinition | null>();
+  for (const name of latexPreambleDefinedNames(masked)) definitions.set(name, null);
+  const counts = new Map<string, number>();
+  for (const match of masked.matchAll(/\\(?:newcommand|renewcommand|def)(?![A-Za-z])/gu)) {
+    const definition = latexBodyDefinitionRun(masked, match.index)?.definitions[0];
+    if (!definition) continue;
+    counts.set(definition.name, (counts.get(definition.name) ?? 0) + 1);
+    definitions.set(definition.name, counts.get(definition.name) === 1 ? definition : null);
+  }
+  // Any other definer of the same name, such as \providecommand or \let, leaves it unknown.
+  for (const match of masked.matchAll(
+    /\\(?![A-Za-z]*(?:newcommand|renewcommand)\b|def\b)[A-Za-z]+\*?\s*\{?\s*\\([A-Za-z@]+)/gu,
+  ))
+    if (latexPreambleDefinedNames(match[0]).size) definitions.set(match[1]!, null);
+  preambleDefinitions.set(setup.math, definitions);
+  return definitions;
+}
+
+/**
+ * The argument grammar of a command Visual shows as an exact source piece: a body
+ * definition's or an inert preamble macro's arity, then a package signature. Null when
+ * the grammar is unknown, including any other preamble definition of the name.
+ */
+function sourcePieceArguments(name: string, setup: LatexVisualSetup): string | null {
+  const opaque = setup.opaque?.commands ?? new Map<string, LatexBodyDefinition | null>();
+  const body = opaque.get(name);
+  if (body) return "m".repeat(body.args);
+  const preamble = preambleLiteralDefinitions(setup);
+  if (preamble.has(name)) {
+    const definition = preamble.get(name);
+    return definition && inertReplacement(definition.body, setup, opaque)
+      ? "m".repeat(definition.args)
+      : null;
+  }
+  return opaque.has(name) ? null : latexCommandSignature(name, setup.math.packages.loaded);
+}
+
+/** A call with a known argument grammar, kept as an exact source piece. */
+function sourcePieceAt(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup,
+  marks: readonly string[],
+): InlinePiece | null {
+  const call = /^\\([A-Za-z]+)/u.exec(source.slice(at));
+  if (!call) return null;
+  const args = sourcePieceArguments(call[1]!, setup);
+  if (args === null) return null;
+  const after = at + call[0].length;
+  const read = readLatexSignature(source, after, args);
+  if (!read) return null;
+  // TeX skips the spaces after a control word, and while looking for an optional argument.
+  const end =
+    read.end === after || read.open
+      ? read.end + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(read.end))![0].length
+      : read.end;
+  const raw = source.slice(at, end);
+  // Comments and verbatim text inside arguments change how their braces read.
+  if (maskLatexSource(raw, { literals: true }) !== raw || /\\verb|\\(?:begin|end)\b/u.test(raw))
+    return null;
+  return { end, node: sourcePieceNode(raw, call[0], args, marks) };
+}
+
 function parseInline(
   source: string,
   marks: readonly string[] = [],
@@ -1139,9 +1285,18 @@ function parseInline(
       continue;
     }
     let piece = inlinePiece(source, at, currentMarks, scoped);
+    if (
+      setup &&
+      piece?.node?.type === "latexInlineMath" &&
+      usesOpaqueName(source.slice(at, piece.end), setup)
+    )
+      piece = {
+        end: piece.end,
+        node: sourcePieceNode(source.slice(at, piece.end), "", "", currentMarks),
+      };
     if (!piece && setup) {
       const call = LATEX_CONTROL_WORD.exec(source.slice(at));
-      const macro = call && setup.math.macros[call[1]!];
+      const macro = call && !setup.opaque?.commands.has(call[1]!) && setup.math.macros[call[1]!];
       const body = macro?.args === 0 && macro.def.length <= 16_384 ? parseInline(macro.def) : null;
       if (
         call &&
@@ -1161,6 +1316,7 @@ function parseInline(
           },
         };
     }
+    if (!piece && setup) piece = sourcePieceAt(source, at, setup, currentMarks);
     if (!piece) return null;
     if (piece.ignored) {
       at = piece.end;
@@ -5184,10 +5340,10 @@ function inertReplacement(
       !/style$|^(?:begin|end|color|over|atop|choose)$/u.test(name)
     )
       continue;
-    const macro = setup.math.macros[name];
+    const macro = preambleLiteralDefinitions(setup).get(name);
     if (macro && !seen.has(name)) {
       seen.add(name);
-      if (inertReplacement(macro.def, setup, definitions, seen)) continue;
+      if (inertReplacement(macro.body, setup, definitions, seen)) continue;
     }
     return false;
   }
@@ -5242,6 +5398,26 @@ function bodyDefinitionSpan(
     };
   }
   return null;
+}
+
+/** Exact source pieces in document order. */
+function sourcePieceRaws(node: JSONContent): string[] {
+  return node.type === "latexInlineCommand" && node.attrs?.name === LATEX_SOURCE_PIECE
+    ? [String(node.attrs.raw ?? "")]
+    : (node.content ?? []).flatMap(sourcePieceRaws);
+}
+
+/** Whether every opaque name `source` uses lies inside one of the node's source pieces. */
+function opaqueUsesInPieces(source: string, node: JSONContent, setup: LatexVisualSetup): boolean {
+  let rest = maskLatexSource(source, { literals: true });
+  let cursor = 0;
+  for (const raw of sourcePieceRaws(node)) {
+    const at = rest.indexOf(raw, cursor);
+    if (at < 0) return false;
+    rest = rest.slice(0, at) + " ".repeat(raw.length) + rest.slice(at + raw.length);
+    cursor = at + raw.length;
+  }
+  return !usesOpaqueName(rest, setup);
 }
 
 /** Whether active source (not comments or literal text) mentions an opaque name. */
@@ -5429,8 +5605,13 @@ export function projectLatexVisualDocument(
         rawEnd = cursor + raw.length;
       } else dynamicSyntax = true;
     }
-    const opaqueUse = !dynamicSyntax && usesOpaqueName(raw, blockSetup);
-    let classified = dynamicSyntax || opaqueUse ? null : classifyBlock(raw, depth, blockSetup);
+    let classified = dynamicSyntax ? null : classifyBlock(raw, depth, blockSetup);
+    // A use of a body definition stays only inside an exact source piece.
+    const opaqueUse =
+      !dynamicSyntax &&
+      usesOpaqueName(raw, blockSetup) &&
+      !(classified?.type === "paragraph" && opaqueUsesInPieces(raw, classified, blockSetup));
+    if (opaqueUse) classified = null;
     const supportedColors = (node: JSONContent): boolean =>
       (node.marks ?? []).every(
         (mark) =>
@@ -5876,7 +6057,7 @@ export function latexInlineCommandSource(
   linkText = "",
   raw = "",
 ): string {
-  if (["includegraphics", "proseMacro"].includes(name)) return raw;
+  if (["includegraphics", "proseMacro", LATEX_SOURCE_PIECE].includes(name)) return raw;
   if (name === "hfill") return "\\hfill";
   const protection = /^(?:\\protect(?![A-Za-z])[\t\r\n ]*)+(?=\\[A-Za-z])/u.exec(raw);
   if (protection) {
@@ -6105,38 +6286,64 @@ function serializeInline(nodes: readonly JSONContent[] | undefined): string {
       merged[merged.length - 1] = { ...previous, text: (previous.text ?? "") + (node.text ?? "") };
     else merged.push(node);
   }
-  return merged
-    .map((node) => {
-      let value: string;
-      if (node.type === "latexInlineMath") {
-        value = latexVisualMathSource(
-          {
-            tex: String(node.attrs?.tex ?? ""),
-            wrapper: node.attrs?.wrapper === "dollar" ? "dollar" : "paren",
-          },
-          false,
-        );
-      } else if (node.type === "latexInlineCommand") {
-        const name = String(node.attrs?.name ?? "");
-        if (!isSupportedLatexInlineCommand(name)) return "";
-        value = latexInlineCommandSource(
-          name,
-          String(node.attrs?.argument ?? ""),
-          String(node.attrs?.linkText ?? ""),
-          String(node.attrs?.raw ?? ""),
-        );
-      } else if (node.type === "hardBreak") {
-        value = "\\\\\n";
-      } else if (node.type === "text") {
-        value = escapeText(node.text ?? "");
-      } else return "";
-      for (const mark of (node.marks ?? []).toReversed())
-        value = ["latexColor", "latexBackground"].includes(mark.type)
-          ? (latexColorMarkSource(mark.attrs, value) ?? "")
-          : latexTextMarkSource(mark.type, value);
-      return value;
-    })
-    .join("");
+  const values = merged.map((node) => {
+    let value: string;
+    if (node.type === "latexInlineMath") {
+      value = latexVisualMathSource(
+        {
+          tex: String(node.attrs?.tex ?? ""),
+          wrapper: node.attrs?.wrapper === "dollar" ? "dollar" : "paren",
+        },
+        false,
+      );
+    } else if (node.type === "latexInlineCommand") {
+      const name = String(node.attrs?.name ?? "");
+      if (!isSupportedLatexInlineCommand(name)) return "";
+      value = latexInlineCommandSource(
+        name,
+        String(node.attrs?.argument ?? ""),
+        String(node.attrs?.linkText ?? ""),
+        String(node.attrs?.raw ?? ""),
+      );
+    } else if (node.type === "hardBreak") {
+      value = "\\\\\n";
+    } else if (node.type === "text") {
+      value = escapeText(node.text ?? "");
+    } else return "";
+    for (const mark of (node.marks ?? []).toReversed())
+      value = ["latexColor", "latexBackground"].includes(mark.type)
+        ? (latexColorMarkSource(mark.attrs, value) ?? "")
+        : latexTextMarkSource(mark.type, value);
+    return value;
+  });
+  return values.reduce(
+    (result, value, index) =>
+      result +
+      (sourcePieceNeedsSeam(merged[index - 1], values[index - 1], value) ? "{}" : "") +
+      value,
+    "",
+  );
+}
+
+/**
+ * Whether text written after an atom would join it: letters extend a final control word,
+ * and `*` or `[` fill an empty trailing optional argument. `{}` keeps them apart.
+ */
+function sourcePieceNeedsSeam(
+  node: JSONContent | undefined,
+  value: string | undefined,
+  next: string,
+): boolean {
+  if (!node || value === undefined || node.type !== "latexInlineCommand") return false;
+  if (/\\[A-Za-z]+$/u.test(value) && /^[A-Za-z]/u.test(next)) return true;
+  const raw = String(node.attrs?.raw ?? "");
+  if (node.attrs?.name !== LATEX_SOURCE_PIECE || value !== raw || !/^\s*[*[]/u.test(next))
+    return false;
+  const call = /^\\[A-Za-z]+/u.exec(raw);
+  return (
+    !!call &&
+    readLatexSignature(raw, call[0].length, String(node.attrs?.linkText ?? ""))?.open === true
+  );
 }
 
 /** Keywords and text the mapper cannot edit exactly are locked atoms that keep their source. */
@@ -8043,10 +8250,25 @@ function inlineSourceUnits(
       continue;
     }
     const token = LATEX_CONTROL_WORD.exec(source.slice(at))?.[0];
-    const retained = token ? retainedAtoms.get(token) : undefined;
+    let retained = token ? retainedAtoms.get(token) : undefined;
+    let retainedEnd = at + (token?.length ?? 0);
+    // A source piece is retained by its exact bytes, arguments included.
+    for (const [raw, node] of retainedAtoms)
+      if (
+        raw.length > retainedEnd - at &&
+        /^(?:\\[A-Za-z]|\$|\\\()/u.test(raw) &&
+        source.startsWith(raw, at)
+      ) {
+        retained = node;
+        retainedEnd = at + raw.length;
+      }
+    const native = inlinePiece(source, at, currentMarks, scoped);
     const piece =
-      inlinePiece(source, at, currentMarks, scoped) ??
-      (retained ? { end: at + token!.length, node: retained } : null);
+      native && !(native.node?.type === "latexInlineMath" && retained && retainedEnd === native.end)
+        ? native
+        : retained
+          ? { end: retainedEnd, node: retained }
+          : native;
     if (!piece) return null;
     if (piece.ignored) {
       at = piece.end;
@@ -8119,11 +8341,7 @@ function blockInlineSourceUnits(
 ) {
   const retained = new Map<string, JSONContent>();
   const collect = (node: JSONContent) => {
-    if (
-      node.type === "latexInlineCommand" &&
-      node.attrs?.name === "proseMacro" &&
-      typeof node.attrs.raw === "string"
-    )
+    if (isLatexLockedAtom(node) && typeof node.attrs?.raw === "string")
       retained.set(node.attrs.raw, node);
     for (const child of node.content ?? []) collect(child);
   };
@@ -9317,24 +9535,147 @@ export function isLatexBodyDefinition(node: {
   );
 }
 
-/** Source ranges no Visual edit may touch: they change only through explicit source edits. */
-function lockedSourceSpans(projection: LatexVisualDocument): { from: number; to: number }[] {
-  return projection.blocks.flatMap((block) =>
-    isLatexBodyDefinition(block.node) ? [{ from: block.from, to: block.to }] : [],
+interface LatexLockedSpan {
+  readonly from: number;
+  readonly to: number;
+  readonly raw: string;
+  /** Whether letters (`word`) or a `*`/`[` (`open`) after it would join the call. */
+  readonly word: boolean;
+  readonly open: boolean;
+}
+
+/** Locked atoms in document order, each with its exact source. */
+function lockedAtoms(node: JSONContent): JSONContent[] {
+  return isLatexLockedAtom(node) ? [node] : (node.content ?? []).flatMap(lockedAtoms);
+}
+
+/**
+ * Source ranges no Visual edit may touch: body definitions and locked atoms. They change
+ * only through an explicit source edit. A block whose atoms cannot be located is locked
+ * whole.
+ */
+function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
+  return projection.blocks.flatMap((block): LatexLockedSpan[] => {
+    const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: false };
+    if (isLatexBodyDefinition(block.node)) return [whole];
+    const atoms = lockedAtoms(block.node);
+    if (!atoms.length) return [];
+    const masked = maskLatexSource(block.source, { literals: true });
+    const spans: LatexLockedSpan[] = [];
+    let cursor = 0;
+    for (const atom of atoms) {
+      const raw = String(atom.attrs?.raw ?? "");
+      const at = raw ? masked.indexOf(raw, cursor) : -1;
+      if (at < 0) return [whole];
+      const call = /^\\[A-Za-z]+/u.exec(raw);
+      spans.push({
+        from: block.from + at,
+        to: block.from + at + raw.length,
+        raw,
+        word: /\\[A-Za-z]+$/u.test(raw),
+        open:
+          atom.attrs?.name === LATEX_SOURCE_PIECE &&
+          !!call &&
+          readLatexSignature(raw, call[0].length, String(atom.attrs.linkText ?? ""))?.open === true,
+      });
+      cursor = at + raw.length;
+    }
+    return spans;
+  });
+}
+
+/**
+ * Whether a published edit leaves every locked span byte for byte, and still read as the
+ * same call: no patch inside it, no letters joining a final control word, no `*` or `[`
+ * filling an empty optional argument, and no backslash before it.
+ */
+function keepsLockedSpans(
+  spans: readonly LatexLockedSpan[],
+  patches: readonly { start: number; end: number; replacement: string }[],
+  result: string,
+): boolean {
+  return spans.every((span) => {
+    let shift = 0;
+    for (const patch of patches) {
+      if (
+        patch.start === patch.end
+          ? patch.start > span.from && patch.start < span.to
+          : patch.start < span.to && patch.end > span.from
+      )
+        return false;
+      if (patch.end <= span.from) shift += patch.replacement.length - (patch.end - patch.start);
+    }
+    const from = span.from + shift;
+    const to = from + span.raw.length;
+    if (result.slice(from, to) !== span.raw) return false;
+    if ((/\\*$/u.exec(result.slice(Math.max(0, from - 64), from))?.[0].length ?? 0) % 2)
+      return false;
+    const after = result.slice(to);
+    return !(span.word && /^[A-Za-z]/u.test(after)) && !(span.open && /^\s*[*[]/u.test(after));
+  });
+}
+
+/**
+ * Whether an edit keeps every locked atom where it was: each lies in the unchanged start
+ * or end of the changed blocks' inline content, read as one sequence across block
+ * breaks. A moved, retyped, reformatted or deleted atom changes its position or key.
+ */
+function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONContent[]): boolean {
+  const units = (nodes: readonly JSONContent[]): JSONContent[] =>
+    nodes.flatMap((node) =>
+      node.type === "text"
+        ? inlineEditorUnits([node])
+        : node.content
+          ? [...units(node.content), { type: "break", attrs: { of: node.type } }]
+          : [node],
+    );
+  const before = units(previous);
+  const after = units(next);
+  if (!before.some(isLatexLockedAtom) && !after.some(isLatexLockedAtom)) return true;
+  const beforeKeys = before.map(latexVisualNodeSignature);
+  const afterKeys = after.map(latexVisualNodeSignature);
+  let prefix = 0;
+  while (
+    prefix < beforeKeys.length &&
+    prefix < afterKeys.length &&
+    beforeKeys[prefix] === afterKeys[prefix]
+  )
+    prefix++;
+  let suffix = 0;
+  while (
+    suffix < beforeKeys.length - prefix &&
+    suffix < afterKeys.length - prefix &&
+    beforeKeys.at(-1 - suffix) === afterKeys.at(-1 - suffix)
+  )
+    suffix++;
+  return (
+    !before.slice(prefix, before.length - suffix).some(isLatexLockedAtom) &&
+    !after.slice(prefix, after.length - suffix).some(isLatexLockedAtom)
   );
 }
 
-/** Whether a published edit leaves every locked span byte for byte where it was. */
-function keepsLockedSpans(
-  spans: readonly { from: number; to: number }[],
-  patches: readonly { start: number; end: number }[],
+/**
+ * Whether a source edit made by a Visual command elsewhere in the document (such as a
+ * label rename) leaves locked atoms, body definitions and source blocks untouched.
+ */
+export function latexSourceEditKeepsLocks(
+  projection: LatexVisualDocument,
+  edit: LatexSourceEdit,
 ): boolean {
-  return spans.every((span) =>
-    patches.every((patch) =>
-      patch.start === patch.end
-        ? patch.start <= span.from || patch.start >= span.to
-        : patch.end <= span.from || patch.start >= span.to,
+  if (edit.source !== projection.source)
+    projection = projectLatexVisualDocument(edit.source, 0, projection.setup ?? edit.source);
+  const spans = [
+    ...lockedSourceSpans(projection),
+    ...projection.blocks.flatMap((block) =>
+      block.editable
+        ? []
+        : [{ from: block.from, to: block.to, raw: block.source, word: false, open: false }],
     ),
+  ];
+  return keepsLockedSpans(
+    spans,
+    edit.patches,
+    applyDocumentSourcePatches(edit.source, edit.patches),
   );
 }
 
@@ -9346,7 +9687,9 @@ export function applyLatexVisualDocumentChange(
 ): LatexVisualDocumentChange | null {
   const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
   if (!change) return null;
-  return keepsLockedSpans(lockedSourceSpans(projection), change.edit.patches) ? change : null;
+  return keepsLockedSpans(lockedSourceSpans(projection), change.edit.patches, change.source)
+    ? change
+    : null;
 }
 
 function planLatexVisualDocumentChange(
@@ -9456,6 +9799,13 @@ function planLatexVisualDocumentChange(
   if (newChanged.some(nestsOuterDisplay)) return null;
   if (
     !keepsLockedMath(
+      oldChanged.map((block) => block.node),
+      newChanged,
+    )
+  )
+    return null;
+  if (
+    !keepsLockedAtoms(
       oldChanged.map((block) => block.node),
       newChanged,
     )
