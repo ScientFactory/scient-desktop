@@ -8,6 +8,7 @@ import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { latexMathClipboardSource, latexMathNodeSource } from "./latexClipboard";
 import { latexEquationReferences, latexEquationReferencesKey } from "./latexEquationReferences";
 import {
   applyLatexVisualDocumentChange,
@@ -289,5 +290,31 @@ describe("comments inside a display", () => {
     });
     expect(edited(source, () => {})).toBe(source);
     expect(numbers(body).labels).toEqual({ x: "1" });
+  });
+});
+
+describe("copying a display and pasting it back", () => {
+  it.each([
+    [
+      "subequations",
+      r`\begin{subequations}\label{p}\begin{align}x&=y\label{a}\\z&=t\label{b}\end{align}\end{subequations}`,
+    ],
+    ["alignat", r`\begin{alignat}{1}x&=1\label{x}\end{alignat}`],
+    ["a commented equation", "\\begin{equation}E = mc^2 % rest energy\n\\label{e}\\end{equation}"],
+    ["a labelled align", r`\begin{align}a&=b\label{r1}\\c&=d\nonumber\end{align}`],
+  ])("copies %s with all of its source and pastes it back unchanged", (_name, body) => {
+    const source = document(`Before.\n\n${body}\n\nAfter.`);
+    const node = math(projectLatexVisualDocument(source).content);
+    // The copy handler writes this to both text/plain and application/x-latex.
+    const copied = latexMathNodeSource(node.attrs!, true);
+    expect(copied).toBe(body);
+    const pasted = latexMathClipboardSource(copied);
+    expect(pasted?.display).toBe(true);
+    expect(
+      edited(source, (content) => {
+        const at = content.content!.findIndex((block) => block.type === "latexDisplayMath");
+        content.content![at] = { type: "latexDisplayMath", attrs: { ...pasted!.attributes } };
+      }),
+    ).toBe(source);
   });
 });

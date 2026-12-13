@@ -5,7 +5,11 @@ import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { latexQuote } from "../annotations/quoteFormat";
-import { latexSelectionClipboard } from "./latexClipboard";
+import {
+  latexMathClipboardSource,
+  latexMathNodeSource,
+  latexSelectionClipboard,
+} from "./latexClipboard";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
@@ -570,17 +574,6 @@ function mathEnvironmentBody(tex: string, environment: string | null): string {
   return inner && tex.startsWith(inner.opening) && tex.endsWith(inner.closing)
     ? tex.slice(inner.opening.length, -inner.closing.length).trim()
     : tex;
-}
-
-function mathClipboardSource(
-  source: string,
-): { readonly display: boolean; readonly attributes: LatexVisualMathAttributes } | null {
-  const inline = parseLatexVisualMathSource(source, false);
-  if (inline) return { display: false, attributes: inline };
-  const display = parseLatexVisualMathSource(source, true);
-  if (display) return { display: true, attributes: display };
-  const structured = parseStructuredMathEnvironment(source);
-  return structured ? { display: true, attributes: { tex: structured, wrapper: "bracket" } } : null;
 }
 
 function latexClipboardBlocks(source: string): JSONContent[] | null {
@@ -1601,7 +1594,7 @@ function LatexMathView({
           )
         }
         parsePastedMath={(source) => {
-          const parsed = mathClipboardSource(source);
+          const parsed = latexMathClipboardSource(source);
           return parsed
             ? mathFieldSource(parsed.attributes.tex, parsed.attributes.environment ?? null)
             : null;
@@ -7856,14 +7849,7 @@ function LatexVisualEditorReady(
           const display = node.type.name === "latexDisplayMath";
           if (!display && node.type.name !== "latexInlineMath") return false;
           if (!event.clipboardData) return false;
-          const source = latexVisualMathSource(
-            {
-              tex: String(node.attrs.tex ?? ""),
-              environment: node.attrs.environment ? String(node.attrs.environment) : null,
-              wrapper: node.attrs.wrapper,
-            },
-            display,
-          );
+          const source = latexMathNodeSource(node.attrs, display);
           event.clipboardData.setData("text/plain", source);
           event.clipboardData.setData("application/x-latex", source);
           event.preventDefault();
@@ -7895,7 +7881,7 @@ function LatexVisualEditorReady(
         if (!source) return false;
         const editor = editorRef.current;
         if (!editor) return false;
-        const pasted = mathClipboardSource(source);
+        const pasted = latexMathClipboardSource(source);
         if (!pasted) {
           const blocks = latexClipboardBlocks(source);
           if (!blocks?.length) return false;

@@ -1,6 +1,36 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
-import { isSupportedLatexInlineCommand, serializeLatexVisualBlock } from "./latexVisualDocument";
+import {
+  isSupportedLatexInlineCommand,
+  latexVisualMathSource,
+  parseLatexVisualDisplayMath,
+  parseLatexVisualMathSource,
+  parseStructuredMathEnvironment,
+  serializeLatexVisualBlock,
+  type LatexVisualMathAttributes,
+} from "./latexVisualDocument";
+
+/** A copied formula carries its whole source: wrapper arguments, labels and comments. */
+export function latexMathNodeSource(
+  attributes: Readonly<Record<string, unknown>>,
+  display: boolean,
+): string {
+  return latexVisualMathSource(
+    { ...attributes, tex: String(attributes.tex ?? "") } as LatexVisualMathAttributes,
+    display,
+  );
+}
+
+export function latexMathClipboardSource(
+  source: string,
+): { readonly display: boolean; readonly attributes: LatexVisualMathAttributes } | null {
+  const inline = parseLatexVisualMathSource(source, false);
+  if (inline) return { display: false, attributes: inline };
+  const display = parseLatexVisualDisplayMath(source);
+  if (display) return { display: true, attributes: display };
+  const structured = parseStructuredMathEnvironment(source);
+  return structured ? { display: true, attributes: { tex: structured, wrapper: "bracket" } } : null;
+}
 
 export function latexSelectionClipboard(content: Slice): string {
   const fallback = () => content.content.textBetween(0, content.content.size, "\n\n");
