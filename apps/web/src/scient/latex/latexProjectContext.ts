@@ -434,6 +434,7 @@ export function visualProjectContext(
     };
   const preambleEnd = latexPreambleEnd(document.source);
   const rootDirectory = latexPathDirectory(root);
+  const job = root.slice(root.lastIndexOf("/") + 1).replace(/\.tex$/u, "");
   const directories = [rootDirectory];
   const paths = new Set<string>();
   const missing = new Set<string>();
@@ -516,12 +517,16 @@ export function visualProjectContext(
     if (scan.changesIncludes || scan.errors.length > 0) changesIncludes = true;
     const text = maskLatexSource(files.get(path)!.contents, { literals: true });
     for (const match of text.matchAll(PACKAGE_INPUT)) {
+      // `\jobname` is the name of the file TeX runs.
       const name = (
         match[1] !== undefined ? `${match[1]}${match[2]}` : (match[3] ?? match[4] ?? match[5])!
-      ).trim();
+      )
+        .replace(/\\jobname(?![A-Za-z@])\s*/gu, ` ${job}`)
+        .trim();
       if (/[\\#]/u.test(name)) {
         const pieces = name
           .split(/\\[A-Za-z@]+|\\.|#+\d?/u)
+          .map((piece) => piece.trim())
           .filter((piece) => piece && !/^\.[A-Za-z0-9_.]+$/u.test(piece));
         if (pieces.length) builtPackageInputs.push(pieces);
         continue;
@@ -626,12 +631,15 @@ export function assembleLatexProject(
   // A file a package also reads has two owners: its include stays in place.
   const named = new Set(plain.context.packageInputs);
   const built = plain.context.builtPackageInputs;
+  // A built name is matched as TeX resolves it: from the directory TeX runs in.
+  const base = latexPathDirectory(root);
   const held = (path: string) =>
     named.has(path) ||
     built.some((pieces) => {
+      const name = base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path;
       let at = 0;
       for (const piece of pieces) {
-        const found = path.indexOf(piece, at);
+        const found = name.indexOf(piece, at);
         if (found < 0) return false;
         at = found + piece.length;
       }

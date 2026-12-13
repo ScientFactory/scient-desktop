@@ -1301,6 +1301,22 @@ describe("include resolution as TeX reads it", () => {
     expect(shared.source).toContain("\\input{a}");
     expect(shared.source).toContain("Intro.");
     expect(shared.spans.map((span) => span.path)).not.toContain("a.tex");
+    // A name a package builds holds the chapters whose path, from where TeX runs, has its
+    // literal pieces; `\jobname` is the root's own name.
+    const built = (root: string, chapter: string, name: string) => {
+      const folder = root.slice(0, root.lastIndexOf("/") + 1);
+      return opened(root, {
+        [root]: article("\\usepackage{notes}", `\\input{${chapter}}`),
+        [`${folder}notes.sty`]: `\\InputIfFileExists{${name}}{}{}\n`,
+        [`${folder}${chapter}.tex`]: "Intro.\n",
+      }).document.source;
+    };
+    expect(built("my-book/main.tex", "grp-intro", "\\noexpand\\jobname-\\theasy.pre")).toContain(
+      "Intro.",
+    );
+    expect(built("main.tex", "chapters/intro", "\\chapdir/intro")).toContain(
+      "\\input{chapters/intro}",
+    );
     // A literal search path opens as before: the document, with the include in place.
     const searched = opened("main.tex", {
       "main.tex": article(
