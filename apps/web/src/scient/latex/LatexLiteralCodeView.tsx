@@ -216,7 +216,7 @@ export function LatexLiteralCodeView(props: {
                     className={piece.classes || undefined}
                     style={settings ? paint(piece.classes) : undefined}
                   >
-                    {props.environment === "verbatim*" ||
+                    {props.environment.endsWith("erbatim*") ||
                     (settings?.showStringSpaces && piece.classes.includes("string"))
                       ? piece.text.replaceAll(" ", "\u2423")
                       : piece.text}

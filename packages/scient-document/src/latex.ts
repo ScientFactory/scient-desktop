@@ -122,13 +122,25 @@ function lexicalFacts(
         const to = definitionEnd(source, end, name);
         if (to > end) definitionTo = to;
       }
-      if (at >= definitionTo && (name === "verb" || name === "lstinline")) {
-        let start = end + Number(source[end] === "*");
-        const option = name === "lstinline" ? latexSourceArgument(source, start, "[", "]") : null;
+      if (at >= definitionTo && ["verb", "lstinline", "mintinline"].includes(name)) {
+        let start = end + Number(name === "verb" && source[end] === "*");
+        const option = name !== "verb" ? latexSourceArgument(source, start, "[", "]") : null;
         if (option) start = option.end;
+        const language = name === "mintinline" ? latexSourceArgument(source, start) : null;
+        if (language) start = language.end;
         const delimiter = source[start];
-        const close =
-          delimiter && !/\s/u.test(delimiter) ? source.indexOf(delimiter, start + 1) : -1;
+        let close = delimiter && !/\s/u.test(delimiter) ? source.indexOf(delimiter, start + 1) : -1;
+        // The listings commands also take a balanced brace group of literal text.
+        if (delimiter === "{" && name !== "verb") {
+          close = -1;
+          for (let index = start + 1, braces = 1; index < source.length; index++) {
+            if (source[index] === "{") braces++;
+            else if (source[index] === "}" && --braces === 0) {
+              close = index;
+              break;
+            }
+          }
+        }
         const newline = source.indexOf("\n", start);
         const to =
           close >= 0 && (newline < 0 || close < newline)
@@ -144,7 +156,7 @@ function lexicalFacts(
         const env = latexSourceArgument(source, end);
         if (
           env &&
-          (/^(?:verbatim\*?|lstlisting|tcblisting|minted|Verbatim)$/u.test(env.value) ||
+          (/^(?:verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?)$/u.test(env.value) ||
             (literalAlltt && env.value === "alltt") ||
             opaqueEnvironments.includes(env.value))
         ) {

@@ -144,3 +144,111 @@ describe("minted", () => {
     expect(save(source, editNeighbour)).toBe(source.replace("After text.", "Later text."));
   });
 });
+
+describe("verbatim-like blocks", () => {
+  it.each([
+    ["verbatim", ""],
+    ["verbatim*", ""],
+    ["Verbatim", "[numbers=left, frame=single, commandchars=\\\\\\{\\}]"],
+    ["Verbatim*", ""],
+    ["lstlisting", "[language=Python, numbers=left]"],
+  ])("%s opens editable and edits only its body bytes", (environment, options) => {
+    const source = document(`\\begin{${environment}}${options}\n${hostile}\n\\end{${environment}}`);
+    expect(first(source).attrs).toMatchObject({ environment, editable: true, body: hostile });
+    fidelity(source, "print(1)", "print(2)");
+    fidelity(crlf(source), "print(1)", "print(2)");
+  });
+
+  it("reads Verbatim layout options", () => {
+    const source = document("\\begin{Verbatim}[numbers=left,frame=lines]\nx\n\\end{Verbatim}");
+    expect(first(source).attrs!.sourceMeta.listingPresentation).toMatchObject({
+      numbers: "left",
+      frame: "lines",
+    });
+  });
+
+  it("reads an lstlisting option bracket on the next line as options", () => {
+    const source = document("\\begin{lstlisting}\n[language=Python]\nprint(1)\n\\end{lstlisting}");
+    const node = first(source);
+    expect(node.attrs!.body).toBe("print(1)");
+    expect(node.attrs!.sourceMeta.listingPresentation.language).toBe("Python");
+    fidelity(source, "print(1)", "print(2)");
+  });
+
+  it("keeps a next-line bracket that is not options as code", () => {
+    const source = document("\\begin{lstlisting}\n[1, 2]\n\\end{lstlisting}");
+    expect(first(source).attrs!.body).toBe("[1, 2]");
+    fidelity(source, "[1, 2]", "[1, 3]");
+  });
+
+  it("renders \\lstinputlisting as a locked file reference", () => {
+    const source = document("\\lstinputlisting[language=Python, caption={Solver}]{src/a.py}");
+    expect(first(source).attrs).toMatchObject({
+      environment: "lstinputlisting",
+      sourceMeta: { file: { path: "src/a.py", language: "Python" } },
+    });
+    expect(save(source, () => {})).toBe(source);
+    expect(save(source, editNeighbour)).toBe(source.replace("After text.", "Later text."));
+  });
+});
+
+describe("inline code", () => {
+  const paragraph = (body: string) => document(`${body}\n`);
+  const literals = (content: JSONContent) =>
+    walk(content).filter(
+      (node) => node.type === "latexInlineCommand" && node.attrs?.name === "verb",
+    );
+  const editLiteral = (source: string, index: number, change: (text: string) => string) =>
+    save(source, (content) => {
+      const node = literals(content)[index]!;
+      node.attrs!.argument = change(String(node.attrs!.argument));
+    });
+
+  it.each([
+    ["\\verb!a%b{!", "a%b{"],
+    ["\\verb*|a b|", "a b"],
+    ["\\verb+\\end{x}$&#+", "\\end{x}$&#"],
+    ["\\lstinline|x%y|", "x%y"],
+    ["\\lstinline[language=C]{a{b}c}", "a{b}c"],
+    ["\\mintinline{python}|x%y|", "x%y"],
+    ["\\mintinline[style=bw]{c}{int{}x}", "int{}x"],
+  ])("%s is inline code inside an editable paragraph", (piece, text) => {
+    const source = paragraph(`Run ${piece} now.`);
+    noRaw(source);
+    expect(literals(project(source).content).map((node) => node.attrs!.argument)).toEqual([text]);
+    expect(save(source, () => {})).toBe(source);
+    expect(editLiteral(source, 0, (value) => `${value}Q`)).toBe(
+      source.replace(piece, () => `${piece.slice(0, -1)}Q${piece.at(-1)}`),
+    );
+    expect(
+      save(source, (content) => {
+        const now = walk(content).find((node) => node.text?.includes("now."))!;
+        now.text = now.text!.replace("now.", "later.");
+      }),
+    ).toBe(source.replace("now.", "later."));
+  });
+
+  it("chooses an unused delimiter only when the edit needs one", () => {
+    const source = paragraph("Run \\lstinline|x| now.");
+    expect(editLiteral(source, 0, () => "a|b")).toBe(
+      source.replace("\\lstinline|x|", "\\lstinline!a|b!"),
+    );
+    const braces = paragraph("Run \\mintinline{c}{x} now.");
+    expect(editLiteral(braces, 0, () => "a{b}")).toBe(braces.replace("{x}", "{a{b}}"));
+    expect(editLiteral(braces, 0, () => "a}b")).toBe(braces.replace("{x}", "|a}b|"));
+  });
+
+  it("edits \\texttt with escaped characters byte-exactly", () => {
+    const source = paragraph("Use \\texttt{a\\_b \\% c \\{d\\} \\#e \\$f \\&g} now.");
+    noRaw(source);
+    expect(save(source, () => {})).toBe(source);
+    expect(
+      save(source, (content) => {
+        const code = walk(content).find((node) =>
+          node.marks?.some((mark) => mark.type === "code"),
+        )!;
+        code.text = code.text!.replace("a_b", "a_c");
+      }),
+    ).toBe(source.replace("a\\_b", "a\\_c"));
+  });
+});

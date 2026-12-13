@@ -85,7 +85,7 @@ import {
   inlineLatexLiteralSource,
   latexLiteralFileInput,
   latexLiteralObject,
-  latexMintedPresentation,
+  latexVerbatimPresentation,
   LATEX_LITERAL_BLOCK_ENVIRONMENTS,
   latexListingPresentation,
 } from "./latexLiteral";
@@ -1466,7 +1466,7 @@ function matchingEnvironmentEnd(source: string, from: number, depth = 0): number
   if (!opening) return null;
   const name = opening[1]!;
   const closing = `\\end{${name}}`;
-  if (["verbatim", "verbatim*", "lstlisting", "tcblisting", "minted"].includes(name)) {
+  if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(name)) {
     for (let cursor = from + opening[0].length; cursor < source.length;) {
       const newline = source.indexOf("\n", cursor);
       if (newline < 0) return null;
@@ -2010,6 +2010,8 @@ const SIMPLE_LAYOUT_ENVIRONMENTS = new Set([
   "lstlisting",
   "tcblisting",
   "minted",
+  "Verbatim",
+  "Verbatim*",
   "flushleft",
   "flushright",
 ]);
@@ -2039,9 +2041,9 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
     const range = literal ?? latexLiteralObject(source);
     if (!range) return null;
     const presentation =
-      environment === "minted"
+      environment === "minted" || environment.startsWith("Verbatim")
         ? {
-            ...latexMintedPresentation(range.options, range.language?.value ?? ""),
+            ...latexVerbatimPresentation(range.options, range.language?.value ?? ""),
             captionPosition: range.float?.captionFirst ? "t" : "b",
           }
         : ["lstlisting", "tcblisting"].includes(environment)

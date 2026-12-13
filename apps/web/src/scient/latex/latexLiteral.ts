@@ -1,31 +1,74 @@
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 
-/** Literal contents never enter the prose, structure or package-command grammar. */
+/**
+ * Literal contents never enter the prose, structure or package-command grammar.
+ * `\\verb`, `\\lstinline[options]` and `\\mintinline[options]{language}` take any
+ * delimiter; the listing commands also take a balanced brace group.
+ */
 export function inlineLatexLiteral(source: string, from = 0) {
-  const command = /^\\verb(?![A-Za-z])(\*)?/u.exec(source.slice(from));
+  const command = /^\\(verb|lstinline|mintinline)(?![A-Za-z])(\*)?/u.exec(source.slice(from));
   if (!command) return null;
-  const opening = from + command[0].length;
+  const name = command[1]!;
+  if (command[2] && name !== "verb") return null;
+  let opening = from + command[0].length;
+  if (name !== "verb") {
+    const optional = group(source, opening, "[", "]");
+    if (
+      source[opening] === "[" &&
+      (!optional || /[\r\n]/u.test(source.slice(opening, optional.end)))
+    )
+      return null;
+    if (optional) opening = optional.end;
+  }
+  if (name === "mintinline") {
+    const language = group(source, opening);
+    if (!language || !/^[\w#+.-]+$/u.test(source.slice(language.from, language.to))) return null;
+    opening = language.end;
+  }
   const delimiter = source[opening];
-  if (!delimiter || /\s/u.test(delimiter)) return null;
-  const closing = source.indexOf(delimiter, opening + 1);
+  if (!delimiter || /\s/u.test(delimiter) || (name === "verb" && /[A-Za-z*]/u.test(delimiter)))
+    return null;
+  let closing = -1;
+  if (delimiter === "{" && name !== "verb") {
+    for (let at = opening + 1, depth = 1; at < source.length; at++) {
+      if (source[at] === "{") depth++;
+      else if (source[at] === "}" && --depth === 0) {
+        closing = at;
+        break;
+      }
+    }
+  } else closing = source.indexOf(delimiter, opening + 1);
   if (closing < 0 || /[\r\n]/u.test(source.slice(opening + 1, closing))) return null;
   return {
     from: opening + 1,
     to: closing,
     end: closing + 1,
-    starred: !!command[1],
+    starred: !!command[2],
     delimiter,
+    /** The command with its options and language, up to the opening delimiter. */
+    prefix: source.slice(from, opening),
     text: source.slice(opening + 1, closing),
   };
 }
 
+const balancedBraces = (text: string) => {
+  let depth = 0;
+  for (const character of text) {
+    if (character === "{") depth++;
+    else if (character === "}" && --depth < 0) return false;
+  }
+  return depth === 0;
+};
+
 export function inlineLatexLiteralSource(text: string, raw: string) {
   if (/[\r\n]/u.test(text)) return null;
   const original = inlineLatexLiteral(raw);
-  if (original?.text === text) return raw;
+  if (original?.text === text && original.end === raw.length) return raw;
+  const prefix = original?.prefix ?? "\\verb";
+  if (original?.delimiter === "{" && balancedBraces(text)) return `${prefix}{${text}}`;
   const delimiter = [
-    original?.delimiter,
+    original?.delimiter === "{" ? undefined : original?.delimiter,
     "|",
     "!",
     "/",
@@ -38,7 +81,7 @@ export function inlineLatexLiteralSource(text: string, raw: string) {
     "-",
     "~",
   ].find((candidate) => candidate && !text.includes(candidate));
-  return delimiter ? `\\verb${original?.starred ? "*" : ""}${delimiter}${text}${delimiter}` : null;
+  return delimiter ? `${prefix}${delimiter}${text}${delimiter}` : null;
 }
 
 function group(source: string, from: number, open = "{", close = "}") {
@@ -101,13 +144,15 @@ export const LATEX_LITERAL_BLOCK_ENVIRONMENTS: ReadonlySet<string> = new Set([
   "lstlisting",
   "tcblisting",
   "minted",
+  "Verbatim",
+  "Verbatim*",
 ]);
 
 /** An optional argument may follow its command on the next line, never after a blank line. */
 const ARGUMENT_GAP = /^[\t ]*(?:\r?\n[\t ]*)?/u;
 
 export function latexLiteralBlock(source: string, from = 0) {
-  const opening = /^\\begin\{(verbatim\*?|lstlisting|tcblisting|minted)\}/u.exec(
+  const opening = /^\\begin\{(verbatim\*?|Verbatim\*?|lstlisting|tcblisting|minted)\}/u.exec(
     source.slice(from),
   );
   if (!opening) return null;
@@ -145,13 +190,16 @@ export function latexLiteralBlock(source: string, from = 0) {
     boxTitle = parsed.get("title");
     bodyFrom = openingOptions.end;
   }
-  if (environment === "lstlisting") {
-    const gap = /^[\t ]*/u.exec(source.slice(bodyFrom))![0];
+  if (environment === "lstlisting" || environment.startsWith("Verbatim")) {
+    // Like TeX, an option bracket may start the next line. Code there that cannot be
+    // read as options stays body text, as before.
+    const gap = ARGUMENT_GAP.exec(source.slice(bodyFrom))![0];
+    const sameLine = !/\n/u.test(gap);
     const optional = group(source, bodyFrom + gap.length, "[", "]");
-    if (source[bodyFrom + gap.length] === "[" && !optional) return null;
-    if (optional) {
-      const parsed = literalOptions(source, optional.from, optional.to);
-      if (!parsed) return null;
+    const parsed =
+      optional && literalOptions(source, optional.from, optional.to, environment !== "lstlisting");
+    if (sameLine && source[bodyFrom + gap.length] === "[" && !parsed) return null;
+    if (optional && parsed) {
       options = parsed;
       bodyFrom = optional.end;
     }
@@ -310,7 +358,9 @@ export function activeLatexSource(source: string) {
       skip = end < 0 ? source.length : end + 1;
       continue;
     }
-    const inline = token[1] === "verb" ? inlineLatexLiteral(source, at) : null;
+    const inline = ["verb", "lstinline", "mintinline"].includes(token[1] ?? "")
+      ? inlineLatexLiteral(source, at)
+      : null;
     const block = token[1] === "begin" ? latexLiteralBlock(source, at) : null;
     if (!inline && !block) continue;
     const from = inline ? at : block!.bodyFrom;
@@ -483,10 +533,10 @@ export function latexListingPresentation(preamble: string, local: Map<string, { 
 export type LatexListingPresentation = NonNullable<ReturnType<typeof latexListingPresentation>>;
 
 /**
- * minted presentation from its local options. Pygments styles, colors and escapes are
+ * fancyvrb (`Verbatim`) and minted presentation from local options. Pygments styles, colors and escapes are
  * approximated with the listing defaults; unknown keys only change the printed layout.
  */
-export function latexMintedPresentation(
+export function latexVerbatimPresentation(
   options: Map<string, { value: string }>,
   language: string,
 ): LatexListingPresentation {
