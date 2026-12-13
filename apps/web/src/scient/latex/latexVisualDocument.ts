@@ -1508,6 +1508,7 @@ function latexTopLevelReader(masked: string): (offset: number) => boolean {
   let groups = 0;
   let conditionals = 0;
   let previous = "";
+  let prior = "";
   return (offset) => {
     for (; at < offset && at < masked.length; at++) {
       const character = masked[at]!;
@@ -1519,8 +1520,12 @@ function latexTopLevelReader(masked: string): (offset: number) => boolean {
           at++;
           continue;
         }
+        // Text a definition stores, in braces or as what \let copies, opens and closes nothing.
+        const stored = braces > 0 || prior === "let" || previous === "let";
         // An environment is a group too: a definition inside it ends with it.
-        if (word === "begingroup" || word === "bgroup" || word === "begin") groups++;
+        if (stored) {
+          // Neither a group nor a conditional.
+        } else if (word === "begingroup" || word === "bgroup" || word === "begin") groups++;
         else if (word === "endgroup" || word === "egroup" || word === "end") groups--;
         else if (word === "fi") conditionals--;
         // \newif\ifdraft and \def\ifx… name a conditional; they do not open one.
@@ -1530,6 +1535,7 @@ function latexTopLevelReader(masked: string): (offset: number) => boolean {
           !/^(?:newif|[egx]?def|let|(?:re|provide|new)command)$/u.test(previous)
         )
           conditionals++;
+        prior = previous;
         previous = word;
         at += word.length;
       }

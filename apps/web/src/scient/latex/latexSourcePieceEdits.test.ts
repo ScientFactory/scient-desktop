@@ -395,6 +395,16 @@ describe("preamble definitions in a scope", () => {
 \begin{local}
 \renewcommand{\mbox}[2]{#1#2}
 \end{local}`,
+      // The review's probe: a stored \end closes nothing, so the definition is still local.
+      String.raw`\newenvironment{local}{}{}
+\begin{local}
+\newcommand{\ee}{\end{equation}}
+\renewcommand{\mbox}[2]{#1#2}
+\end{local}`,
+      String.raw`\begingroup
+\let\ee\endgroup
+\renewcommand{\mbox}[2]{#1#2}
+\endgroup`,
     ]) {
       const source = document(String.raw`A \mbox{X}{Keep} B.`, `${preamble}\n`);
       expect(types(source), preamble).toEqual(["latexRawBlock"]);
@@ -408,6 +418,18 @@ describe("preamble definitions in a scope", () => {
 `,
     );
     expect(atomRaws(declared)).toEqual([String.raw`\pair{X}{Keep}`]);
+    // A stored \begin opens nothing: a definition after it is still at the top level.
+    for (const stored of [
+      String.raw`\newcommand{\be}{\begin{equation}}`,
+      String.raw`\def\be{\begingroup}`,
+      String.raw`\let\be\begingroup`,
+    ]) {
+      const between = document(
+        String.raw`A \pair{X}{Keep} B.`,
+        `${stored}\n\\newcommand{\\pair}[2]{#1#2}\n\\newcommand{\\ee}{\\end{equation}}\n`,
+      );
+      expect(atomRaws(between), stored).toEqual([String.raw`\pair{X}{Keep}`]);
+    }
   });
 
   it("never reads a call by a definition a later unreadable one replaces, or one in a written file", () => {
