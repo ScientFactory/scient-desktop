@@ -1,6 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { renameLatexLabel } from "./latexLabelAuthoring";
+import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import {
   applyLatexVisualDocumentChange,
   latexSourceEditKeepsLocks,
@@ -207,6 +209,28 @@ See \cref{sec:a} and \todo{x}.`);
     // Text around a note is ordinary.
     expect(keeps(String.raw`A\marginpar{R} B`, String.raw`ZA\marginpar{R} B`)).toBe(true);
     expect(keeps(marks, String.raw`A\footnotemark[3] Bee\footnotemark[4] C`)).toBe(true);
+  });
+
+  it("recovers edits on both sides of an untouched note as separate edits", () => {
+    const recover = (body: string, changed: string) => {
+      const original = document(body);
+      const projection = projectLatexVisualDocument(original);
+      const edit = latexRecoveryEdit(projection, original, document(changed));
+      expect(applyDocumentSourcePatches(edit.source, edit.patches)).toBe(document(changed));
+      return latexSourceEditKeepsLocks(projection, edit);
+    };
+    // The review's probe, a note mark and a note text: one edit spanning them was refused.
+    expect(recover(String.raw`A\marginpar{R} B`, String.raw`ZA\marginpar{R} BY`)).toBe(true);
+    expect(recover(String.raw`A\footnotemark[3] B`, String.raw`ZA\footnotemark[3] BY`)).toBe(true);
+    expect(recover(String.raw`A\footnotetext{N} B`, String.raw`ZA\footnotetext{N} BY`)).toBe(true);
+    // A changed note, or two the same that cannot be told apart, keep Compare and Copy.
+    expect(recover(String.raw`A\marginpar{R} B`, String.raw`ZA\marginpar{S} BY`)).toBe(false);
+    expect(
+      recover(
+        String.raw`A\marginpar{R} B\marginpar{R} C`,
+        String.raw`ZA\marginpar{R} B\marginpar{R} CY`,
+      ),
+    ).toBe(false);
   });
 
   it("saves edits on both sides of a note in one change, and never moves the note", () => {

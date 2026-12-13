@@ -12750,9 +12750,26 @@ export function latexSourceEditKeepsLocks(
   projection: LatexVisualDocument,
   edit: LatexSourceEdit,
 ): boolean {
-  if (edit.source !== projection.source)
-    projection = projectLatexVisualDocument(edit.source, 0, projection.setup ?? edit.source);
-  const spans = [
+  return keepsLockedSpans(
+    sourceEditLocks(projection, edit.source),
+    edit.patches,
+    edit.source,
+    applyDocumentSourcePatches(edit.source, edit.patches),
+  );
+}
+
+/** The source an edit made outside typing leaves byte for byte, by range in `source`. */
+export function latexSourceEditLockedRanges(
+  projection: LatexVisualDocument,
+  source: string,
+): readonly { readonly from: number; readonly to: number; readonly raw: string }[] {
+  return sourceEditLocks(projection, source);
+}
+
+function sourceEditLocks(projection: LatexVisualDocument, source: string): LatexLockedSpan[] {
+  if (source !== projection.source)
+    projection = projectLatexVisualDocument(source, 0, projection.setup ?? source);
+  return [
     ...lockedSourceSpans(projection),
     ...projection.blocks.flatMap((block) => {
       const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: [] };
@@ -12760,12 +12777,6 @@ export function latexSourceEditKeepsLocks(
       return block.editable ? (blockCopySpans(block, retainedPieces) ?? [whole]) : [whole];
     }),
   ];
-  return keepsLockedSpans(
-    spans,
-    edit.patches,
-    edit.source,
-    applyDocumentSourcePatches(edit.source, edit.patches),
-  );
 }
 
 /** Where the editor's edits since the accepted source end: a text block and its content after. */

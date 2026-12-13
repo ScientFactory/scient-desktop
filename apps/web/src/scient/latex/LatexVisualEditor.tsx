@@ -435,6 +435,7 @@ import {
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
 import { latexPastedTableSlice } from "./latexPastedTables";
+import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexNumbersReferencedLabel } from "./latexNumberedLabels";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
@@ -10846,8 +10847,8 @@ function LatexVisualEditorReady(
     if (currentSource.current !== comparedSource) return false;
     // Saved against the exact source the user compared. If the file moved
     // since, the revision-checked save refuses and the bar shows the new state.
-    const patch = latexOwnedSourcePatch(comparedSource, 0, comparedSource.length, recovery.source);
-    const edit: LatexSourceEdit = { source: comparedSource, patches: patch ? [patch] : [] };
+    // Separate edits around the notes and pieces between them, when that is unambiguous.
+    const edit = latexRecoveryEdit(projection.current, comparedSource, recovery.source);
     // Recovered work never writes over a locked piece, a definition or a source block; the
     // record stays for Compare and Copy.
     if (!latexSourceEditKeepsLocks(projection.current, edit)) {
