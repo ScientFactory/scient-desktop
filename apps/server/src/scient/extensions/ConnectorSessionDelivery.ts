@@ -148,6 +148,7 @@ const receiptEntry = (connector: EligibleConnector): ExtensionDeliveryEntry => (
   connectorId: connector.connectorId,
   serverName: connector.serverName,
   displayName: connector.displayName,
+  ...(connector.accountLabel === undefined ? {} : { accountLabel: connector.accountLabel }),
 });
 
 type Withheld = Parameters<McpConnectorRegistrationReporter>[0]["withheld"];
@@ -178,7 +179,7 @@ export const make = Effect.gen(function* () {
   const plan = Effect.fn("ConnectorSessionDelivery.plan")(function* (input: {
     readonly driver: ProviderDriverKind;
     readonly mcpInjection: boolean;
-    readonly projectId: Effect.Effect<ProjectId | undefined>;
+    readonly projectId: Effect.Effect<ProjectId | null | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
     readonly settingsServers?: ReadonlyArray<ResolvedMcpServer>;
     /** Planned after the runtime's connectors. */
@@ -187,8 +188,10 @@ export const make = Effect.gen(function* () {
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
     if (Option.isNone(runtime)) return NO_CONNECTORS;
+    const projectId = yield* input.projectId;
+    if (projectId === null) return NO_CONNECTORS;
     const stored = yield* runtime.value.resolveDelivery({
-      projectId: yield* input.projectId,
+      projectId,
       providerInstanceId: input.providerInstanceId,
     });
     const resolution: ConnectorDeliveryResolution =

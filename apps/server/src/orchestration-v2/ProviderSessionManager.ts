@@ -1057,15 +1057,15 @@ export const layerWithOptions = (
               connectorDelivery.plan({
                 driver: adapter.driver,
                 mcpInjection,
-                // An unreadable thread falls back to no project: only connectors
-                // allowed for every project can then be delivered.
+                // A failed lookup (null) cannot be treated as a projectless chat (undefined).
+                // Even an all-project connector may be excluded by a project account choice.
                 projectId: projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.projectId),
                   Effect.catch((cause) =>
                     Effect.logWarning(
-                      "Could not resolve the thread's project; delivering only all-project connectors.",
+                      "Could not resolve the thread’s project. Skipping connector delivery.",
                       { threadId, cause },
-                    ).pipe(Effect.as(undefined)),
+                    ).pipe(Effect.as(null)),
                   ),
                 ),
                 provider: providerRegistry.getProviders.pipe(

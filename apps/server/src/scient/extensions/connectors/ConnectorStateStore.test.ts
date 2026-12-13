@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ConnectorId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -219,6 +219,81 @@ describe("connector agent state compatibility", () => {
       expect(loaded.writable).toBe(true);
       expect(loaded.connectors).toEqual([saved]);
       expect(loaded.githubFromSourceControlDeclined).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("connector account state compatibility", () => {
+  const choice = {
+    projectId: ProjectId.make("project-a"),
+    connectorId: ConnectorId.make("con_abcdefgh"),
+    url: record.url,
+  };
+
+  it.live("keeps labels and project choices in format 4, and plain state in format 2", () =>
+    Effect.gen(function* () {
+      const directory = yield* seededDirectory(
+        JSON.stringify({ formatVersion: 2, connectors: [] }),
+      );
+      const store = yield* makeConnectorStateStore(directory);
+      const labelled = {
+        ...record,
+        connectorId: ConnectorId.make("con_ijklmnop"),
+        serverName: "service-work",
+        accountLabel: "Work",
+      };
+      yield* store.update((current) =>
+        Effect.succeed([
+          undefined,
+          { ...current, connectors: [record, labelled], projectChoices: [choice] },
+        ] as const),
+      );
+      const written = JSON.parse(yield* stateText(directory));
+      expect(written.formatVersion).toBe(4);
+      expect(written.projectChoices).toEqual([choice]);
+      const reloaded = yield* (yield* makeConnectorStateStore(directory)).read;
+      expect(reloaded.writable).toBe(true);
+      expect(reloaded.connectors).toEqual([record, labelled]);
+      expect(reloaded.projectChoices).toEqual([choice]);
+
+      // A transform that leaves choices out keeps them; removing a record keeps them too.
+      yield* store.update(() =>
+        Effect.succeed([
+          undefined,
+          { connectors: [labelled], githubFromSourceControlDeclined: false },
+        ] as const),
+      );
+      expect(JSON.parse(yield* stateText(directory)).projectChoices).toEqual([choice]);
+
+      yield* store.update((current) =>
+        Effect.succeed([
+          undefined,
+          { ...current, connectors: [record], projectChoices: [] },
+        ] as const),
+      );
+      const plain = JSON.parse(yield* stateText(directory));
+      expect(plain.formatVersion).toBe(2);
+      expect(plain.projectChoices).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refuses a file whose project choices it cannot read, and leaves it unchanged", () =>
+    Effect.gen(function* () {
+      const text = JSON.stringify({
+        formatVersion: 4,
+        connectors: [encodeRecord(record)],
+        projectChoices: [{ projectId: "project-a", connectorId: "not-an-id", url: record.url }],
+      });
+      const directory = yield* seededDirectory(text);
+      const store = yield* makeConnectorStateStore(directory);
+      const loaded = yield* store.read;
+      expect(loaded.writable).toBe(false);
+      expect(loaded.connectors).toEqual([]);
+      const refused = yield* Effect.flip(
+        store.update((current) => Effect.succeed([undefined, current] as const)),
+      );
+      expect(refused.reason).toBe("state-unavailable");
+      expect(yield* stateText(directory)).toBe(text);
     }).pipe(Effect.scoped),
   );
 });
