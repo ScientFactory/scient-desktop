@@ -690,6 +690,7 @@ it("carries account search into the password list and keeps all copies and other
   );
   const search = page.getByRole("searchbox");
   await expect.element(search).toHaveValue("  LAB ");
+  await expect.element(search).toHaveAttribute("placeholder", "Search 2 sites");
   expect(page.getByRole("button", { name: /Details for/ }).elements()).toHaveLength(1);
   const copies = page.getByRole("button", { name: "2 copies" });
   await copies.click();

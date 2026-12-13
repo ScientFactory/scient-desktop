@@ -813,16 +813,16 @@ export function SavedPasswordsDialog({
     useClientSettings((settings) => settings.browserProfiles),
   );
   const text = query.trim().toLowerCase();
+  const logins = grouped
+    ? savedLogins(accounts)
+    : accounts.map((account): SavedLogin => ({
+        account,
+        copies: [account],
+        profileIds: [account.details.kind === "website" ? (account.details.profileId ?? "") : ""],
+        access: account.controls.access,
+      }));
   const shown = orderSavedLogins(
-    (grouped
-      ? savedLogins(accounts)
-      : accounts.map((account): SavedLogin => ({
-          account,
-          copies: [account],
-          profileIds: [account.details.kind === "website" ? (account.details.profileId ?? "") : ""],
-          access: account.controls.access,
-        }))
-    ).filter(({ copies }) =>
+    logins.filter(({ copies }) =>
       copies.some((account) =>
         atPage && query === pageQuery
           ? "sites" in account.details && anySiteMatches(account.details.sites, atPage)
@@ -849,7 +849,7 @@ export function SavedPasswordsDialog({
             <Input
               type="search"
               aria-label={gt`Find a saved password`}
-              placeholder={gt`Search ${plural({ count: accounts.length }, { one: part`${{ count: accounts.length }} site`, other: part`${{ count: accounts.length }} sites` })}`}
+              placeholder={gt`Search ${plural({ count: logins.length }, { one: part`${{ count: logins.length }} site`, other: part`${{ count: logins.length }} sites` })}`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -1128,10 +1128,10 @@ function ListRow({
   );
 }
 
-function EmptySearch() {
+function EmptySearch({ children }: { children: ReactNode }) {
   return (
     <div role="status" className="px-3 py-4 text-center text-sm text-muted-foreground">
-      <T>No matches</T>
+      {children}
     </div>
   );
 }
@@ -1251,7 +1251,11 @@ function ApiKeysDialog({
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
-      {query.trim() && !shownKeys.length ? <EmptySearch /> : null}
+      {query.trim() && !shownKeys.length ? (
+        <EmptySearch>
+          <T>No matches</T>
+        </EmptySearch>
+      ) : null}
       {shownKeys.map((row) =>
         row.stored === "accounts" ? (
           <AccountRow
@@ -1892,6 +1896,18 @@ function AccountsContent({
         ]
       : []),
   ];
+  const appsMatch =
+    Boolean(managedRows.length || githubRows.length || signedOut.length) &&
+    (!query ||
+      gt`Apps and connectors`.toLowerCase().includes(query) ||
+      githubRows.some(
+        ({ login, host }) =>
+          login.toLowerCase().includes(query) || host.toLowerCase().includes(query),
+      ) ||
+      managedRows.some(({ name }) => name.toLowerCase().includes(query)) ||
+      signedOut.some(({ displayName, instanceId }) =>
+        (displayName ?? instanceId).toLowerCase().includes(query),
+      ));
   return (
     <div className="scient-accounts-settings grid gap-8" data-agent-access={snapshot.agentAccess}>
       <NeedsYouBand
@@ -2002,7 +2018,7 @@ function AccountsContent({
             }
           />
         ) : null}
-        {search || listedAccounts.length || logins.length || keys.length ? (
+        {search || listedAccounts.length || logins.length || keys.length || appsMatch ? (
           <div className="px-3 py-2">
             <Input
               autoComplete="off"
@@ -2014,8 +2030,14 @@ function AccountsContent({
             />
           </div>
         ) : null}
-        {query && !listedAccounts.length && !matchingLogins.length && !matchingKeys.length ? (
-          <EmptySearch />
+        {query &&
+        !listedAccounts.length &&
+        !matchingLogins.length &&
+        !matchingKeys.length &&
+        !appsMatch ? (
+          <EmptySearch>
+            <T>No matching saved accounts, keys or secrets</T>
+          </EmptySearch>
         ) : null}
         {listedAccounts.map((account) => {
           const university = groupOf(universities, account.accountId);
@@ -2114,7 +2136,7 @@ function AccountsContent({
             onOpen={() => setDialog("sign-in-codes")}
           />
         ) : null}
-        {!query && (managedRows.length || githubRows.length || signedOut.length) ? (
+        {appsMatch ? (
           <ListRow
             icon={<LinkIcon />}
             title={gt`Apps and connectors`}
