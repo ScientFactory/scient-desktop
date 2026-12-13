@@ -58,6 +58,8 @@ export interface LatexBeamerSetup {
   readonly titlePage: LatexBeamerTitlePage;
   /** Statement environments the class already defines. */
   readonly statements: ReadonlySet<string>;
+  /** Beamer commands and environments the preamble defines again: they keep their own meaning. */
+  readonly redefined: ReadonlySet<string>;
 }
 
 export interface LatexBeamerHooks {
@@ -101,6 +103,54 @@ const ASPECT_RATIOS: Readonly<Record<string, string>> = {
 };
 
 const TITLE_FIELDS = ["title", "subtitle", "author", "institute", "date"] as const;
+
+/** Beamer's own names Visual reads; a preamble that defines one again changes its meaning. */
+const BEAMER_NAMES = new Set([
+  "frame",
+  "frametitle",
+  "framesubtitle",
+  "note",
+  "block",
+  "alertblock",
+  "exampleblock",
+  "columns",
+  "column",
+  "overprint",
+  "onlyenv",
+  "uncoverenv",
+  "visibleenv",
+  "invisibleenv",
+  "actionenv",
+  "alert",
+  "structure",
+  "only",
+  "uncover",
+  "visible",
+  "invisible",
+  "onslide",
+  "action",
+  "pause",
+  "alt",
+  "temporal",
+  "item",
+  "titlepage",
+  "maketitle",
+  "tableofcontents",
+]);
+
+/** Names any definition in `masked` gives a new meaning, macro bodies included. */
+function redefinedNames(masked: string): Set<string> {
+  const names = new Set<string>();
+  const definitions =
+    /\\(?:(?:re)?newcommand|providecommand|(?:New|Renew|Declare|Provide)DocumentCommand|def|gdef|edef|xdef|let|(?:re)?newenvironment|(?:New|Renew|Declare|Provide)DocumentEnvironment)(?![A-Za-z@])\*?\s*\{?\s*\\?([A-Za-z@]+)/gu;
+  for (const match of masked.matchAll(definitions)) {
+    const name = match[1]!;
+    names.add(name);
+    // `\let\endframe` redefines the environment's end.
+    if (name.startsWith("end")) names.add(name.slice(3));
+  }
+  return new Set([...names].filter((name) => BEAMER_NAMES.has(name)));
+}
 
 /** The value of a top-level `\name[short]{long}` declaration, or "". */
 function declarationValue(source: string, masked: string, name: string): string {
@@ -280,12 +330,41 @@ export function latexBeamerSetup(
         ? [...BEAMER_STATEMENTS, ...(classOptions.includes("noamsthm") ? [] : ["proof"])]
         : [],
     ),
+    redefined: redefinedNames(masked),
   };
 }
 
 /** Whether `name` opens a frame: `frame` or a plain wrapper known to this setup. */
 export function isLatexFrameEnvironment(name: string, beamer: LatexBeamerSetup | undefined) {
-  return name === "frame" || (beamer?.frames.has(name) ?? false);
+  if (!beamer) return name === "frame";
+  return beamer.enabled && beamer.frames.has(name) && !beamer.redefined.has(name);
+}
+
+// The deck being read. Inline overlay syntax is shared with every reader of inline text, which
+// does not carry the setup; projection and patching set it here for their synchronous run.
+let reading: LatexBeamerSetup | null = null;
+
+/** Runs `read` with `beamer` as the deck whose inline overlay commands are recognised. */
+export function withLatexBeamerSetup<T>(beamer: LatexBeamerSetup, read: () => T): T {
+  const previous = reading;
+  reading = beamer;
+  try {
+    return read();
+  } finally {
+    reading = previous;
+  }
+}
+
+/** Whether `name` is Beamer's own command here; without a document every reader keeps it. */
+function beamerCommand(name: string, beamer: LatexBeamerSetup | null = reading): boolean {
+  return !beamer || (beamer.enabled && !beamer.redefined.has(name));
+}
+
+/** `\item` and, in a deck, its overlay specification, which stays with the item opening. */
+export function latexItemOpening(source: string): RegExpExecArray | null {
+  return beamerCommand("item")
+    ? /^\\item(?![a-zA-Z])\s*(?:<[^<>{}\r\n]*>\s*)?/u.exec(source)
+    : /^\\item(?![a-zA-Z])\s*/u.exec(source);
 }
 
 interface Slot {
@@ -362,7 +441,7 @@ function frameLayout(options: readonly string[], form: string, beamer: LatexBeam
 function frameContainer(source: string, beamer: LatexBeamerSetup): Container | null {
   const command = /^\\frame(?![A-Za-z@])/u.exec(source);
   if (command) {
-    if (!beamer.enabled) return null;
+    if (!beamerCommand("frame", beamer)) return null;
     let at = command[0].length;
     const options: string[] = [];
     for (;;) {
@@ -390,7 +469,7 @@ function frameContainer(source: string, beamer: LatexBeamerSetup): Container | n
   }
   const opening = /^\\begin\{([A-Za-z@]+\*?)\}/u.exec(source);
   const environment = opening?.[1] ?? "";
-  if (!opening || !beamer.frames.has(environment)) return null;
+  if (!opening || !isLatexFrameEnvironment(environment, beamer)) return null;
   const close = closingAt(source, environment);
   if (close === null || close < opening[0].length) return null;
   const wrapper = beamer.frames.get(environment) ?? null;
@@ -461,10 +540,11 @@ function frameContainer(source: string, beamer: LatexBeamerSetup): Container | n
 
 const BLOCK_ENVIRONMENTS = new Set(["block", "alertblock", "exampleblock"]);
 
-function blockContainer(source: string): Container | null {
+function blockContainer(source: string, beamer: LatexBeamerSetup): Container | null {
   const opening = /^\\begin\{([a-z]+)\}/u.exec(source);
   const environment = opening?.[1] ?? "";
-  if (!opening || !BLOCK_ENVIRONMENTS.has(environment)) return null;
+  if (!opening || !BLOCK_ENVIRONMENTS.has(environment) || !beamerCommand(environment, beamer))
+    return null;
   const close = closingAt(source, environment);
   if (close === null) return null;
   let at = skipSpaces(source, opening[0].length, close);
@@ -494,10 +574,11 @@ const OVERLAY_ENVIRONMENTS = new Set([
   "actionenv",
 ]);
 
-function overlayContainer(source: string): Container | null {
+function overlayContainer(source: string, beamer: LatexBeamerSetup): Container | null {
   const opening = /^\\begin\{([a-z]+)\}/u.exec(source);
   const environment = opening?.[1] ?? "";
-  if (!opening || !OVERLAY_ENVIRONMENTS.has(environment)) return null;
+  if (!opening || !OVERLAY_ENVIRONMENTS.has(environment) || !beamerCommand(environment, beamer))
+    return null;
   const close = closingAt(source, environment);
   if (close === null) return null;
   let at = opening[0].length;
@@ -520,9 +601,9 @@ function overlayContainer(source: string): Container | null {
   };
 }
 
-function noteContainer(source: string): Container | null {
+function noteContainer(source: string, beamer: LatexBeamerSetup): Container | null {
   const command = /^\\note(?![A-Za-z@])/u.exec(source);
-  if (!command) return null;
+  if (!command || !beamerCommand("note", beamer)) return null;
   let at = command[0].length;
   let item = false;
   for (;;) {
@@ -620,9 +701,10 @@ function columnHead(source: string, at: number, to: number) {
   return width && width.end <= to ? width : null;
 }
 
-function columnsContainer(source: string): Container | null {
+function columnsContainer(source: string, beamer: LatexBeamerSetup): Container | null {
   const opening = /^\\begin\{columns\}/u.exec(source);
-  if (!opening) return null;
+  if (!opening || !beamerCommand("columns", beamer) || !beamerCommand("column", beamer))
+    return null;
   const close = closingAt(source, "columns");
   if (close === null) return null;
   let at = opening[0].length;
@@ -698,10 +780,10 @@ function container(source: string, beamer: LatexBeamerSetup, kind?: string): Con
   const frame = frameContainer(source, beamer);
   if (frame || !beamer.enabled) return frame;
   return (
-    blockContainer(source) ??
-    columnsContainer(source) ??
-    overlayContainer(source) ??
-    noteContainer(source)
+    blockContainer(source, beamer) ??
+    columnsContainer(source, beamer) ??
+    overlayContainer(source, beamer) ??
+    noteContainer(source, beamer)
   );
 }
 
@@ -783,11 +865,11 @@ function pieceCommands(source: string, depth: number, beamer: LatexBeamerSetup):
     if (at >= source.length) return names.length ? names : null;
     const name = /^\\([A-Za-z@]+)/u.exec(source.slice(at))?.[1];
     const allowed =
-      name === "pause" ||
-      (beamer.enabled &&
-        (SETUP_COMMANDS.has(name ?? "") ||
-          name === "titlepage" ||
-          (depth > 0 && (name === "maketitle" || name === "tableofcontents"))));
+      beamerCommand(name ?? "", beamer) &&
+      (name === "pause" ||
+        SETUP_COMMANDS.has(name ?? "") ||
+        name === "titlepage" ||
+        (depth > 0 && (name === "maketitle" || name === "tableofcontents")));
     if (!name || !allowed) return null;
     const end = commandWithArguments(source, at);
     if (end === null) return null;
@@ -990,7 +1072,12 @@ const OVERLAY_STYLE_COMMANDS = new Set([
 function latexBeamerInlineWrapper(source: string, at: number) {
   const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(source.slice(at, at + 32));
   const name = command?.[1] ?? "";
-  if (!command || (!WRAPPER_COMMANDS.has(name) && !OVERLAY_STYLE_COMMANDS.has(name))) return null;
+  if (
+    !command ||
+    (!WRAPPER_COMMANDS.has(name) && !OVERLAY_STYLE_COMMANDS.has(name)) ||
+    !beamerCommand(name)
+  )
+    return null;
   let cursor = at + command[0].length;
   const spec = overlaySpecification(source, skipBlanks(source, cursor));
   if (spec === null && !WRAPPER_COMMANDS.has(name)) return null;
@@ -1034,7 +1121,7 @@ export function latexBeamerInlineAtom(
   at: number,
 ): { end: number; node: JSONContent } | null {
   const command = /^\\(pause|onslide|alt|temporal)(?![A-Za-z@])/u.exec(source.slice(at, at + 16));
-  if (!command) return null;
+  if (!command || !beamerCommand(command[1]!)) return null;
   const name = command[1]!;
   let end = at + command[0].length;
   if (name === "pause") {
@@ -1086,9 +1173,13 @@ export function latexBeamerAtomParts(raw: string): { kind: string; parts: string
  * Where a Beamer block starts in a body scan: `\frame{…}` and `\note{…}` end at their closing
  * brace, so the next frame or note is a block of its own. Returns the block's end.
  */
-export function latexBeamerBlockEnd(source: string, at: number): number | null {
+export function latexBeamerBlockEnd(
+  source: string,
+  at: number,
+  beamer: LatexBeamerSetup,
+): number | null {
   const command = /^\\(frame|note)(?![A-Za-z@])/u.exec(source.slice(at, at + 8));
-  if (!command) return null;
+  if (!command || !beamerCommand(command[1]!, beamer)) return null;
   let cursor = at + command[0].length;
   for (;;) {
     const next = skipSpaces(source, cursor);

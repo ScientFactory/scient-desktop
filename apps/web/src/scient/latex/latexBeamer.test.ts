@@ -441,3 +441,58 @@ describe("statements in a deck", () => {
     expect(changed).toContain("\\newtheorem{theorem}{Theorem}");
   });
 });
+
+const marks = (source: string) =>
+  walk(project(source).content).flatMap((node) =>
+    node.type === "text" ? (node.marks ?? []).map((mark) => mark.type) : [],
+  );
+const atoms = (source: string) =>
+  walk(project(source).content)
+    .filter((node) => node.attrs?.name === "beamer-overlay")
+    .map((node) => String(node.attrs?.raw));
+
+describe("only in a deck", () => {
+  it("leaves another class and its own macros to the article readers", () => {
+    const source = [
+      "\\documentclass{article}",
+      "\\let\\frame\\relax",
+      "\\newenvironment{frame}{\\itshape}{}",
+      "\\newcommand{\\alert}[1]{Red: #1}",
+      "\\newcommand{\\pause}{Break!}",
+      "\\begin{document}",
+      "\\begin{frame}{Foo}Bar\\end{frame}",
+      "",
+      "\\begin{itemize}",
+      "\\item <5> text",
+      "\\end{itemize}",
+      "",
+      "A \\alert{x} \\pause B",
+      "\\end{document}",
+      "",
+    ].join("\n");
+    expect(slides(source)).toEqual([]);
+    expect(marks(source)).not.toContain("latexBeamer");
+    expect(atoms(source)).toEqual([]);
+    expect(raws(source)).toEqual(["\\begin{frame}{Foo}Bar\\end{frame}", "A \\alert{x} \\pause B"]);
+    const item = walk(project(source).content).find((node) => node.text?.includes("text"));
+    expect(item?.text).toBe("<5> text");
+    expect(save(source, () => {})).toBe(source);
+  });
+
+  it("does not read a Beamer command the deck defines again", () => {
+    const source = deck(
+      "\\begin{frame}{T}\nA \\alert{x} \\pause B \\only<2>{C}\n\\end{frame}",
+      "\\renewcommand{\\pause}{Break!}\n\\renewcommand\\alert[1]{Red: #1}\n",
+    );
+    expect(slides(source)).toHaveLength(1);
+    expect(atoms(source)).toEqual([]);
+    expect(raws(source)).toEqual(["A \\alert{x} \\pause B \\only<2>{C}"]);
+    const environment = deck(
+      "\\begin{block}{T}\nBody\n\\end{block}",
+      "\\renewenvironment{block}[1]{\\textbf{#1}}{}\n",
+    );
+    expect(
+      walk(project(environment).content).some((node) => node.attrs?.layout?.kind === "slideBlock"),
+    ).toBe(false);
+  });
+});

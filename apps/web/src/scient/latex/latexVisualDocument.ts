@@ -107,10 +107,12 @@ import {
   latexBeamerInlineAtom,
   latexBeamerSetup,
   latexInlineWrapper,
+  latexItemOpening,
   latexInlineWrapperMark,
   latexInlineWrapperSource,
   parseLatexBeamerBlock,
   patchLatexBeamerBlock,
+  withLatexBeamerSetup,
   type LatexBeamerHooks,
 } from "./latexBeamer";
 import {
@@ -1667,8 +1669,7 @@ function parseList(
       if (close === null) return null;
       cursor = close - 1;
     } else if (body[cursor] === "\\") {
-      // A Beamer overlay specification stays with its item.
-      const item = /^\\item(?![a-zA-Z])\s*(?:<[^<>{}\r\n]*>\s*)?/u.exec(body.slice(cursor));
+      const item = latexItemOpening(body.slice(cursor));
       if (item) {
         let length = item[0].length;
         let label: string | null = null;
@@ -2203,7 +2204,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (contentBoundary !== undefined && contentBoundary !== null) return from + contentBoundary;
   const minipages = minipageRowRanges(body.slice(from));
   if (minipages) return from + minipages.at(-1)!.to;
-  const beamerEnd = setup?.beamer.enabled ? latexBeamerBlockEnd(body, from) : null;
+  const beamerEnd = setup ? latexBeamerBlockEnd(body, from, setup.beamer) : null;
   if (beamerEnd !== null) return beamerEnd;
   if (body.startsWith("\\begin{", from)) return matchingEnvironmentEnd(body, from) ?? body.length;
   if (body.startsWith("\\[", from)) {
@@ -2295,9 +2296,9 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       if (body.startsWith("\\end{document}", index)) return index;
       // The next frame or note on its own line is a block of its own.
       if (
-        setup?.beamer.enabled &&
+        setup &&
         body[index] === "\\" &&
-        latexBeamerBlockEnd(body, index) !== null &&
+        latexBeamerBlockEnd(body, index, setup.beamer) !== null &&
         /\n[\t ]*$/u.test(body.slice(from, index))
       )
         return index;
@@ -5949,6 +5950,14 @@ export function projectLatexVisualDocument(
   root: string | LatexVisualSetup = source,
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
+  return withLatexBeamerSetup(setup.beamer, () => projectWithSetup(source, depth, setup));
+}
+
+function projectWithSetup(
+  source: string,
+  depth: number,
+  setup: LatexVisualSetup,
+): LatexVisualDocument {
   const expansion = depth === 0 ? expandLatexDocumentLoop(source, setup.math.macros) : null;
   if (expansion) {
     const expandedSource =
@@ -10914,11 +10923,23 @@ export function applyLatexVisualDocumentChange(
   nextContent: JSONContent,
   context?: Parameters<typeof planLatexVisualDocumentChange>[3],
 ): LatexVisualDocumentChange | null {
-  const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
-  if (!change) return null;
-  return keepsLockedSpans(lockedSourceSpans(projection), change.edit.patches, source, change.source)
-    ? change
-    : null;
+  const declarations = context?.setupSource ?? context?.rootSource;
+  const setup = declarations
+    ? visualSetup(declarations)
+    : (projection.setup ?? visualSetup(source));
+  // Inline readers do not carry the document setup: the deck is set for this run.
+  return withLatexBeamerSetup(setup.beamer, () => {
+    const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
+    if (!change) return null;
+    return keepsLockedSpans(
+      lockedSourceSpans(projection),
+      change.edit.patches,
+      source,
+      change.source,
+    )
+      ? change
+      : null;
+  });
 }
 
 function planLatexVisualDocumentChange(
