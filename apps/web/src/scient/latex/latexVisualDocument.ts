@@ -2389,33 +2389,6 @@ function hasLatexComment(source: string): boolean {
   return source.includes("%") && latexCommentRanges(source).length > 0;
 }
 
-function latexTableMathCell(source: string) {
-  if (!(source.startsWith("$") || source.startsWith("\\("))) return null;
-  const nodes = parseInline(source);
-  if (nodes?.length !== 1 || nodes[0]?.type !== "latexInlineMath") return null;
-  return {
-    tex: String(nodes[0].attrs?.tex ?? ""),
-    opening: source.startsWith("$") ? "$" : "\\(",
-    closing: source.startsWith("$") ? "$" : "\\)",
-  };
-}
-
-function latexTableCellIsMath(
-  node: Pick<JSONContent, "attrs">,
-  row: number,
-  column: number,
-): boolean {
-  const rowId = /^table-row-(\d+)$/u.exec(String(node.attrs?.rowIds?.[row]));
-  const columnId = /^table-column-(\d+)$/u.exec(String(node.attrs?.columnIds?.[column]));
-  const cell =
-    rowId && columnId
-      ? node.attrs?.sourceMeta?.originalCells?.[Number(rowId[1])]?.[Number(columnId[1])]
-      : null;
-  return (
-    typeof cell?.raw === "string" && latexTableMathCell(cell.raw.slice(cell.from, cell.to)) !== null
-  );
-}
-
 export function latexTableInlineContent(source: string): JSONContent[] | null {
   // The nested field drops comments when it writes its content back.
   if (hasLatexComment(source)) return null;
@@ -2427,8 +2400,20 @@ export function latexTableInlineContent(source: string): JSONContent[] | null {
     : null;
 }
 
-function serializeTableCellValue(value: string, _math = false): string {
+function serializeTableCellValue(value: string): string {
   return latexTableInlineContent(value) ? value : escapeText(value);
+}
+
+/** A cell edit keeps the source spelling of the text it leaves unchanged. */
+function tableCellPatchValue(
+  source: string,
+  range: { readonly from: number; readonly to: number },
+  value: string,
+): string {
+  return (
+    patchedFieldSource(source.slice(range.from, range.to), latexTableInlineContent(value)) ??
+    serializeTableCellValue(value)
+  );
 }
 
 function editableTableCell(
@@ -2462,7 +2447,8 @@ function editableTableCell(
   const display = allowMath ? (latexTableInlineContent(core) ? core : null) : metadataText(core);
   if (display === null || (!allowMath && display.includes("\n"))) return null;
   return {
-    display: display.replace(/\s+/gu, " ").trim(),
+    // Collapse source whitespace, not decoded nonbreaking spaces (`~`).
+    display: display.replace(/[\t\n\v\f\r ]+/gu, " ").trim(),
     from: offset + from,
     to: offset + to,
   };
@@ -3479,7 +3465,8 @@ function serializeFigureLayout(node: JSONContent): string | null {
       patches.push({
         from: range.from,
         to: range.to,
-        value: label || path ? value : escapeText(value),
+        value:
+          label || path ? value : patchedPlainFieldSource(raw.slice(range.from, range.to), value),
       });
     return true;
   };
@@ -4854,8 +4841,42 @@ export function latexInlineCommandSource(
     if (citation.argument === argument) return raw.slice(0, citation.end);
     return `${citation.prefix}{${argument}}`;
   }
+  if (name === "footnote" && /^\\footnote(?![A-Za-z*[])/u.test(raw)) {
+    // The note's field writes its whole text; keep the spelling of unchanged text.
+    const previous = requiredArgument(raw, "\\footnote".length);
+    const patched =
+      previous && patchedFieldSource(previous.source, latexTableInlineContent(argument));
+    if (previous && patched !== null)
+      return raw.slice(0, previous.from) + patched + raw.slice(previous.to);
+  }
   const first = name === "hyperref" ? `[${argument}]` : `{${argument}}`;
   return `\\${name}${first}${["href", "hyperref", "hyperlink", "hypertarget"].includes(name) ? `{${linkText}}` : ""}`;
+}
+
+/**
+ * Writes a nested field's new inline content over its source, keeping the
+ * authored spelling of unchanged text (`~`, `--`, `\\ae{}`). Null when the
+ * source is not supported inline content or no unit-preserving patch exists.
+ */
+function patchedFieldSource(source: string, next: readonly JSONContent[] | null): string | null {
+  if (!next) return null;
+  const content = parseInline(source);
+  // An empty field has no spelling to keep; its new text replaces any empty wrapper.
+  if (!content?.length || hasLatexComment(source)) return null;
+  const block: LatexVisualSourceBlock = {
+    id: "field",
+    from: 0,
+    to: source.length,
+    node: { type: "paragraph", content },
+    source,
+    editable: true,
+  };
+  return minimallyPatchedBlock(block, { type: "paragraph", content: [...next] });
+}
+
+/** A plain-text field edit, keeping the source spelling of the text it leaves unchanged. */
+function patchedPlainFieldSource(source: string, text: string): string {
+  return patchedFieldSource(source, text ? [{ type: "text", text }] : []) ?? escapeText(text);
 }
 
 function serializeInline(nodes: readonly JSONContent[] | undefined): string {
@@ -5182,7 +5203,10 @@ function tableMetadataPatches(node: JSONContent, source: string) {
       patches.push({
         from: range.from,
         to: range.to,
-        value: name === "caption" ? escapeText(value) : value,
+        value:
+          name === "caption"
+            ? patchedPlainFieldSource(source.slice(range.from, range.to), value)
+            : value,
       });
     }
   }
@@ -5255,7 +5279,7 @@ function preservedTableCells(node: JSONContent, rows: string[][]): string[][] {
         text === cell.display
           ? cell.raw
           : cell.raw.slice(0, cell.from) +
-            serializeTableCellValue(text, latexTableCellIsMath(node, rowIndex, columnIndex)) +
+            tableCellPatchValue(cell.raw, cell, text) +
             cell.raw.slice(cell.to);
       if (
         rowIndex === 0 &&
@@ -5353,20 +5377,24 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
   const label = safeLatexLabel(node.attrs?.label ?? "");
   const caption = node.attrs?.caption;
   if (path === null || label === null || typeof caption !== "string") return null;
-  const fields: [{ from: number; to: number; original: string } | null, string, string][] = [
-    [meta.pathRange, path, path],
-    [meta.captionRange, caption, escapeText(caption)],
-    [meta.labelRange, label, label],
+  const fields: [{ from: number; to: number; original: string } | null, string, boolean][] = [
+    [meta.pathRange, path, false],
+    [meta.captionRange, caption, true],
+    [meta.labelRange, label, false],
   ];
   const patches: { from: number; to: number; value: string }[] = [];
-  for (const [range, value, written] of fields) {
+  for (const [range, value, text] of fields) {
     if (range === null) {
       if (value !== "") return undefined;
       continue;
     }
     if (value === range.original) continue;
     if (value === "" && range === meta.labelRange) return undefined;
-    patches.push({ from: range.from, to: range.to, value: written });
+    patches.push({
+      from: range.from,
+      to: range.to,
+      value: text ? patchedPlainFieldSource(raw.slice(range.from, range.to), value) : value,
+    });
   }
   let changed = raw;
   for (const patch of patches.sort((left, right) => right.from - left.from))
@@ -5709,10 +5737,28 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         const replacements = [
           ...(item.label === original.label
             ? []
-            : [{ from: original.labelFrom, to: original.labelTo, value: escapeText(item.label) }]),
+            : [
+                {
+                  from: original.labelFrom,
+                  to: original.labelTo,
+                  value: patchedPlainFieldSource(
+                    original.raw.slice(original.labelFrom, original.labelTo),
+                    item.label,
+                  ),
+                },
+              ]),
           ...(item.body === original.body
             ? []
-            : [{ from: original.bodyFrom, to: original.bodyTo, value: escapeText(item.body) }]),
+            : [
+                {
+                  from: original.bodyFrom,
+                  to: original.bodyTo,
+                  value: patchedPlainFieldSource(
+                    original.raw.slice(original.bodyFrom, original.bodyTo),
+                    item.body,
+                  ),
+                },
+              ]),
         ].sort((left, right) => right.from - left.from);
         let chunk = original.raw;
         for (const replacement of replacements) {
@@ -5764,10 +5810,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             patches.push({
               from: range.from,
               to: range.to,
-              value: serializeTableCellValue(
-                value,
-                latexTableCellIsMath(node, rowIndex, cellIndex),
-              ),
+              value: tableCellPatchValue(meta.virtualRaw, range, value),
             });
         }
       }
@@ -5895,10 +5938,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         )
           return null;
         if (value === range.original) continue;
-        const escaped = serializeTableCellValue(
-          value,
-          latexTableCellIsMath(node, rowIndex, cellIndex),
-        );
+        const escaped = tableCellPatchValue(raw, range, value);
         const needsRuleSeparator =
           range.from === range.to &&
           /\\(?:toprule|midrule|bottomrule|hline)$/u.test(raw.slice(0, range.from));
@@ -5970,7 +6010,12 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
             key,
             key === "latexListOptions"
               ? (parseLatexListOptions(String(value ?? ""))?.label ?? null)
-              : value,
+              : node.type === "latexInlineCommand" &&
+                  node.attrs?.name === "footnote" &&
+                  key === "argument"
+                ? // The note's field and its source spell the same text differently (– and --).
+                  (latexTableInlineContent(String(value ?? "")) ?? value)
+                : value,
           ] as const,
       )
       .filter(([key, value]) => {
@@ -6487,13 +6532,21 @@ function updateTitleMetadata(
     return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let changed = source;
-  const authorSource = node.attrs.author.split(/\r?\n/u).map(escapeText).join(`\\\\${eol}`);
+  const declarations = latexTitleDeclarations(source);
+  // One-line text keeps the source spelling of what it leaves unchanged.
+  const argumentSource = (key: string, text: string) => {
+    const before = declarations.get(key)?.value;
+    return before !== undefined && !/[\r\n]/u.test(text) && !/\\\\/u.test(before)
+      ? patchedPlainFieldSource(before, text)
+      : text.split(/\r?\n/u).map(escapeText).join(`\\\\${eol}`);
+  };
+  const authorSource = argumentSource("author", node.attrs.author);
   if (node.attrs.title !== previous.attrs?.title)
     changed =
       setPreambleCommandArgument(
         changed,
         "title",
-        node.attrs.title.split(/\r?\n/u).map(escapeText).join(`\\\\${eol}`),
+        argumentSource("title", node.attrs.title),
         eol,
         onPatches,
       ) ?? changed;
@@ -6532,7 +6585,9 @@ function updateTitleMetadata(
         ? ""
         : node.attrs.dateMode === "today" || node.attrs.dateMode === "default"
           ? "\\today"
-          : escapeText(node.attrs.date);
+          : previous.attrs?.dateMode === "explicit"
+            ? argumentSource("date", node.attrs.date)
+            : escapeText(node.attrs.date);
     changed = setPreambleCommandArgument(changed, "date", dateValue, eol, onPatches) ?? changed;
   }
   return changed;

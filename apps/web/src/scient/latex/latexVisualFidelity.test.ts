@@ -247,3 +247,102 @@ describe("caption edits", () => {
     expect(edit(document(body), appendCaption)).toBe(document(body.replace("{Beta}", "{BetaX}")));
   });
 });
+
+describe("source spelling in edited fields", () => {
+  const spellings = ["Beta~one", "Beta--one", "Beta---one", "Beta \\ae{} one", "Beta~3--5"];
+  const appendX = (text: string) => `${text}X`;
+
+  it("keeps the spelling of unchanged text in a table cell", () => {
+    for (const cell of spellings) {
+      const body = `\\begin{tabular}{ll}\n${cell} & B\\\\\n\\end{tabular}`;
+      expect(
+        edit(document(body), (node) => {
+          node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], appendX);
+        }),
+      ).toBe(document(body.replace(`${cell} &`, `${cell}X &`)));
+    }
+  });
+
+  it("keeps the spelling of unchanged text in a description item", () => {
+    for (const text of spellings) {
+      const body = `\\begin{description}\n\\item[A] ${text}\n\\end{description}`;
+      expect(
+        edit(document(body), (node) => {
+          node.attrs!.items[0].body += "X";
+        }),
+      ).toBe(document(body.replace(text, `${text}X`)));
+    }
+  });
+
+  it("keeps the spelling of unchanged text in figure and table captions", () => {
+    for (const text of spellings) {
+      for (const [body, preamble] of [
+        [
+          `\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{${text}}\n\\end{figure}`,
+          "\\usepackage{graphicx}",
+        ],
+        [
+          `\\begin{table}\n\\caption{${text}}\n\\begin{tabular}{ll}A & B\\\\\n\\end{tabular}\n\\end{table}`,
+          "",
+        ],
+      ] as const) {
+        expect(
+          edit(document(body, preamble), (node) => {
+            node.attrs!.caption += "X";
+          }),
+        ).toBe(document(body.replace(`{${text}}`, `{${text}X}`), preamble));
+      }
+    }
+  });
+
+  it("keeps the spelling of unchanged text in a footnote", () => {
+    for (const text of spellings) {
+      const source = document(`Note\\footnote{${text}}.`);
+      expect(
+        edit(source, (block) => {
+          const attrs = nodes(block).find((node) => node.attrs?.name === "footnote")!.attrs!;
+          attrs.argument = fieldValue(attrs.argument, appendX);
+          attrs.raw = latexInlineCommandSource("footnote", attrs.argument, "", attrs.raw);
+        }),
+      ).toBe(document(`Note\\footnote{${text}X}.`));
+    }
+  });
+
+  it("keeps the spelling of unchanged text in a title, author or explicit date", () => {
+    for (const text of spellings) {
+      for (const key of ["title", "author", "date"]) {
+        const preamble = `\\title{Paper}\n\\author{A}\n\\date{2026}`.replace(
+          { title: "{Paper}", author: "{A}", date: "{2026}" }[key]!,
+          `{${text}}`,
+        );
+        expect(
+          edit(document("\\maketitle", preamble), (node) => {
+            node.attrs![key] += "X";
+          }),
+        ).toBe(document("\\maketitle", preamble.replace(`{${text}}`, `{${text}X}`)));
+      }
+    }
+  });
+});
+
+describe("field edits that change more than an append", () => {
+  it("replaces a word between a nonbreaking space and a dash", () => {
+    const body = "\\begin{tabular}{ll}\nBeta~one--two & B\\\\\n\\end{tabular}";
+    expect(
+      edit(document(body), (node) => {
+        node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) =>
+          text.replace("one", "three"),
+        );
+      }),
+    ).toBe(document(body.replace("one", "three")));
+  });
+
+  it("escapes a typed percent sign and keeps a formula in the cell", () => {
+    const body = "\\begin{tabular}{ll}\nBeta $x$ & B\\\\\n\\end{tabular}";
+    expect(
+      edit(document(body), (node) => {
+        node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) => `${text}5%`);
+      }),
+    ).toBe(document(body.replace("Beta $x$", "Beta 5\\%$x$")));
+  });
+});
