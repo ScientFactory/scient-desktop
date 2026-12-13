@@ -48,6 +48,7 @@ type Cell = NotebookCellView;
 
 // The document editor is large; a notebook needs it only once a Text cell is edited.
 const NotebookTextEditor = lazy(() => import("./NotebookTextEditor"));
+const NotebookTextReading = lazy(() => import("./NotebookTextReading"));
 export type NotebookCellEdge = "start" | "end";
 
 /** One stable set of actions for every cell, so a cell re-renders only when it changes. */
@@ -428,14 +429,20 @@ function CellRow(props: {
 
 function RenderedText(props: { readonly source: string; readonly live: boolean }) {
   return props.live ? (
-    <ChatMarkdown
-      text={props.source}
-      cwd={undefined}
-      parseRawHtml={false}
-      extensions={NOTEBOOK_MARKDOWN}
-      // Reads as the document editor does, so the cell keeps its size when clicked into.
-      className="scient-document-prose"
-    />
+    <Suspense
+      fallback={
+        <ChatMarkdown
+          text={props.source}
+          cwd={undefined}
+          parseRawHtml={false}
+          extensions={NOTEBOOK_MARKDOWN}
+          className="scient-document-prose"
+        />
+      }
+    >
+      {/* Drawn by the editor that edits it, so clicking into the cell moves nothing. */}
+      <NotebookTextReading key={props.source} source={props.source} />
+    </Suspense>
   ) : (
     <p className="text-sm whitespace-pre-wrap">{props.source}</p>
   );
