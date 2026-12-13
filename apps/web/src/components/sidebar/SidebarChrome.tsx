@@ -7,7 +7,6 @@ import {
   // SCIENT-FORK:END
   EllipsisVerticalIcon,
   ImportIcon,
-  SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -25,7 +24,8 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
-import { hasMcpFailuresAtom } from "../../state/presentation";
+// SCIENT-FORK: the footer and the optional icon rail show the same startup warning.
+import { SidebarSettingsIcon } from "../../scient/sidebar/SidebarSettingsIcon";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 // SCIENT-FORK:START — the environment checks moved with the utility actions.
 import { cn } from "../../lib/utils";
@@ -332,7 +332,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   } = useSidebarUtilityActions();
   // Usage's handler moved into useSidebarUtilityActions with the others.
   // SCIENT-FORK:END
-  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const [hiddenEntries] = useHiddenNavigationEntries();
 
   const handleBackClick = () => {
@@ -362,17 +361,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               secondary
             />
             <SidebarUtilityItem
-              icon={
-                <>
-                  <SettingsIcon />
-                  {hasMcpFailures ? (
-                    <span
-                      aria-hidden
-                      className="absolute end-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                    />
-                  ) : null}
-                </>
-              }
+              icon={<SidebarSettingsIcon />}
               label={gt`Settings`}
               onClick={handleSettingsClick}
             />
