@@ -661,6 +661,58 @@ Middle words.`,
     ).toBe("latexRawBlock");
   });
 
+  it("stops at a new command that text before it, a built name or an unread input may call", () => {
+    for (const [body, preamble] of [
+      [
+        String.raw`\title{A\wipe}
+
+\newcommand{\wipe}{\gdef\emph##1{}}
+
+\maketitle
+
+\emph{Secret.}`,
+      ],
+      [
+        String.raw`\AddToHook{env/quote/before}{\wipe}
+
+\newcommand{\wipe}{\gdef\emph##1{}}
+
+\begin{quote}
+Q.
+\end{quote}
+
+\emph{Secret.}`,
+      ],
+      [
+        String.raw`\newcommand{\wipe}{\gdef\emph##1{}}
+
+\callit
+
+\emph{Secret.}`,
+        "\\newcommand{\\callit}{\\csname wipe\\endcsname}\n",
+      ],
+      [
+        String.raw`\newcommand{\wipe}{\gdef\emph##1{}}
+
+\input{\jobname-chapter}
+
+\emph{Secret.}`,
+      ],
+      // Only the statement's own definer creates the name, not one inside another replacement.
+      [
+        String.raw`\title{A\wipe}
+
+\def\wipe{\gdef\emph##1{}}
+\newcommand{\install}{\newcommand{\wipe}{X}}
+
+\maketitle
+
+\emph{Secret.}`,
+      ],
+    ] as const)
+      expect(kinds(document(body, preamble)).at(-1), body).toBe("latexRawBlock");
+  });
+
   it("keeps drawing after a command held in a box or picture, past its use", () => {
     const body = (definition: string) =>
       document(`${definition} % key icon\r

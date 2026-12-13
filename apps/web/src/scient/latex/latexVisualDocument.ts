@@ -6726,6 +6726,7 @@ function bodyDefinitionSpan(
   source: string,
   depth: number,
   setup: LatexVisualSetup,
+  earlier = "",
 ): { readonly from: number; readonly to: number; readonly setup: LatexVisualSetup } | null {
   const masked = maskLatexSource(source);
   // With a definer or a primitive redefined, no declaration reads literally.
@@ -6752,7 +6753,7 @@ function bodyDefinitionSpan(
     const saved = new Map<string, string>();
     // Internal names changed by the run: each must be a save, or restored from one, by its end.
     const internal = new Set<string>();
-    for (const { name, definition, copies, replacement } of run.statements) {
+    for (const { name, definition, copies, replacement, created } of run.statements) {
       if (name === null) continue;
       if (copies !== undefined && saved.get(copies) === name) {
         internal.delete(name);
@@ -6779,7 +6780,8 @@ function bodyDefinitionSpan(
         )
       ) {
         // Nothing written before calls a name `\newcommand` creates: drawing ends at its first use.
-        if (!createdName(name, masked.slice(span.from, run.end), setup, commands)) return null;
+        if (!created || !createdName(name, earlier + source.slice(0, span.from), setup))
+          return null;
         commands.set(name, null);
         leaky.add(name);
         continue;
@@ -6888,25 +6890,23 @@ function boundedReplacement(body: string): boolean {
   }
 }
 
-/** Whether the run creates `name` with `\newcommand`, which fails for any name already defined. */
-function createdName(
-  name: string,
-  run: string,
-  setup: LatexVisualSetup,
-  commands: ReadonlyMap<string, LatexBodyDefinition | null>,
-): boolean {
+/** Whether no text before a definition may call `name`: no mention, built name or unread input. */
+function createdName(name: string, earlier: string, setup: LatexVisualSetup): boolean {
   return (
     !name.includes("@") &&
     !PRESENTATION_NAMES.test(name) &&
     !READER_PRIMITIVES.has(name) &&
     !KERNEL_PRIMITIVES.has(name) &&
     !visualInterpretsCommand(name) &&
-    !commands.has(name) &&
     !Object.hasOwn(setup.math.macros, name) &&
-    !latexPreambleDefinedNames(setup.math.packages.preamble).has(name) &&
-    new RegExp(String.raw`\\newcommand\*?\s*\{?\s*\\${name}(?![A-Za-z@])`, "u").test(run)
+    !calledNames(earlier).some((use) => use === name || mayCallAny(use))
   );
 }
+
+// An input the project did not expand may call any name.
+const UNREAD_INPUT =
+  /^(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)$/u;
+const mayCallAny = (name: string | null) => name === null || UNREAD_INPUT.test(name);
 
 // Commands that change definitions, category codes, counters or registers when they run.
 const STATE_COMMANDS = new Set(
@@ -6965,12 +6965,12 @@ function groupDepth(masked: string, to: number): number {
 /** Whether active source uses a body definition whose effect Visual cannot bound. */
 function usesLeakyName(source: string, setup: LatexVisualSetup): boolean {
   const leaky = setup.opaque?.leaky;
-  return !!leaky?.size && calledNames(source).some((name) => name === null || leaky.has(name));
+  return !!leaky?.size && calledNames(source).some((name) => mayCallAny(name) || leaky.has(name!));
 }
 
 /**
  * The commands active source runs: control words, the commands `\begin` and `\end` run
- * for an environment, and names built with `\csname`; null for a built name Visual cannot read.
+ * for an environment, and names built with `\csname` or `\@nameuse`; null for one Visual cannot read.
  */
 function calledNames(source: string): (string | null)[] {
   const masked = maskLatexSource(source, { literals: true });
@@ -6979,8 +6979,14 @@ function calledNames(source: string): (string | null)[] {
     ...Array.from(masked.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/gu), (use) =>
       use[1] === "end" ? `end${use[2]!.trim()}` : use[2]!.trim(),
     ),
-    ...Array.from(masked.matchAll(/\\csname\b([\s\S]*?)(?:\\endcsname|$)/gu), (use) =>
-      /^\s*[A-Za-z@]+\s*$/u.test(use[1]!) ? use[1]!.trim() : null,
+    ...Array.from(
+      masked.matchAll(
+        /\\(?:(?:if)?csname(?![A-Za-z@])([\s\S]*?)(?:\\endcsname|$)|(?:@nameuse|@namedef|@ifundefined|csuse|csdef|csgdef|cslet|ifcsdef|ifcsundef)(?![A-Za-z@])\s*(?:\{([^{}]*)\})?)/gu,
+      ),
+      (use) => {
+        const name = use[1] ?? use[2] ?? "";
+        return /^\s*[A-Za-z@]+\s*$/u.test(name) ? name.trim() : null;
+      },
     ),
   ];
 }
@@ -7286,7 +7292,8 @@ function projectWithSetup(
       (!dynamicSyntax && depth === 0 && raw.search(BODY_STATEMENT_LINE) >= 0)
     ) {
       // Nested bodies keep today's rule: their container falls back whole.
-      const definition = depth === 0 ? bodyDefinitionSpan(raw, depth, blockSetup) : null;
+      const definition =
+        depth === 0 ? bodyDefinitionSpan(raw, depth, blockSetup, source.slice(0, from)) : null;
       if (definition?.from === 0) {
         const span = raw.slice(0, definition.to);
         blockSetup = definition.setup;

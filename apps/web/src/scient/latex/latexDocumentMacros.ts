@@ -327,6 +327,8 @@ export interface LatexBodyStatement {
   readonly copies?: string;
   /** The replacement text of a definition not read literally. */
   readonly replacement?: string;
+  /** Whether `\newcommand` makes it, which fails for a name already defined. */
+  readonly created?: boolean;
 }
 
 /** A defined name, `\name` or `{\name}`; `@` is a letter inside `\makeatletter`. */
@@ -417,7 +419,15 @@ function bodyStatement(
   }
   const body = group(masked, cursor);
   return body
-    ? { statement: { name: named.name, definition: null, replacement: body.body }, end: body.end }
+    ? {
+        statement: {
+          name: named.name,
+          definition: null,
+          replacement: body.body,
+          created: command === "newcommand",
+        },
+        end: body.end,
+      }
     : null;
 }
 
