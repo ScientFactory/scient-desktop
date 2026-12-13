@@ -294,6 +294,8 @@ export function planVisualProjectEdit(
       patches.push(patch);
     byFile.set(path, patches);
   };
+  // Mapped body patches per appearance of each included file, before deduplication.
+  const appearances = new Map<string, Map<number, string[]>>();
   try {
     validateDocumentSourcePatches(document.source, edit.patches);
     for (const patch of edit.patches) {
@@ -331,6 +333,21 @@ export function planVisualProjectEdit(
       if (file.contents.slice(start, end) !== expected)
         return refused("The source map is no longer current. Reopen the document before editing.");
       append(span.path, { start, end, replacement: patch.replacement, expected });
+      const byAppearance = appearances.get(span.path) ?? new Map<number, string[]>();
+      byAppearance.set(span.occurrence, [
+        ...(byAppearance.get(span.occurrence) ?? []),
+        JSON.stringify([start, end, patch.replacement]),
+      ]);
+      appearances.set(span.path, byAppearance);
+    }
+    // A file shown more than once takes one edit, made identically in every appearance it
+    // touches: two different inserts at one physical offset would both land in both.
+    for (const byAppearance of appearances.values()) {
+      const lists = [...byAppearance.values()].map((list) => list.join("\n"));
+      if (lists.some((list) => list !== lists[0]))
+        return refused(
+          "This file appears more than once here. Make the same edit in each appearance, or edit it in Source.",
+        );
     }
     if (edit.root) {
       const file = files.get(root);

@@ -185,6 +185,41 @@ describe("owned physical LaTeX edits", () => {
     expect(files.get("main.tex")!.contents).toBe(root);
   });
 
+  it("refuses different inserts at one offset of two appearances of a chapter", () => {
+    // The review's probe: X and Y at offset 1 of separate inclusions both landed at offset 1.
+    const { files, assembled } = project(document("\\input{chapter}\n\\input{chapter}"), [
+      ["chapter.tex", "Original.\n"],
+    ]);
+    const first = assembled.source.indexOf("Original.") + 1;
+    const second = assembled.source.indexOf("Original.", first) + 1;
+    const insert = (start: number, value: string) => ({
+      start,
+      end: start,
+      expected: "",
+      replacement: value,
+    });
+    const plan = planVisualProjectEdit(
+      assembled,
+      { source: assembled.source, patches: [insert(first, "X"), insert(second, "Y")] },
+      files,
+      "main.tex",
+    );
+    expect(plan.error).not.toBeNull();
+    expect([...plan.edits]).toEqual([]);
+    expect(files.get("chapter.tex")!.contents).toBe("Original.\n");
+    // The same insert in both appearances is one edit of the file.
+    const same = planVisualProjectEdit(
+      assembled,
+      { source: assembled.source, patches: [insert(first, "X"), insert(second, "X")] },
+      files,
+      "main.tex",
+    );
+    expect(same.error).toBeNull();
+    expect(applyDocumentSourcePatches("Original.\n", same.edits.get("chapter.tex")!.patches)).toBe(
+      "OXriginal.\n",
+    );
+  });
+
   it("refuses contradictory edits to two appearances of the same native range", () => {
     const { files, assembled } = project(document("\\input{chapter}\\input{chapter}"), [
       ["chapter.tex", "Original.\n"],
