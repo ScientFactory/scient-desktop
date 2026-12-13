@@ -814,7 +814,19 @@ After.`),
     ).toBe("paragraph");
   });
 
-  it("keeps drawing past a copy of a command until the copy is used", () => {
+  it("stops at a copy of a command whose meaning Visual cannot read", () => {
+    // The class calls a running head by itself: the copy is judged where it stands.
+    expect(
+      kinds(
+        document(String.raw`\newcommand{\hideit}[1]{\gdef\emph##1{}}
+\let\sectionmark\hideit
+
+\section{A}
+
+\emph{Secret.}`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+    // A copy of a built-in still draws until it is used.
     expect(
       kinds(
         document(String.raw`\let\mybold\bfseries
@@ -823,10 +835,8 @@ Middle.
 
 \let\other\mybold
 
-More.
-
-\other Here.`),
+More.`),
       ),
-    ).toEqual(["latexRichPreview", "paragraph", "latexRichPreview", "paragraph", "latexRawBlock"]);
+    ).toEqual(["latexRichPreview", "paragraph", "latexRawBlock", "latexRawBlock"]);
   });
 });

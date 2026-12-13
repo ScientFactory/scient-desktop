@@ -6709,11 +6709,11 @@ function copiedDefinition(
   name: string,
   copies: string,
   commands: ReadonlyMap<string, LatexBodyDefinition | null>,
-): LatexBodyDefinition | null {
+): LatexBodyDefinition {
   const original = commands.get(copies);
-  if (original) return { ...original, name };
-  if (commands.has(copies)) return null;
-  return { name, args: 0, body: copies === "relax" ? "" : `\\${copies}` };
+  return original
+    ? { ...original, name }
+    : { name, args: 0, body: copies === "relax" ? "" : `\\${copies}` };
 }
 
 /**
@@ -6770,8 +6770,9 @@ function bodyDefinitionSpan(
       const presentation = PRESENTATION_NAMES.test(name);
       // A replacement that defines, copies or counts acts wherever it is called, the class's
       // own calls of a presentation name included: it must provably change nothing.
+      // `\let` never proves its name new: a copy is judged where it stands, by the source's meaning.
+      if (copies !== undefined && commands.get(copies) === null) return null;
       if (
-        !(copies !== undefined && commands.has(copies)) &&
         !leavesStateAlone(
           definition?.body ?? replacement ?? `\\${copies ?? "relax"}`,
           setup,
