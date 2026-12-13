@@ -391,11 +391,49 @@ describe("text next to a control word", () => {
   });
 
   it("keeps a typed letter out of a preceding control word", () => {
-    const source = document("\\foo{} test", twoMacros);
-    const changed = edit(source, (block) => {
-      block.content![1]!.text = `X${block.content![1]!.text}`;
+    for (const letter of ["X", "é", "א"]) {
+      const source = document("\\foo{} test", twoMacros);
+      const changed = edit(source, (block) => {
+        block.content![1]!.text = `${letter}${block.content![1]!.text}`;
+      });
+      expect(changed).toBe(document(`\\foo{}${letter} test`, twoMacros));
+    }
+  });
+
+  it("keeps a macro separate from a following Unicode letter", () => {
+    for (const word of ["א", "éclair", "α"]) {
+      const preamble = `\\newcommand{\\foo}{Foo}\\newcommand{\\foo${word[0]}}{Other}`;
+      const source = document(`\\foo ${word}`, preamble);
+      const changed = edit(source, (block) => {
+        expect(block.content![1]!.text).toBe(` ${word}`);
+        block.content![1]!.text = word;
+      });
+      expect(changed).toBe(document(`\\foo{}${word}`, preamble));
+      const reopened = nodes(projectLatexVisualDocument(changed!).content);
+      expect(reopened.find((node) => node.attrs?.name === "proseMacro")?.attrs?.argument).toBe(
+        "foo",
+      );
+    }
+  });
+
+  it("never reads a control word followed by a Unicode letter as the shorter macro", () => {
+    const source = document("\\fooא", "\\newcommand{\\foo}{Foo}");
+    expect(firstBlock(source).type).toBe("latexRawBlock");
+  });
+
+  it("deletes the gap between a macro and a number", () => {
+    const preamble = "\\newcommand{\\foo}{Foo}";
+    const changed = edit(document("\\foo 123", preamble), (block) => {
+      expect(block.content![1]!.text).toBe(" 123");
+      block.content![1]!.text = "123";
     });
-    expect(changed === null || !/\\fooX/u.test(changed)).toBe(true);
+    expect(changed).toBe(document("\\foo123", preamble));
+    const reopened = firstBlock(changed!);
+    expect(reopened.type).toBe("paragraph");
+    expect(reopened.content?.map((node) => node.attrs?.argument ?? node.text)).toEqual([
+      "foo",
+      "123",
+    ]);
   });
 });
 

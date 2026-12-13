@@ -599,6 +599,15 @@ const ESCAPES: Readonly<Record<string, string>> = {
   "}": "}",
 };
 
+/**
+ * A control word and where it ends. Digits end it, as in TeX. A Unicode
+ * letter is part of the word under XeTeX and LuaTeX, so `\\fooא` is never
+ * read as `\\foo`: such source is not a known macro call.
+ */
+const LATEX_CONTROL_WORD = /^\\([A-Za-z]+)(?![\p{L}\p{M}])/u;
+/** Text that would extend a control word written before it, or be eaten as its delimiter. */
+const CONTROL_WORD_CONTINUATION = /^[\p{L}\p{M}\t\r\n ]/u;
+
 function textNode(text: string, marks: readonly string[]): JSONContent | null {
   if (!text) return null;
   return {
@@ -1108,7 +1117,7 @@ function parseInline(
     }
     let piece = inlinePiece(source, at, currentMarks, scoped);
     if (!piece && setup) {
-      const call = /^\\([A-Za-z]+)\b/u.exec(source.slice(at));
+      const call = LATEX_CONTROL_WORD.exec(source.slice(at));
       const macro = call && setup.math.macros[call[1]!];
       const body = macro?.args === 0 && macro.def.length <= 16_384 ? parseInline(macro.def) : null;
       if (
@@ -7432,7 +7441,7 @@ function inlineSourceUnits(
       at = color.body.end;
       continue;
     }
-    const token = /^\\[A-Za-z]+\b/u.exec(source.slice(at))?.[0];
+    const token = LATEX_CONTROL_WORD.exec(source.slice(at))?.[0];
     const retained = token ? retainedAtoms.get(token) : undefined;
     const piece =
       inlinePiece(source, at, currentMarks, scoped) ??
@@ -8176,58 +8185,63 @@ function minimallyPatchedBlock(
     prefix === oldEnd
       ? [left?.marks ?? [], right?.marks ?? [], []]
       : [oldUnits[prefix]?.marks ?? [], left?.marks ?? [], right?.marks ?? [], []];
-  for (const start of starts)
-    for (const end of ends)
-      for (const context of contexts) {
-        if (
-          start > end ||
-          changed.some((node) =>
-            context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
+  // Prefer a boundary that needs no new delimiter: typing after \\foo{} goes
+  // after the existing braces rather than adding another pair.
+  for (const delimit of [false, true])
+    for (const start of starts)
+      for (const end of ends)
+        for (const context of contexts) {
+          if (
+            start > end ||
+            changed.some((node) =>
+              context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
+            )
           )
-        )
-          continue;
-        const inserted = serializeInline(
-          changed.map((node) => ({
-            ...node,
-            marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
-          })),
-        );
-        const before = block.source.slice(0, start);
-        // Inserted or remaining text must not extend a control word: \foo test
-        // without its space would run \footest.
-        const delimiter =
-          /\\[A-Za-z]+$/u.test(before) &&
-          /^[A-Za-z\t\r\n ]/u.test(inserted + block.source.slice(end))
-            ? "{}"
-            : "";
-        const preserved = preserveSourceComments(
-          block.source.slice(start, end),
-          inserted,
-          block.source.includes("\r\n") ? "\r\n" : "\n",
-          block.source.slice(end),
-        );
-        const candidate = before + delimiter + preserved + block.source.slice(end);
-        // The block classifier trims boundary whitespace when reopening source.
-        // Validate the edited inline argument itself so a still-typing trailing
-        // space can stay in the guarded snapshot without rewriting its wrappers.
-        let candidateUnits = blockInlineSourceUnits(
-          block,
-          candidate.slice(from, to + candidate.length - block.source.length),
-          from,
-        );
-        const matches = (units: readonly InlineSourceUnit[] | null) =>
-          units?.length === keys.length && units.every((unit, index) => unit.key === keys[index]);
-        if (!matches(candidateUnits))
-          candidateUnits = blockInlineSourceUnits(
+            continue;
+          const inserted = serializeInline(
+            changed.map((node) => ({
+              ...node,
+              marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
+            })),
+          );
+          const before = block.source.slice(0, start);
+          // Inserted or remaining text must not extend a control word: \foo test
+          // without its space would run \footest.
+          const delimiter =
+            /\\[A-Za-z]+$/u.test(before) &&
+            CONTROL_WORD_CONTINUATION.test(inserted + block.source.slice(end))
+              ? "{}"
+              : "";
+          if (delimiter && !delimit) continue;
+          const preserved = preserveSourceComments(
+            block.source.slice(start, end),
+            inserted,
+            block.source.includes("\r\n") ? "\r\n" : "\n",
+            block.source.slice(end),
+          );
+          const candidate = before + delimiter + preserved + block.source.slice(end);
+          // The block classifier trims boundary whitespace when reopening source.
+          // Validate the edited inline argument itself so a still-typing trailing
+          // space can stay in the guarded snapshot without rewriting its wrappers.
+          let candidateUnits = blockInlineSourceUnits(
             block,
             candidate.slice(from, to + candidate.length - block.source.length),
             from,
-            true,
           );
-        if (matches(candidateUnits)) return candidate;
-        const reparsed = classifyBlock(candidate, 0);
-        if (reparsed && roundTripSignature(reparsed) === roundTripSignature(next)) return candidate;
-      }
+          const matches = (units: readonly InlineSourceUnit[] | null) =>
+            units?.length === keys.length && units.every((unit, index) => unit.key === keys[index]);
+          if (!matches(candidateUnits))
+            candidateUnits = blockInlineSourceUnits(
+              block,
+              candidate.slice(from, to + candidate.length - block.source.length),
+              from,
+              true,
+            );
+          if (matches(candidateUnits)) return candidate;
+          const reparsed = classifyBlock(candidate, 0);
+          if (reparsed && roundTripSignature(reparsed) === roundTripSignature(next))
+            return candidate;
+        }
   return null;
 }
 
