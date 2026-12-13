@@ -1,6 +1,7 @@
 import type { Editor, JSONContent } from "@tiptap/core";
 import { Fragment, type Node as DocumentNode, type Schema } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
+import type { Mapping } from "@tiptap/pm/transform";
 
 /**
  * Meta on the transactions that add parsed blocks while a document opens.
@@ -76,7 +77,7 @@ export function loadLatexVisualDocument(
   editor: Editor,
   plan: LatexOpeningPlan,
   events: { readonly onDone: (complete: boolean) => void },
-): { readonly cancel: () => void; readonly complete: () => void } {
+): { readonly cancel: () => void; readonly complete: () => Mapping | null } {
   const { blocks } = plan;
   let before = plan.start;
   let after = plan.end;
@@ -157,26 +158,27 @@ export function loadLatexVisualDocument(
     cancelAnimationFrame(frame);
     clearTimeout(timer);
   };
-  // Input must not wait for slices: the blocks still missing arrive in one transaction.
-  const complete = () => {
-    if (cancelled || editor.isDestroyed) return;
+  // Input must not wait for slices: the blocks still missing arrive in one
+  // transaction, whose mapping carries positions read in the partial document.
+  const complete = (): Mapping | null => {
+    if (cancelled || editor.isDestroyed) return null;
     cancel();
     if (editor.state.doc !== expected) {
       events.onDone(false);
-      return;
+      return null;
     }
     const whole = latexWholeDocument(editor.schema, plan.document);
     const nodes = (from: number, to: number) =>
       Fragment.from(Array.from({ length: to - from }, (_, index) => whole.child(from + index)));
-    editor.view.dispatch(
-      editor.state.tr
-        .insert(editor.state.doc.content.size, nodes(after, blocks.length))
-        .insert(0, nodes(0, before))
-        .setMeta(LATEX_VISUAL_LOADING, "done")
-        .setMeta("addToHistory", false)
-        .setMeta("preventUpdate", true),
-    );
+    const transaction = editor.state.tr
+      .insert(editor.state.doc.content.size, nodes(after, blocks.length))
+      .insert(0, nodes(0, before))
+      .setMeta(LATEX_VISUAL_LOADING, "done")
+      .setMeta("addToHistory", false)
+      .setMeta("preventUpdate", true);
+    editor.view.dispatch(transaction);
     events.onDone(true);
+    return transaction.mapping;
   };
   return { cancel, complete };
 }

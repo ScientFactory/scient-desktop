@@ -10742,8 +10742,31 @@ function LatexVisualEditorReady(
     }
     view.dom.setAttribute("data-latex-loading", "true");
     // Typing, pasting or entering a nested field loads the rest at once, so
-    // the input lands; a key never waits for slices or is dropped.
-    const completeForInput = () => loader.complete();
+    // the input lands; a key never waits for slices or is dropped. Blocks added
+    // above would move the content the input points at: the scroll keeps it in
+    // place, and a drop whose target cannot be kept under the pointer is refused.
+    const topOf = (position: number) => {
+      try {
+        return view.coordsAtPos(position).top;
+      } catch {
+        return null;
+      }
+    };
+    const completeForInput = (event: Event) => {
+      const pointer =
+        event instanceof DragEvent ? { left: event.clientX, top: event.clientY } : null;
+      const target = pointer ? view.posAtCoords(pointer)?.pos : view.state.selection.head;
+      const top = target === undefined ? null : topOf(target);
+      const mapping = loader.complete();
+      const scroll = view.dom.closest<HTMLElement>(".scient-latex-visual-scroll");
+      const mapped = target === undefined || !mapping ? null : mapping.map(target);
+      const now = mapped === null ? null : topOf(mapped);
+      if (scroll && top !== null && now !== null) scroll.scrollTop += now - top;
+      if (pointer && (mapped === null || view.posAtCoords(pointer)?.pos !== mapped)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
     const completeForField = (event: Event) => {
       if (event.target === view.dom || !(event.target instanceof HTMLElement)) return;
       loader.complete();
