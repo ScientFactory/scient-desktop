@@ -1870,8 +1870,12 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       )
         return index;
       if (body.startsWith("\\end{document}", index)) return index;
-      // `$$` display maths inside a paragraph is its own block, like `\[`.
-      if (body.startsWith("$$", index) && body[index - 1] !== "\\") return index;
+      // `$$` display maths inside a paragraph is its own block, like `\[`, once it closes in
+      // the same paragraph. The scan below already steps over escaped characters.
+      if (body.startsWith("$$", index)) {
+        const close = findDelimiter(body, "$$", index + 2);
+        if (close >= 0 && !/\r?\n[\t ]*\r?\n/u.test(body.slice(index, close))) return index;
+      }
       if (/^\r?\n[\t ]*\r?\n/u.test(body.slice(index))) return index;
       if (body[index] === "\\" && latexHeadingSource(body, index)) return index;
       if (

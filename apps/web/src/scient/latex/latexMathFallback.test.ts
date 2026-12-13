@@ -136,3 +136,33 @@ and \[ \smashoperator{\sum_{i}} a_i = 0. \]
     ).toBe(source.replace(r`\mathbbm{1}_A`, r`\mathbbm{1}_B`));
   });
 });
+
+describe("$$ inside a paragraph", () => {
+  it("keeps the rest of the paper editable after an unmatched $$", () => {
+    const source = document("A $$x\n\nNext paragraph.\n\n\\section{New}\nText.");
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(1);
+    expect(projection.content.content!.slice(1).map((node) => node.type)).toEqual([
+      "paragraph",
+      "heading",
+      "paragraph",
+    ]);
+    expect(
+      edited(source, (content) => {
+        content.content![1]!.content![0]!.text = "Last paragraph.";
+      }),
+    ).toBe(source.replace("Next paragraph.", "Last paragraph."));
+  });
+
+  it("splits at $$ after a line break \\\\", () => {
+    const source = document(r`A \\$$x$$ text`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.content.content!.map((node) => node.type)).toEqual([
+      "paragraph",
+      "latexDisplayMath",
+      "paragraph",
+    ]);
+    expect(projection.content.content![1]!.attrs?.tex).toBe("x");
+    expect(edited(source, () => {})).toBe(source);
+  });
+});
