@@ -333,8 +333,8 @@ const LABEL = /\\label(?![A-Za-z@])/u;
 
 /**
  * Paragraphs from one top-level heading, quote or list by removing only its wrapper; `children`
- * lifts paragraphs or items `[first, last)` alone. Null when what would be lost: a short title,
- * a label it numbers, a comment between paragraphs, an item's marker, text before the first
+ * lifts paragraphs or items `[first, last)` alone. Null when it would lose a short title, a
+ * label it numbers, a comment between paragraphs, an item's marker, text before the first
  * item, or an enumerate's numbering after the lifted items.
  */
 export function latexBlockUnwrapEdit(
@@ -351,6 +351,8 @@ export function latexBlockUnwrapEdit(
   const type = block.node.type;
   let replacement: string;
   let expected: (original: JSONContent) => JSONContent[];
+  // Whether the lifted paragraphs reach the wrapper's first and last lines.
+  let edges = { top: true, bottom: true };
   if (type === "heading") {
     const heading = latexHeadingSource(text);
     if (!heading || heading.shortTitle || heading.label || text.slice(heading.end).trim())
@@ -365,6 +367,7 @@ export function latexBlockUnwrapEdit(
     const body = text.slice(opening[0].length, closing.index);
     const count = block.node.content?.length ?? 0;
     const { first, last } = children ?? { first: 0, last: count };
+    edges = { top: first === 0, bottom: last === count };
     if (first < 0 || last > count || first >= last) return null;
     if (first === 0 && last === count) replacement = body;
     else {
@@ -403,6 +406,7 @@ export function latexBlockUnwrapEdit(
     if (!meta?.items?.length || meta.raw !== text) return null;
     const count = meta.items.length;
     const { first, last } = children ?? { first: 0, last: count };
+    edges = { top: first === 0, bottom: last === count };
     if (
       first < 0 ||
       last > count ||
@@ -441,6 +445,15 @@ export function latexBlockUnwrapEdit(
     };
   } else return null;
   if (!replacement.trim()) return null;
+  // A paragraph lifted next to another one needs the blank line its wrapper gave it.
+  const joins = (neighbour: (typeof blocks)[number] | undefined, gap: string) =>
+    neighbour?.node.type === "paragraph" && !/\r?\n[\t ]*\r?\n/u.test(gap);
+  const before = blocks[target.index - 1];
+  const after = blocks[target.index + 1];
+  if (edges.top && joins(before, source.slice(before?.to ?? 0, block.from)))
+    replacement = eol + replacement;
+  if (edges.bottom && joins(after, source.slice(block.to, after?.from ?? block.to)))
+    replacement += eol;
   const proof = latexBlockReplacementProof(context, target, block.from, block.to, replacement);
   const original = proof?.targets[0];
   if (!proof || !original || original.type !== type) return null;

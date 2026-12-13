@@ -12486,6 +12486,20 @@ function planLatexVisualDocumentChange(
       };
     }
   }
+  // A block lifted to a paragraph next to another one needs the blank line its wrapper gave it.
+  if (
+    oldChanged.length === 1 &&
+    newChanged.length === 1 &&
+    newChanged[0]!.type === "paragraph" &&
+    oldChanged[0]!.node.type !== "paragraph"
+  ) {
+    const before = previous[prefix - 1];
+    const after = previous[prefix + 1];
+    const joins = (neighbour: (typeof previous)[number] | undefined, gap: string) =>
+      neighbour?.node.type === "paragraph" && !/\r?\n[\t ]*\r?\n/u.test(gap);
+    if (joins(before, source.slice(before?.to ?? 0, from))) replacement = eol + replacement;
+    if (joins(after, source.slice(to, after?.from ?? to))) replacement += eol;
+  }
   const withComments = preserveSourceComments(
     source.slice(from, to),
     replacement,
@@ -12700,6 +12714,8 @@ function planLatexVisualDocumentChange(
     localSetup !== null &&
     oldChanged.length === 1 &&
     newChanged.length === 1 &&
+    // A block of another kind can join its neighbours: the window check below reads them.
+    oldChanged[0]!.node.type === newChanged[0]!.type &&
     changedSource === source.slice(0, from) + replacement + source.slice(to) &&
     !["bulletList", "orderedList"].includes(newChanged[0]!.type ?? "") &&
     !["title", "toc"].includes(String(newChanged[0]!.attrs?.kind))

@@ -108,15 +108,11 @@ describe("LaTeX paragraph formats written around the original source", () => {
   });
 });
 
-/** Removes the wrapper of the first block, or lifts its children `[first, last)`. */
-function unwrap(body: string, children?: { first: number; last: number }, eol = "\n") {
+/** Removes the wrapper of the `index`-th block, or lifts its children `[first, last)`. */
+function unwrap(body: string, children?: { first: number; last: number }, eol = "\n", index = 0) {
   const source = tex(body, eol);
   const projection = projectLatexVisualDocument(source);
-  const edit = latexBlockUnwrapEdit(
-    { projection, setup: source },
-    { index: 0, count: 1 },
-    children,
-  );
+  const edit = latexBlockUnwrapEdit({ projection, setup: source }, { index, count: 1 }, children);
   return edit ? applyDocumentSourcePatches(edit.source, edit.patches) : null;
 }
 
@@ -170,8 +166,22 @@ describe("LaTeX paragraphs from a heading or quote", () => {
     ).toBeNull();
     // A bullet item has no number: its label keeps the section's.
     expect(unwrap("\\begin{itemize}\n\\item A\\label{s}\n\\end{itemize}")).toBe(tex("A\\label{s}"));
-    // Without the closing line Beta would join the next paragraph.
-    expect(unwrap("\\begin{quote}\nBeta\n\\end{quote}\nNext.")).toBeNull();
+  });
+
+  it("keeps a lifted paragraph apart from the paragraphs next to it", () => {
+    // The review's probes: without a blank line Alpha would join After, and Before too.
+    expect(unwrap("\\begin{quote}\nAlpha\n\\end{quote}\nAfter.")).toBe(tex("Alpha\n\nAfter."));
+    expect(unwrap("Before.\n\\begin{quote}\nAlpha\n\\end{quote}\nAfter.", undefined, "\n", 1)).toBe(
+      tex("Before.\n\nAlpha\n\nAfter."),
+    );
+    expect(unwrap("\\section{S}\nB.")).toBe(tex("S\n\nB."));
+    expect(unwrap("\\begin{itemize}\n\\item A\n\\end{itemize}\nB.")).toBe(tex("A\n\nB."));
+    // Only the lifted end gets a line: the rest of the quote still separates B from After.
+    expect(unwrap("\\begin{quote}\nA\n\nB\n\\end{quote}\nAfter.", { first: 0, last: 1 })).toBe(
+      tex("A\n\n\\begin{quote}\nB\n\\end{quote}\nAfter."),
+    );
+    // A blank line already there is enough.
+    expect(unwrap("\\begin{quote}\nAlpha\n\\end{quote}\n\nAfter.")).toBe(tex("Alpha\n\nAfter."));
   });
 });
 
