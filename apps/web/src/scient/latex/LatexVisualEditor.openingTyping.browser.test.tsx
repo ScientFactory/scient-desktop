@@ -173,9 +173,12 @@ describe("typing while a long document loads", () => {
   it("keeps focus and keys in a nested field entered meanwhile", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountLoading();
-    const title = mounted.container.querySelector<HTMLTextAreaElement>(
-      "textarea[aria-label='Document title']",
-    )!;
+    const field = () =>
+      mounted.container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Document title']");
+    // The field mounts a frame after the editor on a slow machine.
+    await expect.poll(field).not.toBeNull();
+    const title = field()!;
+    expect(mounted.editor.view.dom.hasAttribute("data-latex-loading")).toBe(true);
     // As Tab does; a click waits for the layout to settle, which loading moves.
     await act(() => title.focus());
     expect(document.activeElement).toBe(title);
