@@ -496,3 +496,125 @@ describe("only in a deck", () => {
     ).toBe(false);
   });
 });
+
+/** Each slide's titles as `role:text`, with `locked:` for a title Visual cannot edit. */
+const titlesOf = (source: string) =>
+  slides(source).map((slide) =>
+    (slide.content ?? [])
+      .filter((child) => child.attrs?.layout?.kind === "slideTitle")
+      .map((title) => {
+        const [inner] = title.content ?? [];
+        const text =
+          inner?.type === "paragraph"
+            ? (inner.content ?? []).map((node) => node.text ?? "").join("")
+            : `locked:${inner?.attrs?.raw}`;
+        return `${title.attrs?.layout?.role}:${text}`;
+      }),
+  );
+const bodyText = (source: string) =>
+  slides(source).map((slide) =>
+    (slide.content ?? [])
+      .filter((child) => child.attrs?.layout?.kind !== "slideTitle")
+      .flatMap(walk)
+      .map((node) => node.text ?? "")
+      .join(""),
+  );
+
+describe("frame headers", () => {
+  it("shows the title a later \\frametitle prints and edits it there", () => {
+    const source = deck("\\begin{frame}{Old}\\frametitle{New}Body\\end{frame}");
+    expect(titlesOf(source)).toEqual([["title:New"]]);
+    fidelity(source, ["New", "Newer"], ["Body", "Text"]);
+    const both = deck("\\begin{frame}{Title}\\framesubtitle{Subtitle}Body\\end{frame}");
+    expect(titlesOf(both)).toEqual([["title:Title", "subtitle:Subtitle"]]);
+    fidelity(both, ["Subtitle", "Lower"], ["Body", "Text"], ["Title", "Head"]);
+    const twice = deck(
+      "\\begin{frame}\n\\frametitle{First}\n\\frametitle{Second}\nBody\n\\end{frame}",
+    );
+    expect(titlesOf(twice)).toEqual([["title:Second"]]);
+  });
+
+  it("shows no title when the body or an overlay replaces it", () => {
+    const later = deck("\\begin{frame}{Old}Body\\frametitle{New}\\end{frame}");
+    expect(titlesOf(later)).toEqual([[]]);
+    expect(raws(later)).toEqual(["Body\\frametitle{New}"]);
+    expect(save(later, () => {})).toBe(later);
+    const piece = deck("\\begin{frame}{Old}\nBody\n\n\\frametitle{New}\n\\end{frame}");
+    expect(titlesOf(piece)).toEqual([[]]);
+    fidelity(piece, ["Body", "Text"]);
+    const overlay = deck("\\begin{frame}{Old}\\frametitle<2>{New}Body\\end{frame}");
+    expect(titlesOf(overlay)).toEqual([[]]);
+    expect(save(overlay, retype("Body", "Text"))).toBe(overlay.replace("Body", "Text"));
+  });
+
+  it("reads options only before the titles", () => {
+    const source = deck("\\begin{frame}{Title}{Sub}[Hello] Body\\end{frame}");
+    expect(titlesOf(source)).toEqual([["title:Title", "subtitle:Sub"]]);
+    expect(bodyText(source)).toEqual(["[Hello] Body"]);
+    fidelity(source, ["Hello", "Hi"]);
+    const ordered = deck("\\begin{frame}<2->[<+->][t]{T}\nBody\n\\end{frame}");
+    expect(slides(ordered)[0]!.attrs?.layout?.align).toBe("t");
+    expect(titlesOf(ordered)).toEqual([["title:T"]]);
+  });
+
+  it("reads the titles of \\frame{…} as separate fields", () => {
+    const source = deck("\\frame{{Title}{Sub}Body}");
+    expect(titlesOf(source)).toEqual([["title:Title", "subtitle:Sub"]]);
+    expect(save(source, retype("Title", "Changed"))).toBe(
+      source.replace("{{Title}{Sub}Body}", "{{Changed}{Sub}Body}"),
+    );
+    fidelity(source, ["Sub", "Lower"], ["Body", "Text"]);
+  });
+});
+
+describe("frame wrappers", () => {
+  it("leaves a wrapper defined again to TeX", () => {
+    const source = deck(
+      "\\begin{frame}{Outer}\n\\begin{foo}{Title}Text\\end{foo}\n\\end{frame}",
+      "\\newenvironment{foo}[1]{\\begin{frame}[environment=foo,t]{#1}}{\\end{frame}}\n\\renewenvironment{foo}[1]{\\textbf{#1}}{}\n",
+    );
+    expect(slides(source)).toHaveLength(1);
+    expect(latexFrameWrappers(source).has("foo")).toBe(false);
+    expect(save(source, () => {})).toBe(source);
+  });
+
+  it("accepts only a wrapper defined at the top level, the last definition winning", () => {
+    expect(
+      latexFrameWrappers(
+        "\\newcommand{\\setup}{\\newenvironment{foo}{\\begin{frame}}{\\end{frame}}}",
+      ).has("foo"),
+    ).toBe(false);
+    expect(
+      latexFrameWrappers(
+        "\\newenvironment{foo}{\\textbf{x}}{}\n\\renewenvironment{foo}{\\begin{frame}}{\\end{frame}}",
+      ).has("foo"),
+    ).toBe(true);
+    expect(
+      latexFrameWrappers(
+        "\\newenvironment{foo}{\\begin{frame}}{\\end{frame}}\n\\let\\endfoo\\relax",
+      ).has("foo"),
+    ).toBe(false);
+  });
+
+  it("keeps a wrapper's options and default title and reads the titles it leaves out", () => {
+    const untitled = deck(
+      "\\begin{foo}{Title}Text\\end{foo}",
+      "\\newenvironment{foo}{\\begin{frame}[environment=foo]}{\\end{frame}}\n",
+    );
+    expect(titlesOf(untitled)).toEqual([["title:Title"]]);
+    expect(bodyText(untitled)).toEqual(["Text"]);
+    fidelity(untitled, ["Title", "Head"], ["Text", "Body"]);
+    const fallback = deck(
+      "\\begin{barframe}Body\\end{barframe}",
+      "\\newenvironment{barframe}[1][Default]{\\begin{frame}[environment=barframe]{#1}}{\\end{frame}}\n",
+    );
+    expect(titlesOf(fallback)).toEqual([["title:locked:Default"]]);
+    fidelity(fallback, ["Body", "Text"]);
+    const aligned = deck(
+      "\\begin{bazframe}{Title}Text\\end{bazframe}",
+      "\\newenvironment{bazframe}[1]{\\begin{frame}[environment=bazframe,t]{#1}}{\\end{frame}}\n",
+    );
+    expect(slides(aligned)[0]!.attrs?.layout?.align).toBe("t");
+    fidelity(aligned, ["Title", "Head"], ["Text", "Body"]);
+  });
+});

@@ -35,6 +35,10 @@ export interface LatexFrameWrapper {
   readonly optional: boolean;
   readonly title: number | null;
   readonly subtitle: number | null;
+  /** The frame options the definition gives, such as `t`. */
+  readonly options?: readonly string[];
+  /** The optional parameter's default, printed when a use leaves it out. */
+  readonly fallback?: string;
 }
 
 export interface LatexBeamerTitlePage {
@@ -211,71 +215,87 @@ function overlaySpecification(source: string, at: number): number | null {
   return match ? at + match[0].length : null;
 }
 
-/** Plain `\newenvironment{name}[n][default]{\begin{frame}…{#k}}{\end{frame}}` wrappers. */
+/** Every definition that can give an environment a meaning: the name it defines, at its offset. */
+const ENVIRONMENT_DEFINITIONS =
+  /\\(?:(?:re)?newenvironment|(?:New|Renew|Declare|Provide)DocumentEnvironment|(?:re)?newcommand|providecommand|(?:New|Renew|Declare|Provide)DocumentCommand|def|gdef|edef|xdef|let)(?![A-Za-z@])\*?\s*/gu;
+
+/**
+ * Plain `\newenvironment{name}[n][default]{\begin{frame}…{#k}}{\end{frame}}` wrappers in effect
+ * after `declarations`: a later definition of the name, or one inside a group or macro body, which
+ * may or may not run, leaves it to TeX.
+ */
 export function latexFrameWrappers(declarations: string): Map<string, LatexFrameWrapper> {
   const wrappers = new Map<string, LatexFrameWrapper>();
   const masked = maskLatexSource(declarations);
-  for (const match of masked.matchAll(/\\(?:re)?newenvironment(?![A-Za-z@])\s*/gu)) {
-    const name = latexSourceArgument(declarations, match.index + match[0].length);
-    if (!name || !/^[A-Za-z]+\*?$/u.test(name.value.trim())) continue;
-    let at = name.end;
-    const count = /^\s*\[/u.test(masked.slice(at))
-      ? latexSourceArgument(declarations, at, "[", "]")
-      : null;
-    if (count) at = count.end;
-    const optional =
-      count && /^\s*\[/u.test(masked.slice(at))
-        ? latexSourceArgument(declarations, at, "[", "]")
-        : null;
-    if (optional) at = optional.end;
-    const begin = latexSourceArgument(declarations, at);
-    const end = begin && latexSourceArgument(declarations, begin.end);
-    if (!begin || !end) continue;
-    const parameters = count ? Number(count.value.trim()) : 0;
-    if (!Number.isInteger(parameters) || parameters < 0 || parameters > 9) continue;
-    const code = (value: string) => maskLatexSource(value).replace(/\s+/gu, " ").trim();
-    if (code(end.value) !== "\\end{frame}") continue;
-    const opening = code(begin.value);
-    const head = /^\\begin\{frame\}/u.exec(opening);
-    if (!head) continue;
-    const titles: number[] = [];
-    let cursor = head[0].length;
-    let plain = true;
-    while (cursor < opening.length) {
-      cursor = skipBlanks(opening, cursor);
-      if (cursor >= opening.length) break;
-      const spec = overlaySpecification(opening, cursor);
-      if (spec !== null) {
-        cursor = spec;
-        continue;
-      }
-      if (opening[cursor] === "[") {
-        const options = latexSourceArgument(opening, cursor, "[", "]");
-        if (!options) {
-          plain = false;
-          break;
-        }
-        cursor = options.end;
-        continue;
-      }
-      const group = opening[cursor] === "{" ? latexSourceArgument(opening, cursor) : null;
-      const parameter = group && /^\s*#([1-9])\s*$/u.exec(group.value);
-      if (!group || !parameter || titles.length === 2) {
-        plain = false;
-        break;
-      }
-      titles.push(Number(parameter[1]));
-      cursor = group.end;
+  let depth = 0,
+    scanned = 0;
+  const depthAt = (index: number) => {
+    for (; scanned < index; scanned++) {
+      const character = masked[scanned];
+      if (character === "\\") scanned++;
+      else if (character === "{") depth++;
+      else if (character === "}") depth--;
     }
-    if (!plain || titles.some((title) => title > parameters)) continue;
-    wrappers.set(name.value.trim(), {
-      parameters,
-      optional: optional !== null,
-      title: titles[0] ?? null,
-      subtitle: titles[1] ?? null,
-    });
+    return depth;
+  };
+  for (const match of masked.matchAll(ENVIRONMENT_DEFINITIONS)) {
+    const at = match.index + match[0].length;
+    const environment = /^\\(?:re)?newenvironment/u.test(match[0]);
+    const defined = environment
+      ? latexSourceArgument(declarations, at)?.value.trim()
+      : /^\{?\s*\\?([A-Za-z@]+)/u.exec(masked.slice(at))?.[1]?.replace(/^end(?=.)/u, "");
+    if (!defined) continue;
+    const wrapper =
+      environment && depthAt(match.index) === 0 ? frameWrapper(declarations, at) : null;
+    if (wrapper) wrappers.set(defined, wrapper);
+    else wrappers.delete(defined);
   }
   return wrappers;
+}
+
+/** The wrapper `\newenvironment` defines from `at` (its name argument), or null. */
+function frameWrapper(declarations: string, at: number): LatexFrameWrapper | null {
+  const masked = maskLatexSource(declarations);
+  const name = latexSourceArgument(declarations, at);
+  if (!name || !/^[A-Za-z]+\*?$/u.test(name.value.trim())) return null;
+  at = name.end;
+  const count = /^\s*\[/u.test(masked.slice(at))
+    ? latexSourceArgument(declarations, at, "[", "]")
+    : null;
+  if (count) at = count.end;
+  const optional =
+    count && /^\s*\[/u.test(masked.slice(at))
+      ? latexSourceArgument(declarations, at, "[", "]")
+      : null;
+  if (optional) at = optional.end;
+  const begin = latexSourceArgument(declarations, at);
+  const end = begin && latexSourceArgument(declarations, begin.end);
+  if (!begin || !end) return null;
+  const parameters = count ? Number(count.value.trim()) : 0;
+  if (!Number.isInteger(parameters) || parameters < 0 || parameters > 9) return null;
+  const code = (value: string) => maskLatexSource(value).replace(/\s+/gu, " ").trim();
+  if (code(end.value) !== "\\end{frame}") return null;
+  const opening = code(begin.value);
+  const head = /^\\begin\{frame\}/u.exec(opening);
+  const start = head ? frameOpening(opening, head[0].length, opening.length) : null;
+  if (!start) return null;
+  const titles: number[] = [];
+  for (let cursor = skipBlanks(opening, start.at); cursor < opening.length;) {
+    const group = opening[cursor] === "{" ? latexSourceArgument(opening, cursor) : null;
+    const parameter = group && /^\s*#([1-9])\s*$/u.exec(group.value);
+    if (!group || !parameter || titles.length === 2) return null;
+    titles.push(Number(parameter[1]));
+    cursor = skipBlanks(opening, group.end);
+  }
+  if (titles.some((title) => title > parameters)) return null;
+  return {
+    parameters,
+    optional: optional !== null,
+    title: titles[0] ?? null,
+    subtitle: titles[1] ?? null,
+    options: start.options,
+    ...(optional ? { fallback: optional.value } : {}),
+  };
 }
 
 /** Beamer facts from a preamble (or a fragment's complete source). */
@@ -370,8 +390,10 @@ export function latexItemOpening(source: string): RegExpExecArray | null {
 interface Slot {
   readonly from: number;
   readonly to: number;
-  readonly type: "title" | "body" | "child" | "fixed";
+  readonly type: "title" | "body" | "child" | "fixed" | "inherited";
   readonly role?: "title" | "subtitle" | "block";
+  /** An inherited title's text, which a wrapper's definition holds. */
+  readonly value?: string;
 }
 
 interface Container {
@@ -393,37 +415,100 @@ function closingAt(source: string, environment: string): number | null {
   return end.endsWith(closing) ? end.length - closing.length : null;
 }
 
-/** `\frametitle` and `\framesubtitle` at the start of a frame body. */
-function leadingFrameTitles(source: string, from: number, to: number) {
-  const titles: Slot[] = [];
-  let at = from;
-  for (;;) {
-    const cursor = skipTrivia(source, at, to);
-    const command = /^\\frame(sub)?title(?![A-Za-z@])/u.exec(source.slice(cursor, to));
-    if (!command) break;
-    let next = skipSpaces(source, cursor + command[0].length, to);
-    next = overlaySpecification(source, next) ?? next;
-    next = skipSpaces(source, next, to);
-    if (source[next] === "[") {
-      const short = latexSourceArgument(source, next, "[", "]");
-      if (!short) break;
-      next = short.end;
-    }
-    const argument = latexSourceArgument(source, next);
-    const role = command[1] ? "subtitle" : "title";
-    if (!argument || argument.end > to || titles.some((title) => title.role === role)) break;
-    titles.push({ ...trimmed(source, argument.from, argument.to), type: "title", role });
-    at = argument.end;
-  }
-  return { titles, bodyFrom: titles.length ? at : from };
-}
-
 function frameOptions(source: string, from: number, to: number): string[] {
   return source
     .slice(from, to)
     .split(",")
     .map((option) => option.trim())
     .filter(Boolean);
+}
+
+/**
+ * `<spec>`, `[<default spec>]` and `[options]` after `\begin{frame}` or `\frame`, in the order
+ * Beamer reads them; anything else is left for the titles or the body.
+ */
+function frameOpening(source: string, at: number, to: number) {
+  const options: string[] = [];
+  let spec: string | null = null;
+  let next = skipSpaces(source, at, to);
+  const overlay = overlaySpecification(source, next);
+  if (overlay !== null) {
+    spec = source.slice(next, overlay);
+    at = overlay;
+    next = skipSpaces(source, at, to);
+  }
+  for (let brackets = 0; brackets < 2 && source[next] === "["; brackets++) {
+    const argument = latexSourceArgument(source, next, "[", "]");
+    if (!argument || argument.end > to) return null;
+    const defaults = argument.value.trimStart().startsWith("<");
+    if (defaults && brackets) break;
+    at = argument.end;
+    next = skipSpaces(source, at, to);
+    if (!defaults) {
+      options.push(...frameOptions(source, argument.from, argument.to));
+      break;
+    }
+  }
+  return { at, options, spec };
+}
+
+/** Up to two `{title}{subtitle}` groups as a frame reads them after its options. */
+function frameTitleArguments(
+  source: string,
+  at: number,
+  to: number,
+  roles: readonly ("title" | "subtitle")[] = ["title", "subtitle"],
+): { at: number; titles: Slot[] } | null {
+  const titles: Slot[] = [];
+  for (const role of roles) {
+    const next = skipSpaces(source, at, to);
+    if (source[next] !== "{") break;
+    const argument = latexSourceArgument(source, next);
+    if (!argument || argument.end > to) return null;
+    titles.push({ ...trimmed(source, argument.from, argument.to), type: "title", role });
+    at = argument.end;
+  }
+  return { at, titles };
+}
+
+/**
+ * The titles a frame prints. `\frametitle` and `\framesubtitle` at the start of the body replace
+ * the header's; one shown only on some overlays, or one later in the body, leaves that title to
+ * TeX, so the card shows none rather than a title the slide does not print.
+ */
+function frameTitles(source: string, header: readonly Slot[], from: number, to: number) {
+  const titles = new Map<string, Slot | null>(header.map((title) => [title.role!, title]));
+  let bodyFrom = from;
+  for (;;) {
+    const cursor = skipTrivia(source, bodyFrom, to);
+    const command = /^\\frame(sub)?title(?![A-Za-z@])/u.exec(source.slice(cursor, to));
+    if (!command) break;
+    let next = skipSpaces(source, cursor + command[0].length, to);
+    const spec = overlaySpecification(source, next);
+    next = skipSpaces(source, spec ?? next, to);
+    if (source[next] === "[") {
+      const short = latexSourceArgument(source, next, "[", "]");
+      if (!short || short.end > to) break;
+      next = skipSpaces(source, short.end, to);
+    }
+    const argument = source[next] === "{" ? latexSourceArgument(source, next) : null;
+    if (!argument || argument.end > to) break;
+    const role = command[1] ? "subtitle" : "title";
+    titles.set(
+      role,
+      spec !== null && titles.has(role)
+        ? null
+        : { ...trimmed(source, argument.from, argument.to), type: "title", role },
+    );
+    bodyFrom = argument.end;
+  }
+  const later = maskLatexSource(source.slice(bodyFrom, to), { literals: true });
+  for (const match of later.matchAll(/\\frame(sub)?title(?![A-Za-z@])/gu))
+    titles.set(match[1] ? "subtitle" : "title", null);
+  return {
+    titles: (["title", "subtitle"] as const).flatMap((role) => titles.get(role) ?? []),
+    bodyFrom,
+  };
 }
 
 function frameLayout(options: readonly string[], form: string, beamer: LatexBeamerSetup) {
@@ -442,28 +527,17 @@ function frameContainer(source: string, beamer: LatexBeamerSetup): Container | n
   const command = /^\\frame(?![A-Za-z@])/u.exec(source);
   if (command) {
     if (!beamerCommand("frame", beamer)) return null;
-    let at = command[0].length;
-    const options: string[] = [];
-    for (;;) {
-      at = skipSpaces(source, at);
-      const spec = overlaySpecification(source, at);
-      if (spec !== null) {
-        at = spec;
-        continue;
-      }
-      if (source[at] !== "[") break;
-      const argument = latexSourceArgument(source, at, "[", "]");
-      if (!argument) return null;
-      if (!argument.value.trimStart().startsWith("<"))
-        options.push(...frameOptions(source, argument.from, argument.to));
-      at = argument.end;
-    }
-    const body = source[at] === "{" ? latexSourceArgument(source, at) : null;
-    if (!body || source.slice(body.end).trim()) return null;
-    const { titles, bodyFrom } = leadingFrameTitles(source, body.from, body.to);
+    const start = frameOpening(source, command[0].length, source.length);
+    const next = start ? skipSpaces(source, start.at) : -1;
+    const body = start && source[next] === "{" ? latexSourceArgument(source, next) : null;
+    if (!start || !body || source.slice(body.end).trim()) return null;
+    // `\frame{…}` is `\begin{frame}…\end{frame}`: its text can begin with the titles.
+    const header = frameTitleArguments(source, body.from, body.to);
+    if (!header) return null;
+    const { titles, bodyFrom } = frameTitles(source, header.titles, header.at, body.to);
     return {
       environment: "frame",
-      layout: frameLayout(options, "command", beamer),
+      layout: frameLayout(start.options, "command", beamer),
       slots: [...titles, { from: bodyFrom, to: body.to, type: "body" }],
     };
   }
@@ -474,67 +548,57 @@ function frameContainer(source: string, beamer: LatexBeamerSetup): Container | n
   if (close === null || close < opening[0].length) return null;
   const wrapper = beamer.frames.get(environment) ?? null;
   const options: string[] = [];
-  const titles: Slot[] = [];
+  const header: Slot[] = [];
   let at = opening[0].length;
   if (wrapper) {
+    options.push(...(wrapper.options ?? []));
     for (let parameter = 1; parameter <= wrapper.parameters; parameter++) {
       const optional = wrapper.optional && parameter === 1;
+      const role =
+        parameter === wrapper.title ? "title" : parameter === wrapper.subtitle ? "subtitle" : null;
       const next = skipSpaces(source, at, close);
-      if (optional && source[next] !== "[") continue;
+      if (optional && source[next] !== "[") {
+        // The definition's default is the title TeX prints; it is not in this source.
+        if (role && wrapper.fallback?.trim())
+          header.push({ from: at, to: at, type: "inherited", role, value: wrapper.fallback });
+        continue;
+      }
       const argument = optional
         ? latexSourceArgument(source, next, "[", "]")
         : source[next] === "{"
           ? latexSourceArgument(source, next)
           : null;
       if (!argument || argument.end > close) return null;
-      if (parameter === wrapper.title || parameter === wrapper.subtitle) {
+      if (role) {
         if (optional) return null;
-        titles.push({
-          ...trimmed(source, argument.from, argument.to),
-          type: "title",
-          role: parameter === wrapper.title ? "title" : "subtitle",
-        });
+        header.push({ ...trimmed(source, argument.from, argument.to), type: "title", role });
       }
       at = argument.end;
     }
+    // Titles the definition leaves out are read from the use, as a frame reads its own.
+    const given = [wrapper.title, wrapper.subtitle].filter((title) => title !== null).length;
+    const rest = frameTitleArguments(
+      source,
+      at,
+      close,
+      (["title", "subtitle"] as const).slice(given),
+    );
+    if (!rest) return null;
+    header.push(...rest.titles);
+    at = rest.at;
   } else {
-    for (;;) {
-      const next = skipSpaces(source, at, close);
-      const spec = overlaySpecification(source, next);
-      if (spec !== null) {
-        at = spec;
-        continue;
-      }
-      if (source[next] === "[") {
-        const argument = latexSourceArgument(source, next, "[", "]");
-        if (!argument || argument.end > close) return null;
-        if (!argument.value.trimStart().startsWith("<"))
-          options.push(...frameOptions(source, argument.from, argument.to));
-        at = argument.end;
-        continue;
-      }
-      if (source[next] === "{" && titles.length < 2) {
-        const argument = latexSourceArgument(source, next);
-        if (!argument || argument.end > close) return null;
-        titles.push({
-          ...trimmed(source, argument.from, argument.to),
-          type: "title",
-          role: titles.length ? "subtitle" : "title",
-        });
-        at = argument.end;
-        continue;
-      }
-      break;
-    }
+    const start = frameOpening(source, at, close);
+    const titles = start && frameTitleArguments(source, start.at, close);
+    if (!start || !titles) return null;
+    options.push(...start.options);
+    header.push(...titles.titles);
+    at = titles.at;
   }
-  const leading = titles.length ? null : leadingFrameTitles(source, at, close);
+  const { titles, bodyFrom } = frameTitles(source, header, at, close);
   return {
     environment,
     layout: frameLayout(options, "environment", beamer),
-    slots: [
-      ...(leading?.titles ?? titles),
-      { from: leading?.bodyFrom ?? at, to: close, type: "body" },
-    ],
+    slots: [...titles, { from: bodyFrom, to: close, type: "body" }],
   };
 }
 
@@ -897,7 +961,7 @@ export function isProtectedLatexBeamerNode(node: JSONContent): boolean {
 
 function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSONContent {
   const content = shape.slots.flatMap((slot): JSONContent[] => {
-    const value = source.slice(slot.from, slot.to);
+    const value = slot.type === "inherited" ? (slot.value ?? "") : source.slice(slot.from, slot.to);
     if (slot.type === "body") return hooks.project(value);
     if (slot.type === "fixed") return [lockedPiece(value, "setup")];
     if (slot.type === "child") {
@@ -914,7 +978,11 @@ function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSO
           raw: value,
           layout: { kind: "slideTitle", role: slot.role },
         },
-        content: [inline ? { type: "paragraph", content: inline } : lockedPiece(value, "text")],
+        content: [
+          inline && slot.type === "title"
+            ? { type: "paragraph", content: inline }
+            : lockedPiece(value, "text"),
+        ],
       },
     ];
   });
