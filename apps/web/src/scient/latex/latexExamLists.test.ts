@@ -576,6 +576,12 @@ describe("exam questions, parts and choices", () => {
     );
     expect(bold.label.style).toBeNull();
     expect(project("{local}", "\\LoadClass{exam}\n").label.style).toBe("decimal");
+    // The flag `\printanswers` sets, as the class sets it directly.
+    expect(project("{local}", "\\LoadClass{exam}\n\\printanswerstrue\n").muted).toEqual([false]);
+    // An option whose code may change a label leaves the class's default unproved.
+    const labels =
+      "\\DeclareOption{labels}{\\AtBeginDocument{\\renewcommand{\\questionlabel}{Q\\thequestion}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
+    expect(project("[labels]{local}", labels).label.style).toBeNull();
   });
 
   it("draws no label a list's hook may change", () => {

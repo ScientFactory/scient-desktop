@@ -36,6 +36,9 @@ const LOADS =
 const EXAM_SETTINGS = [
   "printanswers",
   "noprintanswers",
+  // The flag `\printanswers` sets, as a class sets it directly.
+  "printanswerstrue",
+  "printanswersfalse",
   "pointname",
   "bonuspointname",
   "pointpoints",
@@ -304,7 +307,16 @@ export function readablePackageDeclarations(
     if (name === "DeclareOption") {
       // Which of the document's class options reach exam: an option the class declares does
       // what its code says; the others go to exam only when the class passes them on.
-      if (!examItself) kept.push(optionDeclaration(statement, certain));
+      if (!examItself) {
+        kept.push(optionDeclaration(statement, certain));
+        // An option's code runs only when it is given; a label it may change is not proved.
+        for (const label of new Set(
+          [...statement.matchAll(/\\([A-Za-z@]+)/gu)]
+            .map((call) => call[1]!)
+            .filter((name) => EXAM_LABEL_NAME.test(name)),
+        ))
+          kept.push(`\\renewcommand{\\${label}}{\\relax}`);
+      }
       continue;
     }
     if (name === "PassOptionsToClass" && !certain) {
