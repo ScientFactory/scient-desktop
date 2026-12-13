@@ -49,6 +49,8 @@ interface LatexDependencyDirective {
   readonly command: "input" | "include" | "subfile" | "import" | "subimport";
   readonly directory: string | null;
   readonly target: string;
+  /** A bare `\input name`: TeX's primitive reads it from where TeX runs, never an import's. */
+  readonly primitive?: true;
 }
 
 interface IndexedLatexSource {
@@ -172,19 +174,22 @@ export function parseLatexDependencyDirectives(source: string): {
   const incompleteReasons = new Set<ScientLatexResolutionIncompleteReason>();
   let directiveLimitReached = false;
   const pattern =
-    /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\})/gu;
+    /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\}|input[ \t]+([^\s{}\\%~"]+)(?=[\s{}]|$))/gu;
   for (const match of visible.matchAll(pattern)) {
     if (matchedCommands.length >= MAX_DEPENDENCY_DIRECTIVES_PER_SOURCE) {
       incompleteReasons.add("scan-limit");
       directiveLimitReached = true;
       break;
     }
-    const simple = match[1] as LatexDependencyDirective["command"] | undefined;
+    const bare = match[6];
+    const simple = (bare === undefined ? match[1] : "input") as
+      | LatexDependencyDirective["command"]
+      | undefined;
     const imported = match[3] as LatexDependencyDirective["command"] | undefined;
     const command = simple ?? imported;
     if (command === undefined) continue;
     const directory = imported === undefined ? null : (match[4] ?? "").trim();
-    const target = (simple === undefined ? (match[5] ?? "") : (match[2] ?? "")).trim();
+    const target = (bare ?? (simple === undefined ? (match[5] ?? "") : (match[2] ?? ""))).trim();
     matchedCommands.push({ from: match.index, to: match.index + match[0].length });
     if (
       target.includes("\\") ||
@@ -199,6 +204,7 @@ export function parseLatexDependencyDirectives(source: string): {
       command,
       directory,
       target,
+      ...(bare === undefined ? {} : { primitive: true as const }),
     });
   }
 
@@ -432,7 +438,9 @@ function dependencyTargets(
       return null;
     return { absolutePath, importBase: directory };
   }
-  const base = input.importBase ?? input.rootDirectory;
+  const base = directive.primitive
+    ? input.rootDirectory
+    : (input.importBase ?? input.rootDirectory);
   const absolutePath = candidatePath(base, directive.target);
   if (absolutePath === null || workspaceRelative(input.workspaceRoot, absolutePath) === null)
     return null;
@@ -611,8 +619,13 @@ function renderedCandidates(
     { evidence: ReadonlySet<ScientLatexRootEvidenceKind>; self: boolean }
   >,
 ): ReadonlyArray<ScientLatexRootCandidate> {
+  // Documents proved to read the file come before those listed only as project documents.
+  const proved = (candidate: { evidence: ReadonlySet<ScientLatexRootEvidenceKind> }) =>
+    [...candidate.evidence].some((kind) => kind !== "project-document");
   return [...candidates.entries()]
-    .toSorted(([left], [right]) => left.localeCompare(right))
+    .toSorted(
+      ([left, a], [right, b]) => Number(proved(b)) - Number(proved(a)) || left.localeCompare(right),
+    )
     .slice(0, MAX_CANDIDATES)
     .map(([rootRelativePath, candidate]) => ({
       rootRelativePath,

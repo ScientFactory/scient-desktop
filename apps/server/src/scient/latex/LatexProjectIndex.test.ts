@@ -55,6 +55,20 @@ describe("parseLatexDependencyDirectives", () => {
     expect([...parsed.incompleteReasons]).toContain("scan-limit");
   });
 
+  it("reads a literal bare \\input name as TeX's primitive does", () => {
+    // The lab manual's form; a quoted name or one running into a macro stays unknown.
+    const parsed = parseLatexDependencyDirectives("\\input 2_dc/dc.tex\n\\input epsf\n");
+    expect(parsed.directives).toEqual([
+      { command: "input", directory: null, target: "2_dc/dc.tex", primitive: true },
+      { command: "input", directory: null, target: "epsf", primitive: true },
+    ]);
+    expect([...parsed.incompleteReasons]).toEqual([]);
+    for (const dynamic of ['\\input "a b" ', "\\input a\\b "])
+      expect([...parseLatexDependencyDirectives(dynamic).incompleteReasons]).toContain(
+        "dynamic-input",
+      );
+  });
+
   it("marks unsupported import-package inclusion commands incomplete", () => {
     const parsed = parseLatexDependencyDirectives(String.raw`\inputfrom{chapters}{results}`);
     expect(parsed.directives).toEqual([]);
@@ -273,6 +287,64 @@ describe("resolveLatexDocument", () => {
       rootRelativePath: "main.tex",
       reason: "context",
     });
+  });
+
+  it("resolves a chapter read by a bare \\input to the document that reads it", async () => {
+    // The review's lab manual probe: other documents in the project are not offered.
+    const root = await workspace({
+      "manual.tex":
+        "\\documentclass{book}\n\\begin{document}\n\\input 2_dc/dc.tex\n\\end{document}\n",
+      "2_dc/dc.tex": "\\chapter{DC}\n",
+      "unused_files/old.tex":
+        "\\documentclass{article}\n\\begin{document}\nOld.\n\\end{document}\n",
+    });
+    const result = await resolveLatexDocument({
+      workspaceRoot: root,
+      sourceRelativePath: "2_dc/dc.tex",
+    });
+    expect(result).toMatchObject({
+      _tag: "resolved",
+      rootRelativePath: "manual.tex",
+      complete: true,
+    });
+    expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
+      "manual.tex",
+    ]);
+  });
+
+  it("lists a document known to read the file before other project documents", async () => {
+    const root = await workspace({
+      "a.tex": "\\documentclass{article}\n\\begin{document}\n\\input{\\x}\n\\end{document}\n",
+      "z.tex": "\\documentclass{article}\n\\begin{document}\nZ.\n\\end{document}\n",
+      "ch.tex": "% !TEX root = z.tex\nText.\n",
+    });
+    const result = await resolveLatexDocument({
+      workspaceRoot: root,
+      sourceRelativePath: "ch.tex",
+    });
+    expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
+      "z.tex",
+      "a.tex",
+    ]);
+  });
+
+  it("reads a bare \\input inside an import from where TeX runs", async () => {
+    const root = await workspace({
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{import}\n\\begin{document}\n\\import{x/}{b}\n\\end{document}\n",
+      "x/b.tex": "\\input a \n",
+      "x/a.tex": "Inner.",
+      "a.tex": "Outer.",
+    });
+    const outer = await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "a.tex" });
+    expect(outer).toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex" });
+    const inner = await resolveLatexDocument({
+      workspaceRoot: root,
+      sourceRelativePath: "x/a.tex",
+    });
+    expect(inner.candidates.map((candidate) => candidate.rootRelativePath)).not.toContain(
+      "main.tex",
+    );
   });
 
   it("does not infer a sole static parent when dependency discovery is incomplete", async () => {
