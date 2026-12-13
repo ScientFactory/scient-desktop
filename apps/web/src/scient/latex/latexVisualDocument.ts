@@ -8762,15 +8762,35 @@ function inlineSourceUnits(
             wrappers: currentWrappers,
           });
         }
-      } else
-        units.push({
-          key: latexVisualNodeSignature(node),
-          node,
-          from: offset + at,
-          to: offset + piece.end,
-          marks: currentMarks,
-          wrappers: currentWrappers,
-        });
+      } else {
+        // One command can print several graphemes (\qquad is two em spaces). The editor
+        // compares graphemes, so the first owns the command and the rest sit at its end.
+        const graphemes =
+          node.type === "text"
+            ? Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) => segment)
+            : [];
+        if (graphemes.length > 1)
+          graphemes.forEach((text, index) => {
+            const character = { ...node, text };
+            units.push({
+              key: latexVisualNodeSignature(character),
+              node: character,
+              from: offset + (index ? piece.end : at),
+              to: offset + piece.end,
+              marks: currentMarks,
+              wrappers: currentWrappers,
+            });
+          });
+        else
+          units.push({
+            key: latexVisualNodeSignature(node),
+            node,
+            from: offset + at,
+            to: offset + piece.end,
+            marks: currentMarks,
+            wrappers: currentWrappers,
+          });
+      }
     }
     at = piece.end;
   }
@@ -9624,6 +9644,19 @@ function minimallyPatchedBlock(
   return null;
 }
 
+/** A quote edit changes only its body; the wrapper and unchanged lines keep their bytes. */
+function patchQuoteBody(source: string, next: JSONContent, setup: LatexVisualSetup): string | null {
+  if (!source.startsWith("\\begin{quote}") || !source.endsWith("\\end{quote}")) return null;
+  const body = source.slice(13, -11);
+  const changed = applyLatexVisualDocumentChange(
+    body,
+    projectLatexVisualDocument(body, 0, setup),
+    { type: "doc", content: next.content ?? [] },
+    { allowRootUpdates: false },
+  );
+  return changed ? source.slice(0, 13) + changed.source + source.slice(-11) : null;
+}
+
 function patchScientificStructure(
   block: LatexVisualSourceBlock,
   next: JSONContent,
@@ -10470,6 +10503,10 @@ function planLatexVisualDocumentChange(
           { ...node.attrs, tex: String(node.attrs?.tex ?? "") },
           previousBlock.source,
         );
+      if (previousBlock?.node.type === "blockquote" && node.type === "blockquote") {
+        const quote = patchQuoteBody(previousBlock.source, node, setup);
+        if (quote !== null) return quote;
+      }
       const minimal = previousBlock ? minimallyPatchedBlock(previousBlock, node) : null;
       if (
         previousBlock?.node.type === "latexRichPreview" &&
