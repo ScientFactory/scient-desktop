@@ -433,3 +433,18 @@ it("withholds labels after a question format changes between two questions", asy
   );
   expect((await drawn(editor, "Gamma")).marker).toBe('""');
 });
+
+it("draws exam labels and withheld numbers inside a question, not enumerate levels", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    examWith(
+      "\\usepackage{enumitem}\n",
+      "\\question Alpha\n\\begin{enumerate}\n\\item One\n\\end{enumerate}\nText.\n\\begin{enumerate}[resume]\n\\item Two\n\\end{enumerate}\n\\begin{choices}\n\\choice Three\n\\end{choices}",
+    ),
+  );
+  // An enumerate in a question is the first enumerate level: the list's own numbers.
+  expect((await drawn(editor, "One")).marker).toBe("normal");
+  expect((await drawn(editor, "Two")).marker).toBe('""');
+  expect((await drawn(editor, "Three")).marker).toMatch(/upper-alpha/u);
+});

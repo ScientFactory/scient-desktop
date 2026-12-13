@@ -1099,29 +1099,31 @@ tr[data-latex-longtable-band] {
   > li:not([data-latex-item-label])::marker {
   content: var(--scient-latex-itemize-label-4, "\b7\a0\a0");
 }
+/* Only enumerate lists count as enumerate levels: the exam class's lists draw their own labels,
+   and a list whose numbers are not proved draws none. */
 .scient-latex-visual-document
-  ol:not([data-latex-list-style])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
   > li:not([data-latex-item-label])::marker {
   content: var(--scient-latex-enumerate-label-1);
 }
 .scient-latex-visual-document
-  ol
-  ol:not([data-latex-list-style])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
   > li:not([data-latex-item-label])::marker {
   content: var(--scient-latex-enumerate-label-2, "(" counter(list-item, lower-alpha) ") ");
 }
 .scient-latex-visual-document
-  ol
-  ol
-  ol:not([data-latex-list-style])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
   > li:not([data-latex-item-label])::marker {
   content: var(--scient-latex-enumerate-label-3, counter(list-item, lower-roman) ". ");
 }
 .scient-latex-visual-document
-  ol
-  ol
-  ol
-  ol:not([data-latex-list-style])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list])
+  ol:not([data-latex-exam-list], [data-latex-list-numbers], [data-latex-list-style])
   > li:not([data-latex-item-label])::marker {
   content: var(--scient-latex-enumerate-label-4, counter(list-item, upper-alpha) ". ");
 }
