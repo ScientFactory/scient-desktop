@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import type { Fragment, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   isLatexBodyDefinition,
   isLatexGuardedAtom,
@@ -140,12 +140,27 @@ export function latexSelectedBlocksSource(
  * of it could not be pasted back and is refused.
  */
 export function latexSelectionHoldsProtectedSource(content: Slice): boolean {
-  let found = false;
-  content.content.descendants((node) => {
-    if (protectedSource(node)) found = true;
-    return !found;
-  });
-  return found;
+  return holdsWholeProtectedNode(content.content, content.openStart, content.openEnd);
+}
+
+/** A box the selection only cuts into stays in the document: only whole nodes count. */
+function holdsWholeProtectedNode(fragment: Fragment, openStart: number, openEnd: number): boolean {
+  const last = fragment.childCount - 1;
+  return Array.from({ length: fragment.childCount }, (_, index) => fragment.child(index)).some(
+    (node, index) => {
+      const start = index === 0 ? openStart : 0;
+      const end = index === last ? openEnd : 0;
+      if (start > 0 || end > 0)
+        return holdsWholeProtectedNode(node.content, Math.max(start - 1, 0), Math.max(end - 1, 0));
+      if (protectedSource(node)) return true;
+      let found = false;
+      node.descendants((child) => {
+        if (protectedSource(child)) found = true;
+        return !found;
+      });
+      return found;
+    },
+  );
 }
 
 export function latexSelectionClipboard(content: Slice): string {

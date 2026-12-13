@@ -197,7 +197,7 @@ describe("generic environment container edges", () => {
 });
 
 describe("generic environment container clipboard", () => {
-  it("copies a selected box as its exact source and refuses to cut it", async () => {
+  it("copies a selected box as its exact source, refuses to cut it and cuts text inside it", async () => {
     await using fixture = createFixture();
     fixture.cleanup.defer(async () => {
       await fixture.root.unmount();
@@ -233,6 +233,21 @@ describe("generic environment container clipboard", () => {
     expect(live.state.doc.textContent).toContain("First line.");
     expect(mounted.source()).toBe(original);
     expect(fixture.container.querySelector(".scient-latex-environment-label")).toBeTruthy();
+
+    // The review's probe: text wholly inside the box cuts like any text.
+    let text = -1;
+    live.state.doc.descendants((node, position) => {
+      if (node.isText && node.text === "First line.") text = position;
+    });
+    live.view.dispatch(
+      live.state.tr.setSelection(TextSelection.create(live.state.doc, text, text + 3)),
+    );
+    const data = new DataTransfer();
+    live.view.dom.dispatchEvent(
+      new ClipboardEvent("cut", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    expect(data.getData("text/plain")).toBe("Fir");
+    await expect.poll(() => mounted.source()).toBe(original.replace("First line.", "st line."));
   });
 });
 
