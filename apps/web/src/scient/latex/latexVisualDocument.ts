@@ -10274,6 +10274,7 @@ function splitParagraphSource(
     const desired = inlineEditorUnits(node.content ?? []);
     let value = "";
     let wrappers: readonly string[] = [];
+    let previousTo: number | null = null;
     for (const child of desired) {
       const key = latexVisualNodeSignature(child);
       // Enter consumes boundary whitespace, which must not migrate into a wrapper.
@@ -10292,10 +10293,19 @@ function splitParagraphSource(
         wrappers[shared] === unit.wrappers[shared]
       )
         shared++;
+      // A comment between two units of one part stays where it was.
+      const between = previousTo === null ? "" : block.source.slice(previousTo, unit.from);
+      if (
+        shared === wrappers.length &&
+        shared === unit.wrappers.length &&
+        /^(?:\s|%[^\r\n]*)*%[^\r\n]*(?:\s|%[^\r\n]*)*$/u.test(between)
+      )
+        value += between;
       value += "}".repeat(wrappers.length - shared);
       value += unit.wrappers.slice(shared).join("");
       value += block.source.slice(unit.from, unit.to);
       wrappers = unit.wrappers;
+      previousTo = unit.to;
     }
     value += "}".repeat(wrappers.length);
     results.push(value || "\\par");
@@ -10307,6 +10317,34 @@ function splitParagraphSource(
   )
     return null;
   return results;
+}
+
+/**
+ * Paragraphs joined with no other change keep their bytes and the spacing between them, less
+ * the paragraph break: the blank line a split wrote, or else all of it.
+ */
+function exactlyJoinedParagraphs(
+  source: string,
+  blocks: readonly LatexVisualSourceBlock[],
+  next: JSONContent,
+  setup: LatexVisualSetup,
+): string | null {
+  const units = (nodes: readonly JSONContent[]) =>
+    inlineEditorUnits(nodes).map(latexVisualNodeSignature).join("\u0000");
+  if (units(blocks.flatMap((block) => block.node.content ?? [])) !== units(next.content ?? []))
+    return null;
+  const reads = (node: JSONContent | null) =>
+    roundTripSignature({ type: "paragraph", content: node?.content ?? [] });
+  for (const keep of [(gap: string) => gap.replace(/\r?\n[\t ]*\r?\n/u, ""), () => ""]) {
+    const value = blocks
+      .map(
+        (block, index) =>
+          (index ? keep(source.slice(blocks[index - 1]!.to, block.from)) : "") + block.source,
+      )
+      .join("");
+    if (reads(classifyBlock(value, 0, setup)) === reads(next)) return value;
+  }
+  return null;
 }
 
 function authoredListParagraphs(
@@ -12167,7 +12205,8 @@ function planLatexVisualDocumentChange(
         block.node.type === "paragraph" &&
         (!index || !source.slice(oldChanged[index - 1]!.to, block.from).trim()),
     )
-      ? minimallyPatchedBlock(
+      ? (exactlyJoinedParagraphs(source, oldChanged, newChanged[0]!, setup) ??
+        minimallyPatchedBlock(
           {
             ...oldChanged[0]!,
             source: oldChanged.map((block) => block.source).join(""),
@@ -12177,7 +12216,7 @@ function planLatexVisualDocumentChange(
             },
           },
           newChanged[0]!,
-        )
+        ))
       : null;
   // When blocks are added or removed, an unchanged block keeps its source, and the first and
   // last changed blocks keep the bytes outside the edit.
@@ -12421,8 +12460,11 @@ function planLatexVisualDocumentChange(
       to = after.from;
     else if (!replacement && !after)
       to += /^[\t ]*%[^\r\n]*/u.exec(source.slice(to))?.[0].length ?? 0;
-    if (before && /^\s*$/u.test(source.slice(before.to, from))) from = before.to;
-    if (after && /^\s*$/u.test(source.slice(to, after.from))) to = after.from;
+    // A split or join keeps the spacing around the paragraph; an empty part takes a blank line.
+    const keepsBefore = joined !== null || (split !== null && split[0] !== "\\par");
+    const keepsAfter = joined !== null || (split !== null && split.at(-1) !== "\\par");
+    if (!keepsBefore && before && /^\s*$/u.test(source.slice(before.to, from))) from = before.to;
+    if (!keepsAfter && after && /^\s*$/u.test(source.slice(to, after.from))) to = after.from;
     const originalGap = before && after ? source.slice(before.to, after.from) : "";
     const gap =
       (before?.node.type === "latexDisplayMath" || after?.node.type === "latexDisplayMath") &&
@@ -12431,8 +12473,8 @@ function planLatexVisualDocumentChange(
         ? eol
         : eol + eol;
     if (replacement) {
-      if (before && from === before.to) replacement = gap + replacement;
-      if (after && to === after.from) replacement += gap;
+      if (!keepsBefore && before && from === before.to) replacement = gap + replacement;
+      if (!keepsAfter && after && to === after.from) replacement += gap;
     } else {
       if (before && after && from === before.to && to === after.from) replacement = gap;
       deletion = {
