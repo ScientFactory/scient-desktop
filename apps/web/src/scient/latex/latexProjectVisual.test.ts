@@ -1181,6 +1181,23 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.absent).toContain("part1/sec/part1/sec/species.tex");
   });
 
+  it("keeps an include of a file it may not read in place, trying no other file", () => {
+    const map = files({
+      "main.tex": document("Before.\n\n\\input{locked}"),
+      locked: "Elsewhere.\n",
+    });
+    const assembled = assembleVisualProject("main.tex", map, {
+      // Not missing: it is there, and the workspace refused the read.
+      absent: { has: (path: string) => !map.has(path) && path !== "locked.tex" },
+      unreadable: new Set(["locked.tex"]),
+    });
+    expect(assembled.source).toContain("\\input{locked}");
+    expect(assembled.source).not.toContain("Elsewhere.");
+    expect(assembled.missing).toEqual([]);
+    expect(assembled.paths).toContain("locked.tex");
+    expect(assembled.incomplete).toBe(true);
+  });
+
   it("names a file TeX tries first even when it reads a later one", () => {
     // Inside \subimport{d/}, \input{a} tries d/a.tex before a.tex: created later, it is read.
     const { assembled } = assemble("main.tex", {

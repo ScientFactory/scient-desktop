@@ -1258,21 +1258,23 @@ describe("retiring the project's recovery copy", () => {
     );
   });
 
-  it("still reports a chapter it may not read", async () => {
+  it("opens around a chapter it may not read, never reading another file in its place", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
+    // TeX would read locked.tex, not the bare `locked` it tries after a missing one.
     const root = tex("Before.\n\n\\input{locked}");
     disk.set(path, { source: root, revision: "r1" });
     disk.set("locked.tex", { source: "Locked.\n", revision: "l1" });
+    disk.set("locked", { source: "Elsewhere.\n", revision: "e1" });
     denied.add("locked.tex");
     const selected = acquire(path);
     await mount(_fixture, <Surface lease={selected} />);
-    expect(visual.props).toBeNull();
-    expect(document.querySelector(".scient-latex-placeholder")?.textContent).toContain(
-      "locked.tex",
-    );
+    await settle(20);
+    expect(visual.props?.source).toBe(root);
+    expect(visual.props?.disabled).toBe(false);
+    expect(visual.props?.sourceError).toBeNull();
   });
 
   it("still saves and builds after an include is removed", async () => {

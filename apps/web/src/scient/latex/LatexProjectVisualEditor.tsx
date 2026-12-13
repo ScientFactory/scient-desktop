@@ -83,6 +83,14 @@ interface Props extends Omit<LatexVisualEditorProps, "pageAnchors"> {
   }) => void;
 }
 
+/** Paths whose files exist but could not be read, as their sessions last reported. */
+function unreadablePaths(states: ReadonlyMap<string, FileState>): ReadonlySet<string> {
+  const result = new Set<string>();
+  for (const [path, state] of states)
+    if (state.error && !state.absent && !state.data) result.add(path);
+  return result;
+}
+
 /** Paths whose files are known not to exist, as their sessions last reported. */
 function absentPaths(states: ReadonlyMap<string, FileState>): ReadonlySet<string> {
   const result = new Set<string>();
@@ -140,6 +148,7 @@ interface EditorProjection {
   /** The declarations read for the document, and the paths known not to be there. */
   readonly context: VisualProjectContext | null;
   readonly absent: ReadonlySet<string>;
+  readonly unreadable: ReadonlySet<string>;
 }
 
 /** The projection whose document and context were assembled from exactly these files. */
@@ -148,10 +157,13 @@ function sameAssembly(
   root: string | null,
   files: ReadonlyMap<string, VisualProjectFile>,
   absent: ReadonlySet<string>,
+  unreadable: ReadonlySet<string>,
 ): previous is EditorProjection & { readonly document: VisualProjectDocument } {
   if (!previous?.document || !previous.context || previous.root !== root) return false;
   if (previous.files.size !== files.size || previous.absent.size !== absent.size) return false;
+  if (previous.unreadable.size !== unreadable.size) return false;
   for (const path of absent) if (!previous.absent.has(path)) return false;
+  for (const path of unreadable) if (!previous.unreadable.has(path)) return false;
   for (const [path, file] of files) {
     const before = previous.files.get(path);
     if (before?.contents !== file.contents || before.truncated !== file.truncated) return false;
@@ -516,13 +528,17 @@ export function LatexProjectVisualEditor(props: Props) {
     props.rootRelativePath === null && !props.rootResolutionPending && !props.onRetryRootResolution;
   const root = props.rootRelativePath ?? (fragment ? props.relativePath : null);
   const absent = absentPaths(states);
+  // A chapter that is there but cannot be read stays in place; the rest of the document opens.
+  const unreadable = unreadablePaths(states);
   const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
   // An accepted edit has already assembled the files it leaves.
-  const accepted = sameAssembly(editorProjection, root, files, absent) ? editorProjection : null;
+  const accepted = sameAssembly(editorProjection, root, files, absent, unreadable)
+    ? editorProjection
+    : null;
   const document = accepted
     ? accepted.document
     : root
-      ? assembleVisualProject(root, files, { absent, fragment })
+      ? assembleVisualProject(root, files, { absent, unreadable, fragment })
       : null;
   // Declarations other files make for this document, read and never written.
   const context = accepted
@@ -575,7 +591,7 @@ export function LatexProjectVisualEditor(props: Props) {
   const readError =
     paths
       .map((path) => states.get(path))
-      .map((state) => (state?.absent ? null : state?.error))
+      .map((state) => (state?.absent || !state?.data ? null : state.error))
       .find(Boolean) ?? null;
   const saveError = saveErrors.values().next().value ?? null;
   const error = saveError ?? readError ?? document?.errors[0] ?? null;
@@ -638,6 +654,7 @@ export function LatexProjectVisualEditor(props: Props) {
       editorSnapshot,
       context,
       absent,
+      unreadable,
     });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a snapshot ref of the projection for echo suppression across commits
   useLayoutEffect(() => {
@@ -784,8 +801,13 @@ export function LatexProjectVisualEditor(props: Props) {
         );
     }
     const nextAbsent = absentPaths(nextStates);
+    const nextUnreadable = unreadablePaths(nextStates);
     const nextDocument = plan.edits.size
-      ? assembleVisualProject(root, nextFiles, { absent: nextAbsent, fragment })
+      ? assembleVisualProject(root, nextFiles, {
+          absent: nextAbsent,
+          unreadable: nextUnreadable,
+          fragment,
+        })
       : current.document;
     const nextContext = plan.edits.size
       ? visualProjectContext(root, nextDocument, nextFiles, { absent: nextAbsent })
@@ -813,6 +835,7 @@ export function LatexProjectVisualEditor(props: Props) {
       editorSnapshot: nextSnapshot,
       context: nextContext,
       absent: nextAbsent,
+      unreadable: nextUnreadable,
     });
     if (plan.edits.size) setStates(nextStates);
     setEditError(null);
@@ -871,7 +894,11 @@ export function LatexProjectVisualEditor(props: Props) {
     // The open file's text comes from the surface (`files` above), so it never
     // waits for its session to report; after an in-place rename that would
     // unmount the editor for a render.
-    paths.every((path) => path === props.relativePath || states.get(path)?.data);
+    // A file that could not be read stays in place as its include.
+    paths.every((path) => {
+      const state = states.get(path);
+      return path === props.relativePath || state?.data || (state?.error && !state.absent);
+    });
   const preparationError =
     (root === null && !props.rootResolutionPending ? props.rootResolutionMessage : null) ??
     readError ??
@@ -989,6 +1016,7 @@ export function LatexProjectVisualEditor(props: Props) {
             }
             const published = assembleVisualProject(root!, confirmed, {
               absent: absentPaths(snapshot.current?.states ?? new Map()),
+              unreadable: unreadablePaths(snapshot.current?.states ?? new Map()),
               fragment,
             });
             return published.missing.length || published.errors.length ? null : published.source;

@@ -64,6 +64,11 @@ export interface VisualProjectAssemblyOptions {
    * its includes stay in place as source.
    */
   readonly fragment?: boolean;
+  /**
+   * Paths that exist but could not be read. An include of one stays in place as source; TeX
+   * would read that file, so no later candidate is tried.
+   */
+  readonly unreadable?: { has(path: string): boolean };
 }
 
 // A larger project keeps its remaining includes in place as source, include by include.
@@ -525,6 +530,11 @@ export function assembleVisualProject(
       }
       if (targetPath === null) continue;
       const included = files.get(targetPath);
+      if (!included && options.unreadable?.has(targetPath)) {
+        visited.add(targetPath);
+        result.incomplete = true;
+        continue;
+      }
       // Read in batches; the rest stay in place until those arrive.
       if (!included && result.missing.length >= BATCH_LIMIT) continue;
       const circular = [...stack, path].includes(targetPath);
