@@ -551,9 +551,15 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
       const timeout = Duration.toMillis(LOGOUT_TIMEOUT);
       const startedAt = yield* Clock.currentTimeMillis;
       while ((yield* Clock.currentTimeMillis) - startedAt < timeout) {
+        const exitedBeforeProbe = exited;
         if (!(yield* isLoggedIn)) {
           yield* stop.pipe(Effect.ignore);
           return;
+        }
+        if (exited) {
+          // A probe started before /logout exited may still report the old session.
+          if (!exitedBeforeProbe && !(yield* isLoggedIn)) return;
+          return yield* removeLocalConsumerCredential;
         }
         if (terminalWriteFailure !== undefined) {
           return yield* removeLocalConsumerCredential;
@@ -565,7 +571,6 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
         ) {
           return yield* removeLocalConsumerCredential;
         }
-        if (exited) return yield* removeLocalConsumerCredential;
         yield* Effect.sleep(AUTH_VERIFY_POLL);
       }
       return yield* removeLocalConsumerCredential;
