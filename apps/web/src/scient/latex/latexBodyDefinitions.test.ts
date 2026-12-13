@@ -612,6 +612,27 @@ Secret.`),
     ).toBe("latexRawBlock");
   });
 
+  it("stops after an argument that a macro passes on without a group", () => {
+    expect(
+      kinds(
+        document(String.raw`\def\pass#1{#1}
+\let\applyit\pass
+
+\applyit{\def\emph#1{}}
+
+\emph{Secret.}`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+    // A brace group of its own keeps the definition inside it.
+    expect(
+      kinds(
+        document(String.raw`{\def\emph#1{}}
+
+\emph{Shown.}`),
+      ).at(-1),
+    ).toBe("paragraph");
+  });
+
   it("keeps drawing past a copy of a command until the copy is used", () => {
     expect(
       kinds(

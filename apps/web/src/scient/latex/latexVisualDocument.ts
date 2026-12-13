@@ -6346,7 +6346,8 @@ function withoutMathLocks(nodes: readonly JSONContent[]): JSONContent[] {
 function changesFollowingSyntax(source: string): boolean {
   let environments = 0;
   let global = false;
-  for (const command of latexSourceCommands(activeLatexSource(source))) {
+  const active = activeLatexSource(source);
+  for (const command of latexSourceCommands(active)) {
     if (["gdef", "xdef"].includes(command.name)) return true;
     if (command.name === "global") {
       global = true;
@@ -6380,12 +6381,29 @@ function changesFollowingSyntax(source: string): boolean {
         "newenvironment",
         "renewenvironment",
       ].includes(command.name) &&
-      (global || (command.depth === 0 && environments === 0))
+      (global ||
+        (environments === 0 && (command.depth === 0 || onlyArguments(active, command.from))))
     )
       return true;
     global = false;
   }
   return false;
+}
+
+/**
+ * Whether every brace open at `at` holds a command's argument, which expansion may unbrace,
+ * so a definition there can outlast the braces; a brace group of its own is local.
+ */
+function onlyArguments(source: string, at: number): boolean {
+  let closed = 0;
+  for (let index = at - 1; index >= 0; index--) {
+    if (source[index - 1] === "\\" || !"{}".includes(source[index]!)) continue;
+    if (source[index] === "}") closed++;
+    else if (closed > 0) closed--;
+    else if (!/(?:\\[A-Za-z@]+\*?|[\]}])\s*$/u.test(source.slice(Math.max(0, index - 64), index)))
+      return false;
+  }
+  return true;
 }
 
 // Commands that adapters read directly or that shape what they draw. Redefining one in
