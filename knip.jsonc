@@ -88,6 +88,7 @@
         "src/claudeHistoryWorker.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
+        "scripts/connector-skills-pilot.ts",
         "scripts/compute-recipes.ts",
         "scripts/publish-compute-recipe.ts",
         "scripts/agy-stream-mock.ts",
