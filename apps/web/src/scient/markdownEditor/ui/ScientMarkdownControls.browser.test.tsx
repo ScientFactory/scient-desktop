@@ -95,6 +95,7 @@ async function mountDocumentPane(
   resources: AsyncDisposableStack,
   size: { readonly width: number; readonly height: number },
   source: string,
+  { expanded = false } = {},
 ) {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 900);
@@ -130,7 +131,7 @@ async function mountDocumentPane(
     await render(
       <ScientMarkdownControls
         controller={controller}
-        expanded={false}
+        expanded={expanded}
         onExpandedChange={() => undefined}
       />,
       { router: false, container: controlsHost },
@@ -145,7 +146,7 @@ async function mountDocumentPane(
       const box = area.getBoundingClientRect();
       area.scrollTop += (top + bottom) / 2 - (box.top + box.bottom) / 2;
     });
-  return { area, controller, view, caretAt };
+  return { pane, area, controller, view, caretAt };
 }
 
 /** Applies an edit from outside, as an agent's, through the editor's incremental update. */
@@ -528,6 +529,76 @@ describe("keyboard popups with the formatting row hidden", () => {
       change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
       expected: "Take one tablet.",
     });
+  });
+
+  // Widening the panel until Math joined the row, then narrowing it, revived a maths palette
+  // whose text was lost: Enter then replaced the restored text. Where the row draws Math
+  // changes nothing about the palette opened at the caret.
+  it("keeps a lost maths palette inert while Math moves between the row and More", async () => {
+    const field = "input[aria-label='Find a math symbol or command']";
+    for (const { source, choose, change, expected } of [
+      {
+        source: "Take one tablet.",
+        choose: async (view: import("prosemirror-view").EditorView) => {
+          const at = textAt(view, "one ");
+          await act(() => view.dispatch(view.state.tr.delete(at, at + 4)));
+          await select(view, at);
+        },
+        change: (
+          _controller: ScientMarkdownEditorView,
+          view: import("prosemirror-view").EditorView,
+        ) => act(() => undo(view.state, view.dispatch)),
+        expected: "Take one tablet.",
+      },
+      {
+        source: targetDocument,
+        choose: (view: import("prosemirror-view").EditorView) =>
+          select(view, targetAt(view), targetAt(view) + "TARGET".length),
+        change: (controller: ScientMarkdownEditorView) =>
+          applyAgentEdit(controller, (local) => local.replace("TARGET", "OTHER")),
+        expected: targetDocument.replace("TARGET", "OTHER"),
+      },
+    ]) {
+      await using resources = new AsyncDisposableStack();
+      const { pane, controller, view } = await mountDocumentPane(
+        resources,
+        { width: 200, height: 580 },
+        source,
+        { expanded: true },
+      );
+      const math = () => pane.querySelector("[data-dock-group='math']");
+      await vi.waitFor(() => expect(math()).toBeNull());
+      await choose(view);
+      await act(() => controller.mathInput.execute("math.palette"));
+      await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+      await userEvent.keyboard("alpha");
+      await change(controller, view);
+      const draft = () => controller.session.session.draftSource.trimEnd();
+      expect(draft()).toBe(expected);
+      for (const [width, inRow] of [
+        [800, true],
+        [200, false],
+      ] as const) {
+        pane.style.width = `${width}px`;
+        await vi.waitFor(() => expect(math() !== null).toBe(inRow));
+        const input = await vi.waitFor(() => {
+          const shown = document.querySelector<HTMLInputElement>(field)!;
+          expect(document.activeElement).toBe(shown);
+          return shown;
+        });
+        expect(input.value).toBe("alpha");
+        const symbols = popupOf(field)!.querySelectorAll<HTMLButtonElement>(
+          ".scient-math-symbols button",
+        );
+        expect(symbols.length).toBeGreaterThan(0);
+        for (const symbol of symbols) expect(symbol.disabled).toBe(true);
+        await userEvent.keyboard("{Enter}");
+        expect(draft()).toBe(expected);
+      }
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(popupOf(field)).toBeFalsy());
+      expect(draft()).toBe(expected);
+    }
   });
 
   // After an undo rewrote the chosen word, Remove stripped the other link. Remove is disabled.

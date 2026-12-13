@@ -945,7 +945,8 @@ function LinkEditorPopup({
     handle.close();
   };
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, popupRef, true);
+  useFollowPopupTarget(controller, open, true);
+  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, popupRef);
   const lost = usePopupTargetLost(controller, open);
 
   const submit = (event: FormEvent) => {
@@ -1481,6 +1482,12 @@ export function ScientMarkdownControls({
     () => controller.mathInput.getSnapshot().open,
     () => controller.mathInput.getSnapshot().open,
   );
+  // Opened at the caret, the palette follows its text until it closes, wherever the row later
+  // draws the Math button.
+  const [mathAtCaret, setMathAtCaret] = useState<boolean | null>(null);
+  if (mathPaletteOpen && mathAtCaret === null) setMathAtCaret(!mathButton);
+  if (!mathPaletteOpen && mathAtCaret !== null) setMathAtCaret(null);
+  useFollowPopupTarget(controller, mathPaletteOpen && mathAtCaret === true);
   const mathPopupRef = useRef<HTMLDivElement | null>(null);
   const mathCaretAnchor = useCaretPopupAnchor(
     controller,
@@ -1488,7 +1495,7 @@ export function ScientMarkdownControls({
     mathPaletteOpen && !mathButton,
     mathPopupRef,
   );
-  const mathTargetLost = usePopupTargetLost(controller, mathPaletteOpen && !mathButton);
+  const mathTargetLost = usePopupTargetLost(controller, mathPaletteOpen);
   const findDocumentArea = (element: HTMLSpanElement | null) => {
     const area = element
       ?.closest(".scient-markdown-rich-pane")
@@ -1786,17 +1793,28 @@ const CARET_POPUP_GAP = 12;
 const CARET_POPUP_MIN_HEIGHT = 160;
 
 /**
- * A caret popup sits beside its text when it fits in the document area, else pinned inside the
- * area at the nearest edge: never hidden or outside the panel while it holds focus. The text is
- * followed through edits; once they change it, the popup stays where it was, unable to act.
- * With `link`, a caret in or beside a link follows that whole link.
+ * While `open`, a caret popup follows the text it opened on through edits: one session from open
+ * to close. Once an edit changes that text, the popup stays, unable to act. With `link`, a caret
+ * in or beside a link follows that whole link.
+ */
+function useFollowPopupTarget(controller: ScientMarkdownEditorView, open: boolean, link = false) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the editor's followed popup target from the popup's open to its close
+  useLayoutEffect(() => {
+    if (!open) return;
+    controller.followPopupTarget(true, link);
+    return () => controller.followPopupTarget(false);
+  }, [controller, link, open]);
+}
+
+/**
+ * A caret popup sits beside its followed text when it fits in the document area, else pinned
+ * inside the area at the nearest edge: never hidden or outside the panel while it holds focus.
  */
 function useCaretPopupAnchor(
   controller: ScientMarkdownEditorView,
   area: HTMLElement | null,
   open: boolean,
   popupRef: RefObject<HTMLDivElement | null>,
-  link = false,
 ) {
   const [anchor, setAnchor] = useState<{
     readonly contextElement: Element;
@@ -1806,7 +1824,6 @@ function useCaretPopupAnchor(
   useLayoutEffect(() => {
     const dom = controller.view?.dom;
     if (!open || !dom) return;
-    controller.followPopupTarget(true, link);
     const last: { rect: DOMRect | null } = { rect: null };
     const target = () => {
       last.rect = controller.popupTargetRect() ?? last.rect;
@@ -1824,9 +1841,8 @@ function useCaretPopupAnchor(
     return () => {
       unsubscribe();
       stopObserving();
-      controller.followPopupTarget(false);
     };
-  }, [area, controller, link, open, popupRef]);
+  }, [area, controller, open, popupRef]);
   return open ? (anchor ?? undefined) : undefined;
 }
 

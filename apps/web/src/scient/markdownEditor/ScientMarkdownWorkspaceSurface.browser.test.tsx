@@ -9,6 +9,8 @@ import {
 } from "../../../test/render";
 
 import { StrictMode, useEffect, useRef, useState } from "react";
+import { userEvent } from "vitest/browser";
+import { closeHistory, undo } from "prosemirror-history";
 
 import { AllSelection, NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -1119,6 +1121,62 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       );
     });
     await vi.waitFor(() => expect(shown()).toBe(true));
+  });
+
+  // Another window showing and then hiding the row revived a maths palette whose text an undo
+  // had restored, and Enter replaced that text. The palette stays inert until it closes.
+  it("keeps a lost maths palette inert while another window shows and hides the row", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await freshClientSettings(_fixture);
+
+    const { controller, coordinator } = await mountPersistenceFixture(_fixture, {
+      source: "Notes\n",
+      revision: "r0",
+      ariaLabel: "Notes",
+      persist: async () => ({ revision: "r1" }),
+    });
+    const row = document.querySelector<HTMLElement>(
+      "[role='toolbar'][aria-label='Document actions']",
+    )!;
+    let host = row;
+    while (host.parentElement !== document.body) host = host.parentElement!;
+    host.style.width = "800px";
+    const setRow = (formattingRowVisible: boolean) =>
+      act(() => {
+        writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible });
+        window.dispatchEvent(
+          new StorageEvent("storage", { key: SCIENT_DESKTOP_IDENTITY.clientSettingsStorageKey }),
+        );
+      });
+    const math = () => row.querySelector("[data-dock-group='math']");
+    const field = "input[aria-label='Find a math symbol or command']";
+    const draft = () => controller.session.session.draftSource.trimEnd();
+    await act(() => controller.replaceUserSource("Take one tablet."));
+    const view = controller.view!;
+    const at = view.state.doc.textContent.indexOf("one ") + 1;
+    await act(() => view.dispatch(closeHistory(view.state.tr).delete(at, at + 4)));
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+      view.focus();
+    });
+    expect(math()).toBeNull();
+    await act(() => controller.mathInput.execute("math.palette"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+    await userEvent.keyboard("alpha");
+    await act(() => undo(view.state, view.dispatch));
+    expect(draft()).toBe("Take one tablet.");
+
+    for (const visible of [true, false]) {
+      await setRow(visible);
+      await vi.waitFor(() => expect(math() !== null).toBe(visible));
+      await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+      await userEvent.keyboard("{Enter}");
+      expect(draft()).toBe("Take one tablet.");
+    }
+    expect(coordinator.getSnapshot().draftSource.trimEnd()).toBe("Take one tablet.");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(document.querySelector(field)).toBeNull());
   });
 
   it("destroys its editor without disposing the shared persistence owner on unmount", async () => {
