@@ -20,8 +20,14 @@ import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 const isReadFailure = Schema.is(ProjectReadFileError);
-// Files that can declare for a document: packages, classes and a subfile's main document.
-const DECLARATION_FILE = /\.(?:sty|cls|tex)$/iu;
+/** A session with nothing of its own to save or resolve. */
+const clean = (snapshot: ReturnType<MarkdownPersistenceLease["getSnapshot"]>) =>
+  !snapshot.pending &&
+  !snapshot.currentMissing &&
+  snapshot.conflict === null &&
+  snapshot.error === null &&
+  snapshot.attention === null &&
+  snapshot.draftSource === snapshot.baselineSource;
 
 /**
  * Whether a failed read says nothing exists at this path. TeX finds no such file either, so its
@@ -100,100 +106,121 @@ export async function prepareLatexDocument(
       ? options.selected.getSnapshot()
       : registry.getTargetSnapshot(file);
   const blocked = (message: string): LatexDocumentPreparation => ({ ok: false, message });
+  /**
+   * Whether disk still holds each file as read, at its session's baseline when it has one, and
+   * nothing at each path looked for and not found. A failed read is an error.
+   */
+  const onDisk = async (
+    paths: ReadonlySet<string>,
+    absent: ReadonlySet<string>,
+    files: ReadonlyMap<string, VisualProjectFile>,
+    revisions?: ReadonlyMap<string, string>,
+  ): Promise<boolean> => {
+    const checks = await Promise.all([
+      ...[...paths].map(async (path) => {
+        const file = { ...target, relativePath: path };
+        let disk: Awaited<ReturnType<typeof read>>;
+        try {
+          disk = await read(file);
+        } catch (error) {
+          if (latexReadFoundNothing(error, file)) return false;
+          throw error;
+        }
+        const expected =
+          revisions?.get(path) ?? snapshotOf(file)?.baselineRevision ?? files.get(path)!.revision;
+        return disk.revision === expected;
+      }),
+      ...[...absent].map(async (path) => {
+        const file = { ...target, relativePath: path };
+        try {
+          await read(file);
+          return false;
+        } catch (error) {
+          if (latexReadFoundNothing(error, file)) return true;
+          throw error;
+        }
+      }),
+    ]);
+    return checks.every(Boolean);
+  };
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const files = new Map<string, VisualProjectFile>();
-      // Included paths with no file: TeX reports them, the document keeps their commands.
+      // Paths TeX looks for that are not there: the document keeps their commands.
       const absent = new Set<string>();
-      const load = async (path: string, declarations = false) => {
+      /**
+       * Read a file for discovery, never writing it. A session's text is read as it stands: a
+       * clean one is first brought up to date, so an outside change before its watch hint is
+       * seen; a draft is never saved here. A file that is there but cannot be read stops this.
+       */
+      const load = async (path: string) => {
         const file = { ...target, relativePath: path };
-        // A watcher hint may still be in flight when an outside edit introduces
-        // another chapter. Verify owned source before discovering its includes.
         const selected = options.selected?.target.relativePath === path ? options.selected : null;
-        if (selected) {
-          if (!(await selected.refresh()))
-            throw new Error(`Resolve the unsaved changes in ${path} before continuing.`);
-        } else if (registry.has(file) || registry.isOpening(file)) {
-          const lease = await registry.open(file);
+        const lease =
+          selected ??
+          (registry.has(file) || registry.isOpening(file) ? await registry.open(file) : null);
+        if (lease) {
           try {
-            if (!(await lease.refresh()))
+            if (clean(lease.getSnapshot()) && !(await lease.refresh()))
               throw new Error(`Resolve the unsaved changes in ${path} before continuing.`);
+            const snapshot = lease.getSnapshot();
+            files.set(path, {
+              contents: snapshot.draftSource,
+              revision: snapshot.baselineRevision,
+              truncated: false,
+            });
           } finally {
-            lease.release();
+            if (!selected) lease.release();
           }
+          return;
         }
-        const snapshot = snapshotOf(file);
-        if (snapshot) {
-          files.set(path, {
-            contents: snapshot.draftSource,
-            revision: snapshot.baselineRevision,
-            truncated: false,
-          });
-        } else {
-          let disk: Awaited<ReturnType<typeof read>>;
-          try {
-            disk = await read(file);
-          } catch (error) {
-            // A declarations file that cannot be read only leaves its declarations unknown.
-            if (
-              path === target.relativePath ||
-              (!declarations && !latexReadFoundNothing(error, file))
-            )
-              throw error;
-            absent.add(path);
-            return;
-          }
-          const pending = optimistic(file);
-          if (pending !== null && pending !== disk.source)
-            throw new Error(`Save ${path} in its editor before continuing.`);
-          if (disk.truncated)
-            throw new Error(`Cannot check all of ${path} before saving this document.`);
-          files.set(path, { contents: disk.source, revision: disk.revision, truncated: false });
+        let disk: Awaited<ReturnType<typeof read>>;
+        try {
+          disk = await read(file);
+        } catch (error) {
+          if (path === target.relativePath || !latexReadFoundNothing(error, file)) throw error;
+          absent.add(path);
+          return;
         }
+        const pending = optimistic(file);
+        if (pending !== null && pending !== disk.source)
+          throw new Error(`Save ${path} in its editor before continuing.`);
+        if (disk.truncated)
+          throw new Error(`Cannot check all of ${path} before saving this document.`);
+        files.set(path, { contents: disk.source, revision: disk.revision, truncated: false });
       };
+      // One discovery, as Visual makes it: the document, its packages and its main document.
       await load(target.relativePath);
       let document = assembleVisualProject(target.relativePath, files, { absent });
-      while (document.missing.length > 0 || document.pendingPackages.length > 0) {
-        await Promise.all([
-          ...document.missing.map((path) => load(path)),
-          ...document.pendingPackages.map((path) => load(path, true)),
-        ]);
-        document = assembleVisualProject(target.relativePath, files, { absent });
-      }
-      // Project packages and classes, and a subfile's main document, are inputs too, never
-      // written here. TeX reads them from disk, so they are read only while a file of that kind
-      // outside the document has unsaved work.
-      const own = new Set(document.paths);
-      const declarationsPending = () =>
-        pendingPaths(target).some((path) => !own.has(path) && DECLARATION_FILE.test(path)) ||
-        registry
-          .getSnapshot()
-          .some(
-            (file) =>
-              file.environmentId === target.environmentId &&
-              file.cwd === target.cwd &&
-              !own.has(file.relativePath) &&
-              DECLARATION_FILE.test(file.relativePath) &&
-              (file.pending || file.attention),
-          );
-      const readsDeclarations = declarationsPending();
-      let context = readsDeclarations
-        ? visualProjectContext(target.relativePath, document, files, { absent })
-        : null;
-      while (document.missing.length > 0 || (context?.missing.length ?? 0) > 0) {
-        await Promise.all([
-          ...document.missing.map((path) => load(path)),
-          ...(context?.missing ?? []).map((path) => load(path, true)),
-        ]);
-        // A package read now can change what a path macro means.
+      let context = visualProjectContext(target.relativePath, document, files, { absent });
+      while (
+        document.missing.length > 0 ||
+        document.pendingPackages.length > 0 ||
+        context.missing.length > 0
+      ) {
+        await Promise.all(
+          [...new Set([...document.missing, ...document.pendingPackages, ...context.missing])].map(
+            load,
+          ),
+        );
         document = assembleVisualProject(target.relativePath, files, { absent });
         context = visualProjectContext(target.relativePath, document, files, { absent });
       }
-      const paths = new Set([...document.paths, ...document.packages, ...(context?.paths ?? [])]);
-      if (options.selected && !paths.has(options.selected.target.relativePath)) {
-        await load(options.selected.target.relativePath);
-        paths.add(options.selected.target.relativePath);
+      // Proved files are those whose text the document shows, its packages and its main
+      // document: only these are saved here. Others it reads, such as an include kept in place
+      // with more than one candidate, are dependencies that must already be saved.
+      const proved = new Set<string>([
+        target.relativePath,
+        ...document.spans.flatMap((span) => (span.path === null ? [] : [span.path])),
+        ...document.packages,
+        ...context.paths,
+      ]);
+      if (options.selected) {
+        if (!files.has(options.selected.target.relativePath))
+          await load(options.selected.target.relativePath);
+        proved.add(options.selected.target.relativePath);
       }
+      const paths = new Set([...document.paths, ...proved]);
       // The Visual graph covers literal TeX includes. Ancillary file commands
       // require TeX/recorder evidence; they cannot establish complete ownership.
       const incomplete =
@@ -205,8 +232,9 @@ export async function prepareLatexDocument(
           ),
         );
       // Unknown dependencies must not silently skip independently pending work, nor may a file
-      // an include names that is not there yet.
-      const outside = (path: string) => (incomplete ? !paths.has(path) : absent.has(path));
+      // the document reads but does not own, or one an include names that is not there yet.
+      const outside = (path: string) =>
+        !proved.has(path) && (incomplete || paths.has(path) || absent.has(path));
       const unknownPending = () =>
         pendingPaths(target).some(outside) ||
         (incomplete && inputs.unknownPending(target, paths)) ||
@@ -218,7 +246,12 @@ export async function prepareLatexDocument(
               file.cwd === target.cwd &&
               outside(file.relativePath) &&
               (file.pending || file.attention),
-          );
+          ) ||
+        [...paths].some((path) => {
+          if (proved.has(path)) return false;
+          const current = snapshotOf({ ...target, relativePath: path });
+          return current !== null && !clean(current);
+        });
       if (unknownPending())
         return blocked(
           m(
@@ -231,8 +264,11 @@ export async function prepareLatexDocument(
         return blocked(
           m(msg("Finish or resolve the pending text in this document before continuing.")),
         );
+      // Before anything is written: every file read is still what disk holds, and every path
+      // looked for is still not there. A read refused now stops here, not after a save.
+      if (!(await onDisk(paths, absent, files))) continue;
       let saved = true;
-      for (const path of paths) {
+      for (const path of proved) {
         const file = { ...target, relativePath: path };
         if (options.selected?.target.relativePath === path) {
           if (!(await options.selected.flushNow())) saved = false;
@@ -270,19 +306,19 @@ export async function prepareLatexDocument(
         const pending = optimistic(file);
         return pending === null || pending === files.get(path)!.contents;
       };
-      if ([...paths].every((path) => fileMatches(path))) {
-        const revisions = new Map<string, string>();
-        for (const path of paths) {
-          const current = snapshotOf({ ...target, relativePath: path });
-          revisions.set(path, current?.baselineRevision ?? files.get(path)!.revision);
-        }
-        const isCurrent = () =>
-          !unknownPending() &&
-          (readsDeclarations || !declarationsPending()) &&
-          !inputs.pending(target, paths) &&
-          [...paths].every((path) => fileMatches(path, revisions.get(path)!));
-        if (isCurrent()) return { ok: true, revisions, isCurrent };
+      if (![...paths].every((path) => fileMatches(path))) continue;
+      const revisions = new Map<string, string>();
+      for (const path of paths) {
+        const current = snapshotOf({ ...target, relativePath: path });
+        revisions.set(path, current?.baselineRevision ?? files.get(path)!.revision);
       }
+      const isCurrent = () =>
+        !unknownPending() &&
+        !inputs.pending(target, paths) &&
+        [...paths].every((path) => fileMatches(path, revisions.get(path)!));
+      // Disk is read again after the saves: nothing moved while they ran.
+      if (isCurrent() && (await onDisk(paths, absent, files, revisions)) && isCurrent())
+        return { ok: true, revisions, isCurrent };
     }
     return blocked(
       m(msg("The document changed while preparing it. Try again after finishing your edit.")),

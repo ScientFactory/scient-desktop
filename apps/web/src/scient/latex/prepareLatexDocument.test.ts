@@ -203,6 +203,89 @@ describe("document preparation without a mounted Visual editor", () => {
     ]);
   });
 
+  it("never saves another editor's draft of a file the document does not prove it reads", async () => {
+    // The review's probes: each wrote the chapter's draft, the last one and then failed.
+    const probe = async (root: string, draft: string, extra: Record<string, string> = {}) => {
+      const h = setup({ "main.tex": root, "a.tex": "Old.", ...extra });
+      const chapter = await h.open("a.tex");
+      chapter.change(draft, chapter.getSnapshot().editVersion);
+      return { h, chapter };
+    };
+    for (const [root, draft, extra] of [
+      [
+        "\\documentclass{article}\n\\def\\dest{a}\\usepackage{notes}\n\\begin{document}\n\\input{\\dest}\n\\end{document}",
+        "New.",
+        { "notes.sty": "\\def\\dest{b}\n" },
+      ],
+      ["\\input{a}", "\\verb|oops!", {}],
+    ] as const) {
+      const { h, chapter } = await probe(root, draft, extra);
+      expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
+      expect(h.writes).toEqual([]);
+      expect(h.disk.get("a.tex")).toBe("Old.");
+      chapter.release();
+    }
+    // A chapter the document reads, with a draft, on a workspace that refuses its read.
+    const { h, chapter } = await probe("\\input{a}", "New.");
+    h.denied.add("a.tex");
+    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
+    expect(h.writes).toEqual([]);
+    chapter.release();
+  });
+
+  it("refuses while an input it does not follow has unsaved text", async () => {
+    // The review's probes: a loop body, a package's own input, and a custom search path.
+    for (const [root, extra, pending] of [
+      ["\\loop\\input{a}\\iffalse\\repeat", { "a.tex": "Old" }, "a.tex"],
+      [
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText.\n\\end{document}",
+        { "notes.sty": "\\input{a}\n", "a.tex": "Old" },
+        "a.tex",
+      ],
+      [
+        "\\makeatletter\\def\\input@path{{x/}}\\makeatother\\input{a}",
+        { "x/a.tex": "Old" },
+        "x/a.tex",
+      ],
+    ] as const) {
+      const h = setup({ "main.tex": root, ...extra });
+      h.optimistic.set(pending, "New");
+      expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
+      expect(h.writes).toEqual([]);
+    }
+  });
+
+  it("reads disk again before it reports the files current", async () => {
+    // The review's probe: an unopened chapter changes, goes or appears during the last read.
+    const during = async (
+      initial: Record<string, string>,
+      change: (disk: Map<string, string>) => void,
+    ) => {
+      const h = setup({
+        "main.tex": "\\input{a}\\input{gate}",
+        "gate.tex": "\\input{last}",
+        "last.tex": "End.",
+        ...initial,
+      });
+      let changed = false;
+      h.readGate.set("last.tex", {
+        then: (resolve: () => void) => {
+          if (!changed) change(h.disk);
+          changed = true;
+          resolve();
+        },
+      } as unknown as Promise<void>);
+      return prepareLatexDocument(target, h.options);
+    };
+    const edited = await during({ "a.tex": "Old" }, (disk) => disk.set("a.tex", "New"));
+    expect(edited.ok && edited.revisions.get("a.tex")).toBe(revision("New"));
+    const deleted = await during({ "a.tex": "Old" }, (disk) => disk.delete("a.tex"));
+    expect(deleted.ok && deleted.revisions.has("a.tex")).toBe(false);
+    expect(deleted.ok).toBe(true);
+    const created = await during({}, (disk) => disk.set("a.tex", "New"));
+    expect(created.ok && created.revisions.get("a.tex")).toBe(revision("New"));
+  });
+
   it("ignores unrelated dirty files but refuses a failed included save", async () => {
     const h = setup({
       "main.tex": "\\input{chapter}",
