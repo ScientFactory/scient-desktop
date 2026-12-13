@@ -434,3 +434,23 @@ describe("packages for inserted content", () => {
     expect(changed).not.toContain("hyperref");
   });
 });
+
+describe("display formula edits", () => {
+  it("replaces a formula that also occurs inside its own wrapper", () => {
+    for (const tex of ["a", "b", "e", "g", "i", "n", "o", "q", "t", "u", "x", "a+b", "\\alpha"]) {
+      for (const [open, close] of [
+        ["\\begin{equation}", "\\end{equation}"],
+        ["\\begin{equation}\n  ", "\n\\end{equation}"],
+        ["\\[ ", " \\]"],
+        ["$$", "$$"],
+      ]) {
+        const source = document(`${open}${tex}${close}`, "\\usepackage{amsmath}");
+        expect(
+          edit(source, (node) => {
+            node.attrs!.tex = "z+1";
+          }),
+        ).toBe(document(`${open}z+1${close}`, "\\usepackage{amsmath}"));
+      }
+    }
+  });
+});

@@ -1357,6 +1357,26 @@ function serializeNumberedMath(
   return patchNumberedMathSource(source, attributes.tex);
 }
 
+/**
+ * Where a display formula's text sits in its source, found by position: the
+ * same letters inside \\begin{equation} are never the formula.
+ */
+function displayMathTexRange(source: string, tex: string): { from: number; to: number } | null {
+  const lead = source.length - source.trimStart().length;
+  const trimmed = source.trim();
+  const environment = /^\\begin\{([^}]+)\}/u.exec(trimmed);
+  const open = environment
+    ? environment[0].length
+    : trimmed.startsWith("\\[") || trimmed.startsWith("$$")
+      ? 2
+      : null;
+  if (open === null) return null;
+  const close = environment ? `\\end{${environment[1]}}`.length : 2;
+  const body = trimmed.slice(open, Math.max(open, trimmed.length - close));
+  const from = lead + open + body.length - body.trimStart().length;
+  return source.slice(from, from + tex.length) === tex ? { from, to: from + tex.length } : null;
+}
+
 function parseDisplayMath(source: string): JSONContent | null {
   const attributes = parseLatexVisualMathSource(source, true);
   return attributes === null ? null : { type: "latexDisplayMath", attrs: attributes };
@@ -8045,12 +8065,12 @@ export function applyLatexVisualDocumentChange(
         typeof node.attrs?.tex === "string"
       ) {
         const old = String(previousBlock.node.attrs?.tex ?? "");
-        const from = old ? previousBlock.source.indexOf(old) : -1;
-        if (from >= 0)
+        const range = old ? displayMathTexRange(previousBlock.source, old) : null;
+        if (range)
           return (
-            previousBlock.source.slice(0, from) +
+            previousBlock.source.slice(0, range.from) +
             node.attrs.tex +
-            previousBlock.source.slice(from + old.length)
+            previousBlock.source.slice(range.to)
           );
       }
       if (
