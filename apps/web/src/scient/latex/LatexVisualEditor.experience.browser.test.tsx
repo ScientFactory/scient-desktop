@@ -486,3 +486,54 @@ it.each([
     await vi.waitFor(() => expect(latest).toBe(original));
   },
 );
+
+const twoItems = "\\item First\n\\item Second\n";
+const liftCases = [
+  ["a plain list", "", "\\begin{enumerate}\n"],
+  ["a template-label list", "\\usepackage{enumerate}\n", "\\begin{enumerate}[(a)]\n"],
+].flatMap(([name, preamble, open]) =>
+  [
+    ["", ""],
+    ["Intro.\n\n", "\n\nAfter."],
+  ].map(([before, after]) => [
+    `${name}${before ? " after a paragraph" : ""}`,
+    (body: string) => doc(body, preamble),
+    `${before}${open}`,
+    after!,
+  ]),
+) as [string, (body: string) => string, string, string][];
+liftCases.push([
+  "a Beamer overlay list",
+  (body) => `\\documentclass{beamer}\n\\begin{document}\n${body}\n\\end{document}\n`,
+  "\\begin{frame}\n\\begin{enumerate}[<+->]\n",
+  "\n\\end{frame}",
+]);
+it.each(
+  liftCases.flatMap(([name, ...rest]) =>
+    [false, true].map((typed) => [name, typed, ...rest] as const),
+  ),
+)(
+  "Backspace at the start of an item lifts it out of %s (typed first: %s)",
+  async (_case, typed, file, open, after) => {
+    // The lifted paragraph and the list both have id 0: neither is bound to the other.
+    await using stack = new AsyncDisposableStack();
+    const original = file(`${open}${twoItems}\\end{enumerate}${after}`);
+    const { editor } = await mount(stack, original);
+    if (typed) {
+      caretAfter(editor, "First");
+      await userEvent.keyboard("X");
+    }
+    caretAfter(editor, "Second");
+    const { from } = editor.state.selection;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from - "Second".length)),
+    );
+    await userEvent.keyboard("{Backspace}");
+    const first = typed ? "FirstX" : "First";
+    const lifted = file(`${open}\\item ${first}\n\\end{enumerate}\n\nSecond${after}`);
+    await vi.waitFor(() => expect(latest).toBe(lifted));
+    const { $from } = editor.state.selection;
+    expect($from.parent.textContent).toBe("Second");
+    expect($from.node(-1).type.name).not.toBe("listItem");
+  },
+);
