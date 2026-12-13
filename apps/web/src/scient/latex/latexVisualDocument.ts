@@ -2160,28 +2160,25 @@ function parseList(
     label: string | null;
     exam?: LatexExamItem | null;
   }[] = [];
+  // Comments and literal text (`\verb`, verbatim) never open an item.
+  const scan = maskLatexSource(body, { literals: true });
   for (let cursor = 0; cursor < body.length; cursor++) {
-    if (body[cursor] === "%") {
-      // Comments stay with the item they follow; a commented \item is not an item.
-      const newline = body.indexOf("\n", cursor);
-      if (newline < 0) break;
-      cursor = newline;
-    } else if (body[cursor] === "{") {
-      const close = closingBrace(body, cursor);
+    if (scan[cursor] === "{") {
+      const close = closingBrace(scan, cursor);
       if (close === null) return null;
       cursor = close;
-    } else if (body.startsWith("\\begin{", cursor)) {
+    } else if (scan.startsWith("\\begin{", cursor)) {
       const close = matchingEnvironmentEnd(body, cursor);
       if (close === null) return null;
       cursor = close - 1;
-    } else if (exam && body[cursor] === "\\") {
+    } else if (exam && scan[cursor] === "\\") {
       const item = latexExamItemOpening(body.slice(cursor), exam.kind, setup.exam!);
       if (item === "refused") return null;
       if (item) {
         matches.push({ index: cursor, length: item.length, label: null, exam: item.item });
         cursor += item.length - 1;
       } else cursor++;
-    } else if (body[cursor] === "\\") {
+    } else if (scan[cursor] === "\\") {
       const item = latexItemOpeningEnd(body.slice(cursor));
       if (item !== null) {
         let length = item;

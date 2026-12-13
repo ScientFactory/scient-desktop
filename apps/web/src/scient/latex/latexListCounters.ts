@@ -1,4 +1,4 @@
-import { latexWithoutComments } from "./latexSourceSyntax";
+import { maskLatexSource } from "./latexSourceSyntax";
 
 /**
  * Counter commands in a numbered list: `\setcounter{enumi}{25}` before the first item, or
@@ -41,6 +41,10 @@ const COUNTER_COMMAND =
 
 const VALUE = /^\s*\{\s*([+-]?\d+)\s*\}/u;
 
+// A conditional or a definition around a change decides whether, or when, it runs.
+const UNPROVED =
+  /\\(?:if(?!f(?![A-Za-z@]))[A-Za-z@]*|else|fi|unless|[egx]?def|let|(?:re)?newcommand|providecommand|(?:re)?newenvironment|(?:New|Renew|Provide|Declare)DocumentCommand|DeclareRobustCommand)(?![A-Za-z@])/u;
+
 /** What a run of source does to one counter: a value it sets, then what it adds after that. */
 export interface LatexCounterChange {
   readonly set: number | null;
@@ -49,14 +53,15 @@ export interface LatexCounterChange {
 
 /**
  * What `source` does to `counter`, read in order. Null when it does nothing to it; "unknown" when
- * a value is not a plain number. A deeper list's counter is not this list's: TeX resets it when
- * that list opens.
+ * a value is not a plain number or a conditional or definition stands with the change. Comments
+ * and literal text (`\verb`, verbatim) change nothing. A deeper list's counter is not this
+ * list's: TeX resets it when that list opens.
  */
 export function latexCounterChange(
   source: string,
   counter: string,
 ): LatexCounterChange | "unknown" | null {
-  const text = latexWithoutComments(source);
+  const text = maskLatexSource(source, { literals: true });
   let set: number | null = null;
   let add = 0;
   let changed = false;
@@ -77,6 +82,7 @@ export function latexCounterChange(
       add = 0;
     } else add += number;
   }
+  if (changed && UNPROVED.test(text)) return "unknown";
   return changed ? { set, add } : null;
 }
 

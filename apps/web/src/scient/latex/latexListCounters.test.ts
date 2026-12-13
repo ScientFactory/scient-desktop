@@ -224,3 +224,47 @@ describe("counter commands in numbered lists", () => {
     );
   });
 });
+
+describe("literal text and unproved branches", () => {
+  const items = (node: JSONContent): JSONContent[] =>
+    (node.type === "listItem" ? [node] : []).concat((node.content ?? []).flatMap(items));
+
+  it("never makes an item or a number from literal text or comments", () => {
+    const literal = exam(
+      "\\begin{questions}\n\\question Alpha \\verb|\\question[5]| here\n\\question Beta\n\\end{questions}",
+    );
+    const projection = expectNarrow(literal, "Beta", "Beta two");
+    expect(items(projection.content)).toHaveLength(2);
+    expect(items(projection.content).map((item) => item.attrs?.latexExamItem ?? null)).toEqual([
+      null,
+      null,
+    ]);
+    const listing = article(
+      "\\begin{enumerate}\n\\item Write \\verb|\\item x| and \\verb+\\setcounter{enumi}{9}+\n% \\setcounter{enumi}{5}\n\\item Next\n\\end{enumerate}",
+    );
+    const list = expectNarrow(listing, "Next", "Next one");
+    expect(items(list.content)).toHaveLength(2);
+    expect(steps(list.content)).toEqual([null, null]);
+    const verbatim = exam(
+      "\\begin{questions}\n\\question Alpha\n\\begin{verbatim}\n\\setcounter{question}{99}\n\\question[5] Shown\n\\end{verbatim}\n\\question Beta\n\\end{questions}",
+    );
+    const shown = projectLatexVisualDocument(verbatim).content;
+    expect(items(shown)).toHaveLength(2);
+    expect(steps(shown)).toEqual([null, null]);
+  });
+
+  it("leaves the numbers out after a change inside a conditional or a definition", () => {
+    for (const change of [
+      "\\ifprintanswers\\setcounter{question}{6}\\fi",
+      "\\newcommand{\\skipone}{\\stepcounter{question}}",
+    ]) {
+      const source = exam(
+        `\\begin{questions}\n\\question Alpha\n\n${change}\n\n\\question Beta\n\\end{questions}`,
+      );
+      const list = projectLatexVisualDocument(source).content.content![0]!;
+      expect(list.type, change).toBe("orderedList");
+      expect(list.attrs?.latexListNumbers, change).toBe("unknown");
+      expect(steps(list), change).toEqual([null, null]);
+    }
+  });
+});
