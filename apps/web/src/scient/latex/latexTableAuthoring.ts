@@ -15,11 +15,135 @@ export interface LatexTableColumn extends LatexSourceRange {
   right: boolean;
   background: string;
   justified: boolean;
+  /**
+   * The column comes from `*{n}{…}` or a `\newcolumntype` letter. Its range is
+   * that whole token, shared with its siblings, so it cannot be edited alone.
+   */
+  derived: boolean;
+}
+
+/** A `\newcolumntype` definition: its argument count and replacement spec. */
+export interface LatexTableColumnType {
+  args: number;
+  body: string;
+}
+
+/** Column letters the document defines with `\newcolumntype` (array package). */
+export function latexTableColumnTypes(preamble: string): Map<string, LatexTableColumnType> {
+  const types = new Map<string, LatexTableColumnType>();
+  for (const command of latexSourceCommands(preamble)) {
+    if (command.name !== "newcolumntype") continue;
+    const name = arg(preamble, command.to);
+    if (!name || !/^[A-Za-z]$/u.test(name.value.trim())) continue;
+    const count = arg(preamble, name.end, "[", "]");
+    const body = arg(preamble, count?.end ?? name.end);
+    if (!body) continue;
+    types.set(name.value.trim(), {
+      args: Math.min(9, Number(count?.value.trim() || "0") || 0),
+      body: body.value,
+    });
+  }
+  return types;
+}
+
+const BUILTIN_COLUMNS: Record<string, { args: string; alignment: LatexTableColumn["alignment"] }> =
+  {
+    l: { args: "", alignment: "left" },
+    c: { args: "", alignment: "center" },
+    r: { args: "", alignment: "right" },
+    X: { args: "", alignment: "left" },
+    p: { args: "m", alignment: "left" },
+    m: { args: "m", alignment: "left" },
+    b: { args: "m", alignment: "left" },
+    w: { args: "mm", alignment: "left" },
+    W: { args: "mm", alignment: "left" },
+    // siunitx numbers and units, dcolumn and revtex decimal columns: aligned on
+    // the decimal marker, shown centered.
+    S: { args: "o", alignment: "center" },
+    s: { args: "o", alignment: "center" },
+    D: { args: "mmm", alignment: "center" },
+    d: { args: "", alignment: "center" },
+    // tabulary paragraph columns.
+    L: { args: "", alignment: "left" },
+    C: { args: "", alignment: "center" },
+    R: { args: "", alignment: "right" },
+    J: { args: "", alignment: "left" },
+  };
+
+interface ColumnOrigin extends LatexSourceRange {
+  derived: boolean;
+}
+
+/**
+ * Expands `*{n}{…}` and defined letters. Each output character records the
+ * source range it came from, so columns map back to the written spec.
+ */
+function expandColumnSpec(
+  spec: string,
+  types: ReadonlyMap<string, LatexTableColumnType>,
+  depth = 0,
+): { text: string; origin: ColumnOrigin[] } | null {
+  let text = "";
+  const origin: ColumnOrigin[] = [];
+  const copy = (from: number, to: number) => {
+    text += spec.slice(from, to);
+    for (let at = from; at < to; at++) origin.push({ from: at, to: at + 1, derived: false });
+  };
+  for (let at = 0; at < spec.length;) {
+    const ch = spec[at]!;
+    if (ch === "{" || ch === "[") {
+      // Arguments and options are copied as written: their letters are not columns.
+      const group = arg(spec, at, ch, ch === "{" ? "}" : "]");
+      if (!group) return null;
+      copy(at, group.end);
+      at = group.end;
+    } else if (ch === "*") {
+      const count = arg(spec, at + 1);
+      const inner = count && arg(spec, count.end);
+      const times = count ? Number(count.value.trim()) : NaN;
+      if (!inner || !Number.isInteger(times) || times < 0 || times > 50 || depth > 4) return null;
+      const expanded = expandColumnSpec(inner.value, types, depth + 1);
+      if (!expanded) return null;
+      const range = { from: at, to: inner.end, derived: true };
+      for (let index = 0; index < times; index++) {
+        text += expanded.text;
+        for (let k = 0; k < expanded.text.length; k++) origin.push(range);
+      }
+      at = inner.end;
+    } else if (types.has(ch) && depth <= 4) {
+      const type = types.get(ch)!;
+      let end = at + 1;
+      let body = type.body;
+      for (let index = 1; index <= type.args; index++) {
+        const value = arg(spec, end);
+        if (!value) return null;
+        body = body.replaceAll(`#${index}`, value.value);
+        end = value.end;
+      }
+      const expanded = expandColumnSpec(body, types, depth + 1);
+      if (!expanded) return null;
+      text += expanded.text;
+      for (let k = 0; k < expanded.text.length; k++)
+        origin.push({ from: at, to: end, derived: true });
+      at = end;
+    } else {
+      copy(at, at + 1);
+      at++;
+    }
+  }
+  return { text, origin };
 }
 
 /** Keep column modifiers and separators as source, independently of the grid. */
-export function latexTableColumns(spec: string): LatexTableColumn[] | null {
+export function latexTableColumns(
+  written: string,
+  types: ReadonlyMap<string, LatexTableColumnType> = new Map(),
+): LatexTableColumn[] | null {
+  const expanded = expandColumnSpec(written, types);
+  if (!expanded) return null;
+  const spec = expanded.text;
   const columns: LatexTableColumn[] = [];
+  const positions: LatexSourceRange[] = [];
   let prefix = 0;
   for (let at = 0; at < spec.length;) {
     const ch = spec[at]!;
@@ -33,36 +157,56 @@ export function latexTableColumns(spec: string): LatexTableColumn[] | null {
       at = modifier.end;
       continue;
     }
-    if (!/[lcrXpmb]/u.test(ch)) return null;
-    const dimension = /[pmb]/u.test(ch) ? arg(spec, at + 1) : null;
-    if (/[pmb]/u.test(ch) && !dimension) return null;
-    const from = at,
-      to = dimension?.end ?? at + 1;
+    if (!/[A-Za-z]/u.test(ch)) return null;
+    const builtin = BUILTIN_COLUMNS[ch];
+    const values: string[] = [];
+    let to = at + 1;
+    // An unknown letter is one column; it takes the brace groups written after it.
+    for (const kind of builtin?.args ?? "m".repeat(9)) {
+      const value = kind === "o" ? arg(spec, to, "[", "]") : arg(spec, to);
+      if (!value) {
+        if (kind === "m" && builtin) return null;
+        if (kind === "m") break;
+        continue;
+      }
+      values.push(value.value);
+      to = value.end;
+    }
+    const from = at;
     const before = spec.slice(prefix, at);
     const color = /\\columncolor\s*\{([^{}]+)\}/u.exec(before)?.[1] ?? "";
+    const declared = /[wW]/u.test(ch) ? values[0]?.trim() : "";
+    const first = expanded.origin[from]!,
+      last = expanded.origin[to - 1]!;
     columns.push({
-      from,
-      to,
-      kind: ch,
-      width: dimension?.value ?? "",
+      from: first.from,
+      to: last.to,
+      kind: builtin ? ch : "?",
+      width: /[pmb]/u.test(ch) ? (values[0] ?? "") : /[wW]/u.test(ch) ? (values[1] ?? "") : "",
       background: color,
       justified:
-        /[Xpmb]/u.test(ch) &&
+        /[XpmbJ]/u.test(ch) &&
         !/\\(?:centering|raggedleft|raggedright|RaggedLeft|RaggedRight)\b/u.test(before),
       alignment:
-        ch === "c" || /\\centering\b/u.test(before)
+        declared === "c" || /\\centering\b/u.test(before)
           ? "center"
-          : ch === "r" || /\\raggedleft\b/u.test(before)
+          : declared === "r" || /\\raggedleft\b/u.test(before)
             ? "right"
-            : "left",
+            : declared === "l"
+              ? "left"
+              : (builtin?.alignment ?? "left"),
       left: before.includes("|"),
       right: false,
+      derived: first.derived || last.derived,
     });
+    positions.push({ from, to });
     prefix = to;
     at = to;
   }
   columns.forEach((column, index) => {
-    column.right = spec.slice(column.to, columns[index + 1]?.from ?? spec.length).includes("|");
+    column.right = spec
+      .slice(positions[index]!.to, positions[index + 1]?.from ?? spec.length)
+      .includes("|");
   });
   return columns.length ? columns : null;
 }
@@ -536,6 +680,8 @@ export function editLatexTable(
   if (action.kind === "column") {
     const column = columns[bounds.firstColumn];
     if (!column) return fail("Choose a column first.");
+    if (column.derived || !/^[lcrXpmb]$/u.test(column.kind))
+      return fail("This column's type is defined in the document. Change it in Source.");
     if (action.wrapping === "flexible" && shape.environment !== "tabularx")
       return fail("Flexible columns need a Fit page table.");
     if (
@@ -698,7 +844,7 @@ export function editLatexTable(
         );
       }
     } else {
-      if (/[<>@!]/u.test(shape.spec.value))
+      if (/[<>@!]/u.test(shape.spec.value) || columns.some((column) => column.derived))
         return fail(
           "This column specification has custom modifiers. Its content and widths remain editable.",
         );

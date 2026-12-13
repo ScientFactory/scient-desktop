@@ -28,6 +28,7 @@ import {
 import { setLatexEnvironmentOption } from "./latexObjectProperties";
 import {
   latexTableColumns,
+  latexTableColumnTypes,
   latexTableWrapper,
   latexTableRowPrefix,
   latexTableRowTerminator,
@@ -172,6 +173,7 @@ interface LatexVisualSetup {
   readonly colors: Record<string, string>;
   readonly math: ReturnType<typeof latexDocumentMathSetup>;
   readonly declarations: ReturnType<typeof latexEnvironmentDeclarations>;
+  readonly tableColumnTypes: ReturnType<typeof latexTableColumnTypes>;
 }
 
 // Keyed by an owned preamble copy; `characters` is its JSON-escaped length.
@@ -201,6 +203,7 @@ function visualSetup(source: string): LatexVisualSetup {
     colors: latexDocumentColors(input),
     math: latexDocumentMathSetup(input),
     declarations: latexEnvironmentDeclarations(input),
+    tableColumnTypes: latexTableColumnTypes(input),
   };
   if (key !== undefined && key.length <= 131072) {
     visualSetups.set(input, { preamble: input, characters: key.length, setup });
@@ -2374,8 +2377,12 @@ function tabularBody(source: string): TabularBody | null {
 }
 
 /* Source parsing, presentation and editing use the same column grammar. */
-function tableAlignments(columnSpec: string, width: number): TableAlignment[] {
-  const columns = latexTableColumns(columnSpec);
+function tableAlignments(
+  columnSpec: string,
+  width: number,
+  types?: ReturnType<typeof latexTableColumnTypes>,
+): TableAlignment[] {
+  const columns = latexTableColumns(columnSpec, types);
   return Array.from({ length: width }, (_, index) => columns?.[index]?.alignment ?? "left");
 }
 
@@ -2419,12 +2426,16 @@ export function latexVisualTablePresentation(source: string, rootSource = "") {
   ].at(-1)?.[1];
   const size = declaredSize ?? "normalsize";
   const spec = body?.columnSpec ?? "";
-  const columns = latexTableColumns(spec) ?? [];
+  const columns =
+    latexTableColumns(
+      spec,
+      latexTableColumnTypes(rootSource.slice(0, latexPreambleEnd(rootSource))),
+    ) ?? [];
   const columnWidths = columns.map((column) =>
-    "pmb".includes(column.kind) ? latexLengthInches(column.width) : null,
+    "pmbwW".includes(column.kind) ? latexLengthInches(column.width) : null,
   );
   const columnKinds = columns.map((column) =>
-    "pmb".includes(column.kind) ? "fixed" : column.kind === "X" ? "flexible" : "natural",
+    "pmbwW".includes(column.kind) ? "fixed" : column.kind === "X" ? "flexible" : "natural",
   );
   const caption = commandArgumentRange(source, "caption");
   const relativeWidth =
@@ -2736,9 +2747,10 @@ export function latexTableSelectionBounds(
 function parseSpannedTable(
   body: NonNullable<ReturnType<typeof tabularBody>>,
   documentColors: Record<string, string>,
+  types?: ReturnType<typeof latexTableColumnTypes>,
 ) {
-  const columns = latexTableColumns(body.columnSpec);
-  if (!columns || body.columnSpec.includes("||")) return null;
+  const columns = latexTableColumns(body.columnSpec, types);
+  if (!columns) return null;
   const width = columns.length;
   const slices = splitTable(body.source, "row");
   const count = slices.filter((slice) => {
@@ -3068,7 +3080,7 @@ function parseTablePreview(
     /\\(?:multicolumn|multirow|rowcolor|cellcolor|cline|cmidrule|morecmidrules|addlinespace|specialrule|hhline|noalign|arrayrulecolor)\b|\\(?:toprule|midrule|bottomrule)\s*\[/u.test(
       body.source,
     ) || /\\columncolor\b/u.test(body.columnSpec);
-  let spanned = needsSpans ? parseSpannedTable(body, setup.colors) : null;
+  let spanned = needsSpans ? parseSpannedTable(body, setup.colors, setup.tableColumnTypes) : null;
   if (needsSpans && !spanned) return null;
   const plainRows = spanned
     ? null
@@ -3108,7 +3120,7 @@ function parseTablePreview(
         row.rows.length === plainRows[0]!.rows.length && row.ranges.every((cell) => cell !== null),
     )
   )
-    spanned = parseSpannedTable(body, setup.colors);
+    spanned = parseSpannedTable(body, setup.colors, setup.tableColumnTypes);
   const parsedRows = spanned?.parsedRows ?? plainRows!;
   const rows = parsedRows.map((row) => row.rows);
   const width = Math.max(0, ...rows.map((row) => row.length));
@@ -3163,7 +3175,7 @@ function parseTablePreview(
       cellRanges: editable ? parsedRows.map((row) => row.ranges) : null,
       rowIds: rows.map((_, index) => `table-row-${index}`),
       columnIds: Array.from({ length: width }, (_, index) => `table-column-${index}`),
-      columnAlignments: tableAlignments(body.columnSpec, width),
+      columnAlignments: tableAlignments(body.columnSpec, width, setup.tableColumnTypes),
       tableStyle,
       tableKind,
       hasHeader,

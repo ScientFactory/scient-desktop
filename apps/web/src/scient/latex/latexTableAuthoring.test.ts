@@ -363,3 +363,87 @@ describe("wrappers around the grid", () => {
     expect(table?.attrs?.raw ?? "").not.toContain("See the notes.");
   });
 });
+
+describe("column specifications", () => {
+  const preamble = [
+    "\\usepackage{array,siunitx,dcolumn,tabularx}",
+    "\\newcolumntype{P}[1]{>{\\centering\\arraybackslash}p{#1}}",
+    "\\newcolumntype{Y}{>{\\raggedleft\\arraybackslash}X}",
+  ].join("\n");
+  const specs = [
+    ["siunitx S with options", "lS[table-format=2.1]", ["left", "center"]],
+    ["siunitx s", "ls", ["left", "center"]],
+    ["a repeated column", "l*{1}{r}", ["left", "right"]],
+    ["@ and ! separators", "@{}l!{\\vrule width 1pt}c@{}", ["left", "center"]],
+    ["> and < decorations", ">{\\bfseries}l<{\\,\\%}r", ["left", "right"]],
+    ["double rules", "||l||c||", ["left", "center"]],
+    ["fixed widths", "p{3cm}m{.3\\linewidth}", ["left", "left"]],
+    ["array w columns", "w{c}{2cm}W{r}{1in}", ["center", "right"]],
+    ["dcolumn D", "lD{.}{.}{2}", ["left", "center"]],
+    ["revtex d", "ld", ["left", "center"]],
+    ["\\newcolumntype letters", "P{2cm}Y", ["center", "right"]],
+  ] as const;
+  it.each(specs)("opens %s with aligned, editable cells", (_name, spec, alignments) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const environment = spec.includes("Y") ? "tabularx}{\\linewidth" : "tabular";
+      const body = [
+        `\\begin{${environment}}{${spec}}`,
+        "Dose & 12.5\\\\",
+        "Low  & 3.0\\\\",
+        `\\end{${environment.split("}")[0]}}`,
+      ].join(eol);
+      const source = document(body, preamble, eol);
+      const { table } = open(source);
+      expect(table.attrs?.columnAlignments).toEqual(alignments);
+      expect(typeInCell(source, 1, 1)).toBe(source.replace("3.0", "3.0X"));
+      expect(typeInCell(source, 0, 0)).toBe(source.replace("Dose", "DoseX"));
+      expect(control(source, { kind: "row", operation: "insert-after" })).toBe(
+        source.replace(`12.5\\\\${eol}`, `12.5\\\\${eol} & \\\\${eol}`),
+      );
+    }
+  });
+
+  it("refuses column changes that would rewrite a repeated or defined column", () => {
+    for (const spec of ["*{2}{c}", "P{2cm}l"]) {
+      const source = document(`\\begin{tabular}{${spec}}\nA & B\\\\\n\\end{tabular}`, preamble);
+      const raw = String(open(source).table.attrs!.raw);
+      const bounds = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 };
+      // A defined letter is one written token: a new column can go beside it.
+      if (spec.startsWith("*"))
+        expect(
+          editLatexTable(raw, bounds, { kind: "column-structure", operation: "insert-after" }),
+        ).toHaveProperty("error");
+      expect(
+        editLatexTable(raw, bounds, {
+          kind: "column",
+          alignment: "right",
+          width: "",
+          wrapping: "natural",
+        }),
+      ).toHaveProperty("error");
+    }
+  });
+
+  it("adds a column next to an S column with only the new letter and separators", () => {
+    const source = document(
+      "\\begin{tabular}{lS[table-format=2.1]}\nA & 12.5\\\\\n\\end{tabular}",
+      preamble,
+    );
+    expect(
+      control(
+        source,
+        { kind: "column-structure", operation: "insert-after" },
+        {
+          firstRow: 0,
+          lastRow: 0,
+          firstColumn: 1,
+          lastColumn: 1,
+        },
+      ),
+    ).toBe(
+      source
+        .replace("{lS[table-format=2.1]}", "{lS[table-format=2.1]l}")
+        .replace("12.5\\\\", "12.5 & \\\\"),
+    );
+  });
+});
