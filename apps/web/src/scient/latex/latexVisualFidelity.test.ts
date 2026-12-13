@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
 import {
   applyLatexVisualDocumentChange,
@@ -9,6 +10,7 @@ import {
   latexFootnoteSource,
   latexInlineCommandSource,
   latexReferenceRetargetable,
+  latexSourceEditKeepsLocks,
   latexTableInlineContent,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
@@ -1320,6 +1322,27 @@ describe("figures whose caption has maths, references or citations", () => {
         body.replace("\\includegraphics{new}", "\\includegraphics[width=3cm]{new}"),
         graphicx,
       ),
+    );
+  });
+
+  it("refuses a label rename that would write inside a read-only caption", () => {
+    // The review's probe: the caption is locked, so its \\ref may not change either.
+    const original = document(
+      "\\section{T}\\label{a}\n\n\\begin{figure}\n\\includegraphics{f}\n\\caption{\\mystery{x} and \\ref{a}.}\n\\end{figure}",
+      graphicx,
+    );
+    const renamed = renameLatexLabel(original, "a", "b");
+    if ("error" in renamed) throw new Error(renamed.error);
+    expect(renamed.edit.patches).toHaveLength(2);
+    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(original), renamed.edit)).toBe(
+      false,
+    );
+    // An editable caption's reference is renamed with the label.
+    const editable = original.replace("\\mystery{x}", "$x$");
+    const allowed = renameLatexLabel(editable, "a", "b");
+    if ("error" in allowed) throw new Error(allowed.error);
+    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(editable), allowed.edit)).toBe(
+      true,
     );
   });
 

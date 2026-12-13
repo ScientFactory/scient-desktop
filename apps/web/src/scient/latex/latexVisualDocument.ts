@@ -12321,11 +12321,34 @@ function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
       definitions += `${block.source}\u0000`;
       return [whole];
     }
-    return (
-      blockLockedSpans(block, setups[index]!, definitions) ??
-      blockCopySpans(block, lockedAtoms) ?? [whole]
-    );
+    return [
+      ...(blockLockedSpans(block, setups[index]!, definitions) ??
+        blockCopySpans(block, lockedAtoms) ?? [whole]),
+      ...lockedCaptionSpans(block),
+    ];
   });
+}
+
+/** A figure caption shown read-only is locked for every edit route, label renames included. */
+function lockedCaptionSpans(block: LatexVisualSourceBlock): LatexLockedSpan[] {
+  const { node } = block;
+  if (
+    node.type !== "latexRichPreview" ||
+    node.attrs?.kind !== "figure" ||
+    !node.attrs.sourceMeta?.captionLocked
+  )
+    return [];
+  const caption = commandFullRange(block.source, "caption");
+  const range = caption ?? { from: 0, to: block.source.length };
+  return [
+    {
+      from: block.from + range.from,
+      to: block.from + range.to,
+      raw: block.source.slice(range.from, range.to),
+      word: false,
+      open: [],
+    },
+  ];
 }
 
 /**
