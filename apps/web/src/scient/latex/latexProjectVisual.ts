@@ -13,7 +13,6 @@ import {
   latexDocumentBoundary,
   latexLoopEnd,
   latexOpensConditional,
-  latexPreambleEnd,
   latexUncertainLiterals,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -50,9 +49,9 @@ export interface VisualProjectDocument {
    */
   incomplete: boolean;
   /**
-   * A file read shows a sign that how TeX finds inputs was changed: a search path, an
-   * `\includeonly` other than the root's own, a stray `\fi`, or a command that redefines,
-   * patches or aliases an include. No include of the project is then proved.
+   * A file read shows a sign that how TeX finds inputs was changed: a search path, a stray
+   * `\fi`, or a command that redefines, patches or aliases an include. No include of the project
+   * is then proved.
    */
   changesIncludes: boolean;
   errors: string[];
@@ -104,7 +103,6 @@ const INCLUDE_COMMANDS = new Set([
 // The include commands and the kernel's steps between them and the file TeX opens.
 const INCLUDE_MACHINERY = [
   ...INCLUDE_COMMANDS,
-  "includeonly",
   "InputIfFileExists",
   "IfFileExists",
   "@input",
@@ -159,7 +157,6 @@ const INSPECTED = new Set([
   "or",
   "end",
   "endinput",
-  "includeonly",
 ]);
 const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
 
@@ -244,7 +241,6 @@ export function assembleVisualProject(
     entry ? resolveLatexPath(rootDirectory, entry) : rootDirectory;
   const visited = new Set<string>();
   const absent = new Set<string>();
-  let includeOnly: Set<string> | null = null;
   // TeX may already have read text Visual did not, or stopped where Visual cannot tell: what
   // that text did to later includes is not known, so none is proved.
   let unread = false;
@@ -358,8 +354,6 @@ export function assembleVisualProject(
     const clean = maskLatexSource(source, { literals: true, opaqueEnvironments: ["comment"] });
     if (REWIRING.test(clean)) result.changesIncludes = true;
     if (UNFOLLOWED.test(clean)) result.incomplete = unread = true;
-    // Only the root's own preamble may choose the chapters `\include` reads.
-    const preamble = path === root && !options.locked ? latexPreambleEnd(source) : -1;
     let start = 0,
       end = source.length;
     if (subfile) {
@@ -461,15 +455,6 @@ export function assembleVisualProject(
         end = at;
         break;
       }
-      if (name === "includeonly") {
-        const args = /^\s*\{([^{}\\]*)\}/u.exec(rest);
-        if (at < preamble && depth === 0 && conditions.length === 0 && !includeOnly && args)
-          includeOnly = new Set(
-            args[1]!.split(",").map((item) => item.trim().replace(/\.tex$/u, "")),
-          );
-        else result.changesIncludes = true;
-        continue;
-      }
       if (!INCLUDE_COMMANDS.has(name)) continue;
       // `\input@path`, read with `@` as a letter: a sign found above.
       if (name === "input" && rest.startsWith("@")) continue;
@@ -529,19 +514,6 @@ export function assembleVisualProject(
         }
         nextImports = [`${current}${extension}`, ...imports];
         target = `${current}${extension}${target}`;
-      }
-      if (
-        pageBreak &&
-        includeOnly &&
-        !includeOnly.has(target.replace(/\.tex$/u, "")) &&
-        !includeOnly.has(target)
-      ) {
-        // LaTeX compares the name \include is given, with its import path. An excluded
-        // \include still ends the page; its file is not read.
-        append(source.slice(cursor, at), path, cursor, occurrence);
-        cursor = after + consumed;
-        append("\n\\clearpage\n", null, 0, occurrence);
-        continue;
       }
       const bases = nextImports.length
         ? [

@@ -475,13 +475,7 @@ export function visualProjectContext(
         }),
         { ...options, directories },
       );
-      // Its `\includeonly` does not apply to the subfile Visual shows.
-      if (
-        setup.changesIncludes ||
-        setup.incomplete ||
-        setup.errors.length > 0 ||
-        /\\includeonly(?![A-Za-z@])/u.test(maskLatexSource(setup.source, { literals: true }))
-      )
+      if (setup.changesIncludes || setup.incomplete || setup.errors.length > 0)
         changesIncludes = true;
       for (const path of setup.paths) if (path !== setupPath) paths.add(path);
       for (const path of setup.missing) missing.add(path);

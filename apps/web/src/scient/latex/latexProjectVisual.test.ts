@@ -951,15 +951,15 @@ describe("include resolution as TeX reads it", () => {
     expect(known.paths).toEqual(["main.tex", "x/b.tex", "x/a.tex"]);
   });
 
-  it("filters \\includefrom by the name LaTeX is given, its import path included", () => {
-    const included = (only: string) =>
-      assemble("main.tex", {
+  it("follows \\includefrom through its import path whatever \\includeonly prints", () => {
+    for (const only of ["a", "x/a"]) {
+      const { assembled } = assemble("main.tex", {
         "main.tex": `\\documentclass{book}\n\\usepackage{import}\n\\includeonly{${only}}\n\\begin{document}\n\\includefrom{x/}{a}\n\\end{document}`,
-        "x/a.tex": "Wrong.\n",
-      }).assembled;
-    expect(included("a").source).not.toContain("Wrong.");
-    expect(included("a").paths).toEqual(["main.tex"]);
-    expect(included("x/a").source).toContain("Wrong.");
+        "x/a.tex": "Chapter.\n",
+      });
+      expect(assembled.source).toContain("Chapter.");
+      expect(assembled.paths).toEqual(["main.tex", "x/a.tex"]);
+    }
   });
 
   it("reads a subfile's inputs from where TeX runs, not a doubled subfile path", () => {
@@ -1175,13 +1175,19 @@ describe("include resolution as TeX reads it", () => {
           "flags.sty": "\\newif\\ifblank\n",
         }),
       );
-    // 3. A selection inside a condition or a package, and a package that replaces \input.
+    // 3. A package that replaces \input or \include, or a class that sets the search path.
+    // (`\includeonly` only chooses what is printed: the file `\include` names is the same.)
     for (const [preamble, body, notes] of [
-      ["\\iftrue\\includeonly{b}\\fi", "\\include{a}", ""],
-      ["\\usepackage{notes}", "\\include{a}", "\\includeonly{b}\n"],
       ["\\usepackage{notes}", "\\input{a}", "\\renewcommand{\\input}[1]{}\n"],
+      ["\\usepackage{notes}", "\\include{a}", "\\renewcommand{\\include}[1]{\\input{shared/#1}}\n"],
     ] as const)
       locked(opened("main.tex", { "main.tex": article(preamble, body), "notes.sty": notes }));
+    locked(
+      opened("main.tex", {
+        "main.tex": article("", "\\input{a}").replace("{article}", "{thesis}"),
+        "thesis.cls": "\\LoadClass{article}\n\\def\\input@path{{shared/}}\n",
+      }),
+    );
     // 8. A document ended inside an input ends for its parents too.
     const ended = opened("main.tex", {
       "main.tex": article("", "\\input{finish}\n\\input{a}"),
@@ -1206,11 +1212,7 @@ describe("include resolution as TeX reads it", () => {
         { "chapters/intro.tex": "Intro.\n" },
         "chapters/intro.tex",
       ],
-      [
-        article("\\includeonly{a}", "\\include{a}\n\\include{b}"),
-        { "a.tex": "Intro.\n", "b.tex": "Other.\n" },
-        "a.tex",
-      ],
+      [article("\\includeonly{a}", "\\include{a}"), { "a.tex": "Intro.\n" }, "a.tex"],
       [
         article("\\usepackage{subfiles}", "\\subfile{part}"),
         {
@@ -1423,18 +1425,25 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.source).toBe(root);
   });
 
-  it("respects \\includeonly with or without .tex and keeps the page break of an excluded include", () => {
-    const { assembled } = assemble("main.tex", {
-      "main.tex":
-        "\\documentclass{book}\n\\includeonly{one.tex,three}\n\\begin{document}\n\\include{one}\n\\include{two}\n\\include{three}\n\\end{document}",
-      "one.tex": "One.\n",
-      "two.tex": "Two.\n",
-      "three.tex": "Three.\n",
-    });
-    expect(assembled.source).toContain("One.");
-    expect(assembled.source).not.toContain("Two.");
-    expect(assembled.source).toContain("Three.");
-    expect(assembled.paths).toEqual(["main.tex", "one.tex", "three.tex"]);
+  it("follows every \\include whatever \\includeonly prints, in a condition or a package", () => {
+    // \includeonly chooses what is typeset, never which file \include names.
+    for (const [preamble, notes] of [
+      ["\\includeonly{one.tex,three}", ""],
+      ["\\newif\\ifdefineChapter\n\\ifdefineChapter\n\\includeonly{three}\n\\fi", ""],
+      ["\\iftrue\\includeonly{two}\\fi", ""],
+      ["\\usepackage{notes}", "\\includeonly{two}\n"],
+    ] as const) {
+      const { assembled } = assemble("main.tex", {
+        "main.tex": `\\documentclass{book}\n${preamble}\n\\begin{document}\n\\include{one}\n\\include{two}\n\\include{three}\n\\end{document}`,
+        "notes.sty": notes,
+        "one.tex": "One.\n",
+        "two.tex": "Two.\n",
+        "three.tex": "Three.\n",
+      });
+      expect(assembled.source).toMatch(/One\.[\s\S]*Two\.[\s\S]*Three\./u);
+      expect(assembled.paths).toEqual(["main.tex", "one.tex", "two.tex", "three.tex"]);
+      expect(assembled.changesIncludes).toBe(false);
+    }
   });
 
   it("does not treat an include inside a macro definition as read there", () => {
