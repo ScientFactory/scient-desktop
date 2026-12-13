@@ -1,7 +1,11 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import { latexExamItemAttributes, latexExamListAttributes } from "./latexExamLists";
+import {
+  latexExamItemAttributes,
+  latexExamItemFromElement,
+  latexExamListAttributes,
+} from "./latexExamLists";
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
 import { visualProjectContext } from "./latexProjectContext";
 
@@ -112,14 +116,14 @@ describe("exam questions, parts and choices", () => {
       { kind: "choices", style: "upper-alpha", prefix: "", suffix: "." },
     ]);
     expect(items(projection.content).map((item) => item.attrs?.latexExamItem ?? null)).toEqual([
-      { points: "(10 points)" },
-      { points: "(4 points)" },
-      { points: "(1 point)" },
+      { points: "(10 points)", opening: "\\question[10]" },
+      { points: "(4 points)", opening: "\\part[4]" },
+      { points: "(1 point)", opening: "\\part[1]" },
       null,
       null,
-      { points: "(5 points)" },
+      { points: "(5 points)", opening: "\\question[5]" },
       null,
-      { correct: true },
+      { correct: true, opening: "\\CorrectChoice" },
     ]);
     expect(latexExamListAttributes(lists(projection.content)[1]!.attrs?.latexExamList)).toEqual({
       "data-latex-exam-list": "parts",
@@ -168,7 +172,7 @@ describe("exam questions, parts and choices", () => {
     expect(applyLatexVisualDocumentChange(source, projection, next)).toBeNull();
   });
 
-  it("refuses to move a part with points where its points would be lost", () => {
+  it("moves a part to the question level with its points, changing only its command", () => {
     const source = exam(SAMPLE);
     const projection = projectLatexVisualDocument(source);
     const next = structuredClone(projection.content);
@@ -178,7 +182,101 @@ describe("exam questions, parts and choices", () => {
     // Shift-Tab on "Find all critical points": the part becomes a question of its own.
     const [moved] = parts.content!.splice(0, 1);
     questions.content!.splice(1, 0, moved!);
-    expect(applyLatexVisualDocumentChange(source, projection, next)).toBeNull();
+    expect(applyLatexVisualDocumentChange(source, projection, next)?.source).toBe(
+      source
+        .replace("  \\part[4] Find all critical points.\n", "")
+        .replace("\\end{parts}\n", "\\end{parts}\n\\question[4] Find all critical points.\n  "),
+    );
+  });
+
+  const listOf = (content: JSONContent, at = 0) => lists(content)[at]!;
+  const apply = (source: string, edit: (content: JSONContent) => void) => {
+    const projection = projectLatexVisualDocument(source);
+    const next = structuredClone(projection.content);
+    edit(next);
+    return applyLatexVisualDocumentChange(source, projection, next)?.source ?? null;
+  };
+
+  it("writes a reorder of items that differ only in their openings", () => {
+    for (const first of ["\\titledquestion{Design} Same", "\\bonusquestion Same"]) {
+      const source = exam(`\\begin{questions}\n${first}\n\\question Same\n\\end{questions}`);
+      expect(apply(source, (content) => listOf(content).content!.reverse())).toBe(
+        exam(`\\begin{questions}\n\\question Same\n${first}\n\\end{questions}`),
+      );
+    }
+  });
+
+  it("restores a cut item's opening where it is pasted", () => {
+    const pasted = (source: string, at: number, list = 0) =>
+      apply(source, (content) => {
+        const items = listOf(content, list).content!;
+        const [cut] = items.splice(1, 1);
+        // A paste reads back what a copy carries: the item's opening and correct mark.
+        const element = {
+          getAttribute: (name: string) =>
+            latexExamItemAttributes(cut!.attrs?.latexExamItem)[name] ?? null,
+          hasAttribute: (name: string) =>
+            name in latexExamItemAttributes(cut!.attrs?.latexExamItem),
+        } as unknown as HTMLElement;
+        items.splice(at, 0, {
+          type: "listItem",
+          attrs: { latexExamItem: latexExamItemFromElement(element) },
+          content: cut!.content,
+        });
+      });
+    const choices = exam(
+      "\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice One\n\\CorrectChoice Beta\n\\choice Gamma\n\\end{choices}\n\\end{questions}",
+    );
+    expect(pasted(choices, 2, 1)).toBe(
+      choices.replace(
+        "\\CorrectChoice Beta\n\\choice Gamma\n",
+        "\\choice Gamma\n\\CorrectChoice Beta\n",
+      ),
+    );
+    const questions = exam(
+      "\\begin{questions}\n\\question Alpha\n\\bonustitledquestion{Design}[5] Beta\n\\question Gamma\n\\end{questions}",
+    );
+    expect(pasted(questions, 2)).toBe(
+      questions.replace(
+        "\\bonustitledquestion{Design}[5] Beta\n\\question Gamma\n",
+        "\\question Gamma\n\\bonustitledquestion{Design}[5] Beta\n",
+      ),
+    );
+  });
+
+  it("changes only an item's command when it moves a level, comments included", () => {
+    const source = exam(
+      "\\begin{questions}\n\\question One\n\\begin{parts}\n\\part Uno\n\\part Two% KEEP\n\\end{parts}\n\\end{questions}",
+    );
+    // Shift-Tab on the last part: it becomes the next question.
+    expect(
+      apply(source, (content) => {
+        const questions = listOf(content);
+        const parts = listOf(content, 1);
+        const [moved] = parts.content!.splice(1, 1);
+        questions.content!.push(moved!);
+      }),
+    ).toBe(
+      source
+        .replace("\\part Two% KEEP\n", "")
+        .replace("\\end{parts}\n", "\\end{parts}\n\\question Two% KEEP\n"),
+    );
+    // Tab on a question with a comment: it joins the parts before it.
+    const flat = exam(
+      "\\begin{questions}\n\\question One\n\\begin{parts}\n\\part Uno\n\\end{parts}\n\\bonusquestion[2] Two% KEEP\n\\end{questions}",
+    );
+    expect(
+      apply(flat, (content) => {
+        const questions = listOf(content);
+        const parts = listOf(content, 1);
+        const [moved] = questions.content!.splice(1, 1);
+        parts.content!.push(moved!);
+      }),
+    ).toBe(
+      flat
+        .replace("\\bonusquestion[2] Two% KEEP\n", "")
+        .replace("\\part Uno\n", "\\part Uno\n\\bonuspart[2] Two% KEEP\n"),
+    );
   });
 
   it("gives an item that opens with a formula an empty first line that writes nothing", () => {
@@ -207,8 +305,8 @@ describe("exam questions, parts and choices", () => {
     expect(raws(projection.content)).toEqual([]);
     expect(pieces(projection.content)).toEqual(["\\uplevel{Read this first.}"]);
     expect(items(projection.content).map((item) => item.attrs?.latexExamItem ?? null)).toEqual([
-      { points: "(3 points)" },
-      { points: "[2 \\half]" },
+      { points: "(3 points)", opening: "\\titledquestion{Warm-up}[3]" },
+      { points: "[2 \\half]", opening: "\\question[2 \\half]" },
       null,
     ]);
     expectNarrow(source, "Why?", "How?");
@@ -228,7 +326,10 @@ describe("exam questions, parts and choices", () => {
       { kind: "subparts", style: "decimal", prefix: "", suffix: "." },
       { kind: "choices", style: null, prefix: "", suffix: "" },
     ]);
-    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({
+      points: "[10]",
+      opening: "\\question[10]",
+    });
   });
 
   it("reads a class built on exam, and one it cannot read without guessing labels", () => {
@@ -247,7 +348,10 @@ describe("exam questions, parts and choices", () => {
     const unread = projectLatexVisualDocument(exam(SAMPLE, "", "", "examjh"));
     expect(raws(unread.content)).toEqual([]);
     expect(lists(unread.content)[0]!.attrs?.latexExamList.style).toBeNull();
-    expect(items(unread.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+    expect(items(unread.content)[0]!.attrs?.latexExamItem).toEqual({
+      points: "[10]",
+      opening: "\\question[10]",
+    });
   });
 
   it("reads the labels and point settings of a local class built on exam", () => {
@@ -269,7 +373,10 @@ describe("exam questions, parts and choices", () => {
       suffix: ")",
       answers: true,
     });
-    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({
+      points: "[10]",
+      opening: "\\question[10]",
+    });
   });
 
   it("keeps what a local class may change unknown instead of the class's default", () => {

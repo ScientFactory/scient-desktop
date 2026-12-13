@@ -417,7 +417,11 @@ import {
 import { positionEquationNumbers } from "./mathEquationNumbers";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
-import { latexExamItemAttributes, latexExamListAttributes } from "./latexExamLists";
+import {
+  latexExamItemAttributes,
+  latexExamItemFromElement,
+  latexExamListAttributes,
+} from "./latexExamLists";
 import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
@@ -615,6 +619,7 @@ const LatexSourceAttributes = Extension.create({
             default: null,
             // A new item made by splitting one has no points or correct answer of its own.
             keepOnSplit: false,
+            parseHTML: latexExamItemFromElement,
             renderHTML: (attributes: Record<string, unknown>) =>
               latexExamItemAttributes(attributes.latexExamItem),
           },

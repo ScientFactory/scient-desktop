@@ -132,6 +132,8 @@ import {
   latexExamItemOpening,
   latexExamListCounter,
   latexExamListOpening,
+  latexExamOpeningIdentity,
+  latexExamOpeningIn,
   latexExamSetup,
   type LatexExamItem,
 } from "./latexExamLists";
@@ -10261,7 +10263,13 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
                   : key === "latexExamList"
                     ? (value as { kind?: unknown } | null)?.kind
                     : key === "latexExamItem" && value
-                      ? { ...(value as object), points: undefined }
+                      ? {
+                          ...(value as object),
+                          points: undefined,
+                          opening: latexExamOpeningIdentity(
+                            (value as { opening?: unknown }).opening,
+                          ),
+                        }
                       : node.type === "latexInlineCommand" &&
                           node.attrs?.name === "footnote" &&
                           key === "argument"
@@ -11552,12 +11560,40 @@ export function latexAuthoredHeadingSource(node: JSONContent): string | null {
 }
 
 /**
+ * The authored bytes of an exam item moved in whole from another list, with its command as this
+ * list writes it (`\part` as `\question`); null when the item changed or this list has no
+ * such item.
+ */
+function examItemMovedWhole(
+  authored: string,
+  environment: string,
+  item: JSONContent,
+  eol: string,
+): string | null {
+  const command = /^\\[A-Za-z]+/u.exec(authored)?.[0];
+  const written = command ? latexExamOpeningIn(command, environment) : null;
+  if (written === null) return null;
+  const moved = written + authored.slice(command!.length);
+  const raw = `\\begin{${environment}}${eol}${moved}\\end{${environment}}`;
+  const read = parseList(raw, 0, visualSetup(raw))?.content;
+  return read?.length === 1 && latexVisualNodeSignature(read[0]!) === latexVisualNodeSignature(item)
+    ? moved
+    : null;
+}
+
+/**
  * `\item ` or, for an item with its own marker, `\item[marker] ` from its authored bytes. An
  * exam list's new item gets its own command (`\question `); a marker has no place there.
  */
 function authoredItemPrefix(item: JSONContent, environment: string): string | null {
   const marker = item.attrs?.sourceMeta?.itemSource;
   const exam = latexExamItemCommand(environment);
+  // An exam item keeps its own opening, as this list writes it.
+  const opening: unknown = item.attrs?.latexExamItem?.opening;
+  if (exam && typeof opening === "string") {
+    const written = latexExamOpeningIn(opening, environment);
+    return written === null || typeof marker === "string" ? null : `${written} `;
+  }
   if (exam) return typeof marker === "string" ? null : `${exam} `;
   return typeof marker === "string" ? `\\item[${marker}] ` : "\\item ";
 }
@@ -11661,8 +11697,22 @@ function serializeLosslessList(
     // An item moved in from another list keeps its own marker; a copy of a
     // marked item (a split) cannot tell which part keeps it.
     if (copied && typeof item.attrs?.sourceMeta?.itemSource === "string") return null;
+    // An exam item moved in whole keeps its bytes; only its command changes with the level.
+    if (exam && !range && typeof authored === "string") {
+      const kept = examItemMovedWhole(authored, meta.environment, item, eol);
+      if (kept !== null) {
+        values.push(kept);
+        continue;
+      }
+    }
     // An exam item's points, title or correct choice cannot be written as another item.
-    if (!range && !copied && typeof authored === "string" && !latexExamItemMovesPlainly(authored))
+    if (
+      !range &&
+      !copied &&
+      typeof authored === "string" &&
+      !latexExamItemMovesPlainly(authored) &&
+      typeof item.attrs?.latexExamItem?.opening !== "string"
+    )
       return null;
     // An unchanged item moved in whole keeps its authored bytes.
     if (!exam && !range && !copied && typeof authored === "string") {

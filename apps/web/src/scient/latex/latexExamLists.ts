@@ -136,7 +136,6 @@ const COUNTER_STYLES: Readonly<Record<string, string>> = {
   greeknum: "lower-greek",
 };
 
-/** Preamble commands that change how points print, which Visual then shows as written. */
 /** The hook each list runs as it starts. */
 const HOOKS: Readonly<Record<LatexExamListKind, string>> = {
   questions: "questionshook",
@@ -336,11 +335,16 @@ export function latexExamListOpening(
     : null;
 }
 
-/** What one item opening says: its points and whether it is the correct choice. */
+/** What one item opening says: its points, whether it is the correct choice, and its command. */
 export interface LatexExamItem {
   /** The points as the class prints them, or the argument as written when that is unknown. */
   readonly points?: string;
   readonly correct?: true;
+  /**
+   * The opening as written, with its title and points, unless it is the list's plain command:
+   * it is part of what the item is, and goes with it when it moves or is copied.
+   */
+  readonly opening?: string;
 }
 
 /**
@@ -379,11 +383,48 @@ export function latexExamItemOpening(
   } else if (/^\s*%[^\n]*\n\s*\[/u.test(source.slice(at))) return "refused";
   at += /^\s*/u.exec(source.slice(at))![0].length;
   const correct = /^(?:CorrectChoice|correctchoice)$/u.test(name);
+  const written = source.slice(0, at).trimEnd();
+  const opening = written === `\\${rule.item}` ? undefined : written;
   const item: LatexExamItem | null =
-    points !== undefined || correct
-      ? { ...(points !== undefined ? { points } : {}), ...(correct ? { correct: true } : {}) }
+    points !== undefined || correct || opening !== undefined
+      ? {
+          ...(points !== undefined ? { points } : {}),
+          ...(correct ? { correct: true } : {}),
+          ...(opening !== undefined ? { opening } : {}),
+        }
       : null;
   return { length: at, item };
+}
+
+const LEVELS: Readonly<Partial<Record<LatexExamListKind, string>>> = {
+  questions: "question",
+  parts: "part",
+  subparts: "subpart",
+  subsubparts: "subsubpart",
+};
+
+/**
+ * An item opening as a list of `environment` writes it: the same command where that list takes
+ * it, the same kind of item a level up or down (`\bonuspart` for `\bonusquestion`), with every
+ * other byte kept. Null when that list has no such item.
+ */
+export function latexExamOpeningIn(opening: string, environment: string): string | null {
+  if (!Object.hasOwn(RULES, environment)) return null;
+  const kind = environment as LatexExamListKind;
+  const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(opening);
+  if (!command) return null;
+  if (Object.hasOwn(RULES[kind].openers, command[1]!)) return opening;
+  const level = /^(bonus)?(?:question|part|subpart|subsubpart)$/u.exec(command[1]!);
+  const name = LEVELS[kind];
+  if (!level || !name) return null;
+  return `\\${level[1] ?? ""}${name}${opening.slice(command[0].length)}`;
+}
+
+/** An opening as identity: the same item a level up or down reads the same. */
+export function latexExamOpeningIdentity(opening: unknown): unknown {
+  return typeof opening === "string"
+    ? opening.replace(/^\\(bonus)?(?:question|part|subpart|subsubpart)(?![A-Za-z@])/u, "\\$1@level")
+    : opening;
 }
 
 /** `(10 points)` as the class prints it by default; the argument as written otherwise. */
@@ -454,6 +495,8 @@ export function latexExamItemAttributes(value: unknown): Record<string, string> 
   const item = value as LatexExamItem;
   return {
     ...(item.correct ? { "data-latex-exam-correct": "" } : {}),
+    // A copy carries the opening, so a pasted item keeps its title, points and command.
+    ...(typeof item.opening === "string" ? { "data-latex-exam-opening": item.opening } : {}),
     ...(typeof item.points === "string"
       ? {
           "data-latex-exam-points": "",
@@ -461,6 +504,15 @@ export function latexExamItemAttributes(value: unknown): Record<string, string> 
         }
       : {}),
   };
+}
+
+/** An exam item read back from a copy: its opening and whether it is the correct choice. */
+export function latexExamItemFromElement(element: HTMLElement): LatexExamItem | null {
+  const opening = element.getAttribute("data-latex-exam-opening");
+  const correct = element.hasAttribute("data-latex-exam-correct");
+  return opening !== null || correct
+    ? { ...(correct ? { correct: true } : {}), ...(opening !== null ? { opening } : {}) }
+    : null;
 }
 
 /**
