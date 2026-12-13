@@ -1,6 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
 import type { DocumentSourcePatch } from "@scientfactory/scient-document";
-import { declaredLatexCompiler, updateLatexCompilerSource } from "./latexCompiler";
+import {
+  declaredLatexCompiler,
+  latexCompilerDeclaration,
+  updateLatexCompilerSource,
+} from "./latexCompiler";
 import { latexDocumentLanguage } from "./latexLanguage";
 import { latexPackageInventory } from "./latexPackages";
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
@@ -43,10 +47,12 @@ export function prepareLatexParagraphDirectionSetup(source: string): {
       command.name === "begin" &&
       latexSourceArgument(source, command.to)?.value === "document",
   );
+  const declared = latexCompilerDeclaration(source);
   const compiler = declaredLatexCompiler(source);
   // A declared engine is the author's: Visual writes one only where none is named, and
-  // refuses rather than switch pdfLaTeX, which cannot set bidi.
-  if (!boundary || compiler === "pdflatex") return null;
+  // refuses rather than switch pdfLaTeX, which cannot set bidi, or an engine it does not know.
+  if (!boundary || (declared !== null && (compiler === null || compiler === "pdflatex")))
+    return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const preamble = source.slice(0, boundary.from);
   // bidi patches packages already loaded, so add it after the existing preamble.

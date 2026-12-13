@@ -65,6 +65,14 @@ describe("paragraph direction setup", () => {
     const source = document(setup);
     expect(prepareLatexParagraphDirectionSetup(source)).toEqual({ source, patches: [] });
   });
+  it.each(["latexmk", "latex", "pdflatex", "context"])(
+    "leaves a %s engine line alone and refuses the change",
+    (engine) => {
+      expect(prepareLatexParagraphDirectionSetup(`% !TeX program = ${engine}\n${document()}`)).toBe(
+        null,
+      );
+    },
+  );
   it.each(["arabic", "persian", "farsi", "urdu"])(
     "gives Polyglossia with %s as its other language only the paragraph direction",
     (language) => {
