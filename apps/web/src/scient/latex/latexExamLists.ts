@@ -137,6 +137,18 @@ const COUNTER_STYLES: Readonly<Record<string, string>> = {
 };
 
 /** Preamble commands that change how points print, which Visual then shows as written. */
+/** The hook each list runs as it starts. */
+const HOOKS: Readonly<Record<LatexExamListKind, string>> = {
+  questions: "questionshook",
+  parts: "partshook",
+  subparts: "subpartshook",
+  subsubparts: "subsubpartshook",
+  choices: "choiceshook",
+  oneparchoices: "choiceshook",
+  checkboxes: "checkboxeshook",
+  oneparcheckboxes: "checkboxeshook",
+};
+
 /** Commands that make every question print another label. */
 const QUESTION_FORMATS = /\\(?:qformat|bonusqformat)(?![A-Za-z@])/u;
 
@@ -190,6 +202,16 @@ function presentation(
   const rule = RULES[kind];
   const none = { kind, style: null, prefix: "", suffix: "" };
   if (kind === "questions" && QUESTION_FORMATS.test(preamble)) return none;
+  // A list runs its hook as it starts; one that does more than set lengths may renumber it.
+  const hook = definition(preamble, HOOKS[kind], nested);
+  if (
+    hook === null ||
+    (hook !== undefined &&
+      !/^(?:\s*\\(?:setlength|addtolength)\s*\{?\s*\\[A-Za-z]+\s*\}?\s*\{[^{}]*\})*\s*$/u.test(
+        hook,
+      ))
+  )
+    return none;
   const label = definition(preamble, rule.label, nested);
   if (!rule.counter) {
     // A redefined checkbox symbol is read only when it is the class's own.
@@ -219,10 +241,40 @@ function presentation(
   return parts ? { kind, style, prefix: parts[1]!, suffix: parts[2]! } : none;
 }
 
-/** Whether the class options print answers. */
-function classAnswers(classLine: RegExpExecArray | null): boolean {
-  const options = (classLine?.[1] ?? "").split(",").map((option) => option.trim());
-  return options.includes("answers") && !options.includes("noanswers");
+/**
+ * Whether the class options print answers. A local class that loads exam passes the options it
+ * names, and may pass the document's own: with those, what exam gets is unknown.
+ */
+function classAnswers(masked: string, classLine: RegExpExecArray | null): boolean | null {
+  const listed = (text: string | undefined) =>
+    (text ?? "")
+      .split(",")
+      .map((option) => option.trim())
+      .filter(Boolean);
+  const given = [
+    ...(!classLine || classLine[2] === "exam" ? listed(classLine?.[1]) : []),
+    ...[...masked.matchAll(/\\LoadClass\s*(?:\[([^\]]*)\])?\s*\{\s*exam\s*\}/gu)].flatMap((load) =>
+      listed(load[1]),
+    ),
+    ...[...masked.matchAll(/\\PassOptionsToClass\s*\{([^{}]*)\}\s*\{\s*exam\s*\}/gu)].flatMap(
+      (pass) => listed(pass[1]),
+    ),
+  ];
+  if (classLine && classLine[2] !== "exam") {
+    // A local class: the document's options reach exam only as the class passes them on.
+    const declared = new Set(
+      [...masked.matchAll(/\\DeclareOption\s*\{([^{}]*)\}/gu)].map((option) => option[1]!.trim()),
+    );
+    const forwarded = /\\PassOptionsToClass\s*\{\s*\\CurrentOption\s*\}\s*\{\s*exam\s*\}/u.test(
+      masked,
+    );
+    const elsewhere = /\\DeclareOption\s*\*/u.test(masked);
+    for (const option of listed(classLine[1])) {
+      if (declared.has(option) || elsewhere) return null;
+      if (forwarded) given.push(option);
+    }
+  }
+  return given.includes("answers") && !given.includes("noanswers");
 }
 
 /**
@@ -245,7 +297,7 @@ export function latexExamSetup(preamble: string): LatexExamSetup | null {
   // A document that defines the lists itself is not the class's.
   if (/\\(?:new|renew)environment\s*\*?\s*\{\s*questions\s*\}/u.test(masked)) return null;
   const settings = latexExamSettingsAfter(masked, {
-    answers: unread ? null : classAnswers(classLine),
+    answers: unread ? null : classAnswers(masked, classLine),
     pointsAsWritten: false,
     labelsKnown: true,
     answerMacros: [],

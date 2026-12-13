@@ -55,6 +55,10 @@ const EXAM_SETTINGS = [
   "CorrectChoiceEmphasis",
 ];
 
+/** The exam class's label macros and list hooks: a class changing one changes its labels. */
+const EXAM_LABEL_NAME =
+  /^(?:(?:question|part|subpart|subsubpart|choice|checkbox)(?:label|s?hook)|the(?:question|partno|subpart|subsubpart|choice))$/u;
+
 /** The exam class's label macros, read when they print a counter between literal text. */
 const EXAM_LABEL =
   /^\\(?:re)?newcommand\*?\s*\{?\s*\\(?:questionlabel|partlabel|subpartlabel|subsubpartlabel|choicelabel|the(?:question|partno|subpart|subsubpart|choice))\s*\}?\s*\{(?:[^\\{}#%$&_^~]*\\the[a-z]+[^\\{}#%$&_^~]*|\\(?:arabic|alph|Alph|roman|Roman)\s*\{[a-z]+\})\}$/u;
@@ -77,6 +81,7 @@ const PACKAGE_DECLARATIONS = new Set([
   "usepackage",
   "RequirePackage",
   "LoadClass",
+  "PassOptionsToClass",
   ...EXAM_SETTINGS,
 ]);
 
@@ -186,6 +191,21 @@ function readableDeclaration(name: string, command: string, statement: string): 
 }
 
 /**
+ * What a class option declaration tells the exam setup: `\DeclareOption{name}{}` for an option
+ * the class handles itself, `\PassOptionsToClass{\CurrentOption}{exam}` for a class passing
+ * every other option on, and `\DeclareOption*{}` when the rest go anywhere else.
+ */
+function optionDeclaration(statement: string, certain: boolean): string {
+  const named = /^\\DeclareOption\s*\{\s*([^{}\s]+)\s*\}/u.exec(statement);
+  if (named && certain) return `\\DeclareOption{${named[1]}}{}`;
+  const forwarded =
+    /^\\DeclareOption\s*\*\s*\{\s*\\PassOptionsToClass\s*\{\s*\\CurrentOption\s*\}\s*\{\s*exam\s*\}\s*\}$/u;
+  return certain && forwarded.test(statement)
+    ? "\\PassOptionsToClass{\\CurrentOption}{exam}"
+    : "\\DeclareOption*{}";
+}
+
+/**
  * The declarations of a package or class Visual can read, as preamble text: each made at the
  * top level and unconditionally, in order; the rest is package code Visual never runs.
  * `declared` holds what earlier files declared, in load order, so a later change to it counts.
@@ -200,6 +220,7 @@ export function readablePackageDeclarations(
   let depth = 0;
   let conditional = 0;
   let stop = clean.length;
+  const examItself = /\\ProvidesClass\s*\{\s*exam\s*\}/u.test(clean);
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(clean)) && token.index < stop) {
     if (token[0] === "{" || token[1] === "begingroup") {
@@ -239,14 +260,16 @@ export function readablePackageDeclarations(
       stop = Math.min(stop, after + lineEnd);
       continue;
     }
-    if (!PACKAGE_DECLARATIONS.has(name) && !TOUCHES.has(name)) continue;
+    if (!PACKAGE_DECLARATIONS.has(name) && !TOUCHES.has(name) && name !== "DeclareOption") continue;
     // The command, an optional star, a defined name and its bracket and brace groups.
     let end = after;
     const star = /^\s*\*/u.exec(clean.slice(end, end + 64));
     if (star) end += star[0].length;
     const touched = touchedNames(name, clean.slice(end, end + 256));
     const defined = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(end, end + 256));
-    if (defined && name !== "theoremstyle") end += defined[0].length;
+    // An exam setting names no command: `\printanswers\fi` is two statements.
+    if (defined && name !== "theoremstyle" && !EXAM_SETTINGS.includes(name))
+      end += defined[0].length;
     let groups = 0;
     for (;;) {
       const space = /^\s*/u.exec(clean.slice(end, end + 4096))![0].length;
@@ -274,6 +297,31 @@ export function readablePackageDeclarations(
       kept.push(statement);
       for (const key of touched)
         if (key.startsWith("c:") || ENVIRONMENT_DECLARATIONS.has(name)) declared.add(key);
+      continue;
+    }
+    // An exam label or setting the class may change, or changes in a way Visual cannot read,
+    // stays unknown rather than leaving the class's default in place.
+    if (name === "DeclareOption") {
+      // Which of the document's class options reach exam: an option the class declares does
+      // what its code says; the others go to exam only when the class passes them on.
+      if (!examItself) kept.push(optionDeclaration(statement, certain));
+      continue;
+    }
+    if (name === "PassOptionsToClass" && !certain) {
+      // Options passed on only sometimes leave what reaches the class unknown.
+      if (!examItself) kept.push("\\DeclareOption*{}");
+      continue;
+    }
+    // The class itself, kept beside a document, sets the defaults Visual already knows.
+    const examLabel = examItself
+      ? undefined
+      : touched.find((key) => key.startsWith("c:") && EXAM_LABEL_NAME.test(key.slice(2)));
+    if (examLabel) {
+      kept.push(`\\renewcommand{\\${examLabel.slice(2)}}{\\relax}`);
+      continue;
+    }
+    if (!examItself && EXAM_SETTINGS.includes(name)) {
+      kept.push(`\\iftrue${statement}\\fi`);
       continue;
     }
     // A change Visual does not read to something the package declared before: what it

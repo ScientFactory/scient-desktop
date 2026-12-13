@@ -237,12 +237,12 @@ describe("exam questions, parts and choices", () => {
       0,
       exam("", "answers", "\\LoadClass{exam}\n", "examjh"),
     );
+    // The document's options go to its own class; exam never sees them here.
     expect(lists(built.content)[0]!.attrs?.latexExamList).toEqual({
       kind: "questions",
       style: "decimal",
       prefix: "",
       suffix: ".",
-      answers: true,
     });
     const unread = projectLatexVisualDocument(exam(SAMPLE, "", "", "examjh"));
     expect(raws(unread.content)).toEqual([]);
@@ -270,6 +270,67 @@ describe("exam questions, parts and choices", () => {
       answers: true,
     });
     expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+  });
+
+  it("keeps what a local class may change unknown instead of the class's default", () => {
+    const project = (documentClass: string, cls: string, preamble = "") => {
+      const files = new Map<string, VisualProjectFile>(
+        Object.entries({
+          "main.tex": `\\documentclass${documentClass}\n${preamble}\\begin{document}\n${SAMPLE}\n\\begin{solution}A\\end{solution}\n\\end{document}\n`,
+          "local.cls": cls,
+        }).map(([path, contents]) => [path, { contents, revision: path, truncated: false }]),
+      );
+      const absent = { has: (path: string) => !files.has(path) };
+      const document = assembleVisualProject("main.tex", files, { absent });
+      const context = visualProjectContext("main.tex", document, files, { absent });
+      const projection = projectLatexVisualDocument(document.source, 0, context.setupSource);
+      return {
+        label: lists(projection.content)[0]!.attrs?.latexExamList,
+        muted: boxes(projection.content).map((box) => box.attrs?.layout?.hidden === true),
+      };
+    };
+    // Options the class gives exam, and options it passes on.
+    expect(project("{local}", "\\LoadClass[answers]{exam}\n").muted).toEqual([false]);
+    expect(project("{local}", "\\LoadClass{exam}\n").muted).toEqual([true]);
+    const forwards =
+      "\\DeclareOption*{\\PassOptionsToClass{\\CurrentOption}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
+    expect(project("[answers]{local}", forwards).muted).toEqual([false]);
+    expect(project("[12pt]{local}", forwards).muted).toEqual([true]);
+    // An option the class handles itself, or passes on only sometimes, may print answers.
+    const own =
+      "\\DeclareOption{key}{\\PassOptionsToClass{answers}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
+    expect(project("[key]{local}", own).muted).toEqual([false]);
+    expect(project("{local}", own).muted).toEqual([true]);
+    expect(
+      project("{local}", "\\LoadClass{exam}\n\\ifdefined\\key\\printanswers\\fi\n").muted,
+    ).toEqual([false]);
+    // A label the class prints in a way Visual cannot follow is not drawn as the default.
+    const bold = project(
+      "{local}",
+      "\\LoadClass{exam}\n\\renewcommand{\\questionlabel}{\\textbf{Q\\thequestion}}\n",
+    );
+    expect(bold.label.style).toBeNull();
+    expect(project("{local}", "\\LoadClass{exam}\n").label.style).toBe("decimal");
+  });
+
+  it("draws no label a list's hook may change", () => {
+    const style = (preamble: string) =>
+      lists(projectLatexVisualDocument(exam(SAMPLE, "", preamble)).content)
+        .slice(0, 2)
+        .map((node) => node.attrs?.latexExamList.style);
+    expect(style("\\renewcommand{\\questionshook}{\\setcounter{question}{9}}\n")).toEqual([
+      null,
+      "lower-alpha",
+    ]);
+    expect(style("\\renewcommand{\\partshook}{\\setlength{\\leftmargin}{0pt}}\n")).toEqual([
+      "decimal",
+      "lower-alpha",
+    ]);
+    // A label definition that may or may not run is not read.
+    expect(style("\\ifdefined\\key\\renewcommand{\\thepartno}{\\roman{partno}}\\fi\n")).toEqual([
+      "decimal",
+      null,
+    ]);
   });
 
   it("leaves the lists to a document that is not an exam", () => {
