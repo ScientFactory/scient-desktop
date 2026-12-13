@@ -386,16 +386,39 @@ describe("commands that print nothing", () => {
     // After a blank line the bracket is the next paragraph's text.
     expect(pieceAndText("\\linenumbers\n\n[5] Hello")).toEqual(["\\linenumbers", "[5] Hello"]);
     const open = document("\\linenumbers Hello");
-    const projection = projectLatexVisualDocument(open);
-    expect(
-      applyLatexVisualDocumentChange(
-        open,
-        projection,
-        editText(projection.content, "Hello", "[99]Hello"),
-      ),
-    ).toBeNull();
     expectNarrow(open, "Hello", "Hello there");
     expectNarrow(document("\\linenumbers[10] Hello"), "Hello", "[99]Hello");
+  });
+
+  it("keeps a typed [ or * after \\linenumbers as prose with {}, at the first keystroke", () => {
+    // The re-check's probes: a lone [ was saved as the option's start, a comment line was
+    // taken for a paragraph break, and * after a space became the star.
+    const pieceAndText = (source: string) =>
+      projectLatexVisualDocument(source).content.content!.map((node) =>
+        node.attrs?.kind === "switch" ? node.attrs.raw : walk(node).find((n) => n.text)?.text,
+      );
+    expect(pieceAndText(document("\\linenumbers\n% review\n[5] Hello"))).toEqual([
+      "\\linenumbers\n% review\n[5]",
+      "Hello",
+    ]);
+    expect(pieceAndText(document("\\linenumbers *Hello"))).toEqual(["\\linenumbers *", "Hello"]);
+    for (const [body, typed, saved] of [
+      ["\\linenumbers Hello", "[Hello", "\\linenumbers{} [Hello"],
+      ["\\linenumbers Hello", "[99]Hello", "\\linenumbers{} [99]Hello"],
+      ["\\linenumbers Hello", "*Hello", "\\linenumbers{} *Hello"],
+      ["\\linenumbers\n% review\nHello", "[99]Hello", "\\linenumbers{}\n% review\n[99]Hello"],
+    ] as const) {
+      const source = document(body);
+      const projection = projectLatexVisualDocument(source);
+      const changed = applyLatexVisualDocumentChange(
+        source,
+        projection,
+        editText(projection.content, "Hello", typed),
+      )?.source;
+      expect(changed, typed).toBe(document(saved));
+      // Reopened, the switch is unchanged and the typed text is prose.
+      expect(pieceAndText(changed!).at(-1)).toBe(typed);
+    }
   });
 
   it("reads \\cleardoublepage as a page break", () => {

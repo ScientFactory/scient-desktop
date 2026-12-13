@@ -217,11 +217,19 @@ export function latexBlockSwitchRun(
       if (count === undefined) break;
       if (command[2] && !["vspace", "hspace", "linenumbers"].includes(name)) break;
       if (OPTIONAL.has(name)) {
-        // The option is read as \@ifnextchar does: across spaces and one line end, never
-        // past a blank line, which ends the paragraph.
-        const option = latexSourceArgument(source, cursor, "[", "]");
-        if (option && !/\r?\n[\t ]*(?:%[^\r\n]*)?\r?\n/u.test(source.slice(cursor, option.open)))
+        // The star and the option are read as \@ifstar and \@ifnextchar do: TeX's next
+        // token, past spaces, comments and one line end, never past a blank line.
+        if (name === "linenumbers" && !command[2]) {
+          const star = latexSpacesEnd(source, cursor);
+          if (source[star] === "*") cursor = star + 1;
+        }
+        const next = latexSpacesEnd(source, cursor);
+        if (source[next] === "[") {
+          const option = latexSourceArgument(source, next, "[", "]");
+          // An option TeX would read but Visual cannot bound leaves the run unknown.
+          if (!option || /\r?\n[\t ]*\r?\n/u.test(source.slice(next, option.end))) return null;
           cursor = option.end;
+        }
       }
       let valid = true;
       for (let index = 0; index < count; index++) {
@@ -243,7 +251,7 @@ export function latexBlockSwitchRun(
       }
       if (!valid) break;
       // An empty group only ends the command name; it belongs to the switch, not to the text.
-      if (ARGUMENTS[name] === 0 && !command[2] && source.startsWith("{}", cursor)) cursor += 2;
+      if (ARGUMENTS[name] === 0 && source.startsWith("{}", cursor)) cursor += 2;
     }
     at = cursor;
     end = cursor;

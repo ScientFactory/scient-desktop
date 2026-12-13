@@ -13500,13 +13500,22 @@ function planLatexVisualDocumentChange(
   // Text right after a switch can extend it: X typed after \raggedright{} or "plus 2pt"
   // after \vskip 1pt. The switch must still end where it did.
   const switchBefore = previous[prefix - 1];
+  const switchEnd = switchBefore && latexBlockSwitchEnd(source.slice(switchBefore.from));
   if (
     switchBefore &&
     isLatexBlockSwitch(switchBefore.node) &&
-    latexBlockSwitchEnd(changedSource.slice(switchBefore.from)) !==
-      latexBlockSwitchEnd(source.slice(switchBefore.from))
-  )
-    return null;
+    latexBlockSwitchEnd(changedSource.slice(switchBefore.from)) !== switchEnd
+  ) {
+    // Typed text TeX would read as the switch's star or option ([ or * after
+    // \linenumbers) stays prose behind {}, which ends the command; anything else is refused.
+    const at = switchEnd === null || switchEnd === undefined ? -1 : switchBefore.from + switchEnd;
+    if (at < 0 || at > from) return null;
+    const delimited = `${source.slice(0, at)}{}${source.slice(at, from)}${replacement}${source.slice(to)}`;
+    if (latexBlockSwitchEnd(delimited.slice(switchBefore.from)) !== switchEnd! + 2) return null;
+    replacement = `{}${source.slice(at, from)}${replacement}`;
+    from = at;
+    changedSource = delimited;
+  }
   let rootEdit: LatexSourceEdit["root"];
   const previousNodes = oldChanged.map((block) => block.node);
   const ownPreamble = latexDocumentBoundary(source) !== null;
