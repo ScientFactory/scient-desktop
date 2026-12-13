@@ -43,6 +43,12 @@ function mathRows(body: string): MathRow[] | null {
       if (command?.from === at) {
         at = command.to;
         commandIndex++;
+        // A hidden command must not join a control word to the letter after it; the
+        // drawing-only space maps to the command, so an edit touching it is refused.
+        if (/\\[A-Za-z]+$/u.test(visible) && /^[\p{L}\p{M}]/u.test(source.slice(at))) {
+          positions.push(command.from);
+          visible += " ";
+        }
       } else {
         positions.push(at);
         visible += source[at++];
