@@ -606,8 +606,10 @@ paragraph level and in list items, so wrappers, labels, tags, `nonumber`, CRLF a
 indentation keep their bytes. The field draws align-like rows in `aligned`, gather
 rows in `gathered` and `multline` as the field's root. The field publishes
 MathLive's spelling together with its spelling of the acknowledged value;
-`narrowMathFieldEdit` maps their token difference onto the authored body and
-refuses an unprovable mapping. A `multline` only toggles its star: other
+`narrowMathFieldEdit` maps each changed run of tokens onto the authored body (a
+deleted token takes the spaces after it) and refuses an unprovable mapping, including
+a change whose place among repeated tokens is ambiguous and would give different source
+when matched from the start and from the end. A `multline` only toggles its star: other
 placements would nest an outer display, and the adapter refuses any changed
 formula containing one.
 

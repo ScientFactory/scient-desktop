@@ -35,7 +35,30 @@ describe("mapping a field edit onto the authored formula", () => {
   it("inserts and deletes at the edit only", () => {
     expect(narrowMathFieldEdit("a + b", "a+b", "a+bc")).toBe("a + bc");
     expect(narrowMathFieldEdit("a + b", "a+b", "a2+b")).toBe("a2 + b");
-    expect(narrowMathFieldEdit("a + b + c", "a+b+c", "a+c")).toBe("a +  c");
+    // A deleted token takes the spaces after it, so either `+b` or `b+` gives the same source.
+    expect(narrowMathFieldEdit("a + b + c", "a+b+c", "a+c")).toBe("a + c");
+  });
+
+  // Re-check B7: each changed run is mapped; a run whose place is ambiguous is refused.
+  it("maps two edits published together each in its own place", () => {
+    expect(narrowMathFieldEdit("a + b + c", "a+b+c", "d+b+e")).toBe("d + b + e");
+    expect(narrowMathFieldEdit("a  +\tb + c", "a+b+c", "a+B+c")).toBe("a  +\tB + c");
+  });
+
+  it("refuses an edit whose place among repeated terms changes the source", () => {
+    // Deleting the first `x+` keeps `x  + y`, the second `x+ y`: the field cannot tell which.
+    expect(narrowMathFieldEdit("x+x  + y", "x+x+y", "x+y")).toBeNull();
+  });
+
+  it("still edits repeated terms one step at a time", () => {
+    const deleted = narrowMathFieldEdit("a + b + c", "a+b+c", "a++c");
+    expect(deleted).toBe("a + + c");
+    expect(narrowMathFieldEdit(deleted!, "a++c", "a+c")).toBe("a + c");
+    const typed = narrowMathFieldEdit("a + a", "a+a", "a+a+");
+    expect(typed).toBe("a + a+");
+    expect(narrowMathFieldEdit(typed!, "a+a+", "a+a+a")).toBe("a + a+a");
+    expect(narrowMathFieldEdit("x x", "xx", "xxx")).toBeNull();
+    expect(narrowMathFieldEdit("xx", "xx", "xxx")).toBe("xxx");
   });
 
   it("keeps a control word apart from the letter typed after it", () => {

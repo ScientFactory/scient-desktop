@@ -128,9 +128,37 @@ function balanced(tokens: readonly MathToken[]): boolean {
 /** A Unicode letter continues a control word under XeTeX and LuaTeX. */
 const letter = /^[\p{L}\p{M}]/u;
 
+/** The runs of `before` replaced by runs of `after` between the matched tokens. */
+function changedRuns(matched: readonly number[], after: number) {
+  const runs: { from: number; to: number; insertFrom: number; insertTo: number }[] = [];
+  let from = 0,
+    insertFrom = 0;
+  for (let index = 0; index <= matched.length; index++) {
+    const match = index === matched.length ? after : matched[index]!;
+    if (match < 0) continue;
+    if (match < insertFrom) return null;
+    if (index > from || match > insertFrom)
+      runs.push({ from, to: index, insertFrom, insertTo: match });
+    from = index + 1;
+    insertFrom = match + 1;
+  }
+  return runs;
+}
+
+/** Matches of `before` in `after` taken from the end, as `alignTokens` takes them from the start. */
+function alignTokensFromEnd(before: readonly MathToken[], after: readonly MathToken[]) {
+  const reversed = alignTokens([...before].reverse(), [...after].reverse());
+  return reversed?.map((_, index) => {
+    const match = reversed[before.length - 1 - index]!;
+    return match < 0 ? -1 : after.length - 1 - match;
+  });
+}
+
 /**
  * Apply the field's edit (`baseline` → `next`, both in the field's spelling) to `authored`,
- * changing only the authored bytes of the edited tokens. Null: the edit cannot be mapped.
+ * changing only the authored bytes of each edited run of tokens. Null: the edit cannot be
+ * mapped, or where it happened is ambiguous (`x+x  + y` → `x+y` deletes either `x+`) and the
+ * places give different source.
  */
 export function narrowMathFieldEdit(
   authored: string,
@@ -141,63 +169,80 @@ export function narrowMathFieldEdit(
   const original = mathTokens(authored);
   const before = mathTokens(baseline).tokens;
   const after = mathTokens(next).tokens;
-  const a = original.tokens;
-  let prefix = 0;
-  while (
-    prefix < before.length &&
-    prefix < after.length &&
-    before[prefix]!.key === after[prefix]!.key
-  )
-    prefix++;
-  let suffix = 0;
-  while (
-    suffix < before.length - prefix &&
-    suffix < after.length - prefix &&
-    before[before.length - 1 - suffix]!.key === after[after.length - 1 - suffix]!.key
-  )
-    suffix++;
-  // Only insignificant spacing changed.
-  if (prefix === before.length && prefix === after.length) return authored;
-  const toAuthored = alignTokens(before, a);
+  const toAuthored = alignTokens(before, original.tokens);
   if (!toAuthored) return null;
-  const end = before.length - suffix;
-  const left = prefix === 0 ? -1 : toAuthored[prefix - 1]!;
-  const right = end === before.length ? a.length : toAuthored[end]!;
-  if ((prefix > 0 && left < 0) || right < 0 || right <= left) return null;
-  let first = left + 1;
-  let last = right;
-  const inserted = after.slice(prefix, after.length - suffix);
-  // Keep the author's braces around an edited argument (`x^{2}` → `x^{3}`).
-  while (
-    last - first >= 2 &&
-    a[first]!.key === "{" &&
-    a[last - 1]!.key === "}" &&
-    balanced(a.slice(first + 1, last - 1)) &&
-    inserted[0]?.key !== "{"
-  ) {
-    first++;
-    last--;
+  const [fromStart = null, fromEnd = null] = [
+    alignTokens(before, after),
+    alignTokensFromEnd(before, after),
+  ].map((matched) => {
+    const runs = matched && changedRuns(matched, after.length);
+    return runs ? mappedRuns(authored, original, toAuthored, before, after, next, runs) : null;
+  });
+  return fromStart !== null && fromStart === fromEnd ? fromStart : null;
+}
+
+function mappedRuns(
+  authored: string,
+  original: ReturnType<typeof mathTokens>,
+  toAuthored: readonly number[],
+  before: readonly MathToken[],
+  after: readonly MathToken[],
+  next: string,
+  runs: NonNullable<ReturnType<typeof changedRuns>>,
+): string | null {
+  const a = original.tokens;
+  const patches: { from: number; to: number; value: string; first: number; last: number }[] = [];
+  for (const run of runs) {
+    const left = run.from === 0 ? -1 : toAuthored[run.from - 1]!;
+    const right = run.to === before.length ? a.length : toAuthored[run.to]!;
+    if ((run.from > 0 && left < 0) || right < 0 || right <= left) return null;
+    let first = left + 1;
+    let last = right;
+    const inserted = after.slice(run.insertFrom, run.insertTo);
+    // Keep the author's braces around an edited argument (`x^{2}` → `x^{3}`).
+    while (
+      last - first >= 2 &&
+      a[first]!.key === "{" &&
+      a[last - 1]!.key === "}" &&
+      balanced(a.slice(first + 1, last - 1)) &&
+      inserted[0]?.key !== "{"
+    ) {
+      first++;
+      last--;
+    }
+    const replaced = a.slice(first, last);
+    if (!balanced(replaced) || !balanced(inserted)) return null;
+    const from =
+      first < last ? a[first]!.from : left >= 0 ? a[left]!.to : (a[right]?.from ?? authored.length);
+    let to = first < last ? a[last - 1]!.to : from;
+    // A deleted token takes the spaces after it, as it took them in the drawing.
+    if (!inserted.length && first < last && a[last]?.key !== " ")
+      to += /^[\t ]*/u.exec(authored.slice(to))![0].length;
+    // A comment between edited tokens would be lost with them.
+    if (original.comments.some(([start, stop]) => start < to && stop > from)) return null;
+    let value = inserted.length ? next.slice(inserted[0]!.from, inserted.at(-1)!.to) : "";
+    // Keep control words from running into the letters beside them.
+    const previous = a.filter((token) => token.to <= from).at(-1);
+    if (previous && previous.to === from && /^\\[A-Za-z]+$/u.test(previous.key)) {
+      if (letter.test(value || authored.slice(to))) value = ` ${value}`;
+    }
+    if (/\\[A-Za-z]+$/u.test(value) && letter.test(authored.slice(to))) value = `${value} `;
+    const last_ = patches.at(-1);
+    if (last_ && (from < last_.to || first < last_.last)) return null;
+    patches.push({ from, to, value, first, last });
   }
-  const replaced = a.slice(first, last);
-  if (!balanced(replaced) || !balanced(inserted)) return null;
-  const from =
-    first < last ? a[first]!.from : left >= 0 ? a[left]!.to : (a[right]?.from ?? authored.length);
-  const to = first < last ? a[last - 1]!.to : from;
-  // A comment between edited tokens would be lost with them.
-  if (original.comments.some(([start, stop]) => start < to && stop > from)) return null;
-  let value = inserted.length ? next.slice(inserted[0]!.from, inserted.at(-1)!.to) : "";
-  // Keep control words from running into the letters beside them.
-  const previous = a.filter((token) => token.to <= from).at(-1);
-  if (previous && previous.to === from && /^\\[A-Za-z]+$/u.test(previous.key)) {
-    if (letter.test(value || authored.slice(to))) value = ` ${value}`;
+  let result = authored;
+  for (const patch of [...patches].reverse())
+    result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+  const expected: string[] = [];
+  let cursor = 0;
+  for (const [index, patch] of patches.entries()) {
+    expected.push(...a.slice(cursor, patch.first).map((token) => token.key));
+    const run = runs[index]!;
+    expected.push(...after.slice(run.insertFrom, run.insertTo).map((token) => token.key));
+    cursor = patch.last;
   }
-  if (/\\[A-Za-z]+$/u.test(value) && letter.test(authored.slice(to))) value = `${value} `;
-  const result = authored.slice(0, from) + value + authored.slice(to);
-  const expected = [
-    ...a.filter((token) => token.to <= from),
-    ...inserted,
-    ...a.filter((token) => token.from >= to),
-  ].map((token) => token.key);
+  expected.push(...a.slice(cursor).map((token) => token.key));
   const actual = mathTokens(result).tokens.map((token) => token.key);
   return actual.length === expected.length && actual.every((key, index) => key === expected[index])
     ? result
