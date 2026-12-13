@@ -17,6 +17,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
+import type { LatexFrontMatterEntry } from "./latexVisualDocument";
 import { useGT } from "gt-react";
 
 type Props = Pick<NodeViewProps, "node" | "editor" | "updateAttributes" | "selected" | "getPos"> & {
@@ -47,6 +48,9 @@ export function LatexTitleView({
       : node.attrs.dateMode === "explicit"
         ? "explicit"
         : "automatic";
+  const frontMatter = (
+    Array.isArray(node.attrs.frontMatter) ? node.attrs.frontMatter : []
+  ) as readonly LatexFrontMatterEntry[];
   const sourceMeta = node.attrs.sourceMeta as {
     titleEditable?: boolean;
     authorEditable?: boolean;
@@ -77,7 +81,9 @@ export function LatexTitleView({
       !current ||
       current.type !== node.type ||
       current.attrs.kind !== "title" ||
-      current.attrs.sourceMeta?.titleEditable === false
+      current.attrs.sourceMeta?.titleEditable === false ||
+      // A title block drawn at its declarations keeps them; `\maketitle` would need them.
+      String(current.attrs.raw ?? "").trim() !== "\\maketitle"
     )
       return;
     // Settle a just-cleared field before removing its block, so Undo restores
@@ -213,7 +219,26 @@ export function LatexTitleView({
         onValueChange={(title) => updateAttributes({ title })}
         onRemoveEmpty={removeEmptyTitle}
       />
-      {showAuthor ? (
+      {frontMatter.map((entry, index) => (
+        <LatexTextField
+          // oxlint-disable-next-line react/no-array-index-key -- entries are the declarations in source order; an edit never adds or removes one
+          key={index}
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field like "Document author"; latexVisualObjectSourceRange.ts reads its index
+          aria-label={`Document ${entry.name}`}
+          data-front-matter={entry.name}
+          data-front-matter-index={entry.index}
+          rows={1}
+          disabled={!editable || !entry.editable}
+          draftKey={draftKey ? `${draftKey}:front-matter:${entry.index}` : undefined}
+          value={entry.text}
+          onValueChange={(text) =>
+            updateAttributes({
+              frontMatter: frontMatter.map((item, at) => (at === index ? { ...item, text } : item)),
+            })
+          }
+        />
+      ))}
+      {showAuthor && !frontMatter.length ? (
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document author"

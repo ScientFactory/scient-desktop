@@ -1903,6 +1903,45 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-title-preview textarea[aria-label="Document author"] {
   margin-bottom: calc(var(--scient-latex-font-size) + var(--scient-latex-par-gap, 0px));
 }
+/* Each declaration of a journal title block on its own line, in reading order. */
+.scient-latex-title-preview textarea[data-front-matter="subtitle"] {
+  margin-top: calc(-1 * var(--scient-latex-font-size));
+  margin-bottom: var(--scient-latex-font-size);
+  font-size: var(--scient-latex-author-size, 1.2em);
+  line-height: var(--scient-latex-baseline-large);
+}
+.scient-latex-title-preview textarea[data-front-matter="author"],
+.scient-latex-title-preview textarea[data-front-matter="collaboration"] {
+  margin-top: calc(0.5 * var(--scient-latex-font-size));
+  font-size: var(--scient-latex-author-size, 1.2em);
+  line-height: var(--scient-latex-baseline-large);
+}
+.scient-latex-title-preview
+  textarea:is(
+    [data-front-matter="affiliation"],
+    [data-front-matter="affil"],
+    [data-front-matter="address"],
+    [data-front-matter="institute"],
+    [data-front-matter="altaffiliation"]
+  ) {
+  font-size: var(--scient-latex-size-small, 0.9em);
+  font-style: italic;
+  line-height: var(--scient-latex-baseline-small, 1.2222);
+}
+.scient-latex-title-preview
+  textarea:is(
+    [data-front-matter="email"],
+    [data-front-matter="ead"],
+    [data-front-matter="homepage"],
+    [data-front-matter="thanks"],
+    [data-front-matter="tnotetext"],
+    [data-front-matter="cortext"],
+    [data-front-matter="fntext"],
+    [data-front-matter="authornote"]
+  ) {
+  font-size: var(--scient-latex-size-small, 0.9em);
+  line-height: var(--scient-latex-baseline-small, 1.2222);
+}
 .scient-latex-title-preview textarea:focus {
   outline: none;
 }
@@ -4440,4 +4479,30 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   background: transparent;
   color: inherit;
   font: 12px/1.5 var(--font-mono);
+}
+/* A keyword list or acmart concept, where it stands: a run-in label, then the text. */
+.scient-latex-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5em;
+  margin: 0.5em 0;
+  font-size: var(--scient-latex-size-small, 0.9em);
+  line-height: var(--scient-latex-baseline-small, 1.2222);
+}
+.scient-latex-keywords textarea {
+  flex: 1 1 12em;
+  min-width: 2ch;
+  overflow: hidden;
+  resize: none;
+  field-sizing: content;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.scient-latex-keywords textarea:focus {
+  outline: none;
 }

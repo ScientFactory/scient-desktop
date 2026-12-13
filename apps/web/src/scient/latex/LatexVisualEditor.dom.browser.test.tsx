@@ -922,6 +922,38 @@ describe("writing editor source transactions", () => {
     }
   });
 
+  it("draws a REVTeX title block where it is declared and writes one author line narrowly", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "revtex4-2";
+
+    const body =
+      "\\title{Gap}\n\\author{Ann}\n\\affiliation{Lab % room 2\n}\n\\author{Bo}\n\\keywords{spin, gap}\n\\maketitle\nBody.";
+    await mount(_fixture, body);
+    const block = _fixture.container.querySelector(".scient-latex-title-preview")!;
+    const fields = [...block.querySelectorAll<HTMLTextAreaElement>("textarea")];
+    expect(
+      fields.map((field) => [field.getAttribute("aria-label"), field.value, field.disabled]),
+    ).toEqual([
+      ["Document title", "Gap", false],
+      ["Document author", "Ann", false],
+      ["Document affiliation", "Lab", true],
+      ["Document author", "Bo", false],
+      ["Document date", fields.at(-1)!.value, false],
+    ]);
+    // The keyword list is drawn where it stands, after the title block.
+    const keywords = _fixture.container.querySelector<HTMLTextAreaElement>(
+      ".scient-latex-keywords textarea",
+    )!;
+    expect(keywords.value).toBe("spin, gap");
+    expect(_fixture.container.querySelector("[data-latex-raw]")).toBeNull();
+    await setField(fields[3]!, "Bo Chen");
+    expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}")));
+    await setField(keywords, "spin, gap, magnon");
+    expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}").replace("gap}", "gap, magnon}")));
+  });
+
   it("keeps Backspace typed in the title inside the title, whatever the document selects", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

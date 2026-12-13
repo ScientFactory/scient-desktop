@@ -249,6 +249,8 @@ export function latexLanguageLabels(language: string) {
         figure: "איור",
         table: "טבלה",
         references: "מקורות",
+        keywords: "מילות מפתח",
+        concepts: "CCS Concepts",
       }
     : {
         abstract: "Abstract",
@@ -258,6 +260,8 @@ export function latexLanguageLabels(language: string) {
         figure: "Figure",
         table: "Table",
         references: "References",
+        keywords: "Keywords",
+        concepts: "CCS Concepts",
       };
 }
 

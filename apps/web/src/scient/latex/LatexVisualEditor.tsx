@@ -87,6 +87,7 @@ import {
   latexLanguageLabels,
 } from "./latexLanguage";
 import { LatexLanguageContext } from "./LatexLanguageContext";
+import { LATEX_RUNNING_FRONT_MATTER } from "./latexDocumentStructure";
 import "./latexDirection.css";
 import type { NodeViewProps } from "@tiptap/react";
 import {
@@ -4053,6 +4054,35 @@ function LatexRichPreviewView({
       </NodeViewWrapper>
     );
   }
+  // A running head or footer line prints away from here: a small locked piece.
+  if (kind === "documentCommand" && LATEX_RUNNING_FRONT_MATTER.has(String(node.attrs.environment)))
+    return <LatexBlockSwitchView source={String(node.attrs.raw ?? "")} />;
+  if (
+    kind === "documentCommand" &&
+    (node.attrs.environment === "keywords" || node.attrs.environment === "ccsdesc")
+  ) {
+    const keywords = node.attrs.environment === "keywords";
+    const position = getPos();
+    // acmart prints one "CCS Concepts" heading before a run of concepts.
+    const continued =
+      !keywords &&
+      typeof position === "number" &&
+      editor.state.doc.resolve(position).nodeBefore?.attrs.environment === "ccsdesc";
+    const label = keywords ? languageLabels.keywords : languageLabels.concepts;
+    return (
+      <NodeViewWrapper className="scient-latex-keywords" contentEditable={false}>
+        {continued ? null : <strong>{label}</strong>}
+        <LatexTextField
+          aria-label={label}
+          draftKey={fieldDraft("body")}
+          disabled={!editorEditable || !structureEditable || sourceMeta?.bodyEditable !== true}
+          rows={1}
+          value={String(node.attrs.body ?? "")}
+          onValueChange={(body) => updateAttributes({ body })}
+        />
+      </NodeViewWrapper>
+    );
+  }
   if (kind === "documentCommand") {
     return (
       <NodeViewWrapper
@@ -5291,6 +5321,7 @@ const LatexRichPreview = Node.create<LatexVisualWorkspace>({
       author: { default: null },
       date: { default: null },
       authorEnabled: { default: false },
+      frontMatter: { default: null },
       dateEnabled: { default: true },
       dateMode: { default: "default" },
       tocEntries: { default: null, rendered: false },

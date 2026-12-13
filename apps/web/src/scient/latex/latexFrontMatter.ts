@@ -32,7 +32,19 @@ const SUPERSCRIPTS: Record<string, string> = {
 };
 
 const superscript = (text: string) =>
-  [...text.replace(/\s+/gu, "")].map((character) => SUPERSCRIPTS[character] ?? character).join("");
+  [...text.replace(/\\[,;:! ]|\s+/gu, "")]
+    .map((character) => SUPERSCRIPTS[character] ?? character)
+    .join("");
+
+// Logos print their name.
+const LOGOS: Record<string, string> = {
+  LaTeXe: "LaTeX2ε",
+  LaTeX: "LaTeX",
+  TeX: "TeX",
+  BibTeX: "BibTeX",
+  XeLaTeX: "XeLaTeX",
+  LuaLaTeX: "LuaLaTeX",
+};
 
 /** Replaces `\name{…}` (and `\name[…]{…}`) with `replace(argument, option)`. */
 function replaceCommand(
@@ -74,16 +86,25 @@ export function latexFrontMatterText(source: string): string {
   let text = latexDisplayWithoutComments(source).replace(/\s+/gu, " ");
   // \texorpdfstring{TeX}{PDF} prints its first argument.
   text = replaceCommand(text, "texorpdfstring", (argument) => argument, 2);
+  // Spacing and pictures print no text: their lengths and file names never show.
+  for (const name of ["hspace", "vspace"]) text = replaceCommand(text, name, () => " ");
+  text = replaceCommand(text, "includegraphics", () => "");
+  text = text.replace(
+    /\\(LaTeXe|LaTeX|TeX|BibTeX|XeLaTeX|LuaLaTeX)(?![A-Za-z@])(?:\{\})?/gu,
+    (_, name: string) => LOGOS[name]!,
+  );
+  text = text.replace(/\\q?quad(?![A-Za-z@])/gu, " ");
   text = latexMathGlyphs(text);
-  for (const name of ["thanks", "footnote", "corref", "fnref"])
+  for (const name of ["thanks", "footnote", "corref", "fnref", "tnoteref"])
     text = replaceCommand(text, name, () => "*");
-  for (const name of ["textsuperscript", "IEEEauthorrefmark"])
+  for (const name of ["textsuperscript", "IEEEauthorrefmark", "inst"])
     text = replaceCommand(text, name, (argument) => superscript(argument));
   text = text.replace(/\$\s*\^\s*\{([^{}$]*)\}\s*\$|\$\s*\^\s*([^{}$\s])\s*\$/gu, (_, group, one) =>
     superscript(group ?? one),
   );
   text = replaceCommand(text, "orcid", () => "");
   text = replaceCommand(text, "orcidlink", () => "");
+  text = replaceCommand(text, "orcidID", () => "");
   text = replaceCommand(text, "IEEEauthorblockA", (argument) => `\n${argument}`);
   text = text
     .replace(/\\today(?![A-Za-z@])/gu, new Date().toLocaleDateString())
@@ -104,6 +125,35 @@ export function latexFrontMatterText(source: string): string {
     .join("\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
+}
+
+const ADDRESS_PARTS =
+  "institution|department|streetaddress|city|state|postcode|country|position|organization|addressline";
+
+/**
+ * An address in parts, as acmart (`\institution{…}\city{…}`) and elsarticle
+ * (`organization={…}, city={…}`) declare it, as the comma-separated line they print.
+ * Display only.
+ */
+export function latexAffiliationParts(source: string): string {
+  const text = latexDisplayWithoutComments(source);
+  const parts: string[] = [];
+  const keyed = new RegExp(`^\\s*(?:${ADDRESS_PARTS})\\s*=`, "u").test(text);
+  const pattern = keyed
+    ? new RegExp(`(?:${ADDRESS_PARTS})\\s*=\\s*(?=\\{)`, "gu")
+    : new RegExp(`\\\\(?:${ADDRESS_PARTS})(?![A-Za-z@])\\s*(?:\\[[^\\]]*\\]\\s*)?(?=\\{)`, "gu");
+  let rest = text;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const argument = latexSourceArgument(text, match.index + match[0].length);
+    if (!argument) return source;
+    if (argument.value.trim()) parts.push(argument.value.trim());
+    pattern.lastIndex = argument.end;
+    rest = rest.replace(text.slice(match.index, argument.end), "");
+  }
+  if (!parts.length) return source;
+  // Anything else in the address (separators, line breaks) prints as written.
+  const remainder = rest.replace(/[,\s]+/gu, " ").trim();
+  return [...parts, ...(remainder ? [remainder] : [])].join(", ");
 }
 
 /**

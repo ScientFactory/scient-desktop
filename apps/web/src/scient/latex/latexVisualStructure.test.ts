@@ -475,6 +475,12 @@ describe("captions", () => {
   });
 });
 
+/** The author lines as shown: one field, or one line per declaration. */
+const printedAuthors = (block: JSONContent) => {
+  const entries = block.attrs?.frontMatter as { text: string; editable: boolean }[] | undefined;
+  return entries?.length ? entries.map((entry) => entry.text).join("\n") : block.attrs?.author;
+};
+
 describe("front matter", () => {
   const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
 
@@ -508,7 +514,7 @@ describe("front matter", () => {
           body,
         ).toBe(false);
         const block = title(source);
-        expect(block.attrs?.author).toBe(author);
+        expect(printedAuthors(block)).toBe(author);
         expect(block.attrs?.sourceMeta?.authorEditable).toBe(false);
         const index = blocks(source).findIndex((node) => node.type === "paragraph");
         expect(edit(source, append("Next.", "X"), index)).toBe(
@@ -661,7 +667,7 @@ describe("author blocks as printed", () => {
         "\\usepackage{authblk}",
       ),
     );
-    expect(authblk.attrs?.author).toBe("¹A\n¹A\n¹Lab");
+    expect(printedAuthors(authblk)).toBe("¹A\n¹A\n¹Lab");
     expect(authblk.attrs?.sourceMeta?.authorEditable).toBe(false);
   });
 
@@ -672,7 +678,9 @@ describe("author blocks as printed", () => {
     bothEndings(
       "\\title{T}\n\\author[1]{Ann % private\n Lee}\n\\affil[1]{Lab}\n\\maketitle",
       (body) => {
-        expect(title(document(body, "\\usepackage{authblk}")).attrs?.author).toBe("¹Ann Lee\n¹Lab");
+        expect(printedAuthors(title(document(body, "\\usepackage{authblk}")))).toBe(
+          "¹Ann Lee\n¹Lab",
+        );
       },
     );
   });

@@ -5,13 +5,14 @@ export function latexDocumentCommand(source: string, from = 0) {
   const generated = latexGeneratedListCommand(source, from);
   if (generated) return generated;
   const match =
-    /^\\(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation)(?![A-Za-z@*])/u.exec(
+    /^\\(?:(author)\*|(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle)(?![A-Za-z@*]))/u.exec(
       source.slice(from),
     );
   if (!match) return null;
-  const name = match[1]!;
+  const name = (match[1] ?? match[2])!;
   let end = from + match[0].length;
-  if (name === "appendix") return { name, from: end, to: end, end, value: "", option: null };
+  if (name === "appendix" || name === "noaffiliation")
+    return { name, from: end, to: end, end, value: "", option: null };
   while (/\s/u.test(source[end] ?? "")) end++;
   let option: string | null = null;
   if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {
@@ -88,6 +89,16 @@ const AUTHOR_BLOCK_OPTIONS = new Set([
   "email",
   "address",
   "affiliation",
+  // REVTeX's `\altaffiliation[Also at ]{…}`, Elsevier's `\ead[url]{…}` and note marks,
+  // acmart's `\ccsdesc[500]{…}` and `\received[revised]{…}`.
+  "altaffiliation",
+  "ead",
+  "tnotetext",
+  "cortext",
+  "fntext",
+  "thanks",
+  "ccsdesc",
+  "received",
 ]);
 
 /** Ignore comments and grouped macro definitions; the last declaration before maketitle wins. */
@@ -136,6 +147,35 @@ const TITLE_BLOCK_COMMANDS = new Set([
   "orcid",
   "address",
   "affiliation",
+  "noaffiliation",
+  "subtitle",
+  "thanks",
+  "altaffiliation",
+  "collaboration",
+  "homepage",
+  "ead",
+  "tnotetext",
+  "cortext",
+  "fntext",
+  "authornote",
+]);
+
+/** Whether a declaration prints in the title block (title, authors and their lines). */
+export function isLatexTitleBlockCommand(name: string): boolean {
+  return TITLE_BLOCK_COMMANDS.has(name);
+}
+
+/**
+ * Front matter a class prints only in a running head or a page footer, or not at all
+ * (acmart's CCS XML). Visual shows it as a small locked piece where it stands.
+ */
+export const LATEX_RUNNING_FRONT_MATTER = new Set([
+  "preprint",
+  "titlerunning",
+  "authorrunning",
+  "shorttitle",
+  "received",
+  "CCSXML",
 ]);
 
 export function latexCounterLabel(value: number, style: string): string {

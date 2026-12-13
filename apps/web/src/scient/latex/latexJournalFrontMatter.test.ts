@@ -1,0 +1,315 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import {
+  applyLatexVisualDocumentChange,
+  projectLatexVisualDocument,
+  type LatexFrontMatterEntry,
+} from "./latexVisualDocument";
+
+// Journal front matter (REVTeX, Elsevier, acmart, LNCS) draws as one title block in reading
+// order, and each line of it changes only its own declaration's bytes.
+
+const document = (body: string, documentClass: string, preamble = "") =>
+  `\\documentclass{${documentClass}}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
+const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
+
+function nodes(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(nodes)];
+}
+
+const blocks = (source: string) => projectLatexVisualDocument(source).content.content!;
+const all = (source: string) => blocks(source).flatMap(nodes);
+const title = (source: string) => all(source).find((node) => node.attrs?.kind === "title")!;
+const entries = (source: string) => title(source).attrs?.frontMatter as LatexFrontMatterEntry[];
+
+/** Applies `action` to the whole document and returns the accepted source, or null when refused. */
+function edit(source: string, action: (doc: JSONContent) => void) {
+  const projection = projectLatexVisualDocument(source);
+  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
+    source,
+  );
+  action(doc);
+  const change = applyLatexVisualDocumentChange(source, projection, doc);
+  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
+  return change?.source ?? null;
+}
+
+/** Changes one line of the title block. */
+const editEntry = (index: number, text: string) => (doc: JSONContent) => {
+  const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
+  block.attrs!.frontMatter = (block.attrs!.frontMatter as LatexFrontMatterEntry[]).map(
+    (entry, at) => (at === index ? { ...entry, text } : entry),
+  );
+};
+
+function bothEndings(body: string, run: (body: string) => void) {
+  run(body);
+  run(crlf(body));
+}
+
+const revtex = String.raw`\preprint{APS/123-QED}
+\title{Magnon gap}
+\thanks{Funded by the council.}%
+\author{Ann Author}
+\altaffiliation[Also at ]{Physics Department, XYZ University.}%
+\author{Bo Author}
+\email{bo@example.org}
+\affiliation{%
+ First institution\\
+ Second line}
+\collaboration{MUSO Collaboration}%\noaffiliation
+\date{\today}
+\begin{abstract}
+We find a gap.
+\end{abstract}
+\maketitle
+Body.`;
+
+describe("REVTeX front matter", () => {
+  it("draws the title block where it is declared, above the abstract, with no source boxes", () => {
+    bothEndings(revtex, (body) => {
+      const source = document(body, "revtex4-2");
+      const kinds = blocks(source).map((node) =>
+        node.type === "latexRichPreview"
+          ? `${node.attrs?.kind}:${node.attrs?.environment ?? ""}`
+          : node.type,
+      );
+      expect(kinds.slice(0, 3)).toEqual([
+        "documentCommand:preprint",
+        "title:",
+        "documentCommand:thanks",
+      ]);
+      expect(kinds.indexOf("latexScientific")).toBeLessThan(
+        kinds.indexOf("documentCommand:maketitle"),
+      );
+      expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
+      expect(entries(source).map(({ name, text, editable }) => [name, text, editable])).toEqual([
+        ["thanks", "Funded by the council.", true],
+        ["author", "Ann Author", true],
+        ["altaffiliation", "Also at Physics Department, XYZ University.", false],
+        ["author", "Bo Author", true],
+        ["email", "bo@example.org", true],
+        // A comment in the argument keeps the line as printed but locked.
+        ["affiliation", "First institution\nSecond line", false],
+        ["collaboration", "MUSO Collaboration", true],
+      ]);
+    });
+  });
+
+  it("changes only the bytes of the line that was edited", () => {
+    bothEndings(revtex, (body) => {
+      const source = document(body, "revtex4-2");
+      expect(edit(source, editEntry(3, "Bo B. Author"))).toBe(
+        document(body.replace("{Bo Author}", "{Bo B. Author}"), "revtex4-2"),
+      );
+      expect(edit(source, editEntry(4, "bo@example.com"))).toBe(
+        document(body.replace("bo@example.org", "bo@example.com"), "revtex4-2"),
+      );
+    });
+  });
+
+  it("refuses a locked line and a second line changed at once", () => {
+    const source = document(revtex, "revtex4-2");
+    expect(edit(source, editEntry(2, "Also at Elsewhere"))).toBeNull();
+    expect(
+      edit(source, (doc) => {
+        editEntry(1, "Ann B. Author")(doc);
+        editEntry(3, "Bo B. Author")(doc);
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps an edited title when a later paragraph changes", () => {
+    const source = document(revtex, "revtex4-2");
+    const projection = projectLatexVisualDocument(source);
+    const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+    nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title = "Magnon gaps";
+    const first = applyLatexVisualDocumentChange(source, projection, doc)!;
+    expect(first.source).toBe(
+      document(revtex.replace("{Magnon gap}", "{Magnon gaps}"), "revtex4-2"),
+    );
+    // The editor keeps its own nodes, with the title block's older source.
+    const next = structuredClone(doc);
+    nodes(next).find((node) => node.text === "Body.")!.text = "Body text.";
+    expect(applyLatexVisualDocumentChange(first.source, first.projection, next)?.source).toBe(
+      document(
+        revtex.replace("{Magnon gap}", "{Magnon gaps}").replace("Body.", "Body text."),
+        "revtex4-2",
+      ),
+    );
+  });
+});
+
+describe("Elsevier front matter", () => {
+  const body = String.raw`\begin{frontmatter}
+\title{Heartbeat classification}
+\author[a]{Fatima El Idrissi\corref{c1}}
+\ead{fz@example.ma}
+\author[a,b]{Jonas Becker}
+\cortext[c1]{Corresponding author}
+\address[a]{Mohammed V University, Rabat}
+\affiliation[b]{organization={University of Freiburg},city={Freiburg},country={Germany}}
+\begin{abstract}
+Classifiers are overconfident.
+\end{abstract}
+\end{frontmatter}
+Body.`;
+
+  it("draws a title block from the frontmatter environment, with marks as letters", () => {
+    const source = document(body, "elsarticle");
+    expect(title(source).attrs?.title).toBe("Heartbeat classification");
+    expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
+    expect(entries(source).map(({ name, text }) => [name, text])).toEqual([
+      ["author", "ᵃFatima El Idrissi*"],
+      ["ead", "fz@example.ma"],
+      ["author", "ᵃ˒ᵇJonas Becker"],
+      ["cortext", "Corresponding author"],
+      ["address", "ᵃMohammed V University, Rabat"],
+      ["affiliation", "ᵇUniversity of Freiburg, Freiburg, Germany"],
+    ]);
+  });
+
+  it("edits a line inside the frontmatter environment narrowly", () => {
+    bothEndings(body, (body) => {
+      const source = document(body, "elsarticle");
+      expect(edit(source, editEntry(1, "fatima@example.ma"))).toBe(
+        document(body.replace("fz@example.ma", "fatima@example.ma"), "elsarticle"),
+      );
+      expect(
+        edit(source, (doc) => {
+          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += " now";
+        }),
+      ).toBe(document(body.replace("classification}", "classification now}"), "elsarticle"));
+    });
+  });
+});
+
+describe("acmart and LNCS front matter", () => {
+  const acmart = String.raw`\title{What Developers Search For}
+\subtitle{A Log Study}
+\author{Naledi Dlamini}
+\orcid{0000-0002-1825-0097}
+\affiliation{\institution{University of Cape Town}\city{Cape Town}\country{South Africa}}
+\email{nd@example.ac.za}
+\begin{abstract}
+We study sessions.
+\end{abstract}
+\begin{CCSXML}
+<ccs2012><concept><concept_id>1</concept_id></concept></ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Software and its engineering~Software evolution}
+\ccsdesc[300]{Software and its engineering~Maintenance}
+\keywords{continuous integration, debugging}
+\maketitle
+Body.`;
+
+  it("shows the subtitle, the address in parts, CCS concepts and keywords where they stand", () => {
+    const source = document(acmart, "acmart");
+    const [first] = blocks(source);
+    expect(first?.attrs?.kind).toBe("title");
+    expect(entries(source).map(({ name, text, editable }) => [name, text, editable])).toEqual([
+      ["subtitle", "A Log Study", true],
+      ["author", "Naledi Dlamini", true],
+      ["affiliation", "University of Cape Town, Cape Town, South Africa", false],
+      ["email", "nd@example.ac.za", true],
+    ]);
+    const commands = blocks(source).filter((node) => node.attrs?.kind === "documentCommand");
+    expect(commands.map((node) => [node.attrs?.environment, node.attrs?.body])).toEqual([
+      ["subtitle", ""],
+      ["author", ""],
+      ["orcid", ""],
+      ["affiliation", ""],
+      ["email", ""],
+      ["CCSXML", ""],
+      ["ccsdesc", "• Software and its engineering → Software evolution"],
+      ["ccsdesc", "• Software and its engineering → Maintenance"],
+      ["keywords", "continuous integration, debugging"],
+      ["maketitle", ""],
+    ]);
+    expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
+  });
+
+  it("edits the subtitle and the keywords, and nothing else", () => {
+    bothEndings(acmart, (body) => {
+      const source = document(body, "acmart");
+      expect(edit(source, editEntry(0, "A Large Log Study"))).toBe(
+        document(body.replace("{A Log Study}", "{A Large Log Study}"), "acmart"),
+      );
+      expect(
+        edit(source, (doc) => {
+          nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body =
+            "continuous integration, debugging, logs";
+        }),
+      ).toBe(document(body.replace("debugging}", "debugging, logs}"), "acmart"));
+      // A CCS concept is drawn but locked.
+      expect(
+        edit(source, (doc) => {
+          nodes(doc).find((node) => node.attrs?.environment === "ccsdesc")!.attrs!.body = "• X";
+        }),
+      ).toBeNull();
+    });
+  });
+
+  it("draws an LNCS abstract with its keywords, the keywords locked when separated by \\and", () => {
+    const body = String.raw`\title{Lazy Grounding}
+\titlerunning{Lazy}
+\author{Chiara Russo\inst{1}\orcidID{0000-0001-5109-3700} \and Mateo Garcia\inst{2}}
+\authorrunning{C. Russo and M. Garcia}
+\institute{Free University of Bozen-Bolzano\\ \email{cr@example.it} \and Valencia}
+\maketitle
+\begin{abstract}
+Grounding dominates.
+\keywords{planning \and grounding}
+\end{abstract}`;
+    const source = document(body, "llncs");
+    expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
+    expect(
+      blocks(source)
+        .filter((node) => node.attrs?.kind === "documentCommand")
+        .map((node) => node.attrs?.environment),
+    ).toEqual(["titlerunning", "author", "authorrunning", "institute", "maketitle"]);
+    expect(entries(source).map(({ text }) => text)).toEqual([
+      "Chiara Russo¹\n\nMateo Garcia²",
+      "Free University of Bozen-Bolzano\ncr@example.it\n\nValencia",
+    ]);
+    const keywords = all(source).find((node) => node.attrs?.environment === "keywords")!;
+    expect(keywords.attrs?.body).toBe("planning · grounding");
+    expect(keywords.attrs?.sourceMeta).toBeUndefined();
+  });
+});
+
+describe("author text", () => {
+  it("never shows lengths or picture arguments, and prints logos by name", () => {
+    const source = document(
+      "\\author{Tommaso Green\\textsuperscript{1\\,*} \\hspace{0.35em} Ava Batch\\\\\n  {\\normalfont \\textsuperscript{1}\\affillogo{\\includegraphics[height=1.05em]{figures/logos/a.pdf}}University}}\n\\date{}\n\\maketitle",
+      "article",
+      "\\title{T}",
+    );
+    expect(title(source).attrs?.author).toBe("Tommaso Green¹* Ava Batch\n¹University");
+    expect(
+      title(
+        document("\\maketitle", "article", "\\title{T}\n\\author{The Tufte-\\LaTeX\\ Developers}"),
+      ).attrs?.author,
+    ).toBe("The Tufte-LaTeX Developers");
+  });
+
+  it("edits amsart's long title and keeps its short title", () => {
+    const preamble =
+      "\\title[Coercive functionals]{A note on coercive functionals}\n\\author{E. P.}";
+    const source = document("\\maketitle\nBody.", "amsart", preamble);
+    expect(title(source).attrs?.title).toBe("A note on coercive functionals");
+    expect(
+      edit(source, (doc) => {
+        nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += " again";
+      }),
+    ).toBe(
+      document(
+        "\\maketitle\nBody.",
+        "amsart",
+        preamble.replace("functionals}", "functionals again}"),
+      ),
+    );
+  });
+});
