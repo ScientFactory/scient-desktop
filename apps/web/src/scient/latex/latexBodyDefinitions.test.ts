@@ -752,6 +752,34 @@ After words.`);
       expect(kinds(body(definition)).at(-1), definition).toBe("latexRawBlock");
   });
 
+  it("stops at a box or picture command that calls a helper not yet read", () => {
+    for (const badge of [
+      String.raw`\fbox{\wipe}`,
+      String.raw`\begin{tikzpicture}\node{\wipe};\end{tikzpicture}`,
+    ])
+      expect(
+        kinds(
+          document(`\\newcommand{\\badge}{${badge}}
+\\newcommand{\\wipe}{\\gdef\\emph##1{}}
+
+\\badge
+
+\\emph{Secret.}`),
+        ).at(-1),
+        badge,
+      ).toBe("latexRawBlock");
+    // A plain TikZ badge makes only the block that uses it source.
+    expect(
+      kinds(
+        document(String.raw`\newcommand{\badge}{\begin{tikzpicture}\node[draw]{B};\end{tikzpicture}}
+
+Press \badge{} here.
+
+After.`),
+      ),
+    ).toEqual(["latexRichPreview", "latexRawBlock", "paragraph"]);
+  });
+
   it("counts a copy of a changed internal command as no restore", () => {
     expect(
       kinds(

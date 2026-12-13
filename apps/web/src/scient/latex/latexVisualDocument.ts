@@ -6805,8 +6805,7 @@ function bodyDefinitionSpan(
         if (
           !presentation &&
           definition?.args === 0 &&
-          boundedReplacement(definition.body) &&
-          leavesStateAlone(definition.body, setup, commands, true)
+          boundedReplacement(definition.body, setup, commands)
         )
           leaky.delete(name);
         else leaky.add(name);
@@ -6854,16 +6853,31 @@ function bodyDefinitionSpan(
   return null;
 }
 
-const BOX_COMMAND =
-  /^\\(?:raisebox|mbox|makebox|fbox|framebox|parbox|textcolor|colorbox|fcolorbox|includegraphics|scalebox|resizebox|rotatebox)\*?(?![A-Za-z@])/u;
-// Commands that number, label or list: a call would change the numbers drawn after it.
-const NUMBERING_USE =
-  /\\(?:caption|label|footnote|footnotemark|footnotetext|part|chapter|section|subsection|subsubsection|paragraph|subparagraph|item|bibitem|tag)(?![A-Za-z@])|\\begin\s*\{(?:equation|align|gather|multline|eqnarray|flalign|alignat|figure|table|enumerate)\*?\}/u;
+const BOXES =
+  "raisebox|mbox|makebox|fbox|framebox|parbox|textcolor|colorbox|fcolorbox|includegraphics|scalebox|resizebox|rotatebox";
+const BOX_COMMAND = new RegExp(String.raw`^\\(?:${BOXES})\*?(?![A-Za-z@])`, "u");
+// The built-ins a bounded replacement may call: boxes, pictures and what draws inside them.
+const BOUNDED_CALLS = new Set([
+  ...BOXES.split("|"),
+  ..."begin end tikzpicture endtikzpicture pgfpicture endpgfpicture draw node fill filldraw path coordinate".split(
+    " ",
+  ),
+]);
 
-/** Whether a replacement is only pictures, boxes and brace groups: TeX groups that end at the call. */
-function boundedReplacement(body: string): boolean {
+/**
+ * Whether a replacement is only pictures, boxes and brace groups, TeX groups that end at the
+ * call, calling only built-ins no definition in the document has changed.
+ */
+function boundedReplacement(
+  body: string,
+  setup: LatexVisualSetup,
+  commands: ReadonlyMap<string, LatexBodyDefinition | null>,
+): boolean {
+  const defined = latexPreambleDefinedNames(setup.math.packages.preamble);
+  const builtIn = (name: string | null) =>
+    name !== null && BOUNDED_CALLS.has(name) && !commands.has(name) && !defined.has(name);
+  if (!calledNames(body).every(builtIn)) return false;
   const masked = maskLatexSource(body);
-  if (NUMBERING_USE.test(masked)) return false;
   for (let at = 0; ;) {
     at += /^\s*/u.exec(masked.slice(at))![0].length;
     if (at >= masked.length) return true;
