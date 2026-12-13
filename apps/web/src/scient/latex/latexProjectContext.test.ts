@@ -98,6 +98,37 @@ describe("declarations other files make for a document", () => {
     expect(latexDocumentMathSetup(`${unknown}\\begin{document}`).macros["myop"]).toBeUndefined();
   });
 
+  it("keeps a change one package makes to what an earlier file declared", () => {
+    // The review's probes: notes declares, extras loaded after it changes the declaration.
+    const opened = (extras: string, preamble = "") =>
+      open("main.tex", {
+        "main.tex": `\\documentclass{article}\n\\usepackage{amsthm}\n${preamble}\\usepackage{notes,extras}\n\\begin{document}\n\\begin{claim}Start.\\end{claim}\n\\end{document}\n`,
+        "notes.sty": "\\newtheorem{claim}{Claim}\n",
+        "extras.sty": extras,
+      });
+    const statement = (assembled: ReturnType<typeof opened>) =>
+      assembled.projection.blocks.find((block) => block.source.startsWith("\\begin{claim}"));
+    const renewed = opened("\\renewenvironment{claim}[1]{#1}{}\n");
+    expect(renewed.context.setupSource).toContain("\\renewenvironment{claim}[1]{#1}{}");
+    expect(statement(renewed)?.node.type).not.toBe("latexScientific");
+    expect(opened("\\setcounter{claim}{8}\n").context.setupSource).toContain(
+      "\\setcounter{claim}{8}",
+    );
+    expect(opened("\\stepcounter{claim}\n").context.setupSource).toContain("\\stepcounter{claim}");
+    // Declared in the document before the packages load, the same.
+    const own = open("main.tex", {
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{amsthm}\n\\newtheorem{claim}{Claim}\n\\usepackage{extras}\n\\begin{document}\n\\begin{claim}Start.\\end{claim}\n\\end{document}\n",
+      "extras.sty": "\\renewenvironment{claim}[1]{#1}{}\n",
+    });
+    expect(own.context.setupSource).toContain("\\renewenvironment{claim}[1]{#1}{}");
+    // A package that changes something no earlier file declared keeps nothing of it.
+    expect(opened("\\renewenvironment{proof}{}{}\n").context.setupSource).not.toContain(
+      "\\renewenvironment{proof}",
+    );
+    expect(statement(opened("% nothing\n"))?.node.type).toBe("latexScientific");
+  });
+
   it("reads a package's declarations after a closed \\loop", () => {
     expect(
       readablePackageDeclarations(

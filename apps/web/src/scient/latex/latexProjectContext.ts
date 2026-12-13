@@ -187,18 +187,18 @@ function readableDeclaration(name: string, command: string, statement: string): 
 
 /**
  * The declarations of a package or class Visual can read, as preamble text: each made at the
- * top level and unconditionally, in order. Everything else in the file is package code Visual
- * never runs; leaving it out keeps a standard environment the package redefines, or a statement
- * it declares conditionally, as it would be without the package.
+ * top level and unconditionally, in order; the rest is package code Visual never runs.
+ * `declared` holds what earlier files declared, in load order, so a later change to it counts.
  */
-export function readablePackageDeclarations(text: string): string {
+export function readablePackageDeclarations(
+  text: string,
+  declared: Set<string> = new Set(),
+): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
   const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
   let depth = 0;
   let conditional = 0;
-  // What the kept statements declared, by kind: `c:` commands, `e:` environments, `n:` counters.
-  const declared = new Set<string>();
   let stop = clean.length;
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(clean)) && token.index < stop) {
@@ -365,11 +365,15 @@ export function visualProjectContext(
   const packages = new Set<string>();
   // Names asked for, found or not: the class and every package name count.
   let asked = 0;
+  // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
+  // counters. A package that changes one of them later invalidates it.
+  const declared = new Set<string>();
   const withPackages = (text: string): string => {
     const clean = maskLatexSource(text, { literals: true });
     let result = "";
     let cursor = 0;
     for (const load of clean.matchAll(LOADS)) {
+      readablePackageDeclarations(text.slice(cursor, load.index), declared);
       const extension = /class/iu.test(load[1]!) ? ".cls" : ".sty";
       const found: string[] = [];
       for (const name of load[2]!.split(",").map((item) => item.trim())) {
@@ -384,7 +388,7 @@ export function visualProjectContext(
         packages.add(path);
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
         // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`.
-        const contents = readablePackageDeclarations(files.get(path)!.contents).replace(
+        const contents = readablePackageDeclarations(files.get(path)!.contents, declared).replace(
           /\\[A-Za-z@]*@[A-Za-z@]*/gu,
           (name) => name.replaceAll("@", "atZ"),
         );
