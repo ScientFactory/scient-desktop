@@ -609,8 +609,19 @@ and explicitly chosen templates retain their content.
 
 ### Tables
 
-Common `tabular`, `tabularx`, `tabulary` and `longtable` structures have visual
-editors. Click a cell, including its blank space, to edit it. Clicking existing
+Tables in `tabular`, `tabular*`, `tabularx`, `tabulary`, `longtable`,
+`xltabular` and `supertabular` open in Visual, including tables inside
+`\resizebox`, `\scalebox`, `adjustbox`, `threeparttable`, `sidewaystable`,
+`table*` or `\begin{center}`, with size and spacing declarations around them.
+Column types such as siunitx `S`, `*{3}{c}`, `@{}`, `>{…}`, `p{…}`, `X`, `D` and
+letters defined with `\newcolumntype` are read as written; booktabs rules,
+`\cmidrule`, `\addlinespace`, `\hline`, `\cline`, `\multicolumn`,
+`\multirow` and row spacing such as `\\[4pt]` are drawn and kept. Notes of a
+`threeparttable` appear under the table. A cell that holds something Visual
+cannot edit in place, such as a comment, an unknown command or a nested table,
+is shown read-only while the other cells stay editable; edit it in Source.
+Editing a cell, or adding, deleting or moving a row or column, changes only
+those bytes of the source. Click a cell, including its blank space, to edit it. Clicking existing
 text keeps normal caret placement and selection. Type directly in cells and use
 Tab to move through the grid. At the last cell, Tab adds a row when
 structural editing is available; otherwise it leaves the table. The

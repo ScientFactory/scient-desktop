@@ -520,8 +520,38 @@ small stable width; guides do not change dimensions. Clicking text retains nativ
 caret placement; blank cell space forwards focus to its field. Caption editing is
 on paper, and an empty caption does not create a command until edited.
 
-The table adapter supports bounded literal l/c/r and paragraph/stretch columns,
-multicolumn/multirow cells, named xcolor mixes and common rules. Logical slots map
+The table reader and row/column operations live in `latexTableAuthoring.ts`;
+the translator's table sections build the node from them. Grids are `tabular`,
+`tabular*`, `tabularx`, `tabulary`, `longtable`, `xltabular` and the supertabular
+forms. `latexTableWrapper` accepts the source around a grid only when it places,
+centers, scales, sizes or spaces it (floats, `center`, `\resizebox`,
+`\scalebox`, `adjustbox`, `threeparttable` with its notes, size groups, length
+and `\arraystretch` declarations, local register assignments) in any order;
+anything else keeps the float compositional. The wrapper is never rewritten.
+
+`latexTableColumns` expands `*{n}{…}` and preamble `\newcolumntype` letters and
+maps each column back to the written token; such columns are `derived`, so
+column alignment and count changes are refused for them. siunitx, dcolumn and
+tabulary letters are known; any other letter is one column with its brace
+groups. `latexTableRowTerminator` reads `\\`, `\\*`, `\tabularnewline` and the
+spacing option as one row end, and `latexTableRowPrefix` reads rules, booktabs
+spacing, `\hhline`, `\noalign` and row colors before a row. Both the projection
+and the structural operations use them, so a new row starts after the old row's
+option and comment.
+
+A cell the one-line field cannot hold (a comment inside the text, an unknown
+command, a nested environment, a short row's missing cells) opens locked:
+`sourceMeta.lockedCells` holds its exact source, its range is null, the view
+renders it with the read-only prose preview, Tab and clearing skip it, and
+serialization refuses a changed value. One such cell no longer makes the table
+raw. Row and column controls on an imported grid apply `editLatexTable` source
+patches; the attribute path (canonical body) remains for grids Visual wrote
+with column modifiers. A table that is not one of the document's blocks takes
+the file's line endings when inserted.
+
+The table adapter supports these column types, multicolumn cells with any
+single-column format, multirow with its options, width and negative counts,
+named xcolor mixes and common rules. Logical slots map
 to owner cells; covered slots are not rendered as competing editors. Navigation
 skips them and selections expand to complete merged owners. Content edits patch
 inner ranges. Generic structural serialization is refused when it would normalize
