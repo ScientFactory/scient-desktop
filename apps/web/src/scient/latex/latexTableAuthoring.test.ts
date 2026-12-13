@@ -1103,21 +1103,25 @@ describe("a column that changes what \\\\ means", () => {
 
 describe("printed material beside the grid", () => {
   it.each([
-    ["a logo before an assignment", r`\LaTeX=3pt`],
-    ["an unknown register", r`\foo=3pt`],
-  ])("shows %s outside the grid", (_name, printed) => {
+    // The logo is drawn, with the assignment's text after it, in one paragraph.
+    ["a logo before an assignment", r`\LaTeX=3pt`, ["paragraph", r`\LaTeX`, "=3pt"]],
+    // An unknown register stays source as a whole.
+    ["an unknown register", r`\foo=3pt`, ["latexRawBlock", r`\foo=3pt`]],
+  ])("shows %s outside the grid", (_name, printed, shown) => {
     const grid = r`\begin{tabular}{ll}A&B\\\end{tabular}`;
     const projection = projectLatexVisualDocument(
       document(`\\begin{center}${printed}${grid}\\end{center}`),
     );
     const tables = nodes(projection.content).filter((node) => node.attrs?.kind === "table");
     expect(tables.map((table) => table.attrs?.raw)).toEqual([grid]);
-    // The logo is drawn in a paragraph; an unknown register stays source.
-    expect(
-      nodes(projection.content).some(
-        (node) => node.attrs?.raw === printed || (node.type === "text" && node.text === "=3pt"),
-      ),
-    ).toBe(true);
+    const center = nodes(projection.content).find((node) => node.attrs?.environment === "center");
+    const [before] = center!.content!;
+    expect([
+      before!.type,
+      ...(before!.type === "paragraph"
+        ? before!.content!.map((node) => node.text ?? node.attrs?.raw)
+        : [before!.attrs?.raw]),
+    ]).toEqual(shown);
   });
 
   it("keeps a grid with printed \\noalign material as source", () => {

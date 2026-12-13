@@ -419,6 +419,15 @@ describe("text next to a control word", () => {
         (node) => node.attrs?.name === "proseMacro",
       );
       expect(macro?.attrs?.argument).toBe("foo");
+      // Deleting a visible separator creates the one TeX needs: "Foo.test" to "Footest".
+      const joined = edit(document("\\foo.test", preamble), (block) => {
+        expect(block.content![1]!.text).toBe(".test");
+        block.content![1]!.text = "test";
+      });
+      expect(joined).toBe(document("\\foo{}test", preamble));
+      expect(firstBlock(joined!).content!.map((node) => node.attrs?.argument ?? node.text)).toEqual(
+        ["foo", "test"],
+      );
     }
   });
 
@@ -454,6 +463,15 @@ describe("text next to a control word", () => {
       expect(reopened.find((node) => node.attrs?.name === "proseMacro")?.attrs?.argument).toBe(
         "foo",
       );
+      // Deleting a visible separator creates the one TeX needs.
+      const joined = edit(document(`\\foo.${word}`, preamble), (block) => {
+        expect(block.content![1]!.text).toBe(`.${word}`);
+        block.content![1]!.text = word;
+      });
+      expect(joined).toBe(document(`\\foo{}${word}`, preamble));
+      expect(firstBlock(joined!).content!.map((node) => node.attrs?.argument ?? node.text)).toEqual(
+        ["foo", word],
+      );
     }
   });
 
@@ -473,6 +491,16 @@ describe("text next to a control word", () => {
     const reopened = firstBlock(changed!);
     expect(reopened.type).toBe("paragraph");
     expect(reopened.content?.map((node) => node.attrs?.argument ?? node.text)).toEqual([
+      "foo",
+      "123",
+    ]);
+    // Deleting a visible separator before a number needs none: a digit ends the name.
+    const joined = edit(document("\\foo.123", preamble), (block) => {
+      expect(block.content![1]!.text).toBe(".123");
+      block.content![1]!.text = "123";
+    });
+    expect(joined).toBe(document("\\foo123", preamble));
+    expect(firstBlock(joined!).content?.map((node) => node.attrs?.argument ?? node.text)).toEqual([
       "foo",
       "123",
     ]);

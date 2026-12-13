@@ -138,6 +138,20 @@ describe("source pieces", () => {
       editText(projection.content, " test", "test"),
     );
     expect(changed?.source).toBe(document(String.raw`A \foo{}test.`));
+    // A visible separator deleted between the macro and a word: "foo.test" to "footest".
+    const dotted = document(String.raw`A \foo.test.`);
+    const dottedProjection = projectLatexVisualDocument(dotted);
+    const joined = applyLatexVisualDocumentChange(
+      dotted,
+      dottedProjection,
+      editText(dottedProjection.content, ".test", "test"),
+    )?.source;
+    expect(joined).toBe(document(String.raw`A \foo{}test.`));
+    // Reopened, it is still \foo followed by the word, never \footest.
+    const reopened = projectLatexVisualDocument(joined!).blocks[0]!.node.content!;
+    expect(
+      reopened.map((node) => (node.type === "text" ? node.text : String(node.attrs?.raw))),
+    ).toEqual(["A ", String.raw`\foo`, "test."]);
   });
 
   it("refuses a rename that would write inside locked source", () => {
