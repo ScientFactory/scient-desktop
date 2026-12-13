@@ -425,3 +425,21 @@ it.each([
     );
   },
 );
+
+it.each([
+  ["\\usepackage{url}\n", "", "\\url{https://example.org/a_b}"],
+  ["\\usepackage{hyperref}\n", "", "\\url{https://example.org/a_b}"],
+  ["\\usepackage{hyperref}\n", "the site", "\\href{https://example.org/a_b}{the site}"],
+])("a link with %j and text %j is written as %s", async (preamble, text, written) => {
+  await using stack = new AsyncDisposableStack();
+  const original = doc("Visit now.", preamble);
+  const { editor } = await mount(stack, original);
+  caretAfter(editor, "Visit ");
+  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+  const destination = page.getByRole("textbox", { name: "Link destination" });
+  await expect.element(destination).toBeVisible();
+  if (text) await page.getByRole("textbox", { name: "Link text" }).fill(text);
+  await destination.fill("https://example.org/a_b");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(latest).toBe(doc(`Visit ${written}now.`, preamble)));
+});

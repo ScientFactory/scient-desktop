@@ -11732,6 +11732,10 @@ function LatexVisualEditorReady(
                                       value.text === linkDialog.text && linkDialog.source
                                         ? linkDialog.source
                                         : escapeText(value.text);
+                                    // A link that shows its own address is \url, which url
+                                    // or hyperref already gives; \url takes it as typed.
+                                    const address =
+                                      value.text === value.url && !/[\\{}%#\s]/u.test(value.url);
                                     editor
                                       .chain()
                                       .focus()
@@ -11741,12 +11745,18 @@ function LatexVisualEditorReady(
                                       })
                                       .insertContent({
                                         type: "latexInlineCommand",
-                                        attrs: {
-                                          name: "href",
-                                          argument,
-                                          linkText,
-                                          raw: `\\href{${argument}}{${linkText}}`,
-                                        },
+                                        attrs: address
+                                          ? {
+                                              name: "url",
+                                              argument: value.url,
+                                              raw: `\\url{${value.url}}`,
+                                            }
+                                          : {
+                                              name: "href",
+                                              argument,
+                                              linkText,
+                                              raw: `\\href{${argument}}{${linkText}}`,
+                                            },
                                       })
                                       .run();
                                   }
