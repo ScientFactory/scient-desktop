@@ -370,7 +370,24 @@ function equationReferences(
   source: string,
   compiled: CompiledBibliographyItem[] | null,
 ): EquationReferences {
-  const originalClean = latexWithoutComments(activeLatexSource(source));
+  // Body definitions change numbering where they stand, which the walk below reads; the
+  // checks of the whole source skip them so earlier numbers stay known.
+  let withoutDefinitions = source;
+  let searchFrom = 0;
+  doc.descendants((node) => {
+    if (!isLatexBodyDefinition(node)) return true;
+    const raw = String(node.attrs.raw ?? "");
+    const at = withoutDefinitions.indexOf(raw, searchFrom);
+    if (raw && at >= 0) {
+      withoutDefinitions =
+        withoutDefinitions.slice(0, at) +
+        " ".repeat(raw.length) +
+        withoutDefinitions.slice(at + raw.length);
+      searchFrom = at + raw.length;
+    }
+    return false;
+  });
+  const originalClean = latexWithoutComments(activeLatexSource(withoutDefinitions));
   const setupEnd = latexDocumentBoundary(originalClean)?.from ?? originalClean.length;
   const numberingDepth = Number(
     [
