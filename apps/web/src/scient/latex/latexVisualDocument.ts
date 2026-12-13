@@ -2605,6 +2605,24 @@ function documentOwnNames(body: string, setup?: LatexVisualSetup): ReadonlySet<s
   return new Set([...preamble, ...latexDocumentOwnNames(body), ...(outer?.keys() ?? [])]);
 }
 
+/**
+ * Whether a project macro call that ends its line is drawn inline as prose: its definition is
+ * literal and inert, so it prints text and starts no block, and TeX reads the line end after
+ * it as a space. A heading-style macro is never such a call.
+ */
+function drawnInlineCall(
+  body: string,
+  at: number,
+  length: number,
+  setup: LatexVisualSetup | undefined,
+): boolean {
+  const name = LATEX_CONTROL_WORD.exec(body.slice(at))?.[1];
+  if (!setup || !name || setup.contentHeadings.has(name) || !setup.contentCalls.has(name))
+    return false;
+  const nodes = parseInline(body.slice(at, at + length), [], false, setup);
+  return nodes?.length === 1 && nodes[0]!.attrs?.name === "proseMacro";
+}
+
 function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): number {
   if (body[from] === "%") {
     const end = body.indexOf("\n", from);
@@ -2620,7 +2638,12 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
     setup?.contentHeadings,
     setup?.contentCalls,
   );
-  if (contentBoundary !== undefined && contentBoundary !== null) return from + contentBoundary;
+  if (
+    contentBoundary !== undefined &&
+    contentBoundary !== null &&
+    !drawnInlineCall(body, from, contentBoundary, setup)
+  )
+    return from + contentBoundary;
   const minipages = minipageRowRanges(body.slice(from));
   if (minipages) return from + minipages.at(-1)!.to;
   const beamerEnd = setup ? latexBeamerBlockEnd(body, from, setup.beamer) : null;
@@ -2701,10 +2724,12 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       }
     }
     if (depth === 0 && index > from) {
-      if (
-        latexContentBoundary(body.slice(index), setup?.contentHeadings, setup?.contentCalls) != null
-      )
-        return index;
+      const call = latexContentBoundary(
+        body.slice(index),
+        setup?.contentHeadings,
+        setup?.contentCalls,
+      );
+      if (call != null && !drawnInlineCall(body, index, call, setup)) return index;
       // Code included from a file on its own line is a block of its own.
       if (
         body[index] === "\\" &&

@@ -480,6 +480,32 @@ describe("text next to a control word", () => {
     expect(firstBlock(source).type).toBe("latexRawBlock");
   });
 
+  it("keeps a drawn macro that ends its line inside the paragraph", () => {
+    const preamble = [
+      "\\newcommand{\\foo}{Foo}",
+      "\\newcommand{\\en}[1]{\\textbf{#1}}",
+      "\\newcommand{\\sep}{\\par\\medskip}",
+      "\\newcommand{\\myhead}[1]{{\\large\\bfseries #1}}",
+    ].join("\n");
+    const inline = (body: string) =>
+      projectLatexVisualDocument(document(body, preamble)).blocks.map((block) =>
+        (block.node.content ?? []).map((node) => node.text ?? node.attrs?.raw),
+      );
+    // The review's probe: one line end is a space, so TeX prints one paragraph, "A Footest."
+    expect(inline("A \\foo\ntest.")).toEqual([["A ", "\\foo\n", "test."]]);
+    expect(inline("Text\n\\foo\nmore.")).toEqual([["Text ", "\\foo\n", "more."]]);
+    expect(inline("Text\n\\en{x}\nmore.")).toEqual([["Text ", "\\en{x}", " more."]]);
+    const source = document("A \\foo\ntest.", preamble);
+    expect(
+      edit(source, (block) => {
+        block.content![2]!.text = "test now.";
+      }),
+    ).toBe(document("A \\foo\ntest now.", preamble));
+    // A macro that ends the paragraph or styles a heading still starts its own block.
+    expect(inline("Text\n\\sep\nmore.")).toHaveLength(3);
+    expect(inline("Text\n\\myhead{Title}\nmore.")).toHaveLength(3);
+  });
+
   it("deletes the gap between a macro and a number", () => {
     const preamble = "\\newcommand{\\foo}{Foo}";
     expect(firstBlock(document("\\foo 123", preamble)).content![1]!.text).toBe("123");
