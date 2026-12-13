@@ -39,8 +39,9 @@ is fetch-only with push URL `DISABLED`.
   status, including Scient's restructured send.
 - **Worktree paths.** T3 trims worktree and checkout paths in several codecs.
   Scient keeps the literal path, edge whitespace included, in worktree cleanup,
-  task folders, checkpoints, terminals and the launch, create, metadata and
-  pull-request commands. A shared containment check keeps a trimmed sibling
+  task folders, checkpoints, terminals, the launch, create, metadata and
+  pull-request commands, `scient_thread_launch` and its tracked folders,
+  `scient_worktree_status`, the handoff result and the task-folder lookup. A shared containment check keeps a trimmed sibling
   from matching, so cleanup never removes a folder nested in another worktree.
   Answered questions stay committed when a provider later cancels the request.
 - **Clients.** About 25 right-to-left fixes set text direction on names and
@@ -79,9 +80,13 @@ sweep found Scient changes in eleven T3-deleted tests. Four carried Scient
 behaviour and were ported onto T3's new harness; the rest changed only setup
 or a settings flag.
 
-GPT-6.3 Astra reviewed the merge at high effort. The first round found three
-trimmed-path bugs from T3 and two coverage gaps; the recheck found a nested
-worktree force-delete and a trimmed existing-worktree launch, plus marker and
-wording notes. Each round was fixed in its own commit. Hosted CI's first run
+GPT-6.3 Astra reviewed the merge at high effort over six rounds, each fixed in
+its own commit. Round one found three trimmed-path bugs from T3 and two coverage
+gaps; round two a nested worktree force-delete and a trimmed existing-worktree
+launch; rounds three to five the same trim in `scient_thread_launch`, its
+tracked folders, worktree status and the task-folder lookup. Round six was
+clear. Older trims of the same kind that predate this merge (import and
+scheduled checkout paths, workspace moves, checkpoint repository identity,
+provider cwd, projection comparison keys, display labels) are follow-ups. Hosted CI's first run
 found a lint rule, a question-recovery regression, a React Compiler coverage
 entry, a worktree send expectation and an inline-math case; all are fixed.
