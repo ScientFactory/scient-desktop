@@ -351,14 +351,14 @@ it("keeps two equal colour wrappers side by side as two", async () => {
       .focus()
       .setTextSelection({ from: first, to: first + 1 })
       .run();
-    await userEvent.keyboard("W");
+    await press(editor, "W");
     await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}"));
     editor
       .chain()
       .focus()
       .setTextSelection({ from: first + 2, to: first + 3 })
       .run();
-    await userEvent.keyboard("Z");
+    await press(editor, "Z");
     await expect.poll(() => source).toBe(input.replace("{AX}", "{WX}").replace("{YB}", "{ZB}"));
   }
 });
@@ -380,12 +380,12 @@ it("keeps typing over a wrapper's last letters inside the wrapper", async () => 
       .focus()
       .setTextSelection({ from: word.from + 2 - selected.length, to: word.from + 2 })
       .run();
-    await userEvent.keyboard(typed);
+    await press(editor, typed);
     const replaced = input.replace(`{AX}`, `{${"AX".slice(0, 2 - selected.length)}${typed}}`);
     await expect.poll(() => source, { message: wrapper }).toBe(replaced);
     // Typing after the wrapper stays outside it.
     editor.chain().focus().setTextSelection(textRange(editor, " tail").from).run();
-    await userEvent.keyboard("Q");
+    await press(editor, "Q");
     await expect
       .poll(() => source, { message: wrapper })
       .toBe(replaced.replace("} tail", "}Q tail"));
