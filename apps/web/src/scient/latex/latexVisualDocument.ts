@@ -9578,18 +9578,12 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           } else {
             // Entry contents remain source-owned until their editing interaction is designed.
             if (item.body !== "") return null;
-            entries.push(`\\bibitem{${key}} ${eol}`);
+            // A new entry starts a line of its own; kept entries keep their separators.
+            const before = entries.at(-1) ?? original.sourceMeta.header;
+            entries.push(`${before.endsWith("\n") ? "" : eol}\\bibitem{${key}} ${eol}`);
           }
         }
-        return (
-          original.sourceMeta.header +
-          entries
-            .map((entry, index) =>
-              entry.endsWith("\n") || index === entries.length - 1 ? entry : entry + eol,
-            )
-            .join("") +
-          "\\end{thebibliography}"
-        );
+        return original.sourceMeta.header + entries.join("") + "\\end{thebibliography}";
       }
       const entries: string[] = [];
       for (const item of items) {

@@ -123,6 +123,35 @@ describe("thebibliography", () => {
     expect(edit(source, typeInEntry(0, "One.", "One!"))).toBe(source.replace("One.", "One!"));
   });
 
+  it("keeps entries on one line as written when one of them changes", () => {
+    for (const gap of ["", " ", "   "])
+      for (const second of ["\\bibitem{b}", "\\bibitem[X]{b}"])
+        bothEndings(
+          `\\begin{thebibliography}{9}\n\\bibitem{a} One.${gap}${second} Two.\n\\end{thebibliography}`,
+          (list) => {
+            const source = document(list);
+            expect(edit(source, typeInEntry(1, "Two.", "Two.X")), list).toBe(
+              source.replace("Two.", "Two.X"),
+            );
+            expect(edit(source, typeInEntry(0, "One.", "One.X")), list).toBe(
+              source.replace("One.", "One.X"),
+            );
+          },
+        );
+  });
+
+  it("puts a new entry on a line of its own and leaves the others as written", () => {
+    const source = document(
+      "\\begin{thebibliography}{9}\n\\bibitem{a} One. \\bibitem{b} Two.\\end{thebibliography}",
+    );
+    expect(
+      edit(source, (doc) => {
+        const block = doc.content!.find((node) => node.attrs?.kind === "bibliography")!;
+        block.attrs!.items = [...(block.attrs!.items as object[]), { label: "c", body: "" }];
+      }),
+    ).toBe(source.replace("Two.", "Two.\n\\bibitem{c} \n"));
+  });
+
   it("locks an entry whose text the field cannot hold", () => {
     const source = document(
       "\\begin{thebibliography}{9}\n\\bibitem{a} \\begin{minipage}{2cm}Boxed\\end{minipage}\n\\bibitem{b} Plain.\n\\bibitem{c} \\textit{\\LaTeX: a system}.\n\\end{thebibliography}",
