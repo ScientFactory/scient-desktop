@@ -967,7 +967,12 @@ export function editLatexTable(
       const selected = rows.slice(0, action.rows);
       if (selected.some((row) => row.band !== 0))
         return fail("Choose rows from the first header only.");
-      const value = source.slice(selected[0]!.from, selected.at(-1)!.to + 2) + "\n";
+      const last = selected.at(-1)!;
+      if (last.next === last.to) return fail("The header needs a terminating row break.");
+      // The whole row ending (\\, \tabularnewline, a star or spacing) is copied;
+      // the line break before the band marker stays as written.
+      const boundary = /\s*$/u.exec(source.slice(head.from, head.to))![0];
+      const value = source.slice(selected[0]!.from, last.next) + boundary;
       return { source: source.slice(0, head.from) + value + source.slice(head.to) };
     }
     const last = rows[action.rows - 1]!;

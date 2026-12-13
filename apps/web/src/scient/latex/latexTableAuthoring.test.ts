@@ -885,3 +885,25 @@ describe("rules a structural change cannot rewrite", () => {
     refused(source, { kind: "rule", edge: "above", enabled: false }, first);
   });
 });
+
+describe("repeating a longtable header", () => {
+  it.each(["\n", "\r\n"])("copies the whole row ending into the repeated band (%j)", (eol) => {
+    const table = (head: string) =>
+      document(
+        [
+          "\\begin{longtable}{ll}",
+          "A&B\\tabularnewline",
+          "\\endfirsthead",
+          head,
+          "\\endhead",
+          "C&D\\\\",
+          "\\end{longtable}",
+        ].join(eol),
+        "\\usepackage{longtable}",
+        eol,
+      );
+    expect(control(table("A&B\\\\"), { kind: "repeat-header", rows: 1 })).toBe(
+      table("A&B\\tabularnewline"),
+    );
+  });
+});
