@@ -4553,7 +4553,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
       ) /
       2
   );
-  width: var(--scient-latex-text-height);
+  width: var(--scient-latex-landscape-width, var(--scient-latex-text-height));
   max-width: none;
   margin: 0;
 }

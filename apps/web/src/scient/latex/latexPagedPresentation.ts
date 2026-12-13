@@ -74,6 +74,7 @@ function measured(
   view: EditorView,
   entry: Omit<Entry, "measurement">,
   capacity: number,
+  rotate: boolean,
 ): Measurement {
   const { node, position, element } = entry;
   const style = getComputedStyle(element);
@@ -437,7 +438,11 @@ function measured(
           unit: {
             key: {},
             height:
-              pagebreak || runIn ? 0 : node.attrs.layout?.kind === "landscape" ? capacity : height,
+              pagebreak || runIn
+                ? 0
+                : rotate && node.attrs.layout?.kind === "landscape"
+                  ? capacity
+                  : height,
             gap,
             keepWithNext: piece.keep,
             breakBefore:
@@ -785,6 +790,7 @@ export const LatexPagedPresentation = Extension.create<{
                   view,
                   { node, position, element, region },
                   dimensions.height - dimensions.top - dimensions.bottom,
+                  screenPage() === null,
                 );
                 const prior = measuredElements.get(element);
                 if (
@@ -984,7 +990,8 @@ export const LatexPagedPresentation = Extension.create<{
             const virtualPlan = yield* planPagedFlow(units, dimensions, previousPlan);
             const landscape = new Set<number>();
             owners.forEach((owner, index) => {
-              if (owner?.entry.node.attrs.layout?.kind === "landscape")
+              // A screen page shows a landscape region upright on a page of its own.
+              if (screenPage() === null && owner?.entry.node.attrs.layout?.kind === "landscape")
                 landscape.add(virtualPlan.placements[index]!.page);
             });
             const settings = documentLayoutSettings(setup);

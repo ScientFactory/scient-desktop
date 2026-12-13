@@ -10472,9 +10472,15 @@ function LatexVisualEditorReady(
   // width: the side margins shrink first, to 1 em, and then the text column.
   const bodyPixels = (layout.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH;
   const readableZoom = 12 / bodyPixels;
+  // A rotated sheet stays only where it fits readably; otherwise portrait pages keep
+  // the floor and a landscape region takes its own page at their width.
+  const rotate = landscapePages && fitZoom >= readableZoom;
+  const portraitZoom = rotate ? fitZoom : (fitZoom * canvasWidth) / paperWidth;
   const screenPage: LatexScreenPage = (() => {
-    if (zoomMode !== "fit" || landscapePages || fitZoom >= readableZoom) return null;
-    const width = (fitZoom * canvasWidth) / readableZoom;
+    if (zoomMode !== "fit" || rotate || (!landscapePages && fitZoom >= readableZoom)) return null;
+    const { paperWidthIn, marginLeftIn, marginRightIn } = layout;
+    if (portraitZoom >= readableZoom) return { paperWidthIn, marginLeftIn, marginRightIn };
+    const width = (portraitZoom * paperWidth) / readableZoom;
     const margins = (layout.marginLeftIn + layout.marginRightIn) * CSS_PIXELS_PER_INCH;
     const kept = Math.min(margins, Math.max(2 * bodyPixels, width - (paperWidth - margins)));
     const left = margins > 0 ? (layout.marginLeftIn * CSS_PIXELS_PER_INCH) / margins : 0.5;
@@ -10537,6 +10543,7 @@ function LatexVisualEditorReady(
     ),
     "--scient-latex-paper-width": `${screenPage ? shownWidth : paperWidth}px`,
     "--scient-latex-canvas-width": `${shownWidth}px`,
+    ...(screenPage ? { "--scient-latex-landscape-width": "auto" } : {}),
     "--scient-latex-paper-height": `${pageHeight}px`,
     "--scient-latex-text-height": `calc(${pageHeight}px - ${layout.marginTopIn + layout.marginBottomIn}in)`,
     "--scient-latex-margin-top": `${layout.marginTopIn}in`,
@@ -10608,7 +10615,8 @@ function LatexVisualEditorReady(
     });
   }, [canvasWidth]);
 
-  const zoom = zoomMode === "fit" ? (screenPage ? readableZoom : fitZoom) : zoomMode;
+  const zoom =
+    zoomMode === "fit" ? (screenPage ? Math.max(readableZoom, portraitZoom) : fitZoom) : zoomMode;
   const readingNavigation = useStableCallback(() => {
     if (editor && !editor.isDestroyed) cancelLatexReadingPosition(editor.view);
   });

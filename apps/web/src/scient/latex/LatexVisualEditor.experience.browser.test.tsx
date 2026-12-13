@@ -226,6 +226,36 @@ it.each([1200, 540, 300])(
   },
 );
 
+it.each([520, 1200])(
+  "Fit width keeps 12 px portrait text in a %i px panel beside a landscape page, which fits too",
+  async (width) => {
+    await using stack = new AsyncDisposableStack();
+    const words = "Words that wrap across the line of a narrow page. ".repeat(6);
+    const source = doc(
+      `${words}\n\n\\begin{landscape}\nWide page.\n\\end{landscape}`,
+      "\\usepackage{pdflscape}\n",
+    );
+    const { editor, container } = await mount(stack, source, width);
+    const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+    const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
+    const [portrait, wide] = [...editor.view.dom.querySelectorAll("p")];
+    await vi.waitFor(() => {
+      const scale = paper.getBoundingClientRect().width / paper.offsetWidth;
+      for (const paragraph of [portrait!, wide!]) {
+        expect(
+          Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
+        ).toBeGreaterThanOrEqual(11.99);
+        expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
+          scroll.getBoundingClientRect().right,
+        );
+      }
+      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+    });
+    expect(wide!.textContent).toBe("Wide page.");
+    expect(latest).toBe(source);
+  },
+);
+
 it.each([
   ["", "rgb(0, 255, 255)"],
   ["[colorlinks]", null],
