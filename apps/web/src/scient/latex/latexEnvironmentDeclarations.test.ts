@@ -43,6 +43,19 @@ describe("theorem-like declarations Visual reads", () => {
     ).toBe(false);
   });
 
+  it("titles a statement with its name macro's value where it is used", () => {
+    // The review's probe: LaTeX reads \claimname when the claim is typeset.
+    const { environments } = declarations(
+      "\\newcommand{\\claimname}{Old}\\newtheorem{claim}{\\claimname}\\renewcommand{\\claimname}{New}",
+    );
+    expect(environments.get("claim")).toMatchObject({ title: "New" });
+    // Changed to something Visual cannot read: no title is guessed.
+    const changed = declarations(
+      "\\newcommand{\\claimname}{Old}\\newtheorem{claim}{\\claimname}\\let\\claimname\\relax",
+    );
+    expect(changed.environments.has("claim")).toBe(false);
+  });
+
   it("keeps counters it can follow", () => {
     const { environments } = declarations(
       "\\newtheorem{thm}{Theorem}[section]\n\\newtheorem{lemma}[thm]{Lemma}\n\\newtheorem*{claim}{Claim}",

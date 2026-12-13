@@ -89,6 +89,11 @@ export function latexEnvironmentDeclarations(source: string) {
   const unsupported = new Set<string>();
   // Literal text of parameterless macros, for theorem names given as `\lemmaname`.
   const literals = new Map<string, string>();
+  // The macro a theorem's title is given as. LaTeX keeps the macro and reads it where the
+  // statement is used, so its title is the macro's value after the preamble.
+  const titleMacros = new Map<string, string | null>();
+  const titleMacro = (value: string | undefined) =>
+    value === undefined ? null : (/^\\([A-Za-z]+)\s*$/u.exec(value.trim())?.[1] ?? null);
   // Declared theorem styles; null when the declaration was not readable.
   const styles = new Map<string, StatementStyle | null>();
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -289,6 +294,7 @@ export function latexEnvironmentDeclarations(source: string) {
           shared?.trim() || null,
           within?.trim() || null,
         );
+        titleMacros.set(environment, titleMacro(titleSource));
         continue;
       }
       // \newtheorem, mdframed's \newmdtheoremenv[options] and llncs's \spnewtheorem.
@@ -327,6 +333,7 @@ export function latexEnvironmentDeclarations(source: string) {
         shared?.value.trim() ?? null,
         within?.value.trim() ?? null,
       );
+      titleMacros.set(name.value, titleMacro(title.value));
       continue;
     }
     if (!command || !["newenvironment", "renewenvironment"].includes(command)) continue;
@@ -378,5 +385,13 @@ export function latexEnvironmentDeclarations(source: string) {
     !latexCommands(preamble).some((match) =>
       ["qed", "qedsymbol", "pushQED", "popQED"].includes(match[1]!),
     );
+  for (const [name, macro] of titleMacros) {
+    const environment = environments.get(name);
+    if (macro === null || environment?.kind !== "theorem") continue;
+    const title = resolveTitle(`\\${macro}`);
+    // A name changed to something Visual cannot read gives no title to guess.
+    if (title === null) block(name);
+    else environments.set(name, { ...environment, title });
+  }
   return { environments, unsupported, defaultProofEnd };
 }
