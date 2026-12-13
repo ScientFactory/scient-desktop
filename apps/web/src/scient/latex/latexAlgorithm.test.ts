@@ -132,6 +132,50 @@ describe("algpseudocode", () => {
   });
 });
 
+describe("algpseudocode input and output lines", () => {
+  const preamble = `${pseudocode}
+\\algnewcommand\\algorithmicinput{\\textbf{Input:}}
+\\algnewcommand\\algorithmicoutput{\\textbf{Output:}}
+\\algnewcommand\\Input{\\item[\\algorithmicinput]}
+\\algnewcommand\\Output{\\item[\\algorithmicoutput]}`;
+  const source = document(
+    [
+      "\\begin{algorithm}[ht!]",
+      "\\caption{Estimate.}",
+      "\\begin{algorithmic}[1]",
+      "",
+      "    \\Input Labeled data $X$, level $\\alpha$.",
+      "",
+      "    \\State Fit the weight:",
+      "    \\[ \\hat\\lambda \\leftarrow 1 \\]",
+      "",
+      "    \\For{each time $t$}",
+      "        \\State Compute the bound. % edge case",
+      "    \\EndFor",
+      "    ",
+      "    \\Output Point estimates.",
+      "    ",
+      "\\end{algorithmic}",
+      "\\end{algorithm}",
+    ].join("\n"),
+    preamble,
+  );
+
+  it("draws them as unnumbered keyword lines and edits their text in place", () => {
+    expect(lines(source)).toEqual(["Input", "State", "For", "State", "EndFor", "Output"]);
+    expect(algorithmLineLayout(lines(source), 1)?.map((row) => row.number)).toEqual([
+      "",
+      "1:",
+      "2:",
+      "3:",
+      "4:",
+      "",
+    ]);
+    fidelity(source, "Labeled data", "Unlabeled data");
+    fidelity(crlf(source), "Point estimates.", "Point estimates and bounds.");
+  });
+});
+
 describe("uppercase algorithmic", () => {
   const source = document(
     [

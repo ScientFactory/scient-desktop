@@ -9,6 +9,9 @@ import { activeLatexSource, inlineLatexLiteral, unboundedInlineLatexLiteral } fr
 export const algorithmKeywords: Record<string, { prefix: string; suffix: string }> = {
   Require: { prefix: "Require:", suffix: "" },
   Ensure: { prefix: "Ensure:", suffix: "" },
+  // The usual `\algnewcommand\Input{\item[\algorithmicinput]}` of a preamble.
+  Input: { prefix: "Input:", suffix: "" },
+  Output: { prefix: "Output:", suffix: "" },
   State: { prefix: "", suffix: "" },
   Statex: { prefix: "", suffix: "" },
   Return: { prefix: "return", suffix: "" },
@@ -122,6 +125,8 @@ const unnumbered = new Set([
   "KwBlockEnd",
   "Require",
   "Ensure",
+  "Input",
+  "Output",
   "Statex",
   "KwData",
   "KwResult",
