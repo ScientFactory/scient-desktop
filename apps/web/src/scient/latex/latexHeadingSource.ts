@@ -101,6 +101,9 @@ export function patchLatexHeadingSource(
   change: LatexHeadingChange,
 ): string | null {
   if (change.label !== null && !/^[^{}\\%\s#$&~^]+$/u.test(change.label)) return null;
+  // Standard classes read `\section*[Short]{Long}` as `\section*` with the
+  // title "[": a heading with a short title keeps its number.
+  if (change.starred && !heading.starred && heading.shortTitle) return null;
   const patches: { from: number; to: number; value: string }[] = [];
   if (change.label !== (heading.label?.value ?? null)) {
     if (heading.label && change.label !== null)

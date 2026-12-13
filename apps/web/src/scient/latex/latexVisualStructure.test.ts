@@ -55,7 +55,6 @@ describe("headings", () => {
   it("opens headings with short titles, spacing and labels as editable headings", () => {
     for (const body of [
       r`\section[Short]{Long title}`,
-      r`\section*[Short]{Long title}`,
       r`\chapter[Short {a} title]{Long title}`,
       "\\section {Long title} \\label{abc}",
       "\\section\n{Long title}\n\\label{abc}",
@@ -466,5 +465,23 @@ Text.
     const source =
       "\\documentclass{article}\n\\author[1% note\n]{Ann}\n\\begin{document}\nText.\n\\end{document}\n";
     expect(prepareLatexDocumentTitle(source)).toBeNull();
+  });
+});
+
+describe("unnumbered headings with a short title", () => {
+  it("refuses to drop the number of a heading with a short title", () => {
+    bothEndings("\\section[Short]{Long}\n\\label{s}", (body) => {
+      expect(
+        edit(document(body), (heading) => {
+          heading.attrs!.unnumbered = true;
+        }),
+      ).toBeNull();
+    });
+  });
+
+  it("keeps an imported starred heading with a short title as source", () => {
+    const source = document(r`\section*[Short]{Long}`);
+    expect(blocks(source)[0]?.type).toBe("latexRawBlock");
+    expect(edit(source, () => {})).toBe(source);
   });
 });

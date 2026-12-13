@@ -1358,6 +1358,8 @@ function withSourceId(node: JSONContent, id: string): JSONContent {
 function parseHeading(source: string): JSONContent | null {
   const heading = latexHeadingSource(source);
   if (!heading || source.slice(heading.end).trim()) return null;
+  // `\section*[Short]{Long}` does not print as a heading in standard classes.
+  if (heading.starred && heading.shortTitle) return null;
   const content = parseInline(source.slice(heading.title.from, heading.title.to));
   if (content === null) return null;
   const level = LATEX_HEADING_STYLES.find((style) => style.command === heading.command)!.level;
