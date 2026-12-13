@@ -7802,9 +7802,6 @@ function algorithmRowCommandPatches(
     const at = line?.indexOf(mark) ?? -1;
     return line && at >= 0 ? { head: line.slice(0, at), tail: line.slice(at + 1) } : null;
   };
-  const before = wrapper(row.command);
-  const after = wrapper(String(next.attrs?.command ?? ""));
-  if (!before || !after) return null;
   const end = row.commentFrom ?? row.to;
   const first = row.segments[0],
     last = row.segments.at(-1);
@@ -7816,6 +7813,10 @@ function algorithmRowCommandPatches(
       ? [{ from: row.from, to: row.from + own.length, value }]
       : null;
   }
+  // A command without text, such as `\Else`, has no wrapper around text.
+  const before = wrapper(row.command);
+  const after = wrapper(String(next.attrs?.command ?? ""));
+  if (!before || !after) return null;
   const tight = (text: string) => text.replace(/\s+/gu, "");
   const head = raw.slice(row.from, first.from);
   const tail = raw.slice(last.to, end).trimEnd();

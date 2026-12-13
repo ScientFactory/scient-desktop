@@ -608,6 +608,17 @@ describe("review findings", () => {
     );
   });
 
+  // Re-check BD11: an Else with only a comment becomes a step with that comment.
+  it.each([0, 4])("unwraps a condition whose Else has a comment from row %i", (row) => {
+    const source = steps("\\If{a}", "\\State b", "\\Else \\Comment{why}", "\\State c", "\\EndIf");
+    expect(step(source, "unwrap", row)).toBe(
+      source.replace(
+        "\\If{a}\n\\State b\n\\Else \\Comment{why}\n\\State c\n\\EndIf",
+        "\\State a\n\\State b\n\\State \\Comment{why}\n\\State c",
+      ),
+    );
+  });
+
   it("unwraps an uppercase condition in place", () => {
     const source = document(
       "\\begin{algorithmic}\n\\IF{ {\\bf Alpha}   Beta } \\COMMENT{c}\n\\STATE OK\n\\ENDIF\n\\end{algorithmic}",
