@@ -109,7 +109,10 @@ function matchesItemFragments(original: JSONContent, fragments: readonly JSONCon
   return previous.slice(at).every((node) => node.type === "text" && /^\s*$/u.test(node.text ?? ""));
 }
 
-/** Live edits keep their item origin; recovered splits must prove their correspondence. */
+/**
+ * Live edits keep their item origin; recovered splits must prove their correspondence.
+ * -1 marks a live item new to this list: moved in from another list or created.
+ */
 function listItemOrigins(
   content: JSONContent,
   before: JSONContent,
@@ -117,30 +120,45 @@ function listItemOrigins(
 ): number[] | null {
   const proposed = content.content ?? [];
   const original = before.content ?? [];
-  const groups = new Map<number, { items: JSONContent[]; indexes: number[] }>();
+  // A live item is its offset and its authored bytes: offsets count from each
+  // list's own start, so an item from another list can share one, not both.
+  const identity = (item: JSONContent) =>
+    live
+      ? `${visualNodeOrigin(item)}\u0000${String(item.attrs?.sourceMeta?.source ?? "")}`
+      : visualNodeOrigin(item);
+  const groups = new Map<unknown, { items: JSONContent[]; indexes: number[] }>();
+  const result: number[] = [];
   for (const [index, item] of proposed.entries()) {
     const hint = visualNodeOrigin(item);
-    if (typeof hint !== "number" || !Number.isSafeInteger(hint)) return null;
-    let group = groups.get(hint);
+    if (typeof hint !== "number" || !Number.isSafeInteger(hint)) {
+      if (!live) return null;
+      result[index] = -1;
+      continue;
+    }
+    let group = groups.get(identity(item));
     if (!group) {
       group = { items: [], indexes: [] };
-      groups.set(hint, group);
+      groups.set(identity(item), group);
     }
     group.items.push(item);
     group.indexes.push(index);
   }
-  const result: number[] = [];
   const used = new Set<number>();
   for (const [hint, group] of groups) {
     // A live transaction already identifies its item, even when text repeats.
     // Only recovered input needs to rediscover ownership from its semantics.
-    let owner = live ? original.findIndex((item) => visualNodeOrigin(item) === hint) : -1;
+    let owner = live ? original.findIndex((item) => identity(item) === hint) : -1;
     if (!live)
       for (const [index, item] of original.entries()) {
         if (!matchesItemFragments(item, group.items)) continue;
         if (owner !== -1) return null;
         owner = index;
       }
+    // An item moved in whole keeps its own origin; a split of one cannot tell its parts apart.
+    if (live && owner === -1 && group.items.length === 1) {
+      result[group.indexes[0]!] = -1;
+      continue;
+    }
     if (owner === -1 || used.has(owner)) return null;
     used.add(owner);
     for (const index of group.indexes) result[index] = owner;
@@ -206,8 +224,9 @@ export function rebindVisualTypingContent(
   if (
     splitOrigins?.some(
       (index) =>
+        index >= 0 &&
         latexVisualNodeSignature(originalItems.content![index]!) !==
-        latexVisualNodeSignature(baseline.content![index]!),
+          latexVisualNodeSignature(baseline.content![index]!),
     )
   )
     return null;

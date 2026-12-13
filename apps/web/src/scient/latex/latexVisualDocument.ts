@@ -9741,9 +9741,18 @@ function serializeLosslessList(
   const values: string[] = [];
   const itemOwners: number[] = [];
   const splitValues = new Map<number, string>();
+  // An item belongs to a range by its offset and authored bytes: offsets count
+  // from each list's start, so an item moved in from another list can share one.
+  const owns = (item: JSONContent, range: LatexListItemSource) =>
+    item.attrs?.sourceMeta?.from === range.from &&
+    (typeof item.attrs.sourceMeta.source !== "string" ||
+      item.attrs.sourceMeta.source === meta.raw.slice(range.from, range.to));
+  const sameOrigin = (item: JSONContent, other: JSONContent) =>
+    other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from &&
+    other.attrs?.sourceMeta?.source === item.attrs?.sourceMeta?.source;
   for (const range of meta.items) {
     const descendants = (node.content ?? []).flatMap((item, index) =>
-      item.attrs?.sourceMeta?.from === range.from ? [{ item, index }] : [],
+      owns(item, range) ? [{ item, index }] : [],
     );
     if (
       descendants.length < 2 ||
@@ -9766,29 +9775,41 @@ function serializeLosslessList(
       });
   }
   for (const [index, item] of (node.content ?? []).entries()) {
-    let oldIndex = meta.items.findIndex(
-      (range, at) => !used.has(at) && item.attrs?.sourceMeta?.from === range.from,
-    );
-    if (oldIndex < 0)
+    let oldIndex = meta.items.findIndex((range, at) => !used.has(at) && owns(item, range));
+    // Only an item with no authored source of its own is matched by its text or place.
+    const authored: unknown = item.attrs?.sourceMeta?.source;
+    if (oldIndex < 0 && typeof authored !== "string")
       oldIndex = oldItems.findIndex(
         (old, at) =>
           !used.has(at) && latexVisualNodeSignature(old) === latexVisualNodeSignature(item),
       );
-    if (oldIndex < 0 && oldItems.length === node.content?.length && !used.has(index))
+    if (
+      oldIndex < 0 &&
+      typeof authored !== "string" &&
+      oldItems.length === node.content?.length &&
+      !used.has(index)
+    )
       oldIndex = index;
     const range = meta.items[oldIndex];
     if (range) used.add(oldIndex);
     itemOwners.push(oldIndex);
+    const copied =
+      !range && (node.content ?? []).some((other) => other !== item && sameOrigin(item, other));
     // An item moved in from another list keeps its own marker; a copy of a
     // marked item (a split) cannot tell which part keeps it.
-    if (
-      !range &&
-      typeof item.attrs?.sourceMeta?.itemSource === "string" &&
-      (node.content ?? []).some(
-        (other) => other !== item && other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from,
-      )
-    )
-      return null;
+    if (copied && typeof item.attrs?.sourceMeta?.itemSource === "string") return null;
+    // An unchanged item moved in whole keeps its authored bytes.
+    if (!range && !copied && typeof authored === "string") {
+      const raw = `\\begin{itemize}${eol}${authored}\\end{itemize}`;
+      const read = parseList(raw, 0, visualSetup(raw))?.content;
+      if (
+        read?.length === 1 &&
+        latexVisualNodeSignature(read[0]!) === latexVisualNodeSignature(item)
+      ) {
+        values.push(authored);
+        continue;
+      }
+    }
     const split = splitValues.get(index);
     if (split !== undefined) {
       const owner = meta.items.find(

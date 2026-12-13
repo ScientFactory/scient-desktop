@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { Schema, Slice } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
@@ -288,5 +289,48 @@ describe("reopened typing ownership", () => {
     next.content![1]!.content![0]!.text = "B First words";
     expect(reconcileVisualPendingContent(next, before, native.content)).toBeNull();
     expect(next.content![1]!.content![0]!.text).toBe("B First words");
+  });
+});
+
+describe("list items bound by their source", () => {
+  /** A live structural edit: the editor's document after the change, bound to the projection. */
+  const live = (source: string, change: (list: JSONContent) => void) => {
+    const projection = projectLatexVisualDocument(source);
+    const before = structuredClone(projection.content);
+    const content = structuredClone(projection.content);
+    change(content.content![0]!);
+    const rebound = rebindVisualTypingContent(content, projection.content, before);
+    return rebound && applyLatexVisualDocumentChange(source, projection, rebound)?.source;
+  };
+
+  it("keeps a nested item's marker when it is outdented", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const lines = (...parts: string[]) => parts.join(eol);
+      const source = lines(
+        "\\begin{enumerate}",
+        "\\item Alpha",
+        "\\begin{enumerate}",
+        "\\item[X] Beta",
+        "\\end{enumerate}",
+        "\\item Gamma",
+        "\\end{enumerate}",
+      );
+      expect(
+        live(source, (list) => {
+          const [alpha, gamma] = list.content!;
+          const beta = alpha!.content![1]!.content![0]!;
+          alpha!.content = [alpha!.content![0]!];
+          list.content = [alpha!, beta, gamma!];
+        }),
+      ).toBe(
+        lines(
+          "\\begin{enumerate}",
+          "\\item Alpha",
+          "\\item[X] Beta",
+          "\\item Gamma",
+          "\\end{enumerate}",
+        ),
+      );
+    }
   });
 });
