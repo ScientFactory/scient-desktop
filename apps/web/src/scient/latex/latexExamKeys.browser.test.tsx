@@ -405,3 +405,31 @@ it("withholds the numbers after a call to a command that may step the counter", 
   );
   expect((await drawn(editor, "Gamma")).marker).toBe('""');
 });
+
+it.each([
+  [
+    "a switch inside a conditional across paragraphs",
+    "",
+    "\\question Pick\n\n\\iffalse\n\n\\printanswers\n\n\\fi\n\n\\begin{choices}\n\\choice One\n\\CorrectChoice Two\n\\end{choices}",
+  ],
+  [
+    "a switch between two choices",
+    "\\printanswers\n",
+    "\\question Pick\n\\begin{choices}\n\\choice One\n\n\\noprintanswers\n\n\\CorrectChoice Two\n\\end{choices}",
+  ],
+])("does not mark the correct choice after %s", async (_case, preamble, body) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, examWith(preamble, body));
+  expect((await drawn(editor, "Two")).weight).not.toBe("700");
+});
+
+it("withholds labels after a question format changes between two questions", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    exam(
+      "\\question Alpha\n\n\\qformat{\\thequestiontitle\\hfill}\n\n\\titledquestion{Proof} Gamma",
+    ),
+  );
+  expect((await drawn(editor, "Gamma")).marker).toBe('""');
+});

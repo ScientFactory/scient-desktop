@@ -15,6 +15,8 @@ export interface LatexExamSettings {
   readonly labelsKnown: boolean;
   /** Commands whose definitions change whether answers print. */
   readonly answerMacros: readonly string[];
+  /** Conditionals the text read so far opened and has not closed: what follows is not proved. */
+  readonly openConditionals?: number;
 }
 
 const ANSWER_SWITCH = /\\(no)?printanswers(true|false)?(?![A-Za-z@])/gu;
@@ -31,35 +33,50 @@ const LABEL_CHANGE =
 const DEFINITION =
   /\\(?:(?:re|provide|new)command\*?|DeclareRobustCommand\*?|[gex]?def)\s*\{?\s*\\([A-Za-z@]+)\s*\}?/gu;
 
-/** Whether a position in `masked` is one TeX does not certainly run where it stands. */
-export function latexExamNested(masked: string): (index: number) => boolean {
-  const ranges = nestedRanges(masked);
+/**
+ * Whether a position in `masked` is one TeX does not certainly run where it stands. With
+ * `openConditionals`, the text starts inside that many conditionals opened before it.
+ */
+export function latexExamNested(masked: string, openConditionals = 0): (index: number) => boolean {
+  const { ranges } = nestedRanges(masked, openConditionals);
   return (index) => ranges.some(([from, to]) => index >= from && index < to);
 }
 
-function nestedRanges(masked: string): Array<readonly [number, number]> {
+/** The ranges TeX does not certainly run, and how many conditionals are still open at the end. */
+function nestedRanges(
+  masked: string,
+  openConditionals: number,
+): { ranges: Array<readonly [number, number]>; open: number } {
   const ranges: Array<readonly [number, number]> = [];
   const tokens = /\\([A-Za-z@]+|[^])|[{}]/gu;
-  let depth = 0;
+  // What each open level is: a conditional, or a group or environment.
+  const levels: boolean[] = Array.from({ length: openConditionals }, () => true);
   let opened = 0;
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(masked))) {
     const name = token[1] ?? "";
     const after = token.index + token[0].length;
     let change = 0;
+    let conditional = false;
     if (token[0] === "{" || ["begin", "begingroup", "bgroup"].includes(name)) change = 1;
     else if (token[0] === "}" || ["end", "endgroup", "egroup", "fi"].includes(name)) change = -1;
     else if (name === "newif") {
-      // The name `\newif` declares is not a conditional opening where it stands.
+      // `\newif\iffoo` declares a conditional; it opens none.
       const declared = /^\s*\\[A-Za-z@]+/u.exec(masked.slice(after, after + 256));
       if (declared) tokens.lastIndex = after + declared[0].length;
-    } else if (latexOpensConditional(name)) change = 1;
+    } else if (latexOpensConditional(name)) {
+      change = 1;
+      conditional = true;
+    }
     // `\begin{name}`'s own braces are read as a pair and change nothing.
-    if (change > 0 && depth++ === 0) opened = token.index;
-    if (change < 0 && depth > 0 && --depth === 0) ranges.push([opened, after]);
+    if (change > 0 && levels.push(conditional) === 1) opened = token.index;
+    if (change < 0 && levels.length > 0) {
+      levels.pop();
+      if (levels.length === 0) ranges.push([opened, after]);
+    }
   }
-  if (depth > 0) ranges.push([opened, masked.length]);
-  return ranges;
+  if (levels.length > 0) ranges.push([opened, masked.length]);
+  return { ranges, open: levels.filter(Boolean).length };
 }
 
 /** The definitions in `masked`: the name, and the range of its replacement text. */
@@ -84,7 +101,8 @@ export function latexExamSettingsAfter(
   masked: string,
   start: LatexExamSettings,
 ): LatexExamSettings {
-  const inside = latexExamNested(masked);
+  const open = start.openConditionals ?? 0;
+  const inside = latexExamNested(masked, open);
   const bodies = definitions(masked);
   const macros = new Set(start.answerMacros);
   for (const body of bodies)
@@ -114,5 +132,6 @@ export function latexExamSettingsAfter(
     pointsAsWritten: start.pointsAsWritten || LATEX_EXAM_POINT_FORMATS.test(masked),
     labelsKnown: start.labelsKnown && !LABEL_CHANGE.test(masked),
     answerMacros: [...macros],
+    openConditionals: nestedRanges(masked, open).open,
   };
 }

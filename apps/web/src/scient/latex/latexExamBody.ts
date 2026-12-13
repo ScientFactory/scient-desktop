@@ -49,21 +49,25 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
     }
     let next = node;
     const list = node.attrs?.latexExamList as LatexExamListPresentation | undefined;
-    if (list) {
-      const { answers: _answers, ...rest } = list;
-      next = withAttribute(next, "latexExamList", {
-        ...(state.labelsKnown
+    // Inside a conditional opened earlier, what prints is not proved.
+    const unsure = (state.openConditionals ?? 0) > 0;
+    const listAt = (at: LatexExamSettings, labelsKnown: boolean) => {
+      const { answers: _answers, ...rest } = list!;
+      return withAttribute(next, "latexExamList", {
+        ...(labelsKnown
           ? rest
           : { ...rest, style: null, prefix: "", suffix: "", emphasis: false, titles: undefined }),
-        ...(state.answers === true ? { answers: true } : {}),
+        ...(at.answers === true ? { answers: true } : {}),
       });
-    }
+    };
+    if (list)
+      next = listAt(unsure ? { ...state, answers: null } : state, state.labelsKnown && !unsure);
     const layout = node.attrs?.layout as { printsWithAnswers?: true; hidden?: true } | undefined;
     if (layout?.printsWithAnswers) {
       const { hidden: _hidden, ...rest } = layout;
       next = withAttribute(next, "layout", {
         ...rest,
-        ...(state.answers === false ? { hidden: true } : {}),
+        ...(state.answers === false && !unsure ? { hidden: true } : {}),
       });
     }
     const item = node.attrs?.latexExamItem as { points?: string } | undefined;
@@ -79,7 +83,23 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
     // Items share their list's group; every other environment is a group of its own.
     const group = node.type !== "listItem" && node.attrs?.environment !== "sourceColumns";
     const before = state;
-    const content = node.content!.map((child) => visit(child, list?.kind ?? kind));
+    // The class reads answers and labels at each item's opener: a change between two openers
+    // of one list leaves what the list draws for them unproved, so it is withheld.
+    let answersChanged = false;
+    let labelsChanged = false;
+    const content = node.content!.map((child, index) => {
+      if (list && index > 0) {
+        const opened = (state.openConditionals ?? 0) !== (before.openConditionals ?? 0);
+        answersChanged ||= opened || state.answers !== before.answers;
+        labelsChanged ||= opened || state.labelsKnown !== before.labelsKnown;
+      }
+      return visit(child, list?.kind ?? kind);
+    });
+    if (answersChanged || labelsChanged)
+      next = listAt(
+        answersChanged || unsure ? { ...before, answers: null } : before,
+        !labelsChanged && before.labelsKnown && !unsure,
+      );
     if (group) state = { ...before, answerMacros: state.answerMacros };
     return content.some((child, index) => child !== node.content![index])
       ? { ...next, content }
