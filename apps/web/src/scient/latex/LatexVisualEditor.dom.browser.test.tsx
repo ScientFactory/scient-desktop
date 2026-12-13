@@ -48,7 +48,15 @@ import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { reloadKeyboardPreferences } from "../keyboard/preferences";
-import { FORMATTING_ROW_VISIBLE_KEY } from "../writing/formattingRowPreference";
+import { readBrowserClientSettings } from "../../clientPersistenceStorage";
+import {
+  __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
+  updateClientSettings,
+} from "../../hooks/useSettings";
+
+/** The formatting row's saved choice: a client setting, the desktop app's settings file. */
+const savedRowChoice = () => readBrowserClientSettings()?.formattingRowVisible ?? null;
 
 const advance = async (ms = 320) => await act(() => vi.advanceTimersByTimeAsync(ms));
 const settleTyping = async (published: () => Promise<void>) => {
@@ -95,8 +103,9 @@ describe("writing editor source transactions", () => {
     clearVisualDraft("synthetic-editor-test");
     clearTypingDraft("synthetic-editor-test");
     localStorage.clear();
+    __resetClientSettingsPersistenceForTests();
     // Most cases drive the writing row's menus; the row case below starts from the default.
-    localStorage.setItem(FORMATTING_ROW_VISIBLE_KEY, "true");
+    await updateClientSettings({ formattingRowVisible: true });
     reloadKeyboardPreferences();
     _fixture.container = document.createElement("div");
     // The application bounds this surface; auto height feeds pagination back into its observer.
@@ -469,7 +478,10 @@ describe("writing editor source transactions", () => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
-    localStorage.removeItem(FORMATTING_ROW_VISIBLE_KEY);
+    // No saved client settings, as after a fresh install.
+    localStorage.clear();
+    __resetClientSettingsPersistenceForTests();
+    await ensureClientSettingsHydrated();
 
     await mount(_fixture);
     const row = _fixture.container.querySelector<HTMLElement>(
@@ -481,11 +493,11 @@ describe("writing editor source transactions", () => {
 
     await act(() => toggle("Show formatting tools")!.click());
     expect(row.querySelector('button[aria-label="Text"]')).not.toBeNull();
-    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("true");
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(true));
 
     await act(() => toggle("Hide formatting tools")!.click());
     expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
-    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
 
     const menu = () => document.body.querySelector('[role="menu"][data-latex-insert-menu]');
     // "/" in a new empty paragraph after "Hello" opens Insert, wherever its button is.
@@ -503,7 +515,7 @@ describe("writing editor source transactions", () => {
       await advance();
       await vi.waitFor(() => expect(menu()).toBeNull());
       expect(toggle("Show formatting tools")).not.toBeNull();
-      expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+      expect(savedRowChoice()).toBe(false);
     };
     let pageBreaks = 0;
     for (const width of [800, 400]) {
@@ -532,7 +544,7 @@ describe("writing editor source transactions", () => {
       expect(toggle("Hide formatting tools")).not.toBeNull();
       await act(() => toggle("Hide formatting tools")!.click());
       expect(toggle("Show formatting tools")).not.toBeNull();
-      expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+      await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
     }
 
     // A refused storage write still shows and hides the row for this session.

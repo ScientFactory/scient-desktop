@@ -33,7 +33,15 @@ import {
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import { useActivePendingSurfaceDeparture } from "../fileSurfaces/usePendingSurfaceDeparture";
-import { FORMATTING_ROW_VISIBLE_KEY } from "../writing/formattingRowPreference";
+import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+import {
+  readBrowserClientSettings,
+  writeBrowserClientSettings,
+} from "../../clientPersistenceStorage";
+import {
+  __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
+} from "../../hooks/useSettings";
 
 type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
   readonly source: string;
@@ -198,6 +206,19 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       expect(linkInputs()).toHaveLength(1);
       return linkInputs()[0]!;
     });
+  }
+
+  /** The formatting row's saved choice: a client setting, the desktop app's settings file. */
+  const savedRowChoice = () => readBrowserClientSettings()?.formattingRowVisible ?? null;
+  /** Starts from no saved client settings, as a fresh install does, and leaves none behind. */
+  async function freshClientSettings(_fixture: _Fixture) {
+    const clear = () => {
+      __resetClientSettingsPersistenceForTests();
+      localStorage.removeItem(SCIENT_DESKTOP_IDENTITY.clientSettingsStorageKey);
+    };
+    clear();
+    _fixture.cleanup.defer(clear);
+    await ensureClientSettingsHydrated();
   }
 
   it("keeps refused input visible and restores it from its file owner after a rich surface remount", async () => {
@@ -928,8 +949,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
   it("opens the formatting row only when asked, and keeps that choice for every document", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    localStorage.removeItem(FORMATTING_ROW_VISIBLE_KEY);
-    _fixture.cleanup.defer(() => localStorage.removeItem(FORMATTING_ROW_VISIBLE_KEY));
+    await freshClientSettings(_fixture);
 
     // The fixture types into the document before returning.
     const { controller } = await mountPersistenceFixture(_fixture, {
@@ -957,7 +977,9 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     await act(() => toggle(first!, "Show formatting tools").click());
     expect(shown(first!)).toBe(true);
-    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("true");
+    // Saved with the client settings, which the desktop app writes to disk at once, so a quit
+    // right after the click keeps it.
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(true));
 
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
@@ -981,14 +1003,36 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     await act(() => toggle(secondRow, "Hide formatting tools").click());
     expect(rows().map(shown)).toEqual([false, false]);
-    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
+
+    // After a restart, a document opens with the saved choice.
+    writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible: true });
+    __resetClientSettingsPersistenceForTests();
+    await ensureClientSettingsHydrated();
+    const third = document.createElement("div");
+    document.body.append(_ownDOM(_fixture, third));
+    const reopened = _fixture.stack.use(
+      await _fixtureRender(null, { container: third, router: false }),
+    );
+    _fixture.root0.push(reopened);
+    await act(
+      async () =>
+        await reopened.rerender(
+          <ScientMarkdownWorkspaceSurface
+            source={"Reopened\n"}
+            revision="r0"
+            ariaLabel="Reopened"
+            persist={async () => ({ revision: "r1" })}
+          />,
+        ),
+    );
+    expect(shown(rows().find((row) => third.contains(row))!)).toBe(true);
   });
 
   it("opens keyboard link and math tools from a hidden row at any width and never holds it open", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    localStorage.removeItem(FORMATTING_ROW_VISIBLE_KEY);
-    _fixture.cleanup.defer(() => localStorage.removeItem(FORMATTING_ROW_VISIBLE_KEY));
+    await freshClientSettings(_fixture);
 
     const { controller } = await mountPersistenceFixture(_fixture, {
       source: "Notes\n",
@@ -1050,7 +1094,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       );
       await act(() => toggle("Hide formatting tools")!.click());
       expect(shown()).toBe(false);
-      expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+      await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
     }
 
     // A refused storage write still shows and hides the row for this session.
@@ -1065,14 +1109,16 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => toggle("Show formatting tools")!.click());
     expect(shown()).toBe(true);
     refused.mockRestore();
-    // Once storage works again, the stored choice and its notifications govern the row.
+    // Once storage works again, the saved choice and other windows' changes govern the row.
     await act(() => toggle("Hide formatting tools")!.click());
-    expect(localStorage.getItem(FORMATTING_ROW_VISIBLE_KEY)).toBe("false");
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
     await act(() => {
-      localStorage.setItem(FORMATTING_ROW_VISIBLE_KEY, "true");
-      window.dispatchEvent(new StorageEvent("storage", { key: FORMATTING_ROW_VISIBLE_KEY }));
+      writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible: true });
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: SCIENT_DESKTOP_IDENTITY.clientSettingsStorageKey }),
+      );
     });
-    expect(shown()).toBe(true);
+    await vi.waitFor(() => expect(shown()).toBe(true));
   });
 
   it("destroys its editor without disposing the shared persistence owner on unmount", async () => {
