@@ -585,7 +585,10 @@ it.effect("only owner-authored original mentions can reference a same-chat messa
         { SenderJID: dm },
         { SenderJID: "" },
         { Text: "@scientist query" },
-        { Text: "hi @scient" },
+        { Text: "hi@scient.org" },
+        { Text: "see @scient.org" },
+        { Text: "hey @scient_notes" },
+        { Text: "https://example.com/@scient" },
         { Edited: true },
         { Revoked: true },
         { IsForwarded: true },
@@ -594,7 +597,12 @@ it.effect("only owner-authored original mentions can reference a same-chat messa
         messages[key] = row({ ChatJID: chat, ...fields });
         expect(yield* transport.message(chat, "M1", true)).toBeUndefined();
       }
-      messages[key] = row({ ChatJID: chat, quoted_msg_id: "M2", quoted_sender_jid: dm });
+      messages[key] = row({
+        ChatJID: chat,
+        Text: "please @scient summarize",
+        quoted_msg_id: "M2",
+        quoted_sender_jid: dm,
+      });
       const request = yield* transport.message(chat, "M1", true);
       if (!request) return expect.fail("missing mention");
       const quote = row({

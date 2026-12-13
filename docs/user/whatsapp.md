@@ -71,12 +71,16 @@ Turning off Talk or unlinking leaves the project and conversations in Scient.
   own messages can start work. If the group disappears from your synced groups,
   continue in **Message Yourself**. Scient keeps the conversation in the app.
 - **Message Yourself** keeps your notes separate. Start with `@scient` or reply
-  to a Scient message. For example, send `@scient Summarize my last edits`.
+  to a Scient message. With **@scient anywhere** on, the tag also works in the
+  middle or at the end of a note.
 - **Other groups and direct chats** each get their own conversation in Scient.
-  Start with `@scient` or reply directly to a Scient answer. For three minutes
-  after an answer, Scient can also recognize a follow-up without a tag. It can
-  read relevant history. Everyone in that chat sees the answer from your number.
-  Other people's tags never start a task.
+  Type `@scient` anywhere in your message or reply directly to a Scient answer.
+  For three minutes after your request and again after each answer, Scient can
+  recognize messages meant for it without another tag. You can say hello,
+  then ask your question, or add details while Scient works. If the recipient
+  is unclear, Scient stays quiet. Tag it or reply directly to make sure it
+  answers. Everyone in the chat sees the answer from your number. Only your
+  messages can start a task.
 - **Desktop** messages and answers stay in Scient. To share a finished answer,
   choose **Send to WhatsApp**, check the chat and send. Scheduled work requested
   via WhatsApp reports back to its originating chat with Notifications on.
@@ -86,10 +90,9 @@ chat. The result goes back to the original audience. To cancel a task, reply
 `stop` to your request or the acknowledgment.
 
 With **@scient anywhere** on, reply to a document in another WhatsApp chat
-with `@scient Summarize this for me`. Type the prefix yourself at the start
-of your message. Scient uses your request and the message or file you replied
-to, without sending the rest of the chat to the assistant. If you attach a
-file to the request, Scient uses that file instead of the quoted content.
+with `@scient` for a summary or add a specific request. Scient uses your request and the message
+or file you replied to. If you attach a file to the request, Scient uses that
+file instead of the quoted content.
 Quoted photos and audio from other people are skipped because Scient can’t
 tell whether they were meant to disappear. If the quote is missing or
 unsupported, Scient asks you to resend the request privately. Only include
