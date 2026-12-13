@@ -650,7 +650,8 @@ defines show as source. Visual edits never change or remove it: Backspace next t
 it selects it, and Enter shows its source, where you can change or delete it.
 Definitions that change TeX syntax, such as `\catcode`, switch fonts, such as
 `\newcommand{\strong}{\bfseries}`, or redefine commands Visual reads, such as
-`\section`, still show everything after them as source.
+`\section`, still show everything after them as source. So do `\obeylines` and
+`\obeyspaces` outside a group, since every later line end or space then prints.
 
 A command Visual cannot draw no longer turns its whole paragraph into source when
 its arguments are known: a call such as `\SI{3}{\metre}`, `\qty{4}{\second}`,
@@ -1075,23 +1076,32 @@ Overlays are kept exactly. Content of `\only`, `\uncover`, `\visible` and
 overlay environments such as `overprint` stays visible and editable, with a
 faint dotted underline. `\pause` and `\onslide` show as small markers, and
 `\alt` shows its alternatives side by side. Item specifications such as
-`\item<2->` stay with their item. Visual never moves or rewrites these
-commands, and it refuses an edit that would delete one.
+`\item<2->` stay with their item, and a block's specification may come before
+or after its title. Visual never moves or rewrites these commands, and it
+refuses an edit that would delete one, move one past the text around it, or
+join two reveals written side by side. A frame, block or column the
+presentation does not print, such as one marked `<article>`, shows as locked
+source.
 
 `\titlepage` and `\tableofcontents` show the title page and the list of
 sections but are not edited there. Edit `\title`, `\author` and the other
 title fields, or the section headings, instead. Theme and set-up commands such
 as `\usetheme`, `\setbeamertemplate` and `\mode` appear as short locked source
 lines. A frame wrapper defined in the same file, such as
-`\newenvironment{myframe}{\begin{frame}}{\end{frame}}`, opens as a frame too.
-Posters made with `beamerposter` open as one tall card with their columns
-and blocks.
+`\newenvironment{myframe}{\begin{frame}}{\end{frame}}`, opens as a frame too,
+with any overlay specification its definition gives the frame.
+Posters made with `beamerposter` open as one card with their columns and
+blocks. The card is landscape A0 unless the package options say
+`orientation=portrait`, or give both sides with `size=custom`.
 
 Something Visual cannot read inside a frame, such as a theme's own command,
 is locked by itself and the rest of the frame stays editable.
 
 Theorems, lemmas, definitions, examples and proofs inserted in a deck use the
 environments Beamer already provides, so Visual adds no declarations for them.
+The class option `notheorems` leaves out Beamer's theorems but keeps its proof,
+and `noamsthm` leaves out both; inserting one of those then adds its
+declaration as in other documents.
 
 ### Repeated document content
 
@@ -1324,8 +1334,8 @@ Typing at the very start or end of an included file, with or without a final
 line break, is saved to that file, also when it is the file you opened.
 Protected pieces also keep their order: an edit that would move one past another,
 repeat one, or move text past a layout command is not applied. A selection that
-crosses the first or last line of a box is not applied either; select the whole
-box to delete it.
+crosses the first or last line of a box, quote, column layout, centred group or
+slide is not applied either; select the whole box to delete it.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 

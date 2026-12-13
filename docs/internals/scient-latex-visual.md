@@ -517,7 +517,8 @@ source; lines before it in the same block are classified on their own unless the
 are paragraph text. Its names, and preamble macros whose definitions mention them,
 join an opaque set; only a later block whose active source mentions one falls back.
 Everything else keeps the earlier rule and turns every later block into exact
-source: `\catcode`, `\global`, `\gdef`, `\edef`, `\xdef`, `\let`, environment
+source: `\catcode`, `\obeylines`, `\obeyspaces`, `\obeycr`, `\obeytabs`,
+`\endlinechar`, `\everypar`, `\global`, `\gdef`, `\edef`, `\xdef`, `\let`, environment
 definitions, delimited parameters, optional defaults, declarations or groups that reach past the call (`\bfseries`,
 `\begin{center}`), anything that defines, counts or measures, a definition inside
 a paragraph or a nested body, and a redefinition of an interpreted name such as
@@ -823,16 +824,16 @@ becomes a `latexRichPreview` of kind `switch` that serializes its raw source.
 In front of content that would otherwise be raw, the run is split off and the
 rest projects on its own. An empty group `{}` ending a command name belongs to
 the switch. `\vskip`/`\hskip` glue is read whole, `plus` and `minus` parts
-included, across one line break and in either case; a keyword TeX would keep
+included, across comments and one line break and in either case; a keyword TeX would keep
 reading leaves the block as source. An edit to the block after a switch is
 refused when the switch would no longer end where it did. A declaration-led block that would make the rest of the
 document source keeps its switch as a piece too, so the blocks after it stay open
 until the command that really changes syntax. A size is shown only where its
 scope is provable: a size environment, a declaration running to the end of the
 document or group, or a size switch that opens a container body with no later
-size command in it. A declaration group that a later block in its scope
-declares again (`\centering` … `\raggedright`, `\small` … `\normalsize`) is not
-formed: the leading run stays a switch and the text after it is shown unstyled,
+size command in it. A declaration group that a later paragraph in its scope,
+after a blank line or an explicit `\par`, declares again (`\centering` …
+`\raggedright`, `\small` … `\normalsize`) is not formed: the leading run stays a switch and the text after it is shown unstyled,
 since what applies past the second declaration is not shown reliably.
 
 `latexProtectedSourceKept` replaces the old multiset check on raw pieces. Raw
@@ -845,6 +846,12 @@ only when every other node at its level is unchanged; that refuses a selection
 that crosses a wrapper line while keeping or joining what it held. With the
 sequence unchanged, one change stays inside one wrapper body or outside them
 all, and no ordinary node may move from one side of a piece to the other.
+Quotes, layouts, alignment environments, statements and slides are not wrappers
+here, but no edit may join text across their edge either: when the changed
+blocks (after the common leading and trailing blocks) begin inside one of them
+and end in another, or outside, and something is left in their place, the edit
+is refused. Wrapping, lifting or moving whole paragraphs and deleting a whole
+box still pass.
 
 ### Columns, panels and boxes
 
@@ -925,7 +932,19 @@ overlay specification are the `latexBeamer` mark with the exact opening as
 `prefix`; they share the colour-wrapper paths for parsing, editing scopes and
 source units. `\pause`, `\onslide<…>` switches, `\alt` and `\temporal` are
 `beamer-overlay` inline atoms that serialize their raw source. `\item<…>` keeps
-its specification in the item opening.
+its specification in the item opening. The `\onslide` modifier and every
+specification are read past spaces, one line end and comments
+(`latexSpacesEnd` in `latexSourceSyntax.ts`, shared with skip glue), never past
+a blank line. A wrapper that starts where an equal one ends gets `run: 1`, so the
+editor does not join the two marks; each run is its own lock.
+
+A container's mode check and lock read its whole opening without title text
+(`openingSource`): a block's specification before or after its title, and the
+specification a frame wrapper's definition gives (`LatexFrameWrapper.spec`).
+Each column of a row is checked too; one the mode may not print is a fixed
+piece. `latexBeamerLocksRetained` compares the ordered locks, refuses a whole
+block moved across one, and refuses an edit whose removed text comes back
+between another pair of locks, which is how an atom moved past text shows.
 
 `LatexSlideView.tsx` renders the cards, titles in the section heading size,
 column rows, blocks, notes and pieces; `latexSlides.css` holds the print
@@ -936,8 +955,10 @@ inside a slide to the nearest text, so the only gap stop is between frames.
 No TeX runs; `\titlepage` and `\tableofcontents` render from the preamble
 fields and the live headings.
 `setup.beamer.statements` lists the statement environments the class
-declares (none with `notheorems`, no proof with `noamsthm`);
-`ensureScientificEnvironmentDeclarations` skips them.
+declares (only `proof` with `notheorems`, none with `noamsthm`);
+`ensureScientificEnvironmentDeclarations` skips them, so inserting another one
+adds its declaration. A `beamerposter` card is landscape A0 unless the package
+options say `orientation=portrait` or give `size=custom` with both sides.
 
 Known limits: `\begin{itemize}[<+->]` and other list-level overlay defaults,
 custom macros defined in the deck body, `\againframe` targets and frame
