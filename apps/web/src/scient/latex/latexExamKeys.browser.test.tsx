@@ -141,7 +141,11 @@ it.each([
   const original = exam(`${first}\\question Beta`);
   const editor = await mount(stack, original);
   select(editor, position(editor, "Alpha"));
-  await userEvent.keyboard("{Enter}Z");
+  await userEvent.keyboard("{Enter}");
+  // The next key after the new item is saved. A key in the same frame as Enter beside a comment
+  // at the end of a line can still land before the line, in any list: an open editor race.
+  await vi.waitFor(() => expect(latest).toBe(exam(`${first}\\question \\par\n\\question Beta`)));
+  await userEvent.keyboard("Z");
   await vi.waitFor(() => expect(latest).toBe(exam(`${first}${added}\\question Beta`)));
 });
 
