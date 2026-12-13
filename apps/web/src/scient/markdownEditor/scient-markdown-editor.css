@@ -164,9 +164,11 @@
   line-height: 1.2;
 }
 
-/* Tables sit in the editor's frame: their own margins inside the scroller, 6px for its bar. */
+/* Tables sit in the editor's frame: their own margins inside the scroller, 6px for its bar,
+   and none outside it, so a heading's shorter margin above is kept rather than collapsed. */
 .chat-markdown.scient-document-prose .chat-markdown-table-container {
   position: relative;
+  margin-block: 0;
   padding-block: 0.65rem;
 }
 

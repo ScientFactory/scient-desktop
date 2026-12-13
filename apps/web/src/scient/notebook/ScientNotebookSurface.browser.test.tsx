@@ -253,6 +253,11 @@ const readingConstructs = {
   "observation table":
     "| Group | Observation |\n| --- | --- |\n| A | Clear improvement after the first week of training |",
   "loose list": "- First\n\n  - Nested\n\n- Second",
+  // Each block after a heading as well as after a paragraph, whose margins meet differently.
+  "table after heading": "### Results\n\n| Name | Value |\n| --- | --- |\n| alpha | 1 |",
+  "code after heading": "### Code\n\n```javascript\nconst total = 1;\n```",
+  "list after heading": "### Steps\n\n- First\n- Second",
+  "quote after heading": "### Quote\n\n> A quoted line.",
 } as const;
 const readingNotebook: NotebookView = {
   revision: "1.0",
