@@ -335,6 +335,7 @@ describe("preamble definitions in a scope", () => {
       String.raw`{\renewcommand{\mbox}[2]{#1#2}}`,
       String.raw`\iffalse\renewcommand{\mbox}[2]{#1#2}\fi`,
       String.raw`\begingroup\renewcommand{\mbox}[2]{#1#2}\endgroup`,
+      String.raw`\bgroup\renewcommand{\mbox}[2]{#1#2}\egroup`,
     ]) {
       const source = document(String.raw`A \mbox{X}{Keep} B.`, `${preamble}\n`);
       expect(types(source), preamble).toEqual(["latexRawBlock"]);
@@ -348,6 +349,26 @@ describe("preamble definitions in a scope", () => {
 `,
     );
     expect(atomRaws(declared)).toEqual([String.raw`\pair{X}{Keep}`]);
+  });
+
+  it("never reads a call by a definition a later unreadable one replaces, or one in a written file", () => {
+    // The review's probes: the second definition holds at the call; a file's text never runs.
+    const redefined = document(
+      String.raw`A \term{X}{Keep} B.`,
+      String.raw`\newcommand{\term}[2]{#1#2}
+\renewcommand{\term}[2][a]{#1#2}
+`,
+    );
+    expect(pieceEdit(redefined, 0, String.raw`\term{X}{Keep}`, "")).toBeNull();
+    const written = document(
+      String.raw`A \mbox{X}{Keep} B.`,
+      String.raw`\begin{filecontents*}{defs.tex}
+\renewcommand{\mbox}[2]{#1#2}
+\end{filecontents*}
+`,
+    );
+    expect(atomRaws(written)).not.toContain(String.raw`\mbox{X}{Keep}`);
+    expect(pieceEdit(written, 0, String.raw`\mbox{X}{Keep}`, "")).toBeNull();
   });
 });
 

@@ -1381,7 +1381,7 @@ const UNIT_ARGUMENT_COMMANDS = new Set(
 
 /**
  * Reads comment-masked source in order and tells, for increasing offsets, whether a
- * definition there is at the top level: outside braces, `\begingroup` and conditionals.
+ * definition there is at the top level: outside braces, groups and conditionals.
  */
 function latexTopLevelReader(masked: string): (offset: number) => boolean {
   let at = 0;
@@ -1400,8 +1400,8 @@ function latexTopLevelReader(masked: string): (offset: number) => boolean {
           at++;
           continue;
         }
-        if (word === "begingroup") groups++;
-        else if (word === "endgroup") groups--;
+        if (word === "begingroup" || word === "bgroup") groups++;
+        else if (word === "endgroup" || word === "egroup") groups--;
         else if (word === "fi") conditionals--;
         // \newif\ifdraft and \def\ifx… name a conditional; they do not open one.
         else if (
@@ -1436,7 +1436,15 @@ function preambleLiteralDefinitions(
   const topLevel = latexTopLevelReader(masked);
   for (const match of masked.matchAll(/\\(?:newcommand|renewcommand|def)(?![A-Za-z])/gu)) {
     const definition = latexBodyDefinitionRun(masked, match.index)?.definitions[0];
-    if (!definition) continue;
+    if (!definition) {
+      // A definition Visual cannot read still replaces any earlier one: the name is unknown.
+      const name = /^\\[A-Za-z]+\*?\s*\{?\s*\\([A-Za-z@]+)/u.exec(masked.slice(match.index))?.[1];
+      if (name) {
+        counts.set(name, 2);
+        definitions.set(name, null);
+      }
+      continue;
+    }
     // A definition in a group or a conditional may not hold at the call: its name is unknown.
     const active = topLevel(match.index);
     counts.set(definition.name, (counts.get(definition.name) ?? 0) + (active ? 1 : 2));

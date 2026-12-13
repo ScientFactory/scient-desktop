@@ -168,7 +168,9 @@ function lexicalFacts(
         const env = latexSourceArgument(source, end);
         if (
           env &&
-          (/^(?:verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?)$/u.test(env.value) ||
+          (/^(?:verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|filecontents\*?)$/u.test(
+            env.value,
+          ) ||
             (literalAlltt && env.value === "alltt") ||
             opaqueEnvironments.includes(env.value))
         ) {
