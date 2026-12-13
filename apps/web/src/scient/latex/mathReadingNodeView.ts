@@ -253,6 +253,8 @@ export function mathReadingNodeView(
         return;
       }
     }
+    // A locked formula is passive: selecting or copying it never prepares an editor.
+    if (props.node.attrs.lockedSource || props.node.attrs.locked) return;
     // Keep the real reading wrapper in normal flow until the input's ink is
     // painted. The staged React node owns no layout or pointer surface; focus
     // stays on the noneditable reading wrapper until explicit publication.
