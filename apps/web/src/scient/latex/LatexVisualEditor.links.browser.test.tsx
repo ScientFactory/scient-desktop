@@ -124,3 +124,30 @@ describe("a link over formatted text keeps the formatting", () => {
     await vi.waitFor(() => expect(latest).toBe(doc(`See ${written} now.`, preamble)));
   });
 });
+
+describe("an address with a fragment or a percent escape", () => {
+  it.each(["https://example.org/a#page", "https://example.org/a%20b"])(
+    "%s is written as \\url where url is loaded, with no package added",
+    async (address) => {
+      await using stack = new AsyncDisposableStack();
+      const preamble = "\\usepackage{url}\n";
+      const { editor } = await mount(stack, doc("Visit now.", preamble));
+      caretAfter(editor, "Visit ");
+      await link(address);
+      await vi.waitFor(() => expect(latest).toBe(doc(`Visit \\url{${address}}now.`, preamble)));
+    },
+  );
+
+  it.each([
+    ["in bold text", "Visit \\textbf{the site} now.", "the "],
+    ["in a heading", "\\section{Visit the site}\n\nNow.", "Visit "],
+  ])("is not written as \\url %s, where TeX would read it as a comment", async (_, body, at) => {
+    await using stack = new AsyncDisposableStack();
+    const preamble = "\\usepackage{hyperref}\n";
+    const { editor } = await mount(stack, doc(body, preamble));
+    caretAfter(editor, at);
+    await link("https://example.org/a%20b");
+    await vi.waitFor(() => expect(latest).toContain("\\href{https://example.org/a\\%20b}"));
+    expect(latest).not.toContain("\\url");
+  });
+});

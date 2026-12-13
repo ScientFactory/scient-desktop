@@ -462,6 +462,7 @@ import {
 } from "../pdf/pdfReaderModel";
 import { useLatexPinchZoom } from "./useLatexPinchZoom";
 import { isLatexSmallPiece } from "./latexLockedPieces";
+import { latexUrlAddressFits } from "./latexUrlAddress";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -12106,7 +12107,7 @@ function LatexVisualEditorReady(
                                     const address =
                                       value.text === value.url &&
                                       linkText === escapeText(value.text) &&
-                                      !/[\\{}%#\s]/u.test(value.url);
+                                      latexUrlAddressFits(editor.state, value.url);
                                     editor
                                       .chain()
                                       .focus()
