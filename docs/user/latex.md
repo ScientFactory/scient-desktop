@@ -637,6 +637,20 @@ Definitions that change TeX syntax, such as `\catcode`, switch fonts, such as
 `\newcommand{\strong}{\bfseries}`, or redefine commands Visual reads, such as
 `\section`, still show everything after them as source.
 
+A command Visual cannot draw no longer turns its whole paragraph into source when
+its arguments are known: a call such as `\SI{3}{\metre}`, `\qty{4}{\second}`,
+`\todo{…}`, `\gls{…}`, `\ac{…}`, `\hl{…}`, `\added{…}` or a command your
+preamble defines with a fixed number of arguments shows as a small piece of its
+exact LaTeX inside an editable paragraph. Text around it edits normally. The piece
+itself changes only on purpose: Backspace or Delete next to it selects it and a
+second press deletes it; Enter (or clicking it again) opens its LaTeX, where
+Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. Visual refuses
+edits that would move a piece, format across it, type over it, or join text to
+it, and Replace skips matches that include one. A command whose package is not
+loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
+its paragraph as source. Pieces appear in body paragraphs and list items; in
+headings, captions, notes and table cells the field stays source.
+
 <a id="insert-document-elements"></a>
 
 <a id="configure-objects"></a>
@@ -1191,8 +1205,9 @@ supported float contents can retain their wrappers. This is a bounded LaTeX
 editor, not a complete interpreter or a guarantee of byte-for-byte preservation
 for every operation. Editing a range containing comments can move the comments
 within that range. Deleting the space after a known command, or typing a letter
-right after it, adds `{}` so the command keeps its meaning. Check Source after
-edits around custom commands, comments or generated material.
+right after it, adds `{}` so the command keeps its meaning, and Visual keeps
+text from joining a source piece. Check Source after edits around custom
+commands, comments or generated material.
 
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source

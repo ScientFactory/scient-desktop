@@ -498,6 +498,36 @@ validation paths and is always reprojected whole. Backspace or Delete next to a
 definition selects it (`LatexSourcePieceKeys`, a hairline marks it), and Enter
 reveals its source, where it is changed or deleted.
 
+Inside a body paragraph (`parseInline` with a setup), a call Visual cannot draw
+becomes an inline `latexInlineCommand` named `source` (`LATEX_SOURCE_PIECE`) when
+its grammar is known: a body definition's arity, an inert literal preamble macro's
+arity (`preambleLiteralDefinitions`, read by `latexBodyDefinitionRun`, not the
+MathLive copy), or a package signature in `latexCommandSignatures.ts` (`s`/`o`/`m`
+argument data) whose package is loaded and which no other preamble definition
+shadows. `readLatexSignature` bounds the arguments; required arguments must be
+braced, comments, verbatim and environments inside refuse, and a call ending in a
+control word or an empty trailing optional slot absorbs the spaces TeX skips.
+Inline math that uses a body definition becomes a piece; any other use keeps its
+block as source (`opaqueUsesInPieces`). The atom stores the exact bytes in `raw`,
+the command in `argument` and the signature in `linkText`; serialization writes
+`raw` and adds `{}` where following text would extend a control word or fill an
+empty optional argument (`sourcePieceNeedsSeam`), and source mapping retains it by
+its exact bytes. Pieces and prose macros are locked atoms (`isLatexLockedAtom`).
+`applyLatexVisualDocumentChange` refuses any edit that puts a locked atom in the
+changed part of the edited inline sequence (read across block breaks, so moves,
+retyping, formatting across it, cut and replacement are refused while splits and
+joins beside it pass), then checks the published patches with `keepsLockedSpans`:
+no patch touches its bytes, no letter joins a final control word, no `*` or `[`
+fills an empty optional argument and no backslash precedes it. Explicit edits go
+through `latexSourcePieceEdit` and `commitDocumentSource` from
+`LatexSourcePiece.tsx` (Apply, Command/Control-Enter; Enter is a newline; only
+Escape or Cancel discards a changed draft) and from the selected-piece
+Backspace/Delete in `LatexSourcePieceKeys`. `latexSourceEditKeepsLocks` refuses a
+label rename that would write inside a locked atom, definition or source block,
+and Replace skips matches that contain one. `planVisualProjectEdit` compares
+mapped patches per appearance of an included file and refuses different edits to
+two appearances.
+
 List conversions target the current list or split around explicitly selected
 items. Choosing the current type is a no-op. Supported child nodes survive
 conversion; removing a description list retains terms as bold prose. Numbered
