@@ -227,20 +227,33 @@
 }
 
 .scient-markdown-document h1 {
-  font-size: var(--scient-font-size-markdown-h1);
+  margin-block: 2.25rem 0.9rem;
+  font-size: var(--scient-font-size-document-h1);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* A later H1 starts a new part; the title, even after front matter, starts the page. */
+.scient-markdown-document > [data-scient-markdown-source-kind="yaml"]:first-child + h1,
+.scient-markdown-document > [data-scient-markdown-source-kind="toml"]:first-child + h1 {
+  margin-block-start: 0;
 }
 
 .scient-markdown-document h2 {
-  font-size: var(--scient-font-size-markdown-h2);
+  margin-block: 1.9rem 0.55rem;
+  font-size: var(--scient-font-size-document-h2);
+  font-weight: 650;
 }
 
 .scient-markdown-document h3 {
-  font-size: var(--scient-font-size-markdown-h3);
+  margin-block: 1.5rem 0.45rem;
+  font-size: var(--scient-font-size-document-h3);
 }
 
 .scient-markdown-document h4,
 .scient-markdown-document h5,
 .scient-markdown-document h6 {
+  margin-block: 1.2rem 0.35rem;
   font-size: var(--scient-font-size-markdown-body);
 }
 
@@ -262,13 +275,13 @@
   font-size: calc(var(--scient-font-size-markdown-body) * var(--scient-markdown-size-scale));
 }
 .scient-markdown-document[data-scient-font-size] h1 {
-  font-size: calc(var(--scient-font-size-markdown-h1) * var(--scient-markdown-size-scale));
+  font-size: calc(var(--scient-font-size-document-h1) * var(--scient-markdown-size-scale));
 }
 .scient-markdown-document[data-scient-font-size] h2 {
-  font-size: calc(var(--scient-font-size-markdown-h2) * var(--scient-markdown-size-scale));
+  font-size: calc(var(--scient-font-size-document-h2) * var(--scient-markdown-size-scale));
 }
 .scient-markdown-document[data-scient-font-size] h3 {
-  font-size: calc(var(--scient-font-size-markdown-h3) * var(--scient-markdown-size-scale));
+  font-size: calc(var(--scient-font-size-document-h3) * var(--scient-markdown-size-scale));
 }
 .scient-markdown-document[data-scient-font-size] :is(h4, h5, h6) {
   font-size: calc(var(--scient-font-size-markdown-body) * var(--scient-markdown-size-scale));

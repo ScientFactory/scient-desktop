@@ -16,6 +16,10 @@
   --scient-font-size-markdown-h1: 1.28rem;
   --scient-font-size-markdown-h2: 1.155rem;
   --scient-font-size-markdown-h3: 1.03rem;
+  /* Markdown documents give headings more contrast with the body than chat does. */
+  --scient-font-size-document-h1: 1.6rem;
+  --scient-font-size-document-h2: 1.3rem;
+  --scient-font-size-document-h3: 1.1rem;
   --scient-font-size-markdown-editor-footnote: 0.85rem;
   --scient-font-size-file-tree: 0.85rem;
   /* Remaining fixed-pixel exceptions, including dependency shadow roots. */

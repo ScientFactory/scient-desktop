@@ -7,7 +7,7 @@ import "../markdownEditor/scient-markdown-editor.css";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { ScientMarkdownEditorView } from "../markdownEditor/prosemirror/view";
 
-const SOURCE = "Plain **bold** text.\n";
+const SOURCE = "# Title\n\nPlain **bold** text.\n";
 
 function documentElement(source: string): HTMLElement & Disposable {
   const view = new ScientMarkdownEditorView({
@@ -61,14 +61,40 @@ describe("Markdown reading typography", () => {
     expect(getComputedStyle(doc.querySelector("strong")!).fontWeight).toBe("650");
   });
 
+  it("gives document headings their own sizes and leaves chat headings as they were", async () => {
+    const headings = "# One\n\nText\n\n## Two\n\nText\n\n### Three\n\nText\n\n#### Four\n";
+    await using screen = await render(<ChatMarkdown cwd={undefined} text={headings} />, {
+      router: false,
+    });
+    using doc = documentElement(headings);
+    const rem = px(getComputedStyle(document.documentElement).fontSize);
+    const size = (root: Element, tag: string) =>
+      Math.round((px(getComputedStyle(root.querySelector(tag)!).fontSize) / rem) * 1000) / 1000;
+    const chat = screen.container.querySelector(".chat-markdown")!;
+
+    expect([size(doc, "h1"), size(doc, "h2"), size(doc, "h3"), size(doc, "h4")]).toEqual([
+      1.6, 1.3, 1.1, 1,
+    ]);
+    expect([size(chat, "h1"), size(chat, "h2"), size(chat, "h3")]).toEqual([1.28, 1.155, 1.03]);
+    const h2 = getComputedStyle(doc.querySelector("h2")!);
+    expect([h2.fontWeight, px(h2.marginTop) / rem, px(h2.marginBottom) / rem]).toEqual([
+      "650",
+      1.9,
+      0.55,
+    ]);
+  });
+
   it("scales the body with the front-matter font size", () => {
     using plain = documentElement(SOURCE);
     using large = documentElement(`---\nfontsize: 12pt\n---\n\n${SOURCE}`);
     expect(large.getAttribute("data-scient-font-size")).toBe("12pt");
-    expect(px(getComputedStyle(large).fontSize)).toBeCloseTo(
-      px(getComputedStyle(plain).fontSize) * 1.2,
-      1,
-    );
+    for (const target of [large, large.querySelector("h1")!]) {
+      const base = target === large ? plain : plain.querySelector("h1")!;
+      expect(px(getComputedStyle(target).fontSize)).toBeCloseTo(
+        px(getComputedStyle(base).fontSize) * 1.2,
+        1,
+      );
+    }
   });
 
   it("leaves rich composer H4-H6 at their earlier size", () => {
@@ -84,5 +110,18 @@ describe("Markdown reading typography", () => {
     } finally {
       composer.remove();
     }
+  });
+
+  it("keeps space above a later H1 but none above the title, even after front matter", () => {
+    using doc = documentElement("# Title\n\nText\n\n# Results\n\nMore\n");
+    using yaml = documentElement("---\nfontsize: 11pt\n---\n\n# Title\n\nText\n");
+    using toml = documentElement('+++\ntitle = "T"\n+++\n\n# Title\n\nText\n');
+    const rem = px(getComputedStyle(document.documentElement).fontSize);
+    const top = (element: Element) => px(getComputedStyle(element).marginTop) / rem;
+    const [title, results] = Array.from(doc.querySelectorAll("h1"));
+    expect(top(title!)).toBe(0);
+    expect(top(results!)).toBeGreaterThanOrEqual(1.9);
+    expect(top(yaml.querySelector("h1")!)).toBe(0);
+    expect(top(toml.querySelector("h1")!)).toBe(0);
   });
 });

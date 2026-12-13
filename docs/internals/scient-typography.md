@@ -20,9 +20,13 @@ how closely each requested weight can be rendered.
 Most of the interface uses `rem` units and therefore follows the interface
 preference. Shared reading sizes live in
 `apps/web/src/scient/typography/profile.css`. Rendered chat Markdown and editable
-Markdown documents share heading (1.28/1.155/1.03rem) and table/inline-code
-(0.78rem) sizes. H4–H6 use the body size; the rich composers keep 0.905rem for
-them. Chat and documents share one body
+Markdown documents share table/inline-code (0.78rem) sizes. Chat headings use
+1.28/1.155/1.03rem. Markdown documents (project documents, Markdown file previews
+and notebook text cells) use larger headings, 1.6/1.3/1.1rem
+(`--scient-font-size-document-h*`), with H1 and H2 at weight 650, a slightly
+tightened H1, and more space above H2 and H3 than below. A later H1 keeps 2.25rem
+above it; the title, even after front matter, starts flush. H4–H6 use the body size; the rich
+composers keep 0.905rem for them. Chat and documents share one body
 size: the Interface size (1rem, `--scient-font-size-chat-body`, which
 `--scient-font-size-markdown-body` aliases so the two cannot drift). A document's
 front-matter `fontsize` (10/11/12pt) scales its body and headings by 1, 1.1 and
