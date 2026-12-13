@@ -924,7 +924,8 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
   const masked = maskLatexSource(source, { literals: true });
   let at = opening[0].length;
   for (;;) {
-    const next = skipSpaces(masked, at, close);
+    // Comments are blank in `masked`: the gap is read on the source, where TeX skips them.
+    const next = skipSpaces(source, at, close);
     const spec = overlaySpecification(masked, next);
     if (spec !== null) {
       at = spec;
@@ -956,7 +957,7 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
       continue;
     }
     if (/^\\column(?![A-Za-z@])/u.test(masked.slice(cursor, cursor + 8))) {
-      const head = columnHead(masked, cursor + "\\column".length, close);
+      const head = columnHead(source, cursor + "\\column".length, close);
       if (!head) return null;
       const end = nextColumnStart(masked, head.end, close);
       if (end === null) return null;

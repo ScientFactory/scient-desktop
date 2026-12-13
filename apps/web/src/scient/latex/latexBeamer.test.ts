@@ -776,6 +776,19 @@ describe("column rows", () => {
     }
   });
 
+  // Re-check BD13: TeX skips a comment line before the options or a column's width.
+  it("reads columns options and a width after a comment line", () => {
+    for (const body of [
+      "\\begin{columns}\n% hi\n[t]\n\\column{.5\\textwidth}Left\n\\column{.5\\textwidth}Right\n\\end{columns}",
+      "\\begin{columns}[t]\n\\column\n% w\n{.5\\textwidth}Left\n\\column{.5\\textwidth}Right\n\\end{columns}",
+    ]) {
+      const source = deck(`\\begin{frame}\n${body}\n\\end{frame}`);
+      expect(pieces(source), body).toEqual([]);
+      expect(texts(source), body).toBe("Left|Right");
+      fidelity(source, ["Left", "West"]);
+    }
+  });
+
   it("keeps a row it cannot read to its end as source", () => {
     const row =
       "\\begin{columns}" +
