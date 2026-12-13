@@ -749,11 +749,9 @@ describe("literal code in a cell", () => {
     ).toBe(false);
   });
 
-  it("moves a row with \\verb as one cell", () => {
+  it("keeps a row with \\verb in place", () => {
     const source = document(r`\begin{tabular}{ll}\verb|A&B| & C\\D & E\\\end{tabular}`);
-    expect(control(source, { kind: "row", operation: "next" })).toBe(
-      source.replace(r`\verb|A&B| & C\\D & E`, r`D & E\\\verb|A&B| & C`),
-    );
+    refused(source, { kind: "row", operation: "next" });
   });
 });
 
@@ -858,6 +856,37 @@ describe("structural changes TeX would read differently", () => {
         { locked },
       ),
     ).toEqual({ source: raw.replace("& B", "& \\cellcolor{red}B") });
+  });
+
+  it("refuses to delete or move a row or column holding a locked cell", () => {
+    const verb = document(r`\begin{tabular}{ll}A&\verb|a&b|\\C&D\\\end{tabular}`);
+    refused(verb, { kind: "row", operation: "delete" }, first);
+    refused(verb, { kind: "row", operation: "next" }, first);
+    refused(verb, { kind: "row", operation: "previous" }, secondRow);
+    refused(verb, { kind: "column-structure", operation: "next" }, first);
+    refused(
+      verb,
+      { kind: "column-structure", operation: "delete" },
+      {
+        ...first,
+        firstColumn: 1,
+        lastColumn: 1,
+      },
+    );
+    expect(control(verb, { kind: "row", operation: "delete" }, secondRow)).toBe(
+      document(r`\begin{tabular}{ll}A&\verb|a&b|\\\end{tabular}`),
+    );
+    const source = document(
+      r`\begin{tabular}{ll}A&\makecell{one\\two}\\C&D\\\end{tabular}`,
+      "\\usepackage{makecell}",
+    );
+    const raw = String(tableOf(projectLatexVisualDocument(source).content).attrs!.raw);
+    const locked = (cell: string) => cell.includes("makecell");
+    for (const action of [
+      { kind: "row", operation: "delete" },
+      { kind: "column-structure", operation: "next" },
+    ] as const)
+      expect(editLatexTable(raw, first, action, { locked })).toHaveProperty("error");
   });
 });
 

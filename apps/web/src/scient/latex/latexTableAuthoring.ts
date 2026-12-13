@@ -1255,6 +1255,30 @@ export function editLatexTable(
   if (action.kind === "row" || action.kind === "column-structure") {
     if (!latexTableStructureEditable(source, options.types))
       return fail("Split spans or edit custom table bands before reordering its grid.");
+    // Deleting or moving a row or column never removes or relocates a cell shown as source.
+    const step = action.operation === "previous" ? -1 : action.operation === "next" ? 1 : 0;
+    const touched = action.operation.startsWith("insert")
+      ? []
+      : action.kind === "row"
+        ? [bounds.firstRow, bounds.firstRow + step].flatMap(
+            (r) => rows[r]?.cells.map((_, c) => [r, c] as const) ?? [],
+          )
+        : rows.flatMap((_, r) =>
+            [bounds.firstColumn, bounds.firstColumn + step].map((c) => [r, c] as const),
+          );
+    if (
+      touched.some(([r, c]) => {
+        const cell = rows[r]?.cells[c];
+        if (!cell) return false;
+        // A comment in the spacing around the cell text stays in its slot.
+        const core = cellCore(source, cell);
+        const text = source.slice(cell.from, cell.to);
+        return (
+          defaultLocked(source.slice(core.from, core.to)) || options.locked?.(text, r, c) === true
+        );
+      })
+    )
+      return fail("Cells shown as source cannot be moved or deleted. Change them in Source.");
     if (action.kind === "row") {
       const index = bounds.firstRow,
         row = rows[index]!;
