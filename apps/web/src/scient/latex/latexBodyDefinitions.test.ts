@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { latexBodyDefinitions } from "./latexDocumentMacros";
+import { latexBodyDefinitionRun } from "./latexDocumentMacros";
 import {
   applyLatexVisualDocumentChange,
   isLatexBodyDefinition,
@@ -32,31 +32,29 @@ const replaceText = (content: JSONContent, from: string, to: string): JSONConten
 
 describe("body definitions", () => {
   it("reads literal definitions and refuses everything else", () => {
-    expect(latexBodyDefinitions(String.raw`\renewcommand{\shortauthors}{A et al.}`)).toEqual([
-      { kind: "command", name: "shortauthors", args: 0, optional: false, body: "A et al." },
-    ]);
+    const shortauthors = String.raw`\renewcommand{\shortauthors}{A et al.}`;
+    expect(latexBodyDefinitionRun(shortauthors)).toEqual({
+      definitions: [{ name: "shortauthors", args: 0, body: "A et al." }],
+      end: shortauthors.length,
+    });
     expect(
-      latexBodyDefinitions(String.raw`\newcommand*{\pair}[2][x]{(#1,#2)} % note
-\def\twice#1{#1#1}
-\let\oldpair=\pair
-\DeclareMathOperator*{\argmax}{arg\,max}
-\newenvironment{aside}{\begin{quote}}{\end{quote}}`),
-    ).toMatchObject([
-      { name: "pair", args: 1, optional: true },
-      { name: "twice", args: 1 },
-      { name: "oldpair", args: null, body: "\\pair" },
-      { name: "argmax", args: 0 },
-      { kind: "environment", name: "aside" },
+      latexBodyDefinitionRun(String.raw`\newcommand*{\pair}[2]{(#1,#2)}
+\def\twice#1{#1#1}`)?.definitions,
+    ).toEqual([
+      { name: "pair", args: 2, body: "(#1,#2)" },
+      { name: "twice", args: 1, body: "#1#1" },
     ]);
     for (const source of [
       String.raw`\def\x#1.{#1}`,
       String.raw`\gdef\x{y}`,
-      "\\catcode`\\@=11",
+      String.raw`\providecommand{\x}{y}`,
+      String.raw`\let\x\y`,
+      String.raw`\newcommand{\x}[1][d]{#1}`,
       String.raw`\newcommand{\x}{\def\y{z}}`,
-      String.raw`\newcommand{\x}{y} and some text`,
-      String.raw`\global\let\x\y`,
+      String.raw`\newcommand{\x}{#2}`,
+      String.raw`\newenvironment{aside}{}{}`,
     ])
-      expect(latexBodyDefinitions(source), source).toBeNull();
+      expect(latexBodyDefinitionRun(source), source).toBeNull();
   });
 
   it("keeps the rest of a paper editable after a local redefinition", () => {
@@ -113,6 +111,15 @@ Plain text.`,
       String.raw`\gdef\x{y}`,
       String.raw`\renewcommand{\thesection}{A}`,
       String.raw`\renewenvironment{itemize}{}{}`,
+      String.raw`\newenvironment{aside}{\begin{quote}}{\end{quote}}`,
+      String.raw`\let\x\bfseries`,
+      String.raw`\let\heading\section`,
+      String.raw`\newcommand{\strong}{\bfseries}`,
+      String.raw`\newcommand{\open}{\begin{center}}`,
+      String.raw`\newcommand{\big}{\Large}`,
+      String.raw`\newcommand{\count}{\setcounter{section}{3}}`,
+      String.raw`\newcommand{\x}{y} trailing text`,
+      String.raw`{\gdef\x{y}}`,
     ]) {
       const projection = projectLatexVisualDocument(document(`Before.\n\n${definition}\n\nAfter.`));
       expect(projection.blocks.at(-1)!.node.type, definition).toBe("latexRawBlock");
@@ -121,17 +128,21 @@ Plain text.`,
 
   it("changes only the edited bytes before and after a definition", () => {
     const projection = projectLatexVisualDocument(venueSample);
-    for (const [from, to] of [
-      ["A Sample Paper", "A New Paper"],
-      ["algebraic patterns", "algebraic flowers"],
-    ] as const) {
-      const changed = applyLatexVisualDocumentChange(
-        venueSample,
-        projection,
-        replaceText(projection.content, from, to),
-      );
-      expect(changed?.source, from).toBe(venueSample.replace(from, to));
-    }
+    const content = projection.content.content!;
+    const title = content.findIndex((node) => node.attrs?.kind === "title");
+    const retitled = applyLatexVisualDocumentChange(venueSample, projection, {
+      type: "doc",
+      content: content.map((node, index) =>
+        index === title ? { ...node, attrs: { ...node.attrs, title: "A New Paper" } } : node,
+      ),
+    });
+    expect(retitled?.source).toBe(venueSample.replace("A Sample Paper", "A New Paper"));
+    const changed = applyLatexVisualDocumentChange(
+      venueSample,
+      projection,
+      replaceText(projection.content, "algebraic patterns", "algebraic flowers"),
+    );
+    expect(changed?.source).toBe(venueSample.replace("algebraic patterns", "algebraic flowers"));
   });
 
   it("never changes a definition as part of another edit", () => {
@@ -162,21 +173,86 @@ Two.`);
     ).toBeNull();
   });
 
-  it("deletes a definition on its own and rereads the names it defined", () => {
+  it("refuses to delete a definition through Visual", () => {
     const source = document(String.raw`One.
 
 \newcommand{\R}{\mathbb{R}}
 
-Two $\R$.`);
+Two.`);
     const projection = projectLatexVisualDocument(source);
     const content = projection.content.content!;
+    expect(
+      applyLatexVisualDocumentChange(source, projection, {
+        type: "doc",
+        content: [content[0]!, content[2]!],
+      }),
+    ).toBeNull();
+    // Moving it is a deletion and an insertion: refused too.
+    expect(
+      applyLatexVisualDocumentChange(source, projection, {
+        type: "doc",
+        content: [content[1]!, content[0]!, content[2]!],
+      }),
+    ).toBeNull();
+  });
+
+  it("splits a definition line out of the block around it", () => {
+    const source = document(String.raw`\affiliation{Analytical Society}
+\email{ada@example.org}
+\renewcommand{\shortauthors}{Lovelace et al.}
+\maketitle
+
+Text.`);
+    const projection = projectLatexVisualDocument(source);
+    const definition = projection.blocks.find((block) => isLatexBodyDefinition(block.node))!;
+    expect(definition.source).toBe(String.raw`\renewcommand{\shortauthors}{Lovelace et al.}`);
+    expect(projection.blocks.at(-1)!.node.type).toBe("paragraph");
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      replaceText(projection.content, "Text.", "New text."),
+    );
+    expect(changed?.source).toBe(source.replace("Text.", "New text."));
+  });
+
+  it("keeps today's rule for a definition inside a paragraph", () => {
+    const projection = projectLatexVisualDocument(
+      document(String.raw`Some words
+\newcommand{\R}{\mathbb{R}}
+more words.
+
+After.`),
+    );
+    expect(projection.blocks.at(-1)!.node.type).toBe("latexRawBlock");
+  });
+
+  it("classifies a later use the same way after an edit as on reopening", () => {
+    const source = document(String.raw`\newcommand{\R}{\mathbb{R}}
+
+Plain.`);
+    const projection = projectLatexVisualDocument(source);
+    const content = projection.content.content!;
+    // A formula using the defined name, inserted the way paste or the math field does.
     const changed = applyLatexVisualDocumentChange(source, projection, {
       type: "doc",
-      content: [content[0]!, content[2]!],
-    })!;
-    expect(changed.source).toBe(document("One.\n\nTwo $\\R$."));
-    // \R is now an ordinary unknown math command, drawn by the formula field.
-    expect(changed.projection.blocks.at(-1)!.node.type).toBe("paragraph");
+      content: [
+        content[0]!,
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Plain " },
+            { type: "latexInlineMath", attrs: { tex: String.raw`\R` } },
+            { type: "text", text: "." },
+          ],
+        },
+      ],
+    });
+    // The whole document is revalidated: the use reads as source, so the edit is refused
+    // rather than shown as a formula that reopens differently.
+    expect(changed).toBeNull();
   });
 
   it("edits the definition through its source like any other source block", () => {

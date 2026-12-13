@@ -465,28 +465,7 @@ inside the edited range; preservation is not positional identity there.
 
 Supported `protect` wrappers share the source grammar. Unknown macros, unknown
 control symbols, unsupported break options and category-code changes remain
-protected/fallback.
-
-A definition in the body changes only what reads its names. `withBodyDefinitions`
-in `latexVisualDocument.ts` accepts a top-level block made only of literal
-`\newcommand`, `\renewcommand`, `\providecommand` (with or without `*`),
-`\DeclareMathOperator`, `\def\name` with `#1…#9` parameters, `\let\new\old`,
-`\newenvironment` or `\renewenvironment` definitions (`latexBodyDefinitions` in
-`latexDocumentMacros.ts`), when no defined name is one Visual interprets: inline
-atoms, marks, text symbols, declarations, sectioning, list, float, title and
-counter commands, math symbols, counter formats (`\the…`), list labels (`\label…`),
-fixed names (`…name`) and the environments its adapters read. Such a block becomes
-a zero-height `documentCommand` control (`environment: "definition"`) that
-serializes its exact source. Its names, and preamble macros whose definitions
-mention them, join an opaque set for the rest of the document; only a later block
-whose active source mentions an opaque name falls back. Everything else keeps the
-earlier rule: `\catcode`, `\global`, `\gdef`, `\edef`, `\xdef`, delimited
-parameters, a replacement text that itself defines, counts or reads, a definition
-mixed with other content, a definition inside a nested body, or a redefinition of
-an interpreted name turns every later block into exact source. A body definition is
-retained, in order, by every other edit. It is deleted only on its own: Backspace or
-Delete next to it first selects it (a hairline marks it), the next press removes it,
-and the document is reread without it. Some compound inline edits can patch around uniquely matched
+protected/fallback. Some compound inline edits can patch around uniquely matched
 unchanged top-level formulas/references. Nested, repeated or reordered atoms still
 require the validated replacement path. One control-word rule is shared by the
 macro reader, the source mapper and the writer: digits end a control word, a
@@ -494,6 +473,30 @@ Unicode letter does not, so `\fooא` is never read as `\foo`, and text written
 after a control word gets `{}` before an ASCII or Unicode letter or a space.
 Display formulas inside list items and quotes are patched by position like
 top-level ones, and a quote patches only its changed block.
+
+A definition in the body changes only what reads its names. `bodyDefinitionSpan`
+in `latexVisualDocument.ts` accepts a run of literal `\newcommand`,
+`\renewcommand` (with or without `*`, no optional default) or `\def\name` with
+`#1…#9` parameters (`latexBodyDefinitionRun` in `latexDocumentMacros.ts`) on lines
+of its own, at the top level, when no defined name is one Visual interprets and
+every replacement is inert: it uses only parameters, text and math symbols,
+accents, argument-taking marks, a short list of self-contained commands, earlier
+body definitions and inert preamble macros. The exact span becomes a zero-height
+`documentCommand` control (`environment: "definition"`) that serializes its
+source; lines before it in the same block are classified on their own unless they
+are paragraph text. Its names, and preamble macros whose definitions mention them,
+join an opaque set; only a later block whose active source mentions one falls back.
+Everything else keeps the earlier rule and turns every later block into exact
+source: `\catcode`, `\global`, `\gdef`, `\edef`, `\xdef`, `\let`, environment
+definitions, delimited parameters, optional defaults, declarations or groups that reach past the call (`\bfseries`,
+`\begin{center}`), anything that defines, counts or measures, a definition inside
+a paragraph or a nested body, and a redefinition of an interpreted name such as
+`\section` or `\thesection`. `applyLatexVisualDocumentChange` refuses any
+published patch that touches a definition span, so Visual never changes, moves or
+deletes one; a document containing one skips the single-block and local
+validation paths and is always reprojected whole. Backspace or Delete next to a
+definition selects it (`LatexSourcePieceKeys`, a hairline marks it), and Enter
+reveals its source, where it is changed or deleted.
 
 List conversions target the current list or split around explicitly selected
 items. Choosing the current type is a no-op. Supported child nodes survive

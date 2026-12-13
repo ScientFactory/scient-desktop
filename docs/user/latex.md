@@ -628,13 +628,13 @@ included file. Optional/default arguments, conditional or recursive definitions,
 paired-delimiter declarations and commands requiring TeX execution remain
 controlled in Source and PDF.
 
-A simple `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator`,
-`\def` or `\let` written in the body, after `\begin{document}`, no longer turns the
-rest of the paper into source. It prints nothing in Visual, as in the PDF, and only
-the passages that use the name it defines show as source. To delete one, press
-Backspace at the start of the paragraph after it (or Delete at the end of the
-paragraph before it) to select it, then press it again. Definitions that change TeX
-syntax, such as `\catcode`, or that redefine commands Visual reads, such as
+A simple `\newcommand`, `\renewcommand` or `\def` on its own line in the body,
+after `\begin{document}`, no longer turns the rest of the paper into source. It
+prints nothing in Visual, as in the PDF, and only the passages that use the name it
+defines show as source. Visual edits never change or remove it: Backspace next to
+it selects it, and Enter shows its source, where you can change or delete it.
+Definitions that change TeX syntax, such as `\catcode`, switch fonts, such as
+`\newcommand{\strong}{\bfseries}`, or redefine commands Visual reads, such as
 `\section`, still show everything after them as source.
 
 <a id="insert-document-elements"></a>

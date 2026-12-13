@@ -3974,9 +3974,10 @@ function LatexRichPreviewView({
     return (
       <NodeViewWrapper
         className="scient-latex-document-command"
-        data-definition={node.attrs.environment === "definition" || undefined}
         contentEditable={false}
-        aria-hidden="true"
+        {...(node.attrs.environment === "definition"
+          ? { "data-definition": "", role: "note", "aria-label": gt`LaTeX definition` }
+          : { "aria-hidden": true })}
       />
     );
   }
