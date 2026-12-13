@@ -469,6 +469,22 @@ it("pastes a table at its place, on its logical grid, between the text around it
     caption: "Totals",
   });
   expect(source).toContain("\\usepackage{hyperref}");
+  // The review's probe: a span stops at the end of its body, so B and 3 keep their row.
+  const bodies = `<table><thead><tr><th>Site</th><th>n</th></tr></thead>
+    <tbody><tr><td rowspan="0">A</td><td>1</td></tr><tr><td>2</td></tr></tbody>
+    <tbody><tr><td rowspan="5">B</td><td>3</td></tr></tbody></table>`;
+  const grouped = source;
+  paste("Site\tn", bodies);
+  await expect.poll(() => source).not.toBe(grouped);
+  expect(blocks()[1]).toEqual({
+    rows: [
+      ["Site", "n"],
+      ["A", "1"],
+      ["", "2"],
+      ["B", "3"],
+    ],
+    caption: "",
+  });
   // Tab-separated text, an empty column and more than twenty rows: still a table.
   const tall = Array.from({ length: 21 }, (_, row) => `${row}\t\t${row * 3}`).join("\n");
   const spanned = source;

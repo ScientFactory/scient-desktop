@@ -112,8 +112,10 @@ function pastedTable(table: HTMLTableElement): PastedTable {
     for (const cell of row.cells) {
       while (cells[rowIndex]?.[column] !== undefined) column += 1;
       const value = cellValue(cell);
-      // A row span of 0 reaches the last row.
-      const down = Math.min(cell.rowSpan || rows.length, rows.length - rowIndex);
+      // A span, even of 0 ("to the end"), stops at the end of its head, body or foot.
+      const group = row.parentElement instanceof HTMLTableSectionElement ? row.parentElement : null;
+      const left = group ? group.rows.length - row.sectionRowIndex : rows.length - rowIndex;
+      const down = Math.min(cell.rowSpan || left, left);
       const across = Math.min(Math.max(cell.colSpan, 1), 100);
       for (let row = rowIndex; row < rowIndex + down; row += 1)
         for (let at = column; at < column + across; at += 1) {
