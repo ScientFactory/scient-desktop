@@ -68,10 +68,12 @@ import {
   latexCounterLabel,
   latexDocumentCommand,
   latexTitleDeclarations,
+  latexTitleDeclarationList,
 } from "./latexDocumentStructure";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
+import { latexFrontMatterText } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexListOptionsSource, parseLatexListOptions } from "./latexListOptions";
 import {
@@ -1825,10 +1827,25 @@ export function metadataText(value: string): string | null {
 function titleMetadata(source: string) {
   const begin = findDelimiter(source, "\\begin{document}", 0);
   const preamble = begin < 0 ? source : source.slice(0, begin);
-  const declarations = latexTitleDeclarations(source);
+  const { last: declarations, all } = latexTitleDeclarationList(source);
   const title = declarations.get("title")?.value ?? null;
   const author = declarations.get("author")?.value ?? null;
   const date = declarations.get("date")?.value ?? null;
+  // Several authors (authblk) or affiliation, email and ORCID declarations
+  // print one author block. It is shown roughly as printed and stays locked.
+  const authorBlock = all.filter((command) => !["title", "date"].includes(command.name));
+  const compoundAuthor = authorBlock.length > 1 || (authorBlock.length > 0 && author === null);
+  const authorDisplay = compoundAuthor
+    ? latexFrontMatterText(
+        authorBlock
+          .map((command) =>
+            command.name === "author" || command.name === "affil"
+              ? (command.option ? `$^{${command.option}}$` : "") + command.value
+              : command.value,
+          )
+          .join("\\\\"),
+      )
+    : null;
   const dateMode =
     date === null
       ? "default"
@@ -1838,21 +1855,22 @@ function titleMetadata(source: string) {
           ? "hidden"
           : "explicit";
   return {
-    title: title === null ? "" : (metadataText(title) ?? exactMetadataSource(title)),
+    title: title === null ? "" : (metadataText(title) ?? latexFrontMatterText(title)),
     author:
-      author === null || !author.trim()
+      authorDisplay ??
+      (author === null || !author.trim()
         ? hiddenAuthor(preamble)
-        : (metadataText(author) ?? exactMetadataSource(author)),
-    authorEnabled: author !== null && author.trim() !== "",
+        : (metadataText(author) ?? latexFrontMatterText(author))),
+    authorEnabled: authorDisplay !== null || (author !== null && author.trim() !== ""),
     date:
       dateMode === "default" || dateMode === "today"
         ? currentDateLabel()
-        : (metadataText(date ?? "") ?? exactMetadataSource(date ?? "")),
+        : (metadataText(date ?? "") ?? latexFrontMatterText(date ?? "")),
     dateEnabled: dateMode !== "hidden",
     dateMode,
     sourceMeta: {
       titleEditable: title === null || metadataText(title) !== null,
-      authorEditable: author === null || metadataText(author) !== null,
+      authorEditable: !compoundAuthor && (author === null || metadataText(author) !== null),
       dateEditable: dateMode !== "explicit" || metadataText(date ?? "") !== null,
     },
   };

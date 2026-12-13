@@ -355,3 +355,72 @@ describe("captions", () => {
     }
   });
 });
+
+describe("front matter", () => {
+  const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
+
+  it("shows real author blocks roughly as printed and keeps them locked", () => {
+    for (const [body, preamble, author] of [
+      [
+        "\\title{T}\n\\author{Ann Lee\\thanks{Funded.} \\and Bo Chen\\\\ Uni~A}\n\\maketitle",
+        "",
+        "Ann Lee*\n\nBo Chen\nUni\u00a0A",
+      ],
+      [
+        "\\title{T}\n\\author[1]{Ann}\n\\author[2]{Bo}\n\\affil[1]{Uni A}\n\\affil[2]{Uni B}\n\\maketitle",
+        "\\usepackage{authblk}",
+        "¹Ann\n²Bo\n¹Uni A\n²Uni B",
+      ],
+      [
+        "\\title{T}\n\\author{\\IEEEauthorblockN{Ann Lee}\n\\IEEEauthorblockA{Uni A\\\\ ann@a.org}}\n\\maketitle",
+        "",
+        "Ann Lee\nUni A\nann@a.org",
+      ],
+      [
+        "\\title{T}\n\\author{Ann$^{1}$ and Bo$^{2}$}\n\\institute{Uni}\n\\email{a@b.c}\n\\maketitle",
+        "",
+        "Ann¹ and Bo²\nUni\na@b.c",
+      ],
+    ] as const) {
+      bothEndings(`${body}\n\nNext.`, (body) => {
+        const source = document(body, preamble);
+        expect(
+          blocks(source).some((node) => node.type === "latexRawBlock"),
+          body,
+        ).toBe(false);
+        const block = title(source);
+        expect(block.attrs?.author).toBe(author);
+        expect(block.attrs?.sourceMeta?.authorEditable).toBe(false);
+        const index = blocks(source).findIndex((node) => node.type === "paragraph");
+        expect(edit(source, append("Next.", "X"), index)).toBe(
+          document(body.replace("Next.", "Next.X"), preamble),
+        );
+      });
+    }
+  });
+
+  it("edits a plain title beside a locked author block byte-exactly", () => {
+    bothEndings(
+      "\\title[Short]{Long~title}\n\\author[1]{Ann}\n\\affil[1]{Uni}\n\\maketitle",
+      (body) => {
+        const source = document(body, "\\usepackage{authblk}");
+        const index = blocks(source).findIndex((node) => node.attrs?.kind === "title");
+        expect(
+          edit(
+            source,
+            (node) => {
+              node.attrs!.title += " more";
+            },
+            index,
+          ),
+        ).toBe(document(body.replace("Long~title", "Long~title more"), "\\usepackage{authblk}"));
+      },
+    );
+  });
+
+  it("shows a title with maths as text and keeps it locked", () => {
+    const block = title(document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle"));
+    expect(block.attrs?.title).toBe("Beta x and y");
+    expect(block.attrs?.sourceMeta?.titleEditable).toBe(false);
+  });
+});

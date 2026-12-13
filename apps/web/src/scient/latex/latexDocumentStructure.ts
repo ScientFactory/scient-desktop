@@ -1,16 +1,27 @@
+import { latexSourceArgument } from "./latexSourceSyntax";
+
 /** Literal document controls. Ranges always refer to the original source. */
 export function latexDocumentCommand(source: string, from = 0) {
   const generated = latexGeneratedListCommand(source, from);
   if (generated) return generated;
   const match =
-    /^\\(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle)\b/u.exec(
+    /^\\(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation)(?![A-Za-z@*])/u.exec(
       source.slice(from),
     );
   if (!match) return null;
   const name = match[1]!;
   let end = from + match[0].length;
-  if (name === "appendix") return { name, from: end, to: end, end, value: "" };
+  if (name === "appendix") return { name, from: end, to: end, end, value: "", option: null };
   while (/\s/u.test(source[end] ?? "")) end++;
+  let option: string | null = null;
+  if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {
+    // `\title[Short]{…}`, authblk's `\author[1]{…}` and `\affil[1]{…}`.
+    const argument = latexSourceArgument(source, end, "[", "]");
+    if (!argument || /[%\r\n]/u.test(argument.value)) return null;
+    option = argument.value;
+    end = argument.end;
+    while (/[\t ]/u.test(source[end] ?? "")) end++;
+  }
   if (source[end] !== "{") return null;
   const start = ++end;
   let depth = 1;
@@ -28,7 +39,7 @@ export function latexDocumentCommand(source: string, from = 0) {
       if (name === "thispagestyle" && !/^(?:empty|plain)$/u.test(value.trim())) return null;
       if (name === "pagenumbering" && !/^(?:arabic|roman|Roman|alph|Alph)$/u.test(value))
         return null;
-      return { name, from: start, to: end, end: end + 1, value };
+      return { name, from: start, to: end, end: end + 1, value, option };
     }
   }
   return null;
@@ -63,11 +74,31 @@ function latexGeneratedListCommand(source: string, from: number) {
     if (close < 0) return null;
     end = close + 1;
   }
-  return { name: match[1]!, from: end, to: end, end, value: "" };
+  return { name: match[1]!, from: end, to: end, end, value: "", option: null };
 }
+
+const AUTHOR_BLOCK_OPTIONS = new Set([
+  "title",
+  "author",
+  "affil",
+  "institute",
+  "email",
+  "address",
+  "affiliation",
+]);
 
 /** Ignore comments and grouped macro definitions; the last declaration before maketitle wins. */
 export function latexTitleDeclarations(source: string) {
+  return latexTitleDeclarationList(source).last;
+}
+
+/**
+ * Every title-block declaration before `\maketitle`, in source order, and the
+ * last one of each name. Several authors (authblk) and affiliation, email and
+ * ORCID declarations together form the printed author block.
+ */
+export function latexTitleDeclarationList(source: string) {
+  const all: NonNullable<ReturnType<typeof latexDocumentCommand>>[] = [];
   const declarations = new Map<string, NonNullable<ReturnType<typeof latexDocumentCommand>>>();
   let depth = 0;
   for (let at = 0; at < source.length; at++) {
@@ -80,14 +111,37 @@ export function latexTitleDeclarations(source: string) {
     else if (source[at] === "\\") {
       if (depth === 0 && /^\\maketitle\b/u.test(source.slice(at))) break;
       const command = depth === 0 ? latexDocumentCommand(source, at) : null;
-      if (command && ["title", "author", "date"].includes(command.name)) {
-        declarations.set(command.name, command);
+      if (command && TITLE_BLOCK_COMMANDS.has(command.name)) {
+        if (["title", "author", "date"].includes(command.name))
+          declarations.set(command.name, command);
+        // Assembled setup can repeat the root's own declarations.
+        if (
+          !all.some(
+            (other) =>
+              other.name === command.name &&
+              other.option === command.option &&
+              other.value === command.value,
+          )
+        )
+          all.push(command);
         at = command.end - 1;
       } else at++;
     }
   }
-  return declarations;
+  return { last: declarations, all };
 }
+
+const TITLE_BLOCK_COMMANDS = new Set([
+  "title",
+  "author",
+  "date",
+  "affil",
+  "institute",
+  "email",
+  "orcid",
+  "address",
+  "affiliation",
+]);
 
 export function latexCounterLabel(value: number, style: string): string {
   if (style === "alph" || style === "Alph") {
