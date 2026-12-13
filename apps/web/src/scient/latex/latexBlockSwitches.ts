@@ -127,9 +127,17 @@ function glueEnd(source: string, from: number): number | null {
  * the balanced groups each command takes; a command with an unexpected form ends the run.
  */
 export function latexBlockSwitchEnd(source: string): number | null {
+  return latexBlockSwitchRun(source)?.end ?? null;
+}
+
+/** The run's end and the commands in it, in order; arguments and comments are not read. */
+export function latexBlockSwitchRun(
+  source: string,
+): { readonly end: number; readonly commands: readonly string[] } | null {
   let at = 0;
   let end = 0;
   let visible = false;
+  const commands: string[] = [];
   for (let count = 0; count < 32; count++) {
     const trivia = /^(?:\s|%[^\r\n]*(?:\r?\n|$))*/u.exec(source.slice(at))![0];
     // A blank line ends the run: what follows is the next paragraph.
@@ -176,9 +184,10 @@ export function latexBlockSwitchEnd(source: string): number | null {
     }
     at = cursor;
     end = cursor;
+    commands.push(name);
     if (!NEUTRAL.has(name)) visible = true;
   }
-  return visible && end > 0 ? end : null;
+  return visible && end > 0 ? { end, commands } : null;
 }
 
 export function latexBlockSwitchNode(source: string): JSONContent {

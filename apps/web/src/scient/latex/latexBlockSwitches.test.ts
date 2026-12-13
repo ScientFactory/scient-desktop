@@ -87,10 +87,12 @@ describe("block-level switches", () => {
   });
 
   it("shows a size only where its scope is certain", () => {
-    const layout = (body: string) =>
-      walk(projectLatexVisualDocument(document(body)).content).find(
+    const layout = (body: string) => {
+      const found = walk(projectLatexVisualDocument(document(body)).content).find(
         (node) => node.attrs?.layout?.kind === "environment",
       )?.attrs?.layout;
+      return found && { kind: found.kind, ...(found.size ? { size: found.size } : {}) };
+    };
     expect(
       layout("\\begin{notebox}\n\\footnotesize\nWords.\n\n\\medskip\nMore.\n\\end{notebox}"),
     ).toEqual({
@@ -198,5 +200,21 @@ describe("switch boundaries", () => {
       "paragraph",
     ]);
     expectNarrow(document("\\vskip 1pt\nplus 2pt\nText."), "Text.", "Words.");
+  });
+});
+
+describe("sizes in a switch run", () => {
+  const size = (body: string) =>
+    walk(
+      projectLatexVisualDocument(document(`\\begin{notebox}\n${body}\n\\end{notebox}`)).content,
+    ).find((node) => node.attrs?.layout?.kind === "environment")?.attrs?.layout?.size;
+
+  it("reads only the run's commands, never a size in a comment", () => {
+    expect(
+      size("\\setlength{\\parindent}{0pt} % \\Huge\n\\pagestyle{empty}\nText."),
+    ).toBeUndefined();
+    expect(size("\\small % \\Huge\nText.")).toBe("small");
+    expect(size("\\small\nText.\n% \\Huge in a note\nMore.")).toBe("small");
+    expect(size("\\small\nText.\n\n\\Huge\n\nMore.")).toBeUndefined();
   });
 });

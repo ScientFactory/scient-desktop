@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { latexBlockSwitchEnd } from "./latexBlockSwitches";
+import { latexBlockSwitchRun } from "./latexBlockSwitches";
 import { latexContentWrapper } from "./latexContentLayouts";
 import { inlineLatexLiteral, LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
@@ -617,14 +617,19 @@ const SIZE_COMMAND =
  */
 function bodySize(body: string): string | null {
   const start = /^(?:\s|%[^\r\n]*(?:\r?\n|$))*/u.exec(body)![0].length;
-  const end = latexBlockSwitchEnd(body.slice(start));
-  if (end === null) return null;
-  const sizes = [...body.slice(start, start + end).matchAll(SIZE_COMMAND)].map(
-    (match) => match[1]!,
+  const run = latexBlockSwitchRun(body.slice(start));
+  if (!run) return null;
+  // Only the run's own commands count, never a size named in a comment or an argument.
+  const sizes = run.commands.filter(
+    (name) => SIZES.has(name) || /^(?:fontsize|selectfont)$/u.test(name),
   );
   const size = sizes.at(-1);
   if (!size || !SIZES.has(size) || sizes.some((name) => !SIZES.has(name))) return null;
-  return body.slice(start + end).search(SIZE_COMMAND) < 0 ? size : null;
+  return latexWithoutComments(body)
+    .slice(start + run.end)
+    .search(SIZE_COMMAND) < 0
+    ? size
+    : null;
 }
 
 /**
