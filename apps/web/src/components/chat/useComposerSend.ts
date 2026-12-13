@@ -1340,7 +1340,7 @@ export function useComposerSend(input: ComposerSendInput) {
         let projectIsGitRepo = knownIsGitRepo;
         // SCIENT-FORK:START — a draft without a project has no folder to check, so it keeps
         // counting as a repository until Git status loads.
-        if (!activeProject) projectIsGitRepo ??= true;
+        if (!activeProject && projectIsGitRepo === undefined) projectIsGitRepo = true;
         // SCIENT-FORK:END
         if (
           knownIsGitRepo === undefined &&

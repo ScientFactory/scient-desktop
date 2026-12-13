@@ -178,7 +178,13 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await insertText("Start without waiting for status");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
+  // SCIENT-FORK:START — Scient names the temporary branch at send (`scient/<hex>`); the launch
+  // still carries no base ref while Git status is pending.
+  expect(launch.calls[0]?.workspaceStrategy).toEqual({
+    type: "worktree",
+    branch: expect.stringMatching(/^scient\/[0-9a-f]{8}$/u),
+  });
+  // SCIENT-FORK:END
   const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });

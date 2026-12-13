@@ -4,7 +4,10 @@ import { ProviderCitationPresentation } from "./providerCitationPresentation.ts"
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSessionId, ProviderThreadId } from "./index.ts";
 import {
+  OrchestrationV2CheckpointScope,
+  OrchestrationV2CheckpointScopeJson,
   OrchestrationV2Command,
+  OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2DroidHeldSteer,
   OrchestrationV2Notification,
   OrchestrationV2ProviderTurn,
@@ -274,5 +277,44 @@ describe("Droid held admission contract", () => {
         lease: "descriptive-lease",
       }),
     ).toThrow();
+  });
+});
+
+const checkpointScopeCodec = Schema.toCodecJson(OrchestrationV2CheckpointScope);
+const decodeCheckpointScope = Schema.decodeSync(checkpointScopeCodec);
+const encodeCheckpointScope = Schema.encodeSync(checkpointScopeCodec);
+const decodeCheckpointScopeJson = Schema.decodeSync(OrchestrationV2CheckpointScopeJson);
+const decodeWorktreeThreadIdsInput = Schema.decodeSync(OrchestrationV2GetWorktreeThreadIdsInput);
+
+describe("worktree paths with edge whitespace", () => {
+  // Imported sessions can live in `/repo/feature `; trimming names its sibling `/repo/feature`.
+  const literal = "/repo/feature ";
+  const scope = {
+    id: "checkpoint-scope:thread:t:name:root-workspace-v1-digest",
+    threadId: "t",
+    runId: "run",
+    nodeId: "node",
+    parentScopeId: null,
+    providerThreadId: null,
+    kind: "root_run",
+    ordinalWithinParent: 0,
+    advancesAppRunCount: true,
+    cwd: literal,
+    createdAt: "2026-12-13T00:00:00.000Z",
+  } as const;
+
+  it("keeps a checkpoint scope's workspace through a stored round trip", () => {
+    const decoded = decodeCheckpointScope(scope);
+    expect(decoded.cwd).toBe(literal);
+    expect(decodeCheckpointScope(encodeCheckpointScope(decoded)).cwd).toBe(literal);
+    expect(decodeCheckpointScopeJson(scope).cwd).toBe(literal);
+    expect(() => decodeCheckpointScope({ ...scope, cwd: " " })).toThrow();
+  });
+
+  it("asks which threads use the worktree as written", () => {
+    expect(decodeWorktreeThreadIdsInput({ worktreePath: literal })).toEqual({
+      worktreePath: literal,
+    });
+    expect(() => decodeWorktreeThreadIdsInput({ worktreePath: " " })).toThrow();
   });
 });

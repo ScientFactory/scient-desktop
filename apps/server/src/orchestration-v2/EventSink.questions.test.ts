@@ -92,7 +92,7 @@ it.effect.each(
         : {}),
     };
     const committed = yield* sink.write({
-      guardPendingRequestCancellations: change !== "canonical-edit",
+      retainCommittedQuestionAnswers: change !== "canonical-edit",
       events: [
         {
           id: EventId.make(`settled:${change}`),

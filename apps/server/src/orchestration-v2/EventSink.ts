@@ -195,6 +195,8 @@ export interface EventSinkV2Shape {
       // SCIENT-FORK: provider output for a child can arrive after its creation was refused.
       readonly requireLiveThreadIds?: ReadonlyArray<ThreadId>;
       readonly guardPendingRequestCancellations?: boolean;
+      // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+      readonly retainCommittedQuestionAnswers?: boolean;
       /** Internal history position/group repair; retain the payload current at commit. */
       readonly guardTurnItemPositionRepairs?: boolean;
       readonly guardLegacyCitationRepairs?: boolean;
@@ -219,6 +221,8 @@ export interface EventSinkV2Shape {
       >;
       readonly onlyIf?: Effect.Effect<boolean>;
       readonly guardPendingRequestCancellations?: boolean;
+      // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+      readonly retainCommittedQuestionAnswers?: boolean;
       readonly guardTurnItemPositionRepairs?: boolean;
       readonly guardLegacyCitationRepairs?: boolean;
       readonly guardLegacyQuestionInsertions?: boolean;
@@ -233,6 +237,8 @@ export interface EventSinkV2Shape {
     };
     readonly nativeModelCapacityOwner?: NativeModelCapacityOwner;
     readonly guardPendingRequestCancellations?: boolean;
+    // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+    readonly retainCommittedQuestionAnswers?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -263,6 +269,8 @@ export interface EventSinkV2Shape {
   /** Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts. */
   readonly writeIfProviderThreadOwner: (input: {
     readonly guardPendingRequestCancellations?: boolean;
+    // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+    readonly retainCommittedQuestionAnswers?: boolean;
     readonly commandId?: CommandId;
     readonly providerThreadId: ProviderThreadId;
     readonly runId: RunId;
@@ -498,7 +506,7 @@ const layerBase: Layer.Layer<
             staleNodes.add(event.payload.nodeId);
           }
         }
-        const cancellationGuarded = events.filter((event) => {
+        return events.filter((event) => {
           switch (event.type) {
             case "runtime-request.updated":
               return event.payload.status !== "cancelled" || !staleRequests.has(event.payload.id);
@@ -515,10 +523,18 @@ const layerBase: Layer.Layer<
               return true;
           }
         });
-        // SCIENT-FORK:START — keep an answer the app already committed.
-        return yield* retainCommittedQuestionAnswers(sql, cancellationGuarded);
-        // SCIENT-FORK:END
       });
+
+    // SCIENT-FORK:START — provider lifecycle ingestion keeps an answer the app already
+    // committed, whichever lifecycle event it writes; canonical edits do not opt in.
+    const retainIngestedQuestionAnswers = (
+      input: { readonly retainCommittedQuestionAnswers?: boolean },
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) =>
+      input.retainCommittedQuestionAnswers === true
+        ? retainCommittedQuestionAnswers(sql, events)
+        : Effect.succeed(events);
+    // SCIENT-FORK:END
 
     // Live adapters report a resolved question from their own pending copy, which
     // never carries the user's answer. Keep the answer the orchestrator recorded.
@@ -791,7 +807,9 @@ const layerBase: Layer.Layer<
             "orchestration_v2.thread_id": prepared[0]?.threadId ?? null,
           });
           const legacyRepairs = applyLegacyHistoryRepairGuards(sql, input, prepared);
-          const positionGuarded = legacyRepairs === undefined ? prepared : yield* legacyRepairs;
+          const repaired = legacyRepairs === undefined ? prepared : yield* legacyRepairs;
+          // Provider lifecycle ingestion keeps committed question answers.
+          const positionGuarded = yield* retainIngestedQuestionAnswers(input, repaired);
           // SCIENT-FORK:END
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -942,10 +960,12 @@ const layerBase: Layer.Layer<
             // SCIENT-FORK:END
             // SCIENT-FORK:START — candidate upstream fix: read the cohort in this transaction,
             // so an acknowledgement that landed after the caller's snapshot is kept.
-            const events =
+            const cohortEvents =
               input.keepCurrentDelegatedCompletion === true
                 ? yield* withCurrentDelegatedCompletion(input)
                 : input.events;
+            // Provider lifecycle ingestion keeps committed question answers.
+            const events = yield* retainIngestedQuestionAnswers(input, cohortEvents);
             // SCIENT-FORK:END
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
@@ -1035,10 +1055,12 @@ const layerBase: Layer.Layer<
             };
           }
 
+          // SCIENT-FORK: provider lifecycle ingestion keeps committed question answers.
+          const events = yield* retainIngestedQuestionAnswers(input, input.events);
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
-              ? yield* guardRequestCancellations(input.events)
-              : input.events,
+              ? yield* guardRequestCancellations(events)
+              : events,
           );
           const storedEvents = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

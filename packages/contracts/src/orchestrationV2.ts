@@ -1294,7 +1294,10 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
   kind: Schema.Literals(["root_run", "subagent", "tool", "provider_thread", "manual"]),
   ordinalWithinParent: NonNegativeInt,
   advancesAppRunCount: Schema.Boolean,
-  cwd: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — a workspace-bound root hashes this folder into its id; a worktree can end
+  // in whitespace, so decoding must not trim it.
+  cwd: NonBlankString,
+  // SCIENT-FORK:END
   /** Repository scopes: the folder's display name. */
   label: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -4893,7 +4896,9 @@ export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
 export type OrchestrationV2ThreadLinkMetadata = typeof OrchestrationV2ThreadLinkMetadata.Type;
 
 export const OrchestrationV2GetWorktreeThreadIdsInput = Schema.Struct({
-  worktreePath: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — the worktree as written; `/repo/feature ` is not `/repo/feature`.
+  worktreePath: NonBlankString,
+  // SCIENT-FORK:END
 });
 export type OrchestrationV2GetWorktreeThreadIdsInput =
   typeof OrchestrationV2GetWorktreeThreadIdsInput.Type;

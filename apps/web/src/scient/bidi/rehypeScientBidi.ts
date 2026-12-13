@@ -1,3 +1,5 @@
+import { LETTER, textDirection } from "@t3tools/shared/textDirection";
+
 import {
   countStrongScripts,
   countTableStrongScripts,
@@ -79,6 +81,31 @@ function plainText(node: BidiNode): string {
   if (isProseExcluded(node)) return "";
   if (node.type === "text") return node.value ?? "";
   return node.children?.map(plainText).join("") ?? "";
+}
+
+function isInlineMath(node: BidiNode): boolean {
+  if (node.type !== "element") return false;
+  if (node.properties?.dataMarkdownMath === "inline") return true;
+  const className = node.properties?.className;
+  return node.tagName === "code" && Array.isArray(className) && className.includes("math-inline");
+}
+
+function inlineMathText(node: BidiNode): string {
+  if (isInlineMath(node)) return allText(node);
+  return node.children?.map(inlineMathText).join(" ") ?? "";
+}
+
+function allText(node: BidiNode): string {
+  if (node.type === "text") return node.value ?? "";
+  return node.children?.map(allText).join("") ?? "";
+}
+
+/**
+ * A block whose letters are all inside inline math, like `$x$` or `10 - $x$ = 7?`, takes the
+ * formula's direction, so an equation between Hebrew paragraphs is not laid out backwards.
+ */
+function formulaOnlyDirection(node: BidiNode): FixedContentDirection | undefined {
+  return LETTER.test(plainText(node)) ? undefined : textDirection(inlineMathText(node));
 }
 
 function tableProseText(node: BidiNode): string {
@@ -367,7 +394,8 @@ export function rehypeScientBidi(options: {
             tableDirection ??
             (options.requestedDirection && options.requestedDirection !== "auto"
               ? options.requestedDirection
-              : resolveAggregateDirection(plainText(node), options.direction));
+              : (formulaOnlyDirection(node) ??
+                resolveAggregateDirection(plainText(node), options.direction)));
           setDirection(node, resolvedListDirection);
           processChildren(
             node,
@@ -438,6 +466,7 @@ export function rehypeScientBidi(options: {
           flowDirection =
             inheritedDirection ??
             tableDirection ??
+            formulaOnlyDirection(node) ??
             resolveProseBlockDirection(plainText(node), options.direction);
           setDirection(node, flowDirection);
         }

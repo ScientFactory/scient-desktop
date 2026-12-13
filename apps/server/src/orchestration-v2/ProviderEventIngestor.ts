@@ -1019,6 +1019,8 @@ export const layer: Layer.Layer<
               const ownerResult = yield* eventSink
                 .writeIfProviderThreadOwner({
                   guardPendingRequestCancellations,
+                  // SCIENT-FORK: lifecycle writes keep an answer the app already committed.
+                  retainCommittedQuestionAnswers: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...input.writeIfProviderThreadOwner,
                   events,
@@ -1039,6 +1041,8 @@ export const layer: Layer.Layer<
               return yield* eventSink
                 .write({
                   guardPendingRequestCancellations,
+                  // SCIENT-FORK: lifecycle writes keep an answer the app already committed.
+                  retainCommittedQuestionAnswers: true,
                   // SCIENT-FORK: do not store output under a missing or deleted child.
                   ...(childThreadIds.length > 0 ? { requireLiveThreadIds: childThreadIds } : {}),
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -1056,6 +1060,8 @@ export const layer: Layer.Layer<
             const result = yield* eventSink
               .writeIfRunCurrent({
                 guardPendingRequestCancellations,
+                // SCIENT-FORK: lifecycle writes keep an answer the app already committed.
+                retainCommittedQuestionAnswers: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                 threadId: input.threadId,
                 ...input.writeIfRunCurrent,

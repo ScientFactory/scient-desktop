@@ -909,10 +909,14 @@ it.live.each([
     ),
 );
 
-// Resume and Send-row cannot run in the checkout instead of the worktree.
-it.live(
-  "keeps a message queued during failed worktree setup held through Resume and Send-row",
-  () =>
+// Resume and Send-row cannot run in the checkout instead of the worktree. A failed setup
+// (`prepared-run.fail`) and an interrupted one (`run.interrupt`) end the first run differently.
+it.live.each([
+  { ending: "fails", firstRunStatus: "failed" },
+  { ending: "is interrupted", firstRunStatus: "interrupted" },
+] as const)(
+  "keeps a message queued while worktree setup $ending held through Resume and Send-row",
+  ({ ending, firstRunStatus }) =>
     withGitRepo("launch-held-queue-", ({ repo }) =>
       Effect.gen(function* () {
         const setupEntered = yield* Deferred.make<void>();
@@ -927,8 +931,8 @@ it.live(
           const threads = yield* ThreadManagement.ThreadManagementService;
           const launched = yield* launches.launch(
             launchInput({
-              command: "command:launch:held-queue",
-              thread: "thread:launch:held-queue",
+              command: `command:launch:held-queue:${ending}`,
+              thread: `thread:launch:held-queue:${ending}`,
               message: "First message",
               workspace: { type: "worktree", baseRef: "main" },
             }),
@@ -936,9 +940,9 @@ it.live(
           yield* Deferred.await(setupEntered);
           const queued = yield* threads.sendToThread({
             projectId,
-            commandId: CommandId.make("command:launch:held-queue:follow-up"),
+            commandId: CommandId.make(`command:launch:held-queue:${ending}:follow-up`),
             threadId: launched.threadId,
-            messageId: MessageId.make("message:launch:held-queue:follow-up"),
+            messageId: MessageId.make(`message:launch:held-queue:${ending}:follow-up`),
             text: "Sent during setup",
             attachments: [],
             mode: "queue",
@@ -946,7 +950,16 @@ it.live(
             creationSource: "web",
           });
           assert.equal(queued.delivery, "queued");
-          assert.isTrue(yield* tracker.cancel(launched.threadId));
+          if (ending === "fails") {
+            assert.isTrue(yield* tracker.cancel(launched.threadId));
+          } else {
+            yield* threads.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make(`command:launch:held-queue:${ending}:interrupt`),
+              threadId: launched.threadId,
+              runId: launched.projection.runs[0]!.id,
+            });
+          }
           yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
             Stream.filter(
               (stored) =>
@@ -954,7 +967,16 @@ it.live(
             ),
             Stream.runHead,
           );
+          // Both endings remove the half-made checkout; Resume must not fall back to the project.
+          yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+            Stream.filter(
+              (stored) =>
+                stored.commandId === `command:launch:held-queue:${ending}:cancel-workspace`,
+            ),
+            Stream.runHead,
+          );
           const projection = yield* threads.getThreadProjection(launched.threadId);
+          assert.equal(projection.runs[0]?.status, firstRunStatus);
           const queuedRun = projection.runs.at(-1)!;
           assert.equal(queuedRun.status, "queued");
           assert.isNull(projection.thread.worktreePath);
@@ -967,7 +989,7 @@ it.live(
                 ...(runId === undefined
                   ? { type: "queue.resume" as const }
                   : { type: "queued-run.start" as const, runId }),
-                commandId: CommandId.make(`command:launch:held-queue:${action}`),
+                commandId: CommandId.make(`command:launch:held-queue:${ending}:${action}`),
                 threadId: launched.threadId,
               })
               .pipe(Effect.flip);

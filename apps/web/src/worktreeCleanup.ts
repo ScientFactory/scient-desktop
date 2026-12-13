@@ -12,10 +12,13 @@ export function getOrphanedWorktreePathForThread(
     return null;
   }
 
-  const targetWorktreePath = targetThread.worktreePath?.trim();
-  if (!targetWorktreePath) {
+  // SCIENT-FORK:START — removal force-deletes this path, so keep it as written: an imported
+  // `/repo/feature ` is not its sibling `/repo/feature`.
+  const targetWorktreePath = targetThread.worktreePath;
+  if (!targetWorktreePath?.trim()) {
     return null;
   }
+  // SCIENT-FORK:END
 
   // Confirming deletion force-removes the folder, including any project or
   // other thread's checkout inside it.
