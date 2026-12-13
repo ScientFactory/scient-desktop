@@ -272,11 +272,19 @@ through Tab/Shift+Tab, rather than separate indent menu items. Keyboard bindings
 are configurable; the [keyboard owner](scient-keyboard.md) and runtime catalog
 are authoritative for the effective binding.
 
+Text > Alignment and Long quotation act on the selected top-level paragraphs
+or on one block already wrapped in `flushleft`, `flushright` or `quotation`
+(`latexTextBlockEnvironments.ts`). They commit a source edit that inserts,
+renames or removes only the wrapper lines, so the paragraph bytes and undo come
+from the explicit source step. Part is a preview block, not a heading level, so
+Paragraph style > Part still inserts one. Visual has no centred-text item:
+`center` is not one of the projected text environments.
+
 Insert's References contains Citation, Cross-reference, Link and Footnote.
 Theorems & proofs offers the supported statement family and Proof. Document
-blocks contains Abstract, Table of contents, Bibliography and Verse. Long
-quotation, Left-aligned text, Right-aligned text and Part remain reachable as
-additional actions. Question/solution and Subquestions have no current creation
+blocks contains Abstract, Table of contents, Bibliography and Verse. Insert's
+Long quotation, Left-aligned text, Right-aligned text and Part remain reachable as
+additional actions that add an empty block. Question/solution and Subquestions have no current creation
 command. Imported algorithms, color boxes and column layouts also must not be
 inferred to have a top-level creation action from their editable views.
 

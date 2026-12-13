@@ -247,15 +247,21 @@ describe("writing editor source transactions", () => {
     expect(found).toBeGreaterThan(0);
     return found;
   }
-  /** Opens a writing-row menu and follows submenu rows by their exact labels. */
-  async function chooseMenu(_fixture: _Fixture, button: string, path: readonly string[]) {
-    await act(() =>
-      _fixture.container
-        .querySelector<HTMLButtonElement>(`button[aria-label="${button}"]`)!
-        .click(),
-    );
+  /** Opens a writing-row menu, follows submenu rows by their exact labels, returns the last. */
+  async function openMenu(_fixture: _Fixture, button: string, path: readonly string[]) {
+    const trigger = _fixture.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${button}"]`,
+    )!;
+    // A menu left open for inspection closes on its trigger first.
+    if (trigger.getAttribute("aria-expanded") === "true") await act(() => trigger.click());
+    await act(() => trigger.click());
+    let row: HTMLElement | null = null;
     for (const label of path) {
-      const row = await vi.waitFor(() => {
+      if (row) {
+        const submenu = row;
+        await act(() => submenu.click());
+      }
+      row = await vi.waitFor(() => {
         // A row's label without its shortcut, which is hidden from assistive technology.
         const rowLabel = (element: HTMLElement) => {
           const copy = element.cloneNode(true) as HTMLElement;
@@ -268,8 +274,13 @@ describe("writing editor source transactions", () => {
         expect(item).toBeDefined();
         return item!;
       });
-      await act(() => row.click());
     }
+    if (!row) throw new Error("A menu path needs at least one row.");
+    return row;
+  }
+  async function chooseMenu(_fixture: _Fixture, button: string, path: readonly string[]) {
+    const row = await openMenu(_fixture, button, path);
+    await act(() => row.click());
     await advance();
   }
   async function pressBackspace(_fixture: _Fixture) {
@@ -399,6 +410,64 @@ describe("writing editor source transactions", () => {
     expect(editor(_fixture).state.selection.$from.parent.type.name).toBe("paragraph");
     // The refusal is not shown: the writer only typed text.
     expect(_fixture.container.textContent).not.toContain("source owner changed");
+  });
+
+  it("aligns the current paragraph from the Text menu, shows it, and a second choice removes it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const body = "Alpha \\emph{kept} 50\\% words.\n\nBeta.";
+    await mount(_fixture, body);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    await chooseMenu(_fixture, "Text", ["Alignment", "Left-aligned text"]);
+    const left = tex(
+      "\\begin{flushleft}\nAlpha \\emph{kept} 50\\% words.\n\\end{flushleft}\n\nBeta.",
+    );
+    expect(current).toBe(left);
+    // The caret stays in the aligned paragraph.
+    expect(editor(_fixture).state.selection.$from.node(1).attrs.environment).toBe("flushleft");
+    expect(editor(_fixture).state.selection.$from.parent.textContent).toContain("Alpha");
+
+    const leftRow = await openMenu(_fixture, "Text", ["Alignment", "Left-aligned text"]);
+    expect(leftRow.getAttribute("aria-checked")).toBe("true");
+    const rightRow = await openMenu(_fixture, "Text", ["Alignment", "Right-aligned text"]);
+    expect(rightRow.getAttribute("aria-checked")).toBe("false");
+    await act(() => rightRow.click());
+    await advance();
+    expect(current).toBe(left.replaceAll("flushleft", "flushright"));
+
+    await chooseMenu(_fixture, "Text", ["Alignment", "Right-aligned text"]);
+    expect(current).toBe(tex(body));
+    expect(editor(_fixture).state.selection.$from.parent.textContent).toContain("Alpha");
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(left.replaceAll("flushleft", "flushright"));
+  });
+
+  it("makes the selected paragraphs a long quotation, and Paragraph removes it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const body = "Alpha words.\n\nBeta words.\n\nGamma.";
+    await mount(_fixture, body);
+    await act(() =>
+      editor(_fixture).commands.setTextSelection({
+        from: textPosition(_fixture, "words"),
+        to: textPosition(_fixture, "Beta") + 2,
+      }),
+    );
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Long quotation"]);
+    expect(current).toBe(
+      tex("\\begin{quotation}\nAlpha words.\n\nBeta words.\n\\end{quotation}\n\nGamma."),
+    );
+    const row = await openMenu(_fixture, "Text", ["Paragraph style", "Long quotation"]);
+    expect(row.getAttribute("aria-checked")).toBe("true");
+    const paragraph = await openMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+    await act(() => paragraph.click());
+    await advance();
+    expect(current).toBe(tex(body));
   });
 
   it("writes underline, keeps an existing superscript, and clears them", async (testContext) => {

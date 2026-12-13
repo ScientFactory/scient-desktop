@@ -185,6 +185,13 @@ the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
 Quote is unavailable inside a list item.
 
+Long quotation and the two alignments format the current paragraph, or the
+selected paragraphs, by wrapping them in `quotation`, `flushleft` or
+`flushright`; the text itself is written unchanged. The menu marks the current
+choice. Choosing it again, or Paragraph, removes the wrapper, and choosing
+another of the three replaces it. Part still inserts a new part heading. To add
+an empty block instead, use **Insert**.
+
 **Numbered headings**, below the heading levels, changes numbering for the current
 heading or the next heading selected from ordinary text. Changing heading level
 retains that choice; Paragraph and Quote are unaffected. Ctrl/Cmd+Alt+0 selects
