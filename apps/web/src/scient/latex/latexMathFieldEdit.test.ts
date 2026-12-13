@@ -40,6 +40,9 @@ describe("mapping a field edit onto the authored formula", () => {
 
   it("keeps a control word apart from the letter typed after it", () => {
     expect(narrowMathFieldEdit(r`\alpha+b`, r`\alpha+b`, r`\alpha cb`)).toBe(r`\alpha cb`);
+    // Re-check B4: under XeTeX and LuaTeX any Unicode letter continues the word.
+    expect(narrowMathFieldEdit(r`\alpha+א`, r`\alpha+א`, r`\alpha א`)).toBe(r`\alpha א`);
+    expect(narrowMathFieldEdit(r`\alpha+é`, r`\alpha+é`, r`\alpha é`)).toBe(r`\alpha é`);
   });
 
   it("keeps a comment outside the edit and refuses an edit across one", () => {

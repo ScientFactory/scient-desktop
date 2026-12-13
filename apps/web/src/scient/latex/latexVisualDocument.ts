@@ -6918,7 +6918,7 @@ function sourcePieceNeedsSeam(
   next: string,
 ): boolean {
   if (!node || value === undefined || node.type !== "latexInlineCommand") return false;
-  if (/\\[A-Za-z]+$/u.test(value) && /^[A-Za-z]/u.test(next)) return true;
+  if (/\\[A-Za-z]+$/u.test(value) && /^[\p{L}\p{M}]/u.test(next)) return true;
   const raw = String(node.attrs?.raw ?? "");
   if (node.attrs?.name !== LATEX_SOURCE_PIECE || value !== raw) return false;
   const call = /^\\[A-Za-z]+/u.exec(raw);

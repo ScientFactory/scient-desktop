@@ -460,6 +460,17 @@ function step(
 }
 
 describe("review findings", () => {
+  // Re-check B4: a Unicode letter continues a control word, so an edit may not join one.
+  it.each([
+    ["\\begin{algorithmic}\n\\STATE a \\AND!א\n\\end{algorithmic}", uppercase, "!א", "א"],
+    ["\\begin{algorithmic}\n\\STATE a \\AND!b\n\\end{algorithmic}", uppercase, "!b", "b"],
+    ["\\begin{algorithmic}\n\\State!éclair\n\\end{algorithmic}", pseudocode, "!éclair", "éclair"],
+  ])("refuses joining a keyword to a letter in %s", (body, preamble, from, to) => {
+    const source = document(body, preamble);
+    expect(save(source, retype(from, to))).toBeNull();
+    expect(save(source, retype(from, `${from}x`))).toBe(source.replace(from, `${from}x`));
+  });
+
   const listings = `${pseudocode}\n\\usepackage{listings}`;
   const steps = (...rows: string[]) =>
     document(["\\begin{algorithmic}", ...rows, "\\end{algorithmic}"].join("\n"), listings);

@@ -5,6 +5,7 @@ import {
   isLatexBodyDefinition,
   latexSourcePieceEdit,
   projectLatexVisualDocument,
+  serializeLatexVisualBlock,
 } from "./latexVisualDocument";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
@@ -108,6 +109,17 @@ A \abc{}é.`),
     expect(
       pieceEdit(document(String.raw`A \zoo\todo{x} beta.`), 1, String.raw`\todo{x}`, "é"),
     ).toBe(document(String.raw`A \zoo{}é beta.`));
+    // Re-check B4: a written paragraph separates the chip from a Unicode letter too.
+    for (const text of ["é", "א", "b"])
+      expect(
+        serializeLatexVisualBlock({
+          type: "paragraph",
+          content: [
+            { type: "latexInlineCommand", attrs: { name: "source", argument: "", raw: "\\zoo" } },
+            { type: "text", text },
+          ],
+        }),
+      ).toBe(`\\zoo{}${text}`);
   });
 });
 

@@ -125,7 +125,8 @@ function balanced(tokens: readonly MathToken[]): boolean {
   return depth === 0;
 }
 
-const letter = /^[A-Za-z]/u;
+/** A Unicode letter continues a control word under XeTeX and LuaTeX. */
+const letter = /^[\p{L}\p{M}]/u;
 
 /**
  * Apply the field's edit (`baseline` → `next`, both in the field's spelling) to `authored`,

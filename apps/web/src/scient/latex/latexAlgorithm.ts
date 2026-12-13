@@ -253,7 +253,8 @@ function commands(source: string, names: ReadonlySet<string>) {
         at++;
         continue;
       }
-      const command = /^\\([A-Za-z]+)\b/u.exec(source.slice(at));
+      // A Unicode letter continues a control word under XeTeX and LuaTeX.
+      const command = /^\\([A-Za-z][\p{L}\p{M}]*)(?![\p{L}\p{M}\d_])/u.exec(source.slice(at));
       if (command) {
         if (!depth && !math && names.has(command[1]!))
           result.push({ name: command[1]!, from: at, end: at + command[0].length });
@@ -409,7 +410,7 @@ function algorithmicRows(
     textTo = beforeTrailingComments(source, textFrom, textTo);
     const rowTo = textTo;
     if (dialect === "algpseudocode" && command === "State") {
-      const returning = /^\\Return(?![A-Za-z])/u.exec(source.slice(textFrom, textTo));
+      const returning = /^\\Return(?![\p{L}\p{M}])/u.exec(source.slice(textFrom, textTo));
       if (returning) {
         command = "Return";
         textFrom += returning[0].length;
@@ -481,7 +482,7 @@ const structure2e: Readonly<Record<string, string>> = {
   Repeat: "KwRepeat",
 };
 const setup2e =
-  /^\\(?:DontPrintSemicolon|PrintSemicolon|SetAlgoLined|SetAlgoNoLine|SetAlgoVlined|SetAlgoNoEnd|LinesNumbered|LinesNotNumbered|LinesNumberedHidden|SetNoFillComment|SetFillComment|SetSideCommentLeft|SetSideCommentRight|BlankLine|centering|tiny|scriptsize|footnotesize|small|normalsize|large)(?![A-Za-z])/u;
+  /^\\(?:DontPrintSemicolon|PrintSemicolon|SetAlgoLined|SetAlgoNoLine|SetAlgoVlined|SetAlgoNoEnd|LinesNumbered|LinesNotNumbered|LinesNumberedHidden|SetNoFillComment|SetFillComment|SetSideCommentLeft|SetSideCommentRight|BlankLine|centering|tiny|scriptsize|footnotesize|small|normalsize|large)(?![\p{L}\p{M}])/u;
 
 /** algorithm2e: brace blocks, `\;` statements and keyword lines. */
 /** algorithm2e package options that decide whether blocks print an end line. */
@@ -531,7 +532,7 @@ function algorithm2eRows(
   };
   /** After an unended block (`\uIf`…), close it silently unless its chain continues. */
   const continues = (at: number, end: number) =>
-    /^(?:\s|%[^\n]*\n)*\\u?(?:ElseIf|Else)(?![A-Za-z])/u.test(source.slice(at, end));
+    /^(?:\s|%[^\n]*\n)*\\u?(?:ElseIf|Else)(?![\p{L}\p{M}])/u.test(source.slice(at, end));
   const block = (start: number, end: number, depth: number): boolean => {
     if (depth > 32) return false;
     let at = start;
@@ -554,7 +555,7 @@ function algorithm2eRows(
         at += setup[0].length;
         continue;
       }
-      const command = /^\\([A-Za-z]+)(\*)?/u.exec(source.slice(at, end));
+      const command = /^\\([A-Za-z][\p{L}\p{M}]*)(\*)?/u.exec(source.slice(at, end));
       const name = command?.[1] ?? "";
       const after = at + (command?.[0].length ?? 0);
       if (name === "SetKwFunction") {
@@ -716,7 +717,7 @@ function algorithm2eRows(
             cursor = literal;
             continue;
           }
-          const token = /^\\([A-Za-z]+|.)(\*)?/su.exec(source.slice(cursor))!;
+          const token = /^\\([A-Za-z][\p{L}\p{M}]*|.)(\*)?/su.exec(source.slice(cursor))!;
           if (!math && !braces) {
             if (token[1] === ";") {
               stop = "semicolon";
