@@ -7,6 +7,7 @@ import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 
 import type { ShortcutPresentation } from "../keyboard/presentation";
 import { DocumentTableSizeMenu } from "./DocumentTableSizeMenu";
+import { holdKeysForCommand } from "./heldKeys";
 import { WRITING_COMMAND_LABELS } from "./commandNames";
 import { dockButtonClass, DockCommandItem, MenuRow } from "./dockChrome";
 
@@ -105,7 +106,10 @@ export function InsertMenu(props: {
     if (props.open === undefined) setOwnOpen(next);
     props.onOpenChange?.(next);
   };
-  const pendingCommand = useRef<(() => void) | null>(null);
+  const pendingCommand = useRef<{
+    readonly command: () => void;
+    readonly keys: ReturnType<typeof holdKeysForCommand>;
+  } | null>(null);
   const commandOwnsFocus = useRef(false);
   const returnToEditor = useRef(false);
   const restoreSelection = (focus: boolean) =>
@@ -116,7 +120,8 @@ export function InsertMenu(props: {
       }),
     );
   const run = (command: () => void) => {
-    pendingCommand.current = command;
+    // Keys typed while the menu closes wait for the place the command opens.
+    pendingCommand.current = { command, keys: holdKeysForCommand() };
     commandOwnsFocus.current = true;
     setOpen(false);
   };
@@ -130,10 +135,11 @@ export function InsertMenu(props: {
       }}
       onOpenChangeComplete={(next) => {
         if (next) return;
-        const command = pendingCommand.current;
+        const pending = pendingCommand.current;
         pendingCommand.current = null;
-        if (command) restoreSelection(false);
-        command?.();
+        if (!pending) return;
+        restoreSelection(false);
+        pending.keys.run(pending.command);
       }}
     >
       <ScientTooltip content={m(WRITING_COMMAND_LABELS.insert)}>

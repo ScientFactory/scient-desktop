@@ -20,6 +20,7 @@ import {
 } from "./latexClipboard";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
+import { holdKeysForField } from "../writing/heldKeys";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
 import {
   latexFontAvailable,
@@ -1826,6 +1827,29 @@ function LatexMathView({
 
 /** Sent by Insert › Footnote to the new note's view, which opens its text field. */
 const LATEX_EDIT_FOOTNOTE_TEXT = "scient-latex-edit-footnote-text";
+
+/**
+ * Keys typed before the field inside a just-inserted object takes focus go
+ * into that field, or after the object if it never opens. Returns `giveUp`.
+ */
+function holdKeysForNestedField(editor: Editor, position: number) {
+  const type = editor.state.doc.nodeAt(position)?.type;
+  return holdKeysForField(
+    (element) => {
+      const dom = editor.isDestroyed ? null : editor.view.nodeDOM(position);
+      return element !== editor.view.dom && dom instanceof HTMLElement && dom.contains(element);
+    },
+    (text) => {
+      const inserted = editor.isDestroyed ? null : editor.state.doc.nodeAt(position);
+      if (!inserted || inserted.type !== type) return;
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(position + inserted.nodeSize, text)
+        .run();
+    },
+  );
+}
 
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
   if (!LATEX_REFERENCE_COMMANDS.has(name)) return null;
@@ -9735,6 +9759,8 @@ function LatexVisualEditorReady(
     const position = inserted.from;
     // The atom remains the source-edit anchor. Move actual focus into its first
     // cell once React has mounted the inline editor, clearing whole-table paint.
+    // Keys typed before then wait for the cell instead of replacing the table.
+    const giveUp = holdKeysForNestedField(editor, position);
     let attempts = 0;
     const focusFirstCell = () => {
       if (
@@ -9742,7 +9768,7 @@ function LatexVisualEditorReady(
         editor.state.selection.from !== position ||
         editor.state.doc.nodeAt(position)?.attrs.kind !== "table"
       )
-        return;
+        return giveUp();
       const dom = editor.view.nodeDOM(position);
       const field =
         dom instanceof HTMLElement
@@ -9754,6 +9780,7 @@ function LatexVisualEditorReady(
       else {
         attempts += 1;
         if (attempts < 10) requestAnimationFrame(focusFirstCell);
+        else giveUp();
       }
     };
     requestAnimationFrame(focusFirstCell);
@@ -9995,11 +10022,13 @@ function LatexVisualEditorReady(
           })
           .run();
         if (!inserted) return;
-        // The note's text field opens, so typing goes into the note.
+        // The note's text field opens, so typing goes into the note; keys
+        // typed before it has focus wait for it instead of replacing the note.
         const position = editor.state.selection.from;
+        const giveUp = holdKeysForNestedField(editor, position);
         let attempts = 0;
         const openText = () => {
-          if (editor.isDestroyed || editor.state.selection.from !== position) return;
+          if (editor.isDestroyed || editor.state.selection.from !== position) return giveUp();
           const dom = editor.view.nodeDOM(position);
           const note =
             dom instanceof HTMLElement
@@ -10011,6 +10040,7 @@ function LatexVisualEditorReady(
           if (note?.hasAttribute("data-footnote-editor")) return;
           attempts += 1;
           if (attempts < 10) requestAnimationFrame(openText);
+          else giveUp();
         };
         requestAnimationFrame(openText);
       },
