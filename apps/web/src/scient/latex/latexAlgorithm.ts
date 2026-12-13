@@ -9,7 +9,7 @@ import { activeLatexSource, inlineLatexLiteral, unboundedInlineLatexLiteral } fr
 export const algorithmKeywords: Record<string, { prefix: string; suffix: string }> = {
   Require: { prefix: "Require:", suffix: "" },
   Ensure: { prefix: "Ensure:", suffix: "" },
-  // The usual `\algnewcommand\Input{\item[\algorithmicinput]}` of a preamble.
+  // Not algpseudocode's own: drawn only for the usual preamble definition (`pseudocodeSetup`).
   Input: { prefix: "Input:", suffix: "" },
   Output: { prefix: "Output:", suffix: "" },
   State: { prefix: "", suffix: "" },
@@ -491,7 +491,14 @@ const setup2e =
 
 /** algorithm2e: brace blocks, `\;` statements and keyword lines. */
 /** algorithm2e package options that decide whether blocks print an end line. */
-export type Algorithm2eOptions = { readonly noEnd: boolean; readonly vlined: boolean };
+export type Algorithm2eOptions = {
+  readonly noEnd: boolean;
+  readonly vlined: boolean;
+  /** The preamble defines `\Input` and `\Output` as their usual unnumbered lines. */
+  readonly inputOutput?: boolean;
+  /** The preamble redefines pseudocode keywords or their words: Visual has not read them. */
+  readonly pseudocodeRedefined?: boolean;
+};
 
 function algorithm2eRows(
   source: string,
@@ -789,11 +796,40 @@ function algorithm2eRows(
   return { rows, captions, numbered };
 }
 
-/** `\\usepackage[…]{algorithm2e}` options in a preamble. */
+/** `\\usepackage[…]{algorithm2e}` options, and pseudocode definitions, in a preamble. */
 export function latexAlgorithm2eOptions(preamble: string): Algorithm2eOptions {
   const options = /\\usepackage\s*\[([^\]]*)\]\s*\{algorithm2e\}/u.exec(preamble)?.[1] ?? "";
   const names = new Set(options.split(",").map((option) => option.trim()));
-  return { noEnd: names.has("noend"), vlined: names.has("vlined") };
+  return { noEnd: names.has("noend"), vlined: names.has("vlined"), ...pseudocodeSetup(preamble) };
+}
+
+/** algpseudocode's usual `\Input`/`\Output` lines, word and all, as preambles write them. */
+const INPUT_OUTPUT = [
+  String.raw`\algnewcommand\algorithmicinput{\textbf{Input:}}`,
+  String.raw`\algnewcommand\algorithmicoutput{\textbf{Output:}}`,
+  String.raw`\algnewcommand\Input{\item[\algorithmicinput]}`,
+  String.raw`\algnewcommand\Output{\item[\algorithmicoutput]}`,
+];
+
+/**
+ * Whether the preamble defines `\Input`/`\Output` exactly as the usual unnumbered lines, and
+ * whether it defines or renames any other pseudocode keyword or its printed word.
+ */
+function pseudocodeSetup(preamble: string) {
+  const active = activeLatexSource(preamble);
+  let rest = active.replace(/[\t ]+/gu, " ");
+  const usual = INPUT_OUTPUT.map((line) => {
+    const found = rest.includes(line);
+    if (found) rest = rest.replace(line, "");
+    return found;
+  });
+  const keywords = new Set([...Object.keys(algorithmKeywords), ...Object.keys(uppercase)]);
+  const redefined = [
+    ...rest.matchAll(
+      /\\(?:alg(?:new|renew)?(?:command|text)|algdef|algblock(?:defx|x)?|algcblock(?:defx|x)?|algloop(?:defx)?|algcloop(?:defx)?|(?:re|provide)?newcommand\*?|def|let|DeclareRobustCommand)\s*\{?\s*\\?([A-Za-z]+)/gu,
+    ),
+  ].some(([, name]) => /^algorithmic[a-z]*$/u.test(name!) || keywords.has(name!));
+  return { inputOutput: usual.every(Boolean), pseudocodeRedefined: redefined };
 }
 
 type Argument = NonNullable<ReturnType<typeof argument>> & { commandFrom: number };
@@ -854,6 +890,10 @@ export function parseLatexAlgorithm(source: string, options?: Algorithm2eOptions
     const parsed = algorithmicRows(source, from, to);
     if (!parsed) return null;
     [dialect, rows] = parsed;
+    // Keywords or words the preamble defines, and input or output lines it does not define
+    // as usual, would print otherwise than drawn.
+    const inputOutput = rows.some((row) => row.command === "Input" || row.command === "Output");
+    if (options?.pseudocodeRedefined || (inputOutput && !options?.inputOutput)) return null;
   } else {
     if (!opening) return null;
     from = at;
@@ -875,7 +915,12 @@ export function parseLatexAlgorithm(source: string, options?: Algorithm2eOptions
   const captionRange = caption as Argument | null,
     labelRange = label as Argument | null;
   const packageOptions =
-    dialect === "algorithm2e" && options && (options.noEnd || options.vlined) ? options : null;
+    dialect === "algorithm2e" && options && (options.noEnd || options.vlined)
+      ? options
+      : dialect !== "algorithm2e" &&
+          rows.some((row) => row.command === "Input" || row.command === "Output")
+        ? { noEnd: false, vlined: false, inputOutput: true }
+        : null;
   return {
     from,
     to,

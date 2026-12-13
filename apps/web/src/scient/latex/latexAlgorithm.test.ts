@@ -773,3 +773,52 @@ describe("review findings", () => {
     }
   });
 });
+
+describe("pseudocode keywords the preamble defines", () => {
+  const body = [
+    "\\begin{algorithmic}[1]",
+    "\\Input Apples",
+    "\\State Done",
+    "\\end{algorithmic}",
+  ].join("\n");
+  // Whether the steps are drawn as algorithm lines rather than kept in source.
+  const drawn = (preamble: string) =>
+    JSON.stringify(
+      projectLatexVisualDocument(document(body, `${pseudocode}\n${preamble}`)).content,
+    ).includes('"type":"latexAlgorithmLine"');
+
+  it("keeps an algorithm in source when its input line is not the usual definition", () => {
+    // A different definition prints another word on a numbered line.
+    expect(drawn("\\algnewcommand\\Input{\\State \\textbf{Data:}}")).toBe(false);
+    // An undefined one is an error in TeX.
+    expect(drawn("")).toBe(false);
+    // A renamed keyword word prints its new word.
+    expect(
+      projectLatexVisualDocument(
+        document(
+          "\\begin{algorithmic}\n\\Require $x$\n\\State Done\n\\end{algorithmic}",
+          `${pseudocode}\n\\renewcommand{\\algorithmicrequire}{\\textbf{Input:}}`,
+        ),
+      ).content.content!.some((node) => JSON.stringify(node).includes('"latexAlgorithmLine"')),
+    ).toBe(false);
+    expect(
+      projectLatexVisualDocument(
+        document(
+          "\\begin{algorithmic}\n\\Require $x$\n\\State Done\n\\end{algorithmic}",
+          `${pseudocode}\n\\algrenewtext{Require}{\\textbf{Given:}}`,
+        ),
+      ).content.content!.some((node) => JSON.stringify(node).includes('"latexAlgorithmLine"')),
+    ).toBe(false);
+    // The usual definition draws.
+    expect(
+      drawn(
+        [
+          "\\algnewcommand\\algorithmicinput{\\textbf{Input:}}",
+          "\\algnewcommand\\algorithmicoutput{\\textbf{Output:}}",
+          "\\algnewcommand\\Input{\\item[\\algorithmicinput]}",
+          "\\algnewcommand\\Output{\\item[\\algorithmicoutput]}",
+        ].join("\n"),
+      ),
+    ).toBe(true);
+  });
+});
