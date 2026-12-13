@@ -54,27 +54,50 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
   return { ...actual, useAtomValue: () => AsyncResult.initial() };
 });
-vi.mock("~/components/files/projectFilesQueryState", () => ({
-  useProjectFileQuery: (_environment: unknown, _cwd: unknown, file: string, enabled: boolean) => {
-    const onDisk = enabled ? disk.get(file) : undefined;
-    const data =
-      onDisk === undefined
-        ? null
-        : {
-            relativePath: file,
-            contents: onDisk.source,
-            revision: onDisk.revision,
-            readOnly: onDisk.readOnly,
-          };
-    const unsaved = optimistic.get(file);
-    return {
-      data: data && unsaved !== undefined ? { ...data, contents: unsaved } : data,
-      authoritativeData: data,
-      error: null,
-      refresh: () => {},
-    };
-  },
-}));
+vi.mock("~/components/files/projectFilesQueryState", async () => {
+  const { ProjectReadFileError } = await import("@t3tools/contracts");
+  return {
+    useProjectFileQuery: (_environment: unknown, cwd: string, file: string, enabled: boolean) => {
+      const onDisk = enabled ? disk.get(file) : undefined;
+      // A file that is not there fails its read, as the server reports it: proven missing.
+      if (enabled && onDisk === undefined) {
+        const readError = new ProjectReadFileError({
+          cwd,
+          relativePath: file,
+          failure: "operation_failed",
+          reason: "not_found",
+          currentMissing: true,
+        });
+        return {
+          data: null,
+          authoritativeData: null,
+          error: readError.message,
+          readError,
+          isMissing: false,
+          refresh: () => {},
+        };
+      }
+      const data =
+        onDisk === undefined
+          ? null
+          : {
+              relativePath: file,
+              contents: onDisk.source,
+              revision: onDisk.revision,
+              readOnly: onDisk.readOnly,
+            };
+      const unsaved = optimistic.get(file);
+      return {
+        data: data && unsaved !== undefined ? { ...data, contents: unsaved } : data,
+        authoritativeData: data,
+        error: null,
+        readError: null,
+        isMissing: false,
+        refresh: () => {},
+      };
+    },
+  };
+});
 vi.mock("~/scient/markdownEditor/persistence/markdownPersistenceTransport", () => ({
   createMarkdownPersistenceTransport: vi.fn(),
 }));
