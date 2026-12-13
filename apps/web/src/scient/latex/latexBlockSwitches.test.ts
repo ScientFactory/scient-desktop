@@ -272,4 +272,16 @@ describe("a declaration declared again", () => {
     // With nothing declared again, the group still shows its alignment to the end.
     expect(styled("\\centering\nCentered.\n\nAlso.")).toEqual(["Centered. Also."]);
   });
+
+  it("ends the paragraph at an explicit \\par as at a blank line", () => {
+    for (const body of [
+      "\\centering\nCentered.\\par\n\\raggedright\nLeft.",
+      "\\begin{widget}\n\\centering\nCentered.\\par\n\\raggedright\nLeft.\n\\end{widget}",
+    ]) {
+      expect(styled(body).join(" "), body).not.toContain("Left.");
+      expectNarrow(document(body), "Left.", "Right.");
+      expectNarrow(document(body), "Centered.", "Middle.");
+    }
+    expect(styled("\\centering\nCentered.\\par\nAlso.")).toEqual(["Centered. Also."]);
+  });
 });

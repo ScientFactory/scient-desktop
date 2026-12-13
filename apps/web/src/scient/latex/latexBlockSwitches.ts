@@ -235,14 +235,17 @@ const STYLE = new Set([
 ]);
 
 /**
- * The end of a leading style switch that a later block in `source` declares again, or null.
+ * The end of a leading style switch that a later paragraph in `source` declares again, or null.
  * Shown as a group to the end, its style would also cover text after `\raggedright`; past
  * that point what applies is uncertain, so the switch stays a piece and the text is unstyled.
+ * A paragraph starts after a blank line or an explicit `\par`.
  */
 export function latexRedeclaredSwitchEnd(source: string): number | null {
   const run = latexBlockSwitchRun(source);
   if (!run?.commands.some((name) => STYLE.has(name))) return null;
-  for (const blank of latexWithoutComments(source).matchAll(/\r?\n[\t ]*\r?\n\s*/gu)) {
+  for (const blank of latexWithoutComments(source).matchAll(
+    /(?:\r?\n[\t ]*\r?\n|\\par(?![A-Za-z@]))\s*/gu,
+  )) {
     const later = latexBlockSwitchRun(source.slice(blank.index + blank[0].length));
     if (later?.commands.some((name) => STYLE.has(name))) return run.end;
   }
