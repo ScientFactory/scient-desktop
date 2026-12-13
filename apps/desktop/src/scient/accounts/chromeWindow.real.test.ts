@@ -29,6 +29,7 @@ async function openSignInTestWindow(
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-sign-in-"));
   const signed = Promise.withResolvers<void>();
   const requested: string[] = [];
+  let firstPageOnTime: boolean | undefined;
   const server = NodeHttp.createServer((request, response) => {
     requested.push(request.url ?? "");
     if (request.url === "/login")
@@ -38,6 +39,7 @@ async function openSignInTestWindow(
       ]);
     if (request.url === "/signed-in") signed.resolve();
     if (request.url === "/") {
+      firstPageOnTime ??= !startupDeadline.aborted;
       response.setHeader("Content-Type", "text/html");
       response.end(
         "<p>Signing in</p><script>fetch('/login').then(() => fetch('/signed-in'))</script>",
@@ -47,11 +49,12 @@ async function openSignInTestWindow(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
   // A throwaway folder: gone once read (round 6c keeps a profile's own folder by default).
+  const startupDeadline = AbortSignal.timeout(45_000);
   const read = signInInWindow({ browser, folder, url, platform, remember: false });
   let pageReady = false;
   const aborted = () =>
     process.stderr.write(
-      `Chrome window smoke aborted: ${browser.name}, page ready: ${pageReady}, requests: ${
+      `Chrome window smoke aborted: ${browser.name}, first page on time: ${firstPageOnTime ?? "none"}, page ready: ${pageReady}, requests: ${
         requested.join(", ") || "none"
       }\n${describeBrowserWindows()}\n`,
     );
@@ -82,7 +85,7 @@ async function openSignInTestWindow(
       }),
     ]);
     pageReady = true;
-    return { folder, read, [Symbol.asyncDispose]: close };
+    return { folder, read, firstPageOnTime, [Symbol.asyncDispose]: close };
   } catch (cause) {
     await close();
     throw cause;
@@ -145,6 +148,13 @@ describe.runIf(env.SCIENT_CHROME_WINDOW_TEST === "1" && canQuitWindow(platform))
       "brings $name's sign-in back, read by $name itself",
       async (browser, { signal, onTestFinished }) => {
         await using window = await openSignInTestWindow(browser, signal, onTestFinished);
+        // The Windows startup budget covers only the first page request, before cookie read-back.
+        if (platform === "win32") {
+          expect(
+            window.firstPageOnTime,
+            `${browser.name} did not request the page within 45 s`,
+          ).toBe(true);
+        }
         const { folder, read } = window;
         expect(await endSignInWindow(true, platform)).toBe(true);
         const outcome = await read;
