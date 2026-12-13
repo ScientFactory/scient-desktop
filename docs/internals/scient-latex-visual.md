@@ -125,8 +125,9 @@ Paths resolve as TeX resolves them inside the project folder:
 - A subfile's main document adds its own directory.
 - Paths are compared as written. `TEXINPUTS` and the distribution are not searched.
 
-Literal `includeonly` is compared with the name `include` receives, import path
-included, before the file is read.
+Literal `includeonly` in the root preamble, at the top level and outside every
+condition, is compared with the name `include` receives, import path included,
+before the file is read.
 
 An include is followed only when its file is proved by plain reading: a literal
 path, a lookup the assembler knows exactly, no search path it does not apply, no
@@ -139,31 +140,38 @@ A bare `\input name` goes to TeX's primitive, which searches only where TeX runs
 Inside an import or a subfile's second directory LaTeX's `\input` would search
 more, so there the bare form stays in place.
 
-Project packages and classes (`usepackage`, `RequirePackage`, `documentclass`,
-`LoadClass`) are looked up where TeX runs and read for what they do to inputs. One
-that mentions `\input@path`, one that exists but cannot be read, or one past the
-lookup limit keeps every later include in place, as does `\input@path` or a
-redefined include command in a read file. A package's own inputs mark the document
-`incomplete`. Read packages are listed in `packages`; ones not read yet in
-`pendingPackages`, which the document does not wait for (an edit that adds a
-`\usepackage` is not held up) but preparation reads before it trusts the files.
+`assembleLatexProject` in `latexProjectContext.ts` decides once per project
+whether includes are followed at all. The project is plain when every local
+package and class it loads (nested loads included) was read, and nothing in them,
+the root preamble or the files on the way to an include sets `changesIncludes`:
+`\input@path` anywhere, `\includeonly` other than the literal top-level preamble
+statement above, an include command defined, let or patched (`\patchcmd`,
+`\pretocmd`, `\NewCommandCopy` and similar), a hook on file loading, a `\fi`,
+`\else` or `\or` with nothing open, or a load whose name is a macro. For a subfile
+opened on its own, the main document's preamble and packages are checked the same
+way. A project that is not plain is assembled again with `locked`, which keeps
+every include in place. A package's own inputs, or a macro whose body includes a
+file, also make it not plain.
 
 Conditions are read by `latexOpensConditional` and `latexLoopEnd` in
 `latexSourceSyntax.ts`, shared with the package filter and environment
-declarations. Every `\if…` name opens a condition, whatever follows it, except
-`\iff` and a short list of package macros that take their branches as arguments
-(`ifthenelse`, etoolbox's tests, KOMA's `\ifoot`). A flag a package declares cannot
-be told from an unknown macro, so it is a condition. A closed `\loop … \repeat` is
-skipped as one unit; an include in its body marks the document `incomplete`. `\endinput` ends the file after the rest of its line.
+declarations. Every `\if…` name but `\iff` opens a condition, whatever follows it;
+no name is taken to read its branches as arguments. A literal `\iffalse` branch is
+skipped and a literal `\iftrue` branch read; any other condition leaves its
+includes, and every include after an include left unread, in place. A closed
+`\loop … \repeat` is skipped as one unit; an include in its body marks the
+document `incomplete`. `\endinput` ends the file after the rest of its line. An
+`\end{document}` outside every condition, in the root or a followed input, ends the
+document for every parent; one inside a condition leaves later includes in place.
 
 An include that cannot be followed stays in place as its parent's protected
 source. That covers:
 
-- An include inside a group, open conditional or loop.
+- An include inside a group, loop or condition other than `\iftrue`/`\iffalse`.
 - A path with a macro in it, or one that cannot be parsed.
 - More than one existing candidate.
 - A bare `\input` inside an import.
-- Any include after a search path the assembler does not apply may be set.
+- Every include of a project that is not plain.
 - A file known not to exist (option `absent`, from a read the server reports as not
   found).
 - A file that exists but could not be read (option `unreadable`); no later
@@ -219,14 +227,23 @@ unknown: `\let\name\relax`, an empty `\renewenvironment`, or `\setcounter{name}{
 Either way a moved counter (`\setcounter`, `\addtocounter`, `\stepcounter`,
 `\refstepcounter`) suppresses numbering, and an invalidated macro or
 statement is not shown with its old meaning. A theorem title given as a macro is
-resolved after the preamble. The kept
-text is inserted after the loading command in a virtual preamble and the result
-becomes `setupSource`. These files are mounted as declaration-only sessions; they are
+resolved after the preamble. Packages are read in one walk, each at the place it is
+loaded: its kept text is inserted after the loading command in a virtual preamble,
+so a nested package's declarations come before the rest of the package that loads
+it. A package loaded only under a condition declares nothing. The result becomes
+`setupSource`. These files are mounted as declaration-only sessions; they are
 never written and never part of the routed edit graph. A title edit validates with
 the same `setupSource`.
 
+`latexProjectOwners` gives the files preparation and the reference confirmation
+may save besides the open file: the root, the files whose text is shown and the
+packages a literal top-level `\usepackage` or `\RequirePackage` outside every
+condition loads. Preparation finishes pending fields first and assembles again if
+that changed a source. The reference confirmation stops while another file the
+document reads has unsaved work outside that set.
+
 The client assembler is bounded rather than a TeX evaluator. In particular, its
-`filecontents` opacity and conditional `includeonly` handling have known gaps.
+`filecontents` opacity has known gaps.
 The server dependency index uses a separate reader, so its more conservative
 interpretation does not repair client preparation or projection.
 

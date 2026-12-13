@@ -1644,22 +1644,30 @@ of the document opens. This covers:
 - A file that is not there, or one the workspace cannot read.
 - A file with inline code Visual cannot read exactly.
 - A cycle.
-- An include inside a group, a condition or a loop. A flag a package declares with
-  `\newif` counts as a condition.
+- An include inside a group, a loop or a condition other than a literal `\iftrue` or
+  `\iffalse`, up to the condition's `\fi`. An include in an `\iffalse` branch is not
+  read at all.
 - A path that uses a macro.
 - A name that matches files in more than one of the folders searched.
 - A bare `\input name` inside an imported file, where TeX does not search the import
   folders.
-- Every include after the document or a project package sets `\input@path`, or after
-  a project package Visual cannot read.
+- Every include of a project that may read includes differently: one that loads a
+  project package Visual cannot read, sets `\input@path`, uses `\includeonly`
+  anywhere but as one top-level statement of the root preamble, or redefines or
+  patches an include command. For a `subfiles` chapter, its main document counts too.
 - Includes past Visual's limits in a very large project.
+
+An `\end{document}` inside an included file ends the document there; later chapters
+are not shown.
 
 A file created later is read once it exists, including one TeX tries before the
 file it found. A chapter deleted while open, with nothing unsaved, is treated as not
 there and the rest of the document stays editable; one with unsaved edits keeps
 them. A root file too large to load, or one with inline code Visual cannot
-read exactly, keeps Visual from opening. Saving and building still stop at a file
-that cannot be read.
+read exactly, keeps Visual from opening. Save always writes the file you are
+editing. Besides it, preparing a build saves only the root, the chapters Visual
+follows and the project packages the root preamble loads outright, and it stops at a
+file that cannot be read.
 
 Theorem-like environments and simple macros declared in the root preamble, in files
 it inputs before `\begin{document}`, in the main document of a `subfiles` chapter,
@@ -1675,8 +1683,7 @@ a name it declared in a way Visual does not read, Visual no longer takes that na
 from the package. A theorem titled with a macro, such as `\newtheorem{claim}{\claimname}`,
 shows the macro's value at the end of the preamble, where LaTeX reads it.
 
-Visual's include scanner is independent from TeX execution. Some inactive
-`\includeonly`, document-ending commands inside conditionals and commands inside
+Visual's include scanner is independent from TeX execution. Commands inside
 `filecontents` bodies can be misread: content may be omitted from Visual or a
 literal file-writing example can be mistaken for a dependency. The saved source
 is not necessarily truncated when the canvas is. For these projects, use Source
