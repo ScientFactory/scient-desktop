@@ -14,7 +14,6 @@ import {
   latexMathNodeSource,
   latexPastedLinksHtml,
   latexPastedSliceWithSpaces,
-  latexPastedTableCells,
   latexSelectedBlocksSource,
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
@@ -435,6 +434,7 @@ import {
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
+import { latexPastedTableSlice } from "./latexPastedTables";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexNumbersReferencedLabel } from "./latexNumberedLabels";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
@@ -8331,50 +8331,36 @@ function LatexVisualEditorReady(
         html.includes("data-pm-slice") ? html : latexPastedLinksHtml(html),
       handlePaste(view, event, slice) {
         if (!view.editable) return false;
-        if (handleImageTransfer(view, event.clipboardData)) {
-          event.preventDefault();
-          return true;
-        }
         const html = event.clipboardData?.getData("text/html") ?? "";
-        const cells =
+        // A table goes where Insert › Table puts one, with the text around it; it wins over an
+        // image of itself.
+        const { $from } = view.state.selection;
+        const tables =
           html.includes("data-pm-slice") || event.clipboardData?.getData("application/x-latex")
             ? null
-            : latexPastedTableCells(html);
-        const editor = editorRef.current;
-        if (cells && editor) {
+            : latexPastedTableSlice(
+                html,
+                event.clipboardData?.getData("text/plain") ?? "",
+                view.state.schema,
+                view.someProp("clipboardParser"),
+                $from.depth === 1 && $from.parent.type.name === "paragraph",
+              );
+        if (tables) {
           event.preventDefault();
-          // A table goes where Insert › Table puts one; elsewhere its text does, a row a line.
-          const { $from } = view.state.selection;
-          const table =
-            $from.depth === 1 &&
-            $from.parent.type.name === "paragraph" &&
-            cells.length <= 20 &&
-            cells[0]!.length <= 12
-              ? projectLatexVisualDocument(
-                  latexVisualTableSource(
-                    cells.length,
-                    cells[0]!.length,
-                    "grid",
-                    cells.map((row) => row.map(escapeText)),
-                  ),
-                ).content.content?.[0]
-              : undefined;
-          if (table && insertLatexBlock(editor, table)) return true;
-          const { schema } = view.state;
-          const lines = cells
-            .map((row) => row.filter(Boolean).join(" "))
-            .filter(Boolean)
-            .map((line) => schema.nodes.paragraph!.create(null, schema.text(line)));
-          if (!lines.length) return true;
           view.dispatch(
             view.state.tr
-              .replaceSelection(new Slice(ProseMirrorFragment.fromArray(lines), 1, 1))
+              .replaceSelection(tables)
               .scrollIntoView()
               .setMeta("paste", true)
               .setMeta("uiEvent", "paste"),
           );
           return true;
         }
+        if (handleImageTransfer(view, event.clipboardData)) {
+          event.preventDefault();
+          return true;
+        }
+        const editor = editorRef.current;
         const payload =
           event.clipboardData?.getData("text/plain") ||
           event.clipboardData?.getData("application/x-latex");

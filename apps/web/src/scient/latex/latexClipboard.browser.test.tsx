@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
@@ -335,11 +336,11 @@ it("pastes another app's link, table and spaces with their structure", async () 
     "several see \\href{https://x.org/a\\%20b}{link} here words.",
   );
   await expect.poll(() => source).toBe(linked);
-  // A table was run together as "abcd": in a list item its rows are lines, cells apart.
+  // A table was run together as "abcd": in a list item its rows are lines, cells a tab apart.
   const table = "<table><tr><td>a</td><td>b &amp; c</td></tr><tr><td>d</td><td>e</td></tr></table>";
   // After "Item.": past the list, item and paragraph openings.
   paste(editor.state.doc.child(0).nodeSize + 3 + "Item.".length, "a\tb & c\nd\te", table);
-  const lines = linked.replace("Item.", "Item.a b \\& c\n\nd e");
+  const lines = linked.replace("Item.", "Item.a\tb \\& c\n\nd\te");
   await expect.poll(() => source).not.toBe(linked);
   expect(source).toBe(lines);
   // In a paragraph it is a table, as Insert › Table writes one.
@@ -348,6 +349,82 @@ it("pastes another app's link, table and spaces with their structure", async () 
   expect(source).toContain(
     "\\begin{tabular}{|l|l|}\n\\hline\na & b \\& c \\\\\n\\hline\nd & e \\\\\n\\hline\n\\end{tabular}",
   );
+});
+
+it("pastes a table at its place, on its logical grid, between the text around it", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(_fixture, "Alpha.", false, "amsmath");
+  const paste = (plain: string, html: string, image = false) => {
+    editor.commands.setTextSelection(1 + "Alpha.".length);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", plain);
+    if (html) transfer.setData("text/html", html);
+    if (image)
+      transfer.items.add(new File([new Uint8Array(8)], "table.png", { type: "image/png" }));
+    clipboard(editor, "paste", transfer);
+  };
+  /** The blocks of the saved source: tables by rows and caption, other blocks by text. */
+  const blocks = () =>
+    projectLatexVisualDocument(source).content.content!.map((node) =>
+      node.attrs?.kind === "table"
+        ? { rows: node.attrs.rows, caption: node.attrs.caption }
+        : (node.content ?? []).map((child) => child.text ?? child.attrs?.raw).join(""),
+    );
+  const grid = "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
+  const before = source;
+  // The review's probe: text, a table and text ran together as "abcd".
+  paste("Table follows\na\tb\nc\td\nEnd", `<p>Table follows</p>${grid}<p>End</p>`);
+  await expect.poll(() => source).not.toBe(before);
+  expect(blocks()).toEqual([
+    "Alpha.Table follows",
+    {
+      rows: [
+        ["a", "b"],
+        ["c", "d"],
+      ],
+      caption: "",
+    },
+    "End",
+  ]);
+  // A spanning cell keeps every value under its heading; a cell's paragraphs and lines are a
+  // space apart, its link stays a link and the caption is the table's.
+  const spans = `<table><caption>Totals</caption>
+    <tr><th>Site</th><th>Year</th><th>n</th></tr>
+    <tr><td rowspan="2">A</td><td>2020</td><td>12</td></tr>
+    <tr><td>2021</td><td>34</td></tr>
+    <tr><td><p>First</p><p>Second</p></td><td>first<br>last</td><td><a href="https://x.org">site</a></td></tr>
+    <tr><td colspan="2">wide</td><td>5</td></tr>
+  </table>`;
+  const mixed = source;
+  paste("Site\tYear\tn", spans);
+  await expect.poll(() => source).not.toBe(mixed);
+  expect(blocks()[1]).toEqual({
+    rows: [
+      ["Site", "Year", "n"],
+      ["A", "2020", "12"],
+      ["", "2021", "34"],
+      ["First Second", "first last", "\\href{https://x.org}{site}"],
+      ["wide", "", "5"],
+    ],
+    caption: "Totals",
+  });
+  expect(source).toContain("\\usepackage{hyperref}");
+  // Tab-separated text, an empty column and more than twenty rows: still a table.
+  const tall = Array.from({ length: 21 }, (_, row) => `${row}\t\t${row * 3}`).join("\n");
+  const spanned = source;
+  paste(tall, "");
+  await expect.poll(() => source).not.toBe(spanned);
+  expect(blocks()[1]).toEqual({
+    rows: Array.from({ length: 21 }, (_, row) => [`${row}`, "", `${row * 3}`]),
+    caption: "",
+  });
+  // The image of a table comes with it: the table wins.
+  const tabled = source;
+  paste("x\ty", "<table><tr><td>x</td><td>y</td></tr></table>", true);
+  await expect.poll(() => source).not.toBe(tabled);
+  expect(blocks()[1]).toEqual({ rows: [["x", "y"]], caption: "" });
 });
 
 function _createFixture() {

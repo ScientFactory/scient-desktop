@@ -159,18 +159,6 @@ export function latexPastedLinksHtml(html: string): string {
   return page.body.innerHTML;
 }
 
-/** The text of each cell, by row, when HTML from another app is one table and nothing else. */
-export function latexPastedTableCells(html: string): string[][] | null {
-  const page = new DOMParser().parseFromString(html, "text/html");
-  const tables = page.querySelectorAll("table");
-  const table = tables[0];
-  if (tables.length !== 1 || pastedText(page.body) !== pastedText(table!)) return null;
-  const rows = [...table!.rows].map((row) => [...row.cells].map(pastedText));
-  const columns = Math.max(0, ...rows.map((row) => row.length));
-  if (!columns) return null;
-  return rows.map((row) => [...row, ...Array.from({ length: columns - row.length }, () => "")]);
-}
-
 /** `slice` with the spaces its pasted text began or ended with, which parsing HTML drops. */
 export function latexPastedSliceWithSpaces(slice: Slice, lead: string, trail: string): Slice {
   const edge = (fragment: Fragment, depth: number, text: string, end: boolean): Fragment => {
