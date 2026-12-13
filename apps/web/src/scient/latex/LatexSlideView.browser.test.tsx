@@ -350,6 +350,33 @@ it("keeps two equal colour wrappers side by side as two", async () => {
   }
 });
 
+// Re-check BD8: a replacement wholly inside a wrapper stays inside it, even at its end.
+it("keeps typing over a wrapper's last letters inside the wrapper", async () => {
+  for (const [wrapper, selected, typed] of [
+    ["\\textcolor{red}", "X", "W"],
+    ["\\only<2>", "X", "W"],
+    ["\\alert", "AX", "W"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A ${wrapper}{AX} tail`);
+    const editor = await mount(_fixture, input);
+    const word = textRange(editor, "AX ");
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from: word.from + 2 - selected.length, to: word.from + 2 })
+      .run();
+    await userEvent.keyboard(typed);
+    const replaced = input.replace(`{AX}`, `{${"AX".slice(0, 2 - selected.length)}${typed}}`);
+    await expect.poll(() => source, wrapper).toBe(replaced);
+    // Typing after the wrapper stays outside it.
+    editor.chain().focus().setTextSelection(textRange(editor, " tail").from).run();
+    await userEvent.keyboard("Q");
+    await expect.poll(() => source, wrapper).toBe(replaced.replace("} tail", "}Q tail"));
+  }
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

@@ -6154,6 +6154,45 @@ const LatexColor = Mark.create({
   },
 });
 
+/**
+ * Typing over text wholly inside a colour or overlay wrapper keeps it inside: the wrappers do not
+ * extend to typing at their end, so the replacement of their last letter would fall out.
+ */
+const LatexWrapperTyping = Extension.create({
+  name: "latexWrapperTyping",
+  addProseMirrorPlugins() {
+    const wrappers = ["latexColor", "latexBackground", LatexBeamerMark.name];
+    return [
+      new Plugin({
+        props: {
+          handleTextInput(view, from, to, text) {
+            if (from === to || !view.editable) return false;
+            const { doc } = view.state;
+            if (!doc.resolve(from).sameParent(doc.resolve(to))) return false;
+            const nodes: ProseMirrorNode[] = [];
+            doc.nodesBetween(from, to, (node) => {
+              if (node.isInline) nodes.push(node);
+              return !node.isInline;
+            });
+            const marks =
+              nodes[0]?.marks.filter(
+                (mark) =>
+                  wrappers.includes(mark.type.name) &&
+                  nodes.every((node) => mark.isInSet(node.marks)),
+              ) ?? [];
+            if (!marks.length || marks.every((mark) => mark.isInSet(doc.resolve(to).marks())))
+              return false;
+            const tr = view.state.tr.insertText(text, from, to);
+            for (const mark of marks) tr.addMark(from, from + text.length, mark);
+            view.dispatch(tr);
+            return true;
+          },
+        },
+      }),
+    ];
+  },
+});
+
 // TeX's typewriter family can contain bold, accents and other text styling.
 const LatexMonospace = Code.extend({ excludes: "" });
 
@@ -6176,6 +6215,7 @@ const inlineFieldExtensions = [
   LatexInlineMath,
   LatexInlineCommand,
   LatexBeamerMark,
+  LatexWrapperTyping,
 ];
 
 const baseExtensions = [
@@ -6218,6 +6258,7 @@ const baseExtensions = [
   LatexDisplayMath,
   LatexInlineCommand,
   LatexBeamerMark,
+  LatexWrapperTyping,
   LatexSlideCaret,
   LatexRawBlock,
   LatexScientific,
