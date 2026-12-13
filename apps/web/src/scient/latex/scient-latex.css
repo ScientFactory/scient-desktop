@@ -1187,6 +1187,10 @@ tr[data-latex-longtable-band] {
   > li:not([data-latex-item-label])::marker {
   content: "";
 }
+/* A question format that prints the title: a titled question shows its title as written. */
+.scient-latex-visual-document ol[data-latex-exam-titles] > li[data-latex-exam-title]::marker {
+  content: attr(data-latex-exam-title) " ";
+}
 /* Choices printed in one paragraph run on, each label before its text. */
 .scient-latex-visual-document
   ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"]) {

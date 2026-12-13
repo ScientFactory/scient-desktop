@@ -164,6 +164,8 @@ export interface LatexExamListPresentation {
   readonly answers?: true;
   /** The document sets how a correct choice stands out, which Visual does not draw. */
   readonly emphasis?: false;
+  /** The question format prints each titled question's title, which is all Visual shows of it. */
+  readonly titles?: true;
 }
 
 export interface LatexExamSetup {
@@ -205,7 +207,8 @@ function presentation(
 ): LatexExamListPresentation {
   const rule = RULES[kind];
   const none = { kind, style: null, prefix: "", suffix: "" };
-  if (kind === "questions" && QUESTION_FORMATS.test(preamble)) return none;
+  if (kind === "questions" && QUESTION_FORMATS.test(preamble))
+    return /\\thequestiontitle(?![A-Za-z@])/u.test(preamble) ? { ...none, titles: true } : none;
   // A list runs its hook as it starts; one that does more than set lengths may renumber it.
   const hook = definition(preamble, HOOKS[kind], nested);
   if (
@@ -346,6 +349,8 @@ export interface LatexExamItem {
   /** The points as the class prints them, or the argument as written when that is unknown. */
   readonly points?: string;
   readonly correct?: true;
+  /** A titled question's title, as written. */
+  readonly title?: string;
   /**
    * The opening as written, with its title and points, unless it is the list's plain command:
    * it is part of what the item is, and goes with it when it moves or is copied.
@@ -368,12 +373,14 @@ export function latexExamItemOpening(
   const name = command?.[1];
   if (!name || !Object.hasOwn(rule.openers, name)) return null;
   let at = command[0].length;
+  let title: string | undefined;
   for (let index = 0; index < rule.openers[name]!; index++) {
     const space = /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(at))![0].length;
     if (source[at + space] !== "{") return "refused";
-    const title = latexSourceArgument(source, at + space);
-    if (!title || /\r?\n[\t ]*\r?\n|%/u.test(title.value)) return "refused";
-    at = title.end;
+    const argument = latexSourceArgument(source, at + space);
+    if (!argument || /\r?\n[\t ]*\r?\n|%/u.test(argument.value)) return "refused";
+    title = argument.value.trim();
+    at = argument.end;
   }
   const space = pointsGap(source, at);
   let points: string | undefined;
@@ -397,6 +404,7 @@ export function latexExamItemOpening(
       ? {
           ...(points !== undefined ? { points } : {}),
           ...(correct ? { correct: true } : {}),
+          ...(title ? { title } : {}),
           ...(opening !== undefined ? { opening } : {}),
         }
       : null;
@@ -540,6 +548,7 @@ export function latexExamListAttributes(value: unknown): Record<string, string> 
     "data-latex-exam-list": list.kind,
     ...(list.answers ? { "data-latex-exam-answers": "" } : {}),
     ...(list.emphasis === false ? { "data-latex-exam-emphasis": "unknown" } : {}),
+    ...(list.titles ? { "data-latex-exam-titles": "" } : {}),
     ...(typeof list.style === "string"
       ? {
           "data-latex-exam-label": list.style,
@@ -555,6 +564,7 @@ export function latexExamItemAttributes(value: unknown): Record<string, string> 
   const item = value as LatexExamItem;
   return {
     ...(item.correct ? { "data-latex-exam-correct": "" } : {}),
+    ...(typeof item.title === "string" ? { "data-latex-exam-title": item.title } : {}),
     // A copy carries the opening, so a pasted item keeps its title, points and command.
     ...(typeof item.opening === "string" ? { "data-latex-exam-opening": item.opening } : {}),
     ...(typeof item.points === "string"

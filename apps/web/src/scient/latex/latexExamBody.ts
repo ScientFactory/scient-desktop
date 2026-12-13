@@ -54,7 +54,7 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
       next = withAttribute(next, "latexExamList", {
         ...(state.labelsKnown
           ? rest
-          : { ...rest, style: null, prefix: "", suffix: "", emphasis: false }),
+          : { ...rest, style: null, prefix: "", suffix: "", emphasis: false, titles: undefined }),
         ...(state.answers === true ? { answers: true } : {}),
       });
     }

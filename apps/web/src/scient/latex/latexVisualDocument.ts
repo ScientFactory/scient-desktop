@@ -10287,7 +10287,9 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
                     : key === "latexExamItem" && value
                       ? {
                           ...(value as object),
+                          // Both are read from the opening: points as they print, the title.
                           points: undefined,
+                          title: undefined,
                           opening: latexExamOpeningIdentity(
                             (value as { opening?: unknown }).opening,
                           ),

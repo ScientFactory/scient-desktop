@@ -396,7 +396,11 @@ describe("exam questions, parts and choices", () => {
     expect(raws(projection.content)).toEqual([]);
     expect(pieces(projection.content)).toEqual(["\\uplevel{Read this first.}"]);
     expect(items(projection.content).map((item) => item.attrs?.latexExamItem ?? null)).toEqual([
-      { points: "(3 points)", opening: "\\titledquestion{Warm-up}[3]" },
+      {
+        points: "(3 points)",
+        title: "Warm-up",
+        opening: "\\titledquestion{Warm-up}[3]",
+      },
       { points: "[2 \\half]", opening: "\\question[2 \\half]" },
       null,
     ]);
@@ -420,6 +424,31 @@ describe("exam questions, parts and choices", () => {
     const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
     expect(css).toMatch(
       /ol\[data-latex-exam-answers\]:not\(\[data-latex-exam-emphasis\]\)\s*>\s*li\[data-latex-exam-correct\] \{\s*font-weight: bold;/u,
+    );
+  });
+
+  it("shows a titled question's title where the question format prints it", () => {
+    const body =
+      "\\begin{questions}\n\\titledquestion{Design}[3] Alpha\n\\question Beta\n\\end{questions}";
+    const read = (preamble: string) => {
+      const content = projectLatexVisualDocument(exam(body, "", preamble)).content;
+      return {
+        list: latexExamListAttributes(lists(content)[0]!.attrs?.latexExamList),
+        item: latexExamItemAttributes(items(content)[0]!.attrs?.latexExamItem),
+      };
+    };
+    const titled = read("\\qformat{\\thequestiontitle\\hfill}\n");
+    expect(titled.list["data-latex-exam-titles"]).toBe("");
+    expect(titled.list["data-latex-exam-label"]).toBeUndefined();
+    expect(titled.item["data-latex-exam-title"]).toBe("Design");
+    // The class's own label prints the number, not the title; another format prints neither.
+    expect(read("").list["data-latex-exam-titles"]).toBeUndefined();
+    expect(
+      read("\\qformat{Question \\thequestion\\hfill}\n").list["data-latex-exam-titles"],
+    ).toBeUndefined();
+    const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /ol\[data-latex-exam-titles\] > li\[data-latex-exam-title\]::marker \{\s*content: attr\(data-latex-exam-title\)/u,
     );
   });
 
