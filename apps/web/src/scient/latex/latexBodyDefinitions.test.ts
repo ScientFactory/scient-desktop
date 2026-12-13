@@ -565,6 +565,28 @@ After.`),
     ).toEqual(["latexRichPreview", "latexRawBlock", "latexRawBlock"]);
   });
 
+  it("stops at a name built with csname or an environment a definition changed", () => {
+    expect(
+      kinds(
+        document(String.raw`\long\def\hide#1.{}
+
+\csname hide\endcsname
+
+Secret.`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+    expect(
+      kinds(
+        document(String.raw`\let\itemize\enumerate
+\let\enditemize\endenumerate
+
+\begin{itemize}
+\item Secret.
+\end{itemize}`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+  });
+
   it("stops at a running head whose replacement changes definitions", () => {
     expect(
       kinds(

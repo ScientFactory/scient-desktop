@@ -6776,7 +6776,24 @@ function groupDepth(masked: string, to: number): number {
 /** Whether active source uses a body definition whose effect Visual cannot bound. */
 function usesLeakyName(source: string, setup: LatexVisualSetup): boolean {
   const leaky = setup.opaque?.leaky;
-  return !!leaky?.size && latexCommands(source).some((use) => leaky.has(use[1]!));
+  return !!leaky?.size && calledNames(source).some((name) => name === null || leaky.has(name));
+}
+
+/**
+ * The commands active source runs: control words, the commands `\begin` and `\end` run
+ * for an environment, and names built with `\csname`; null for a built name Visual cannot read.
+ */
+function calledNames(source: string): (string | null)[] {
+  const masked = maskLatexSource(source, { literals: true });
+  return [
+    ...latexCommands(source).map((use) => use[1]!),
+    ...Array.from(masked.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/gu), (use) =>
+      use[1] === "end" ? `end${use[2]!.trim()}` : use[2]!.trim(),
+    ),
+    ...Array.from(masked.matchAll(/\\csname\b([\s\S]*?)(?:\\endcsname|$)/gu), (use) =>
+      /^\s*[A-Za-z@]+\s*$/u.test(use[1]!) ? use[1]!.trim() : null,
+    ),
+  ];
 }
 
 /** Exact source pieces in document order. */
@@ -6802,7 +6819,9 @@ function opaqueUsesInPieces(source: string, node: JSONContent, setup: LatexVisua
 /** Whether active source (not comments or literal text) mentions an opaque name. */
 function usesOpaqueName(source: string, setup: LatexVisualSetup): boolean {
   const commands = setup.opaque?.commands;
-  return !!commands?.size && latexCommands(source).some((use) => commands.has(use[1]!));
+  return (
+    !!commands?.size && calledNames(source).some((name) => name === null || commands.has(name))
+  );
 }
 
 /** Nested projection and narrow patching for slides, with this document's setup. */
@@ -7138,7 +7157,10 @@ function projectWithSetup(
         : null;
     const preview = candidate?.attrs?.editable === true ? candidate : null;
     const container =
-      classified === null && candidate === null && !dynamicSyntax
+      classified === null &&
+      candidate === null &&
+      !dynamicSyntax &&
+      !(environment && blockSetup.opaque?.commands?.has(environment))
         ? parseEnvironmentContainer(raw, depth, blockSetup)
         : null;
     // A bare switch in front of content that would otherwise open as source stays a small
