@@ -58,9 +58,9 @@ describe("declarations other files make for a document", () => {
     const lemma = projection.blocks.find((block) => block.source.startsWith("\\begin{lemma}"));
     expect(lemma?.node.type).toBe("latexScientific");
     expect(lemma?.editable).toBe(true);
-    // Declared under a condition: not understood, so shown as source.
+    // Declared under a condition: not read as a statement, so it is a plain box, not a lemma.
     const draft = projection.blocks.find((block) => block.source.startsWith("\\begin{draft}"));
-    expect(draft?.node.type).toBe("latexRawBlock");
+    expect(draft?.node.attrs?.layout).toMatchObject({ kind: "environment" });
     expect(
       applyLatexVisualDocumentChange(document.source, projection, projection.content)?.source,
     ).toBe(document.source);
