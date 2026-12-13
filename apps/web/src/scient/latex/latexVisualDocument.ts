@@ -10695,13 +10695,19 @@ function planLatexVisualDocumentChange(
       if (node.type === "heading" && typeof node.attrs?.latexSource === "string")
         return latexAuthoredHeadingSource(node)?.replace(/\r?\n/gu, eol) ?? null;
       const rendered = serializeLatexVisualBlock(node);
-      // A retained-source serializer already owns its unchanged whitespace.
-      // Normalizing the whole result can alter mixed LF/CRLF table headers.
-      // A table inserted from Visual is new source: it takes the file's line endings.
+      // Retained source keeps its own line endings; only a new table takes the
+      // file's. A table is new unless it replaces its own table block: equal
+      // text proves nothing (edited tables differ, copies match).
       const insertedTable =
         node.type === "latexRichPreview" &&
         node.attrs?.kind === "table" &&
-        !previous.some((block) => block.source === node.attrs?.raw);
+        !oldChanged.some(
+          (block) =>
+            block.node.type === "latexRichPreview" &&
+            block.node.attrs?.kind === "table" &&
+            node.attrs?.sourceId != null &&
+            block.node.attrs?.sourceId === node.attrs.sourceId,
+        );
       const retained =
         typeof node.attrs?.raw === "string" && node.attrs.raw.length > 0 && !insertedTable;
       return (retained ? rendered : rendered?.replace(/\r?\n/gu, eol)) ?? null;

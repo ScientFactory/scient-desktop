@@ -1157,3 +1157,52 @@ describe("copying a range with an upward span", () => {
     );
   });
 });
+
+describe("line endings across several edits", () => {
+  const mixed = "\\begin{tabular}{@{}l r@{}}\n  A  &  B\\\\[3pt]\r\n  C  &  D\\\\\n\\end{tabular}";
+  it("keeps mixed line endings through a second cell edit without reopening", () => {
+    const source = document(mixed);
+    const projection = projectLatexVisualDocument(source);
+    const doc = structuredClone(projection.content);
+    tableOf(doc).attrs!.rows[0][0] = "X";
+    const first = applyLatexVisualDocumentChange(source, projection, structuredClone(doc));
+    expect(first?.source).toBe(source.replace("A  &", "X  &"));
+    tableOf(doc).attrs!.rows[1][1] = "Y";
+    const second = applyLatexVisualDocumentChange(first!.source, first!.projection, doc);
+    expect(second?.source).toBe(source.replace("A  &", "X  &").replace("&  D", "&  Y"));
+  });
+
+  it("keeps untouched line endings when a structural change replaces the table", () => {
+    const source = document("\\begin{tabular}{ll}\nA&B\\\\\r\nC&D\\\\\n\\end{tabular}");
+    const projection = projectLatexVisualDocument(source);
+    const doc = structuredClone(projection.content);
+    const index = doc.content!.findIndex((node) => node.attrs?.kind === "table");
+    const old = doc.content![index]!;
+    const result = editLatexTable(
+      String(old.attrs!.raw),
+      { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 },
+      { kind: "column-structure", operation: "insert-after" },
+    );
+    if ("error" in result) throw new Error(result.error);
+    const replacement = projectLatexVisualDocument(result.source).content.content![0]!;
+    replacement.attrs = { ...replacement.attrs, sourceId: old.attrs!.sourceId };
+    doc.content![index] = replacement;
+    const change = applyLatexVisualDocumentChange(source, projection, doc);
+    expect(change?.source).toBe(
+      source.replace(result.source === "" ? "" : String(old.attrs!.raw), result.source),
+    );
+    expect(change?.source).toContain("{lll}\nA & &B\\\\\r\nC & &D\\\\\n\\end");
+  });
+
+  it("gives a second copy of an existing table the file's CRLF line endings", () => {
+    const table = latexVisualTableSource(2, 2, "grid");
+    const source = document(table, "", "\r\n");
+    const projection = projectLatexVisualDocument(source);
+    const doc = structuredClone(projection.content);
+    const index = doc.content!.findIndex((node) => node.attrs?.kind === "table");
+    doc.content!.splice(index + 1, 0, projectLatexVisualDocument(table).content.content![0]!);
+    const change = applyLatexVisualDocumentChange(source, projection, doc);
+    const added = change!.source.slice(change!.source.indexOf(table) + table.length);
+    expect(added).toContain("\\begin{table}[htbp]\r\n\\centering\r\n");
+  });
+});
