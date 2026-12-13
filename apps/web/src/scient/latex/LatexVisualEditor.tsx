@@ -92,6 +92,7 @@ import "./latexDirection.css";
 import type { NodeViewProps } from "@tiptap/react";
 import {
   scientificStatementNodeView,
+  statementReferenceLabels,
   type ScientificStatementViewProps,
 } from "./scientificStatementNodeView";
 import { LatexDocumentPreparation } from "./latexOpeningPresentation";
@@ -5883,17 +5884,14 @@ function LatexScientificStatementView({
   const statement = presentation?.statement;
   const quoted = statement?.kind === "quote";
   const displayTitle = statement?.title ?? environment[0]!.toUpperCase() + environment.slice(1);
-  const referenceLabels: { position: number; argument: string }[] = [];
   const position = getPos();
-  if (typeof position === "number")
-    node.descendants((child, offset) => {
-      if (["latexScientific", "latexDisplayMath"].includes(child.type.name)) return false;
-      if (child.type.name === "latexInlineCommand" && child.attrs.name === "label")
-        referenceLabels.push({
+  const referenceLabels =
+    typeof position === "number"
+      ? statementReferenceLabels(node).map(({ offset, argument }) => ({
           position: position + 1 + offset,
-          argument: String(child.attrs.argument),
-        });
-    });
+          argument,
+        }))
+      : [];
   const title = String(node.attrs.title ?? "");
   const enterStatementBody = () => {
     const position = getPos();
