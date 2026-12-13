@@ -627,7 +627,8 @@ written). Each list carries `latexExamList` (label style, prefix and suffix from
 the class defaults or a literal `\questionlabel`/`\thepartno` redefinition, and
 whether answers print); each item carries `latexExamItem` (points as the class
 prints them unless the preamble changes the format, and the correct choice).
-Questions number on across lists through a CSS counter. An item opening with a
+Each list numbers from 1 on the CSS `list-item` counter, questions included, as
+the class restarts its counters in each environment. An item opening with a
 formula or box gets an empty first line that writes nothing. Item bytes are
 retained like ordinary list items; Enter writes a new `\question`, `\part`, …
 with no points, and moving an item with points, a title or a correct marker into

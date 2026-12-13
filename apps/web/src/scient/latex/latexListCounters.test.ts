@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -189,17 +190,25 @@ describe("counter commands in numbered lists", () => {
     );
     const projection = expectNarrow(source, "Three", "Three more");
     expect(steps(projection.content)).toEqual([
-      "counter-set: scient-latex-question 5",
+      "counter-set: list-item 5",
       null,
-      "counter-increment: scient-latex-question 2",
+      "counter-increment: list-item 2",
     ]);
-    const between = exam(
-      "\\begin{questions}\n\\question One\n\\end{questions}\n\n\\setcounter{question}{6}\n\n\\begin{questions}\n\\question Seven\n\\end{questions}",
+  });
+
+  it("numbers each questions environment from 1, whatever stands between them", () => {
+    // The class starts the question counter again in each questions environment.
+    for (const between of ["", "\\setcounter{question}{5}\n\n", "\\stepcounter{question}\n\n"]) {
+      const source = exam(
+        `\\begin{questions}\n\\question One\n\\end{questions}\n\n${between}\\begin{questions}\n\\question Again\n\\end{questions}`,
+      );
+      expect(steps(projectLatexVisualDocument(source).content), between).toEqual([null, null]);
+    }
+    // Markers print each list's own counter in the label's style; none counts across lists.
+    const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
+    expect(css).not.toMatch(/scient-latex-question/u);
+    expect(css).toMatch(
+      /ol\[data-latex-exam-label="upper-roman"\] > li::marker \{\s*content: var\(--scient-latex-list-prefix\) counter\(list-item, upper-roman\)/u,
     );
-    expect(types(between)).toEqual([
-      "orderedList",
-      "switch:\\setcounter{question}{6}",
-      "orderedList",
-    ]);
   });
 });

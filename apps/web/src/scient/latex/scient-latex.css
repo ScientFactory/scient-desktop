@@ -841,7 +841,7 @@
     transparent
   );
   display: flow-root;
-  counter-reset: scient-section scient-latex-question;
+  counter-reset: scient-section;
   width: var(--scient-latex-paper-width, 100%);
   margin-inline: auto;
   min-height: var(--scient-latex-document-height, var(--scient-latex-paper-height, 1056px));
@@ -1013,7 +1013,7 @@ tr[data-latex-longtable-band] {
     [data-document-class="scrreprt"]
   )
   .scient-latex-visual-document {
-  counter-reset: scient-chapter scient-section scient-latex-question;
+  counter-reset: scient-chapter scient-section;
 }
 .scient-latex-visual-paper:is([data-document-class="book"], [data-document-class="report"])
   .scient-latex-visual-document
@@ -1150,22 +1150,12 @@ tr[data-latex-longtable-band] {
 .scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label]::marker {
   content: attr(data-latex-item-label) " ";
 }
-/* The exam class's lists. Questions are numbered across the document, as the class does:
-   the counter starts with the document's other counters. */
-.scient-latex-visual-document ol[data-latex-exam-list="questions"] > li {
-  counter-increment: scient-latex-question;
-}
+/* The exam class's lists. Each list numbers from 1 with its own counter, as the class does. */
 .scient-latex-visual-document ol[data-latex-exam-list] > li::marker {
   content: "";
 }
 .scient-latex-visual-document ol[data-latex-exam-label="decimal"] > li::marker {
   content: var(--scient-latex-list-prefix) counter(list-item, decimal)
-    var(--scient-latex-list-suffix) " ";
-}
-.scient-latex-visual-document
-  ol[data-latex-exam-list="questions"][data-latex-exam-label]
-  > li::marker {
-  content: var(--scient-latex-list-prefix) counter(scient-latex-question, decimal)
     var(--scient-latex-list-suffix) " ";
 }
 .scient-latex-visual-document ol[data-latex-exam-label="lower-alpha"] > li::marker {
