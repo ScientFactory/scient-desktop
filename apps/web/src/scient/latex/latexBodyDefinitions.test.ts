@@ -527,3 +527,24 @@ Three.`),
     );
   });
 });
+
+describe("what a body definition can reach", () => {
+  it("reads a quotation with the definitions in force where it stands", () => {
+    const source = document(
+      String.raw`\let\qtynum\othernum
+
+\begin{quotation}
+Now \qtynum{} cases.
+\end{quotation}`,
+      String.raw`\newcommand{\qtynum}{12}
+\newcommand{\othernum}{25}
+`,
+    );
+    const projection = projectLatexVisualDocument(source);
+    // The preamble's 12 is never drawn for a name the body has changed.
+    expect(JSON.stringify(projection.content)).not.toContain('"proseMacro"');
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+  });
+});

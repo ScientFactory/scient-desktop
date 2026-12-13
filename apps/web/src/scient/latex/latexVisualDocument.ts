@@ -7070,7 +7070,7 @@ function projectWithSetup(
     const preview = candidate?.attrs?.editable === true ? candidate : null;
     const container =
       classified === null && candidate === null && !dynamicSyntax
-        ? parseEnvironmentContainer(raw, depth, setup)
+        ? parseEnvironmentContainer(raw, depth, blockSetup)
         : null;
     // A bare switch in front of content that would otherwise open as source stays a small
     // protected piece; what follows it is projected on its own.
