@@ -511,7 +511,10 @@ export function LatexProjectVisualEditor(props: Props) {
     props.documentPersistence,
     props.sourceSnapshot.id,
   );
-  const root = props.rootRelativePath;
+  // With no document found to include this file, it opens alone, as a fragment.
+  const fragment =
+    props.rootRelativePath === null && !props.rootResolutionPending && !props.onRetryRootResolution;
+  const root = props.rootRelativePath ?? (fragment ? props.relativePath : null);
   const absent = absentPaths(states);
   const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
   // An accepted edit has already assembled the files it leaves.
@@ -519,7 +522,7 @@ export function LatexProjectVisualEditor(props: Props) {
   const document = accepted
     ? accepted.document
     : root
-      ? assembleVisualProject(root, files, { absent })
+      ? assembleVisualProject(root, files, { absent, fragment })
       : null;
   // Declarations other files make for this document, read and never written.
   const context = accepted
@@ -782,7 +785,7 @@ export function LatexProjectVisualEditor(props: Props) {
     }
     const nextAbsent = absentPaths(nextStates);
     const nextDocument = plan.edits.size
-      ? assembleVisualProject(root, nextFiles, { absent: nextAbsent })
+      ? assembleVisualProject(root, nextFiles, { absent: nextAbsent, fragment })
       : current.document;
     const nextContext = plan.edits.size
       ? visualProjectContext(root, nextDocument, nextFiles, { absent: nextAbsent })
@@ -986,6 +989,7 @@ export function LatexProjectVisualEditor(props: Props) {
             }
             const published = assembleVisualProject(root!, confirmed, {
               absent: absentPaths(snapshot.current?.states ?? new Map()),
+              fragment,
             });
             return published.missing.length || published.errors.length ? null : published.source;
           }}

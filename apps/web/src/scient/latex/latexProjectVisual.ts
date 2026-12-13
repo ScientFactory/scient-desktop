@@ -59,6 +59,11 @@ export interface VisualProjectAssemblyOptions {
    * directory; a subfile's main document also reads from its own.
    */
   readonly directories?: readonly string[];
+  /**
+   * The file is open without the document that includes it. Where TeX runs is not known, so
+   * its includes stay in place as source.
+   */
+  readonly fragment?: boolean;
 }
 
 // A larger project keeps its remaining includes in place as source, include by include.
@@ -436,7 +441,7 @@ export function assembleVisualProject(
       }
       if (!INCLUDE_COMMANDS.has(name)) continue;
       // From here on an include either expands or stays in place as source.
-      if (depth !== 0 || conditional !== 0) {
+      if (depth !== 0 || conditional !== 0 || options.fragment) {
         result.incomplete = true;
         continue;
       }

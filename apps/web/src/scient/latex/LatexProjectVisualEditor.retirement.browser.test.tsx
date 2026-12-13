@@ -219,7 +219,7 @@ describe("retiring the project's recovery copy", () => {
     lease: MarkdownPersistenceLease;
     echo?: LatexEditorSourceSnapshot;
     /** The root the open file is shown through; the open file itself by default. */
-    root?: string;
+    root?: string | null;
   }) {
     const snapshot = useSyncExternalStore(props.lease.subscribe, props.lease.getSnapshot);
     const [stored, setStored] = useState<{
@@ -246,7 +246,7 @@ describe("retiring the project's recovery copy", () => {
         environmentId={environmentId}
         cwd={cwd}
         relativePath={props.lease.target.relativePath}
-        rootRelativePath={props.root ?? props.lease.target.relativePath}
+        rootRelativePath={props.root === undefined ? props.lease.target.relativePath : props.root}
         source={props.echo?.source ?? snapshot.draftSource}
         sourceSnapshot={props.echo ?? rendered.snapshot}
         fileRevision={snapshot.baselineRevision}
@@ -1216,6 +1216,46 @@ describe("retiring the project's recovery copy", () => {
       for (const listener of diskChanges.listeners) listener();
     });
     expect(visual.props?.sourceSnapshot.setupSource).toContain("\\newcommand{\\myop}{x}");
+  });
+
+  it("opens a chapter no document is found for on its own, its includes in place", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // Two documents include the chapter, with different preambles: no root is chosen. TeX's
+    // directory is not known, so \input{other} could be either file.
+    const chapter = "\\section{Sequences}\nA sequence.\n\n\\input{other}\n";
+    disk.set("chapters/seq.tex", { source: chapter, revision: "s1" });
+    disk.set("chapters/other.tex", { source: "Near.\n", revision: "o1" });
+    disk.set("other.tex", { source: "Far.\n", revision: "o2" });
+    const selected = acquire("chapters/seq.tex");
+    await mount(_fixture, <Surface lease={selected} root={null} />);
+    await settle(20);
+    expect(visual.props?.source).toBe(chapter);
+    expect(visual.props?.disabled).toBe(false);
+
+    const source = visual.props!.source;
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    const edit = (node: JSONContent): boolean => {
+      if (node.type === "text" && node.text === "A sequence.") {
+        node.text = "A real sequence.";
+        return true;
+      }
+      return (node.content ?? []).some(edit);
+    };
+    if (!edit(content)) throw new Error("Missing fixture prose");
+    const change = applyLatexVisualDocumentChange(source, projection, content);
+    if (!change) throw new Error("The edit was refused before the project saw it");
+    let outcome!: LatexVisualEditOutcome;
+    await act(async () => {
+      outcome = visual.props!.onEdit({ snapshot: visual.props!.sourceSnapshot, edit: change.edit });
+    });
+    expect(outcome).toMatchObject({ accepted: true });
+    expect(selected.getSnapshot().draftSource).toBe(
+      chapter.replace("A sequence.", "A real sequence."),
+    );
   });
 
   it("still reports a chapter it may not read", async () => {
