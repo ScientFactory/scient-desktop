@@ -50,4 +50,21 @@ describe("rehypeScientBidi upstream assertion conservation", () => {
       expect(block!.properties.dir, `dir=${JSON.stringify(authored)}`).toBe(expected);
     }
   });
+
+  it("keeps prose direction separate from inline math", () => {
+    const math = (letter: string) =>
+      element("span", [text(`${letter}_{max} + ${letter}_{min}`)], {
+        dir: "ltr",
+        dataMarkdownMath: "inline",
+      });
+    const [paragraph, list] = directed(
+      element("p", [text("المتغيرات "), math("a"), text("، "), math("b"), text("، "), math("c")]),
+      element("ul", [
+        element("li", [text("المتغيرات: "), math("a"), text("، "), math("b")]),
+        element("li", [text("القيم: "), math("x"), text("، "), math("y")]),
+      ]),
+    );
+    expect(paragraph!.properties.dir).toBe("rtl");
+    expect(list!.properties.dir).toBe("rtl");
+  });
 });

@@ -66,18 +66,23 @@ function setDirection(node: BidiNode, direction: FixedContentDirection): void {
   node.properties.dir = direction;
 }
 
+/** Code, formulas and scripts stay out of the prose count, including Words' inline math. */
+function isProseExcluded(node: BidiNode): boolean {
+  return (
+    node.type === "element" &&
+    ((node.tagName !== undefined && PROSE_EXCLUDED_TAGS.has(node.tagName)) ||
+      node.properties?.dataMarkdownMath === "inline")
+  );
+}
+
 function plainText(node: BidiNode): string {
-  if (node.type === "element" && node.tagName && PROSE_EXCLUDED_TAGS.has(node.tagName)) {
-    return "";
-  }
+  if (isProseExcluded(node)) return "";
   if (node.type === "text") return node.value ?? "";
   return node.children?.map(plainText).join("") ?? "";
 }
 
 function tableProseText(node: BidiNode): string {
-  if (node.type === "element" && node.tagName && PROSE_EXCLUDED_TAGS.has(node.tagName)) {
-    return "";
-  }
+  if (isProseExcluded(node)) return "";
   if (node.type === "text") return node.value ?? "";
   return node.children?.map(tableProseText).join(" ") ?? "";
 }

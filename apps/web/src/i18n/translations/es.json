@@ -32388,5 +32388,13 @@
   "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
   "86339a80a4d50672": ["Quitar ", ["server"], " de Scient"],
   "4bdc02176bd7b1f4": "Los agentes de Scient dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Encontrados en tus agentes».",
-  "0e455940ce415bdc": "Scient cierra la sesión a menos que otra configuración la use."
+  "0e455940ce415bdc": "Scient cierra la sesión a menos que otra configuración la use.",
+  "d168aa43f84324d6": "Comprobar el proyecto y la rama base",
+  "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
+  "6a1d62b29c4562f0": "Las funciones de Labs no son estables",
+  "d35a2f7b216acf35": "Todo lo que hay en Labs sigue en desarrollo. Estas funciones pueden cambiar, fallar o desaparecer en cualquier actualización, y algunas actúan sobre tus hilos y máquinas.",
+  "66825eec862c9c1c": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
+  "454bb336dd9f898e": "Volver",
+  "0cba1f5dd57f69fe": "Entendido",
+  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo."
 }

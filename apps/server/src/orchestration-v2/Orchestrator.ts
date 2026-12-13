@@ -189,6 +189,7 @@ import {
   heldSteerStopCancellation,
   isReplayableBesideAdmittedSteer,
   makeDroidHeldSteer,
+  withHeldSteerStopCancellation,
 } from "./scient-fork/DroidHeldSteer.ts";
 import { dispatchSteerInputRefusal } from "./scient-fork/SteerInputRefusal.ts";
 // SCIENT-FORK:END
@@ -8991,6 +8992,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* continuedElsewhereRefusal(command);
     }
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — Stop means stop: a steer that missed a stopped run is not dropped. It
+    // waits in its place in the held queue for Send or Resume, and never starts a run by itself.
+    let stopHeldSteerFollowUp = false;
+    // SCIENT-FORK:END
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -9000,8 +9005,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (message) => message.id === command.messageId && message.runId === source.id,
         ) ||
         projection.thread.archivedAt !== null ||
-        projection.thread.deletedAt !== null ||
-        (yield* stopReachedRun(command, command.threadId, source.id))
+        projection.thread.deletedAt !== null
       ) {
         yield* emit(
           events,
@@ -9014,6 +9018,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
+      // SCIENT-FORK:START
+      stopHeldSteerFollowUp = yield* stopReachedRun(command, command.threadId, source.id);
+      // SCIENT-FORK:END
     }
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
       yield* emit(
@@ -10004,6 +10011,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A failure holds the queue before its unread steers are requeued, so their runs start held.
         steerFollowUpSource?.status === "failed" ||
         // SCIENT-FORK:END terminal-queue-hold
+        // SCIENT-FORK:START — a steer that missed a stopped run waits with the held queue.
+        stopHeldSteerFollowUp ||
+        // SCIENT-FORK:END
         (queueIsHeld && !wakeSkipsHold && queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
@@ -16154,6 +16164,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
+    // A provider that never sent a terminal event may never answer its steers either.
+    // Retire them with the interrupted run so its checkpoint and the next send can start.
+    return {
+      effectTypes: ["provider-turn.steer"],
+      reason: `Run ${run.id} was interrupted during steer delivery.`,
+    } as const;
   });
 
   /** Late tool calls and restart continuations must not outlive Stop. */
@@ -16985,6 +17001,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return;
       }
+      let cancellation;
       if (stopped.providerTurn !== undefined && stoppedRun.status === "running") {
         const output = yield* projectionStore
           .getThreadRecords(command.threadId, ["messages"], {
@@ -16992,7 +17009,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             messageRoles: ["assistant"],
           })
           .pipe(mapDispatchError(command));
-        yield* settleInterruptedRun({
+        cancellation = yield* settleInterruptedRun({
           command,
           projection: { ...projection, messages: output.messages },
           providerTurn: stopped.providerTurn,
@@ -17019,6 +17036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         throughRunOrdinal: stoppedRun.ordinal,
         now,
       });
+      return cancellation;
     },
   );
 
@@ -17649,13 +17667,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerTurn === undefined
           ? undefined
           : projection.attempts.find((candidate) => candidate.id === providerTurn.runAttemptId);
+      let cancellation;
       if (settlementRun !== undefined && providerTurn !== undefined) {
         const settlement = yield* loadProjectionForCommand(command, ["nodes", "messages"], {
           nodeRunId: settlementRun.runId,
           messageRunIds: [settlementRun.runId],
           omitSettledLeafNodes: true,
         });
-        yield* settleInterruptedRun({
+        cancellation = yield* settleInterruptedRun({
           command,
           projection: { ...projection, nodes: settlement.nodes, messages: settlement.messages },
           providerTurn,
@@ -17676,7 +17695,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
-      return cancelledHeldSteer;
+      // SCIENT-FORK:START — Stop also cancels a held Droid steer's admission.
+      return withHeldSteerStopCancellation(cancellation, cancelledHeldSteer);
+      // SCIENT-FORK:END
     }
     if (providerThread.providerSessionId === null) {
       return yield* new OrchestratorDispatchError({
@@ -20270,7 +20291,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchRuntimeRequestDeliveryFail(command, events);
         break;
       case "thread.background-work.settle":
-        yield* dispatchBackgroundWorkSettle(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchBackgroundWorkSettle(command, events, effects);
         break;
       case "thread.interrupt.unresponsive":
         yield* dispatchInterruptUnresponsive(command, events);
