@@ -682,6 +682,21 @@ Delete also work on a piece whose exact LaTeX appears again nearby, and in
 two-column papers; typing beside such a piece in a long paragraph may still be
 refused.
 
+Kernel and package commands inside a paragraph are read the same way: `\mbox`,
+`\makebox`, `\raisebox`, `\linebreak`, `\nocite`, the `cleveref`, `varioref`,
+`natbib` and `biblatex` reference and citation forms, `\enquote` and the like show
+as pieces, and a command the document class provides, such as `\fillin` in `exam`,
+counts as loaded. `\figurename`, `\tablename` and the other English names show
+their text, or the text your preamble gives them; under another document language
+they stay pieces. `\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/` and `\-` print as they do
+in the PDF. As in the PDF, the space after a command name is skipped: with
+`\newcommand{\foo}{Foo}`, `\foo test` reads "Footest". Typing a space there is
+refused, since the PDF would skip it too; write `\foo{} test` in Source. A preamble command with arguments whose definition is plain text, such
+as `\newcommand{\en}[1]{\textenglish{#1}}`, shows its text in place, protected
+like a piece; `\lr{…}` and `\rl{…}` set their text left to right or right to left.
+A definition with an optional argument or one Visual cannot read keeps the call as
+a piece.
+
 <a id="insert-document-elements"></a>
 
 <a id="configure-objects"></a>
@@ -842,8 +857,12 @@ and page placement. Caption adds or focuses its text on paper. Deleting all of
 a figure caption's text leaves an empty caption; Backspace or Delete in the
 already-empty caption then removes the caption command, figure number and label,
 closes its editing area and returns focus to the figure. Both can be added again.
-Removing a caption or clearing a label cuts only that command. A caption that
-contains a comment is read-only in Visual; the image and label stay editable.
+Removing a caption or clearing a label cuts only that command. A caption with
+math, `\ref`, `\cite` or formatting is edited on paper, and only the typed text
+changes in source. A caption that contains a comment or a command Visual cannot
+draw is shown read-only; the image and label stay editable. A label written
+inside the caption stays there; rename it in Source. A comment after
+`\includegraphics` no longer turns the figure into source.
 Labels commit on Enter or blur and reject invalid or duplicate keys.
 A figure or table caption with a short version for the list of figures
 (`\caption[Short]{Long}`) edits its long caption and keeps the short one, which
@@ -1340,6 +1359,15 @@ size, and the PDF shows the result. A layout command right after
 `\begin{document}`, such as `\setlength{\parskip}{1em}`, is such a piece too: the
 title, headings and text after it stay separate and editable.
 
+Commands that print nothing get the same small piece: `\linenumbers`,
+`\FloatBarrier`, `\nobreak`, `\medbreak` and the other break hints,
+`\selectlanguage`, `\hypersetup`, `\definecolor`, `\nocite`, `\pdfbookmark`,
+`\allowdisplaybreaks`, `\frontmatter`, `\mainmatter` and `\backmatter`, also with
+a comment after them. `\cleardoublepage` shows as a page break, like `\clearpage`.
+A `comment` environment (from the `comment` or `verbatim` package) shows as one
+folded piece; if the preamble makes it print, with `\includecomment` or a
+definition of its own, it stays source.
+
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
 blocks. A document selection cannot delete across a protected preview/source
@@ -1359,6 +1387,9 @@ checks whether the document changed underneath the draft. **Delete** in the
 block header explicitly removes the block and any open draft, with document
 undo. Resize its field down to one line when needed; longer text remains
 scrollable. **Source** opens the owning file. These blocks have no object footer.
+Their LaTeX is shown left to right in a monospace face and one size, also on a
+title page or in right-to-left text; hold the pointer over a block to see why
+Visual keeps it as source.
 
 Edits that cannot be written back remain local and are marked unsaved. Resolve
 that state before building, exporting or leaving the document. Block insertion

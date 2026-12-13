@@ -437,7 +437,7 @@ record important exceptions; no row means arbitrary package support.
 | Title and document controls                 | Supported standard title, chapter/appendix/page controls and generated lists.                                         | Title/authors/date and bounded document settings. Custom title/class code remains Source-owned.                                                                     |
 | Literal count loops                         | Bounded expansion into the existing document model.                                                                   | An edit can materialize generated source; document-loop and color-box-loop safety differ.                                                                           |
 | TikZ/pgfplots                               | Exact source until explicitly admitted compiled preview.                                                              | Drawing source/caption editing; no drawing editor. Opening/editing does not itself admit TeX execution.                                                             |
-| Unknown/executable syntax                   | Exact-source block with reason and source access.                                                                     | Apply checks the captured source generation and original block. It does not evaluate arbitrary TeX.                                                                 |
+| Unknown/executable syntax                   | Exact-source block (LTR monospace, reason in its tooltip) with source access.                                         | Apply checks the captured source generation and original block. It does not evaluate arbitrary TeX.                                                                 |
 
 ### Prose, formatting, lists and language
 
@@ -602,6 +602,25 @@ label rename that would write inside a locked atom, definition or source block,
 and Replace skips matches that contain one. `planVisualProjectEdit` compares
 mapped patches per appearance of an included file and refuses different edits to
 two appearances.
+
+Package signatures count the document class as a loaded package
+(`signaturePackages`), and a name the document defines itself has no package
+signature. Before `sourcePieceAt`, `parseInline` tries `drawnMacroAt`: a literal
+preamble definition with required arguments only, an inert body, no comments or
+verbatim, whose expansion with the call's arguments parses as drawable prose,
+becomes a `proseMacro` atom whose `raw` is the whole call and whose `linkText` is
+the expansion. `kernelTextAt` turns the English kernel names (`LATEX_ENGLISH_NAMES`,
+or the document's own literal `\renewcommand`) and `LATEX_KERNEL_TEXT`
+(`\TeX`, `\LaTeX`, `\LaTeXe`, `\@`, `\/`, `\-`) into `proseMacro` atoms; under
+a non-English babel/polyglossia language or a localizing package the name is a
+source piece. Zero-argument prose macros and these kernel-text atoms hold the
+spaces and single line end TeX skips after a control word (`skippedSpacesEnd`,
+shared with `sourcePieceAt`), so the following text reads as printed; a typed
+space there no longer reprojects and is refused. `delimitedUrlAt` reads `\url|…|` as a piece when the `url`
+package is loaded and the preamble does not define `\url`. Retained atoms in `inlineSourceUnits` are matched by raw
+bytes and then by the marks where they stand (`retainedAtom`), so `\/` in
+`{\it …}` and after it map to their own nodes. The `\lr`/`\rl` direction marks
+come from xepersian's short forms in `LATEX_DIRECTION_MARKS`.
 
 List conversions target the current list or split around explicitly selected
 items. Choosing the current type is a no-op. Supported child nodes survive
@@ -872,6 +891,12 @@ at their real name positions.
 Block-level switches (`latexBlockSwitches.ts`) are runs of known declarations,
 skips and spacing commands with their exact argument count. A run at block level
 becomes a `latexRichPreview` of kind `switch` that serializes its raw source.
+Commands that print nothing (`\linenumbers`, `\FloatBarrier`, break hints,
+`\selectlanguage`, `\hypersetup`, `\nocite`, `\definecolor`, `\pdfbookmark`,
+`\frontmatter`/`\mainmatter`/`\backmatter`) are in its table, and a switch-only
+block may end in comments. `parseCommentEnvironment` folds a whole `comment`
+environment into one switch piece when the `comment` or `verbatim` package is
+loaded and the preamble neither includes, specializes nor redefines it.
 In front of content that would otherwise be raw, the run is split off and the
 rest projects on its own. An empty group `{}` ending a command name belongs to
 the switch. `\vskip`/`\hskip` glue is read whole, `plus` and `minus` parts
@@ -1160,10 +1185,18 @@ refuses an edit that would add another. Figure width, placement, alignment,
 star and label add/remove are spliced by `spliceFigureAppearance`; any other
 structural figure change rebuilds only when the rebuild reproduces the original
 figure byte for byte, otherwise it is refused. List-of-figures and list-of-tables
-entries use the short caption. Figure captions
-with math, citations or formatting still make a simple figure fall back to
-source, and table captions of that kind show their source text and stay locked:
-both need a rich caption field in the figure and table views. `\caption*`,
+entries use the short caption. A figure caption that the plain-field reader
+refuses is read with `editableTableCell(…, true)`: maths, references, citations
+and formatting become a rich caption (`sourceMeta.captionRich`) edited with
+`LatexInlineField` and written by `fieldPatch`, so only the typed bytes change.
+A caption neither reader accepts is locked (`LatexProsePreview`) while the image
+and label stay editable. A label inside the caption command is left out of the
+residual check (`sourceMeta.labelInCaption`) and a rename through the figure's
+attributes is refused; `renameLatexLabel` edits it in source. Comments are removed
+from the residual before it must be empty, so a `%` after `\includegraphics`
+no longer refuses the figure. Table captions of that kind still show their source
+text and stay locked. `wrapfigure` and `marginfigure` are not read by the figure
+parser (their placement arguments differ from `figure`) and stay source. `\caption*`,
 `\captionof` and `\subcaption` are not yet recognized by those parsers.
 
 Visual resolves images from the root directory and supported graphics search
