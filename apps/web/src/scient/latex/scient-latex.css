@@ -4340,3 +4340,39 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-inline-command:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
+
+/* A call Visual keeps as exact source: its own bytes, on the paper's raw-source colours. */
+.scient-latex-source-piece > [data-source-piece-chip] {
+  padding: 0 3px;
+  border: 1px solid #dbe0e7;
+  border-radius: 3px;
+  background: #f7f9fb;
+  color: inherit;
+  font: 0.86em/1.4 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: default;
+}
+.ProseMirror-selectednode .scient-latex-source-piece > [data-source-piece-chip],
+.ProseMirror-selectednode.scient-latex-source-piece > [data-source-piece-chip] {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.scient-latex-source-piece > [data-source-piece-chip][data-dirty] {
+  border-style: dashed;
+}
+.scient-latex-source-piece-field {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3em + 16px);
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: inherit;
+  font: 12px/1.5 var(--font-mono);
+}

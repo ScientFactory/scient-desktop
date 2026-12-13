@@ -1,13 +1,23 @@
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection, type EditorState } from "@tiptap/pm/state";
-import { isLatexBodyDefinition } from "./latexVisualDocument";
+import {
+  isLatexBodyDefinition,
+  isLatexLockedAtom,
+  LATEX_SOURCE_PIECE,
+} from "./latexVisualDocument";
+
+/** Sent to a selected piece's chip to open its source. */
+export const LATEX_SOURCE_PIECE_EDIT_EVENT = "scient-latex-edit-source-piece";
 
 /** The locked neighbour Backspace (-1) or Delete (1) would remove from an empty selection. */
 function lockedNeighbour(state: EditorState, direction: -1 | 1): number | null {
   const { selection, doc } = state;
   if (!(selection instanceof TextSelection) || !selection.empty) return null;
   const $at = selection.$from;
+  const inline = direction < 0 ? $at.nodeBefore : $at.nodeAfter;
+  if (inline && isLatexLockedAtom(inline))
+    return direction < 0 ? $at.pos - inline.nodeSize : $at.pos;
   // A body definition is a top-level block next to the caret's paragraph.
   if ($at.depth === 1 && $at.parentOffset === (direction < 0 ? 0 : $at.parent.content.size)) {
     const index = $at.index(0) + direction;
@@ -18,16 +28,38 @@ function lockedNeighbour(state: EditorState, direction: -1 | 1): number | null {
   return null;
 }
 
+type LatexSourcePieceApply = (position: number, original: string, draft: string) => boolean;
+const explicitEdits = new WeakMap<Editor, LatexSourcePieceApply>();
+
+/** Gives the keyboard commands the editor's explicit source edit for one locked atom. */
+export function registerLatexSourcePieceApply(editor: Editor, apply: LatexSourcePieceApply) {
+  explicitEdits.set(editor, apply);
+  return () => {
+    if (explicitEdits.get(editor) === apply) explicitEdits.delete(editor);
+  };
+}
+
 /**
  * Locked source never disappears as a side effect of joining or deleting text next to
- * it: Backspace or Delete selects it, and Visual refuses to remove it. Enter on a
- * selected definition shows its source, where it can be changed or deleted.
+ * it: Backspace or Delete selects it first. A selected inline piece is then deleted as
+ * one explicit source edit, and Enter opens its source. A body definition is never
+ * deleted here: Enter shows its source, where it can be changed or deleted.
  */
 export const LatexSourcePieceKeys = Extension.create({
   name: "latexSourcePieceKeys",
   priority: 1000,
   addKeyboardShortcuts() {
     const select = (direction: -1 | 1) => () => {
+      const { selection } = this.editor.state;
+      if (selection instanceof NodeSelection && isLatexLockedAtom(selection.node)) {
+        // Visual edits refuse to remove locked bytes: only this explicit edit may.
+        explicitEdits.get(this.editor)?.(
+          selection.from,
+          String(selection.node.attrs.raw ?? ""),
+          "",
+        );
+        return true;
+      }
       const position = lockedNeighbour(this.editor.state, direction);
       if (position === null) return false;
       this.editor.view.dispatch(
@@ -37,8 +69,15 @@ export const LatexSourcePieceKeys = Extension.create({
     };
     const reveal = () => {
       const { selection } = this.editor.state;
-      if (!(selection instanceof NodeSelection) || !isLatexBodyDefinition(selection.node))
-        return false;
+      if (!(selection instanceof NodeSelection)) return false;
+      if (selection.node.attrs.name === LATEX_SOURCE_PIECE && isLatexLockedAtom(selection.node)) {
+        const target = this.editor.view.nodeDOM(selection.from);
+        const chip =
+          target instanceof HTMLElement ? target.querySelector("[data-source-piece-chip]") : null;
+        chip?.dispatchEvent(new CustomEvent(LATEX_SOURCE_PIECE_EDIT_EVENT));
+        return chip !== null;
+      }
+      if (!isLatexBodyDefinition(selection.node)) return false;
       const target = this.editor.view.nodeDOM(selection.from);
       if (!(target instanceof HTMLElement)) return false;
       const box = target.getBoundingClientRect();
