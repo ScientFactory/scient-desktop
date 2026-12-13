@@ -730,7 +730,15 @@ conversion; removing a description list retains terms as bold prose. Numbered
 splits retain the following start through supported `enumerate[start=N]` source.
 The footer supports bounded numbering format/start/resume. A numbering change
 edits only the option's own span (`latexListOptionsWith`); other options keep
-their order, spelling and separators. Custom label macros, unknown options and
+their order, spelling and separators. `parseLatexListOptions` also reads an
+`enumerate` package template (one counter letter among punctuation) and a Beamer
+default overlay (`<+->`) as `fixed` options: they draw but refuse numbering
+changes, so no option text is ever added to them. `latexListLabelPresentation`
+reads text and a font wrapper around the counter; `latexListBullet` reads an
+itemize mark. `latexListLead` admits list lengths and `\setcounter{enumi…}` before
+the first `\item`; the lead keeps its bytes (the lossless writer copies everything
+before the first item) and `latexListLead` on the node only styles the list.
+Custom label macros, `\newlist` lists, inline starred lists, unknown options and
 unsupported rich/nested conversions remain Source-owned.
 
 Root language/font interpretation is literal and bounded. English/Hebrew and
@@ -1211,7 +1219,8 @@ backdrop paints supported syntax and separate numbers; language-load failure
 leaves plain editable code. This adds no competing editor/session authority.
 
 `latexAlgorithm.ts` reads three dialects into one row model: algpseudocode
-(`\State`, `\Procedure`/`\Function`, inline `\Call`), uppercase algorithmic
+(`\State`, `\Procedure`/`\Function`, inline `\Call`, and the usual preamble
+`\Input`/`\Output` as unnumbered rows), uppercase algorithmic
 (`\STATE`, `\IF`, `\COMMENT`, inline `\AND`/`\TO`…) and algorithm2e (`\KwData`,
 `\SetKwInOut`, `\SetKwFunction`, `\SetKwProg` function/procedure blocks, brace
 blocks `\For`/`\While`/`\If`/`\uIf`/`\eIf`/`\ElseIf`/`\Else`/`\Repeat`, one-line
@@ -1376,6 +1385,12 @@ linked bibliography files and manual `thebibliography`, not an unrestricted
 workspace bibliography discovery service. It reads at most 24 linked files and
 bounds search results.
 
+A manual `thebibliography` reads entries on a comment-masked copy, so comments
+around entries keep it drawn. Each entry with inline content its field can hold
+(`latexInlineFieldContent`) is a `LatexInlineField`; `bibliographyEntrySource`
+patches only the entry's text between its `\bibitem` and its trailing spacing or
+comment lines. An entry with a comment in its text is locked.
+
 `latexBibliographyModel` owns balanced entry ranges and single-entry rebase.
 Untouched entries, unknown fields/string records and supported formatted manual
 bodies keep their source. Existing keys remain fixed in the panel, advanced source
@@ -1420,15 +1435,32 @@ declarations is matched against the document and counted once, and unless
 authblk or an AMS, Elsevier or REVTeX class adds authors a later declaration
 replaces an earlier one of the same name. Adding a title creates only missing
 declarations, read with the same parser, and is refused when one exists that it
-cannot read. Several authors
-(authblk `\author[1]`), `\affil`, `\institute`, `\email`, `\orcid`, `\address`
-and `\affiliation` form a locked compound author. Locked title, author and date
-fields display `latexFrontMatterText` (names, `\and`, `\\`, `\thanks` and
-superscript marks, IEEE author blocks) rather than LaTeX source; that text is
-display-only and never written back. Those commands inside `document` are
-hidden document-command blocks. `\title[Short]{Long}` patches only the long
-title. Keyword lists (`\keywords`, `IEEEkeywords`, elsarticle `keyword`),
-`frontmatter`, `\subtitle` and acmart CCS concepts are not yet recognized.
+cannot read. With several author-block declarations (authblk `\author[1]`,
+`\affil`, `\institute`, `\email`, `\orcid`, `\address`, `\affiliation`, REVTeX,
+Elsevier, acmart and LNCS forms) the title node carries `frontMatter`: one entry
+per declaration with its index among the document's own declarations. One
+changed entry patches only that declaration's argument, after its name is checked
+against `latexTitleDeclarationList(source).all[index]`; entries that hold
+commands are display-only (`latexFrontMatterText`: names, `\and`, `\\`, `\thanks`,
+superscript marks, logos by name, no lengths or image arguments) and refuse
+edits. Elsevier named labels print as letters in affiliation order.
+`anchorTitleBlock` moves the title node to the first declaration when one
+`\maketitle` (or an Elsevier `frontmatter`) follows, so a journal title block
+appears where it is declared. Running heads, `\preprint`, `\received` and
+`CCSXML` are small locked pieces. `\keywords`, `keyword`/`keywords`/`IEEEkeywords`
+environments and `\ccsdesc` are labelled lines; a plain list is editable and
+patched by `latexKeywordsSource`. Journal classes that print no date hide it
+unless `\date` is declared. Those commands inside `document` are hidden
+document-command blocks. `\title[Short]{Long}` patches only the long title, and
+`\abstract{…}` is read like the `abstract` environment.
+
+In the letter class, `visualSetup` reads `\address`, `\signature` and `\date`
+from the preamble (`LatexLetterSetup`). `letter` is no longer an owned
+environment: the generic container draws it with a `layout.letter` head (sender,
+date, recipient as display text), and `\opening`, `\closing`, `\cc`, `\encl` and
+`\ps` are block boundaries there and project as document commands whose plain
+argument is edited in place; the closing carries the signature. Outside the
+letter class these names are not read.
 
 A plain `\printbibliography` projects as an external bibliography marked
 `biblatex`: it shows the heading but no compiled entries and no rebuild prompt,

@@ -282,7 +282,16 @@ Nested bulleted and numbered lists remain editable with ordinary enumitem labels
 such as `label=\alph*)`, including bold or italic item text. Supported decimal,
 alphabetic and Roman labels, `start` and `resume` options keep their source
 spelling during content edits, as do the spacing switches `nosep`, `noitemsep`
-and `nolistsep`. Custom label macros and unknown options retain exact-source fallback.
+and `nolistsep`. Labels with text or a font around the counter, such as
+`label=\textbf{Aim \arabic*.}`, draw that marker, and a bulleted list's mark such
+as `label=--` or `label=$\bullet$` replaces the bullet. Templates of the
+`enumerate` package, such as `[(a)]`, `[i.]` or `[(1)]`, and Beamer's
+`[<+->]` draw as the list they print; their numbering has no option to change,
+so the **Numbering** menu is unavailable for them. Spacing such as
+`\setlength{\itemsep}{2pt}` or `\setcounter{enumi}{6}` written before the first
+`\item` stays as written and sets the drawn spacing or first number. Custom label
+macros, lists declared with `\newlist`, inline `enumerate*` lists and unknown
+options retain exact-source fallback.
 The list footer has a **Numbering** menu for the format, starting number and
 continuing a previous list. A numbering change rewrites only that option; the
 other options, their order and the spaces and line breaks between them stay as written. Description lists have an **Items** menu for inserting
@@ -317,12 +326,23 @@ as printed: several authors with `\and` or the authblk package (`\author[1]`,
 author blocks, and `\institute`, `\email`, `\orcid`, `\address` and
 `\affiliation`. As in the PDF, a later `\author` replaces an earlier one unless
 the class or authblk adds authors, repeated authors stay, and commented text is
-not shown. These author blocks, and titles with math or formatting, are shown as
-text (maths symbols such as α as characters) and edited in Source. A title with a
-short version (`\title[Short]{Long}`) edits its long title. **Add a title** adds
+not shown. Each author, affiliation, address or note is its own line on paper;
+typing in a plain line changes only that declaration's text. Lines and titles
+with math, formatting or several declarations' parts are shown as text (maths
+symbols such as α as characters), logos by name, and edited in Source. A title
+with a short version (`\title[Short]{Long}`) edits its long title.
+
+REVTeX, Elsevier (`frontmatter`), acmart and LNCS title blocks appear where they
+are declared, with `\subtitle`, Elsevier's lettered affiliation marks and acmart's
+address parts. `\keywords` and the `keyword` and `IEEEkeywords` environments show
+a labelled keyword line, editable when plain; acmart's CCS concepts show under
+their heading and are locked. Running heads, `\preprint` and `\received` show as
+small locked pieces. Journal classes that print no date show none unless `\date`
+is given. **Add a title** adds
 only the declarations that are missing and leaves existing ones as written.
 
-Abstracts support ordinary paragraphs and inline or display math. **Insert >
+Abstracts support ordinary paragraphs and inline or display math, written as
+the `abstract` environment or as `\abstract{…}`. **Insert >
 Document blocks > Abstract** visits an existing abstract in the open file before
 creating another.
 
@@ -1036,7 +1056,9 @@ Standard `algorithm` / `algpseudocode` blocks, uppercase `algorithmic` (`\STATE`
 and `algorithm2e` blocks show their caption, line numbers, indentation, keywords
 and comments. Procedures, functions and calls are shown too. Edit prose, formulas, comments and captions
 directly on paper. Press Enter in a step, or use **Steps → Insert** in the footer,
-to add a step, return, input/output, condition or loop. Insert creates new content;
+to add a step, return, input/output, condition or loop. `\Input` and `\Output`
+lines declared in the preamble with `\algnewcommand` show as unnumbered
+"Input:" and "Output:" lines. Insert creates new content;
 Wrap encloses existing steps. Steps also groups comments, branches, movement and
 Delete step; opening and closing lines stay paired, including a procedure or function
 with its end. Steps acts on exactly the steps you selected, even when two read the
@@ -1132,8 +1154,8 @@ Overlays are kept exactly. Content of `\only`, `\uncover`, `\visible` and
 overlay environments such as `overprint` stays visible and editable, with a
 faint dotted underline. `\pause` and `\onslide` show as small markers, and
 `\alt` shows its alternatives side by side. Item specifications such as
-`\item<2->` stay with their item, and a block's specification may come before
-or after its title. Visual never moves or rewrites these commands, and it
+`\item<2->` stay with their item, a list's default such as `[<+->]` stays with
+the list, and a block's specification may come before or after its title. Visual never moves or rewrites these commands, and it
 refuses an edit that would delete one, move one past the text around it, or
 join two reveals written side by side. A frame, block or column the
 presentation does not print, such as one marked `<article>`, shows as locked
@@ -1158,6 +1180,14 @@ environments Beamer already provides, so Visual adds no declarations for them.
 The class option `notheorems` leaves out Beamer's theorems but keeps its proof,
 and `noamsthm` leaves out both; inserting one of those then adds its
 declaration as in other documents.
+
+### Letters
+
+A `letter` in the letter class shows the sender's `\address` and the date on
+the right, the recipient below, then the letter. `\opening`, `\closing` with the
+`\signature` under it, `\cc`, `\encl` and `\ps` appear where they stand; type in
+one to change only its text. A line holding commands is shown and locked, and
+the recipient and the `\begin{letter}` line are edited in Source.
 
 ### Repeated document content
 
@@ -1187,7 +1217,10 @@ configured. A known citation key or reference label can also be entered directly
 The compiler determines final citation text and reference numbers.
 
 For a standard manual `thebibliography`, Visual displays a References heading
-and bracketed entry labels, preserving supported emphasis and punctuation.
+and bracketed entry labels, preserving supported emphasis and punctuation. Type
+in an entry to change its text; its `\bibitem` label, key, spacing and the
+comments around it stay as written. An entry with a comment inside its text, or
+content Visual cannot edit in place, is shown and locked.
 Ordinary `\cite` commands display linked labels, including multiple keys and a
 plain optional note. natbib and biblatex forms such as `\citealp`, `\autocite`,
 `\footcite` and starred commands like `\citep*` are shown the same way. Click a
