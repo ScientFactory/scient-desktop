@@ -137,6 +137,7 @@ import {
 import {
   isLatexBlockSwitch,
   latexBlockSwitchEnd,
+  withLatexDocumentDefinitions,
   latexBlockSwitchNode,
   latexRedeclaredSwitchEnd,
 } from "./latexBlockSwitches";
@@ -1572,6 +1573,11 @@ function preambleLiteralDefinitions(
   return definitions;
 }
 
+/** Every name the preamble defines, however: a built-in reader never stands in for it. */
+function documentDefinedNames(setup: LatexVisualSetup): ReadonlySet<string> {
+  return new Set(preambleLiteralDefinitions(setup).keys());
+}
+
 /**
  * The argument grammar of a command Visual shows as an exact source piece: a body
  * definition's or an inert preamble macro's arity, then a package signature. Null when
@@ -1823,7 +1829,12 @@ function parseInline(
       at = colored.body.end;
       continue;
     }
-    let piece = inlinePiece(source, at, currentMarks, scoped);
+    // A name the document defines means what the document says, not what a built-in reader
+    // assumes: its own definition, a source piece, or source.
+    const defined =
+      setup &&
+      preambleLiteralDefinitions(setup).has(LATEX_CONTROL_WORD.exec(source.slice(at))?.[1] ?? "");
+    let piece = defined ? null : inlinePiece(source, at, currentMarks, scoped);
     if (
       setup &&
       piece?.node?.type === "latexInlineMath" &&
@@ -6809,10 +6820,12 @@ export function projectLatexVisualDocument(
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
   return withLatexBeamerSetup(setup.beamer, () =>
-    withLatexLiteralSettings(
-      setup.math.packages.preamble,
-      literalSettingsBody(source, typeof root === "string" ? root : null),
-      () => projectWithSetup(source, depth, setup),
+    withLatexDocumentDefinitions(documentDefinedNames(setup), () =>
+      withLatexLiteralSettings(
+        setup.math.packages.preamble,
+        literalSettingsBody(source, typeof root === "string" ? root : null),
+        () => projectWithSetup(source, depth, setup),
+      ),
     ),
   );
 }
@@ -10404,12 +10417,9 @@ function inlineSourceUnits(
         retainedEnd = at + raw.length;
       }
     const native = inlinePiece(source, at, currentMarks, scoped);
-    const piece =
-      native && !(native.node?.type === "latexInlineMath" && retained && retainedEnd === native.end)
-        ? native
-        : retained
-          ? { end: retainedEnd, node: retained }
-          : native;
+    // Projection made these bytes a locked atom (a document's own definition, for one), so a
+    // native reading of the same call is not what the paragraph holds.
+    const piece = retained ? { end: retainedEnd, node: retained } : native;
     if (!piece) return null;
     if (piece.ignored) {
       at = piece.end;
@@ -12516,21 +12526,23 @@ function applyChange(
     : (projection.setup ?? visualSetup(source));
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
   return withLatexBeamerSetup(setup.beamer, () =>
-    withLatexLiteralSettings(
-      setup.math.packages.preamble,
-      literalSettingsBody(source, declarations ?? source),
-      () => {
-        const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
-        if (!change) return null;
-        return keepsLockedSpans(
-          lockedSourceSpans(projection),
-          change.edit.patches,
-          source,
-          change.source,
-        )
-          ? change
-          : null;
-      },
+    withLatexDocumentDefinitions(documentDefinedNames(setup), () =>
+      withLatexLiteralSettings(
+        setup.math.packages.preamble,
+        literalSettingsBody(source, declarations ?? source),
+        () => {
+          const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
+          if (!change) return null;
+          return keepsLockedSpans(
+            lockedSourceSpans(projection),
+            change.edit.patches,
+            source,
+            change.source,
+          )
+            ? change
+            : null;
+        },
+      ),
     ),
   );
 }

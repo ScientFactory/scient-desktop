@@ -144,6 +144,20 @@ function glueEnd(source: string, from: number): number | null {
  * The end of a run of block-level switches at the start of `source`, or null. Arguments are
  * the balanced groups each command takes; a command with an unexpected form ends the run.
  */
+// Names the document defines itself: their meaning is the document's, never a switch's.
+let documentDefined: ReadonlySet<string> = new Set();
+
+/** Runs `read` with the names the document's preamble defines, which are not read as switches. */
+export function withLatexDocumentDefinitions<T>(names: ReadonlySet<string>, read: () => T): T {
+  const previous = documentDefined;
+  documentDefined = names;
+  try {
+    return read();
+  } finally {
+    documentDefined = previous;
+  }
+}
+
 export function latexBlockSwitchEnd(source: string): number | null {
   return latexBlockSwitchRun(source)?.end ?? null;
 }
@@ -164,6 +178,7 @@ export function latexBlockSwitchRun(
     const command = /^\\([A-Za-z]+)(?![A-Za-z@])(\*)?/u.exec(source.slice(next));
     if (!command) break;
     const name = command[1]!;
+    if (documentDefined.has(name)) break;
     let cursor = next + command[0].length;
     if (name === "vskip" || name === "hskip") {
       const glue = glueEnd(source, cursor);

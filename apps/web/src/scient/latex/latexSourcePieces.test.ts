@@ -584,3 +584,45 @@ describe("csquotes \\textquote", () => {
     ).toEqual([String.raw`\textquote*[Doe][.]{X}`]);
   });
 });
+
+describe("a document's own definitions win over built-in readers", () => {
+  const atomsOf = (source: string) =>
+    projectLatexVisualDocument(source)
+      .blocks.flatMap((block) => {
+        const all = (node: JSONContent): JSONContent[] => [
+          node,
+          ...(node.content ?? []).flatMap(all),
+        ];
+        return all(block.node);
+      })
+      .filter((node) => node.type === "latexInlineCommand" || node.type === "text")
+      .map((node) => (node.type === "text" ? node.text : [node.attrs?.raw, node.attrs?.linkText]));
+
+  it("draws a redefined \\lr or \\Citet from the document's definition, never the built-in", () => {
+    // The review's probes: both calls print the document's replacement, not their argument.
+    const lr = document(
+      String.raw`A \lr{hello} now.`,
+      String.raw`\newcommand{\lr}[1]{Hidden}` + "\n",
+    );
+    expect(atomsOf(lr)).toEqual(["A ", [String.raw`\lr{hello}`, "Hidden"], " now."]);
+    const typed = projectLatexVisualDocument(lr);
+    expect(
+      applyLatexVisualDocumentChange(lr, typed, editText(typed.content, " now", " today"))?.source,
+    ).toBe(lr.replace(" now.", " today."));
+    const citet = document(
+      String.raw`A \Citet{one}{two} end.`,
+      "\\usepackage{natbib}\n" + String.raw`\renewcommand{\Citet}[2]{#2#1}` + "\n",
+    );
+    expect(atomsOf(citet)).toEqual(["A ", [String.raw`\Citet{one}{two}`, "twoone"], " end."]);
+  });
+
+  it("never reads a redefined command as a layout switch", () => {
+    const source = document(
+      "\\linenumbers\n\nHello.",
+      "\\usepackage{lineno}\n" + String.raw`\renewcommand{\linenumbers}{Printed}` + "\n",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.blocks[0]!.node.attrs?.kind).not.toBe("switch");
+    expect(atomsOf(source)[0]).toEqual([String.raw`\linenumbers`, "Printed"]);
+  });
+});
