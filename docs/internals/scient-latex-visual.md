@@ -807,20 +807,39 @@ continuation frames are an approximation.
 
 ### Literal text and algorithms
 
-Inline `verb`, `lstinline` and `mintinline` (any delimiter, or a balanced brace
-group for the listings commands) are one command atom. Structure/comment/package
-scans, including the shared lexer in `scient-document`, skip their payload; edits
-retain the command, options and language and keep the delimiter or choose an
-unused one. Multiline input cannot become inline literal source. `verbatim(*)`,
+Inline `verb`, `lstinline` and `mintinline` are one command atom. Their bounds
+follow TeX: spaces may precede the delimiter, options and language; a braced
+`\lstinline` ends at the first `}` (an inner `{` is literal), a braced `\mintinline`
+is balanced, and `\verb{…{` uses `{` as an ordinary delimiter. Structure/comment/
+package scans, including the shared lexer in `scient-document`, skip their payload;
+`latexUncertainLiterals` reports inline code with no end, and label renaming and
+project loading then refuse. Edits retain the command, options and language and
+keep the delimiter. Choosing an unused delimiter happens only in running text
+(`inlineLatexLiteralOutsideArguments`): inside a command argument `\verb` and a
+changed delimiter are not safe, so the edit is refused. A braced `\lstinline` never
+gains a `}`. Multiline input cannot become inline literal source. `verbatim(*)`,
 fancyvrb `Verbatim(*)`, `lstlisting` and `minted` retain exact body, option and
-language ranges; an option bracket may start the next line, and a next-line
-bracket that does not parse as options stays body text. Body changes patch the
-body; a line that would close its own environment is refused. Caption fields use
+language ranges. TeX ends each of them at the first `\end{env}` anywhere in a line,
+so a block whose closing does not stand alone on its line opens as source. Only
+minted reads options from the next line; for `lstlisting` and `Verbatim` that
+bracket is printed code. `latexLiteralBlockLocked` keeps a block as source when
+TeX still reads commands in it (escape characters, `escapeinside`, `mathescape`,
+`texcl`, `commandchars`, `codes` and similar, from local options, a style resolved
+through `\lstdefinestyle`, or top-level `\lstset`/`\fvset`/`\setminted` defaults;
+an unresolved style or an unread setting counts as active) or when only some lines
+print (`firstline`, `lastline`, `linerange`). Body changes are spliced line by line
+in LF space and mapped back, so every untouched line keeps its own ending and a new
+line copies a neighbour's. Body text containing the closing is refused, an empty
+body gains its first line before the closing, and the saved block must read back
+as exactly the written body. Caption fields use
 the existing inline mapper; a caption it cannot map stays visible as source and
 locked, and the code remains editable. A `listing` float holding one `minted`
 block projects as that block with the float's caption and label, numbered by its
-own counter. `\inputminted`, `\lstinputlisting`, `\verbatiminput` and
-`\VerbatimInput` are locked file references.
+own counter and labelled by the float (minted's own options carry no caption or
+label). `\inputminted`, `\lstinputlisting`, `\verbatiminput` and `\VerbatimInput`
+are locked file references; an `\lstinputlisting` caption and label number with
+`lstlisting`, and options that cannot be read mark listing numbering unreliable.
+A complete literal block or algorithm on the clipboard is written as its source.
 
 Listing presentation combines supported root `lstset` with local options:
 language, simple captions/labels, common font/style/color settings, line-number
@@ -840,15 +859,30 @@ leaves plain editable code. This adds no competing editor/session authority.
 (`\STATE`, `\IF`, `\COMMENT`, inline `\AND`/`\TO`…) and algorithm2e (`\KwData`,
 `\SetKwInOut`, `\SetKwFunction`, `\SetKwProg` function/procedure blocks, brace
 blocks `\For`/`\While`/`\If`/`\uIf`/`\eIf`/`\ElseIf`/`\Else`/`\Repeat`, one-line
-`\lIf`/`\lFor`… forms, `\tcp`, `\;`, `\LinesNumbered`). An unended `\u…` chain or
-program closes with a hidden row so indentation stays computable. Each row keeps the source ranges of its
+`\lIf`/`\lFor`… forms, `\tcp`/`\tcc`, `\;`, `\LinesNumbered`). An unended `\u…`
+chain or program closes with a hidden row so indentation stays computable. Row
+scans skip inline literal code, and an inline literal without an end makes the
+algorithm source. `end` rows follow `noend`, `vlined`, `\SetAlgoNoEnd`,
+`\SetAlgoVlined`, `\SetAlgoLined` and `\SetAlgoNoLine` (package options travel on
+the node as `layout.packageOptions`); a starred side comment is its own statement
+only when semicolons print; `\tcc` comments show `/* */`. A `\SetKwProg` program
+row shows its keyword and punctuation, and its end row shows the declared end text. Each row keeps the source ranges of its
 text and comment. Dialect keywords, and text the inline mapper cannot edit
 exactly, become locked atoms that show their keyword and serialize their source;
 the rest of the row stays editable. A caption and label may precede or follow
-the steps. Edited text patches only its own range. Enter/Add step inserts State;
-a row-count change rewrites only the rows between the unchanged start and end,
-in the neighbouring row's indentation, and new uppercase rows are written in
-uppercase. algorithm2e rows are pieces of brace structure: Visual edits their
+the steps. Edited text patches only its own range; a row's `to` stops before a
+trailing `%` comment, and an added comment is inserted at the row's end. A row
+whose locked pieces no longer match is refused, never regenerated. Steps
+operations give each row a hidden `source` identity (its range plus a hash of the
+whole block source), so a save maps rows exactly, even duplicates; identities from
+an earlier version match nothing and the save falls back to content alignment,
+which refuses when start-first and end-first alignment disagree or when one span
+both removes and adds rows. Removed rows take only their own line and line ending
+(a trailing comment stays in place), added rows go after the previous kept line or
+before the next in its indentation, moves exchange whole lines, and only a Steps
+command change (such as unwrap) regenerates a row. New uppercase rows are written
+in uppercase, and Insert hides `Statex` there. Procedure/EndProcedure and
+Function/EndFunction pair like other blocks. algorithm2e rows are pieces of brace structure: Visual edits their
 text but refuses row additions, removals and numbering changes, hides Steps and
 consumes Enter and joining keys. The mounted Steps menu also inserts supported step kinds or
 balanced condition/loop blocks, wraps selected steps, adds comments or Else/Else

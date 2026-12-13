@@ -915,7 +915,17 @@ Inline `\verb`, `\lstinline` and `\mintinline` text and `verbatim`, `Verbatim`
 (fancyvrb) and `minted` blocks are editable directly on the page.
 Their contents remain literal: commands, percent signs and braces are printed,
 without creating headings, equations or comments. Code edits preserve the
-surrounding LaTeX delimiters.
+surrounding LaTeX delimiters and change only the lines you edit, each keeping its
+own line ending. Text that would end the block early, such as its own
+`\end{verbatim}`, is refused, and a brace-delimited `\lstinline` never gains a
+`}`. Inline code in a heading, caption or other command argument keeps its
+delimiter; an edit that would need a new one is refused.
+
+Code in which TeX still reads commands (escape characters, `escapeinside`,
+`mathescape`, `texcl`, fancyvrb `commandchars`, from local options, a style, or
+`\lstset`, `\fvset` or `\setminted` defaults) opens as source, as do blocks that
+print only some of their lines (`firstline`, `lastline`, `linerange`). Inline code
+whose end Visual cannot find leaves label renaming and Visual page loading to Source.
 
 `lstlisting` code and plain captions are also editable on the page. Visual reads
 supported root-preamble `\lstset` settings and local listing options for language,
@@ -927,7 +937,8 @@ code is shown with the options it does model. `minted` blocks show
 their language's highlighting, line numbers and frame; inside a `listing` float
 they show the float's numbered caption. A caption Visual cannot edit exactly,
 such as one with a formula, is shown but locked. Code included from a file with
-`\inputminted`, `\lstinputlisting` or `\VerbatimInput` shows the file's path.
+`\inputminted`, `\lstinputlisting` or `\VerbatimInput` shows the file's path; an
+included listing with a caption shows its numbered caption too.
 Visual approximates the listing layout; the compiled PDF remains authoritative.
 
 The code footer shows **Language**, **Appearance**, **Caption**, and a compact
@@ -938,6 +949,7 @@ focuses editing on paper; clearing it removes the listing number and label, and
 another Backspace/Delete in the empty caption returns to the code. Labels use
 the shared duplicate checks and single-file reference renaming; references navigate
 to the listing. Literal `verbatim` blocks remain editable without listing controls.
+Copying a whole code block copies its exact LaTeX source.
 
 ### Algorithms
 
@@ -947,7 +959,10 @@ and comments. Procedures, functions and calls are shown too. Edit prose, formula
 directly on paper. Press Enter in a step, or use **Steps → Insert** in the footer,
 to add a step, return, input/output, condition or loop. Insert creates new content;
 Wrap encloses existing steps. Steps also groups comments, branches, movement and
-Delete step; opening and closing lines stay paired. Backspace or Delete on an empty
+Delete step; opening and closing lines stay paired, including a procedure or function
+with its end. Steps acts on exactly the steps you selected, even when two read the
+same, and leaves comments, blank lines and indentation where they are. Keywords
+and other locked pieces cannot be removed by editing the text around them. Backspace or Delete on an empty
 opening or closing line removes its wrapper while retaining the contents, including
 conditions and comments. Appearance contains a Line numbers toggle and placement.
 Turning line numbers on numbers every line. Caption focuses its text
@@ -958,7 +973,11 @@ renaming. Existing algorithm references navigate to the numbered float.
 Standalone `algorithmic` blocks show Steps and Appearance with line-number settings,
 without float placement, captions or labels. In `algorithm2e` blocks you edit the
 text of each line, the caption and the placement; add or remove lines in Source.
-Unsupported pseudocode remains available in Source.
+They show `end` lines and semicolons only where the compiled PDF prints them
+(`noend`, `vlined`, `\DontPrintSemicolon`), `\tcc` comments as `/* … */`, and a
+program declared with `\SetKwProg` with its own keyword, punctuation and end text.
+Unsupported pseudocode remains available in Source. Copying a whole algorithm
+copies its exact LaTeX source.
 
 Algorithms can retain a size declaration such as `\small` before their steps.
 
