@@ -643,6 +643,25 @@ describe("table captions with a short caption", () => {
   });
 });
 
+describe("title beside authors Visual cannot edit", () => {
+  const source = (title: string, date: string) =>
+    document(r`\maketitle`, `\\title{${title}}\n\\author{A. One \\and B. Two}\n\\date{${date}}`);
+  const change = (before: string, key: "title" | "date" | "author") => {
+    const projected = projectLatexVisualDocument(before);
+    const next = structuredClone(projected.content);
+    const title = next.content!.find((node) => node.attrs?.kind === "title")!;
+    title.attrs![key] += "x";
+    return applyLatexVisualDocumentChange(before, projected, next)?.source ?? null;
+  };
+
+  it("edits the title and the date, and still refuses the authors", () => {
+    const before = source("Soil", "May 2026");
+    expect(change(before, "title")).toBe(source("Soilx", "May 2026"));
+    expect(change(before, "date")).toBe(source("Soil", "May 2026x"));
+    expect(change(before, "author")).toBeNull();
+  });
+});
+
 describe("figure appearance", () => {
   const graphicx = "\\usepackage{graphicx}";
   const figure =

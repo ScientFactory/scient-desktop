@@ -8780,16 +8780,18 @@ function updateTitleMetadata(
       ? patched.replace(/\\\\\n/gu, "\\\\\r\n")
       : patched;
   };
-  const authorSource = node.attrs.authorEnabled ? argumentSource("author", node.attrs.author) : "";
+  // Only a field that changed is written, so one that cannot be patched never blocks another.
+  const authorChanged =
+    node.attrs.authorEnabled !== previous.attrs?.authorEnabled ||
+    node.attrs.author !== previous.attrs?.author;
+  const authorSource =
+    authorChanged && node.attrs.authorEnabled ? argumentSource("author", node.attrs.author) : "";
   const titleSource =
     node.attrs.title === previous.attrs?.title ? "" : argumentSource("title", node.attrs.title);
   if (authorSource === null || titleSource === null) return null;
   if (node.attrs.title !== previous.attrs?.title)
     changed = setPreambleCommandArgument(changed, "title", titleSource, eol, onPatches) ?? changed;
-  if (
-    node.attrs.authorEnabled !== previous.attrs?.authorEnabled ||
-    node.attrs.author !== previous.attrs?.author
-  ) {
+  if (authorChanged) {
     const begin = findDelimiter(changed, "\\begin{document}", 0);
     if (begin < 0) return null;
     const hidden = HIDDEN_AUTHOR_COMMENT.exec(changed.slice(0, begin));
