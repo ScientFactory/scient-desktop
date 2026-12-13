@@ -1,6 +1,9 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { inlineLatexLiteralOutsideArguments, inlineLatexLiteralSource } from "./latexLiteral";
+import { renameLatexLabel } from "./latexLabelAuthoring";
+import { assembleVisualProject } from "./latexProjectVisual";
 
 const document = (body: string, preamble = "\\usepackage{minted,listings,fancyvrb}") =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\nAfter text.\n\\end{document}\n`;
@@ -149,12 +152,16 @@ describe("verbatim-like blocks", () => {
   it.each([
     ["verbatim", ""],
     ["verbatim*", ""],
-    ["Verbatim", "[numbers=left, frame=single, commandchars=\\\\\\{\\}]"],
+    ["Verbatim", "[numbers=left, frame=single, label={x}]"],
     ["Verbatim*", ""],
     ["lstlisting", "[language=Python, numbers=left]"],
   ])("%s opens editable and edits only its body bytes", (environment, options) => {
-    const source = document(`\\begin{${environment}}${options}\n${hostile}\n\\end{${environment}}`);
-    expect(first(source).attrs).toMatchObject({ environment, editable: true, body: hostile });
+    // Another environment's closing text is code; this one's would end the body.
+    const body = environment.startsWith("verbatim")
+      ? hostile.replace("\\end{verbatim}", "\\end{minted}")
+      : hostile;
+    const source = document(`\\begin{${environment}}${options}\n${body}\n\\end{${environment}}`);
+    expect(first(source).attrs).toMatchObject({ environment, editable: true, body });
     fidelity(source, "print(1)", "print(2)");
     fidelity(crlf(source), "print(1)", "print(2)");
   });
@@ -167,13 +174,19 @@ describe("verbatim-like blocks", () => {
     });
   });
 
-  it("reads an lstlisting option bracket on the next line as options", () => {
-    const source = document("\\begin{lstlisting}\n[language=Python]\nprint(1)\n\\end{lstlisting}");
-    const node = first(source);
-    expect(node.attrs!.body).toBe("print(1)");
-    expect(node.attrs!.sourceMeta.listingPresentation.language).toBe("Python");
-    fidelity(source, "print(1)", "print(2)");
-  });
+  it.each(["lstlisting", "Verbatim"])(
+    "shows a %s option bracket on the next line as the code TeX prints",
+    (environment) => {
+      const source = document(
+        `\\begin{${environment}}\n[language=Python]\nhello\n\\end{${environment}}`,
+      );
+      const node = first(source);
+      expect(node.attrs!.body).toBe("[language=Python]\nhello");
+      expect(node.attrs!.sourceMeta.listingPresentation.language).toBe("");
+      fidelity(source, "hello", "bye");
+      fidelity(source, "[language=Python]", "[x]");
+    },
+  );
 
   it("keeps a next-line bracket that is not options as code", () => {
     const source = document("\\begin{lstlisting}\n[1, 2]\n\\end{lstlisting}");
@@ -195,7 +208,7 @@ describe("verbatim-like blocks", () => {
 describe("listings Visual does not fully model", () => {
   it("renders with an approximate style and edits only the body", () => {
     const source = document(
-      "\\begin{lstlisting}[language=C,escapeinside={(*@}{@*)},firstnumber=10]\nsum += a[i]; (*@\\label{ln:dot}@*)\n\\end{lstlisting}",
+      "\\begin{lstlisting}[language=C,firstnumber=10,literate={->}{$\\to$}2]\nsum += a[i];\n\\end{lstlisting}",
       "\\usepackage{listings}\n\\lstdefinestyle{mine}{basicstyle=\\ttfamily}\n\\lstset{style=mine}",
     );
     expect(first(source).attrs!.sourceMeta.listingPresentation).toMatchObject({
@@ -228,10 +241,13 @@ describe("inline code", () => {
     walk(content).filter(
       (node) => node.type === "latexInlineCommand" && node.attrs?.name === "verb",
     );
+  /** As the inline field does in running text: it writes the source only when it can. */
   const editLiteral = (source: string, index: number, change: (text: string) => string) =>
     save(source, (content) => {
       const node = literals(content)[index]!;
-      node.attrs!.argument = change(String(node.attrs!.argument));
+      const text = change(String(node.attrs!.argument));
+      const raw = inlineLatexLiteralSource(text, String(node.attrs!.raw), true);
+      if (raw !== null) node.attrs = { ...node.attrs, argument: text, raw };
     });
 
   it.each([
@@ -239,7 +255,7 @@ describe("inline code", () => {
     ["\\verb*|a b|", "a b"],
     ["\\verb+\\end{x}$&#+", "\\end{x}$&#"],
     ["\\lstinline|x%y|", "x%y"],
-    ["\\lstinline[language=C]{a{b}c}", "a{b}c"],
+    ["\\lstinline[language=C]{a{b}", "a{b"],
     ["\\mintinline{python}|x%y|", "x%y"],
     ["\\mintinline[style=bw]{c}{int{}x}", "int{}x"],
   ])("%s is inline code inside an editable paragraph", (piece, text) => {
@@ -280,5 +296,207 @@ describe("inline code", () => {
         code.text = code.text!.replace("a_b", "a_c");
       }),
     ).toBe(source.replace("a\\_b", "a\\_c"));
+  });
+});
+
+describe("review findings", () => {
+  const raw = (source: string) =>
+    walk(project(source).content).some((node) => node.type === "latexRawBlock");
+  const setBody = (source: string, body: string) =>
+    save(source, (content) => {
+      codeBlock(content).attrs!.body = body;
+    });
+
+  // Finding 2: the package ends the body at its closing text anywhere in a line.
+  it.each([
+    ["Verbatim", "\\end{Verbatim}oops"],
+    ["minted", "\\end{minted}oops"],
+    ["verbatim", "hi\\end{verbatim}bad"],
+    ["lstlisting", "hi\\end{lstlisting}bad"],
+    ["Verbatim", "hi\\end{Verbatim}"],
+  ])("refuses a %s body containing its own closing text: %s", (environment, body) => {
+    const opening =
+      environment === "minted" ? "\\begin{minted}{python}" : `\\begin{${environment}}`;
+    const source = document(`${opening}\nhi\n\\end{${environment}}`);
+    expect(setBody(source, body)).toBeNull();
+    expect(setBody(source, body.replace(environment, "other"))).toBe(
+      source.replace("\nhi\n", `\n${body.replace(environment, "other")}\n`),
+    );
+  });
+
+  it("opens as source a block whose closing text stands inside a line", () => {
+    expect(raw(document("\\begin{verbatim}\nhi\\end{verbatim}bad\n\\end{verbatim}"))).toBe(true);
+  });
+
+  // Finding 3: active TeX in code, from options, defaults or styles, keeps the block as source.
+  it.each([
+    ["\\begin{lstlisting}[escapeinside={(*@}{@*)}]\na (*@\\textbf{hi}@*)\n\\end{lstlisting}", ""],
+    ["\\begin{Verbatim}[commandchars=\\\\\\{\\}]\na \\textbf{hi}\n\\end{Verbatim}", ""],
+    ["\\begin{lstlisting}\na $x$\n\\end{lstlisting}", "\\lstset{mathescape=true}"],
+    [
+      "\\begin{lstlisting}[style=esc]\na `\\textbf{x}`\n\\end{lstlisting}",
+      "\\lstdefinestyle{esc}{escapechar=`}",
+    ],
+    ["\\begin{lstlisting}[style=missing]\na\n\\end{lstlisting}", ""],
+    [
+      "\\begin{lstlisting}[language=Lisp]\na\n\\end{lstlisting}",
+      "\\lstdefinelanguage{Lisp}{texcl}",
+    ],
+    ["\\begin{Verbatim}\na \\textbf{hi}\n\\end{Verbatim}", "\\fvset{commandchars=\\\\\\{\\}}"],
+    ["\\begin{minted}{python}\n# $x$\n\\end{minted}", "\\setminted{mathescape}"],
+    ["\\begin{minted}[escapeinside=||]{python}\n|\\textbf{x}|\n\\end{minted}", ""],
+  ])("keeps %s as source", (body, settings) => {
+    const source = document(body, `\\usepackage{minted,listings,fancyvrb}\n${settings}`);
+    expect(raw(source)).toBe(true);
+    expect(save(source, () => {})).toBe(source);
+    expect(save(source, editNeighbour)).toBe(source.replace("After text.", "Later text."));
+  });
+
+  it("still edits a listing whose style is resolved and cosmetic", () => {
+    const source = document(
+      "\\begin{lstlisting}[style=plain,escapeinside={}]\nhello\n\\end{lstlisting}",
+      "\\usepackage{listings}\n\\lstdefinestyle{plain}{basicstyle=\\small,mathescape=false}",
+    );
+    fidelity(source, "hello", "bye");
+  });
+
+  // Finding 4: listings ends a brace form at the first `}`.
+  it("never writes nested braces into a brace-delimited \\lstinline", () => {
+    const original = "\\lstinline{abc}";
+    expect(inlineLatexLiteralSource("a{b}c", original, true)).toBe("\\lstinline|a{b}c|");
+    expect(inlineLatexLiteralSource("a{b}c", original, false)).toBeNull();
+    expect(inlineLatexLiteralSource("a{b", original, false)).toBe("\\lstinline{a{b}");
+    const heading = document("\\section{Use \\lstinline{abc}}\n");
+    const edited = save(heading, (content) => {
+      const node = walk(content).find((item) => item.attrs?.name === "verb")!;
+      node.attrs!.argument = "a{b}c";
+    });
+    expect(edited).toBeNull();
+  });
+
+  it("changes a delimiter only in running text", () => {
+    const at = (...types: string[]) => ({
+      depth: types.length - 1,
+      node: (depth: number) => ({ type: { name: types[depth]! } }),
+    });
+    expect(inlineLatexLiteralOutsideArguments(at("doc", "paragraph"), { marks: [] })).toBe(true);
+    expect(
+      inlineLatexLiteralOutsideArguments(at("doc", "bulletList", "listItem", "paragraph"), {
+        marks: [],
+      }),
+    ).toBe(true);
+    expect(inlineLatexLiteralOutsideArguments(at("doc", "heading"), { marks: [] })).toBe(false);
+    expect(inlineLatexLiteralOutsideArguments(at("doc", "paragraph"), { marks: [{}] })).toBe(false);
+  });
+
+  // Finding 5: minted reads spaces before the delimiter.
+  it("renames a reference after spaced inline minted code and follows its includes", () => {
+    const source =
+      "\\documentclass{article}\n\\usepackage[draft]{minted}\n\\begin{document}\n\\section{Sec}\\label{old}\n\\mintinline{python} {x} \\ref{old} % note\n\\end{document}\n";
+    const renamed = renameLatexLabel(source, "old", "new");
+    expect("source" in renamed && renamed.source).toBe(source.replaceAll("{old}", "{new}"));
+    const project = assembleVisualProject(
+      "main.tex",
+      new Map([
+        [
+          "main.tex",
+          {
+            contents: source.replace("\\ref{old}", "\\input{other}"),
+            revision: "1",
+            truncated: false,
+          },
+        ],
+        ["other.tex", { contents: "chapter", revision: "1", truncated: false }],
+      ]),
+    );
+    expect(project.paths).toContain("other.tex");
+    expect(project.errors).toEqual([]);
+  });
+
+  it("refuses a rename when inline code cannot be bounded", () => {
+    const source =
+      "\\documentclass{article}\n\\begin{document}\n\\section{Sec}\\label{old}\n\\mintinline{python}\n{x} \\ref{old}\n\\end{document}\n";
+    expect(renameLatexLabel(source, "old", "new")).toHaveProperty("error");
+  });
+
+  // Finding 8: one changed character changes only its own bytes.
+  it("keeps each line's own ending when one line changes", () => {
+    const source = document("\\begin{minted}{python}\none\r\ntwo\nthree\n\\end{minted}");
+    expect(setBody(source, "one\ntwo\nthree4")).toBe(source.replace("three", "three4"));
+    expect(setBody(source, "one\nnew\ntwo\nthree")).toBe(
+      source.replace("one\r\ntwo", "one\r\nnew\r\ntwo"),
+    );
+    expect(setBody(source, "one\ntwo\nthree\nfour")).toBe(source.replace("three", "three\nfour"));
+  });
+
+  // Finding 9: rendering shows exactly the lines TeX prints.
+  it.each([
+    "\\begin{lstlisting}[firstline=2]\nhidden\nshown\n\\end{lstlisting}",
+    "\\begin{lstlisting}[linerange={2-2}]\nhidden\nshown\n\\end{lstlisting}",
+    "\\begin{Verbatim}[lastline=1]\nshown\nhidden\n\\end{Verbatim}",
+    "\\begin{minted}[firstline=2]{python}\nhidden\nshown\n\\end{minted}",
+  ])("keeps %s as source", (body) => {
+    expect(raw(document(body))).toBe(true);
+  });
+
+  // Finding 10: minted's `label` key is frame text, not the float's reference.
+  it("uses the listing float's own label for a minted block", () => {
+    const source = document(
+      "\\begin{listing}\n\\begin{minted}[label={Python},frame=single]{python}\nhello\n\\end{minted}\n\\caption{Cost}\\label{lst:real}\n\\end{listing}\nSee \\ref{lst:real}.",
+    );
+    expect(first(source).attrs).toMatchObject({ caption: "Cost", label: "lst:real" });
+    expect(
+      save(source, (content) => {
+        codeBlock(content).attrs!.label = "lst:new";
+      }),
+    ).toBe(source.replace("\\label{lst:real}", "\\label{lst:new}"));
+  });
+
+  // Finding 11: an included listing's caption and label number it.
+  it("carries an included listing's caption and label", () => {
+    const source = document("\\lstinputlisting[caption={First},label={lst:a}]{a.py}");
+    expect(first(source).attrs).toMatchObject({
+      environment: "lstinputlisting",
+      caption: "First",
+      label: "lst:a",
+    });
+    expect(save(source, () => {})).toBe(source);
+  });
+
+  // Finding 16: the first line of an empty block gets a line of its own.
+  it.each([
+    ["\\begin{Verbatim}", "Verbatim"],
+    ["\\begin{minted}{python}", "minted"],
+    ["\\begin{lstlisting}", "lstlisting"],
+    ["\\begin{verbatim}", "verbatim"],
+  ])("writes the first line of an empty %s", (opening, environment) => {
+    const source = document(`${opening}\n\\end{${environment}}`);
+    expect(setBody(source, "hello")).toBe(source.replace(`${opening}\n`, `${opening}\nhello\n`));
+    expect(crlf(source).length).toBeGreaterThan(0);
+    const crlfSource = crlf(source);
+    expect(setBody(crlfSource, "hello")).toBe(
+      crlfSource.replace(`${opening}\r\n`, `${opening}\r\nhello\r\n`),
+    );
+    const indented = document(`${opening}\n  \\end{${environment}}`);
+    expect(setBody(indented, "hello")).toBe(
+      indented.replace(`${opening}\n`, `${opening}\nhello\n`),
+    );
+  });
+
+  // Finding 17: `\verb` keeps a `{` delimiter while the text allows it.
+  it("keeps a legal \\verb brace delimiter", () => {
+    const source = document("Hello \\verb{abc{ now.\n");
+    expect(
+      save(source, (content) => {
+        const node = walk(content).find((item) => item.attrs?.name === "verb")!;
+        const text = "xyz";
+        node.attrs = {
+          ...node.attrs,
+          argument: text,
+          raw: inlineLatexLiteralSource(text, String(node.attrs!.raw), true),
+        };
+      }),
+    ).toBe(source.replace("\\verb{abc{", "\\verb{xyz{"));
+    expect(inlineLatexLiteralSource("x{y", "\\verb{abc{", true)).toBe("\\verb|x{y|");
   });
 });

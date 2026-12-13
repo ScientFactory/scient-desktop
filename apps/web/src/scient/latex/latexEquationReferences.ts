@@ -722,10 +722,14 @@ function equationReferences(
       node.attrs.environment === "minted" &&
       node.attrs.sourceMeta?.float === true;
     if (
-      (node.type.name === "latexRichPreview" && node.attrs.environment === "lstlisting") ||
+      (node.type.name === "latexRichPreview" &&
+        (node.attrs.environment === "lstlisting" ||
+          node.attrs.environment === "lstinputlisting")) ||
       floatListing
     ) {
-      const captioned = node.attrs.caption !== null;
+      // An include whose options cannot be read may be captioned: later numbers are unknown.
+      if (node.attrs.sourceMeta?.captionUnknown === true) listingsReliable = false;
+      const captioned = node.attrs.caption != null;
       if (captioned && floatListing) floatListingCounter++;
       else if (captioned) listingCounter++;
       const number = !captioned

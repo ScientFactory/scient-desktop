@@ -8,7 +8,11 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
 import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPlan";
-import { latexDocumentBoundary, maskLatexSource } from "./latexSourceSyntax";
+import {
+  latexDocumentBoundary,
+  latexUncertainLiterals,
+  maskLatexSource,
+} from "./latexSourceSyntax";
 
 export interface VisualProjectFile {
   contents: string;
@@ -95,6 +99,11 @@ export function assembleVisualProject(
       return;
     }
     const source = file.contents;
+    // An unbounded inline code span may hide or expose an include.
+    if (latexUncertainLiterals(source).length) {
+      result.errors.push(`${path} has inline code Visual cannot read exactly.`);
+      return;
+    }
     const clean = maskLatexSource(source, { literals: true, opaqueEnvironments: ["comment"] });
     let start = 0,
       end = source.length;

@@ -1,6 +1,7 @@
 import {
   latexSourceArgument as arg,
   latexSourceCommands,
+  latexUncertainLiterals,
   patchLatexSource,
   latexSourcePatches,
 } from "./latexSourceSyntax";
@@ -26,7 +27,8 @@ export function latexLabelInventory(source: string) {
 function readLabelInventory(source: string) {
   const targets: { key: string; from: number; to: number; uses: number; duplicate: boolean }[] = [];
   const references: { from: number; to: number; keys: string[] }[] = [];
-  let incomplete = false;
+  // Inline code that cannot be bounded may hide or expose references.
+  let incomplete = latexUncertainLiterals(source).length > 0;
   for (const command of latexSourceCommands(source)) {
     if (command.name === "begin") {
       const listing = latexLiteralBlock(source, command.from);

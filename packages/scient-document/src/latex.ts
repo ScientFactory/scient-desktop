@@ -58,6 +58,8 @@ interface LatexLexicalFacts {
   commands: { name: string; from: number; to: number; depth: number }[];
   comments: LatexSourceRange[];
   literals: LatexSourceRange[];
+  /** Inline literal commands whose end cannot be read; their masks are uncertain. */
+  uncertain: LatexSourceRange[];
 }
 
 /** Definition arguments contain source to execute later, not active environments. */
@@ -100,7 +102,8 @@ function lexicalFacts(
 ): LatexLexicalFacts {
   const commands: LatexLexicalFacts["commands"] = [];
   const comments: LatexSourceRange[] = [],
-    literals: LatexSourceRange[] = [];
+    literals: LatexSourceRange[] = [],
+    uncertain: LatexSourceRange[] = [];
   let depth = 0;
   let definitionTo = 0;
   for (let at = 0; at < source.length; at++) {
@@ -123,15 +126,26 @@ function lexicalFacts(
         if (to > end) definitionTo = to;
       }
       if (at >= definitionTo && ["verb", "lstinline", "mintinline"].includes(name)) {
-        let start = end + Number(name === "verb" && source[end] === "*");
-        const option = name !== "verb" ? latexSourceArgument(source, start, "[", "]") : null;
-        if (option) start = option.end;
-        const language = name === "mintinline" ? latexSourceArgument(source, start) : null;
-        if (language) start = language.end;
+        // Spaces may precede each argument and the delimiter. listings ends a brace form at
+        // the first `}`, minted at the balancing `}`; `\verb` reads `{` as a delimiter.
+        const gap = (index: number) => index + /^[\t ]*/u.exec(source.slice(index))![0].length;
+        let start = gap(end + Number(name === "verb" && source[end] === "*"));
+        const option =
+          name !== "verb" && source[start] === "["
+            ? latexSourceArgument(source, start, "[", "]")
+            : null;
+        if (option) start = gap(option.end);
+        const language =
+          name === "mintinline" && source[start] === "{"
+            ? latexSourceArgument(source, start)
+            : null;
+        if (language) start = gap(language.end);
         const delimiter = source[start];
-        let close = delimiter && !/\s/u.test(delimiter) ? source.indexOf(delimiter, start + 1) : -1;
-        // The listings commands also take a balanced brace group of literal text.
-        if (delimiter === "{" && name !== "verb") {
+        let close =
+          delimiter && !/\s/u.test(delimiter)
+            ? source.indexOf(delimiter === "{" && name === "lstinline" ? "}" : delimiter, start + 1)
+            : -1;
+        if (delimiter === "{" && name === "mintinline") {
           close = -1;
           for (let index = start + 1, braces = 1; index < source.length; index++) {
             if (source[index] === "{") braces++;
@@ -142,12 +156,10 @@ function lexicalFacts(
           }
         }
         const newline = source.indexOf("\n", start);
-        const to =
-          close >= 0 && (newline < 0 || close < newline)
-            ? close + 1
-            : newline < 0
-              ? source.length
-              : newline;
+        const bounded = close >= 0 && (newline < 0 || close < newline);
+        const to = bounded ? close + 1 : newline < 0 ? source.length : newline;
+        // Masking to the line end is a guess; operations that need every use refuse it.
+        if (!bounded) uncertain.push({ from: at, to });
         literals.push({ from: at, to });
         at = to - 1;
         continue;
@@ -171,7 +183,12 @@ function lexicalFacts(
       at = end - 1;
     }
   }
-  return { commands, comments, literals };
+  return { commands, comments, literals, uncertain };
+}
+
+/** Inline code commands this scanner cannot bound; a scan that must be complete refuses them. */
+export function latexUncertainLiterals(source: string): LatexSourceRange[] {
+  return lexicalFacts(source).uncertain;
 }
 
 /** Comments and literal source are never command uses or declaration locations. */

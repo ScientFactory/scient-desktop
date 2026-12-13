@@ -258,20 +258,36 @@ export function LatexLiteralCodeView(props: {
   );
 }
 
-/** Code included from another file reads as a reference to that file. */
-export function LatexLiteralFileView(props: { path: string }) {
+/** Code included from another file reads as a reference to that file, under its caption. */
+export function LatexLiteralFileView(props: {
+  path: string;
+  caption?: string | null | undefined;
+  ordinal?: string | undefined;
+}) {
   const gt = useGT();
   return (
-    <div
-      className="scient-latex-literal-code"
-      data-file=""
-      data-frame="single"
-      role="note"
-      aria-label={gt`Code from file`}
-      style={{ fontFamily: '"KaTeX_Typewriter", var(--font-mono)' }}
-      dir="ltr"
-    >
-      <div className="scient-latex-listing-line">{props.path}</div>
-    </div>
+    <>
+      {props.caption != null && (
+        <div className="scient-latex-listing-caption">
+          <span>
+            <T>
+              Listing <Var>{props.ordinal ?? ""}</Var>:{" "}
+            </T>
+          </span>
+          <span>{props.caption}</span>
+        </div>
+      )}
+      <div
+        className="scient-latex-literal-code"
+        data-file=""
+        data-frame="single"
+        role="note"
+        aria-label={gt`Code from file`}
+        style={{ fontFamily: '"KaTeX_Typewriter", var(--font-mono)' }}
+        dir="ltr"
+      >
+        <div className="scient-latex-listing-line">{props.path}</div>
+      </div>
+    </>
   );
 }

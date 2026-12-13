@@ -14,6 +14,7 @@ export {
   latexCommands,
   latexDocumentBoundary,
   latexPreambleEnd,
+  latexUncertainLiterals,
   type LatexSourceRange,
   type LatexSourceArgument,
 } from "@scientfactory/scient-document/latex";

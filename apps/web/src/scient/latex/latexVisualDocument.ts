@@ -117,6 +117,7 @@ import {
   inlineLatexLiteralSource,
   latexLiteralFileInput,
   latexLiteralObject,
+  latexLiteralBlockLocked,
   latexVerbatimPresentation,
   LATEX_LITERAL_BLOCK_ENVIRONMENTS,
   latexListingPresentation,
@@ -2554,19 +2555,28 @@ const SIMPLE_LAYOUT_ENVIRONMENTS = new Set([
 
 function parseSimpleLayout(source: string, preamble: string): JSONContent | null {
   const file = latexLiteralFileInput(source);
-  if (file?.end === source.length)
+  if (file?.end === source.length) {
+    const fileCaption = file.caption && metadataText(file.caption.value);
     return {
       type: "latexRichPreview",
       attrs: {
         kind: "simple",
         environment: file.command,
         body: "",
+        // A caption numbers the listing even when only its source can be shown.
+        caption: file.caption ? (fileCaption ?? file.caption.value) : null,
+        label: file.label?.value ?? null,
         raw: source,
         // Locked: no field edits it and serialization returns the source unchanged.
         editable: true,
-        sourceMeta: { literal: true, file: { path: file.path, language: file.language } },
+        sourceMeta: {
+          literal: true,
+          file: { path: file.path, language: file.language },
+          ...(file.optionsUnread ? { captionUnknown: true } : {}),
+        },
       },
     };
+  }
   const opening = /^\\begin\{([^}]+)\}/u.exec(source);
   const literal = opening?.[1] === "listing" ? latexLiteralObject(source) : null;
   const environment = literal?.environment ?? opening?.[1] ?? "";
@@ -2575,7 +2585,7 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
   if (!source.endsWith(closing)) return null;
   if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
     const range = literal ?? latexLiteralObject(source);
-    if (!range) return null;
+    if (!range || latexLiteralBlockLocked(environment, range.options, preamble)) return null;
     const presentation =
       environment === "minted" || environment.startsWith("Verbatim")
         ? {
@@ -6144,7 +6154,8 @@ export function latexInlineCommandSource(
   }
   if (name === "columnbreak")
     return /^\\columnbreak\b(?:[\t ]*\[4\])?\s*$/u.test(raw) ? raw : "\\columnbreak";
-  if (name === "verb") return inlineLatexLiteralSource(argument, raw) ?? raw;
+  // The field writes `raw` where it knows the context; here a delimiter never changes.
+  if (name === "verb") return inlineLatexLiteralSource(argument, raw, false) ?? raw;
   const citation = latexCitationParts(raw);
   if (citation?.name === name) {
     if (citation.argument === argument) return raw.slice(0, citation.end);
@@ -6420,6 +6431,45 @@ function sourcePieceNeedsSeam(
   return (
     !!call &&
     readLatexSignature(raw, call[0].length, String(node.attrs?.linkText ?? ""))?.open === true
+  );
+}
+
+/**
+ * The edited code body in its file's bytes. The field reports LF line breaks; only the
+ * changed stretch is replaced, and a new break takes the nearest existing line ending.
+ */
+function splicedLiteralBody(original: string, next: string, fallbackEol: string) {
+  const before = original.replace(/\r\n/gu, "\n");
+  const after = next.replace(/\r\n/gu, "\n");
+  if (before === after) return original;
+  let prefix = 0,
+    suffix = 0;
+  while (prefix < Math.min(before.length, after.length) && before[prefix] === after[prefix])
+    prefix++;
+  while (
+    suffix < Math.min(before.length, after.length) - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  )
+    suffix++;
+  const rawIndex = (index: number) => {
+    let at = 0;
+    for (let character = 0; character < index; character++)
+      at += original.startsWith("\r\n", at) ? 2 : 1;
+    return at;
+  };
+  const from = rawIndex(prefix),
+    to = rawIndex(before.length - suffix);
+  // New lines at a line start copy the break before them; others the next break.
+  const previous = [...original.slice(0, from).matchAll(/\r?\n/gu)].at(-1)?.[0];
+  const eol =
+    (original[from - 1] === "\n" ? previous : undefined) ??
+    /\r?\n/u.exec(original.slice(to))?.[0] ??
+    previous ??
+    fallbackEol;
+  return (
+    original.slice(0, from) +
+    after.slice(prefix, after.length - suffix).replace(/\n/gu, eol) +
+    original.slice(to)
   );
 }
 
@@ -7248,19 +7298,15 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
         const range = latexLiteralObject(raw);
         if (!range || range.environment !== environment) return null;
-        if (body.split(/\r?\n/u).some((line) => line.trim() === `\\end{${environment}}`))
-          return null;
+        // The package ends the body at this text wherever it appears in a line.
+        if (body.includes(`\\end{${environment}}`)) return null;
         const captionOption = range.caption;
-        const patches = [
-          {
-            from: range.bodyFrom,
-            to: range.bodyTo,
-            value:
-              body === raw.slice(range.bodyFrom, range.bodyTo)
-                ? body
-                : body.replace(/\r?\n/gu, raw.includes("\r\n") ? "\r\n" : "\n"),
-          },
-        ];
+        const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+        let bodyValue = splicedLiteralBody(raw.slice(range.bodyFrom, range.bodyTo), body, eol);
+        // An empty body without a line of its own gets one before the closing line.
+        if (bodyValue && range.bodyFrom === range.bodyTo && range.bodyTo === range.closingLineFrom)
+          bodyValue = raw[range.bodyFrom - 1] === "\n" ? bodyValue + eol : eol + bodyValue + eol;
+        const patches = [{ from: range.bodyFrom, to: range.bodyTo, value: bodyValue }];
         if (environment === "tcblisting") {
           const originalTitle = range.boxTitle ? metadataText(range.boxTitle.value) : "";
           if ((node.attrs.title ?? "") !== originalTitle) {
@@ -7345,6 +7391,15 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             result = changed.source;
           }
         }
+        // The saved block must read back as exactly the body that was written.
+        const reread = latexLiteralObject(result);
+        if (
+          !reread ||
+          reread.environment !== environment ||
+          result.slice(reread.bodyFrom, reread.bodyTo).replace(/\r\n/gu, "\n") !==
+            body.replace(/\r\n/gu, "\n")
+        )
+          return null;
         return result;
       }
       const code = ["verbatim", "verbatim*", "alltt", "lstlisting"].includes(environment);

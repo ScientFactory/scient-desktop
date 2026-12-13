@@ -257,6 +257,7 @@ import type { MathSymbol } from "./mathSymbols";
 import { LatexTextField, LatexDraftContext, replaceLatexFieldDraft } from "./LatexTextField";
 import { LatexLiteralCodeView, LatexLiteralFileView } from "./LatexLiteralCodeView";
 import {
+  inlineLatexLiteralOutsideArguments as inlineLiteralOutsideArguments,
   inlineLatexLiteralSource,
   latexListingDefaults,
   type LatexListingPresentation,
@@ -1916,7 +1917,13 @@ function LatexInlineCommandView({
           value={argument}
           onFocus={() => preserveLatexCaret(editor.view)}
           onValueChange={(value) => {
-            const raw = inlineLatexLiteralSource(value, String(node.attrs.raw ?? ""));
+            const position = getPos();
+            const raw = inlineLatexLiteralSource(
+              value,
+              String(node.attrs.raw ?? ""),
+              typeof position === "number" &&
+                inlineLiteralOutsideArguments(editor.state.doc.resolve(position), node),
+            );
             if (raw !== null) updateAttributes({ argument: value, raw });
           }}
           onKeyDown={(event) => {
@@ -2995,6 +3002,7 @@ function LatexRichPreviewView({
   const numberedListing =
     kind === "simple" &&
     (node.attrs.environment === "lstlisting" ||
+      node.attrs.environment === "lstinputlisting" ||
       (node.attrs.environment === "minted" && node.attrs.sourceMeta?.float === true));
   const listingOrdinal = useLatexReferenceState(numberedListing ? editor : null, (current) => {
     if (!current || !numberedListing) return "";
@@ -3710,7 +3718,11 @@ function LatexRichPreviewView({
           contentEditable={false}
           onFocusCapture={focusObject}
         >
-          <LatexLiteralFileView path={codeFile.path} />
+          <LatexLiteralFileView
+            path={codeFile.path}
+            caption={typeof node.attrs.caption === "string" ? node.attrs.caption : null}
+            ordinal={listingOrdinal ?? ""}
+          />
         </NodeViewWrapper>
       );
     if (sourceMeta?.literal === true) {

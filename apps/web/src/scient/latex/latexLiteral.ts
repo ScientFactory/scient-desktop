@@ -2,16 +2,17 @@ import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 
 /**
- * Literal contents never enter the prose, structure or package-command grammar.
- * `\\verb`, `\\lstinline[options]` and `\\mintinline[options]{language}` take any
- * delimiter; the listing commands also take a balanced brace group.
+ * Literal contents never enter the prose, structure or package-command grammar. Any
+ * delimiter may follow optional spaces. As TeX reads braces: listings ends `{` at the
+ * first `}`, minted takes a balanced group and `\\verb` uses `{` as an ordinary delimiter.
  */
 export function inlineLatexLiteral(source: string, from = 0) {
   const command = /^\\(verb|lstinline|mintinline)(?![A-Za-z])(\*)?/u.exec(source.slice(from));
   if (!command) return null;
   const name = command[1]!;
   if (command[2] && name !== "verb") return null;
-  let opening = from + command[0].length;
+  const gap = (at: number) => at + /^[\t ]*/u.exec(source.slice(at))![0].length;
+  let opening = gap(from + command[0].length);
   if (name !== "verb") {
     const optional = group(source, opening, "[", "]");
     if (
@@ -19,18 +20,19 @@ export function inlineLatexLiteral(source: string, from = 0) {
       (!optional || /[\r\n]/u.test(source.slice(opening, optional.end)))
     )
       return null;
-    if (optional) opening = optional.end;
+    if (optional) opening = gap(optional.end);
   }
   if (name === "mintinline") {
     const language = group(source, opening);
     if (!language || !/^[\w#+.-]+$/u.test(source.slice(language.from, language.to))) return null;
-    opening = language.end;
+    opening = gap(language.end);
   }
   const delimiter = source[opening];
   if (!delimiter || /\s/u.test(delimiter) || (name === "verb" && /[A-Za-z*]/u.test(delimiter)))
     return null;
+  const braced = delimiter === "{" && name !== "verb";
   let closing = -1;
-  if (delimiter === "{" && name !== "verb") {
+  if (braced && name === "mintinline") {
     for (let at = opening + 1, depth = 1; at < source.length; at++) {
       if (source[at] === "{") depth++;
       else if (source[at] === "}" && --depth === 0) {
@@ -38,18 +40,48 @@ export function inlineLatexLiteral(source: string, from = 0) {
         break;
       }
     }
-  } else closing = source.indexOf(delimiter, opening + 1);
+  } else closing = source.indexOf(braced ? "}" : delimiter, opening + 1);
   if (closing < 0 || /[\r\n]/u.test(source.slice(opening + 1, closing))) return null;
   return {
+    name,
     from: opening + 1,
     to: closing,
     end: closing + 1,
     starred: !!command[2],
     delimiter,
-    /** The command with its options and language, up to the opening delimiter. */
+    /** `{…}` read as listings or minted read it, not as a pair of `{` delimiters. */
+    braced,
+    /** The command with its options, language and spaces, up to the opening delimiter. */
     prefix: source.slice(from, opening),
     text: source.slice(opening + 1, closing),
   };
+}
+
+/** A `\\verb`-like command whose literal span cannot be bounded the way TeX reads it. */
+export function unboundedInlineLatexLiteral(source: string, from = 0) {
+  return (
+    /^\\(verb|lstinline|mintinline)(?![A-Za-z])/u.test(source.slice(from)) &&
+    !inlineLatexLiteral(source, from)
+  );
+}
+
+/**
+ * Inline code may change its delimiter only where verbatim reading works: in running text,
+ * not in a heading, a mark's command argument or an algorithm row's argument.
+ */
+export function inlineLatexLiteralOutsideArguments(
+  position: { depth: number; node: (depth: number) => { type: { name: string } } },
+  node: { marks: readonly unknown[] },
+) {
+  if (node.marks.length) return false;
+  for (let depth = position.depth; depth >= 0; depth--)
+    if (
+      !["doc", "paragraph", "bulletList", "orderedList", "listItem", "latexScientific"].includes(
+        position.node(depth).type.name,
+      )
+    )
+      return false;
+  return true;
 }
 
 const balancedBraces = (text: string) => {
@@ -61,14 +93,23 @@ const balancedBraces = (text: string) => {
   return depth === 0;
 };
 
-export function inlineLatexLiteralSource(text: string, raw: string) {
+/**
+ * Source for edited inline code. The original delimiter stays while the text allows it;
+ * a brace form changes to a character delimiter only where `delimiterChange` says the
+ * command does not sit in another command's argument, where verbatim cannot change.
+ */
+export function inlineLatexLiteralSource(text: string, raw: string, delimiterChange = true) {
   if (/[\r\n]/u.test(text)) return null;
   const original = inlineLatexLiteral(raw);
   if (original?.text === text && original.end === raw.length) return raw;
   const prefix = original?.prefix ?? "\\verb";
-  if (original?.delimiter === "{" && balancedBraces(text)) return `${prefix}{${text}}`;
+  if (original?.braced) {
+    const fits = original.name === "mintinline" ? balancedBraces(text) : !text.includes("}");
+    if (fits) return `${prefix}{${text}}`;
+    if (!delimiterChange) return null;
+  }
   const delimiter = [
-    original?.delimiter === "{" ? undefined : original?.delimiter,
+    original?.braced ? undefined : original?.delimiter,
     "|",
     "!",
     "/",
@@ -191,14 +232,13 @@ export function latexLiteralBlock(source: string, from = 0) {
     bodyFrom = openingOptions.end;
   }
   if (environment === "lstlisting" || environment.startsWith("Verbatim")) {
-    // Like TeX, an option bracket may start the next line. Code there that cannot be
-    // read as options stays body text, as before.
-    const gap = ARGUMENT_GAP.exec(source.slice(bodyFrom))![0];
-    const sameLine = !/\n/u.test(gap);
-    const optional = group(source, bodyFrom + gap.length, "[", "]");
+    // listings and fancyvrb read options only on the opening line; a bracket on the
+    // next line is printed as code.
+    const at = bodyFrom + /^[\t ]*/u.exec(source.slice(bodyFrom))![0].length;
+    const optional = group(source, at, "[", "]");
     const parsed =
       optional && literalOptions(source, optional.from, optional.to, environment !== "lstlisting");
-    if (sameLine && source[bodyFrom + gap.length] === "[" && !parsed) return null;
+    if (source[at] === "[" && !parsed) return null;
     if (optional && parsed) {
       options = parsed;
       bodyFrom = optional.end;
@@ -221,32 +261,35 @@ export function latexLiteralBlock(source: string, from = 0) {
   }
   const firstBreak = /^[\t ]*\r?\n/u.exec(source.slice(bodyFrom));
   if (firstBreak) bodyFrom += firstBreak[0].length;
+  // Every one of these packages ends the body at the first `\end{name}`, wherever it
+  // stands in a line. Visual reads only a closing line of its own.
   const closing = `\\end{${environment}}`;
-  for (let cursor = bodyFrom; cursor < source.length;) {
-    const newline = source.indexOf("\n", cursor);
-    const line = source.slice(cursor, newline < 0 ? source.length : newline);
-    if (line.trim() === closing) {
-      const at = cursor + line.indexOf(closing);
-      let bodyTo = cursor;
-      if (bodyTo > bodyFrom && source[bodyTo - 1] === "\n") {
-        bodyTo--;
-        if (source[bodyTo - 1] === "\r") bodyTo--;
-      }
-      return {
-        environment,
-        bodyFrom,
-        bodyTo,
-        end: at + closing.length,
-        options,
-        box,
-        boxTitle,
-        language,
-      };
-    }
-    if (newline < 0) break;
-    cursor = newline + 1;
+  const at = source.indexOf(closing, bodyFrom);
+  if (at < 0) return null;
+  const lineFrom = source.lastIndexOf("\n", at - 1) + 1;
+  const lineEnd = source.indexOf("\n", at);
+  if (
+    source.slice(Math.max(lineFrom, bodyFrom), at).trim() ||
+    source.slice(at + closing.length, lineEnd < 0 ? source.length : lineEnd).trim()
+  )
+    return null;
+  let bodyTo = Math.max(lineFrom, bodyFrom);
+  if (bodyTo > bodyFrom && source[bodyTo - 1] === "\n") {
+    bodyTo--;
+    if (source[bodyTo - 1] === "\r") bodyTo--;
   }
-  return null;
+  return {
+    environment,
+    bodyFrom,
+    bodyTo,
+    /** Where the closing line starts; an empty body with no line of its own starts there too. */
+    closingLineFrom: Math.max(lineFrom, bodyFrom),
+    end: at + closing.length,
+    options,
+    box,
+    boxTitle,
+    language,
+  };
 }
 
 /** A minted `listing` float: one code block with an optional plain caption and label. */
@@ -299,11 +342,13 @@ export function latexLiteralObject(source: string) {
   const float = latexLiteralFloat(source);
   const block = float?.block ?? latexLiteralBlock(source);
   if (!block || (!float && block.end !== source.length)) return null;
+  // Only listings has caption and label keys; fancyvrb's and minted's `label` is frame text.
+  const listings = block.environment === "lstlisting" || block.environment === "tcblisting";
   return {
     ...block,
     float,
-    caption: block.options.get("caption") ?? float?.caption,
-    label: block.options.get("label") ?? float?.label,
+    caption: (listings ? block.options.get("caption") : undefined) ?? float?.caption,
+    label: (listings ? block.options.get("label") : undefined) ?? float?.label,
   };
 }
 
@@ -336,12 +381,18 @@ export function latexLiteralFileInput(source: string, from = 0) {
   if (!file || !path || /[{}\\%]/u.test(path)) return null;
   const options = optional && literalOptions(source, optional.from, optional.to, true);
   const languageOption = options?.get("language")?.value.replace(/^\[[^\]]*\]/u, "");
+  const listing = command[1] === "lstinputlisting";
   return {
     command: command[1]!,
     end: file.end,
     path,
     language:
       language || (languageOption && /^[\w#+.-]+$/u.test(languageOption) ? languageOption : ""),
+    /** An included listing's caption and label number it like `lstlisting`. */
+    caption: listing ? options?.get("caption") : undefined,
+    label: listing ? options?.get("label") : undefined,
+    /** Options Visual cannot read may hold a caption that changes later numbers. */
+    optionsUnread: listing && !!optional && !options,
   };
 }
 
@@ -391,6 +442,115 @@ export function latexListingDefaults(preamble: string) {
     for (const [name, entry] of entries) options.set(name, entry.value);
   }
   return options;
+}
+
+/**
+ * Keys that make code text active TeX (escapes, math, command characters, TeX comments)
+ * or change which source lines print. Such a body is not plain code: it opens as source.
+ */
+const ACTIVE_KEYS = {
+  listings:
+    /^(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|firstline|lastline|linerange)$/u,
+  fancyvrb: /^(?:commandchars|codes\*?|firstline|lastline)$/u,
+  minted:
+    /^(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes\*?|firstline|lastline)$/u,
+};
+/** The same keys written anywhere Visual does not read as settings. */
+const UNREAD_ACTIVE_KEYS = {
+  listings:
+    /\b(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|firstline|lastline|linerange)\b/u,
+  fancyvrb:
+    /\b(?:commandchars|codes|firstline|lastline)\b|\\(?:Recustom|Define)VerbatimEnvironment\b/u,
+  minted:
+    /\b(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes|firstline|lastline)\b|\\(?:newminted|newmint|newmintedfile)\b/u,
+};
+const activeOption = (pattern: RegExp, key: string, value: string) =>
+  pattern.test(key) && !["", "false", "{}"].includes(value.trim());
+
+function literalSettings(preamble: string) {
+  const clean = latexWithoutComments(activeLatexSource(preamble));
+  const read = {
+    lstset: new Map<string, string>() as Map<string, string> | null,
+    fvset: new Map<string, string>() as Map<string, string> | null,
+    setminted: new Map<string, string>() as Map<string, string> | null,
+  };
+  const styles = new Map<string, Map<string, string> | null>();
+  let unread = "",
+    cursor = 0,
+    depth = 0;
+  for (const match of clean.matchAll(/\\([A-Za-z]+|[^\r\n])|[{}]/gu)) {
+    if (match.index < cursor) continue;
+    if (match[0] === "{") depth++;
+    else if (match[0] === "}") depth--;
+    const name = match[1] ?? "";
+    if (depth !== 0 || !["lstset", "lstdefinestyle", "fvset", "setminted"].includes(name)) continue;
+    let at = match.index + match[0].length;
+    const skip = () => (at += /^\s*/u.exec(clean.slice(at))![0].length);
+    skip();
+    const style = name === "lstdefinestyle" ? group(clean, at) : null;
+    if (style) {
+      at = style.end;
+      skip();
+    }
+    const language = name === "setminted" ? group(clean, at, "[", "]") : null;
+    if (language) {
+      at = language.end;
+      skip();
+    }
+    const range = group(clean, at);
+    const entries = range && literalOptions(clean, range.from, range.to, true);
+    unread += clean.slice(cursor, match.index);
+    cursor = range?.end ?? at;
+    const values = entries && new Map([...entries].map(([key, entry]) => [key, entry.value]));
+    if (name === "lstdefinestyle") {
+      if (style) styles.set(clean.slice(style.from, style.to).trim(), values);
+      continue;
+    }
+    const target = read[name as keyof typeof read];
+    if (!values || !target) read[name as keyof typeof read] = null;
+    else for (const [key, value] of values) target.set(key, value);
+  }
+  unread += clean.slice(cursor);
+  return { ...read, styles, unread };
+}
+
+/**
+ * Whether a code block's body must stay source: TeX is active in it, it prints only some
+ * of its lines, or its inherited settings cannot be read. Local options, preamble defaults
+ * and listings styles all count.
+ */
+export function latexLiteralBlockLocked(
+  environment: string,
+  options: ReadonlyMap<string, { value: string }>,
+  preamble: string,
+) {
+  if (environment === "verbatim" || environment === "verbatim*") return false;
+  const settings = literalSettings(preamble);
+  const local = [...options].map(([key, entry]) => [key, entry.value] as const);
+  if (environment === "lstlisting" || environment === "tcblisting") {
+    if (!settings.lstset || UNREAD_ACTIVE_KEYS.listings.test(settings.unread)) return true;
+    const active = (entries: Iterable<readonly [string, string]>, depth: number): boolean => {
+      for (const [key, value] of entries) {
+        if (activeOption(ACTIVE_KEYS.listings, key, value)) return true;
+        if (key !== "style") continue;
+        const style = settings.styles.get(value.trim());
+        if (!style || depth > 8 || active(style, depth + 1)) return true;
+      }
+      return false;
+    };
+    return active(settings.lstset, 0) || active(local, 0);
+  }
+  const minted = environment === "minted";
+  if (
+    !settings.fvset ||
+    UNREAD_ACTIVE_KEYS.fancyvrb.test(settings.unread) ||
+    (minted && (!settings.setminted || UNREAD_ACTIVE_KEYS.minted.test(settings.unread)))
+  )
+    return true;
+  const pattern = minted ? ACTIVE_KEYS.minted : ACTIVE_KEYS.fancyvrb;
+  return [...settings.fvset, ...(minted ? (settings.setminted ?? []) : []), ...local].some(
+    ([key, value]) => activeOption(pattern, key, value),
+  );
 }
 
 const colors: Record<string, readonly number[]> = {
