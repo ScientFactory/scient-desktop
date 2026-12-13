@@ -61,7 +61,8 @@ export interface LatexBeamerSetup {
   readonly mode: string;
   /** `frame` and plain wrappers around it. */
   readonly frames: ReadonlyMap<string, LatexFrameWrapper | null>;
-  readonly titlePage: LatexBeamerTitlePage;
+  /** Null when Visual cannot tell what the title page prints. */
+  readonly titlePage: LatexBeamerTitlePage | null;
   /** Statement environments the class already defines. */
   readonly statements: ReadonlySet<string>;
   /** Beamer commands and environments the preamble defines again: they keep their own meaning. */
@@ -179,11 +180,40 @@ function redefinedNames(masked: string): Set<string> {
   return new Set([...names].filter((name) => BEAMER_NAMES.has(name)));
 }
 
-/** The value of a top-level `\name[short]{long}` declaration, or "". */
-function declarationValue(source: string, masked: string, name: string): string {
+/** Brace depth before each offset of masked source, escaped braces skipped. */
+function braceDepths(masked: string): Int32Array {
+  const depths = new Int32Array(masked.length + 1);
+  let depth = 0;
+  for (let at = 0; at < masked.length; at++) {
+    depths[at] = depth;
+    const ch = masked[at];
+    if (ch === "\\") {
+      depths[++at] = depth;
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") depth = Math.max(0, depth - 1);
+  }
+  depths[masked.length] = depth;
+  return depths;
+}
+
+/**
+ * The value the last top-level `\name{…}` declares, or null when Visual cannot tell: a declaration
+ * inside a group or a definition may or may not run, and a redefinition changes what it means.
+ */
+function declarationValue(
+  source: string,
+  masked: string,
+  name: string,
+  depths: Int32Array,
+): string | null {
+  if (new RegExp(`\\\\(?:let|[egx]?def)\\s*\\\\${name}(?![A-Za-z@])`, "u").test(masked))
+    return null;
   const pattern = new RegExp(`\\\\${name}(?![A-Za-z@])`, "gu");
   let value = "";
   for (const match of masked.matchAll(pattern)) {
+    if (depths[match.index]! > 0) return null;
     let at = match.index + match[0].length;
     const short = /^\s*\[/u.test(masked.slice(at))
       ? latexSourceArgument(source, at, "[", "]")
@@ -194,6 +224,18 @@ function declarationValue(source: string, masked: string, name: string): string 
   }
   return value;
 }
+
+/** Title page fields set in the document body change what a later title page prints. */
+const TITLE_DECLARATION = /\\(?:title|subtitle|author|institute|date)(?![A-Za-z@])/u;
+
+/** Whether `raw`, document source outside the preamble, sets a title page field. */
+export function latexTitlePageDeclared(raw: string): boolean {
+  return TITLE_DECLARATION.test(maskLatexSource(raw));
+}
+
+/** A preamble whose title page Visual cannot draw: its own template, or Beamer's fields defined again. */
+const TITLE_PAGE_TEMPLATE =
+  /\\(?:(?:set|def|add)beamertemplate\*?\s*\{\s*title page\s*\}|(?:(?:re)?newcommand|providecommand|let|[egx]?def)\*?\s*\{?\s*\\insert(?:short)?(?:title|subtitle|author|institute|date)(?![A-Za-z@]))/u;
 
 function skipBlanks(source: string, at: number, to = source.length): number {
   while (at < to && /[\t ]/u.test(source[at]!)) at++;
@@ -416,9 +458,14 @@ export function latexBeamerSetup(
     ...latexFrameWrappers(preamble),
     ...extraFrames,
   ]);
-  const titlePage = Object.fromEntries(
-    TITLE_FIELDS.map((field) => [field, declarationValue(preamble, masked, field)]),
-  ) as unknown as LatexBeamerTitlePage;
+  const depths = braceDepths(masked);
+  const fields = TITLE_FIELDS.map(
+    (field) => [field, declarationValue(preamble, masked, field, depths)] as const,
+  );
+  const titlePage =
+    TITLE_PAGE_TEMPLATE.test(masked) || fields.some(([, value]) => value === null)
+      ? null
+      : (Object.fromEntries(fields) as unknown as LatexBeamerTitlePage);
   return {
     enabled,
     aspect,
@@ -1053,7 +1100,9 @@ function beamerPiece(source: string, depth: number, beamer: LatexBeamerSetup): J
   const names = pieceCommands(source, depth, beamer);
   if (!names) return null;
   if (names.includes("titlepage") || names.includes("maketitle"))
-    return lockedPiece(source, "titlepage", { ...beamer.titlePage });
+    return beamer.titlePage
+      ? lockedPiece(source, "titlepage", { ...beamer.titlePage })
+      : lockedPiece(source, "setup");
   if (names.includes("tableofcontents")) return lockedPiece(source, "contents");
   return lockedPiece(source, names.every((name) => name === "pause") ? "pause" : "setup");
 }

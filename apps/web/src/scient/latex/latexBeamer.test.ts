@@ -4,6 +4,7 @@ import {
   latexBeamerContents,
   latexBeamerSetup,
   latexFrameWrappers,
+  latexTitlePageDeclared,
   isLatexFrameEnvironment,
 } from "./latexBeamer";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
@@ -1106,5 +1107,40 @@ describe("slide shapes as the PDF prints them", () => {
       "120 / 72",
     );
     expect(aspect("", "\\usepackage[width=120,height=72]{beamerposter}\n")).toBe("1.414 / 1");
+  });
+});
+
+describe("title page fields Beamer prints", () => {
+  const titlePage = (preamble: string) => {
+    const piece = walk(
+      project(deck("\\begin{frame}\\titlepage\\end{frame}", preamble)).content,
+    ).find((node) => node.attrs?.kind === "beamer");
+    return piece?.attrs?.sourceMeta;
+  };
+
+  it("reads only top-level declarations", () => {
+    expect(titlePage("\\title{Real}\n")).toMatchObject({ role: "titlepage", title: "Talk" });
+    expect(titlePage("\\subtitle[S]{Long}\n")).toMatchObject({ subtitle: "Long" });
+    expect(
+      titlePage("\\setbeamertemplate{footline}{\\insertshorttitle}\n% \\title{Commented}\n"),
+    ).toMatchObject({ role: "titlepage", title: "Talk" });
+  });
+
+  it("shows the source when a declaration may or may not run", () => {
+    for (const preamble of [
+      "\\title{Real}\n\\newcommand{\\x}{\\title{Bogus}}\n",
+      "\\AtBeginDocument{\\date{Late}}\n",
+      "\\def\\author#1{}\n",
+      "\\setbeamertemplate{title page}{Custom}\n",
+      "\\renewcommand{\\inserttitle}{Other}\n",
+    ])
+      expect(titlePage(preamble)).toEqual({ role: "setup" });
+  });
+
+  it("finds title page fields set in the document body", () => {
+    expect(latexTitlePageDeclared("\\title{Body}")).toBe(true);
+    expect(latexTitlePageDeclared("\\begin{frame}A \\date{X}\\end{frame}")).toBe(true);
+    expect(latexTitlePageDeclared("\\frametitle{X} \\insertdate")).toBe(false);
+    expect(latexTitlePageDeclared("% \\title{X}")).toBe(false);
   });
 });

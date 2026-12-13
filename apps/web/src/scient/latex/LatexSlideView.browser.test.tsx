@@ -291,6 +291,24 @@ it("lists in the contents only what the PDF lists", async () => {
   expect(source).toBe(input);
 });
 
+it("shows a title page's source when the body sets its fields", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = String.raw`\documentclass{beamer}
+\title{Real}
+\begin{document}
+\title{Body}
+\begin{frame}\titlepage\end{frame}
+\end{document}
+`;
+  await mount(_fixture, input);
+  const piece = _fixture.host.querySelector<HTMLElement>(
+    ".scient-latex-slide .scient-latex-beamer-piece",
+  )!;
+  await expect.poll(() => piece.textContent).toBe("\\titlepage");
+  expect(piece.querySelector(".scient-latex-slide-titlepage")).toBeNull();
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

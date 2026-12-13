@@ -15,6 +15,7 @@ import {
   isLatexSlideLayout,
   latexBeamerAtomParts,
   latexBeamerContents,
+  latexTitlePageDeclared,
   type LatexContentsBlock,
 } from "./latexBeamer";
 import "./latexSlides.css";
@@ -125,6 +126,42 @@ function SlideContents({ editor, raw }: Pick<NodeViewProps, "editor"> & { raw: s
   );
 }
 
+/** The title page fields, or the command's source when the document body sets one. */
+function SlideTitlePage({
+  editor,
+  raw,
+  meta,
+}: Pick<NodeViewProps, "editor"> & {
+  raw: string;
+  meta: Record<string, unknown>;
+}) {
+  const gt = useGT();
+  const declared = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      let found = false;
+      current?.state.doc.forEach((child) => {
+        if (!found && typeof child.attrs.raw === "string")
+          found = latexTitlePageDeclared(child.attrs.raw);
+      });
+      return found;
+    },
+  });
+  if (declared)
+    return <code className="scient-latex-beamer-source">{raw.trim().split(/\r?\n/u)[0]}</code>;
+  return (
+    <div className="scient-latex-slide-titlepage" aria-label={gt`Title page`}>
+      {(["title", "subtitle", "author", "institute", "date"] as const).map((field) =>
+        meta[field] ? (
+          <div key={field} data-field={field}>
+            <LatexProsePreview source={titlePageSource(meta[field])} editor={editor} />
+          </div>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
 /** Locked Beamer pieces: pause markers, the title page, contents and set-up commands. */
 export function LatexBeamerPieceView({ node, editor, selected }: NodeViewProps) {
   const gt = useGT();
@@ -140,15 +177,7 @@ export function LatexBeamerPieceView({ node, editor, selected }: NodeViewProps) 
       title={raw}
     >
       {role === "titlepage" ? (
-        <div className="scient-latex-slide-titlepage" aria-label={gt`Title page`}>
-          {(["title", "subtitle", "author", "institute", "date"] as const).map((field) =>
-            meta[field] ? (
-              <div key={field} data-field={field}>
-                <LatexProsePreview source={titlePageSource(meta[field])} editor={editor} />
-              </div>
-            ) : null,
-          )}
-        </div>
+        <SlideTitlePage editor={editor} raw={raw} meta={meta} />
       ) : role === "contents" ? (
         <SlideContents editor={editor} raw={raw} />
       ) : role === "pause" ? (
