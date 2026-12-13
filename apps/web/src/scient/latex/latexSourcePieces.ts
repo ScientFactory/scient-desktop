@@ -1,8 +1,9 @@
 import { Extension, type Editor } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
-import { NodeSelection, TextSelection, type EditorState } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, TextSelection, type EditorState } from "@tiptap/pm/state";
 import {
   isLatexBodyDefinition,
+  isLatexGuardedAtom,
   isLatexLockedAtom,
   LATEX_SOURCE_PIECE,
 } from "./latexVisualDocument";
@@ -75,11 +76,13 @@ export const LatexSourcePieceKeys = Extension.create({
         const chip =
           target instanceof HTMLElement ? target.querySelector("[data-source-piece-chip]") : null;
         chip?.dispatchEvent(new CustomEvent(LATEX_SOURCE_PIECE_EDIT_EVENT));
-        return chip !== null;
+        return true;
       }
-      if (!isLatexBodyDefinition(selection.node)) return false;
+      // A prose macro has no field: Enter shows its source, and never splits around it.
+      const guarded = isLatexGuardedAtom(selection.node);
+      if (!guarded && !isLatexBodyDefinition(selection.node)) return false;
       const target = this.editor.view.nodeDOM(selection.from);
-      if (!(target instanceof HTMLElement)) return false;
+      if (!(target instanceof HTMLElement)) return guarded;
       const box = target.getBoundingClientRect();
       target.dispatchEvent(
         new CustomEvent("scient-latex-reveal-source", {
@@ -90,5 +93,31 @@ export const LatexSourcePieceKeys = Extension.create({
       return true;
     };
     return { Backspace: select(-1), Delete: select(1), Enter: reveal };
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          handleDOMEvents: {
+            // Removal needs a fresh press: a held key never deletes the atom it selected,
+            // and a selected body definition is never deleted here.
+            keydown: (view, event) => {
+              if (event.key !== "Backspace" && event.key !== "Delete") return false;
+              const { selection } = view.state;
+              if (
+                !(selection instanceof NodeSelection) ||
+                !(
+                  isLatexBodyDefinition(selection.node) ||
+                  (event.repeat && isLatexLockedAtom(selection.node))
+                )
+              )
+                return false;
+              event.preventDefault();
+              return true;
+            },
+          },
+        },
+      }),
+    ];
   },
 });

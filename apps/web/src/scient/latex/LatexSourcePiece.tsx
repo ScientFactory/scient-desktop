@@ -27,6 +27,7 @@ export function LatexSourcePieceView({
   const raw = String(node.attrs.raw ?? "");
   const chip = useRef<HTMLSpanElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const selectedOnPress = useRef(false);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(raw);
   const dirty = draft !== raw;
@@ -89,8 +90,12 @@ export function LatexSourcePieceView({
         aria-haspopup="dialog"
         aria-expanded={open}
         data-dirty={dirty || undefined}
+        // The press that selects the chip does not also open it.
+        onPointerDown={() => {
+          selectedOnPress.current = selected;
+        }}
         onClick={() => {
-          if (selected) openSource();
+          if (selectedOnPress.current) openSource();
         }}
       >
         {raw.trim()}
