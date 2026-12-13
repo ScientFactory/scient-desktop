@@ -13,6 +13,7 @@ import {
   type NotebookEdit,
   type NotebookFold,
   type NotebookEditInput,
+  type NotebookEditResult,
   type NotebookOutputJson,
   type NotebookReadInput,
   type NotebookReadOutputInput,
@@ -876,7 +877,77 @@ export const makeNotebookStore = Effect.gen(function* () {
     } satisfies NotebookOutputJson;
   }, Effect.scoped);
 
+  /** Writes a File versions entry back exactly, over the bytes the notebook holds now. */
+  const restoreVersion = Effect.fn("NotebookStore.restoreVersion")(function* (
+    target: { readonly cwd: string; readonly relativePath: string },
+    current: Buffer,
+    versionId: string,
+  ) {
+    const history = yield* workspaceFileSystem
+      .listFileVersions(target)
+      .pipe(Effect.mapError((cause) => fail(describe(cause))));
+    const version = history.versions.find((entry) => entry.versionId === versionId);
+    if (!version) return yield* fail("This retained notebook version is unavailable.");
+    const { fileBytes, index } = yield* readNotebookFile(version.retainedPath, false);
+    if (bytesRevision(fileBytes) !== version.revision)
+      return yield* fail("This retained notebook version changed.");
+    yield* workspaceFileSystem
+      .writeBinaryFile({
+        ...target,
+        bytes: fileBytes,
+        expectedRevision: bytesRevision(current),
+        keepPreviousVersion: true,
+      })
+      .pipe(Effect.mapError((cause) => fail(describe(cause))));
+    return { fileBytes, index };
+  });
+
+  /**
+   * A notebook whose bytes are not UTF-8 never opens for editing, but File versions can still
+   * put another version back over it. Null when the file is UTF-8: the ordinary edit restores.
+   */
+  const restoreOverUnreadable = Effect.fn("NotebookStore.restoreOverUnreadable")(function* (
+    address: { readonly cwd: string; readonly path: string },
+    versionId: string,
+  ) {
+    const { absolutePath, relativePath } = yield* workspacePaths
+      .resolveRelativePathWithinRoot({ workspaceRoot: address.cwd, relativePath: address.path })
+      .pipe(Effect.mapError(() => fail("This notebook is outside the project.")));
+    const existing = notebooks.get(absolutePath);
+    const locked = existing === undefined ? opening.withPermits(1) : existing.lock.withPermits(1);
+    return yield* locked(
+      Effect.gen(function* () {
+        const current = yield* Effect.tryPromise({
+          try: () => NodeFSP.readFile(absolutePath),
+          catch: (cause) => fail(`This notebook could not be read: ${describe(cause)}`),
+        });
+        if (NodeBuffer.isUtf8(current)) return null;
+        if (freshRuns.has(absolutePath))
+          return yield* fail("Editing resumes when the fresh run finishes.");
+        if (existing !== undefined && existing.pending.length > 0)
+          return yield* fail("Save pending notebook changes before restoring a version.");
+        yield* restoreVersion({ cwd: address.cwd, relativePath }, current, versionId);
+        // The next look opens the restored bytes, and only if they are UTF-8.
+        notebooks.delete(absolutePath);
+        const restored: NotebookEditResult = {
+          revision: `${serverEpoch}.${(loads += 1)}.0`,
+          refused: [],
+        };
+        return restored;
+      }),
+    );
+  });
+
   const edit = Effect.fn("NotebookStore.edit")(function* (request: NotebookEditInput) {
+    const [only] = request.edits;
+    if (
+      request.edits.length === 1 &&
+      only?._tag === "restore-file-version" &&
+      isFileHistoryVersion(only.versionId)
+    ) {
+      const restored = yield* restoreOverUnreadable(request, only.versionId);
+      if (restored !== null) return restored;
+    }
     const notebook = yield* openFor(request);
     const outcome = yield* notebook.lock.withPermits(1)(
       Effect.gen(function* () {
@@ -904,23 +975,11 @@ export const makeNotebookStore = Effect.gen(function* () {
           if (notebook.pending.length > 0)
             return yield* fail("Save pending notebook changes before restoring a version.");
           yield* refresh(notebook);
-          const target = { cwd: notebook.cwd, relativePath: notebook.relativePath };
-          const history = yield* workspaceFileSystem
-            .listFileVersions(target)
-            .pipe(Effect.mapError((cause) => fail(describe(cause))));
-          const version = history.versions.find(({ versionId }) => versionId === restore.versionId);
-          if (!version) return yield* fail("This retained notebook version is unavailable.");
-          const { fileBytes, index } = yield* readNotebookFile(version.retainedPath, false);
-          if (bytesRevision(fileBytes) !== version.revision)
-            return yield* fail("This retained notebook version changed.");
-          yield* workspaceFileSystem
-            .writeBinaryFile({
-              ...target,
-              bytes: fileBytes,
-              expectedRevision: bytesRevision(notebook.fileBytes),
-              keepPreviousVersion: true,
-            })
-            .pipe(Effect.mapError((cause) => fail(describe(cause))));
+          const { fileBytes, index } = yield* restoreVersion(
+            { cwd: notebook.cwd, relativePath: notebook.relativePath },
+            notebook.fileBytes,
+            restore.versionId,
+          );
           // A version that is not UTF-8 keeps its exact bytes but is not edited: it leaves
           // memory, so the next look reads it as unreadable.
           if (!NodeBuffer.isUtf8(fileBytes)) {
