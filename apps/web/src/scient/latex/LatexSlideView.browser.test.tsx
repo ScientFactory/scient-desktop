@@ -384,6 +384,59 @@ it("types between two equal colour boxes side by side", async () => {
   await expect.poll(() => source).toBe(input.replace("{AX}", "{AX}Q"));
 });
 
+// Re-check R10: the whole run of typing that replaced a wrapper's text stays in it.
+it("keeps a typed word that replaced a wrapper's letter inside the wrapper", async () => {
+  for (const [wrapper, other] of [
+    ["\\textcolor{red}", ""],
+    ["\\colorbox{red}", ""],
+    ["\\only<2>", ""],
+    ["\\alert", ""],
+    ["\\colorbox{red}", "\\colorbox{red}{YB}"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A ${wrapper}{AX}${other} tail`);
+    const editor = await mount(_fixture, input);
+    const word = textRange(editor, "AX");
+    await select(editor, { from: word.from + 1, to: word.from + 2 });
+    await userEvent.keyboard("Word");
+    const typed = input.replace("{AX}", "{AWord}");
+    await expect.poll(() => source, { message: wrapper + other }).toBe(typed);
+    // Once the caret is placed again, typing at the wrapper's end goes after it.
+    await select(editor, word.from + 5);
+    await userEvent.keyboard("Q");
+    await expect
+      .poll(() => source, { message: wrapper + other })
+      .toBe(typed.replace("{AWord}", "{AWord}Q"));
+  }
+});
+
+// Re-check R9: plain text pasted over text inside a wrapper stays inside it.
+it("pastes plain text over a wrapper's text inside the wrapper", async () => {
+  for (const [wrapper, selected] of [
+    ["\\colorbox{red}", "AX"],
+    ["\\textcolor{red}", "AX"],
+    ["\\only<2>", "AX"],
+    ["\\alert", "AX"],
+    ["\\colorbox{red}", "X"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A ${wrapper}{AX} tail`);
+    const editor = await mount(_fixture, input);
+    const word = textRange(editor, "AX");
+    await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
+    const data = new DataTransfer();
+    data.setData("text/plain", "W");
+    editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect
+      .poll(() => source, { message: wrapper + selected })
+      .toBe(input.replace("{AX}", `{${"AX".slice(0, 2 - selected.length)}W}`));
+  }
+});
+
 /** Focus is deferred: keys go only once the editor has it, with this selection. */
 async function select(editor: Editor, range: number | { from: number; to: number }) {
   editor.chain().focus().setTextSelection(range).run();
