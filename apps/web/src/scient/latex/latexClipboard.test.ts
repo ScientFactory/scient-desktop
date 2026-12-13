@@ -179,4 +179,19 @@ describe("pasted LaTeX", () => {
     expect(latexClipboardContent("plain words", setup)).toBeNull();
     expect(latexClipboardContent("costs $5", setup)).toBeNull();
   });
+
+  it("pastes text from elsewhere as typed unless it holds a complete formula", () => {
+    // The review's probe: the percent sign started a comment and hid the rest.
+    expect(latexClipboardContent("Save 10% on $50", setup, true)).toBeNull();
+    expect(latexClipboardContent("From $5 to $10", setup, true)).toBeNull();
+    expect(latexClipboardContent("Area $x^2$ here", setup, true)).toEqual([
+      expect.objectContaining({ type: "paragraph" }),
+    ]);
+  });
+
+  it("refuses LaTeX whose bytes it would not write back as they are", () => {
+    // The review's probe: the comment was dropped, the spaces collapsed and \textit respelled.
+    expect(latexClipboardContent("A  \\textit{kept} % comment\nB.", setup)).toBe("source");
+    expect(latexClipboardContent("Save 10% on $50", setup)).toBe("source");
+  });
 });

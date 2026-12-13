@@ -55,21 +55,30 @@ function protectedSourceNode(
   );
 }
 
+/** `$…$` as TeX would read it in typed prose: no space inside either dollar, no digit after. */
+const COMPLETE_FORMULA = /(?<!\\)\$(?=\S)(?:[^$\\]|\\.)*?(?<=\S)\$(?!\d)/u;
+
 /**
- * Pasted LaTeX, read the way the destination document reads it. Text without a command or
- * formula is ordinary text (null). LaTeX Visual cannot insert, because it holds source only
- * an explicit edit may write (a piece, a definition, a box, a layout switch or a block Visual
- * keeps as source), is refused ("source") instead of being pasted as escaped text.
+ * Pasted LaTeX as the destination reads it; null for ordinary text, including `plainText` (not
+ * LaTeX) with no backslash or complete formula. Refused ("source") unless every byte would be
+ * written back as it is and nothing in it needs an explicit edit (a piece, a definition, a box,
+ * a layout switch or a block Visual keeps as source).
  */
 export function latexClipboardContent(
   source: string,
   setupSource: string,
+  plainText = false,
 ): JSONContent[] | "source" | null {
   if (!/[\\$]/u.test(source)) return null;
+  if (plainText && !source.includes("\\") && !COMPLETE_FORMULA.test(source)) return null;
   const parsed = projectLatexVisualDocument(source, 0, setupSource);
   const blocks = parsed.content.content ?? [];
   if (parsed.rawBlocks > 0 || blocks.some(holdsProtectedSource))
     return /\\/u.test(source) ? "source" : null;
+  const written = blocks.map((node) =>
+    node.type === "heading" ? latexAuthoredHeadingSource(node) : serializeLatexVisualBlock(node),
+  );
+  if (written.join("\n\n") !== source.replace(/\r\n/gu, "\n")) return "source";
   return blocks.map((node) => ({ ...node, attrs: { ...node.attrs, sourceId: null } }));
 }
 

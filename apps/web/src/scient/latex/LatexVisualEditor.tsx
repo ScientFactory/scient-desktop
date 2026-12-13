@@ -7974,9 +7974,13 @@ function LatexVisualEditorReady(
         if (!source) return false;
         const editor = editorRef.current;
         if (!editor) return false;
+        // Neither LaTeX nor a copy from Visual: text from elsewhere.
+        const plainText =
+          !event.clipboardData?.getData("application/x-latex") &&
+          !event.clipboardData?.getData("text/html").includes("data-pm-slice");
         const pasted = latexMathClipboardSource(source);
         if (!pasted) {
-          const blocks = latexClipboardContent(source, currentSetupSource.current);
+          const blocks = latexClipboardContent(source, currentSetupSource.current, plainText);
           if (blocks === "source") {
             event.preventDefault();
             setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);

@@ -244,6 +244,29 @@ it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock"
   await expect.poll(() => source).toContain("Aplain");
 });
 
+it("pastes text from elsewhere as typed and refuses LaTeX it would respell", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(_fixture, "Alpha.");
+  const original = source;
+  const paste = (text: string, type = "text/plain") => {
+    editor.commands.setTextSelection(2);
+    const transfer = new DataTransfer();
+    transfer.setData(type, text);
+    clipboard(editor, "paste", transfer);
+  };
+  // The review's probe: the comment and spacing would be lost.
+  paste("A  \\textit{kept} % comment\nB.", "application/x-latex");
+  await expect
+    .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+    .toBeVisible();
+  expect(source).toBe(original);
+  // The review's probe: the percent sign once hid the rest of the text.
+  paste("Save 10% on $50");
+  await expect.poll(() => source).toBe(original.replace("Alpha.", "ASave 10\\% on \\$50lpha."));
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();
