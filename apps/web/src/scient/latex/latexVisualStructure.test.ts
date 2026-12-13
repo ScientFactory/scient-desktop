@@ -22,7 +22,8 @@ function blocks(source: string): JSONContent[] {
 /** Applies `action` to the projection and returns the accepted source, or null when refused. */
 function edit(source: string, action: (doc: JSONContent) => void, index = 0) {
   const projection = projectLatexVisualDocument(source);
-  const doc = structuredClone(projection.content);
+  // The editor's document shares no objects with the projection's retained source.
+  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
   // A no-change save is byte-identical.
   expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
     source,
@@ -137,5 +138,75 @@ describe("headings", () => {
         document(body.replace("Next text.", "Next text.X")),
       );
     });
+  });
+});
+
+describe("lists", () => {
+  it("opens itemize and enumerate items with their own labels and keeps the labels", () => {
+    for (const environment of ["itemize", "enumerate"]) {
+      bothEndings(
+        `\\begin{${environment}}\n\\item[(a)] Alpha\n\\item[\\textbf{!}]  Beta~3--5\n\\item Gamma\n\\end{${environment}}`,
+        (body) => {
+          const source = document(body);
+          const [list] = blocks(source);
+          expect(list?.type).toBe(environment === "itemize" ? "bulletList" : "orderedList");
+          expect(list?.content?.map((item) => item.attrs?.sourceMeta?.itemLabel ?? null)).toEqual([
+            "(a)",
+            "!",
+            null,
+          ]);
+          expect(edit(source, append("Beta", "X"))).toBe(document(body.replace("Beta", "BetaX")));
+          expect(edit(source, append("Alpha", "X"))).toBe(
+            document(body.replace("Alpha", "AlphaX")),
+          );
+        },
+      );
+    }
+  });
+
+  it("keeps comments after, between and before items where they are", () => {
+    for (const body of [
+      "\\begin{itemize}\n\\item Alpha % original\n\\item Beta\n\\end{itemize}",
+      "\\begin{itemize}\n\\item Alpha\n% between\n\\item Beta\n\\end{itemize}",
+      "\\begin{itemize}\n% \\item hidden\n\\item Alpha\n\\item Beta % last\n\\end{itemize}",
+      "\\begin{enumerate}\n\n  \\item Alpha\n\n    \\item[b)] Beta\n% \\item Fake\n\\end{enumerate}",
+    ]) {
+      bothEndings(body, (body) => {
+        const source = document(body);
+        const [list] = blocks(source);
+        expect(list?.type, body).toMatch(/List$/u);
+        expect(list?.content).toHaveLength(2);
+        expect(edit(source, append("Beta", "X"))).toBe(document(body.replace("Beta", "BetaX")));
+        expect(edit(source, append("Alpha", "X"))).toBe(document(body.replace("Alpha", "AlphaX")));
+      });
+    }
+  });
+
+  it("opens lists inside list items, quotes and theorem bodies", () => {
+    const theorem = "\\usepackage{amsthm}\n\\newtheorem{theorem}{Theorem}";
+    for (const [body, preamble] of [
+      [
+        "\\begin{itemize}\n\\item Alpha\n\\begin{enumerate}\n\\item[i.] Beta\n\\end{enumerate}\n\\end{itemize}",
+        "",
+      ],
+      ["\\begin{quote}\n\\begin{itemize}\n\\item[--] Beta % c\n\\end{itemize}\n\\end{quote}", ""],
+      [
+        "\\begin{theorem}\nT\n\\begin{itemize}\n\\item Beta\n\\end{itemize}\n\\end{theorem}",
+        theorem,
+      ],
+    ] as const) {
+      const source = document(body, preamble);
+      expect(blocks(source)[0]?.type, body).not.toBe("latexRawBlock");
+      expect(edit(source, append("Beta", "X"))).toBe(
+        document(body.replace("Beta", "BetaX"), preamble),
+      );
+    }
+  });
+
+  it("leaves a labelled, commented list byte-identical when the next paragraph changes", () => {
+    const body = "\\begin{itemize}\n\\item[a)] Alpha % c\n\\end{itemize}\n\nNext.";
+    expect(edit(document(body), append("Next.", "X"), 1)).toBe(
+      document(body.replace("Next.", "Next.X")),
+    );
   });
 });

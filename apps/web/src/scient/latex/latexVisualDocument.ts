@@ -1193,10 +1193,14 @@ function parseList(
   const close = source.lastIndexOf(closing);
   if (close < bodyFrom || source.slice(close + closing.length).trim() !== "") return null;
   const body = source.slice(bodyFrom, close);
-  const matches: { index: number; length: number }[] = [];
+  const matches: { index: number; length: number; label: string | null }[] = [];
   for (let cursor = 0; cursor < body.length; cursor++) {
-    if (body[cursor] === "%") return null;
-    if (body[cursor] === "{") {
+    if (body[cursor] === "%") {
+      // Comments stay with the item they follow; a commented \item is not an item.
+      const newline = body.indexOf("\n", cursor);
+      if (newline < 0) break;
+      cursor = newline;
+    } else if (body[cursor] === "{") {
       const close = closingBrace(body, cursor);
       if (close === null) return null;
       cursor = close;
@@ -1207,14 +1211,22 @@ function parseList(
     } else if (body[cursor] === "\\") {
       const item = /^\\item(?![a-zA-Z])\s*/u.exec(body.slice(cursor));
       if (item) {
-        if (body[cursor + item[0].length] === "[") return null;
-        matches.push({ index: cursor, length: item[0].length });
-        cursor += item[0].length - 1;
+        let length = item[0].length;
+        let label: string | null = null;
+        if (body[cursor + length] === "[") {
+          // A custom marker keeps its authored bytes in the item's prefix.
+          const argument = optionalArgumentRange(body, cursor + length);
+          if (!argument || hasLatexComment(argument.source)) return null;
+          label = argument.source;
+          length = argument.end - cursor + /^\s*/u.exec(body.slice(argument.end))![0].length;
+        }
+        matches.push({ index: cursor, length, label });
+        cursor += length - 1;
       } else cursor++;
     }
   }
   if (matches.length === 0) return null;
-  if (body.slice(0, matches[0]!.index).trim()) return null;
+  if (withoutVisualComments(body.slice(0, matches[0]!.index)).trim()) return null;
   const items: JSONContent[] = [];
   const itemRanges: LatexListItemSource[] = [];
   for (let index = 0; index < matches.length; index++) {
@@ -1233,9 +1245,15 @@ function parseList(
       blocks: projected.blocks,
     };
     itemRanges.push(range);
+    const label = matches[index]!.label;
     items.push({
       type: "listItem",
-      attrs: { sourceMeta: { from: range.from } },
+      attrs: {
+        sourceMeta: {
+          from: range.from,
+          ...(label === null ? {} : { itemLabel: latexItemLabelText(label) }),
+        },
+      },
       content: projected.content.content ?? [],
     });
   }
@@ -1255,6 +1273,17 @@ function parseList(
     },
     content: items,
   };
+}
+
+/** The marker text of `\item[label]`, as plain text for the list marker. */
+function latexItemLabelText(label: string): string {
+  const text = metadataText(label);
+  if (text !== null) return text;
+  return label
+    .replace(/\\(?:ref|eqref|cref|Cref|autoref)\{[^{}]*\}/gu, "??")
+    .replace(/\\[A-Za-z@]+\*?/gu, "")
+    .replace(/[{}$_^~]/gu, (character) => (character === "~" ? "\u00a0" : ""))
+    .trim();
 }
 
 export interface LatexVisualMathAttributes {

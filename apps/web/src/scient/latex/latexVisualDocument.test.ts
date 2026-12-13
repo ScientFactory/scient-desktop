@@ -925,17 +925,12 @@ describe("owned native source operations", () => {
   });
 
   it.each(["\\item[Custom] Label", "\\item First % native comment\n"] as const)(
-    "keeps unsupported list syntax source-owned: %s",
+    "opens custom item labels and item comments as an editable list: %s",
     (item) => {
       const source = document(`\\begin{itemize}\n${item}\n\\end{itemize}`);
       const projection = projectLatexVisualDocument(source);
-      expect(projection.rawBlocks).toBe(1);
-      expect(
-        applyLatexVisualDocumentChange(source, projection, {
-          type: "doc",
-          content: [paragraph("replacement")],
-        }),
-      ).toBeNull();
+      expect(projection.rawBlocks).toBe(0);
+      expect(projection.content.content![0]!.type).toBe("bulletList");
     },
   );
 

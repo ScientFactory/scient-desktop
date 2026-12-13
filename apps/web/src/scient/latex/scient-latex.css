@@ -1071,6 +1071,13 @@ tr[data-latex-longtable-band] {
   content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
     var(--scient-latex-list-suffix) " ";
 }
+.scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label] {
+  /* LaTeX does not step the counter for an item with its own label. */
+  counter-increment: list-item 0;
+}
+.scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label]::marker {
+  content: attr(data-latex-item-label) " ";
+}
 .scient-latex-visual-document li p {
   margin: 0;
 }

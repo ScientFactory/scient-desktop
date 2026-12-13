@@ -453,8 +453,21 @@ const LatexSourceAttributes = Extension.create({
         },
       },
       {
-        types: ["bulletList", "orderedList", "listItem"],
+        types: ["bulletList", "orderedList"],
         attributes: { sourceMeta: { default: null, rendered: false } },
+      },
+      {
+        types: ["listItem"],
+        attributes: {
+          sourceMeta: {
+            default: null,
+            // \item[label] shows its authored marker instead of a bullet or number.
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const label = (attributes.sourceMeta as { itemLabel?: unknown } | null)?.itemLabel;
+              return typeof label === "string" ? { "data-latex-item-label": label } : {};
+            },
+          },
+        },
       },
       {
         types: ["orderedList", "bulletList"],
