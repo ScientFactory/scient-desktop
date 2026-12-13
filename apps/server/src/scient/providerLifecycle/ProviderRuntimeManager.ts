@@ -572,10 +572,12 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     provider: ProviderDriverKind,
     target: ProviderInstanceId,
     scope: Scope.Scope,
+    // Instances this change has already restarted: their sessions are on the new runtime.
+    switched: ReadonlySet<ProviderInstanceId> = new Set(),
   ) {
-    const instanceIds = (yield* affectedRuntimeInstances(provider, target)).map(
-      (candidate) => candidate.instanceId,
-    );
+    const instanceIds = (yield* affectedRuntimeInstances(provider, target))
+      .map((candidate) => candidate.instanceId)
+      .filter((instanceId) => !switched.has(instanceId));
     const hold = yield* Scope.fork(scope);
     return yield* Effect.gen(function* () {
       const held = yield* installationGate
@@ -605,6 +607,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
       readonly scope: Scope.Scope;
       readonly onFirstWait: Effect.Effect<void>;
       readonly reservation?: SwitchReservation;
+      readonly switched?: ReadonlySet<ProviderInstanceId>;
     }) {
       const state = { waiting: false };
       const beginWaiting = Effect.suspend(() => {
@@ -619,7 +622,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         const reserved =
           !state.waiting || input.reservation === undefined || (yield* input.reservation.reserve);
         const held = reserved
-          ? yield* tryEnterSwitch(input.provider, input.instanceId, input.scope)
+          ? yield* tryEnterSwitch(input.provider, input.instanceId, input.scope, input.switched)
           : undefined;
         if (held) return held;
         // Work or another setup step got there first; wait for it like any other.
@@ -638,6 +641,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         instanceId: ProviderInstanceId,
       ) => Effect.Effect<void, ProviderSessionManagerV2Error | { readonly message: string }> = () =>
         Effect.void,
+      afterInstance: (instanceId: ProviderInstanceId) => void = () => undefined,
     ) {
       const providers = yield* affectedRuntimeInstances(provider, target);
       const refreshCauses = yield* Effect.forEach(
@@ -651,6 +655,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             yield* beforeInstance(candidate.instanceId);
             yield* providerSessions.closeInstance(candidate.instanceId);
             yield* providerRegistry.reloadInstanceStrict(candidate.instanceId);
+            afterInstance(candidate.instanceId);
             const actions = yield* providerRegistry.getProviderManagedRuntimeActionsForInstance(
               candidate.instanceId,
             );
@@ -921,6 +926,8 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     const switchScope = yield* Scope.make();
     // The hold on new sessions; null while the switch does not hold the provider.
     const switchHeld = yield* Ref.make<SwitchHold | null>(null);
+    // Instances already restarted on the new runtime. A hold taken again leaves them alone.
+    const switchedInstances = new Set<ProviderInstanceId>();
     const enterSwitch = Effect.fn("ProviderRuntimeManager.enterSwitch")(function* (
       onFirstWait: Effect.Effect<void>,
       waitReservation?: SwitchReservation,
@@ -931,6 +938,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         instanceId: input.instanceId,
         scope: hold,
         onFirstWait,
+        switched: switchedInstances,
         ...(waitReservation ? { reservation: waitReservation } : {}),
       });
       yield* Ref.set(switchHeld, {
@@ -1098,6 +1106,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
               target.provider,
               input.instanceId,
               holdForReload,
+              (instanceId) => switchedInstances.add(instanceId),
             ).pipe(Effect.result);
             if (reconciliation._tag === "Failure") {
               // The new runtime is already active; only restarting its sessions failed.

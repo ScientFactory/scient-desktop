@@ -1075,7 +1075,11 @@ describe("ProviderRuntimeManager", () => {
         providersRef,
         (providers) => providers[0]?.connection?.runtime?.operation?.status === "succeeded",
       );
-      assert.include(yield* Ref.get(closedInstancesRef), SECOND_INSTANCE);
+      const closed = yield* Ref.get(closedInstancesRef);
+      assert.include(closed, SECOND_INSTANCE);
+      // The first instance was already restarted, so taking the hold again leaves its new
+      // sessions open: one close for the switch and one for its reload, no third.
+      assert.strictEqual(closed.filter((instanceId) => instanceId === INSTANCE).length, 2);
     }),
   );
 
