@@ -11753,14 +11753,25 @@ function blockLockedSpans(
   return offsets && atoms.map((atom, index) => lockedSpan(atom, block.from + offsets[index]!));
 }
 
+/** Notes and Beamer pieces in document order: no edit may drop, move or change one. */
+function retainedPieces(node: JSONContent): JSONContent[] {
+  return node.type === "latexInlineCommand" && isLatexRetainedPiece(node)
+    ? [node]
+    : (node.content ?? []).flatMap(retainedPieces);
+}
+
 /**
- * Every whole copy of the bytes of the block's locked atoms: what stays locked when the
- * atoms cannot be told from equal bytes elsewhere in the block. Null when a copy is missing.
+ * Every whole copy of the bytes of the block's locked atoms, or of the pieces `held` finds:
+ * what stays locked when they cannot be told from equal bytes elsewhere in the block. Null
+ * when a copy is missing.
  */
-function blockCopySpans(block: LatexVisualSourceBlock): LatexLockedSpan[] | null {
+function blockCopySpans(
+  block: LatexVisualSourceBlock,
+  held: (node: JSONContent) => JSONContent[],
+): LatexLockedSpan[] | null {
   const masked = maskLatexSource(block.source, { literals: true });
   const atoms = new Map<string, JSONContent[]>();
-  for (const atom of lockedAtoms(block.sourceNode ?? block.node)) {
+  for (const atom of held(block.sourceNode ?? block.node)) {
     const raw = String(atom.attrs?.raw ?? "");
     atoms.set(raw, [...(atoms.get(raw) ?? []), atom]);
   }
@@ -11787,7 +11798,10 @@ function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
       definitions += `${block.source}\u0000`;
       return [whole];
     }
-    return blockLockedSpans(block, setups[index]!, definitions) ?? blockCopySpans(block) ?? [whole];
+    return (
+      blockLockedSpans(block, setups[index]!, definitions) ??
+      blockCopySpans(block, lockedAtoms) ?? [whole]
+    );
   });
 }
 
@@ -11872,7 +11886,8 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
 
 /**
  * Whether a source edit made by a Visual command elsewhere in the document (such as a
- * label rename) leaves locked atoms, body definitions and source blocks untouched.
+ * label rename) or by recovered work leaves locked atoms, notes, body definitions and
+ * source blocks untouched.
  */
 export function latexSourceEditKeepsLocks(
   projection: LatexVisualDocument,
@@ -11882,11 +11897,11 @@ export function latexSourceEditKeepsLocks(
     projection = projectLatexVisualDocument(edit.source, 0, projection.setup ?? edit.source);
   const spans = [
     ...lockedSourceSpans(projection),
-    ...projection.blocks.flatMap((block) =>
-      block.editable
-        ? []
-        : [{ from: block.from, to: block.to, raw: block.source, word: false, open: [] }],
-    ),
+    ...projection.blocks.flatMap((block) => {
+      const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: [] };
+      // Typing keeps notes in their order and place; here only their bytes can tell.
+      return block.editable ? (blockCopySpans(block, retainedPieces) ?? [whole]) : [whole];
+    }),
   ];
   return keepsLockedSpans(
     spans,

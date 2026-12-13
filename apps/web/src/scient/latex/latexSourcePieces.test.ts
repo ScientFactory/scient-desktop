@@ -163,6 +163,36 @@ See \cref{sec:a} and \todo{x}.`);
     );
   });
 
+  it("never lets a whole-file edit swap or change a locked note", () => {
+    /** The one patch recovered work writes: from the first to the last changed byte. */
+    const keeps = (body: string, changed: string) => {
+      const original = document(body);
+      const next = document(changed);
+      let start = 0;
+      while (original[start] === next[start]) start++;
+      let end = 0;
+      while (end < original.length - start && original.at(-1 - end) === next.at(-1 - end)) end++;
+      const patch = {
+        start,
+        end: original.length - end,
+        expected: original.slice(start, original.length - end),
+        replacement: next.slice(start, next.length - end),
+      };
+      return latexSourceEditKeepsLocks(projectLatexVisualDocument(original), {
+        source: original,
+        patches: [patch],
+      });
+    };
+    // The review's probes.
+    const marks = String.raw`A\footnotemark[3] B\footnotemark[4] C`;
+    expect(keeps(marks, String.raw`A\footnotemark[4] B\footnotemark[3] C`)).toBe(false);
+    expect(keeps(String.raw`A\marginpar{R} B`, String.raw`A\marginpar{S} B`)).toBe(false);
+    expect(keeps(String.raw`A\footnotetext{R} B`, String.raw`A\footnotetext{S} B`)).toBe(false);
+    // Text around a note is ordinary.
+    expect(keeps(String.raw`A\marginpar{R} B`, String.raw`ZA\marginpar{R} B`)).toBe(true);
+    expect(keeps(marks, String.raw`A\footnotemark[3] Bee\footnotemark[4] C`)).toBe(true);
+  });
+
   it("tells identical pieces apart by position", () => {
     const original = document(String.raw`One \todo{x} two \todo{x} three.`);
     const projection = projectLatexVisualDocument(original);
