@@ -1319,7 +1319,9 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
   status: Schema.Literals(["starting", "ready", "running", "waiting", "stopped", "error"]),
-  cwd: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — the session's folder as given: `feature ` and `feature` differ.
+  cwd: NonBlankString,
+  // SCIENT-FORK:END
   model: Schema.NullOr(TrimmedNonEmptyString),
   capabilities: OrchestrationV2ProviderCapabilities,
   extensionStatuses: Schema.optional(
@@ -1441,10 +1443,14 @@ export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2Pending
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   /** Driver-validated continuation state; a native id alone does not grant resume authority. */
   resumeCursor: Schema.optional(Schema.Unknown),
-  cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),
+  // SCIENT-FORK:START — resume finds a session by its literal folder.
+  cursorStoreCwd: Schema.optional(NonBlankString),
+  // SCIENT-FORK:END
   modelSelection: Schema.optional(ModelSelection),
   /** Last bound native workspace; a pooled session's cwd belongs to its opening thread. */
-  cwd: Schema.optional(TrimmedNonEmptyString),
+  // SCIENT-FORK:START — resume finds a session by its literal folder.
+  cwd: Schema.optional(NonBlankString),
+  // SCIENT-FORK:END
   title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   updatedAt: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   itemIdentityVersion: Schema.optional(Schema.Literal(2)),
