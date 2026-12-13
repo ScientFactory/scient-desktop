@@ -83,7 +83,7 @@ export interface LatexBeamerHooks {
   readonly signature: (node: JSONContent) => string;
 }
 
-/** Theorem-like environments the Beamer class declares unless given `notheorems`. */
+/** Theorem-like environments the Beamer class declares unless given `notheorems` or `noamsthm`. */
 const BEAMER_STATEMENTS = [
   "theorem",
   "corollary",
@@ -420,10 +420,11 @@ export function latexBeamerSetup(
           : "beamer",
     frames,
     titlePage,
+    // `noamsthm` leaves out amsthm, so theorems and proof; `notheorems` only the theorems.
     statements: new Set(
-      beamerClass && !classOptions.includes("notheorems")
-        ? [...BEAMER_STATEMENTS, ...(classOptions.includes("noamsthm") ? [] : ["proof"])]
-        : [],
+      !beamerClass || classOptions.includes("noamsthm")
+        ? []
+        : [...(classOptions.includes("notheorems") ? [] : BEAMER_STATEMENTS), "proof"],
     ),
     redefined: redefinedNames(masked),
   };

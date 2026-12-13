@@ -975,3 +975,35 @@ describe("item specifications", () => {
     expect(added).toBe(source.replace("  \\item<3-> Last\n", "  \\item<3-> Last\n\\item More\n"));
   });
 });
+
+describe("statements the class options leave out", () => {
+  const statement = (environment: string) => {
+    const article = `\\documentclass{article}\n\\usepackage{amsthm}\n\\newtheorem{${environment}}{X}\n\\begin{document}\n\\begin{${environment}}\nClaim.\n\\end{${environment}}\n\\end{document}\n`;
+    const node = project(article).content.content!.find(
+      (item) => item.attrs?.environment === environment,
+    )!;
+    return { ...node, attrs: { ...node.attrs, sourceId: null } };
+  };
+  const append = (source: string, environment: string, inFrame = false) =>
+    save(source, (content) => {
+      const target = inFrame
+        ? walk(content).find((node) => node.attrs?.layout?.kind === "slide")!
+        : content;
+      target.content!.push(statement(environment));
+    });
+
+  it("declares a theorem when noamsthm leaves out the class's own", () => {
+    const source = deck("Hello", "", "[noamsthm]");
+    const changed = append(source, "theorem");
+    expect(changed).toContain("\\begin{theorem}\nClaim.\n\\end{theorem}");
+    expect(changed).toContain("\\newtheorem{theorem}{Theorem}");
+  });
+
+  it("uses the class's proof when notheorems keeps it", () => {
+    const source = deck("\\begin{frame}{P}\nIntro.\n\\end{frame}", "", "[notheorems]");
+    const changed = append(source, "proof", true);
+    expect(changed).toBe(
+      source.replace("Intro.\n", "Intro.\n\n\\begin{proof}\nClaim.\n\\end{proof}\n"),
+    );
+  });
+});
