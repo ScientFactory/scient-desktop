@@ -312,6 +312,44 @@ it("pastes text from elsewhere as typed and LaTeX it would respell as written", 
     );
 });
 
+it("pastes another app's link, table and spaces with their structure", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(
+    _fixture,
+    "Alpha has several words.\n\n\\begin{itemize}\n\\item Item.\n\\end{itemize}",
+  );
+  const original = source;
+  const paste = (at: number, plain: string, html: string) => {
+    editor.commands.setTextSelection(at);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", plain);
+    transfer.setData("text/html", html);
+    clipboard(editor, "paste", transfer);
+  };
+  // The review's probes: the address and the space before "see" were lost.
+  paste(18, " see link here", ' see <a href="https://x.org/a%20b">link</a> here');
+  const linked = original.replace(
+    "several words.",
+    "several see \\href{https://x.org/a\\%20b}{link} here words.",
+  );
+  await expect.poll(() => source).toBe(linked);
+  // A table was run together as "abcd": in a list item its rows are lines, cells apart.
+  const table = "<table><tr><td>a</td><td>b &amp; c</td></tr><tr><td>d</td><td>e</td></tr></table>";
+  // After "Item.": past the list, item and paragraph openings.
+  paste(editor.state.doc.child(0).nodeSize + 3 + "Item.".length, "a\tb & c\nd\te", table);
+  const lines = linked.replace("Item.", "Item.a b \\& c\n\nd e");
+  await expect.poll(() => source).not.toBe(linked);
+  expect(source).toBe(lines);
+  // In a paragraph it is a table, as Insert › Table writes one.
+  paste(2, "a\tb & c\nd\te", table);
+  await expect.poll(() => source).not.toBe(lines);
+  expect(source).toContain(
+    "\\begin{tabular}{|l|l|}\n\\hline\na & b \\& c \\\\\n\\hline\nd & e \\\\\n\\hline\n\\end{tabular}",
+  );
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

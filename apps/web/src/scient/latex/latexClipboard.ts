@@ -1,7 +1,9 @@
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import type { Fragment, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { latexHrefNode } from "./latexInsertion";
 import {
+  escapeText,
   isLatexBodyDefinition,
   isLatexGuardedAtom,
   isLatexRetainedPiece,
@@ -134,6 +136,59 @@ export function latexExactPasteEdit(
   return latexVisualNodeSignature(read.content) === latexVisualNodeSignature(expected)
     ? edit
     : null;
+}
+
+const pastedText = (element: Element) => (element.textContent ?? "").replace(/\s+/gu, " ").trim();
+
+/** HTML from another app with each web or mail link as the link Insert › Link writes. */
+export function latexPastedLinksHtml(html: string): string {
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const links = [...page.querySelectorAll("a[href]")].filter(
+    (link) => /^(?:https?|ftp|mailto):/iu.test(link.getAttribute("href")!) && pastedText(link),
+  );
+  if (!links.length) return html;
+  for (const link of links) {
+    const node = latexHrefNode(link.getAttribute("href")!, escapeText(pastedText(link)));
+    const span = page.createElement("span");
+    span.setAttribute("data-latex-command", "");
+    for (const [name, value] of Object.entries(node.attrs!)) span.setAttribute(name, value);
+    link.replaceWith(span);
+  }
+  return page.body.innerHTML;
+}
+
+/** The text of each cell, by row, when HTML from another app is one table and nothing else. */
+export function latexPastedTableCells(html: string): string[][] | null {
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const tables = page.querySelectorAll("table");
+  const table = tables[0];
+  if (tables.length !== 1 || pastedText(page.body) !== pastedText(table!)) return null;
+  const rows = [...table!.rows].map((row) => [...row.cells].map(pastedText));
+  const columns = Math.max(0, ...rows.map((row) => row.length));
+  if (!columns) return null;
+  return rows.map((row) => [...row, ...Array.from({ length: columns - row.length }, () => "")]);
+}
+
+/** `slice` with the spaces its pasted text began or ended with, which parsing HTML drops. */
+export function latexPastedSliceWithSpaces(slice: Slice, lead: string, trail: string): Slice {
+  const edge = (fragment: Fragment, depth: number, text: string, end: boolean): Fragment => {
+    const index = end ? fragment.childCount - 1 : 0;
+    const child = fragment.maybeChild(index);
+    if (!text || !child) return fragment;
+    if (depth > 0)
+      return fragment.replaceChild(index, child.copy(edge(child.content, depth - 1, text, end)));
+    if (!child.isInline || (child.isText && (end ? /\s$/u : /^\s/u).test(child.text!)))
+      return fragment;
+    const space = child.type.schema.text(text);
+    return end ? fragment.addToEnd(space) : fragment.addToStart(space);
+  };
+  const content = edge(
+    edge(slice.content, slice.openStart, lead, false),
+    slice.openEnd,
+    trail,
+    true,
+  );
+  return new Slice(content, slice.openStart, slice.openEnd);
 }
 
 function holdsProtectedSource(node: JSONContent): boolean {

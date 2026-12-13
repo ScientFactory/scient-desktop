@@ -7996,19 +7996,20 @@ function canonicalTableBody(
 
 export type LatexVisualTablePreset = "plain" | "booktabs" | "grid" | "stretch";
 
+/** An empty table, or one holding `cells` (LaTeX, one row each) with no header row. */
 export function latexVisualTableSource(
   rowCount: number,
   columnCount: number,
   preset: LatexVisualTablePreset,
+  cells?: readonly (readonly string[])[],
 ): string {
   const safeRows = Math.max(1, Math.min(20, Math.trunc(rowCount)));
   const safeColumns = Math.max(1, Math.min(12, Math.trunc(columnCount)));
-  const rows = Array.from({ length: safeRows }, () =>
-    Array.from({ length: safeColumns }, () => ""),
-  );
+  const rows =
+    cells ?? Array.from({ length: safeRows }, () => Array.from({ length: safeColumns }, () => ""));
   const kind = preset === "stretch" ? "stretch" : "fixed";
   const style = preset === "stretch" ? "booktabs" : preset;
-  const alignments = Array.from({ length: safeColumns }, () => "left" as const);
+  const alignments = Array.from({ length: rows[0]!.length }, () => "left" as const);
   const columnSpec = canonicalTableColumnSpec(alignments, kind, style);
   const environment = kind === "stretch" ? "tabularx" : "tabular";
   const opening =
@@ -8019,7 +8020,7 @@ export function latexVisualTableSource(
     "\\begin{table}[htbp]",
     "\\centering",
     opening,
-    canonicalTableBody(rows, style, true, "\n").trim(),
+    canonicalTableBody(rows, style, !cells, "\n").trim(),
     `\\end{${environment}}`,
     "\\end{table}",
   ].join("\n");

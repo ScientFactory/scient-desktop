@@ -12,6 +12,9 @@ import {
   latexExactPasteEdit,
   latexMathClipboardSource,
   latexMathNodeSource,
+  latexPastedLinksHtml,
+  latexPastedSliceWithSpaces,
+  latexPastedTableCells,
   latexSelectedBlocksSource,
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
@@ -422,7 +425,7 @@ import {
   editLatexObjectSource,
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
-import { insertLatexBlock } from "./latexInsertion";
+import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -8129,10 +8132,53 @@ function LatexVisualEditorReady(
           return true;
         },
       },
-      handlePaste(view, event) {
+      // A link from another app keeps its address.
+      transformPastedHTML: (html) =>
+        html.includes("data-pm-slice") ? html : latexPastedLinksHtml(html),
+      handlePaste(view, event, slice) {
         if (!view.editable) return false;
         if (handleImageTransfer(view, event.clipboardData)) {
           event.preventDefault();
+          return true;
+        }
+        const html = event.clipboardData?.getData("text/html") ?? "";
+        const cells =
+          html.includes("data-pm-slice") || event.clipboardData?.getData("application/x-latex")
+            ? null
+            : latexPastedTableCells(html);
+        const editor = editorRef.current;
+        if (cells && editor) {
+          event.preventDefault();
+          // A table goes where Insert › Table puts one; elsewhere its text does, a row a line.
+          const { $from } = view.state.selection;
+          const table =
+            $from.depth === 1 &&
+            $from.parent.type.name === "paragraph" &&
+            cells.length <= 20 &&
+            cells[0]!.length <= 12
+              ? projectLatexVisualDocument(
+                  latexVisualTableSource(
+                    cells.length,
+                    cells[0]!.length,
+                    "grid",
+                    cells.map((row) => row.map(escapeText)),
+                  ),
+                ).content.content?.[0]
+              : undefined;
+          if (table && insertLatexBlock(editor, table)) return true;
+          const { schema } = view.state;
+          const lines = cells
+            .map((row) => row.filter(Boolean).join(" "))
+            .filter(Boolean)
+            .map((line) => schema.nodes.paragraph!.create(null, schema.text(line)));
+          if (!lines.length) return true;
+          view.dispatch(
+            view.state.tr
+              .replaceSelection(new Slice(ProseMirrorFragment.fromArray(lines), 1, 1))
+              .scrollIntoView()
+              .setMeta("paste", true)
+              .setMeta("uiEvent", "paste"),
+          );
           return true;
         }
         const payload =
@@ -8143,7 +8189,6 @@ function LatexVisualEditorReady(
         // Spaces around the pasted text are text: joining the caret's text, they stay.
         const spaces = [/^[\t ]*/u.exec(payload)![0], /[\t ]*$/u.exec(payload)![0]] as const;
         const edges = spaces.map((space) => (space ? [{ type: "text", text: space }] : []));
-        const editor = editorRef.current;
         if (!editor) return false;
         // Neither LaTeX nor a copy from Visual: text from elsewhere.
         const plainText =
@@ -8171,7 +8216,19 @@ function LatexVisualEditorReady(
               setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
             return true;
           }
-          if (!blocks?.length) return false;
+          if (!blocks?.length) {
+            // Parsing another app's HTML drops the spaces at either end.
+            if (!plainText || !html || !edges.some((edge) => edge.length)) return false;
+            event.preventDefault();
+            view.dispatch(
+              view.state.tr
+                .replaceSelection(latexPastedSliceWithSpaces(slice, spaces[0], spaces[1]))
+                .scrollIntoView()
+                .setMeta("paste", true)
+                .setMeta("uiEvent", "paste"),
+            );
+            return true;
+          }
           event.preventDefault();
           return editor.chain().focus().insertContent(inserted(blocks)).run();
         }
@@ -11807,10 +11864,6 @@ function LatexVisualEditorReady(
                                   const value = pendingLink.current;
                                   pendingLink.current = null;
                                   if (restoreInsertion() && value && editor) {
-                                    const argument = value.url.replace(
-                                      /[%#&]/gu,
-                                      (character) => "\\" + character,
-                                    );
                                     const linkText =
                                       value.text === linkDialog.text && linkDialog.source
                                         ? linkDialog.source
@@ -11826,21 +11879,18 @@ function LatexVisualEditorReady(
                                         closeHistory(tr);
                                         return true;
                                       })
-                                      .insertContent({
-                                        type: "latexInlineCommand",
-                                        attrs: address
+                                      .insertContent(
+                                        address
                                           ? {
-                                              name: "url",
-                                              argument: value.url,
-                                              raw: `\\url{${value.url}}`,
+                                              type: "latexInlineCommand",
+                                              attrs: {
+                                                name: "url",
+                                                argument: value.url,
+                                                raw: `\\url{${value.url}}`,
+                                              },
                                             }
-                                          : {
-                                              name: "href",
-                                              argument,
-                                              linkText,
-                                              raw: `\\href{${argument}}{${linkText}}`,
-                                            },
-                                      })
+                                          : latexHrefNode(value.url, linkText),
+                                      )
                                       .run();
                                   }
                                   setLinkDialog(null);
