@@ -609,8 +609,8 @@ describe("row and column controls on an imported grid", () => {
       grid([
         "\\begin{tabular}{l }",
         "\\hline",
-        "  A \\\\[2pt] % first",
-        "  B \\\\",
+        "  A\\\\[2pt] % first",
+        "  B\\\\",
         "\\hline",
         "\\end{tabular}",
       ]),
@@ -663,5 +663,48 @@ describe("line endings", () => {
       const next = control(source, { kind: "row", operation: "insert-after" });
       expect(next).toBe(source.replace(`B\\\\${eol}`, `B\\\\${eol} & \\\\${eol}`));
     }
+  });
+});
+
+describe("column controls on a decorated spec", () => {
+  const source = document(
+    "\\begin{tabular}{@{}>{\\bfseries}l<{:} r@{}}\nA & 1\\\\\nB & 2\\\\\n\\end{tabular}",
+    "\\usepackage{array}",
+  );
+  const second = { firstRow: 0, lastRow: 0, firstColumn: 1, lastColumn: 1 };
+  it("adds a column after a decorated one without taking its decorations", () => {
+    expect(control(source, { kind: "column-structure", operation: "insert-after" })).toBe(
+      source
+        .replace("<{:} r@{}", "<{:}l r@{}")
+        .replace("A & 1", "A &  & 1")
+        .replace("B & 2", "B &  & 2"),
+    );
+  });
+  it("deletes a column with its own decorations and keeps the outer separators", () => {
+    expect(control(source, { kind: "column-structure", operation: "delete" })).toBe(
+      source
+        .replace("@{}>{\\bfseries}l<{:} r@{}", "@{} r@{}")
+        .replace("A & ", "")
+        .replace("B & ", ""),
+    );
+  });
+  it("moves a column together with its decorations", () => {
+    expect(control(source, { kind: "column-structure", operation: "previous" }, second)).toBe(
+      source
+        .replace("@{}>{\\bfseries}l<{:} r@{}", "@{}r >{\\bfseries}l<{:}@{}")
+        .replace("A & 1", "1 & A")
+        .replace("B & 2", "2 & B"),
+    );
+  });
+});
+
+describe("column delete beside a comment", () => {
+  it.each(["\n", "\r\n"])("keeps the neighbouring cell's comment (%j)", (eol) => {
+    const grid = (lines: string[]) => document(lines.join(eol), "", eol);
+    const source = grid(["\\begin{tabular}{lr}", "A % note", " & 1\\\\", "\\end{tabular}"]);
+    const second = { firstRow: 0, lastRow: 0, firstColumn: 1, lastColumn: 1 };
+    expect(control(source, { kind: "column-structure", operation: "delete" }, second)).toBe(
+      grid(["\\begin{tabular}{l}", "A % note", "\\\\", "\\end{tabular}"]),
+    );
   });
 });

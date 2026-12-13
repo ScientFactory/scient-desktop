@@ -893,26 +893,54 @@ export function editLatexTable(
         );
       }
     } else {
-      if (/[<>@!]/u.test(shape.spec.value) || columns.some((column) => column.derived))
+      if (columns.some((column) => column.derived))
         return fail(
           "This column specification has custom modifiers. Its content and widths remain editable.",
         );
+      // A column's `>{…}` and `<{…}` decorations belong to it; `@{…}`, `!{…}` and
+      // rules stay between columns.
+      const spec = shape.spec.value;
+      const extent = (index: number) => {
+        const own = columns[index]!;
+        let from = own.from;
+        for (let at = columns[index - 1]?.to ?? 0, start: number | null = null; at < own.from;) {
+          if (/[\s|]/u.test(spec[at]!)) at++;
+          else {
+            if (spec[at] === ">") start ??= at;
+            else start = null;
+            at = arg(spec, at + 1)?.end ?? own.from;
+          }
+          if (at >= own.from && start !== null) from = start;
+        }
+        let to = own.to;
+        for (;;) {
+          const gap = /^\s*/u.exec(spec.slice(to))![0].length;
+          const after = spec[to + gap] === "<" ? arg(spec, to + gap + 1) : null;
+          if (!after) break;
+          to = after.end;
+        }
+        return { from, to };
+      };
       const index = bounds.firstColumn,
-        column = columns[index]!;
+        column = { ...columns[index]!, ...extent(index) };
+      // A cell's text without its spacing and trailing comment.
+      const core = (cell: { from: number; to: number }) => {
+        const text = source.slice(cell.from, cell.to);
+        const from = cell.from + /^\s*/u.exec(text)![0].length;
+        const to = cell.to - /(?:\s|(?<!\\)%[^\r\n]*)*$/u.exec(text)![0].length;
+        return { from, to: Math.max(from, to) };
+      };
       if (action.operation.startsWith("insert")) {
         const before = action.operation === "insert-before";
         const at = shape.spec.from + (before ? column.from : column.to);
         patches.push({ from: at, to: at, value: "l" });
         for (const row of rows) {
           // The new separator goes next to the cell text, not into its spacing or comment.
-          const cell = row.cells[index]!;
-          const text = source.slice(cell.from, cell.to);
-          const start = cell.from + /^\s*/u.exec(text)![0].length;
-          const end = cell.to - /(?:\s|(?<!\\)%[^\r\n]*)*$/u.exec(text)![0].length;
+          const cell = core(row.cells[index]!);
           patches.push(
             before
-              ? { from: start, to: start, value: "& " }
-              : { from: Math.max(start, end), to: Math.max(start, end), value: " & " },
+              ? { from: cell.from, to: cell.from, value: "& " }
+              : { from: cell.to, to: cell.to, value: " & " },
           );
         }
       } else if (action.operation === "delete") {
@@ -922,18 +950,24 @@ export function editLatexTable(
           to: shape.spec.from + column.to,
           value: "",
         });
+        // Remove the cell with one of its separators and the spaces beside it,
+        // leaving the neighbouring cells and their comments as written.
         for (const row of rows) {
-          const cell = row.cells[index]!;
-          patches.push({
-            from: index === 0 ? cell.from : cell.from - 1,
-            to: index === 0 ? cell.to + 1 : cell.to,
-            value: "",
-          });
+          const own = row.cells[index];
+          if (!own) continue;
+          const cell = core(own);
+          if (index > 0 && source[own.from - 1] === "&") {
+            const from = own.from - 1 - /[ \t]*$/u.exec(source.slice(0, own.from - 1))![0].length;
+            patches.push({ from, to: cell.to, value: "" });
+          } else if (source[own.to] === "&") {
+            const to = own.to + 1 + /^[ \t]*/u.exec(source.slice(own.to + 1))![0].length;
+            patches.push({ from: cell.from, to, value: "" });
+          } else patches.push({ ...cell, value: "" });
         }
       } else {
-        const other = index + (action.operation === "previous" ? -1 : 1),
-          target = columns[other];
-        if (!target) return fail("This column is already at the table edge.");
+        const other = index + (action.operation === "previous" ? -1 : 1);
+        if (!columns[other]) return fail("This column is already at the table edge.");
+        const target = extent(other);
         patches.push(
           {
             from: shape.spec.from + column.from,
@@ -947,8 +981,8 @@ export function editLatexTable(
           },
         );
         for (const row of rows) {
-          const a = row.cells[index]!,
-            b = row.cells[other]!;
+          const a = core(row.cells[index]!),
+            b = core(row.cells[other]!);
           patches.push(
             { ...a, value: source.slice(b.from, b.to) },
             { ...b, value: source.slice(a.from, a.to) },
