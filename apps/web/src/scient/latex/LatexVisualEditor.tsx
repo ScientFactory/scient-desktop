@@ -348,8 +348,9 @@ import {
   type LatexParagraphFormat,
 } from "./latexBlockConversion";
 import {
-  isLatexTextBlockEnvironment,
+  latexTextBlockChoices,
   latexTextBlockEnvironmentEdit,
+  latexTextBlockSelection,
   type LatexTextBlockEnvironment,
 } from "./latexTextBlockEnvironments";
 import { latexListLabelPresentation, parseLatexListOptions } from "./latexListOptions";
@@ -6469,37 +6470,6 @@ function activeMathFormat(
   return Boolean(target?.textFormatActive(format));
 }
 
-/**
- * The top-level blocks Text > Alignment and Long quotation act on: the paragraphs under the
- * selection, or one selected block already wrapped in such an environment.
- */
-function textBlockSelection(state: EditorState) {
-  const { selection, doc } = state;
-  // Wrapped prose is an editable container; a wrapped literal body is a preview.
-  const wrapped = (node: ProseMirrorNode) =>
-    (node.type.name === "latexScientific" ||
-      (node.type.name === "latexRichPreview" && node.attrs.kind === "simple")) &&
-    isLatexTextBlockEnvironment(node.attrs.environment)
-      ? node.attrs.environment
-      : null;
-  const { $from, $to } = selection;
-  if (selection instanceof NodeSelection && $from.depth === 0) {
-    const environment = wrapped(selection.node);
-    const index = $from.index(0);
-    return environment ? { first: index, last: index, environment } : null;
-  }
-  if ($from.depth === 0 || $to.depth === 0) return null;
-  const first = $from.index(0);
-  let last = $to.index(0);
-  // A range that ends where the next paragraph starts does not reach into it.
-  if (last > first && $to.parentOffset === 0) last -= 1;
-  const environment = first === last ? wrapped(doc.child(first)) : null;
-  if (environment) return { first, last, environment };
-  for (let index = first; index <= last; index++)
-    if (doc.child(index).type.name !== "paragraph") return null;
-  return { first, last, environment: null };
-}
-
 function LatexTextBlockItems(props: {
   ids: readonly string[];
   actions: readonly LatexInsertAction[];
@@ -8129,14 +8099,6 @@ function LatexVisualEditorReady(
     }),
   });
 
-  const textBlock = useEditorState({
-    editor,
-    selector: ({ editor: current }) => {
-      const target = current ? textBlockSelection(current.state) : null;
-      return { available: target !== null, environment: target?.environment ?? null };
-    },
-  });
-
   const listState = useEditorState({
     editor,
     selector: ({ editor: current }) =>
@@ -8850,6 +8812,19 @@ function LatexVisualEditorReady(
     if (changed) editor.view.focus();
     return changed;
   };
+  // The current alignment or Long quotation wrapper, and which of those choices can be made.
+  const textBlock = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const selection = current ? latexTextBlockSelection(current.state) : null;
+      const context = current && selection ? formattingSource() : null;
+      const target =
+        current && selection && context
+          ? latexBlockTarget(current.state.doc, context.projection, selection.first, selection.last)
+          : null;
+      return latexTextBlockChoices(context, selection, target);
+    },
+  });
   // Which formats the selected top-level paragraphs can take exactly; null for other selections.
   const paragraphFormats = useEditorState({
     editor,
@@ -9001,30 +8976,20 @@ function LatexVisualEditorReady(
 
   /** Wraps the selected paragraphs in `environment`, or removes their wrapper for null. */
   const setTextBlockEnvironment = (environment: LatexTextBlockEnvironment | null) => {
-    if (!editor || textReadOnly || !flushTypingRef.current() || !flushSourceEditRef.current())
+    if (!editor || !flushTypingRef.current()) return;
+    const target = latexTextBlockSelection(editor.state);
+    if (
+      !target ||
+      target.environment === environment ||
+      !formatBlocks(target.first, target.last, (context, blocks) =>
+        latexTextBlockEnvironmentEdit(context, blocks, environment),
+      )
+    )
       return;
-    const target = textBlockSelection(editor.state);
-    if (!target || target.environment === environment) return;
-    const doc = editor.state.doc;
-    const block = (index: number) =>
-      projection.current.blocks.find((entry) => entry.id === doc.child(index).attrs.sourceId);
-    const first = block(target.first);
-    const last = block(target.last);
-    const source = currentSource.current;
-    const edit =
-      first && last && first.from <= last.to && projection.current.source === source
-        ? latexTextBlockEnvironmentEdit(source, first.from, last.to, environment)
-        : null;
-    if (!edit || !commitDocumentSource(edit)) {
-      setNotice(
-        (previous) => previous ?? gt`This edit is unavailable in Visual. Edit this part in Source.`,
-      );
-      return;
-    }
     // Keep the caret in the formatted block, so the menus show its state and a second choice
     // undoes it. A wrapped literal body is selected whole.
     const result = editor.state.doc;
-    const mapped = textBlockSelection(editor.state);
+    const mapped = latexTextBlockSelection(editor.state);
     if (
       target.first < result.childCount &&
       (mapped?.first !== target.first || mapped.environment !== environment)
@@ -10483,7 +10448,11 @@ function LatexVisualEditorReady(
   const writingStyleItems = (
     <>
       <MenuRadioGroup value={activeStyle}>
-        <DockCommandRadioItem value="paragraph" disabled={textReadOnly} onClick={setStandardStyle}>
+        <DockCommandRadioItem
+          value="paragraph"
+          disabled={textReadOnly || (textBlock?.environment != null && !textBlock.remove)}
+          onClick={setStandardStyle}
+        >
           <MenuRow
             icon={<WritingCommandIcon command="text" />}
             label={gt`Paragraph`}
@@ -10551,7 +10520,10 @@ function LatexVisualEditorReady(
         </DockCommandRadioItem>
         <DockCommandRadioItem
           value="quotation"
-          disabled={textReadOnly || !textBlock?.available}
+          disabled={
+            textReadOnly ||
+            !(textBlock?.environment === "quotation" ? textBlock.remove : textBlock?.quotation)
+          }
           onClick={() =>
             setTextBlockEnvironment(textBlock?.environment === "quotation" ? null : "quotation")
           }
@@ -10648,7 +10620,12 @@ function LatexVisualEditorReady(
           <DockCommandRadioItem
             key={environment}
             value={environment}
-            disabled={textReadOnly || !textBlock?.available}
+            disabled={
+              textReadOnly ||
+              !(textBlock?.environment === environment
+                ? textBlock.remove
+                : textBlock?.[environment])
+            }
             // Choosing the current alignment again returns to justified text.
             onClick={() =>
               setTextBlockEnvironment(textBlock?.environment === environment ? null : environment)

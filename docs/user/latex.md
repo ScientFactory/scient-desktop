@@ -189,8 +189,19 @@ Long quotation and the two alignments format the current paragraph, or the
 selected paragraphs, by wrapping them in `quotation`, `flushleft` or
 `flushright`; the text itself is written unchanged. The menu marks the current
 choice. Choosing it again, or Paragraph, removes the wrapper, and choosing
-another of the three replaces it. Part still inserts a new part heading. To add
-an empty block instead, use **Insert**.
+another of the three replaces it. Where removing the wrapper would join its
+text to the paragraph before or after, its lines are left empty so the
+paragraphs stay apart. Part still inserts a new part heading. To add an empty
+block instead, use **Insert**.
+
+These choices are unavailable when Visual could not show the result exactly:
+Long quotation for a paragraph with math, formatting, citations or footnotes
+(Visual shows a long quotation as plain text), paragraphs produced by a loop,
+a selection that ends inside a list or another block, text that continues
+into another included file or another copy of the same file, and removing a
+wrapper whose last line ends in a comment that would hide the text after it.
+In a heading or list inside an aligned block, Paragraph changes that heading
+or list and the alignment stays.
 
 **Numbered headings**, below the heading levels, changes numbering for the current
 heading or the next heading selected from ordinary text. Changing heading level

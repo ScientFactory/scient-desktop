@@ -104,10 +104,12 @@ function shape(node: JSONContent): JSONContent {
   };
 }
 
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+export const latexSameNodes = (left: unknown, right: unknown) =>
+  JSON.stringify(left) === JSON.stringify(right);
+const same = latexSameNodes;
 
 /** Inline content without the spaces at its ends, which LaTeX does not show either. */
-function trimmed(content: readonly JSONContent[]): JSONContent[] {
+export function latexTrimmedInline(content: readonly JSONContent[]): JSONContent[] {
   const result = [...content];
   const trim = (index: number, text: (value: string) => string) => {
     const node = result[index];
@@ -141,15 +143,18 @@ export function latexBlockReplacementProof(
   if (from < start || to > end || from > to) return null;
   const project = (text: string) =>
     (projectLatexVisualDocument(text, 0, setup).content.content ?? []).map(shape);
-  const before = previous ? 1 : 0;
-  const after = next ? 1 : 0;
+  // A neighbour's range can hold several blocks, such as a loop's iterations.
+  const first = blocks[target.index]!.from;
+  const last = blocks[target.index + target.count - 1]!.to;
+  const before = blocks.filter((block) => block.from >= start && block.to <= first).length;
+  const after = blocks.filter((block) => block.from >= last && block.to <= end).length;
   const original = project(source.slice(start, end));
   if (original.length !== before + target.count + after) return null;
   const changed = project(source.slice(start, from) + replacement + source.slice(to, end));
   if (
     changed.length < before + after ||
-    (before && !same(changed[0], original[0])) ||
-    (after && !same(changed.at(-1), original.at(-1)))
+    !same(changed.slice(0, before), original.slice(0, before)) ||
+    !same(changed.slice(changed.length - after), original.slice(original.length - after))
   )
     return null;
   return {
@@ -200,6 +205,18 @@ function withoutPrefix(paragraph: JSONContent, visible: string): JSONContent | n
 const LIST_ENVIRONMENTS = { bulletList: "itemize", orderedList: "enumerate" } as const;
 const memo = new WeakMap<LatexVisualDocument, Map<string, LatexSourceEdit | null>>();
 
+/** One result per projection and key: menus ask again on every transaction. */
+export function latexMemoizedEdit(
+  projection: LatexVisualDocument,
+  key: string,
+  compute: () => LatexSourceEdit | null,
+): LatexSourceEdit | null {
+  const entries = memo.get(projection) ?? new Map<string, LatexSourceEdit | null>();
+  memo.set(projection, entries);
+  if (!entries.has(key)) entries.set(key, compute());
+  return entries.get(key)!;
+}
+
 /**
  * Makes whole top-level paragraphs headings, one list or one quote by wrapping their source.
  * With `prefix`, the paragraph's typed prefix is the only other text removed.
@@ -210,24 +227,18 @@ export function latexParagraphFormatEdit(
   format: LatexParagraphFormat,
   prefix?: LatexTypedPrefix,
 ): LatexSourceEdit | null {
-  const key = prefix
-    ? null
-    : `${target.index}:${target.count}:${format.kind}:${
-        format.kind === "heading"
-          ? `${format.level}${format.unnumbered ? "*" : ""}`
-          : format.kind === "list"
-            ? format.list
-            : ""
-      }`;
-  const cached = key === null ? undefined : memo.get(context.projection)?.get(key);
-  if (cached !== undefined) return cached;
-  const result = paragraphFormatEdit(context, target, format, prefix);
-  if (key !== null) {
-    const entries = memo.get(context.projection) ?? new Map();
-    entries.set(key, result);
-    memo.set(context.projection, entries);
-  }
-  return result;
+  if (prefix) return paragraphFormatEdit(context, target, format, prefix);
+  const variant =
+    format.kind === "heading"
+      ? `${format.level}${format.unnumbered ? "*" : ""}`
+      : format.kind === "list"
+        ? format.list
+        : "";
+  return latexMemoizedEdit(
+    context.projection,
+    `${target.index}:${target.count}:${format.kind}:${variant}`,
+    () => paragraphFormatEdit(context, target, format),
+  );
 }
 
 function paragraphFormatEdit(
@@ -281,7 +292,7 @@ function paragraphFormatEdit(
   const paragraphs = [stripped, ...proof.targets.slice(1)];
   const { result } = proof;
   const content = (node: JSONContent | undefined) => node?.content ?? [];
-  const text = (node: JSONContent | undefined) => trimmed(content(node));
+  const text = (node: JSONContent | undefined) => latexTrimmedInline(content(node));
   const proved =
     format.kind === "heading"
       ? result.length === paragraphs.length &&

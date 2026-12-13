@@ -276,13 +276,21 @@ through Tab/Shift+Tab, rather than separate indent menu items. Keyboard bindings
 are configurable; the [keyboard owner](scient-keyboard.md) and runtime catalog
 are authoritative for the effective binding.
 
-Text > Alignment and Long quotation act on the selected top-level paragraphs
-or on one block already wrapped in `flushleft`, `flushright` or `quotation`
-(`latexTextBlockEnvironments.ts`). They commit a source edit that inserts,
-renames or removes only the wrapper lines, so the paragraph bytes and undo come
-from the explicit source step. Part is a preview block, not a heading level, so
-Paragraph style > Part still inserts one. Visual has no centred-text item:
-`center` is not one of the projected text environments.
+Text > Alignment and Long quotation act on the selected top-level paragraphs,
+or on one block wrapped in `flushleft`, `flushright` or `quotation` when it is
+selected or the selection is in its own paragraphs; a selection that ends past
+the first text position of a block includes it (`latexTextBlockEnvironments.ts`).
+The edit is one replacement through `latexBlockConversion.ts`, so a project maps
+it as one contiguous interval in one occurrence and a range across two copies of
+an include is refused. It inserts, renames or removes only the wrapper; a
+removal keeps a wrapper line break, leaving an empty line, where dropping it
+would merge the text with a neighbour. Each candidate is projected between the
+neighbouring blocks and must give the expected wrapper and content, so Long
+quotation (a literal preview) is unavailable for rich text, a comment cannot
+swallow following text, and loop iterations, which share one source range,
+are never formatted. Part is a preview block, not a heading level, so Paragraph
+style > Part still inserts one. Visual has no centred-text item: `center` is not
+one of the projected text environments.
 
 Insert's References contains Citation, Cross-reference, Link and Footnote.
 Theorems & proofs offers the supported statement family and Proof. Document

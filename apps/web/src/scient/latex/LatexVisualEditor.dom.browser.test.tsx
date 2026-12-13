@@ -575,6 +575,152 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body));
   });
 
+  /** Selects the top-level block whose node type is `type`, as a click on a preview does. */
+  async function selectBlock(_fixture: _Fixture, type: string) {
+    let found = -1;
+    editor(_fixture).state.doc.forEach((node, position) => {
+      if (found < 0 && node.type.name === type) found = position;
+    });
+    expect(found).toBeGreaterThanOrEqual(0);
+    await act(() => editor(_fixture).commands.setNodeSelection(found));
+  }
+  const disabled = (row: HTMLElement) => row.getAttribute("aria-disabled") === "true";
+
+  it("aligns rich text and offers Long quotation only where Visual can show it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const body = "Alpha $x$ and \\textbf{bold} words.\n\nPlain words.";
+    await mount(_fixture, body);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    expect(disabled(await openMenu(_fixture, "Text", ["Paragraph style", "Long quotation"]))).toBe(
+      true,
+    );
+    await chooseMenu(_fixture, "Text", ["Alignment", "Left-aligned text"]);
+    expect(current).toBe(
+      tex(
+        "\\begin{flushleft}\nAlpha $x$ and \\textbf{bold} words.\n\\end{flushleft}\n\nPlain words.",
+      ),
+    );
+    const left = await openMenu(_fixture, "Text", ["Alignment", "Left-aligned text"]);
+    expect(left.getAttribute("aria-checked")).toBe("true");
+    expect(disabled(left)).toBe(false);
+    await act(() => left.click());
+    await advance();
+    expect(current).toBe(tex(body));
+
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Plain")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Long quotation"]);
+    expect(current).toBe(
+      tex(
+        "Alpha $x$ and \\textbf{bold} words.\n\n\\begin{quotation}\nPlain words.\n\\end{quotation}",
+      ),
+    );
+    const quotation = await openMenu(_fixture, "Text", ["Paragraph style", "Long quotation"]);
+    expect(quotation.getAttribute("aria-checked")).toBe("true");
+    await act(() => quotation.click());
+    await advance();
+    expect(current).toBe(tex(body));
+  });
+
+  it("removes a long quotation without joining paragraphs or hiding text behind a comment", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Before.\n\\begin{quotation}\nAlpha.\n\\end{quotation}\nNext.");
+    await selectBlock(_fixture, "latexRichPreview");
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+    expect(current).toBe(tex("Before.\n\nAlpha.\n\nNext."));
+    expect(editor(_fixture).state.doc.childCount).toBe(3);
+
+    const commented = "\\begin{quotation}\nAlpha. % tail\n\\end{quotation} Same line.";
+    await mount(_fixture, commented);
+    await selectBlock(_fixture, "latexRichPreview");
+    expect(disabled(await openMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]))).toBe(true);
+    const quotation = await openMenu(_fixture, "Text", ["Paragraph style", "Long quotation"]);
+    expect(quotation.getAttribute("aria-checked")).toBe("true");
+    expect(disabled(quotation)).toBe(true);
+    await act(() => quotation.click());
+    await advance();
+    expect(current).toBe(tex(commented));
+  });
+
+  it("leaves a generated loop and the wrapper around a nested heading or list alone", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const loop = "\\n=0\\loop\\advance\\n by 1 Paragraph \\the\\n.\\par\\ifnum\\n<2\\repeat";
+    await mount(_fixture, `Before.\n\n${loop}\n\nAfter.`, "\\newcount\\n\n");
+    await act(() =>
+      editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Paragraph")),
+    );
+    expect(disabled(await openMenu(_fixture, "Text", ["Alignment", "Right-aligned text"]))).toBe(
+      true,
+    );
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "After")));
+    await chooseMenu(_fixture, "Text", ["Alignment", "Right-aligned text"]);
+    expect(current).toContain(
+      `Before.\n\n${loop}\n\n\\begin{flushright}\nAfter.\n\\end{flushright}`,
+    );
+
+    const nested =
+      "\\begin{flushleft}\nAlpha.\n\\section{Beta.}\n\\begin{itemize}\n\\item Gamma.\n\\end{itemize}\n\\end{flushleft}";
+    await mount(_fixture, nested);
+    for (const text of ["Beta", "Gamma"]) {
+      await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, text)));
+      const left = await openMenu(_fixture, "Text", ["Alignment", "Left-aligned text"]);
+      expect(left.getAttribute("aria-checked")).toBe("false");
+      expect(disabled(left)).toBe(true);
+    }
+    // Paragraph in the nested heading does not remove the alignment around it.
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Beta")));
+    await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+    expect(current).toContain("\\begin{flushleft}\nAlpha.\n");
+    expect(current).toContain("\\end{flushleft}");
+    // In the wrapper's own paragraph, the choice is the wrapper's.
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    const left = await openMenu(_fixture, "Text", ["Alignment", "Left-aligned text"]);
+    expect(left.getAttribute("aria-checked")).toBe("true");
+    expect(disabled(left)).toBe(false);
+  });
+
+  it("formats a mixed selection only when it ends before the next block's text", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    for (const [body, first] of [
+      ["Alpha.\n\n\\begin{itemize}\n\\item Beta.\n\\item Gamma.\n\\end{itemize}", "Beta"],
+      ["Alpha.\n\n\\begin{flushleft}\nBeta.\n\nGamma.\n\\end{flushleft}", "Beta"],
+    ] as const) {
+      await mount(_fixture, body);
+      // Ending at the start of the second nested paragraph reaches into the block.
+      await act(() =>
+        editor(_fixture).commands.setTextSelection({
+          from: textPosition(_fixture, "Alpha"),
+          to: textPosition(_fixture, "Gamma"),
+        }),
+      );
+      expect(disabled(await openMenu(_fixture, "Text", ["Alignment", "Right-aligned text"]))).toBe(
+        true,
+      );
+      // Ending at the block's first text position does not.
+      await act(() =>
+        editor(_fixture).commands.setTextSelection({
+          from: textPosition(_fixture, "Alpha"),
+          to: textPosition(_fixture, first),
+        }),
+      );
+      await chooseMenu(_fixture, "Text", ["Alignment", "Right-aligned text"]);
+      expect(current).toBe(
+        tex(body.replace("Alpha.", "\\begin{flushright}\nAlpha.\n\\end{flushright}")),
+      );
+    }
+  });
+
   it("writes underline, keeps an existing superscript, and clears them", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
