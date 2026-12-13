@@ -469,6 +469,16 @@ it("pastes a table at its place, on its logical grid, between the text around it
     caption: "Totals",
   });
   expect(source).toContain("\\usepackage{hyperref}");
+  // The review's probes: a link's lines and the words around it stay apart.
+  const links = `<table><tr><td><a href="https://x.org">First<br>Last</a></td>
+    <td>See<a href="https://x.org"> here </a>please</td></tr></table>`;
+  const unlinked = source;
+  paste("First Last\tSee here please", links);
+  await expect.poll(() => source).not.toBe(unlinked);
+  expect(blocks()[1]).toEqual({
+    rows: [["\\href{https://x.org}{First Last}", "See \\href{https://x.org}{here} please"]],
+    caption: "",
+  });
   // The review's probe: a span stops at the end of its body, so B and 3 keep their row.
   const bodies = `<table><thead><tr><th>Site</th><th>n</th></tr></thead>
     <tbody><tr><td rowspan="0">A</td><td>1</td></tr><tr><td>2</td></tr></tbody>

@@ -141,37 +141,47 @@ function pastedTable(table: HTMLTableElement): PastedTable {
 const BLOCK =
   /^(?:ADDRESS|ARTICLE|BLOCKQUOTE|BR|DD|DIV|DL|DT|H[1-6]|HR|LI|OL|P|PRE|SECTION|TABLE|TD|TH|TR|UL)$/u;
 
-/** A cell's text, its paragraphs and lines a space apart; a web or mail link stays a link. */
+/**
+ * A cell's text, its paragraphs and lines a space apart; a web or mail link stays a link, its
+ * label read the same way and the spaces at its ends outside it.
+ */
 function cellValue(cell: Element): { source: string; text: string } {
-  let source = "";
-  let text = "";
-  const visit = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      source += escapeText(node.textContent ?? "");
-      text += node.textContent ?? "";
-      return;
-    }
-    if (!(node instanceof Element)) return;
-    const block = BLOCK.test(node.tagName);
-    if (block) {
-      source += " ";
-      text += " ";
-    }
-    const href = node.tagName === "A" ? node.getAttribute("href") : null;
-    const label = (node.textContent ?? "").replace(/\s+/gu, " ").trim();
-    if (href && label && /^(?:https?|ftp|mailto):/iu.test(href)) {
-      source += String(latexHrefNode(href, escapeText(label)).attrs!.raw);
-      text += label;
-    } else node.childNodes.forEach(visit);
-    if (block) {
-      source += " ";
-      text += " ";
-    }
+  const read = (nodes: NodeListOf<ChildNode>) => {
+    let source = "";
+    let text = "";
+    const visit = (node: Node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        source += escapeText(node.textContent ?? "");
+        text += node.textContent ?? "";
+        return;
+      }
+      if (!(node instanceof Element)) return;
+      const block = BLOCK.test(node.tagName);
+      if (block) {
+        source += " ";
+        text += " ";
+      }
+      const href = node.tagName === "A" ? node.getAttribute("href") : null;
+      const inner = href && /^(?:https?|ftp|mailto):/iu.test(href) ? read(node.childNodes) : null;
+      const label = inner && tidy(inner.text);
+      if (href && inner && label) {
+        const [lead, trail] = [/^\s*/u.exec(inner.text)![0], /\s*$/u.exec(inner.text)![0]];
+        source += lead + String(latexHrefNode(href, escapeText(label)).attrs!.raw) + trail;
+        text += inner.text;
+      } else node.childNodes.forEach(visit);
+      if (block) {
+        source += " ";
+        text += " ";
+      }
+    };
+    nodes.forEach(visit);
+    return { source, text };
   };
-  cell.childNodes.forEach(visit);
-  const tidy = (value: string) => value.replace(/\s+/gu, " ").trim();
+  const { source, text } = read(cell.childNodes);
   return { source: tidy(source), text: tidy(text) };
 }
+
+const tidy = (value: string) => value.replace(/\s+/gu, " ").trim();
 
 /** Plain text with two or more tab-separated columns in every line; indentation is not one. */
 function tabSeparated(plain: string): PastedTable | null {
