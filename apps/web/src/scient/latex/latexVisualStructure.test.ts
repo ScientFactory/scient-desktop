@@ -825,3 +825,15 @@ describe("items with their own markers across lists", () => {
     ).toBeNull();
   });
 });
+
+describe("item markers after a comment", () => {
+  it("keeps a list source-owned when a comment separates \\item from its marker", () => {
+    const source = document(
+      "\\begin{enumerate}\n\\item% hide\n[x] Hi\n\\item Second\n\\end{enumerate}",
+    );
+    expect(blocks(source)[0]?.type).toBe("latexRawBlock");
+    expect(edit(source, () => {})).toBe(source);
+    const comment = "\\begin{itemize}\n\\item % note\nAlpha\n\\end{itemize}";
+    expect(blocks(document(comment))[0]?.type).toBe("bulletList");
+  });
+});

@@ -1432,6 +1432,8 @@ function parseList(
       if (item) {
         let length = item[0].length;
         let label: string | null = null;
+        // TeX reads a marker after a comment too: such a list stays source.
+        if (/^(?:%[^\n]*\n\s*)+\[/u.test(body.slice(cursor + length))) return null;
         if (body[cursor + length] === "[") {
           // A custom marker keeps its authored bytes in the item's prefix.
           const argument = optionalArgumentRange(body, cursor + length);
