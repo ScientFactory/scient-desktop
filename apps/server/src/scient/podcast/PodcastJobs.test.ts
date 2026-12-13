@@ -279,9 +279,10 @@ const podcastFixture = Effect.fn("podcastFixture")(function* (
 it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
   it.effect("publishes desktop audio beside its script without invoking server narration", () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const test = yield* podcastFixture();
       const project = yield* test.open();
-      const started = yield* project.jobs.execute({
+      const publish = {
         ...test.command,
         action: "publish-local",
         narrator: {
@@ -292,12 +293,97 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
           voices: ["first"],
         },
         audio: test.audio,
+      } satisfies ProjectPodcastJobInput;
+      expect(yield* project.jobs.execute(publish).pipe(Effect.flip)).toMatchObject({
+        detail: expect.stringContaining("changed or moved"),
       });
+      expect(yield* test.fs.exists(test.transcriptPath)).toBe(false);
+      expect(yield* test.fs.exists(test.audioPath)).toBe(false);
+      yield* test.fs.makeDirectory(path.dirname(test.transcriptPath));
+      yield* test.fs.writeFileString(test.transcriptPath, "A different transcript.");
+      expect(yield* project.jobs.execute(publish).pipe(Effect.flip)).toMatchObject({
+        detail: expect.stringContaining("changed or moved"),
+      });
+      expect(yield* test.fs.readFileString(test.transcriptPath)).toBe("A different transcript.");
+      yield* test.fs.writeFileString(test.transcriptPath, test.command.transcript);
+      const started = yield* project.jobs.execute(publish);
       expect(yield* project.until("ready")).toMatchObject({ jobId: started?.jobId });
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
       expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
       expect(test.calls()).toBe(0);
       expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps staged desktop audio recoverable when the script moves during publication", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastFixture();
+      const { jobs, until } = yield* test.open();
+      const episode = yield* jobs.create(
+        { projectId: test.projectId },
+        { title: "Moved while saving", script: "The original script." },
+      );
+      const path = yield* Path.Path;
+      const scriptPath = path.join(test.cwd, episode.scriptPath);
+      const movedPath = scriptPath + ".moved";
+      const stem = episode.scriptPath.slice("Podcasts/".length, -3);
+      const target = { projectId: test.projectId, stem, versionId: episode.scriptVersionId! };
+      const transcript = yield* test.fs.readFileString(scriptPath);
+      const publish = {
+        ...target,
+        action: "publish-local",
+        transcript,
+        narrator: {
+          provider: "desktop",
+          engineId: "chatterbox",
+          language: "en",
+          dual: false,
+          voices: ["first"],
+        },
+        audio: test.audio,
+      } satisfies ProjectPodcastJobInput;
+      const audioWrite = test.holdWrite((file) => file === `Podcasts/${stem}.mp3`);
+      const started = yield* jobs.execute(publish);
+      yield* Deferred.await(audioWrite.entered);
+      const items = [{ from: episode.scriptPath, to: "Podcasts/Renamed.md" }];
+      const move = () => jobs.guardEpisodeMove(test.cwd, items, Effect.succeed("moved"));
+      expect(yield* move().pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("saving to finish"),
+      });
+      // An external rename can still race the write; it must never recreate the old script.
+      yield* test.fs.rename(scriptPath, movedPath);
+      yield* Deferred.succeed(audioWrite.release, undefined);
+      expect(yield* until("failed", stem)).toMatchObject({ audioStaged: true });
+      expect(yield* test.fs.exists(scriptPath)).toBe(false);
+      expect(yield* test.fs.readFileString(movedPath)).toBe(transcript);
+      const retry = { ...target, action: "start", transcript } as const;
+      expect(yield* jobs.execute(retry).pipe(Effect.flip)).toMatchObject({
+        detail: expect.stringContaining("changed or moved"),
+      });
+      expect(yield* test.fs.exists(scriptPath)).toBe(false);
+      expect(yield* test.stagedPath(started?.jobId)).toBeDefined();
+
+      yield* test.fs.rename(movedPath, scriptPath);
+      const audioPath = path.join(test.cwd, "Podcasts", stem + ".mp3");
+      yield* test.fs.remove(audioPath);
+      expect(yield* move().pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("staged podcast audio"),
+      });
+      expect(yield* jobs.execute(retry)).toMatchObject({ jobId: started?.jobId });
+      yield* until("ready", stem);
+      expect(Uint8Array.from(yield* test.fs.readFile(audioPath))).toEqual(test.audio);
+      expect(yield* test.fs.readFileString(scriptPath)).toBe(transcript);
+      expect(yield* move().pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("finished saving"),
+      });
+      expect(
+        yield* jobs.guardEpisodeMove(
+          test.cwd,
+          [...items, { from: `Podcasts/${stem}.mp3`, to: "Podcasts/Renamed.mp3" }],
+          Effect.succeed("moved"),
+        ),
+      ).toBe("moved");
+      expect(test.calls()).toBe(0);
     }),
   );
 

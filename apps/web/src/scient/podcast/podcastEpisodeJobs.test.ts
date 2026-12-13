@@ -1,6 +1,8 @@
 import { EnvironmentId, ProjectId, type PodcastJobState } from "@t3tools/contracts";
 import { expect, it, vi } from "vitest";
 import {
+  beginPodcastFileMove,
+  isPodcastFileMovePending,
   lookUpPodcastEpisode,
   podcastEpisode,
   receivePodcastJobEvent,
@@ -36,6 +38,32 @@ const start = {
   stem,
   transcript: "Narration.",
 } as const;
+
+it("excludes file moves during desktop rendering and reserves both names during a move", () => {
+  const environmentId = EnvironmentId.make("moving");
+  const { key, episode } = podcastEpisode(environmentId, {
+    projectId,
+    stem,
+    versionId: "00000000-0000-4000-8000-000000000002",
+  });
+  const release = retainPodcastEpisode(key, episode);
+  episode.store.setState({ local: { controller: new AbortController() } });
+  expect(beginPodcastFileMove(environmentId, projectId, [stem.toUpperCase(), "Renamed"])).toBe(
+    undefined,
+  );
+  episode.store.setState({ local: undefined, requesting: "start" });
+  expect(beginPodcastFileMove(environmentId, projectId, [stem])).toBeUndefined();
+  episode.store.setState({ requesting: undefined });
+  const move = beginPodcastFileMove(environmentId, projectId, [stem, "Renamed"]);
+  expect(move).toBeDefined();
+  expect(isPodcastFileMovePending(environmentId, projectId, stem)).toBe(true);
+  expect(isPodcastFileMovePending(environmentId, projectId, "renamed")).toBe(true);
+  expect(beginPodcastFileMove(environmentId, projectId, ["Renamed"])).toBeUndefined();
+  move?.();
+  expect(isPodcastFileMovePending(environmentId, projectId, stem)).toBe(false);
+  expect(isPodcastFileMovePending(environmentId, projectId, "Renamed")).toBe(false);
+  release();
+});
 
 it("reconciles an episode that looked active when the project's events resume", async () => {
   const { environmentId, client, key, episode } = setup("reconcile", async () =>

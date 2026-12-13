@@ -62,6 +62,7 @@ const initial: EpisodeState = {
 };
 export const emptyEpisode = createStore<EpisodeState>(() => initial);
 const episodes = new Map<string, Episode>();
+const movingEpisodes = new Set<string>();
 
 export const isActivePodcastJob = (state: PodcastJobState | undefined) =>
   state?.phase === "queued" || state?.phase === "narrating" || state?.phase === "saving";
@@ -69,7 +70,39 @@ const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
   JSON.stringify([environmentId, projectId]);
 const podcastEpisodeKey = (environmentId: EnvironmentId, target: Target) =>
   JSON.stringify([environmentId, target.projectId, target.stem, target.versionId ?? null]);
+const episodeFileKey = (environmentId: EnvironmentId, projectId: ProjectId, stem: string) =>
+  JSON.stringify([environmentId, projectId, stem.toLowerCase()]);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export const isPodcastFileMovePending = (
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  stem: string,
+) => movingEpisodes.has(episodeFileKey(environmentId, projectId, stem));
+
+/** Covers desktop rendering and jobs whose request has not reached the server yet. */
+export function beginPodcastFileMove(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  stems: readonly string[],
+) {
+  const keys = new Set(stems.map((stem) => episodeFileKey(environmentId, projectId, stem)));
+  if ([...keys].some((key) => movingEpisodes.has(key))) return undefined;
+  const project = projectKey(environmentId, projectId);
+  for (const episode of episodes.values()) {
+    if (
+      episode.project === project &&
+      keys.has(episodeFileKey(environmentId, projectId, episode.target.stem))
+    ) {
+      const state = episode.store.getState();
+      if (state.local || state.requesting) return undefined;
+    }
+  }
+  for (const key of keys) movingEpisodes.add(key);
+  return () => {
+    for (const key of keys) movingEpisodes.delete(key);
+  };
+}
 
 export function podcastEpisode(environmentId: EnvironmentId, target: Target) {
   const key = podcastEpisodeKey(environmentId, target);

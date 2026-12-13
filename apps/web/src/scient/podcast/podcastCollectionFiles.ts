@@ -12,6 +12,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { projectEnvironment } from "~/state/projects";
 import { changeEntriesCommand } from "../files/changeEntriesCommand";
 import { randomUUID } from "~/lib/utils";
+import { beginPodcastFileMove } from "./podcastEpisodeJobs";
 
 export type SavedEpisode = {
   key: string;
@@ -88,6 +89,7 @@ async function movePodcastFiles({
   action: FileAction;
   messages: {
     invalidName: string;
+    movePending: string;
     incompleteListing: string;
     scriptExists: string;
     audioExists: string;
@@ -218,17 +220,30 @@ async function movePodcastFiles({
         ({ episode, items, moved }) =>
           Effect.promise(async () => {
             const { project } = episode;
-            const move = (moves: Move[]) =>
+            const release = beginPodcastFileMove(project.environmentId, project.id, [
+              episodeName(episode.path).stem,
+              episodeName(moved.path).stem,
+            ]);
+            if (!release) {
+              fail(episode, new Error(messages.movePending));
+              return;
+            }
+            const move = (moves: Move[], guard: boolean) =>
               change({
                 environmentId: project.environmentId,
                 input: {
                   cwd: project.workspaceRoot,
-                  change: { _tag: "move", items: moves, collision: "ask" },
+                  change: {
+                    _tag: "move",
+                    items: moves,
+                    collision: "ask",
+                    ...(guard ? { podcast: true } : {}),
+                  },
                 },
               });
             affected.add(project);
             try {
-              const result = await move(items);
+              const result = await move(items, true);
               if (result._tag !== "Success") {
                 const error = squashAtomCommandFailure(result);
                 if (isChangeError(error)) {
@@ -237,7 +252,7 @@ async function movePodcastFiles({
                       item.to && item.from ? [{ from: item.to, to: item.from }] : [],
                     )
                     .reverse();
-                  if (reverse.length && (await move(reverse))._tag !== "Success")
+                  if (reverse.length && (await move(reverse, false))._tag !== "Success")
                     throw new Error(messages.partiallyMoved);
                 }
                 throw error;
@@ -246,6 +261,8 @@ async function movePodcastFiles({
               if (action.kind === "trash") trashed.push(moved);
             } catch (error) {
               fail(episode, error);
+            } finally {
+              release();
             }
           }),
         { concurrency: MOVE_CONCURRENCY, discard: true },
@@ -292,6 +309,7 @@ export function usePodcastFileActions(onMoved: (episode: SavedEpisode, path: str
       action,
       messages: {
         invalidName: gt`Choose a valid file name.`,
+        movePending: gt`Another change is still running`,
         incompleteListing: gt`Could not list all podcasts.`,
         scriptExists: gt`A script with this name already exists.`,
         audioExists: gt`A recording with this name already exists.`,

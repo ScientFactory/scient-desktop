@@ -3019,7 +3019,7 @@ export const layerWsRpc = (
         }),
         // SCIENT-FORK:END
         // SCIENT-FORK:START — the Files panel's moves, copies, new folders and Trash.
-        ...makeWorkspaceEntryRpcHandlers({ observeRpcEffect, workspaceFileSystem }),
+        ...makeWorkspaceEntryRpcHandlers({ observeRpcEffect, workspaceFileSystem, podcastJobs }),
         // SCIENT-FORK:END
         // SCIENT-FORK:START — voice calls with a thread's Scient Agent, and dictation with its ChatGPT sign-in.
         ...makeLiveVoiceRpcHandlers({

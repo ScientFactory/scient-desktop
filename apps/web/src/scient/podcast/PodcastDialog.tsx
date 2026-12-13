@@ -49,6 +49,8 @@ export function PodcastDocumentAudio({
     projectId,
     episode,
     transcript: savedTranscript,
+    savedScriptCwd:
+      episode && path.replaceAll("\\", "/") === `Podcasts/${episode.stem}.md` ? cwd : undefined,
   });
   // Episodes live in the project's main workspace, which may differ from the opened folder.
   const openSaved = audio.root === cwd ? onOpenFile : undefined;

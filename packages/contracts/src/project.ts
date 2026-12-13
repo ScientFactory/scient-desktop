@@ -800,6 +800,8 @@ export const ProjectPodcastJobInput = Schema.Union([
     ...podcastJobTarget,
     action: Schema.Literal("start"),
     transcript: PodcastTranscript,
+    /** A saved episode may have been moved since the viewer read it. */
+    requireSaved: Schema.optionalKey(Schema.Literal(true)),
     /** Omit to publish audio already staged for this transcript with its original narrator. */
     narrator: Schema.optionalKey(PodcastNarrationEngine),
   }),

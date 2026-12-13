@@ -2,6 +2,7 @@ import "../../index.css";
 import { page } from "vite-plus/test/browser";
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { defaultEpisode } from "./podcastVersions";
+import { podcastEpisode, retainPodcastEpisode } from "./podcastEpisodeJobs";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -131,6 +132,34 @@ it("pairs a recording and script whose names differ in case and trashes both", a
     { from: "Podcasts/talk.md", to: "Podcasts/talk.md" + suffix },
   ]);
   await expect.element(screen.getByText("No saved podcasts")).toBeVisible();
+});
+
+it("keeps a desktop render in Collections when trashing a bulk selection", async () => {
+  const talks = project("bulk-rendering");
+  reset({ [talks.workspaceRoot]: ["Active.md", "Idle.md"] }, [talks]);
+  const { key, episode } = podcastEpisode(environmentId, {
+    projectId: talks.id,
+    stem: "Active",
+  });
+  using _render = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  episode.store.setState({ local: { controller: new AbortController() } });
+
+  await using screen = await render(<PodcastsPage project={talks} />);
+  const active = screen.getByRole("button", { name: /^Active/u });
+  const idle = screen.getByRole("button", { name: /^Idle/u });
+  await active.click({ modifiers: ["Control"] });
+  await idle.click();
+  await screen.getByRole("button", { name: "Move selected podcasts to Trash" }).click();
+  await expect.element(idle).not.toBeInTheDocument();
+  await expect.element(active).toBeVisible();
+  expect(fixture.moves).toEqual([
+    [
+      {
+        from: "Podcasts/Idle.md",
+        to: expect.stringMatching(/^Podcasts\/Idle\.md\.podcast-trash-/u),
+      },
+    ],
+  ]);
 });
 
 it("relists only the project whose podcasts changed", async () => {

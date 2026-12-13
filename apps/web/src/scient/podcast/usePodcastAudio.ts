@@ -55,6 +55,7 @@ import {
   checkPodcastEpisode,
   emptyEpisode,
   isActivePodcastJob,
+  isPodcastFileMovePending,
   lookUpPodcastEpisode,
   podcastEpisode,
   receivePodcastJobEvent,
@@ -159,6 +160,7 @@ export function usePodcastAudio({
   narration,
   language: draftLanguage,
   transcript,
+  savedScriptCwd,
   browseNarrators = false,
 }: {
   environmentId: EnvironmentId;
@@ -168,6 +170,8 @@ export function usePodcastAudio({
   language?: PodcastLanguage | undefined;
   /** The saved Markdown to publish beside the MP3; defaults to the formatted episode. */
   transcript?: string | undefined;
+  /** The workspace where the transcript already lives at this episode's relative output path. */
+  savedScriptCwd?: string | undefined;
   browseNarrators?: boolean;
 }) {
   const gt = useGT();
@@ -286,23 +290,30 @@ export function usePodcastAudio({
   const listingFailed = gt`Couldn’t check the Podcasts folder for saved audio.`;
   const client = root ? podcastJobClient(environmentId, root, listingFailed) : undefined;
 
-  const saveLocalScript = async (stem: string, contents: string, signal: AbortSignal) => {
+  const saveLocalScript = async (
+    stem: string,
+    contents: string,
+    signal: AbortSignal,
+    requireSaved: boolean,
+  ) => {
     if (!root || !client) return;
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS)
       throw new Error(gt`The script and its settings exceed the podcast file limit.`);
     const path = { cwd: root, relativePath: `Podcasts/${stem}.md` };
     const options = { signal, reportFailure: false };
-    const saved = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.writeFile,
-      {
-        environmentId,
-        input: { ...path, contents, createOnly: true },
-      },
-      options,
-    );
+    const saved = requireSaved
+      ? undefined
+      : await runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId,
+            input: { ...path, contents, createOnly: true },
+          },
+          options,
+        );
     signal.throwIfAborted();
-    if (saved._tag === "Success") {
+    if (saved?._tag === "Success") {
       client.refresh();
       return;
     }
@@ -322,7 +333,9 @@ export function usePodcastAudio({
       existing.value.contents === contents
     )
       return;
-    throw new Error(failureMessage(saved));
+    throw new Error(
+      saved ? failureMessage(saved) : gt`The episode files are no longer in the project.`,
+    );
   };
 
   const checkEpisode = useEffectEvent(() => {
@@ -361,8 +374,11 @@ export function usePodcastAudio({
       ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
     });
     const current = nextEntry.store.getState();
-    if (current.local || current.requesting || isActivePodcastJob(current.server)) return false;
+    const moving = () => isPodcastFileMovePending(environmentId, projectId, next.stem);
+    if (current.local || current.requesting || isActivePodcastJob(current.server) || moving())
+      return false;
     const saveOnly = (next === episode && staged) || current.server?.audioStaged;
+    const requireSaved = (next === episode && savedScriptCwd === root) || Boolean(current.server);
     if (narratorIssue && !saveOnly) return false;
     const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS) {
@@ -372,7 +388,8 @@ export function usePodcastAudio({
       });
       return false;
     }
-    const runLocal = (localNarrator: LocalPodcastNarrator) => {
+    const runLocal = (localNarrator: LocalPodcastNarrator, alreadySaved = requireSaved) => {
+      if (moving()) return;
       const controller = opening?.controller ?? new AbortController();
       const releaseEpisode = retainPodcastEpisode(nextKey, nextEntry);
       const releaseProject = watchProject(environmentId, projectId, client);
@@ -385,7 +402,7 @@ export function usePodcastAudio({
             )
           : Promise.resolve(contents);
         const saved = finalTranscript.then(async (complete) => {
-          await saveLocalScript(next.stem, complete, controller.signal);
+          await saveLocalScript(next.stem, complete, controller.signal, alreadySaved);
           return complete;
         });
         if (!opening) await saved;
@@ -504,6 +521,7 @@ export function usePodcastAudio({
         stem: next.stem,
         ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
         transcript: contents,
+        ...(requireSaved ? { requireSaved: true } : {}),
         // Without a narrator the server publishes the audio it staged for this transcript.
         ...(!saveOnly && engine && !narratorIssue
           ? {
@@ -539,7 +557,7 @@ export function usePodcastAudio({
           if (server.phase === "failed" && server.canFallbackToKokoro && !server.audioStaged) {
             // Start the local job before handing off the watchers that held this episode.
             unsubscribe?.();
-            runLocal({ kind: "kokoro", model: fallback, installed: true });
+            runLocal({ kind: "kokoro", model: fallback, installed: true }, true);
           }
           release();
         };

@@ -10,6 +10,8 @@ export const saveWorkspacePodcast = Effect.fn("WorkspacePodcast.save")(function*
     readonly stem: string;
     readonly transcript: string;
     readonly audio: Uint8Array;
+    /** Job publication must use the script already saved for this recording. */
+    readonly requireExistingTranscript?: boolean;
   },
 ) {
   const { cwd, stem } = input;
@@ -39,6 +41,8 @@ export const saveWorkspacePodcast = Effect.fn("WorkspacePodcast.save")(function*
       return yield* new ProjectWriteFileError({ cwd, relativePath, failure: "read_only_in_files" });
     }
     if (target.existingContents === "absent") {
+      if (input.requireExistingTranscript && relativePath === transcriptPath)
+        return yield* new ProjectWriteFileError({ cwd, relativePath, failure: "operation_failed" });
       pending.push({ relativePath, bytes });
     } else if (target.existingContents !== "matching") {
       return yield* new ProjectWriteFileError({ cwd, relativePath, failure: "path_exists" });
