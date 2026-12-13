@@ -1,5 +1,5 @@
 import { latexPackageInventory } from "./latexPackages";
-import { latexCommands } from "./latexSourceSyntax";
+import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
 
@@ -465,7 +465,8 @@ export function latexBodyStatementRun(
 
 /** Whether source changes a counter or how one prints, so later numbers are unknown. */
 export function latexChangesNumbering(source: string): boolean {
+  // A comment may split a command from its argument, as TeX reads past it.
   return /\\(?:setcounter|addtocounter|stepcounter|refstepcounter|counterwithin|counterwithout|numberwithin|frontmatter|mainmatter|backmatter)(?![A-Za-z@])|\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|def|gdef|let)\s*\*?\s*\{?\s*\\(?:the|p@)[A-Za-z]/u.test(
-    source,
+    maskLatexSource(source),
   );
 }

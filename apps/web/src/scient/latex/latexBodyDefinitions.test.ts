@@ -227,6 +227,21 @@ Plain.`;
     ).toEqual(["1", "2"]);
   });
 
+  it("numbers nothing after a counter format split by a comment", () => {
+    const projection = projectLatexVisualDocument(
+      document(String.raw`\tableofcontents
+
+\section{A}
+
+\renewcommand*%
+{\thesection}{S\arabic{section}}
+
+\section{B}`),
+    );
+    const entries = projection.content.content![0]!.attrs?.tocEntries as { number: string }[];
+    expect(entries.map((entry) => entry.number)).toEqual(["1", ""]);
+  });
+
   it("reads names that only shape presentation as pieces", () => {
     for (const definition of [
       String.raw`\renewcommand{\abstractname}{Executive Summary}`,

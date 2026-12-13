@@ -86,6 +86,7 @@ describe("reference counter dependencies", () => {
       );
     };
     expect(numbers(definition)).toEqual(["1", null]);
+    expect(numbers("\\renewcommand*%\n{\\thesection}{S\\arabic{section}}")).toEqual(["1", null]);
     expect(numbers(String.raw`\renewcommand{\abstractname}{Summary}`)).toEqual(["1", "2"]);
   });
 
