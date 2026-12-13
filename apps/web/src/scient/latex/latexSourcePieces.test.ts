@@ -321,6 +321,8 @@ describe("kernel and package commands inside a paragraph", () => {
     String.raw`Visit \url|http://x.org/a_b| now.`,
     String.raw`Break\linebreak[3] here and \makebox[2em][l]{x} and \raisebox{1pt}{y} now.`,
     String.raw`A \dag{} and \ddag{} and \slash{} now.`,
+    // The same command inside and outside a font group.
+    String.raw`Old {\it italic\/} and It\/ plain, \textbf{a \LaTeX} b \LaTeX{} now.`,
   ])("keeps %s an editable paragraph", (body) => {
     const source = document(body, preamble);
     const projection = projectLatexVisualDocument(source);

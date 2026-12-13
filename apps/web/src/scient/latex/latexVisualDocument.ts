@@ -9857,7 +9857,7 @@ function inlineSourceUnits(
   wrappers: readonly string[] = [],
   scoped = false,
   literalSpaces = false,
-  retainedAtoms: ReadonlyMap<string, JSONContent> = new Map(),
+  retainedAtoms: ReadonlyMap<string, readonly JSONContent[]> = new Map(),
 ): InlineSourceUnit[] | null {
   const units: InlineSourceUnit[] = [];
   let currentMarks = marks;
@@ -9894,16 +9894,16 @@ function inlineSourceUnits(
       continue;
     }
     const token = LATEX_CONTROL_WORD.exec(source.slice(at))?.[0];
-    let retained = token ? retainedAtoms.get(token) : undefined;
+    let retained = token ? retainedAtom(retainedAtoms.get(token), currentMarks) : undefined;
     let retainedEnd = at + (token?.length ?? 0);
     // A source piece is retained by its exact bytes, arguments included.
-    for (const [raw, node] of retainedAtoms)
+    for (const [raw, nodes] of retainedAtoms)
       if (
         raw.length > retainedEnd - at &&
         /^(?:\\[A-Za-z@/-]|\$|\\\()/u.test(raw) &&
         source.startsWith(raw, at)
       ) {
-        retained = node;
+        retained = retainedAtom(nodes, currentMarks);
         retainedEnd = at + raw.length;
       }
     const native = inlinePiece(source, at, currentMarks, scoped);
@@ -9999,16 +9999,26 @@ function inlineSourceUnits(
   return units;
 }
 
+/** The same source can be retained with different marks, as `\/` inside and after `{\it …}`. */
+function retainedAtom(nodes: readonly JSONContent[] | undefined, marks: readonly string[]) {
+  return (
+    nodes?.find((node) => {
+      const types = (node.marks ?? []).map((mark) => mark.type);
+      return types.length === marks.length && types.every((type, index) => type === marks[index]);
+    }) ?? nodes?.at(-1)
+  );
+}
+
 function blockInlineSourceUnits(
   block: LatexVisualSourceBlock,
   source = block.source,
   offset = 0,
   literalSpaces = false,
 ) {
-  const retained = new Map<string, JSONContent>();
+  const retained = new Map<string, JSONContent[]>();
   const collect = (node: JSONContent) => {
     if (isLatexLockedAtom(node) && typeof node.attrs?.raw === "string")
-      retained.set(node.attrs.raw, node);
+      retained.set(node.attrs.raw, [...(retained.get(node.attrs.raw) ?? []), node]);
     for (const child of node.content ?? []) collect(child);
   };
   collect(block.node);
