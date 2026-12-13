@@ -1041,19 +1041,26 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             // cancellable waitingForIdle. Each instance is reloaded under the hold; a switch made
             // without the activation window, or a reload that outlived the hold, waits for turns
             // first. Reconciliation stays interruptible for layer shutdown.
-            const holdForReload = renewSwitchHold.pipe(
-              Effect.flatMap((held) =>
-                held
-                  ? Effect.void
-                  : // Sessions that would not close are left to the reload.
-                    enterSwitch(
-                      publishProgress({
-                        status: "activating",
-                        message: `Finishing: ${displayName} restarts once its running work completes.`,
-                      }),
-                    ).pipe(Effect.ignore),
-              ),
-            );
+            let reloadBegun = false;
+            const holdForReload = Effect.suspend(() => {
+              // Progress carries the summary from before the change, which must not replace
+              // the one a reloaded instance has already published.
+              const onFirstWait = reloadBegun
+                ? Effect.void
+                : publishProgress({
+                    status: "activating",
+                    message: `Finishing: ${displayName} restarts once its running work completes.`,
+                  });
+              reloadBegun = true;
+              return renewSwitchHold.pipe(
+                Effect.flatMap((held) =>
+                  held
+                    ? Effect.void
+                    : // Sessions that would not close are left to the reload.
+                      enterSwitch(onFirstWait).pipe(Effect.ignore),
+                ),
+              );
+            });
             const reconciliation = yield* refreshRuntimeInstances(
               target.provider,
               input.instanceId,
