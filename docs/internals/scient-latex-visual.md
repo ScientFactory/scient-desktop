@@ -542,7 +542,9 @@ fills an empty optional argument and no backslash precedes it. Explicit edits go
 through `latexSourcePieceEdit` and `commitDocumentSource` from
 `LatexSourcePiece.tsx` (Apply, Command/Control-Enter; Enter is a newline; only
 Escape or Cancel discards a changed draft) and from the selected-piece
-Backspace/Delete in `LatexSourcePieceKeys`. `latexSourceEditKeepsLocks` refuses a
+Backspace/Delete in `LatexSourcePieceKeys`. The chip footer's Open Source sends the
+chip through the editor's source reveal (`scient-latex-reveal-source`), which maps
+the selected atom to its exact interval. `latexSourceEditKeepsLocks` refuses a
 label rename that would write inside a locked atom, definition or source block,
 and Replace skips matches that contain one. `planVisualProjectEdit` compares
 mapped patches per appearance of an included file and refuses different edits to

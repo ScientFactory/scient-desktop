@@ -659,7 +659,8 @@ preamble defines with a fixed number of arguments shows as a small piece of its
 exact LaTeX inside an editable paragraph. Text around it edits normally. The piece
 itself changes only on purpose: Backspace or Delete next to it selects it and a
 second press deletes it; Enter (or clicking it again) opens its LaTeX, where
-Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. Visual refuses
+Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. **Open Source**
+in a selected piece's footer shows its exact LaTeX in Source. Visual refuses
 edits that would move a piece, format across it, type over it, or join text to
 it, and Replace skips matches that include one. A command whose package is not
 loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps

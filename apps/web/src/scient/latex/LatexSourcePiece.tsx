@@ -97,6 +97,18 @@ export function LatexSourcePieceView({
   const remove = () => {
     if (typeof position === "number" && editable) pieces.remove(position, raw);
   };
+  // Shows the chip's exact bytes in Source, through the editor's source reveal.
+  const revealSource = () => {
+    const element = chip.current;
+    if (!element) return;
+    const box = element.getBoundingClientRect();
+    element.dispatchEvent(
+      new CustomEvent("scient-latex-reveal-source", {
+        bubbles: true,
+        detail: { left: box.left + box.width / 2, top: box.top + box.height / 2 },
+      }),
+    );
+  };
   const openRef = useRef(openSource);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the open callback for the keyboard command to call
   useLayoutEffect(() => {
@@ -139,6 +151,9 @@ export function LatexSourcePieceView({
       >
         <Button size="compact" variant="ghost" disabled={!editable} onClick={openSource}>
           <T>Edit LaTeX</T>
+        </Button>
+        <Button size="compact" variant="ghost" onClick={revealSource}>
+          <T>Open Source</T>
         </Button>
         <Button size="compact" variant="ghost" disabled={!editable} onClick={remove}>
           <T>Delete</T>

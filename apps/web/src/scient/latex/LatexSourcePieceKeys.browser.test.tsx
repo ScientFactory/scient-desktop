@@ -152,3 +152,15 @@ it("selects a chip on the first click and opens it on the next", async () => {
   await chip.click();
   await expect.element(field).toBeVisible();
 });
+
+it("shows a selected chip's exact source from its footer", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor, chip } = await renderHarness(stack);
+  await chip.click();
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  await page.getByRole("button", { name: "Open Source" }).click();
+  await vi.waitFor(() => expect(mocks.reveal).toHaveBeenCalled());
+  const owner = mocks.reveal.mock.calls[0]![0] as { source: string; from: number; to: number };
+  expect(owner.source.slice(owner.from, owner.to)).toBe(String.raw`\todo{check this}`);
+  expect(latest).toBe(SOURCE);
+});
