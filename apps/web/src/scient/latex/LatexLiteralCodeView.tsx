@@ -77,6 +77,8 @@ export function LatexLiteralCodeView(props: {
   body: string;
   environment: string;
   caption: string | null;
+  /** The caption is shown as its source; the text mapper cannot edit it exactly. */
+  captionLocked?: boolean | undefined;
   captionEditing: boolean;
   ordinal: string;
   presentation: LatexListingPresentation | null;
@@ -140,7 +142,7 @@ export function LatexLiteralCodeView(props: {
           aria-label={gt`Listing caption`}
           rows={1}
           value={props.caption ?? ""}
-          disabled={props.disabled}
+          disabled={props.disabled || props.captionLocked === true}
           draftKey={props.captionDraftKey}
           onValueChange={props.onCaptionChange}
           onFocus={() => props.onCaptionEditing(true)}
@@ -229,7 +231,7 @@ export function LatexLiteralCodeView(props: {
           className="scient-latex-listing-editor"
           dir="ltr"
           aria-label={
-            ["lstlisting", "tcblisting"].includes(props.environment)
+            ["lstlisting", "tcblisting", "minted"].includes(props.environment)
               ? gt`Code listing`
               : gt`Literal text`
           }
@@ -253,5 +255,23 @@ export function LatexLiteralCodeView(props: {
       </div>
       {settings?.captionPosition === "b" ? caption : null}
     </>
+  );
+}
+
+/** Code included from another file reads as a reference to that file. */
+export function LatexLiteralFileView(props: { path: string }) {
+  const gt = useGT();
+  return (
+    <div
+      className="scient-latex-literal-code"
+      data-file=""
+      data-frame="single"
+      role="note"
+      aria-label={gt`Code from file`}
+      style={{ fontFamily: '"KaTeX_Typewriter", var(--font-mono)' }}
+      dir="ltr"
+    >
+      <div className="scient-latex-listing-line">{props.path}</div>
+    </div>
   );
 }

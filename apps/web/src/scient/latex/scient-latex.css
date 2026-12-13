@@ -1977,6 +1977,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-indent: 0;
   border: 0 solid currentColor;
 }
+.scient-latex-literal-code[data-file] {
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
 .scient-latex-literal-code[data-wrap] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

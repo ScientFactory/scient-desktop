@@ -249,7 +249,7 @@ import { LatexMathPalette } from "./LatexMathPalette";
 import { LatexMatrixDialog } from "./LatexMatrixDialog";
 import type { MathSymbol } from "./mathSymbols";
 import { LatexTextField, LatexDraftContext, replaceLatexFieldDraft } from "./LatexTextField";
-import { LatexLiteralCodeView } from "./LatexLiteralCodeView";
+import { LatexLiteralCodeView, LatexLiteralFileView } from "./LatexLiteralCodeView";
 import {
   inlineLatexLiteralSource,
   latexListingDefaults,
@@ -3003,16 +3003,17 @@ function LatexRichPreviewView({
     node.attrs.sourceMeta && typeof node.attrs.sourceMeta === "object"
       ? (node.attrs.sourceMeta as Record<string, unknown>)
       : null;
-  const listingOrdinal = useLatexReferenceState(
-    kind === "simple" && node.attrs.environment === "lstlisting" ? editor : null,
-    (current) => {
-      if (!current || kind !== "simple" || node.attrs.environment !== "lstlisting") return "";
-      const position = getPos();
-      return typeof position === "number"
-        ? (latexEquationReferencesKey.getState(current.state)?.listings.get(position)?.number ?? "")
-        : "";
-    },
-  );
+  const numberedListing =
+    kind === "simple" &&
+    (node.attrs.environment === "lstlisting" ||
+      (node.attrs.environment === "minted" && node.attrs.sourceMeta?.float === true));
+  const listingOrdinal = useLatexReferenceState(numberedListing ? editor : null, (current) => {
+    if (!current || !numberedListing) return "";
+    const position = getPos();
+    return typeof position === "number"
+      ? (latexEquationReferencesKey.getState(current.state)?.listings.get(position)?.number ?? "")
+      : "";
+  });
   const tableStructureEditable = tableEditable && sourceMeta?.preserveStructure !== true;
   const drawingRootPath = useContext(LatexRootContext);
   const longtable = sourceMeta?.longtable as
@@ -3610,6 +3611,19 @@ function LatexRichPreviewView({
   }
   if (kind === "simple") {
     const environment = String(node.attrs.environment ?? "quotation");
+    const codeFile = sourceMeta?.file as { path: string } | undefined;
+    if (sourceMeta?.literal === true && codeFile)
+      return (
+        <NodeViewWrapper
+          ref={objectRoot}
+          className="scient-latex-simple-preview"
+          data-environment={environment}
+          contentEditable={false}
+          onFocusCapture={focusObject}
+        >
+          <LatexLiteralFileView path={codeFile.path} />
+        </NodeViewWrapper>
+      );
     if (sourceMeta?.literal === true) {
       const boxLayout = sourceMeta.boxLayout as
         | NonNullable<ReturnType<typeof latexColorBoxOpening>>["layout"]
@@ -3664,6 +3678,7 @@ function LatexRichPreviewView({
             environment={environment}
             body={String(node.attrs.body ?? "")}
             caption={typeof node.attrs.caption === "string" ? node.attrs.caption : null}
+            captionLocked={sourceMeta.captionLocked === true}
             captionEditing={environment === "lstlisting" && captionEditing}
             ordinal={listingOrdinal ?? ""}
             presentation={

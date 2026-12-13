@@ -245,7 +245,7 @@ export function navigateToEquation(view: EditorView, target: EquationTarget): vo
   const node = view.nodeDOM(target.position);
   const selector =
     target.kind === "listing"
-      ? '.scient-latex-simple-preview[data-environment="lstlisting"]'
+      ? '.scient-latex-simple-preview:is([data-environment="lstlisting"], [data-environment="minted"])'
       : target.kind === "algorithm"
         ? ".scient-latex-algorithm"
         : target.kind === "statement"
@@ -436,6 +436,12 @@ function equationReferences(
   let figureCounter = 0;
   let algorithmCounter = 0;
   let listingCounter = 0;
+  // minted's listing float has its own plain counter unless the package numbers it by chapter.
+  let floatListingCounter = 0;
+  const floatListingsVariable =
+    /\\thelisting\b|\\usepackage\s*\[[^\]]*\b(?:chapter|section)\b[^\]]*\]\s*\{minted\}/u.test(
+      clean,
+    );
   let listingsReliable =
     standardClass &&
     !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|numberwithin|catcode|includeonly)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\thelstlisting\b|numberbychapter\s*=|\\lstlistingname\b/u.test(
@@ -669,13 +675,26 @@ function equationReferences(
           title: table ? "Table" : "Figure",
         });
     }
-    if (node.type.name === "latexRichPreview" && node.attrs.environment === "lstlisting") {
+    const floatListing =
+      node.type.name === "latexRichPreview" &&
+      node.attrs.environment === "minted" &&
+      node.attrs.sourceMeta?.float === true;
+    if (
+      (node.type.name === "latexRichPreview" && node.attrs.environment === "lstlisting") ||
+      floatListing
+    ) {
       const captioned = node.attrs.caption !== null;
-      if (captioned) listingCounter++;
-      const number =
-        captioned && listingsReliable
-          ? `${chapter > 0 ? chapterPrefix() : ""}${listingCounter}`
-          : null;
+      if (captioned && floatListing) floatListingCounter++;
+      else if (captioned) listingCounter++;
+      const number = !captioned
+        ? null
+        : floatListing
+          ? listingsReliable && !floatListingsVariable
+            ? String(floatListingCounter)
+            : null
+          : listingsReliable
+            ? `${chapter > 0 ? chapterPrefix() : ""}${listingCounter}`
+            : null;
       result.listings.set(position, { number });
       if (captioned && node.attrs.label)
         addLabel(String(node.attrs.label), {

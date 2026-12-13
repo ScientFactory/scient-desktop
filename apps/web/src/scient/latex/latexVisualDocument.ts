@@ -83,7 +83,10 @@ import {
   activeLatexSource,
   inlineLatexLiteral,
   inlineLatexLiteralSource,
-  latexLiteralBlock,
+  latexLiteralFileInput,
+  latexLiteralObject,
+  latexMintedPresentation,
+  LATEX_LITERAL_BLOCK_ENVIRONMENTS,
   latexListingPresentation,
 } from "./latexLiteral";
 import {
@@ -1552,6 +1555,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (documentCommand) return documentCommand.end;
   const bibliography = /^\\bibliography\s*\{[^{}]+\}/u.exec(body.slice(from));
   if (bibliography) return from + bibliography[0].length;
+  const codeFile = latexLiteralFileInput(body, from);
+  if (codeFile) return codeFile.end;
   const contentsEntry = contentsEntryRange(body, from);
   if (contentsEntry) return contentsEntry.end;
   if (
@@ -2004,22 +2009,44 @@ const SIMPLE_LAYOUT_ENVIRONMENTS = new Set([
   "alltt",
   "lstlisting",
   "tcblisting",
+  "minted",
   "flushleft",
   "flushright",
 ]);
 
 function parseSimpleLayout(source: string, preamble: string): JSONContent | null {
+  const file = latexLiteralFileInput(source);
+  if (file?.end === source.length)
+    return {
+      type: "latexRichPreview",
+      attrs: {
+        kind: "simple",
+        environment: file.command,
+        body: "",
+        raw: source,
+        // Locked: no field edits it and serialization returns the source unchanged.
+        editable: true,
+        sourceMeta: { literal: true, file: { path: file.path, language: file.language } },
+      },
+    };
   const opening = /^\\begin\{([^}]+)\}/u.exec(source);
-  const environment = opening?.[1] ?? "";
+  const literal = opening?.[1] === "listing" ? latexLiteralObject(source) : null;
+  const environment = literal?.environment ?? opening?.[1] ?? "";
   if (!opening || !SIMPLE_LAYOUT_ENVIRONMENTS.has(environment)) return null;
-  const closing = `\\end{${environment}}`;
+  const closing = `\\end{${opening[1]}}`;
   if (!source.endsWith(closing)) return null;
-  if (["verbatim", "verbatim*", "lstlisting", "tcblisting"].includes(environment)) {
-    const range = latexLiteralBlock(source);
-    if (!range || range.end !== source.length) return null;
-    const presentation = ["lstlisting", "tcblisting"].includes(environment)
-      ? latexListingPresentation(preamble, range.options)
-      : null;
+  if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
+    const range = literal ?? latexLiteralObject(source);
+    if (!range) return null;
+    const presentation =
+      environment === "minted"
+        ? {
+            ...latexMintedPresentation(range.options, range.language?.value ?? ""),
+            captionPosition: range.float?.captionFirst ? "t" : "b",
+          }
+        : ["lstlisting", "tcblisting"].includes(environment)
+          ? latexListingPresentation(preamble, range.options)
+          : null;
     if (["lstlisting", "tcblisting"].includes(environment) && !presentation) return null;
     const boxTitle = range.boxTitle ? metadataText(range.boxTitle.value) : "";
     if (
@@ -2030,11 +2057,12 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
         ))
     )
       return null;
-    const captionOption = range.options.get("caption");
+    const captionOption = range.caption;
     const caption = captionOption
       ? editableTableCell(source.slice(captionOption.from, captionOption.to), captionOption.from)
       : null;
-    if (captionOption && !caption) return null;
+    // A caption the text mapper cannot edit stays visible as its source, locked.
+    const captionLocked = captionOption !== undefined && caption === null;
     return {
       type: "latexRichPreview",
       attrs: {
@@ -2042,12 +2070,14 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
         environment,
         body: source.slice(range.bodyFrom, range.bodyTo),
         title: boxTitle,
-        caption: caption?.display ?? null,
-        label: range.options.get("label")?.value ?? null,
+        caption: caption?.display ?? (captionLocked ? captionOption.value : null),
+        label: range.label?.value ?? null,
         raw: source,
         editable: true,
         sourceMeta: {
           literal: true,
+          ...(range.float ? { float: true } : {}),
+          ...(captionLocked ? { captionLocked: true } : {}),
           boxLayout: range.box?.layout ?? null,
           listingPresentation: presentation,
           captionRange: caption
@@ -5672,16 +5702,17 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       if (title === null || label === null) return null;
       return `\\part${node.attrs.unnumbered === true ? "*" : ""}{${escapeText(title)}}${label ? `\\label{${label}}` : ""}`;
     }
+    if (node.attrs.kind === "simple" && node.attrs.sourceMeta?.file) return raw;
     if (node.attrs.kind === "simple") {
       const environment = String(node.attrs.environment ?? "");
       const body = typeof node.attrs.body === "string" ? node.attrs.body : null;
       if (!SIMPLE_LAYOUT_ENVIRONMENTS.has(environment) || body === null) return null;
-      if (["verbatim", "verbatim*", "lstlisting", "tcblisting"].includes(environment)) {
-        const range = latexLiteralBlock(raw);
+      if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
+        const range = latexLiteralObject(raw);
         if (!range || range.environment !== environment) return null;
         if (body.split(/\r?\n/u).some((line) => line.trim() === `\\end{${environment}}`))
           return null;
-        const captionOption = range.options.get("caption");
+        const captionOption = range.caption;
         const patches = [
           {
             from: range.bodyFrom,
@@ -5706,7 +5737,14 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         const originalCaption = captionOption
           ? editableTableCell(raw.slice(captionOption.from, captionOption.to), captionOption.from)
           : null;
-        if ((node.attrs.caption ?? null) !== (originalCaption?.display ?? null)) {
+        const captionLocked = captionOption !== undefined && originalCaption === null;
+        if (captionLocked) {
+          if (
+            node.attrs.caption !== captionOption.value ||
+            (node.attrs.label ?? null) !== (range.label?.value ?? null)
+          )
+            return null;
+        } else if ((node.attrs.caption ?? null) !== (originalCaption?.display ?? null)) {
           if (originalCaption && typeof node.attrs.caption === "string") {
             const original = raw.slice(originalCaption.from, originalCaption.to);
             const content = parseInline(original);
@@ -5729,10 +5767,21 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             patches.push({ from: originalCaption.from, to: originalCaption.to, value });
           }
         }
+        if (environment !== "lstlisting") {
+          const label = node.attrs.label ?? null;
+          // Only an existing float caption is patched; adding or removing one is refused.
+          if ((captionOption === undefined) !== ((node.attrs.caption ?? null) === null))
+            return null;
+          if (label !== (range.label?.value ?? null)) {
+            const safe = safeLatexLabel(label ?? "");
+            if (!range.label || !safe) return null;
+            patches.push({ from: range.label.from, to: range.label.to, value: safe });
+          }
+        }
         let result = applyPatches(raw, patches);
         if (environment === "lstlisting") {
           const changedCaption =
-            (node.attrs.caption ?? null) !== (originalCaption?.display ?? null);
+            !captionLocked && (node.attrs.caption ?? null) !== (originalCaption?.display ?? null);
           if (changedCaption && (!originalCaption || node.attrs.caption === null)) {
             if (node.attrs.caption !== null && typeof node.attrs.caption !== "string") return null;
             const changed = setLatexEnvironmentOption(
@@ -6335,9 +6384,8 @@ function roundTripSignature(node: JSONContent): string {
                       ? key === "author" && value.attrs?.authorEnabled === false
                         ? ""
                         : value.attrs?.kind === "simple" &&
-                            ["verbatim", "verbatim*", "alltt", "lstlisting", "tcblisting"].includes(
-                              String(value.attrs.environment),
-                            )
+                            (value.attrs.environment === "alltt" ||
+                              LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(String(value.attrs.environment)))
                           ? value.attrs?.sourceMeta?.literal === true && key === "body"
                             ? item.replace(/\r\n/gu, "\n")
                             : key === "caption"

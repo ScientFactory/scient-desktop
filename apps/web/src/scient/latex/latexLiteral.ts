@@ -94,12 +94,27 @@ function literalOptions(source: string, from = 0, to = source.length, allowFlags
   return entries;
 }
 
+/** Block environments whose body is literal text edited in place. */
+export const LATEX_LITERAL_BLOCK_ENVIRONMENTS: ReadonlySet<string> = new Set([
+  "verbatim",
+  "verbatim*",
+  "lstlisting",
+  "tcblisting",
+  "minted",
+]);
+
+/** An optional argument may follow its command on the next line, never after a blank line. */
+const ARGUMENT_GAP = /^[\t ]*(?:\r?\n[\t ]*)?/u;
+
 export function latexLiteralBlock(source: string, from = 0) {
-  const opening = /^\\begin\{(verbatim\*?|lstlisting|tcblisting)\}/u.exec(source.slice(from));
+  const opening = /^\\begin\{(verbatim\*?|lstlisting|tcblisting|minted)\}/u.exec(
+    source.slice(from),
+  );
   if (!opening) return null;
   const environment = opening[1]!;
   let bodyFrom = from + opening[0].length;
   let options = new Map<string, { value: string; from: number; to: number }>();
+  let language: { value: string; from: number; to: number } | undefined;
   let box: ReturnType<typeof latexColorBoxOpening> = null;
   let boxTitle: { value: string; from: number; to: number } | undefined;
   if (environment === "tcblisting") {
@@ -141,6 +156,21 @@ export function latexLiteralBlock(source: string, from = 0) {
       bodyFrom = optional.end;
     }
   }
+  if (environment === "minted") {
+    let at = bodyFrom + ARGUMENT_GAP.exec(source.slice(bodyFrom))![0].length;
+    const optional = group(source, at, "[", "]");
+    if (source[at] === "[" && !optional) return null;
+    if (optional) {
+      const parsed = literalOptions(source, optional.from, optional.to, true);
+      if (!parsed) return null;
+      options = parsed;
+      at = optional.end + ARGUMENT_GAP.exec(source.slice(optional.end))![0].length;
+    }
+    const name = group(source, at);
+    if (!name || !/^[\w#+.-]+$/u.test(source.slice(name.from, name.to))) return null;
+    language = { value: source.slice(name.from, name.to), from: name.from, to: name.to };
+    bodyFrom = name.end;
+  }
   const firstBreak = /^[\t ]*\r?\n/u.exec(source.slice(bodyFrom));
   if (firstBreak) bodyFrom += firstBreak[0].length;
   const closing = `\\end{${environment}}`;
@@ -154,12 +184,117 @@ export function latexLiteralBlock(source: string, from = 0) {
         bodyTo--;
         if (source[bodyTo - 1] === "\r") bodyTo--;
       }
-      return { environment, bodyFrom, bodyTo, end: at + closing.length, options, box, boxTitle };
+      return {
+        environment,
+        bodyFrom,
+        bodyTo,
+        end: at + closing.length,
+        options,
+        box,
+        boxTitle,
+        language,
+      };
     }
     if (newline < 0) break;
     cursor = newline + 1;
   }
   return null;
+}
+
+/** A minted `listing` float: one code block with an optional plain caption and label. */
+function latexLiteralFloat(source: string) {
+  const opening = /^\\begin\{listing\}(?:\[([htbpH!]*)\])?/u.exec(source);
+  const closing = "\\end{listing}";
+  if (!opening || !source.endsWith(closing)) return null;
+  const end = source.length - closing.length;
+  let at = opening[0].length,
+    block: ReturnType<typeof latexLiteralBlock> = null,
+    captionFirst = false;
+  let caption: { value: string; from: number; to: number } | undefined,
+    label: { value: string; from: number; to: number } | undefined;
+  for (;;) {
+    at += /^\s*/u.exec(source.slice(at))![0].length;
+    if (at >= end) break;
+    const centering = /^\\centering(?![A-Za-z])/u.exec(source.slice(at));
+    if (centering) {
+      at += centering[0].length;
+      continue;
+    }
+    const command = /^\\(caption|label)(?![A-Za-z])\s*/u.exec(source.slice(at));
+    if (command) {
+      const argument = group(source, at + command[0].length);
+      if (!argument) return null;
+      const value = { value: source.slice(argument.from, argument.to), ...argument };
+      if (command[1] === "caption") {
+        if (caption) return null;
+        caption = value;
+        captionFirst = !block;
+      } else {
+        if (label || !/^[^{}\\%\s#$&~^]+$/u.test(value.value)) return null;
+        label = value;
+      }
+      at = argument.end;
+      continue;
+    }
+    if (block) return null;
+    block = latexLiteralBlock(source, at);
+    if (!block || block.environment !== "minted" || block.end > end) return null;
+    at = block.end;
+  }
+  return block && (!label || caption)
+    ? { block, caption, label, placement: opening[1] ?? null, captionFirst }
+    : null;
+}
+
+/** A literal block filling `source`, directly or as the code of a listing float. */
+export function latexLiteralObject(source: string) {
+  const float = latexLiteralFloat(source);
+  const block = float?.block ?? latexLiteralBlock(source);
+  if (!block || (!float && block.end !== source.length)) return null;
+  return {
+    ...block,
+    float,
+    caption: block.options.get("caption") ?? float?.caption,
+    label: block.options.get("label") ?? float?.label,
+  };
+}
+
+/** Code read from another file: shown as a reference to that file, never edited here. */
+export function latexLiteralFileInput(source: string, from = 0) {
+  const command = /^\\(inputminted|lstinputlisting|verbatiminput|VerbatimInput)(?![A-Za-z])/u.exec(
+    source.slice(from),
+  );
+  if (!command) return null;
+  let at = from + command[0].length;
+  const skip = () => (at += ARGUMENT_GAP.exec(source.slice(at))![0].length);
+  skip();
+  const optional = group(source, at, "[", "]");
+  if (source[at] === "[" && !optional) return null;
+  if (optional) {
+    if (command[1] === "verbatiminput") return null;
+    at = optional.end;
+    skip();
+  }
+  let language = "";
+  if (command[1] === "inputminted") {
+    const name = group(source, at);
+    if (!name || !/^[\w#+.-]+$/u.test(source.slice(name.from, name.to))) return null;
+    language = source.slice(name.from, name.to);
+    at = name.end;
+    skip();
+  }
+  const file = group(source, at);
+  const path = file && source.slice(file.from, file.to).trim();
+  if (!file || !path || /[{}\\%]/u.test(path)) return null;
+  const options = optional && literalOptions(source, optional.from, optional.to, true);
+  const languageOption = options?.get("language")?.value.replace(/^\[[^\]]*\]/u, "");
+  return {
+    command: command[1]!,
+    end: file.end,
+    path,
+    language:
+      language || (languageOption && /^[\w#+.-]+$/u.test(languageOption) ? languageOption : ""),
+  };
 }
 
 /** Preserve offsets and line boundaries while excluding literal code from command scans. */
@@ -346,3 +481,56 @@ export function latexListingPresentation(preamble: string, local: Map<string, { 
   };
 }
 export type LatexListingPresentation = NonNullable<ReturnType<typeof latexListingPresentation>>;
+
+/**
+ * minted presentation from its local options. Pygments styles, colors and escapes are
+ * approximated with the listing defaults; unknown keys only change the printed layout.
+ */
+export function latexMintedPresentation(
+  options: Map<string, { value: string }>,
+  language: string,
+): LatexListingPresentation {
+  const value = (key: string) => options.get(key)?.value;
+  const integer = (key: string, fallback: number, minimum = 0) => {
+    const raw = value(key);
+    return raw !== undefined && /^\d+$/u.test(raw.trim()) && Number(raw) <= 100000
+      ? Math.max(minimum, Number(raw))
+      : fallback;
+  };
+  const flag = (key: string) => value(key) === "true";
+  const size = /^\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large)$/u.exec(
+    value("fontsize")?.trim() ?? "",
+  );
+  const style = (bold: boolean | null, italic: boolean | null) => ({
+    size: "inherit",
+    color: "inherit",
+    bold,
+    italic,
+    family: "inherit",
+  });
+  const frame = value("frame")?.trim() ?? "none";
+  const numberSep = /^(\d+(?:\.\d+)?)pt$/u.exec(value("numbersep")?.trim() ?? "");
+  const tabSize = integer("tabsize", 8, 1);
+  return {
+    basic: { ...style(null, null), size: size?.[1] ?? "inherit", family: "tt" },
+    keyword: style(true, null),
+    comment: style(null, true),
+    string: style(null, null),
+    number: style(null, null),
+    language,
+    numbers: ["left", "right"].includes(value("numbers")?.trim() ?? "")
+      ? value("numbers")!.trim()
+      : flag("linenos")
+        ? "left"
+        : "none",
+    frame: ["single", "lines", "topline", "bottomline"].includes(frame) ? frame : "none",
+    captionPosition: "b",
+    firstNumber: integer("firstnumber", 1),
+    step: integer("stepnumber", 1, 1),
+    tabSize: tabSize > 32 ? 8 : tabSize,
+    numberSep: numberSep ? `${(Number(numberSep[1]) * 96) / 72.27}px` : undefined,
+    breakLines: flag("breaklines"),
+    showStringSpaces: false,
+    numberBlankLines: true,
+  };
+}
