@@ -727,3 +727,22 @@ describe("list item splits", () => {
     );
   });
 });
+
+describe("list item order", () => {
+  it("saves a reorder of items with equal text but different markers", () => {
+    bothEndings(
+      "\\begin{enumerate}\n\\item Beta\n\\item[X] Beta\n\\item Gamma\n\\end{enumerate}",
+      (body, eol) => {
+        expect(
+          edit(document(body), (list) => {
+            list.content!.splice(0, 2, list.content![1]!, list.content![0]!);
+          }),
+        ).toBe(
+          document(
+            body.replace(`\\item Beta${eol}\\item[X] Beta`, `\\item[X] Beta${eol}\\item Beta`),
+          ),
+        );
+      },
+    );
+  });
+});

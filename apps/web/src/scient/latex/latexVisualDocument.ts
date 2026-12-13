@@ -7735,19 +7735,21 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
             key,
             key === "latexListOptions"
               ? (parseLatexListOptions(String(value ?? ""))?.label ?? null)
-              : node.type === "latexInlineCommand" &&
-                  node.attrs?.name === "footnote" &&
-                  key === "argument"
-                ? // The note's field and its source spell the same text differently (– and --).
-                  (latexTableInlineContent(String(value ?? "")) ?? value)
-                : value,
+              : // An item's own marker is content; its source offsets are not.
+                node.type === "listItem" && key === "sourceMeta"
+                ? ((value as { itemLabel?: unknown } | null)?.itemLabel ?? null)
+                : node.type === "latexInlineCommand" &&
+                    node.attrs?.name === "footnote" &&
+                    key === "argument"
+                  ? // The note's field and its source spell the same text differently (– and --).
+                    (latexTableInlineContent(String(value ?? "")) ?? value)
+                  : value,
           ] as const,
       )
       .filter(([key, value]) => {
         if (
           key === "sourceId" ||
-          (["bulletList", "orderedList", "listItem"].includes(node.type ?? "") &&
-            key === "sourceMeta") ||
+          (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
           (node.type === "latexInlineCommand" && key === "raw") ||
           (node.type === "latexScientific" && (key === "raw" || key === "titleSource")) ||
           (node.type === "latexDisplayMath" && key === "numberingSource") ||
