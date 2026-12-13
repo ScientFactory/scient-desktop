@@ -393,7 +393,12 @@ import {
   latexTextBlockSelection,
   type LatexTextBlockEnvironment,
 } from "./latexTextBlockEnvironments";
-import { latexListLabelPresentation, parseLatexListOptions } from "./latexListOptions";
+import {
+  latexListBullet,
+  latexListLabelPresentation,
+  latexListLead,
+  parseLatexListOptions,
+} from "./latexListOptions";
 import {
   latexEquationReferences,
   latexEquationReferencesKey,
@@ -572,19 +577,39 @@ const LatexSourceAttributes = Extension.create({
             renderHTML: (attributes: Record<string, unknown>) => {
               const options = parseLatexListOptions(String(attributes.latexListOptions ?? ""));
               const label = options?.label ? latexListLabelPresentation(options.label) : null;
+              const bullet = options?.label && !label ? latexListBullet(options.label) : null;
               const spacing = Object.entries(options?.layout ?? {})
                 .map(([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`)
                 .join("; ");
               return {
                 ...(label ? { "data-latex-list-style": label.style } : {}),
+                ...(label?.font ? { "data-latex-list-font": label.font } : {}),
+                ...(bullet === null ? {} : { "data-latex-list-marker": "" }),
                 style: [
                   spacing,
                   label
                     ? `--scient-latex-list-prefix: ${JSON.stringify(label.prefix)}; --scient-latex-list-suffix: ${JSON.stringify(label.suffix)}`
                     : "",
+                  bullet === null ? "" : `--scient-latex-list-marker: ${JSON.stringify(bullet)}`,
                 ]
                   .filter(Boolean)
                   .join("; "),
+              };
+            },
+          },
+          // Setup before the first item runs after the options: its spacing and counter win.
+          latexListLead: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const lead = latexListLead(String(attributes.latexListLead ?? ""));
+              if (!lead) return {};
+              return {
+                style: [
+                  ...Object.entries(lead.layout).map(
+                    ([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`,
+                  ),
+                  ...(lead.counter === null ? [] : [`counter-reset: list-item ${lead.counter}`]),
+                ].join("; "),
               };
             },
           },

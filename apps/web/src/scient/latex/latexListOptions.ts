@@ -33,7 +33,7 @@ export function parseLatexListOptions(source: string) {
     else if (/^label\s*=/u.test(value)) {
       const raw = value.slice(value.indexOf("=") + 1).trim();
       label = raw.startsWith("{") && raw.endsWith("}") ? raw.slice(1, -1) : raw;
-      if (!latexListLabelPresentation(label)) return null;
+      if (!latexListLabelPresentation(label) && latexListBullet(label) === null) return null;
     } else if (Object.hasOwn(spacingFlags, value)) {
       // Later options override earlier ones, as in enumitem. Own keys only:
       // an option named after an inherited property is an unknown option.
@@ -48,11 +48,51 @@ export function parseLatexListOptions(source: string) {
   return { start, resume, label, layout };
 }
 
+/** Text around a label's counter that prints as written: no commands, groups or specials. */
+const LABEL_TEXT = /^[^\\{}$%#&^_~\r\n]{0,12}$/u;
+
+/**
+ * An enumerate label: its counter style, the text around it and a font
+ * wrapper (`\textbf{Aim \arabic*.}`). Null for anything else.
+ */
 export function latexListLabelPresentation(label: string) {
-  const match = /^([([]?)\\(arabic|alph|Alph|roman|Roman)\*([)\].:]?)$/u.exec(label);
-  if (!match) return null;
+  const format = /^\\(textbf|textit|emph|textsc|textup)\s*\{(.*)\}$/su.exec(label.trim());
+  const match = /^(.*)\\(arabic|alph|Alph|roman|Roman)\*(.*)$/su.exec(format?.[2] ?? label);
+  if (!match || !LABEL_TEXT.test(match[1]!) || !LABEL_TEXT.test(match[3]!)) return null;
   const counter = match[2] as keyof typeof listCounters;
-  return { style: listCounters[counter], prefix: match[1]!, suffix: match[3]! };
+  return {
+    style: listCounters[counter],
+    prefix: match[1]!,
+    suffix: match[3]!,
+    font: format?.[1] ?? null,
+  };
+}
+
+const EM_DASH = String.fromCodePoint(0x2014);
+
+const bulletGlyphs: Record<string, string> = {
+  "\\textbullet": "•",
+  "$\\bullet$": "•",
+  "$\\circ$": "◦",
+  "$\\cdot$": "·",
+  "$\\star$": "⋆",
+  "$\\ast$": "∗",
+  "\\textasteriskcentered": "∗",
+  "$-$": "−",
+  "\\textendash": "–",
+  "\\textemdash": EM_DASH,
+  "--": "–",
+  "---": EM_DASH,
+  "$\\triangleright$": "▹",
+  "$\\diamond$": "⋄",
+  "$\\rightarrow$": "→",
+  "$\\to$": "→",
+};
+
+/** The mark an itemize `label=` prints, or null when it is not a plain mark. */
+export function latexListBullet(label: string): string | null {
+  const mark = label.trim();
+  return bulletGlyphs[mark] ?? (/^[^\\{}$%#&^_~\s]{1,3}$/u.test(mark) ? mark : null);
 }
 
 export function latexListOptionsSource(
@@ -170,4 +210,56 @@ export function latexListOptionsWith(
 /** A label containing option syntax needs braces to stay one option. */
 function listLabelValue(label: string): string {
   return /[,=[\]]/u.test(label) ? `{${label}}` : label;
+}
+
+/** List lengths TeX reads from a list's own setup. */
+const listLengths = new Set([
+  "itemsep",
+  "parsep",
+  "topsep",
+  "partopsep",
+  "leftmargin",
+  "rightmargin",
+  "labelsep",
+  "labelwidth",
+  "itemindent",
+  "listparindent",
+  "parskip",
+]);
+
+/**
+ * Setup written before a list's first `\item`: list lengths and the item
+ * counter. What it changes for the items that follow (their spacing, their
+ * first number); null when it holds anything else. Its bytes stay as written.
+ */
+export function latexListLead(
+  source: string,
+): { layout: Record<string, string>; counter: number | null } | null {
+  const layout: Record<string, string> = {};
+  let counter: number | null = null;
+  const length = (name: string, value: string, assign: boolean) => {
+    if (!listLengths.has(name) || !latexLayoutLength(value.replace(/^[-+]\s*/u, ""))) return false;
+    // Only item spacing still applies once the list has started.
+    if (assign && (name === "itemsep" || name === "parsep") && !value.startsWith("-"))
+      layout[name] = value.trim();
+    return true;
+  };
+  for (let at = 0; at < source.length;) {
+    const rest = source.slice(at);
+    const space = /^(?:\s+|%[^\n]*)/u.exec(rest);
+    const set =
+      /^\\(setlength|addtolength)\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))\s*\{([^{}]*)\}/u.exec(
+        rest,
+      );
+    const direct =
+      /^\\([A-Za-z]+)\s*=?\s*([-+]?\s*(?:\d+(?:\.\d*)?|\.\d+)\s*[a-z]{2})(?![a-z])/u.exec(rest);
+    const count = /^\\setcounter\s*\{\s*enum(?:i{1,3}|iv)\s*\}\s*\{\s*(\d+)\s*\}/u.exec(rest);
+    const match = space ?? set ?? direct ?? count;
+    if (!match) return null;
+    if (set && !length(set[2] ?? set[3]!, set[4]!, set[1] === "setlength")) return null;
+    if (!set && direct && !length(direct[1]!, direct[2]!, true)) return null;
+    if (count) counter = Number(count[1]);
+    at += match[0].length;
+  }
+  return { layout, counter };
 }

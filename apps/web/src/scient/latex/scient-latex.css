@@ -1105,6 +1105,24 @@ tr[data-latex-longtable-band] {
   > li:not([data-latex-item-label])::marker {
   content: counter(list-item, upper-alpha) ". ";
 }
+.scient-latex-visual-document
+  ol[data-latex-list-font="textbf"]
+  > li:not([data-latex-item-label])::marker {
+  font-weight: bold;
+}
+.scient-latex-visual-document
+  ol:is([data-latex-list-font="textit"], [data-latex-list-font="emph"])
+  > li:not([data-latex-item-label])::marker {
+  font-style: italic;
+}
+.scient-latex-visual-document
+  ol[data-latex-list-font="textsc"]
+  > li:not([data-latex-item-label])::marker {
+  font-variant-caps: small-caps;
+}
+.scient-latex-visual-document ul[data-latex-list-marker] > li::marker {
+  content: var(--scient-latex-list-marker) "\2002";
+}
 .scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label] {
   /* LaTeX does not step the counter for an item with its own label. */
   counter-increment: list-item 0;

@@ -142,7 +142,13 @@ import {
   latexEnvironmentContainerLayout,
   latexProtectedSourceKept,
 } from "./latexEnvironmentContainers";
-import { latexListOptionsSource, parseLatexListOptions } from "./latexListOptions";
+import {
+  latexListBullet,
+  latexListLabelPresentation,
+  latexListLead,
+  latexListOptionsSource,
+  parseLatexListOptions,
+} from "./latexListOptions";
 import {
   latexPageLayoutOpening,
   latexLayoutSpacing,
@@ -1903,7 +1909,11 @@ function parseList(
   const options = parseLatexListOptions(optionRange?.source ?? "");
   if (
     !options ||
-    (environment !== "enumerate" && (options.label || options.resume || options.start !== 1))
+    (environment === "enumerate"
+      ? options.label !== null && !latexListLabelPresentation(options.label)
+      : (options.label !== null && latexListBullet(options.label) === null) ||
+        options.resume ||
+        options.start !== 1)
   )
     return null;
   const bodyFrom = optionRange?.end ?? opening[0].length;
@@ -1948,7 +1958,9 @@ function parseList(
     }
   }
   if (matches.length === 0) return null;
-  if (withoutVisualComments(body.slice(0, matches[0]!.index)).trim()) return null;
+  // Setup before the first item (spacing, the counter) keeps its bytes and is drawn.
+  const lead = body.slice(0, matches[0]!.index);
+  if (!latexListLead(lead)) return null;
   const items: JSONContent[] = [];
   const itemRanges: LatexListItemSource[] = [];
   for (let index = 0; index < matches.length; index++) {
@@ -1995,6 +2007,7 @@ function parseList(
       ...(options.resume ? { resume: true } : {}),
       ...(options.start !== 1 ? { start: options.start } : {}),
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
+      ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
     },
     content: items,
   };

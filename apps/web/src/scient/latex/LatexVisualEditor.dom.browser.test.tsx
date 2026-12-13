@@ -954,6 +954,25 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}").replace("gap}", "gap, magnon}")));
   });
 
+  it("draws enumitem marks, label fonts and a list's own counter setting", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(
+      _fixture,
+      "\\begin{itemize}[label=--]\n\\item red\n\\end{itemize}\n\n\\begin{enumerate}[label=\\textbf{A\\arabic*}]\n\\setcounter{enumi}{6}\n\\item seventh\n\\end{enumerate}",
+      "\\usepackage{enumitem}\n",
+    );
+    expect(_fixture.container.querySelector("[data-latex-raw]")).toBeNull();
+    const bullet = _fixture.container.querySelector<HTMLElement>("ul[data-latex-list-marker]")!;
+    expect(bullet.style.getPropertyValue("--scient-latex-list-marker")).toBe('"–"');
+    const numbered = _fixture.container.querySelector<HTMLElement>("ol")!;
+    expect(numbered.dataset.latexListFont).toBe("textbf");
+    expect(numbered.style.getPropertyValue("--scient-latex-list-prefix")).toBe('"A"');
+    expect(numbered.style.counterReset).toBe("list-item 6");
+  });
+
   it("types in a reference list entry and writes only the typed text", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

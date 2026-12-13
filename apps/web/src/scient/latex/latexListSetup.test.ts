@@ -1,0 +1,137 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { latexListBullet, latexListLabelPresentation, latexListLead } from "./latexListOptions";
+
+// enumitem labels with text around the counter, itemize marks, and setup written before
+// a list's first \item draw as the list; typing in an item changes only its bytes.
+
+const document = (body: string) =>
+  `\\documentclass{article}\n\\usepackage{enumitem}\n\\begin{document}\n${body}\n\\end{document}\n`;
+const crlf = (source: string) => source.replace(/\r?\n/gu, "\r\n");
+const first = (source: string) => projectLatexVisualDocument(source).content.content![0]!;
+
+function nodes(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(nodes)];
+}
+
+function edit(source: string, action: (doc: JSONContent) => void) {
+  const projection = projectLatexVisualDocument(source);
+  const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
+    source,
+  );
+  action(doc);
+  const change = applyLatexVisualDocumentChange(source, projection, doc);
+  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
+  return change?.source ?? null;
+}
+
+const append = (text: string, added: string) => (doc: JSONContent) => {
+  const run = nodes(doc).find((node) => node.text?.includes(text))!;
+  run.text = run.text!.replace(text, text + added);
+};
+
+function bothEndings(body: string, run: (body: string) => void) {
+  run(body);
+  run(crlf(body));
+}
+
+describe("list labels", () => {
+  it("reads counters with text and a font around them", () => {
+    expect(latexListLabelPresentation("\\textbf{Aim \\arabic*.}")).toEqual({
+      style: "decimal",
+      prefix: "Aim ",
+      suffix: ".",
+      font: "textbf",
+    });
+    expect(latexListLabelPresentation("\\roman*.")).toMatchObject({
+      style: "lower-roman",
+      prefix: "",
+      suffix: ".",
+    });
+    expect(latexListLabelPresentation("\\arabic*)")).toMatchObject({ suffix: ")" });
+    expect(latexListLabelPresentation("(\\alph*)")).toMatchObject({ prefix: "(", suffix: ")" });
+    for (const label of ["\\ref{x}\\arabic*", "\\arabic*\\quad", "\\textcolor{red}{\\arabic*}"])
+      expect(latexListLabelPresentation(label), label).toBeNull();
+  });
+
+  it("draws a formatted enumerate label and keeps its options when an item changes", () => {
+    bothEndings(
+      "\\begin{enumerate}[label=\\textbf{A\\arabic*},start=4]\n  \\item bounded support.\n\\end{enumerate}",
+      (body) => {
+        const source = document(body);
+        const list = first(source);
+        expect(list.type).toBe("orderedList");
+        expect(list.attrs?.start).toBe(4);
+        expect(edit(source, append("support", "s"))).toBe(
+          document(body.replace("support", "supports")),
+        );
+      },
+    );
+  });
+
+  it("draws an itemize mark and keeps other labels as source", () => {
+    expect(latexListBullet("--")).toBe("–");
+    expect(latexListBullet("$\\bullet$")).toBe("•");
+    expect(latexListBullet("\\textbf{x}")).toBeNull();
+    const source = document("\\begin{itemize}[label=--]\n\\item red\n\\end{itemize}");
+    expect(first(source).type).toBe("bulletList");
+    expect(edit(source, append("red", "s"))).toBe(source.replace("red", "reds"));
+    expect(
+      first(document("\\begin{itemize}[label=\\ding{43}]\n\\item a\n\\end{itemize}")).type,
+    ).toBe("latexRawBlock");
+  });
+});
+
+describe("list setup before the first item", () => {
+  it("draws the list and keeps the setup's bytes when an item changes", () => {
+    for (const lead of [
+      "\\setlength{\\itemsep}{2pt}",
+      "\\setlength\\itemsep{0pt} % tight\n\\setlength{\\parskip}{0pt}",
+      "\\itemsep0pt",
+      "\\itemsep=-2pt\\parsep 1ex",
+      "\\setcounter{enumi}{6}",
+      "\\addtolength{\\itemsep}{-1ex}",
+    ])
+      bothEndings(
+        `\\begin{enumerate}\n${lead}\n\\item An online algorithm.\n\\item A proof.\n\\end{enumerate}`,
+        (body) => {
+          const source = document(body);
+          const list = first(source);
+          expect(list.type, lead).toBe("orderedList");
+          expect(list.attrs?.latexListLead, lead).toContain(lead.split("\n")[0]);
+          expect(edit(source, append("proof", "s"))).toBe(
+            document(body.replace("proof", "proofs")),
+          );
+        },
+      );
+  });
+
+  it("reads the spacing and counter the items use", () => {
+    expect(latexListLead("\\setlength{\\itemsep}{2pt}\n\\setcounter{enumi}{6}")).toEqual({
+      layout: { itemsep: "2pt" },
+      counter: 6,
+    });
+    // A negative or relative change keeps the class spacing in the drawing.
+    expect(latexListLead("\\itemsep=-2pt\\addtolength{\\parsep}{1pt}")).toEqual({
+      layout: {},
+      counter: null,
+    });
+  });
+
+  it("keeps a list whose setup does anything else as source", () => {
+    for (const lead of [
+      "\\vspace{1em}",
+      "\\setlength{\\baselineskip}{2pt}",
+      "\\setcounter{page}{2}",
+      "\\renewcommand{\\labelenumi}{x}",
+      "Text",
+    ])
+      expect(
+        first(document(`\\begin{enumerate}\n${lead}\n\\item A.\n\\end{enumerate}`)).type,
+        lead,
+      ).toBe("latexRawBlock");
+  });
+});
