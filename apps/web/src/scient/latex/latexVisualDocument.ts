@@ -58,7 +58,6 @@ import {
 import {
   latexDocumentColors,
   latexColorCss,
-  latexInlineColor,
   latexColorMarkSource,
   latexColorBoxOpening,
   latexColorBoxSplit,
@@ -99,6 +98,21 @@ import {
   latexMathGlyphs,
 } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import {
+  isLatexSlideLayout,
+  isProtectedLatexBeamerNode,
+  LATEX_BEAMER_ATOM,
+  LATEX_BEAMER_MARK,
+  latexBeamerBlockEnd,
+  latexBeamerInlineAtom,
+  latexBeamerSetup,
+  latexInlineWrapper,
+  latexInlineWrapperMark,
+  latexInlineWrapperSource,
+  parseLatexBeamerBlock,
+  patchLatexBeamerBlock,
+  type LatexBeamerHooks,
+} from "./latexBeamer";
 import { latexBlockSwitchEnd, latexBlockSwitchNode } from "./latexBlockSwitches";
 import {
   latexCommandSignature,
@@ -206,6 +220,15 @@ function protectedLatexSources(nodes: readonly JSONContent[]): string[] {
   );
 }
 
+/** Locked Beamer pieces (overlay markers, set-up lines): no edit may drop or replace one. */
+function lockedBeamerSources(nodes: readonly JSONContent[]): string[] {
+  return nodes.flatMap((node) =>
+    isProtectedLatexBeamerNode(node)
+      ? [`beamer\u0000${String(node.attrs?.raw ?? "")}`]
+      : lockedBeamerSources(node.content ?? []),
+  );
+}
+
 /**
  * Inline pieces Visual keeps locked (note marks, separate note texts, margin
  * notes), with their formatting: no edit may drop, replace or format one.
@@ -229,6 +252,7 @@ interface LatexVisualSetup {
   readonly tableColumnTypes: ReturnType<typeof latexTableColumnTypes>;
   readonly algorithm2e: ReturnType<typeof latexAlgorithm2eOptions>;
   readonly environmentDefinitions: ReturnType<typeof latexEnvironmentContainerDefinitions>;
+  readonly beamer: ReturnType<typeof latexBeamerSetup>;
   /** Names defined in the body that Visual never expands; set only while projecting. */
   readonly opaque?: LatexOpaqueNames;
 }
@@ -268,6 +292,7 @@ function visualSetup(source: string): LatexVisualSetup {
     tableColumnTypes: latexTableColumnTypes(input),
     algorithm2e: latexAlgorithm2eOptions(input),
     environmentDefinitions: latexEnvironmentContainerDefinitions(input),
+    beamer: latexBeamerSetup(input),
   };
   if (key !== undefined && key.length <= 131072) {
     visualSetups.set(input, { preamble: input, characters: key.length, setup });
@@ -653,6 +678,7 @@ const INLINE_ATOMS = new Set([
   "hypertarget",
   "footnote",
   "index",
+  LATEX_BEAMER_ATOM,
 ]);
 const SOURCE_ONLY_INLINE_COMMANDS = new Set([
   "begin",
@@ -1102,6 +1128,8 @@ function inlinePiece(
     ...node,
     ...(marks.length ? { marks: marks.map(latexMarkNode) } : {}),
   });
+  const overlay = latexBeamerInlineAtom(source, at);
+  if (overlay) return { end: overlay.end, node: overlay.node };
   const columnBreak = /^\\columnbreak\b(?:[\t ]*\[4\])?[\t ]*(?:\r?\n[\t ]*)?/u.exec(rest);
   if (columnBreak) {
     if (/^\s*\[/u.test(rest.slice(columnBreak[0].length))) return null;
@@ -1300,7 +1328,7 @@ function parseInline(
   const nodes: JSONContent[] = [];
   let currentMarks = marks;
   for (let at = 0; at < source.length;) {
-    const colored = latexInlineColor(source, at);
+    const colored = latexInlineWrapper(source, at);
     if (colored) {
       const content = parseInline(colored.body.value, currentMarks, scoped, setup);
       if (!content) return null;
@@ -1309,7 +1337,7 @@ function parseInline(
           ...node,
           marks: [
             {
-              type: colored.attrs.command === "textcolor" ? "latexColor" : "latexBackground",
+              type: latexInlineWrapperMark(colored.attrs),
               attrs: colored.attrs,
             },
             ...(node.marks ?? []),
@@ -1468,7 +1496,8 @@ function parseList(
       if (close === null) return null;
       cursor = close - 1;
     } else if (body[cursor] === "\\") {
-      const item = /^\\item(?![a-zA-Z])\s*/u.exec(body.slice(cursor));
+      // A Beamer overlay specification stays with its item.
+      const item = /^\\item(?![a-zA-Z])\s*(?:<[^<>{}\r\n]*>\s*)?/u.exec(body.slice(cursor));
       if (item) {
         let length = item[0].length;
         let label: string | null = null;
@@ -2003,6 +2032,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (contentBoundary !== undefined && contentBoundary !== null) return from + contentBoundary;
   const minipages = minipageRowRanges(body.slice(from));
   if (minipages) return from + minipages.at(-1)!.to;
+  const beamerEnd = setup?.beamer.enabled ? latexBeamerBlockEnd(body, from) : null;
+  if (beamerEnd !== null) return beamerEnd;
   if (body.startsWith("\\begin{", from)) return matchingEnvironmentEnd(body, from) ?? body.length;
   if (body.startsWith("\\[", from)) {
     const close = findDelimiter(body, "\\]", from + 2);
@@ -2091,6 +2122,14 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       )
         return index;
       if (body.startsWith("\\end{document}", index)) return index;
+      // The next frame or note on its own line is a block of its own.
+      if (
+        setup?.beamer.enabled &&
+        body[index] === "\\" &&
+        latexBeamerBlockEnd(body, index) !== null &&
+        /\n[\t ]*$/u.test(body.slice(from, index))
+      )
+        return index;
       // `$$` display maths inside a paragraph is its own block, like `\[`, once it closes in
       // the same paragraph. The scan below already steps over escaped characters.
       if (body.startsWith("$$", index)) {
@@ -4852,6 +4891,8 @@ function patchPageLayoutStructure(
 ): string | null {
   if (next.attrs?.layout?.kind === "environment")
     return patchEnvironmentContainer(raw, next, setup, rootSource);
+  if (isLatexSlideLayout(next.attrs?.layout?.kind))
+    return patchLatexBeamerBlock(raw, next, setup.beamer, beamerHooks(0, setup, rootSource));
   if (
     ["contentGroup", "fullWidthTitle", "macroHeading", "sourceColumns", "contentFloat"].includes(
       String(next.attrs?.layout?.kind),
@@ -5566,6 +5607,35 @@ function usesOpaqueName(source: string, setup: LatexVisualSetup): boolean {
   return !!commands?.size && latexCommands(source).some((use) => commands.has(use[1]!));
 }
 
+/** Nested projection and narrow patching for slides, with this document's setup. */
+function beamerHooks(
+  depth: number,
+  setup: LatexVisualSetup,
+  rootSource: string | null,
+): LatexBeamerHooks {
+  return {
+    project: (source) => projectLatexVisualDocument(source, depth + 1, setup).content.content ?? [],
+    apply: (source, content) =>
+      applyLatexVisualDocumentChange(
+        source,
+        projectLatexVisualDocument(source, 0, setup),
+        { type: "doc", content },
+        { rootSource, allowRootUpdates: false },
+      )?.source ?? null,
+    parseInline: (source) => parseInline(source, [], false, setup),
+    patchInline: (source, previous, next) =>
+      minimallyPatchedBlock(
+        { id: "", from: 0, to: source.length, source, editable: true, node: paragraph(previous) },
+        paragraph(next),
+      ),
+    signature: latexVisualNodeSignature,
+  };
+}
+
+function paragraph(content: JSONContent[]): JSONContent {
+  return { type: "paragraph", content };
+}
+
 function classifyBlock(
   source: string,
   depth: number,
@@ -5603,6 +5673,7 @@ function classifyBlock(
   if (switchEnd !== null && !source.slice(switchEnd).trim()) return latexBlockSwitchNode(source);
   return (
     centeredTablePreview(source, setup) ??
+    parseLatexBeamerBlock(source, depth, setup.beamer, beamerHooks(depth, setup, null)) ??
     parsePageLayoutStructure(source, depth, setup) ??
     parseScientificStructure(source, depth, setup) ??
     parseHeading(source) ??
@@ -6233,7 +6304,8 @@ export function latexInlineCommandSource(
   linkText = "",
   raw = "",
 ): string {
-  if (["includegraphics", "proseMacro", LATEX_SOURCE_PIECE].includes(name)) return raw;
+  if (["includegraphics", "proseMacro", LATEX_SOURCE_PIECE, LATEX_BEAMER_ATOM].includes(name))
+    return raw;
   if (name === "hfill") return "\\hfill";
   const protection = /^(?:\\protect(?![A-Za-z])[\t\r\n ]*)+(?=\\[A-Za-z])/u.exec(raw);
   if (protection) {
@@ -6402,7 +6474,7 @@ function serializeInline(nodes: readonly JSONContent[] | undefined): string {
     return result;
   }
   // One color box must stay one TeX box when its text contains multiple marks.
-  const colorType = ["latexColor", "latexBackground"].find((type) =>
+  const colorType = [LATEX_BEAMER_MARK, "latexColor", "latexBackground"].find((type) =>
     nodes?.some((node) => node.marks?.some((mark) => mark.type === type)),
   );
   if (colorType && nodes) {
@@ -6422,7 +6494,7 @@ function serializeInline(nodes: readonly JSONContent[] | undefined): string {
         return { ...node, marks: node.marks!.filter((_, at) => at !== index) };
       });
       const inner = serializeInline(content);
-      result += color ? (latexColorMarkSource(color.attrs, inner) ?? "") : inner;
+      result += color ? (latexInlineWrapperSource(color, inner) ?? "") : inner;
       at = end;
     }
     return result;
@@ -8780,14 +8852,14 @@ export function latexInlineEditingScopes(
     let currentMarks = marks;
     const scopes: LatexInlineEditingScope[] = [];
     for (let at = 0; at < text.length;) {
-      const colored = latexInlineColor(text, at);
+      const colored = latexInlineWrapper(text, at);
       if (colored) {
         const children = read(colored.body.value, currentMarks, scoped, depth + 1);
         if (!children) return null;
         scopes.push({
           from: size,
           to: size + children.size,
-          mark: colored.attrs.command === "textcolor" ? "latexColor" : "latexBackground",
+          mark: latexInlineWrapperMark(colored.attrs),
           attrs: colored.attrs,
           depth,
         });
@@ -8845,9 +8917,9 @@ function inlineSourceUnits(
   let currentMarks = marks;
   let currentWrappers = wrappers;
   for (let at = 0; at < source.length;) {
-    const color = latexInlineColor(source, at);
+    const color = latexInlineWrapper(source, at);
     if (color) {
-      const type = color.attrs.command === "textcolor" ? "latexColor" : "latexBackground";
+      const type = latexInlineWrapperMark(color.attrs);
       const children = inlineSourceUnits(
         color.body.value,
         offset + color.body.from,
@@ -10528,8 +10600,11 @@ function planLatexVisualDocumentChange(
     )
   )
     return null;
-  const retainedLocked = lockedInlineSources(newChanged);
-  for (const raw of lockedInlineSources(oldChanged.map((block) => block.node))) {
+  const retainedLocked = [...lockedInlineSources(newChanged), ...lockedBeamerSources(newChanged)];
+  for (const raw of [
+    ...lockedInlineSources(oldChanged.map((block) => block.node)),
+    ...lockedBeamerSources(oldChanged.map((block) => block.node)),
+  ]) {
     const at = retainedLocked.indexOf(raw);
     if (at < 0) return null;
     retainedLocked.splice(at, 1);

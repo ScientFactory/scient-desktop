@@ -1,0 +1,412 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { latexBeamerSetup, latexFrameWrappers, isLatexFrameEnvironment } from "./latexBeamer";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+const deck = (body: string, preamble = "", options = "") =>
+  `\\documentclass${options}{beamer}\n${preamble}\\title{Talk}\n\\author{Ada}\n\\begin{document}\n${body}\n\\end{document}\n`;
+const crlf = (source: string) => source.replace(/\n/gu, "\r\n");
+
+function walk(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(walk)];
+}
+function project(source: string) {
+  const projection = projectLatexVisualDocument(source);
+  return { projection, content: structuredClone(projection.content) };
+}
+function save(source: string, change: (content: JSONContent) => void) {
+  const { projection, content } = project(source);
+  change(content);
+  return applyLatexVisualDocumentChange(source, projection, content)?.source ?? null;
+}
+/** Replace text inside the first text node that contains it. */
+const retype = (from: string, to: string) => (content: JSONContent) => {
+  const node = walk(content).find((item) => item.type === "text" && item.text?.includes(from));
+  if (!node) throw new Error(`no text ${from}`);
+  node.text = node.text!.replace(from, to);
+};
+const raws = (source: string) =>
+  walk(project(source).content)
+    .filter((node) => node.type === "latexRawBlock")
+    .map((node) => String(node.attrs?.raw));
+const slides = (source: string) =>
+  walk(project(source).content).filter((node) => node.attrs?.layout?.kind === "slide");
+/** No raw fallback, an unchanged save, and narrow edits of the given texts. */
+function fidelity(source: string, ...edits: [string, string][]) {
+  expect(raws(source)).toEqual([]);
+  expect(save(source, () => {})).toBe(source);
+  for (const [from, to] of edits)
+    expect(save(source, retype(from, to))).toBe(source.replace(from, to));
+}
+
+describe("frames", () => {
+  const frames = deck(
+    [
+      "\\begin{frame}[fragile,label=intro]{Why slides}{A subtitle}",
+      "  Some text with \\alert{a point}. % comment",
+      "  \\begin{itemize}",
+      "  \\item<1-> First",
+      "  \\item<2-| alert@2> Second",
+      "  \\end{itemize}",
+      "\\end{frame}",
+      "",
+      "\\section{Next part}",
+      "",
+      "\\begin{frame}[t]",
+      "  \\frametitle<presentation>{Second $x^2$ slide}",
+      "  \\framesubtitle{Below}",
+      "  Body of two.",
+      "\\end{frame}",
+      "",
+      "\\frame{\\frametitle{Third}",
+      "  Command body.}",
+      "\\frame[plain]{Untitled body.}",
+    ].join("\n"),
+  );
+
+  it("opens every frame as a slide with editable titles and body", () => {
+    expect(raws(frames)).toEqual([]);
+    const opened = slides(frames);
+    expect(opened.map((slide) => slide.attrs?.layout?.form)).toEqual([
+      "environment",
+      "environment",
+      "command",
+      "command",
+    ]);
+    const titles = opened.map((slide) =>
+      (slide.content ?? [])
+        .filter((child) => child.attrs?.layout?.kind === "slideTitle")
+        .map((child) => `${child.attrs?.layout?.role}:${child.attrs?.raw}`),
+    );
+    expect(titles).toEqual([
+      ["title:Why slides", "subtitle:A subtitle"],
+      ["title:Second $x^2$ slide", "subtitle:Below"],
+      ["title:Third"],
+      [],
+    ]);
+    expect(opened[1]!.attrs?.layout?.align).toBe("t");
+    expect(opened[3]!.attrs?.layout?.plain).toBe(true);
+  });
+
+  it("saves unchanged and edits titles, subtitles and bodies narrowly", () => {
+    fidelity(
+      frames,
+      ["Why slides", "Why decks"],
+      ["A subtitle", "The subtitle"],
+      ["Second ", "Other "],
+      ["Below", "Under"],
+      ["Some text", "More text"],
+      ["a point", "the point"],
+      ["Second", "Latter"],
+      ["Command body.", "Command text."],
+      ["Untitled body.", "Plain body."],
+    );
+  });
+
+  it("keeps CRLF line ends", () => {
+    const source = crlf(frames);
+    fidelity(source, ["Why slides", "Why decks"], ["Body of two.", "Body two."]);
+  });
+
+  it("keeps overlay specifications on items", () => {
+    const edited = save(frames, retype("First", "Initial"));
+    expect(edited).toContain("\\item<1-> Initial\n  \\item<2-| alert@2> Second");
+  });
+
+  it("takes the aspect ratio and top alignment from the class options", () => {
+    const wide = deck("\\begin{frame}{A}\nB\n\\end{frame}", "", "[aspectratio=169,t]");
+    expect(slides(wide)[0]!.attrs?.layout).toMatchObject({ aspect: "16 / 9", align: "t" });
+    expect(slides(frames)[0]!.attrs?.layout).toMatchObject({ aspect: "4 / 3", align: "c" });
+  });
+
+  it("locks one unsupported thing inside a frame, not the frame", () => {
+    const source = deck(
+      "\\begin{frame}{Mixed}\nGood text.\n\n\\unknowncommand{x}\n\nMore text.\n\\end{frame}\n\n\\begin{frame}{Next}\nFine.\n\\end{frame}",
+    );
+    expect(raws(source)).toEqual(["\\unknowncommand{x}"]);
+    expect(slides(source)).toHaveLength(2);
+    expect(save(source, retype("More text.", "Other text."))).toBe(
+      source.replace("More text.", "Other text."),
+    );
+  });
+
+  it("leaves a frame it cannot read as today, without affecting the next", () => {
+    const source = deck(
+      "\\begin{frame}{Broken\n\\end{frame}\n\n\\begin{frame}{Next}\nFine.\n\\end{frame}",
+    );
+    expect(slides(source)).toHaveLength(1);
+  });
+
+  it("refuses an edit that would delete a locked piece", () => {
+    const source = deck("\\begin{frame}{T}\nFirst.\n\n\\pause\n\nSecond.\n\\end{frame}");
+    expect(raws(source)).toEqual([]);
+    const removed = save(source, (content) => {
+      const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
+      slide.content = slide.content!.filter((node) => node.attrs?.kind !== "beamer");
+    });
+    expect(removed).toBeNull();
+    fidelity(source, ["First.", "Before."], ["Second.", "After."]);
+  });
+
+  it("refuses a second paragraph in a title", () => {
+    const refused = save(frames, (content) => {
+      const title = walk(content).find((node) => node.attrs?.layout?.kind === "slideTitle")!;
+      title.content!.push({ type: "paragraph", content: [{ type: "text", text: "x" }] });
+    });
+    expect(refused).toBeNull();
+  });
+});
+
+describe("overlays", () => {
+  const source = deck(
+    [
+      "\\begin{frame}{Steps}",
+      "  First \\pause second \\onslide<3-> third.",
+      "",
+      "  \\only<2>{Only two} and \\uncover<3->{later} and \\alert<4>{loud} text.",
+      "",
+      "  \\alt<2>{one}{other} stays. \\textbf<2>{bold} too.",
+      "\\end{frame}",
+    ].join("\n"),
+  );
+
+  it("shows overlay content and keeps every command byte for byte", () => {
+    fidelity(
+      source,
+      ["First", "Initial"],
+      ["second", "next"],
+      ["Only two", "Just two"],
+      ["later", "after"],
+      ["loud", "noisy"],
+      ["stays", "remains"],
+      ["bold", "strong"],
+    );
+    const text = walk(project(source).content)
+      .filter((node) => node.type === "text")
+      .map((node) => node.text)
+      .join("");
+    expect(text).toContain("Only two");
+    expect(text).toContain("later");
+  });
+
+  it("refuses removing a pause from a paragraph", () => {
+    const removed = save(source, (content) => {
+      const paragraph = walk(content).find((node) =>
+        node.content?.some((child) => child.attrs?.argument === "pause"),
+      )!;
+      paragraph.content = paragraph.content!.filter((child) => child.attrs?.argument !== "pause");
+    });
+    expect(removed).toBeNull();
+  });
+});
+
+describe("blocks, columns and notes", () => {
+  const source = deck(
+    [
+      "\\begin{frame}{Layout}",
+      "  \\begin{columns}[T]",
+      "  \\column{0.45\\textwidth}",
+      "    Left text.",
+      "  \\column{.5\\textwidth}",
+      "    \\begin{block}{Result}",
+      "      Block body.",
+      "    \\end{block}",
+      "    \\begin{alertblock}<2->{Warning}",
+      "      Careful.",
+      "    \\end{alertblock}",
+      "  \\end{columns}",
+      "  \\begin{columns}",
+      "    \\begin{column}{0.3\\textwidth}",
+      "      Env column.",
+      "    \\end{column}",
+      "    \\separator",
+      "    \\begin{column}{\\colwidth}",
+      "      Second env column.",
+      "    \\end{column}",
+      "  \\end{columns}",
+      "  \\note{Say the \\emph{important} part.}",
+      "\\end{frame}",
+      "\\note[item]{Outside note.}",
+    ].join("\n"),
+    "\\newcommand{\\separator}{\\begin{column}{1em}\\end{column}}\n",
+  );
+
+  it("opens columns, blocks and notes with editable content", () => {
+    expect(raws(source)).toEqual([]);
+    const kinds = walk(project(source).content)
+      .map((node) => node.attrs?.layout?.kind)
+      .filter(Boolean);
+    expect(kinds).toEqual([
+      "slide",
+      "slideTitle",
+      "slideColumns",
+      "slideColumn",
+      "slideColumn",
+      "slideBlock",
+      "slideTitle",
+      "slideBlock",
+      "slideTitle",
+      "slideColumns",
+      "slideColumn",
+      "slideColumn",
+      "slideNote",
+      "slideNote",
+    ]);
+    const widths = walk(project(source).content)
+      .filter((node) => node.attrs?.layout?.kind === "slideColumn")
+      .map((node) => node.attrs?.layout?.width);
+    expect(widths).toEqual(["45%", "50%", "30%", null]);
+  });
+
+  it("edits each region narrowly", () => {
+    fidelity(
+      source,
+      ["Left text.", "Left words."],
+      ["Result", "Outcome"],
+      ["Block body.", "Block text."],
+      ["Warning", "Caution"],
+      ["Env column.", "First column."],
+      ["Second env", "Other env"],
+      ["important", "key"],
+      ["Outside note.", "Outer note."],
+    );
+  });
+});
+
+describe("title page and contents", () => {
+  it("renders the title page locked and contents from sections", () => {
+    const source = deck(
+      "\\begin{frame}[plain]\n  \\titlepage\n  \\addtocounter{framenumber}{-1}\n\\end{frame}\n\n\\begin{frame}{Outline}\n  \\tableofcontents[currentsection]\n\\end{frame}",
+      "\\usetheme{Madrid}\n\\institute{Uni}\n",
+    );
+    expect(raws(source)).toEqual([]);
+    const pieces = walk(project(source).content).filter((node) => node.attrs?.kind === "beamer");
+    expect(pieces.map((node) => node.attrs?.sourceMeta?.role)).toEqual(["titlepage", "contents"]);
+    expect(pieces[0]!.attrs?.sourceMeta).toMatchObject({
+      title: "Talk",
+      author: "Ada",
+      institute: "Uni",
+    });
+    expect(save(source, () => {})).toBe(source);
+  });
+});
+
+describe("frame variants", () => {
+  it("opens a plain wrapper defined in the preamble", () => {
+    const source = deck(
+      "\\begin{myframe}{Wrapped title}\nWrapped body.\n\\end{myframe}",
+      "\\newenvironment{myframe}[1]{\\begin{frame}[fragile]{#1}}{\\end{frame}}\n",
+    );
+    expect(slides(source)).toHaveLength(1);
+    fidelity(source, ["Wrapped title", "Wrapper title"], ["Wrapped body.", "Wrapper body."]);
+  });
+
+  it("does not treat a wrapper with other code as a frame", () => {
+    const wrappers = latexFrameWrappers(
+      "\\newenvironment{numberedframe}[2][]{\\refstepcounter{x}\\begin{frame}{#2}}{\\end{frame}}",
+    );
+    expect(wrappers.size).toBe(0);
+    const setup = latexBeamerSetup("\\documentclass{beamer}");
+    expect(isLatexFrameEnvironment("frame", setup)).toBe(true);
+    expect(isLatexFrameEnvironment("numberedframe", setup)).toBe(false);
+  });
+});
+
+describe("set-up commands, comments and code", () => {
+  it("keeps set-up commands as pieces without locking the deck", () => {
+    const source = deck(
+      [
+        "\\mode<presentation>{\\usetheme{Madrid}}",
+        "\\setbeamertemplate{navigation symbols}{}",
+        "",
+        "\\begin{frame}{Spaced}",
+        "First line.",
+        "",
+        "\\vspace{-1em}",
+        "",
+        "Second line.",
+        "\\end{frame}",
+      ].join("\n"),
+      "\\usetheme{metropolis}\n",
+    );
+    const pieces = walk(project(source).content)
+      .filter((node) => node.attrs?.kind === "beamer")
+      .map((node) => [node.attrs?.sourceMeta?.role, node.attrs?.raw]);
+    expect(pieces).toEqual([
+      [
+        "setup",
+        "\\mode<presentation>{\\usetheme{Madrid}}\n\\setbeamertemplate{navigation symbols}{}",
+      ],
+      ["setup", "\\vspace{-1em}"],
+    ]);
+    fidelity(source, ["First line.", "Top line."], ["Second line.", "Last line."]);
+  });
+
+  it("keeps comments inside frames and titles", () => {
+    const source = deck(
+      [
+        "\\begin{frame}{Commented} % about this frame",
+        "% a whole comment line",
+        "Visible text. % trailing",
+        "\\end{frame}",
+      ].join("\n"),
+    );
+    expect(slides(source)).toHaveLength(1);
+    fidelity(source, ["Visible text.", "Shown text."]);
+  });
+
+  it("opens a fragile frame with verbatim code", () => {
+    const source = deck(
+      "\\begin{frame}[fragile]{Code}\n\\begin{verbatim}\nx = {1}\n\\end{verbatim}\nAfter code.\n\\end{frame}",
+    );
+    expect(slides(source)).toHaveLength(1);
+    fidelity(source, ["After code.", "Below code."]);
+  });
+
+  it("keeps CRLF in set-up pieces and overlay environments", () => {
+    const source = crlf(
+      deck(
+        "\\begin{frame}{Swap}\n\\begin{overprint}\n\\onslide<1>\nFirst view.\n\\onslide<2>\nSecond view.\n\\end{overprint}\n\\end{frame}",
+      ),
+    );
+    expect(
+      walk(project(source).content).some((node) => node.attrs?.layout?.kind === "slideOverlay"),
+    ).toBe(true);
+    fidelity(source, ["First view.", "One view."], ["Second view.", "Two view."]);
+  });
+});
+
+describe("posters", () => {
+  it("opens a beamerposter page as one tall slide with columns and blocks", () => {
+    const source = [
+      "\\documentclass[final]{beamer}",
+      "\\usepackage[size=a1,orientation=portrait,scale=1.2]{beamerposter}",
+      "\\usetheme{gemini}",
+      "\\title{Poster}",
+      "\\begin{document}",
+      "\\begin{frame}[t]",
+      "\\begin{columns}[t]",
+      "\\separatorcolumn",
+      "\\begin{column}{0.45\\textwidth}",
+      "\\begin{block}{Method}",
+      "We measure.",
+      "\\end{block}",
+      "\\end{column}",
+      "\\separatorcolumn",
+      "\\begin{column}{0.45\\textwidth}",
+      "\\begin{alertblock}{Result}",
+      "It works.",
+      "\\end{alertblock}",
+      "\\end{column}",
+      "\\separatorcolumn",
+      "\\end{columns}",
+      "\\end{frame}",
+      "\\end{document}",
+      "",
+    ].join("\n");
+    const [slide] = slides(source);
+    expect(slide!.attrs?.layout).toMatchObject({ poster: true, align: "t" });
+    expect(slide!.attrs?.layout.aspect).toBe("1 / 1.414");
+    fidelity(source, ["We measure.", "We count."], ["Result", "Outcome"]);
+  });
+});
