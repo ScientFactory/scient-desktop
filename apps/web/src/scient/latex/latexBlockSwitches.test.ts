@@ -393,4 +393,28 @@ describe("commands that print nothing", () => {
     expect(withPackage("").rawBlocks).toBe(1);
     expect(withPackage("\\usepackage{comment}\\includecomment{comment}").rawBlocks).toBe(1);
   });
+
+  it("keeps a comment environment protected through its real end", () => {
+    // The review's probe: comment.sty ends only at a line of its own, so "fake" and "Hidden"
+    // never print; an earlier \\end{comment} with text after it must not expose them.
+    const body =
+      "\\begin{comment}\nignored\n\\end{comment} fake\n\nHidden\n\n\\end{comment}\n\nAfter.";
+    const source = `\\documentclass{article}\n\\usepackage{comment}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    const projection = projectLatexVisualDocument(source);
+    const kinds = projection.content.content!.map((node) => node.attrs?.kind ?? node.type);
+    expect(kinds).toEqual(["latexRawBlock", "paragraph"]);
+    expect(projection.blocks[0]!.source).toBe(body.slice(0, body.lastIndexOf("\n\nAfter")));
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))
+        ?.source,
+    ).toBe(source);
+    // An empty one, and one closed on its own line, fold as before.
+    const folded = projectLatexVisualDocument(
+      source.replace(body, "\\begin{comment}\n\\end{comment}\n\nAfter."),
+    );
+    expect(folded.content.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
+      "switch",
+      "paragraph",
+    ]);
+  });
 });

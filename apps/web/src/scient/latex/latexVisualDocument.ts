@@ -2604,6 +2604,11 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (minipages) return from + minipages.at(-1)!.to;
   const beamerEnd = setup ? latexBeamerBlockEnd(body, from, setup.beamer) : null;
   if (beamerEnd !== null) return beamerEnd;
+  // comment.sty ends the environment only at a line of its own, so the block runs to that line.
+  if (body.startsWith("\\begin{comment}", from)) {
+    const closing = /\n\\end\{comment\}[\t ]*(?=\r?\n|$)/u.exec(body.slice(from));
+    return closing ? from + closing.index + closing[0].length : body.length;
+  }
   if (body.startsWith("\\begin{", from)) return matchingEnvironmentEnd(body, from) ?? body.length;
   if (body.startsWith("\\[", from)) {
     const close = findDelimiter(body, "\\]", from + 2);
@@ -5289,7 +5294,9 @@ export function latexVisualScientificSource(environment: string): string | null 
  * piece. One the preamble makes print, or defines itself, stays source.
  */
 function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONContent | null {
-  if (!/^\\begin\{comment\}[^]*\\end\{comment\}$/u.test(source)) return null;
+  // Opening and closing on lines of their own, as comment.sty reads them.
+  if (!/^\\begin\{comment\}[\t ]*\r?\n(?:[^]*\n)?\\end\{comment\}[\t ]*$/u.test(source))
+    return null;
   const { loaded, preamble } = setup.math.packages;
   if (!loaded.has("comment") && !loaded.has("verbatim")) return null;
   if (
@@ -5298,8 +5305,9 @@ function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONC
     )
   )
     return null;
-  // The body is read verbatim: only its own end closes it.
-  if (source.indexOf("\\end{comment}") !== source.length - "\\end{comment}".length) return null;
+  // The body is read verbatim: another \end{comment} in it ends it early under verbatim.sty.
+  if (source.indexOf("\\end{comment}") !== source.trimEnd().length - "\\end{comment}".length)
+    return null;
   return latexBlockSwitchNode(source);
 }
 

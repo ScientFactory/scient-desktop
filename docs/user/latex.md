@@ -1428,7 +1428,8 @@ Commands that print nothing get the same small piece: `\linenumbers`,
 a comment after them. `\cleardoublepage` shows as a page break, like `\clearpage`.
 A `comment` environment (from the `comment` or `verbatim` package) shows as one
 folded piece; if the preamble makes it print, with `\includecomment` or a
-definition of its own, it stays source.
+definition of its own, it stays source. So does one whose `\end{comment}` shares
+its line with other text, up to the line that holds `\end{comment}` alone.
 
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
