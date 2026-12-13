@@ -11524,7 +11524,12 @@ function planLatexVisualDocumentChange(
       },
     );
     if (changedSource === null) return null;
-    const projected = projectLatexVisualDocument(changedSource);
+    // Declarations other files make stay in force; the edited preamble is the document's own.
+    const projected = projectLatexVisualDocument(
+      changedSource,
+      0,
+      context?.setupSource && context.setupSource !== source ? context.setupSource : changedSource,
+    );
     if (roundTripSignature(projected.content) !== roundTripSignature(nextContent)) return null;
     return {
       source: changedSource,

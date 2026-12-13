@@ -27,6 +27,7 @@ import {
   type PhysicalLatexSourceEdit,
   type VisualProjectDocument,
 } from "./latexProjectVisual";
+import { visualProjectContext } from "./latexProjectContext";
 import { checkpointVisualDraft, confirmVisualDraft } from "./visualDrafts";
 import {
   createLatexEditorSourceSnapshot,
@@ -182,6 +183,8 @@ function keepsEditorSnapshot(
 function ProjectFileSession(props: {
   owner: Props;
   path: string;
+  /** Read only for its declarations: never given a session, never written. */
+  declarationsOnly: boolean;
   update: (path: string, file: FileState) => void;
   pending: (path: string, value: boolean) => void;
   failure: (path: string, message: string | null) => void;
@@ -193,7 +196,7 @@ function ProjectFileSession(props: {
   const { environmentId, cwd } = owner;
   const selected = path === owner.relativePath;
   const query = useProjectFileQuery(environmentId, cwd, path, !selected);
-  const ownsSession = !selected && isLatexPreviewFile(path);
+  const ownsSession = !selected && !props.declarationsOnly && isLatexPreviewFile(path);
   const target = ownsSession ? { environmentId, cwd, relativePath: path } : null;
   const { lease, snapshot, admissionError, retryAdmission } = useMarkdownPersistenceLease({
     target,
@@ -262,8 +265,13 @@ function ProjectFileSession(props: {
             : gt`Could not open ${{ path }}.`))
         : query.error;
 
-  // A session's own draft of a deleted file still counts as its text.
-  const absent = !selected && snapshot === null && query.isMissing === true;
+  // A session's own draft of a deleted file still counts as its text. A declarations file
+  // that cannot be read only leaves its declarations unknown.
+  const absent =
+    !selected &&
+    snapshot === null &&
+    (query.isMissing === true ||
+      (props.declarationsOnly && query.error !== null && query.authoritativeData === null));
   const { pending, failure, reported, update } = props;
   const isPending = snapshot?.pending ?? false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports this file pending state into the parent registry until unmount
@@ -482,6 +490,11 @@ export function LatexProjectVisualEditor(props: Props) {
   const root = props.rootRelativePath;
   const absent = absentPaths(states);
   const document = root ? assembleVisualProject(root, files, { absent }) : null;
+  // Declarations other files make for this document, read and never written.
+  const context = root && document ? visualProjectContext(root, document, files, { absent }) : null;
+  const setupSource = context === null ? null : context.setupSource;
+  const declarationPaths = context === null ? [] : [...context.paths, ...context.missing];
+  const declarationsPending = context !== null && context.missing.length > 0;
   const visualNavigation =
     document && props.sourceNavigation
       ? projectVisualNavigation(document, files, props.sourceNavigation)
@@ -566,14 +579,18 @@ export function LatexProjectVisualEditor(props: Props) {
   // Kept while the projection is unchanged; an accepted edit records its own.
   const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
   const keepsSnapshot = keepsEditorSnapshot(editorProjection, root, document, files, props.source);
-  const editorSnapshot = keepsSnapshot
-    ? editorProjection.editorSnapshot
-    : createLatexEditorSourceSnapshot(
-        document?.source ?? props.source,
-        root ? files.get(root)?.contents : undefined,
-        document?.source ?? props.source,
-      );
-  if (!keepsSnapshot)
+  // A changed declaration file changes the projection without changing the document.
+  const keepsSetup =
+    setupSource === null || editorProjection?.editorSnapshot.setupSource === setupSource;
+  const editorSnapshot =
+    keepsSnapshot && keepsSetup
+      ? editorProjection.editorSnapshot
+      : createLatexEditorSourceSnapshot(
+          document?.source ?? props.source,
+          root ? files.get(root)?.contents : undefined,
+          setupSource ?? document?.source ?? props.source,
+        );
+  if (!keepsSnapshot || !keepsSetup)
     setEditorProjection({ root, document, files, source: props.source, editorSnapshot });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a snapshot ref of the projection for echo suppression across commits
   useLayoutEffect(() => {
@@ -726,7 +743,8 @@ export function LatexProjectVisualEditor(props: Props) {
       ? createLatexEditorSourceSnapshot(
           nextDocument.source,
           nextFiles.get(root)?.contents,
-          nextDocument.source,
+          visualProjectContext(root, nextDocument, nextFiles, { absent: absentPaths(nextStates) })
+            .setupSource,
         )
       : current.editorSnapshot;
     snapshot.current = {
@@ -795,6 +813,7 @@ export function LatexProjectVisualEditor(props: Props) {
   const ready =
     !!document &&
     !document.missing.length &&
+    !declarationsPending &&
     !readError &&
     !document.errors.length &&
     // The open file's text comes from the surface (`files` above), so it never
@@ -848,6 +867,7 @@ export function LatexProjectVisualEditor(props: Props) {
           key={path}
           owner={props}
           path={path}
+          declarationsOnly={false}
           update={update}
           pending={pending}
           failure={failure}
@@ -855,6 +875,21 @@ export function LatexProjectVisualEditor(props: Props) {
           detach={detach}
         />
       ))}
+      {declarationPaths
+        .filter((path) => !sessionPaths.has(path))
+        .map((path) => (
+          <ProjectFileSession
+            key={path}
+            owner={props}
+            path={path}
+            declarationsOnly
+            update={update}
+            pending={pending}
+            failure={failure}
+            reported={reported}
+            detach={detach}
+          />
+        ))}
       {ready && document ? (
         <LatexVisualEditor
           {...props}

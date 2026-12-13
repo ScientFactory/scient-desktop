@@ -1,0 +1,180 @@
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { describe, expect, it } from "vite-plus/test";
+import type { JSONContent } from "@tiptap/core";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import {
+  assembleVisualProject,
+  planVisualProjectEdit,
+  type VisualProjectFile,
+} from "./latexProjectVisual";
+import { readablePackageDeclarations, visualProjectContext } from "./latexProjectContext";
+
+const file = (contents: string, id: string): VisualProjectFile => ({
+  contents,
+  revision: `revision-${id}`,
+  truncated: false,
+  owner: { documentId: id, editVersion: 0 },
+});
+const workspace = (entries: Record<string, string>) =>
+  new Map(Object.entries(entries).map(([path, contents]) => [path, file(contents, path)]));
+const absentUnless = (files: ReadonlyMap<string, VisualProjectFile>) => ({
+  has: (path: string) => !files.has(path),
+});
+
+function open(root: string, entries: Record<string, string>) {
+  const files = workspace(entries);
+  const absent = absentUnless(files);
+  const document = assembleVisualProject(root, files, { absent });
+  const context = visualProjectContext(root, document, files, { absent });
+  const projection = projectLatexVisualDocument(document.source, 0, context.setupSource);
+  return { files, document, context, projection };
+}
+
+function replaceText(node: JSONContent, from: string, to: string): boolean {
+  if (node.type === "text" && node.text?.includes(from)) {
+    node.text = node.text.replace(from, to);
+    return true;
+  }
+  return (node.content ?? []).some((child) => replaceText(child, from, to));
+}
+
+describe("declarations other files make for a document", () => {
+  const style =
+    "\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesPackage{notes}\n\\RequirePackage{amsthm}\n\\def\\th@notes{\\itshape}\n\\theoremstyle{plain}\n\\newtheorem{lemma}[subsection]{Lemma}\n\\if@draft\\newtheorem{draft}{Draft}\\fi\n\\endinput\n\\newtheorem{ignored}{Ignored}\n";
+  const chapter =
+    "\\begin{lemma}\nA lemma body.\n\\end{lemma}\n\n\\begin{draft}\nDraft.\n\\end{draft}\n";
+  const root =
+    "\\documentclass{book}\n\\usepackage{amsmath}\n\\usepackage{notes}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n";
+
+  it("reads a local package's declarations and routes edits only to the file that owns them", () => {
+    const { files, document, context, projection } = open("main.tex", {
+      "main.tex": root,
+      "notes.sty": style,
+      "chapters/one.tex": chapter,
+    });
+    expect(context.paths).toEqual(["notes.sty"]);
+    expect(context.missing).toEqual([]);
+    expect(document.paths).toEqual(["main.tex", "chapters/one.tex"]);
+    const lemma = projection.blocks.find((block) => block.source.startsWith("\\begin{lemma}"));
+    expect(lemma?.node.type).toBe("latexScientific");
+    expect(lemma?.editable).toBe(true);
+    // Declared under a condition: not understood, so shown as source.
+    const draft = projection.blocks.find((block) => block.source.startsWith("\\begin{draft}"));
+    expect(draft?.node.type).toBe("latexRawBlock");
+    expect(
+      applyLatexVisualDocumentChange(document.source, projection, projection.content)?.source,
+    ).toBe(document.source);
+
+    const content = structuredClone(projection.content);
+    expect(replaceText(content, "lemma body", "lemma statement")).toBe(true);
+    const changed = applyLatexVisualDocumentChange(document.source, projection, content, {
+      rootSource: root,
+      setupSource: context.setupSource,
+    });
+    const plan = planVisualProjectEdit(document, changed!.edit, files, "main.tex");
+    expect(plan.error).toBeNull();
+    expect([...plan.edits.keys()]).toEqual(["chapters/one.tex"]);
+    expect(applyDocumentSourcePatches(chapter, plan.edits.get("chapters/one.tex")!.patches)).toBe(
+      chapter.replace("lemma body", "lemma statement"),
+    );
+  });
+
+  it("asks for each candidate package file before reading its declarations", () => {
+    const files = workspace({ "main.tex": root, "chapters/one.tex": chapter });
+    const document = assembleVisualProject("main.tex", files);
+    const cold = visualProjectContext("main.tex", document, files);
+    expect(cold.missing).toEqual(["book.cls", "amsmath.sty", "notes.sty"]);
+    expect(cold.setupSource).toBe(document.source);
+    const settled = visualProjectContext("main.tex", document, files, {
+      absent: new Set(["book.cls", "amsmath.sty", "notes.sty"]),
+    });
+    expect(settled.missing).toEqual([]);
+    expect(settled.setupSource).toBe(document.source);
+  });
+
+  it("gives a subfile its main document's preamble, read from the subfile's directory", () => {
+    const section =
+      "\\documentclass[../../include/main]{subfiles}\n\\begin{document}\n\\begin{defn}\nA term.\n\\end{defn}\n\\end{document}\n";
+    const main =
+      "\\documentclass{book}\n\\newcommand{\\olpath}{../..}\n\\input{\\olpath/sty/envs.sty}\n\\input{shared}\n\\begin{document}\n\\end{document}\n";
+    const { document, context, projection } = open("content/part/section.tex", {
+      "content/part/section.tex": section,
+      "include/main.tex": main,
+      "sty/envs.sty": "\\theoremstyle{definition}\n\\newtheorem{defn}{Definition}[chapter]\n",
+      "include/shared.tex": "\\newtheorem{remarkx}{Remark}\n",
+    });
+    expect(document.paths).toEqual(["content/part/section.tex"]);
+    expect(context.paths).toEqual(["include/main.tex", "sty/envs.sty", "include/shared.tex"]);
+    expect(context.setupSource).toContain("\\newtheorem{defn}{Definition}[chapter]");
+    expect(context.setupSource.indexOf("\\documentclass{book}")).toBe(0);
+    const defn = projection.blocks.find((block) => block.source.startsWith("\\begin{defn}"));
+    expect(defn?.node.type).toBe("latexScientific");
+    expect(defn?.editable).toBe(true);
+  });
+
+  it("reads a local class loaded by \\documentclass", () => {
+    const { context, projection } = open("thesis/main.tex", {
+      "thesis/main.tex":
+        "\\documentclass{mythesis}\n\\begin{document}\n\\begin{proposition}\nTrue.\n\\end{proposition}\n\\end{document}\n",
+      "thesis/mythesis.cls":
+        "\\LoadClass{report}\n\\RequirePackage{amsthm}\n\\newtheorem{proposition}{Proposition}[chapter]\n",
+    });
+    expect(context.paths).toEqual(["thesis/mythesis.cls"]);
+    const statement = projection.blocks.find((block) => block.node.type === "latexScientific");
+    expect(statement?.node.attrs?.environment).toBe("proposition");
+  });
+
+  it("takes only readable top-level declarations from a package, never its code", () => {
+    const style = [
+      "\\RequirePackage{amsthm}",
+      "\\renewenvironment{abstract}{\\small}{}",
+      "\\catcode`\\!=13",
+      "\\ifdefined\\chapter\\newtheorem{theorem}{Theorem}[chapter]\\else\\newtheorem{theorem}{Theorem}\\fi",
+      "\\AtBeginDocument{\\newtheorem{late}{Late}}",
+      "\\newtheorem{claim}{Claim}",
+      "\\def\\claimname{Claim}",
+      "\\def\\pair#1#2{(#1,#2)}",
+      "\\renewcommand{\\section}{\\relax}",
+      "\\newcommand{\\R}{\\mathbb{R}} % reals",
+      "\\newcommand\\f@nch@def[2]{\\def\\temp@a{#2}}",
+      "\\newcommand{\\choose}[2]{\\ifx#1\\relax#2\\fi}",
+      "\\endinput",
+      "\\newtheorem{after}{After}",
+    ].join("\n");
+    expect(readablePackageDeclarations(style)).toBe(
+      "\\RequirePackage{amsthm}\n\\newtheorem{claim}{Claim}\n\\def\\claimname{Claim}\n\\newcommand{\\R}{\\mathbb{R}}\n",
+    );
+    const { projection } = open("main.tex", {
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{amsthm}\n\\usepackage{paper}\n\\begin{document}\n\\begin{abstract}\nShort.\n\\end{abstract}\n\n\\begin{theorem}\nTrue.\n\\end{theorem}\n\n\\begin{claim}\nAlso.\n\\end{claim}\n\\end{document}\n",
+      "paper.sty": style,
+    });
+    expect(
+      projection.blocks.map((block) => [
+        block.node.type,
+        block.node.attrs?.environment ?? block.node.attrs?.kind,
+      ]),
+    ).toEqual([
+      ["latexScientific", "abstract"],
+      ["latexScientific", "theorem"],
+      ["latexScientific", "claim"],
+    ]);
+  });
+
+  it("edits the title in the root preamble while the package's declarations stay in force", () => {
+    const root =
+      "\\documentclass{article}\n\\usepackage{notes}\n\\title{Old title}\n\\begin{document}\n\\maketitle\n\\begin{claim}\nTrue.\n\\end{claim}\n\\end{document}\n";
+    const { document, context, projection } = open("main.tex", {
+      "main.tex": root,
+      "notes.sty": "\\RequirePackage{amsthm}\n\\newtheorem{claim}{Claim}\n",
+    });
+    const content = structuredClone(projection.content);
+    const title = content.content!.find((node) => node.attrs?.kind === "title")!;
+    title.attrs!.title = "New title";
+    const changed = applyLatexVisualDocumentChange(document.source, projection, content, {
+      setupSource: context.setupSource,
+    });
+    expect(changed?.source).toBe(document.source.replace("Old title", "New title"));
+    expect(changed?.edit.patches).toHaveLength(1);
+  });
+});
