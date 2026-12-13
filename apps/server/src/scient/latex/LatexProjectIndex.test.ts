@@ -69,6 +69,26 @@ describe("parseLatexDependencyDirectives", () => {
       );
   });
 
+  it("proves no bare \\input name a condition may skip or a comment may run on", () => {
+    // The review's probes: a bare name in skipped text, and one joined to the next line.
+    for (const uncertain of [
+      "Other book.\n\\iffalse\n\\input a\n\\fi\n",
+      "\\newif\\ifdraft\n\\ifdraft\n\\input a\n\\fi\n",
+      "\\input intro%\nduction.tex\n",
+    ])
+      expect([...parseLatexDependencyDirectives(uncertain).incompleteReasons]).toContain(
+        "dynamic-input",
+      );
+    // After the condition closes, and with a space before the comment, the name is proved.
+    const parsed = parseLatexDependencyDirectives(
+      "\\newif\\ifdraft\n\\ifdraft x\\fi\n$a\\iff b$\n\\input intro %\n",
+    );
+    expect(parsed.directives).toEqual([
+      { command: "input", directory: null, target: "intro", primitive: true },
+    ]);
+    expect([...parsed.incompleteReasons]).toEqual([]);
+  });
+
   it("marks unsupported import-package inclusion commands incomplete", () => {
     const parsed = parseLatexDependencyDirectives(String.raw`\inputfrom{chapters}{results}`);
     expect(parsed.directives).toEqual([]);
@@ -310,6 +330,16 @@ describe("resolveLatexDocument", () => {
     expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
       "manual.tex",
     ]);
+  });
+
+  it("does not choose a document whose bare \\input of the file a condition may skip", async () => {
+    const root = await workspace({
+      "main.tex":
+        "\\documentclass{article}\n\\begin{document}\nOther book.\n\\iffalse\n\\input a\n\\fi\n\\end{document}\n",
+      "a.tex": "My chapter.\n",
+    });
+    const result = await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "a.tex" });
+    expect(result).not.toMatchObject({ rootRelativePath: "main.tex", complete: true });
   });
 
   it("lists a document known to read the file before other project documents", async () => {

@@ -157,7 +157,8 @@ function latexDependencySource(source: string): string {
     const escaped = environment.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     visible = visible.replace(
       new RegExp(`\\\\begin\\s*\\{${escaped}\\}[\\s\\S]*?(?:\\\\end\\s*\\{${escaped}\\}|$)`, "gu"),
-      (match) => " ".repeat(match.length),
+      // Spaces in place of the text, its line breaks kept: lines still match the source's.
+      (match) => match.replace(/[^\n]/gu, " "),
     );
   }
   return visible;
@@ -173,6 +174,25 @@ export function parseLatexDependencyDirectives(source: string): {
   const matchedCommands: Array<{ readonly from: number; readonly to: number }> = [];
   const incompleteReasons = new Set<ScientLatexResolutionIncompleteReason>();
   let directiveLimitReached = false;
+  // Where each line of the visible text starts; its columns are the source's up to a comment.
+  const lineStarts = [0];
+  for (let index = 0; index < visible.length; index++)
+    if (visible[index] === "\n") lineStarts.push(index + 1);
+  const sourceLines = source.split(/\r?\n/u);
+  // Conditions open before an offset: any `\if…` but `\iff`, the flag `\newif` names excepted.
+  const conditionals = [...visible.matchAll(/\\(newif|iff|if[A-Za-z@]*|fi)(?![A-Za-z@])/gu)];
+  let conditional = 0;
+  let depth = 0;
+  let line = 0;
+  const openAt = (offset: number) => {
+    for (; conditional < conditionals.length && conditionals[conditional]!.index < offset;) {
+      const name = conditionals[conditional++]![1]!;
+      if (name === "newif") conditional++;
+      else if (name === "fi") depth = Math.max(0, depth - 1);
+      else if (name !== "iff") depth++;
+    }
+    return depth > 0;
+  };
   const pattern =
     /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\}|input[ \t]+([^\s{}\\%~"]+)(?=[\s{}]|$))/gu;
   for (const match of visible.matchAll(pattern)) {
@@ -191,7 +211,12 @@ export function parseLatexDependencyDirectives(source: string): {
     const directory = imported === undefined ? null : (match[4] ?? "").trim();
     const target = (bare ?? (simple === undefined ? (match[5] ?? "") : (match[2] ?? ""))).trim();
     matchedCommands.push({ from: match.index, to: match.index + match[0].length });
+    const end = match.index + match[0].length;
+    while (line + 1 < lineStarts.length && lineStarts[line + 1]! <= end) line++;
     if (
+      // A bare name may be skipped by a condition, or run on past a comment into the next line.
+      (bare !== undefined &&
+        (openAt(match.index) || sourceLines[line]?.[end - lineStarts[line]!] === "%")) ||
       target.includes("\\") ||
       target.includes("#") ||
       directory?.includes("\\") === true ||
