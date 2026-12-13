@@ -688,3 +688,53 @@ describe("modes", () => {
     fidelity(block, ["Two", "Three"]);
   });
 });
+
+describe("column rows", () => {
+  it("does not end a column at code that spells its end", () => {
+    const source = deck(
+      [
+        "\\begin{frame}[fragile]{Test}",
+        "\\begin{columns}",
+        "\\begin{column}{.5\\textwidth}",
+        "\\begin{verbatim}",
+        "\\end{column}",
+        "\\end{verbatim}",
+        "After",
+        "\\end{column}",
+        "\\begin{column}{.5\\textwidth}Second\\end{column}",
+        "\\end{columns}",
+        "\\end{frame}",
+      ].join("\n"),
+    );
+    const columns = walk(project(source).content).filter(
+      (node) => node.attrs?.layout?.kind === "slideColumn",
+    );
+    expect(columns).toHaveLength(2);
+    expect(walk(columns[0]!).some((node) => node.text === "After")).toBe(true);
+    expect(pieces(source)).toEqual([]);
+    fidelity(source, ["After", "Below"], ["Second", "Other"]);
+  });
+
+  it("does not start a column at code that spells \\column", () => {
+    const source = deck(
+      "\\begin{frame}[fragile]\n\\begin{columns}\n\\column{.5\\textwidth}\n\\begin{verbatim}\n\\column{x}\n\\end{verbatim}\nTail\n\\column{.5\\textwidth}\nRight\n\\end{columns}\n\\end{frame}",
+    );
+    expect(
+      walk(project(source).content).filter((node) => node.attrs?.layout?.kind === "slideColumn"),
+    ).toHaveLength(2);
+    fidelity(source, ["Tail", "End"], ["Right", "Left"]);
+  });
+
+  it("keeps a row it cannot read to its end as source", () => {
+    const row =
+      "\\begin{columns}" +
+      Array.from({ length: 65 }, (_, index) => `\\column{.01\\linewidth}X${index}`).join("") +
+      "\\end{columns}";
+    const source = deck(`\\begin{frame}\n${row}\n\\end{frame}`);
+    expect(
+      walk(project(source).content).some((node) => node.attrs?.layout?.kind === "slideColumns"),
+    ).toBe(false);
+    expect(raws(source).join("")).toContain("X64");
+    expect(save(source, () => {})).toBe(source);
+  });
+});

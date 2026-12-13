@@ -846,44 +846,48 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
     return null;
   const close = closingAt(source, "columns");
   if (close === null) return null;
+  // Boundaries are read with verbatim text and comments blanked, so code cannot end a column.
+  const masked = maskLatexSource(source, { literals: true });
   let at = opening[0].length;
   for (;;) {
-    const next = skipSpaces(source, at, close);
-    const spec = overlaySpecification(source, next);
+    const next = skipSpaces(masked, at, close);
+    const spec = overlaySpecification(masked, next);
     if (spec !== null) {
       at = spec;
       continue;
     }
-    if (source[next] !== "[") break;
-    const options = latexSourceArgument(source, next, "[", "]");
+    if (masked[next] !== "[") break;
+    const options = latexSourceArgument(masked, next, "[", "]");
     if (!options || options.end > close) return null;
     at = options.end;
   }
   const slots: Slot[] = [];
   for (let count = 0; count < 64; count++) {
-    const cursor = skipTrivia(source, at, close);
+    const cursor = skipTrivia(masked, at, close);
     if (cursor >= close) break;
-    if (source.startsWith("\\begin{column}", cursor)) {
-      const end = environmentEnd(source, cursor, "column", close);
+    if (masked.startsWith("\\begin{column}", cursor)) {
+      const end = environmentEnd(masked, cursor, "column", close);
       if (end === null) return null;
       slots.push({ from: cursor, to: end, type: "child" });
       at = end;
       continue;
     }
-    if (/^\\column(?![A-Za-z@])/u.test(source.slice(cursor, cursor + 8))) {
-      const head = columnHead(source, cursor + "\\column".length, close);
+    if (/^\\column(?![A-Za-z@])/u.test(masked.slice(cursor, cursor + 8))) {
+      const head = columnHead(masked, cursor + "\\column".length, close);
       if (!head) return null;
-      const end = nextColumnStart(source, head.end, close);
+      const end = nextColumnStart(masked, head.end, close);
       if (end === null) return null;
       slots.push({ from: cursor, to: trimmed(source, cursor, end).to, type: "child" });
       at = end;
       continue;
     }
-    const end = nextColumnStart(source, cursor, close);
+    const end = nextColumnStart(masked, cursor, close);
     if (end === null || end === cursor) return null;
     slots.push({ ...trimmed(source, cursor, end), type: "fixed" });
     at = end;
   }
+  // A row Visual did not read to its end stays source, rather than losing its last columns.
+  if (skipTrivia(masked, at, close) < close) return null;
   if (!slots.some((slot) => slot.type === "child")) return null;
   return { environment: "columns", layout: { kind: "slideColumns" }, slots };
 }
