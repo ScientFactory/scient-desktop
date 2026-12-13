@@ -353,6 +353,28 @@ describe("worktree paths with edge whitespace", () => {
     ).toThrow();
   });
 
+  it("launches a worktree with tracked folders as written", () => {
+    const input = {
+      commandId: "command:new-thread-tracked-folders",
+      projectId: "project",
+      title: "New thread",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: {
+        type: "worktree",
+        baseRef: "main",
+        repositories: [{ path: literal }, { path: literal.trim() }],
+      },
+      createdBy: "user",
+    };
+    const launch = decodeLaunchInput(input);
+    expect(launch.workspaceStrategy).toEqual(input.workspaceStrategy);
+    expect(decodeLaunchInput(encodeLaunchInput(launch)).workspaceStrategy).toEqual(
+      input.workspaceStrategy,
+    );
+  });
+
   it("keeps the worktree as written in commands that bind or expect it", () => {
     const commands = [
       {

@@ -156,13 +156,15 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     baseRef: Schema.optional(GitRefName),
     branch: Schema.optional(GitRefName),
     startFromOrigin: Schema.optional(Schema.Boolean),
+    // SCIENT-FORK:START — keep edge whitespace: tracked folders `feature ` and `feature` differ.
     repositories: Schema.optional(
-      Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
+      Schema.Array(Schema.Struct({ path: NonBlankString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
         .annotate({
           description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
         }),
     ),
+    // SCIENT-FORK:END
   }),
 ]);
 const ThreadLaunchTool = Tool.make("scient_thread_launch", {

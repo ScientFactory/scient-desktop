@@ -25,3 +25,24 @@ describe("scient_thread_launch workspace strategy", () => {
     expect(() => launch("   ")).toThrow();
   });
 });
+
+describe("scient_thread_launch tracked folders", () => {
+  const decode = Schema.decodeUnknownSync(
+    Schema.toCodecJson(ProjectToolkit.tools.scient_thread_launch.parametersSchema),
+  );
+
+  it("keeps edge whitespace in a tracked folder path", () => {
+    const launch = decode({
+      environmentId: "local",
+      title: "Launch",
+      workspaceStrategy: {
+        type: "worktree",
+        repositories: [{ path: "/repo/feature " }, { path: "/repo/feature" }],
+      },
+    });
+    expect(launch.workspaceStrategy).toEqual({
+      type: "worktree",
+      repositories: [{ path: "/repo/feature " }, { path: "/repo/feature" }],
+    });
+  });
+});
