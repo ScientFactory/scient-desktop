@@ -316,3 +316,152 @@ export function latexBodyDefinitionRun(
   }
   return definitions.length ? { definitions, end } : null;
 }
+
+/** One statement of a run of body definitions. */
+export interface LatexBodyStatement {
+  /** The command it defines; null for a counter change. */
+  readonly name: string | null;
+  /** How calls read, when `latexBodyDefinitionRun` reads the definition literally. */
+  readonly definition: LatexBodyDefinition | null;
+  /** For `\let`, the command whose meaning the name takes. */
+  readonly copies?: string;
+}
+
+/** A defined name, `\name` or `{\name}`; `@` is a letter inside `\makeatletter`. */
+function definedName(source: string, from: number, letters: boolean) {
+  const word = letters ? /^\\([A-Za-z@]+)/u : /^\\([A-Za-z]+)/u;
+  const at = skipSpace(source, from);
+  const braced = group(source, at);
+  if (braced) {
+    const inner = word.exec(braced.body.trim());
+    return inner && inner[0].length === braced.body.trim().length
+      ? { name: inner[1]!, end: braced.end }
+      : null;
+  }
+  const token = word.exec(source.slice(at));
+  return token ? { name: token[1]!, end: at + token[0].length } : null;
+}
+
+/** One definition or counter change at `at` that is not literal enough for `latexBodyDefinitionRun`. */
+function bodyStatement(
+  masked: string,
+  at: number,
+  letters: boolean,
+): { readonly statement: LatexBodyStatement; readonly end: number } | null {
+  const rest = masked.slice(at);
+  // Inside `\makeatletter`, page-numbering switches belong to the run: they cannot stand alone.
+  const page = letters
+    ? /^\\(?:(?:front|main|back)matter(?![A-Za-z@])|(?:pagenumbering|pagestyle|thispagestyle)\s*\{[A-Za-z@]+\})/u.exec(
+        rest,
+      )
+    : null;
+  if (page) return { statement: { name: null, definition: null }, end: at + page[0].length };
+  const head =
+    /^(?:\\(?:long|protected)\s*)*\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|let|setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z@])\s*/u.exec(
+      rest,
+    );
+  if (!head) return null;
+  const command = head[1]!;
+  let cursor = at + head[0].length;
+  if (/counter$/u.test(command)) {
+    const counter = group(masked, cursor);
+    if (!counter || !/^\s*[A-Za-z@*]+\s*$/u.test(counter.body)) return null;
+    const value = /^(?:set|addto)counter$/u.test(command) ? group(masked, counter.end) : counter;
+    return value ? { statement: { name: null, definition: null }, end: value.end } : null;
+  }
+  if (masked[cursor] === "*" && !["def", "gdef", "let"].includes(command)) cursor++;
+  const named = definedName(masked, cursor, letters);
+  if (!named) return null;
+  cursor = named.end;
+  if (command === "let") {
+    const target = (
+      letters ? /^\s*=?\s?(\\[A-Za-z@]+|\\[^A-Za-z@\s])/u : /^\s*=?\s?(\\[A-Za-z]+|\\[^A-Za-z\s])/u
+    ).exec(masked.slice(cursor));
+    if (!target) return null;
+    return {
+      statement: { name: named.name, definition: null, copies: target[1]!.slice(1) },
+      end: cursor + target[0].length,
+    };
+  }
+  if (command === "DeclareMathOperator") {
+    const body = group(masked, cursor);
+    return body
+      ? {
+          statement: {
+            name: named.name,
+            definition: { name: named.name, args: 0, body: `\\operatorname{${body.body}}` },
+          },
+          end: body.end,
+        }
+      : null;
+  }
+  if (command === "def" || command === "gdef") {
+    // Delimited parameters: any tokens up to the replacement's brace.
+    const opening = masked.indexOf("{", cursor);
+    if (opening < 0 || /[}%]/u.test(masked.slice(cursor, opening))) return null;
+    cursor = opening;
+  } else {
+    cursor = skipSpace(masked, cursor);
+    if (masked[cursor] === "[") {
+      const count = /^\[\s*[0-9]\s*\]/u.exec(masked.slice(cursor));
+      if (!count) return null;
+      cursor = skipSpace(masked, cursor + count[0].length);
+      if (masked[cursor] === "[") {
+        const end = optionalArgumentEnd(masked, cursor);
+        if (end === null) return null;
+        cursor = end;
+      }
+    }
+  }
+  const body = group(masked, cursor);
+  return body ? { statement: { name: named.name, definition: null }, end: body.end } : null;
+}
+
+/**
+ * Definitions whose name and extent are known (literal ones with their grammar), counter
+ * changes and closed `\makeatletter … \makeatother` groups from `from`, in comment-masked
+ * source. A group left open ends the run before it. Null when none starts at `from`.
+ */
+export function latexBodyStatementRun(
+  masked: string,
+  from = 0,
+): { readonly statements: LatexBodyStatement[]; readonly end: number } | null {
+  const statements: LatexBodyStatement[] = [];
+  let at = skipSpace(masked, from);
+  let end = from;
+  let kept = 0;
+  let letters = false;
+  while (at < masked.length) {
+    const switched = /^\\makeat(letter|other)(?![A-Za-z@])/u.exec(masked.slice(at));
+    if (switched) {
+      if (letters === (switched[1] === "letter")) break;
+      letters = !letters;
+      at += switched[0].length;
+    } else {
+      const literal = letters ? null : latexBodyDefinitionRun(masked, at);
+      if (literal) {
+        for (const definition of literal.definitions)
+          statements.push({ name: definition.name, definition });
+        at = literal.end;
+      } else {
+        const next = bodyStatement(masked, at, letters);
+        if (!next) break;
+        statements.push(next.statement);
+        at = next.end;
+      }
+    }
+    if (!letters) {
+      end = at;
+      kept = statements.length;
+    }
+    at = skipSpace(masked, at);
+  }
+  return end > from ? { statements: statements.slice(0, kept), end } : null;
+}
+
+/** Whether source changes a counter or how one prints, so later numbers are unknown. */
+export function latexChangesNumbering(source: string): boolean {
+  return /\\(?:setcounter|addtocounter|stepcounter|refstepcounter|counterwithin|counterwithout|numberwithin|frontmatter|mainmatter|backmatter)(?![A-Za-z@])|\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|def|gdef|let)\s*\*?\s*\{?\s*\\(?:the|p@)[A-Za-z]/u.test(
+    source,
+  );
+}

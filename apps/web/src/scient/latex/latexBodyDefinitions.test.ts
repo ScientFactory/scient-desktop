@@ -118,27 +118,191 @@ Plain text.`,
     expect(unbounded.blocks[1]!.node.type).toBe("latexRawBlock");
   });
 
-  it("keeps today's rule for global definitions", () => {
+  it("keeps today's rule for definitions that change how TeX reads what follows", () => {
     for (const definition of [
       String.raw`\renewcommand{\section}[1]{#1}`,
       "\\catcode`\\|=13",
-      String.raw`\def\x#1.{#1}`,
-      String.raw`\gdef\x{y}`,
-      String.raw`\renewcommand{\thesection}{A}`,
       String.raw`\renewenvironment{itemize}{}{}`,
       String.raw`\newenvironment{aside}{\begin{quote}}{\end{quote}}`,
-      String.raw`\let\x\bfseries`,
-      String.raw`\let\heading\section`,
-      String.raw`\newcommand{\strong}{\bfseries}`,
-      String.raw`\newcommand{\open}{\begin{center}}`,
-      String.raw`\newcommand{\big}{\Large}`,
+      String.raw`\renewcommand{\par}{}`,
+      String.raw`\let\item\relax`,
       String.raw`\newcommand{\count}{\setcounter{section}{3}}`,
       String.raw`\newcommand{\x}{y} trailing text`,
       String.raw`{\gdef\x{y}}`,
+      // Internal names, unless the run only keeps a copy it restores from.
+      String.raw`\makeatletter\def\@sect{}\makeatother`,
+      String.raw`\def\@sect{}`,
+      // A \makeatletter left open.
+      String.raw`\makeatletter\let\ps@plain\ps@empty`,
     ]) {
       const projection = projectLatexVisualDocument(document(`Before.\n\n${definition}\n\nAfter.`));
       expect(projection.blocks.at(-1)!.node.type, definition).toBe("latexRawBlock");
     }
+  });
+
+  it("ends the drawing at the first use of a definition Visual cannot bound", () => {
+    for (const [definition, use] of [
+      [String.raw`\def\x#1.{#1}`, String.raw`\x a.`],
+      [String.raw`\gdef\x{y}`, String.raw`\x`],
+      [String.raw`\let\x\bfseries`, String.raw`\x`],
+      [String.raw`\let\heading\section`, String.raw`\heading{A}`],
+      [String.raw`\newcommand{\strong}{\bfseries}`, String.raw`\strong`],
+      [String.raw`\newcommand{\open}{\begin{center}}`, String.raw`\open`],
+      [String.raw`\newcommand{\tf}[1][{}]{\textbf{#1}}`, String.raw`\tf[x]`],
+      [String.raw`\providecommand{\keywords}[1]{\textbf{#1}}`, String.raw`\keywords{a}`],
+    ]) {
+      const source = document(`Before.\n\n${definition}\n\nMiddle.\n\nA ${use} b.\n\nAfter.`);
+      const projection = projectLatexVisualDocument(source);
+      expect(
+        projection.blocks.map((block) => block.node.type),
+        definition,
+      ).toEqual(["paragraph", "latexRichPreview", "paragraph", "latexRawBlock", "latexRawBlock"]);
+      expect(projection.blocks[1]!.source, definition).toBe(definition);
+      expect(
+        applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+        definition,
+      ).toEqual([]);
+    }
+  });
+
+  it("keeps the paper after a supplement's counter changes", () => {
+    const supplement = String.raw`\clearpage
+\setcounter{figure}{0} % restart
+\setcounter{equation}{0}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\theequation}{S\arabic{equation}}
+\section{Supplement}
+Figure~\thefigure{} shows   more.
+
+\section{Methods}
+Plain.`;
+    for (const source of [document(supplement), document(supplement).replaceAll("\n", "\r\n")]) {
+      const projection = projectLatexVisualDocument(source);
+      expect(projection.rawBlocks).toBe(0);
+      const definition = projection.blocks.find((block) => isLatexBodyDefinition(block.node))!;
+      expect(definition.source.replaceAll("\r\n", "\n"))
+        .toBe(String.raw`\setcounter{figure}{0} % restart
+\setcounter{equation}{0}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\theequation}{S\arabic{equation}}`);
+      expect(projection.blocks.every((block) => block.editable)).toBe(true);
+      expect(
+        applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+      ).toEqual([]);
+      // Typing after it changes only the typed bytes; the use of \thefigure stays a piece.
+      expect(
+        applyLatexVisualDocumentChange(
+          source,
+          projection,
+          replaceText(projection.content, "Plain.", "Plain words."),
+        )?.source,
+      ).toBe(source.replace("Plain.", "Plain words."));
+      expect(
+        applyLatexVisualDocumentChange(
+          source,
+          projection,
+          replaceText(projection.content, " shows", " now shows"),
+        )?.source,
+      ).toBe(source.replace(" shows", " now shows"));
+    }
+  });
+
+  it("numbers nothing after a run that changes a counter", () => {
+    const contents = (body: string) =>
+      projectLatexVisualDocument(document(`\\tableofcontents\n\n${body}`)).content.content![0]!
+        .attrs?.tocEntries as { number: string; title: string }[];
+    expect(
+      contents(String.raw`\section{A}
+
+\renewcommand*{\thesection}{S\arabic{section}}
+
+\section{B}`).map((entry) => entry.number),
+    ).toEqual(["1", ""]);
+    expect(
+      contents(String.raw`\section{A}
+
+\renewcommand{\abstractname}{Summary}
+
+\section{B}`).map((entry) => entry.number),
+    ).toEqual(["1", "2"]);
+  });
+
+  it("reads names that only shape presentation as pieces", () => {
+    for (const definition of [
+      String.raw`\renewcommand{\abstractname}{Executive Summary}`,
+      String.raw`\renewcommand{\bibname}{\textbf{References}}`,
+      String.raw`\renewcommand{\labelenumi}{[H\theenumi]}`,
+      String.raw`\renewcommand{\chaptermark}[1]{\markboth{#1}{}}`,
+      String.raw`\renewcommand*{\arraystretch}{1.3}`,
+      String.raw`\def\figurename{Fig.}`,
+      String.raw`\let\cleardoublepage\clearpage`,
+      String.raw`\makeatletter\let\ps@plain\ps@empty\makeatother`,
+      String.raw`\makeatletter
+\def\toclevel@chapter{-1}
+\makeatother`,
+      String.raw`\DeclareMathOperator{\rank}{rank}`,
+      String.raw`\setcounter{page}{3}`,
+    ]) {
+      const source = document(
+        `${definition}\n\\begin{abstract}\nShort.\n\\end{abstract}\n\n\\section{One}\n\nText.`,
+      );
+      const projection = projectLatexVisualDocument(source);
+      expect(projection.rawBlocks, definition).toBe(0);
+      expect(projection.blocks[0]!.source, definition).toBe(definition);
+      expect(isLatexBodyDefinition(projection.blocks[0]!.node), definition).toBe(true);
+    }
+  });
+
+  it("keeps a copy a run restores from, and the switches inside its group", () => {
+    const run = String.raw`\makeatletter
+\let\orig@cleardoublepage\cleardoublepage
+\let\cleardoublepage\clearpage
+\frontmatter
+\let\cleardoublepage\orig@cleardoublepage
+\makeatother`;
+    const source = document(`${run}\n\\pagenumbering{roman}\n\n\\chapter{One}\n\nText.`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.blocks[0]!.source).toBe(run);
+    // A restored command is the class's own again: a later \clearpage is a page break.
+    const restored = projectLatexVisualDocument(
+      document(String.raw`\makeatletter
+\let\orig@clearpage\clearpage
+\let\clearpage\relax
+\let\clearpage\orig@clearpage
+\makeatother
+
+\clearpage`),
+    );
+    expect(restored.blocks.map((block) => block.node.attrs?.kind)).toEqual([
+      "documentCommand",
+      "pagebreak",
+    ]);
+  });
+
+  it("leaves a definition inside a group with its group", () => {
+    const source = document(String.raw`\begingroup
+  \makeatletter\let\ps@plain\ps@empty\makeatother
+  Title page.
+\endgroup
+
+Text.`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.blocks.some((block) => isLatexBodyDefinition(block.node))).toBe(false);
+    expect(projection.blocks.at(-1)!.node.type).toBe("paragraph");
+  });
+
+  it("keeps an operator declared in the body as a piece where it is used", () => {
+    const source = document(String.raw`\DeclareMathOperator{\rank}{rank}
+
+The $\rank A$ is two.
+
+Plain.`);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.blocks[1]!.node.content).toContainEqual(
+      expect.objectContaining({ type: "latexInlineCommand" }),
+    );
   });
 
   it("changes only the edited bytes before and after a definition", () => {

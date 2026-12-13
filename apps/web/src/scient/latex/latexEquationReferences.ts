@@ -25,11 +25,13 @@ import {
 import { latexHeadingSource } from "./latexHeadingSource";
 import { latexFrontMatterText } from "./latexFrontMatter";
 import {
+  isLatexBodyDefinition,
   latexRomanNumber,
   latexVisualFloatHasCaption,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
 import { algorithmLineLayout } from "./latexAlgorithm";
+import { latexChangesNumbering } from "./latexDocumentMacros";
 import { activeLatexSource } from "./latexLiteral";
 import {
   latexEnvironmentDeclarations,
@@ -523,6 +525,17 @@ function equationReferences(
       if (node.attrs.environment === "appendix") {
         appendix = true;
         chapter = section = subsection = subsubsection = 0;
+      }
+      // A body definition that changes a counter or how one prints leaves later numbers unknown.
+      if (isLatexBodyDefinition(node) && latexChangesNumbering(String(node.attrs.raw ?? ""))) {
+        reliable = false;
+        statementsReliable = false;
+        tablesReliable = false;
+        figuresReliable = false;
+        algorithmsReliable = false;
+        listingsReliable = false;
+        headingsReliable = false;
+        footnotesReliable = false;
       }
       return false;
     }

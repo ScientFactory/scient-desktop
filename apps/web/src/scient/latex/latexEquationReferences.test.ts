@@ -47,6 +47,7 @@ const schema = new Schema({
       atom: true,
       attrs: {
         kind: { default: "table" },
+        environment: { default: null },
         raw: { default: "" },
         caption: { default: "" },
         label: { default: "" },
@@ -63,6 +64,31 @@ const source = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 
 describe("reference counter dependencies", () => {
+  it("numbers no heading after a body definition that changes a counter", () => {
+    const definition = String.raw`\renewcommand*{\thesection}{S\arabic{section}}`;
+    const heading = (text: string) => schema.node("heading", null, schema.text(text));
+    const numbers = (raw: string) => {
+      const state = EditorState.create({
+        schema,
+        doc: schema.node("doc", null, [
+          heading("A"),
+          schema.node("latexRichPreview", {
+            kind: "documentCommand",
+            environment: "definition",
+            raw,
+          }),
+          heading("B"),
+        ]),
+        plugins: [latexEquationReferences(() => source(`\\section{A}\n\n${raw}\n\n\\section{B}`))],
+      });
+      return [...latexEquationReferencesKey.getState(state)!.headings.values()].map(
+        (entry) => entry.number,
+      );
+    };
+    expect(numbers(definition)).toEqual(["1", null]);
+    expect(numbers(String.raw`\renewcommand{\abstractname}{Summary}`)).toEqual(["1", "2"]);
+  });
+
   it("rechecks label ownership when a label moves out of its statement", () => {
     const native = source(String.raw`\begin{theorem}\label{thm:one}\end{theorem}`);
     const label = schema.node("latexInlineCommand", { name: "label", argument: "thm:one" });

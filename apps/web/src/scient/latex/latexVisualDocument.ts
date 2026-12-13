@@ -87,6 +87,8 @@ import {
 } from "./latexDisplayMathKinds";
 import {
   latexBodyDefinitionRun,
+  latexBodyStatementRun,
+  latexChangesNumbering,
   latexDocumentMathSetup,
   type LatexBodyDefinition,
 } from "./latexDocumentMacros";
@@ -284,8 +286,10 @@ interface LatexVisualSetup {
 }
 
 interface LatexOpaqueNames {
-  /** A body definition, or null for a preamble macro whose expansion mentions one. */
+  /** A body definition, or null for one with no known grammar or a preamble macro whose expansion mentions one. */
   readonly commands: ReadonlyMap<string, LatexBodyDefinition | null>;
+  /** Names whose calls may change what follows them. */
+  readonly leaky?: ReadonlySet<string>;
 }
 
 // Keyed by an owned preamble copy; `characters` is its JSON-escaped length.
@@ -5745,7 +5749,7 @@ const INERT_REPLACEMENT_COMMANDS = new Set(
     "mathbb mathcal mathbf mathrm mathit mathsf mathtt mathfrak mathscr boldsymbol bm " +
     "operatorname ensuremath text mbox xspace ref eqref cref Cref autoref pageref cite " +
     "citep citet url frac dfrac tfrac sqrt left right middle ldots dots cdots vdots ddots " +
-    "quad qquad"
+    "quad qquad arabic roman Roman alph Alph fnsymbol clearpage cleardoublepage newpage"
   ).split(" "),
 );
 
@@ -5755,7 +5759,7 @@ const INERT_ARGUMENT_COUNTS: Readonly<Record<string, number>> = {
     (
       "mathbb mathcal mathbf mathrm mathit mathsf mathtt mathfrak mathscr boldsymbol bm " +
       "operatorname ensuremath text mbox ref eqref cref Cref autoref pageref cite citep " +
-      "citet url sqrt"
+      "citet url sqrt arabic roman Roman alph Alph fnsymbol"
     )
       .split(" ")
       .map((name) => [name, 1]),
@@ -5853,11 +5857,42 @@ const READER_PRIMITIVES = new Set(
   ).split(" "),
 );
 
+// Names Visual reads only for how its own drawing looks or is numbered: printed counters,
+// fixed names, list labels, running heads, page styles, bookmark levels, page breaks,
+// lengths and fonts.
+// Redefining one changes no reading of later source.
+const PRESENTATION_NAMES =
+  /^(?:the[A-Za-z]+|p@[A-Za-z]+|[A-Za-z]+name|label(?:enum|item)[iv]+|(?:part|chapter|section|subsection|subsubsection)mark|[A-Za-z]*(?:font|stretch|sep|skip|width|height|default)|ps@[A-Za-z]+|toclevel@[A-Za-z]+|@(?:odd|even)(?:head|foot)|@mkboth|clearpage|cleardoublepage|newpage)$/u;
+
+// TeX registers and primitives the kernel's own commands read: redefining one may change any call.
+const KERNEL_PRIMITIVES = new Set(
+  (
+    "count dimen skip muskip toks box setbox hbox vbox vtop advance multiply divide number " +
+    "romannumeral the if ifx ifnum ifdim ifcase ifcat else or fi ignorespaces unskip"
+  ).split(" "),
+);
+
+// A line that starts a run of body definitions or counter changes.
+const BODY_STATEMENT_LINE =
+  /(?:^|\n)([\t ]*)(?=(?:\\(?:long|protected)\s*)*\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|let|setcounter|addtocounter|stepcounter|refstepcounter|makeatletter)(?![A-Za-z@]))/gu;
+
+/** The meaning `\let` gives a name: a copy of a body definition, nothing, or the command. */
+function copiedDefinition(
+  name: string,
+  copies: string,
+  commands: ReadonlyMap<string, LatexBodyDefinition | null>,
+): LatexBodyDefinition | null {
+  const original = commands.get(copies);
+  if (original) return { ...original, name };
+  if (commands.has(copies)) return null;
+  return { name, args: 0, body: copies === "relax" ? "" : `\\${copies}` };
+}
+
 /**
- * A run of literal definitions on lines of its own, whose names Visual never interprets
- * and whose replacements end with their call, changes only later uses of those names.
- * Finds the first such run in a block that would otherwise change the following syntax,
- * and the setup with its names opaque. Null keeps today's rule for definitions.
+ * The first run of definitions and counter changes on lines of its own in a block, and the
+ * setup with its names opaque; `leaky` names, whose effect Visual cannot bound, end the
+ * drawing at their first use. Names Visual reads (except presentation ones) and internal
+ * `@` names other than a restored copy keep today's rule: null.
  */
 function bodyDefinitionSpan(
   source: string,
@@ -5868,8 +5903,10 @@ function bodyDefinitionSpan(
   // With a definer or a primitive redefined, no declaration reads literally.
   for (const name of latexPreambleDefinedNames(setup.math.packages.preamble))
     if (READER_PRIMITIVES.has(name)) return null;
-  for (const line of masked.matchAll(/(?:^|\n)([\t ]*)(?=\\(?:newcommand|renewcommand|def)\b)/gu)) {
+  for (const line of masked.matchAll(BODY_STATEMENT_LINE)) {
     const from = line.index + line[0].length;
+    // A definition inside a group or an environment of the block is local to it.
+    if (groupDepth(masked, from) !== 0) continue;
     const before = source.slice(0, from).replace(/\s+$/u, "");
     // Earlier syntax changes, or a paragraph the definition sits inside, keep today's rule.
     if (
@@ -5877,34 +5914,96 @@ function bodyDefinitionSpan(
       (changesFollowingSyntax(before) || classifyBlock(before, depth, setup)?.type === "paragraph")
     )
       return null;
-    const run = latexBodyDefinitionRun(masked, from);
+    const run = latexBodyStatementRun(masked, from);
     if (!run || !/^[\t ]*(?:\r?\n|$)/u.test(masked.slice(run.end))) return null;
+    const span = { from: from - (line[1]?.length ?? 0), to: run.end };
+    if (run.statements.every((statement) => statement.name === null)) return { ...span, setup };
     const commands = new Map(setup.opaque?.commands);
-    for (const definition of run.definitions) {
+    const leaky = new Set(setup.opaque?.leaky);
+    // Copies of a command's meaning before this run: `\let\saved\x … \let\x\saved` restores `\x`.
+    const saved = new Map<string, string>();
+    for (const [index, { name, definition, copies }] of run.statements.entries()) {
+      if (name === null) continue;
+      if (copies !== undefined && saved.get(copies) === name) {
+        const before = setup.opaque?.commands;
+        if (before?.has(name)) commands.set(name, before.get(name)!);
+        else commands.delete(name);
+        if (setup.opaque?.leaky?.has(name)) leaky.add(name);
+        else leaky.delete(name);
+        continue;
+      }
+      saved.delete(name);
+      if (copies !== undefined && !commands.has(copies)) saved.set(name, copies);
+      const presentation = PRESENTATION_NAMES.test(name);
       if (
-        visualInterpretsCommand(definition.name) ||
-        READER_PRIMITIVES.has(definition.name) ||
-        !inertReplacement(definition.body, setup, commands)
+        READER_PRIMITIVES.has(name) ||
+        KERNEL_PRIMITIVES.has(name) ||
+        (visualInterpretsCommand(name) && !presentation)
       )
         return null;
-      commands.set(definition.name, definition);
+      if (
+        name.includes("@") &&
+        !presentation &&
+        !run.statements.slice(index + 1).some((later) => later.copies === name)
+      )
+        return null;
+      const meaning =
+        definition ?? (copies === undefined ? null : copiedDefinition(name, copies, commands));
+      if (meaning && inertReplacement(meaning.body, setup, commands)) {
+        commands.set(name, meaning);
+        leaky.delete(name);
+      } else {
+        commands.set(name, null);
+        leaky.add(name);
+      }
     }
-    // A preamble macro that expands to an opaque name no longer has a known expansion.
+    // A preamble macro that expands to an opaque name no longer has a known expansion, and
+    // one that expands to a leaky name may change what follows its call.
+    const literal = preambleLiteralDefinitions(setup);
+    const macros = [
+      ...Object.entries(setup.math.macros).map(([name, macro]) => [name, macro.def] as const),
+      ...[...literal].flatMap(([name, macro]) => (macro ? [[name, macro.body] as const] : [])),
+    ];
     for (let changed = true; changed;) {
       changed = false;
-      for (const [name, macro] of Object.entries(setup.math.macros))
-        if (!commands.has(name) && latexCommands(macro.def).some((use) => commands.has(use[1]!))) {
+      for (const [name, body] of macros) {
+        const uses = latexCommands(body).map((use) => use[1]!);
+        if (!commands.has(name) && uses.some((use) => commands.has(use))) {
           commands.set(name, null);
           changed = true;
         }
+        if (!leaky.has(name) && uses.some((use) => leaky.has(use))) {
+          leaky.add(name);
+          changed = true;
+        }
+      }
     }
-    return {
-      from: from - (line[1]?.length ?? 0),
-      to: run.end,
-      setup: { ...setup, opaque: { commands } },
-    };
+    // A preamble definition Visual cannot read may call a leaky name anywhere.
+    for (const use of latexCommands(activeLatexSource(setup.math.packages.preamble)))
+      if (leaky.has(use[1]!) && !PRESENTATION_NAMES.test(use[1]!) && !literal.has(use[1]!))
+        return null;
+    return { ...span, setup: { ...setup, opaque: { commands, leaky } } };
   }
   return null;
+}
+
+/** How many groups and environments are open at `to` in comment-masked source. */
+function groupDepth(masked: string, to: number): number {
+  let depth = 0;
+  for (const token of masked
+    .slice(0, to)
+    .matchAll(/\\(begin|begingroup|bgroup|end|endgroup|egroup)(?![A-Za-z@])|\\[\s\S]|[{}]/gu)) {
+    const name = token[1] ?? "";
+    if (token[0] === "{" || ["begin", "begingroup", "bgroup"].includes(name)) depth++;
+    else if (token[0] === "}" || ["end", "endgroup", "egroup"].includes(name)) depth--;
+  }
+  return depth;
+}
+
+/** Whether active source uses a body definition whose effect Visual cannot bound. */
+function usesLeakyName(source: string, setup: LatexVisualSetup): boolean {
+  const leaky = setup.opaque?.leaky;
+  return !!leaky?.size && latexCommands(source).some((use) => leaky.has(use[1]!));
 }
 
 /** Exact source pieces in document order. */
@@ -6117,7 +6216,17 @@ function projectWithSetup(
       cursor = entry.end;
       continue;
     }
-    const relativeEnd = nextBlockEnd(body, cursor, setup);
+    let relativeEnd = nextBlockEnd(body, cursor, setup);
+    // A run of definitions holds together even where one of its lines, such as `\clearpage`,
+    // would end a block.
+    if (
+      !dynamicSyntax &&
+      depth === 0 &&
+      body.slice(cursor, cursor + 256).search(BODY_STATEMENT_LINE) === 0
+    ) {
+      const run = latexBodyStatementRun(maskLatexSource(body.slice(cursor, cursor + 65_536)));
+      if (run) relativeEnd = Math.max(relativeEnd, cursor + run.end);
+    }
     let rawEnd = Math.max(cursor + 1, relativeEnd);
     let raw = body.slice(cursor, rawEnd).replace(/[\r\n]+$/u, "");
     const from = bodyFrom + cursor;
@@ -6150,6 +6259,8 @@ function projectWithSetup(
       });
       cursor += end;
     };
+    // A use of a body definition whose effect Visual cannot bound changes what follows it.
+    if (!dynamicSyntax && usesLeakyName(raw, blockSetup)) dynamicSyntax = true;
     if (!dynamicSyntax && changesFollowingSyntax(raw)) {
       const leadingSwitch = latexBlockSwitchEnd(raw);
       if (leadingSwitch !== null && !changesFollowingSyntax(raw.slice(0, leadingSwitch))) {
@@ -6162,7 +6273,11 @@ function projectWithSetup(
       keepSwitch(redeclared);
       continue;
     }
-    if (!dynamicSyntax && changesFollowingSyntax(raw)) {
+    const followingSyntax = !dynamicSyntax && changesFollowingSyntax(raw);
+    if (
+      followingSyntax ||
+      (!dynamicSyntax && depth === 0 && raw.search(BODY_STATEMENT_LINE) >= 0)
+    ) {
       // Nested bodies keep today's rule: their container falls back whole.
       const definition = depth === 0 ? bodyDefinitionSpan(raw, depth, blockSetup) : null;
       if (definition?.from === 0) {
@@ -6196,7 +6311,7 @@ function projectWithSetup(
         raw = raw.slice(0, definition.from).replace(/\s+$/u, "");
         to = from + raw.length;
         rawEnd = cursor + raw.length;
-      } else dynamicSyntax = true;
+      } else if (followingSyntax) dynamicSyntax = true;
     }
     let classified = dynamicSyntax ? null : classifyBlock(raw, depth, blockSetup);
     // A use of a body definition stays only inside an exact source piece.
@@ -6283,10 +6398,11 @@ function projectWithSetup(
   let countersKnown = true;
   const numberedContents = blocks.flatMap((block) => {
     if (
-      block.node.type === "latexRawBlock" &&
-      /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z])/u.test(
-        withoutVisualComments(block.source),
-      )
+      (block.node.type === "latexRawBlock" &&
+        /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z])/u.test(
+          withoutVisualComments(block.source),
+        )) ||
+      (isLatexBodyDefinition(block.node) && latexChangesNumbering(block.source))
     )
       countersKnown = false;
     if (

@@ -279,7 +279,7 @@ A ${call}.
         expect.objectContaining({ number: "", title: "Next" }),
       ]);
     }
-    // A definer Visual does not read keeps the rest of the paper as source.
+    // A definition whose effect Visual cannot bound keeps the paper as source from its first use.
     const provided = document(String.raw`\tableofcontents
 
 \providecommand{\pass}{\setcounter{section}{9}}
@@ -287,7 +287,11 @@ A ${call}.
 \pass
 
 \section{Next}`);
-    expect(types(provided).slice(1)).toEqual(["latexRawBlock", "latexRawBlock", "latexRawBlock"]);
+    expect(types(provided).slice(1)).toEqual([
+      "latexRichPreview",
+      "latexRawBlock",
+      "latexRawBlock",
+    ]);
     expect(contents(provided)).toEqual([]);
   });
 
@@ -296,12 +300,15 @@ A ${call}.
     const source = document(String.raw`\newcommand{\strong}{\textbf}
 
 A \strong{Next} B.`);
-    expect(types(source)).toEqual(["latexRawBlock", "latexRawBlock"]);
+    expect(types(source)).toEqual(["latexRichPreview", "latexRawBlock"]);
     for (const definition of [
       String.raw`\newcommand{\twice}[1]{\frac{#1}}`,
       String.raw`\newcommand{\hatted}{\'}`,
     ])
-      expect(types(document(`${definition}\n\nA.`))[0], definition).toBe("latexRawBlock");
+      expect(
+        types(document(`${definition}\n\nA \\twice{1}{2}\\hatted e.\n\nB.`)),
+        definition,
+      ).toEqual(["latexRichPreview", "latexRawBlock", "latexRawBlock"]);
     // Complete replacements and argument-free symbols still change only their uses.
     for (const definition of [
       String.raw`\newcommand{\R}{\mathbb{R}}`,
