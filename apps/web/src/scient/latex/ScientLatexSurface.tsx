@@ -90,10 +90,9 @@ import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowIte
 import { ReaderButton, IfRowHidden, ReaderRowContext } from "../writing/DocumentReaderControls";
 import { DocumentExportMenuItems } from "../documentExport/DocumentExportMenuItems";
 import type { DocumentDownloadActions } from "../documentExport/DocumentDownloadMenu";
-import { planVisualProjectEdit } from "./latexProjectVisual";
+import { applyVisualFileEdit } from "./latexVisualFileEdit";
 import {
   createLatexEditorSourceSnapshot,
-  invertLatexSourcePatches,
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
   type LatexVisualEditRequest,
@@ -984,52 +983,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       bound.snapshot.source !== current.draftSource
     )
       return refuse(gt`The source changed while this edit was being prepared.`);
-    const path = persistence.target.relativePath;
-    const file = {
-      contents: current.draftSource,
-      revision: current.baselineRevision,
-      truncated: false,
-      owner: { documentId: persistence.documentId, editVersion: bound.editVersion },
-    };
-    const plan = planVisualProjectEdit(
-      {
-        source: bound.snapshot.source,
-        spans: [{ from: 0, to: file.contents.length, path, sourceFrom: 0, occurrence: 1 }],
-        paths: [path],
-        missing: [],
-        errors: [],
-      },
-      request.edit,
-      new Map([[path, file]]),
-      path,
-    );
-    if (plan.error) return refuse(plan.error);
-    const edit = plan.edits.get(path);
-    if (!edit)
-      return {
-        accepted: true,
-        snapshot: bound.snapshot,
-        inverseEdit: { source: bound.snapshot.source, patches: [] },
-      };
-    const outcome = persistence.applyEdit(edit);
-    if (!outcome.accepted) return refuse(`The source edit was refused (${outcome.reason}).`);
-    const accepted = persistence.getSnapshot();
-    const nextSnapshot = createLatexEditorSourceSnapshot(accepted.draftSource);
+    const outcome = applyVisualFileEdit(persistence, bound.editVersion, request);
+    if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
     const nextBinding = {
       documentId: persistence.documentId,
-      editVersion: accepted.editVersion,
-      snapshot: nextSnapshot,
+      editVersion: persistence.getSnapshot().editVersion,
+      snapshot: outcome.snapshot,
     };
     sourceBinding.current = nextBinding;
     setRenderedBinding(nextBinding);
-    return {
-      accepted: true,
-      snapshot: nextSnapshot,
-      inverseEdit: {
-        source: accepted.draftSource,
-        patches: invertLatexSourcePatches(file.contents, edit.patches),
-      },
-    };
+    return outcome;
   };
 
   // A reveal asks for a line of source, so a document parked on the PDF shows

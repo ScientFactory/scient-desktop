@@ -1170,6 +1170,8 @@ Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
 blocks. A document selection cannot delete across a protected preview/source
 block or an included-file boundary; use the owning Source file for that change.
+Typing at the very start or end of an included file, with or without a final
+line break, is saved to that file, also when it is the file you opened.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 

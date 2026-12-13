@@ -8,7 +8,6 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   createLatexEditorSourceSnapshot,
-  invertLatexSourcePatches,
   latexOwnedSourcePatch,
   type LatexEditorSourceSnapshot,
   type LatexVisualEditOutcome,
@@ -98,6 +97,9 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 import { assembleVisualProject } from "./latexProjectVisual";
 import { bibliographyChangePublished } from "./latexBibliographyModel";
 import { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
+import { applyVisualFileEdit } from "./latexVisualFileEdit";
+import type { JSONContent } from "@tiptap/core";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { clearVisualDraft } from "./visualDrafts";
 
 const environmentId = EnvironmentId.make("project-retirement");
@@ -168,7 +170,12 @@ describe("retiring the project's recovery copy", () => {
   };
 
   /** The surface's wiring around the project editor: the open file's session and its pending flag. */
-  function Surface(props: { lease: MarkdownPersistenceLease; echo?: LatexEditorSourceSnapshot }) {
+  function Surface(props: {
+    lease: MarkdownPersistenceLease;
+    echo?: LatexEditorSourceSnapshot;
+    /** The root the open file is shown through; the open file itself by default. */
+    root?: string;
+  }) {
     const snapshot = useSyncExternalStore(props.lease.subscribe, props.lease.getSnapshot);
     const [stored, setStored] = useState<{
       version: number;
@@ -194,7 +201,7 @@ describe("retiring the project's recovery copy", () => {
         environmentId={environmentId}
         cwd={cwd}
         relativePath={props.lease.target.relativePath}
-        rootRelativePath={props.lease.target.relativePath}
+        rootRelativePath={props.root ?? props.lease.target.relativePath}
         source={props.echo?.source ?? snapshot.draftSource}
         sourceSnapshot={props.echo ?? rendered.snapshot}
         fileRevision={snapshot.baselineRevision}
@@ -212,23 +219,15 @@ describe("retiring the project's recovery copy", () => {
             request.edit.source !== current.draftSource
           )
             return { accepted: false, reason: "The fixture source changed." };
-          const outcome = props.lease.applyEdit({
-            basedOnVersion: bound.version,
-            patches: request.edit.patches,
-          });
-          if (!outcome.accepted) return outcome;
-          const accepted = props.lease.getSnapshot();
-          const nextSnapshot = createLatexEditorSourceSnapshot(accepted.draftSource);
-          binding.current = { version: accepted.editVersion, snapshot: nextSnapshot };
-          setStored(binding.current);
-          return {
-            accepted: true,
-            snapshot: nextSnapshot,
-            inverseEdit: {
-              source: accepted.draftSource,
-              patches: invertLatexSourcePatches(current.draftSource, request.edit.patches),
-            },
+          // The production surface's step: plan against the open file's owner, then apply.
+          const outcome = applyVisualFileEdit(props.lease, bound.version, request);
+          if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
+          binding.current = {
+            version: props.lease.getSnapshot().editVersion,
+            snapshot: outcome.snapshot,
           };
+          setStored(binding.current);
+          return outcome;
         }}
         flushReferenceEdits={props.lease.flushNow}
         documentPersistence={[props.lease]}
@@ -792,6 +791,114 @@ describe("retiring the project's recovery copy", () => {
         ),
     ).toHaveLength(1);
     expect(chapter.getSnapshot().draftSource).toBe("Chapter text.\n");
+  });
+
+  describe("typing at the very edge of a chapter opened through its root", () => {
+    function editText(node: JSONContent, edit: (text: string) => string): boolean {
+      if (node.type === "text" && node.text === "Ending.") {
+        node.text = edit(node.text);
+        return true;
+      }
+      return (node.content ?? []).some((child) => editText(child, edit));
+    }
+
+    it.for([
+      ["Ending.", "append", "Ending. More."],
+      ["Ending.\n", "append", "Ending. More.\n"],
+      ["Ending.\r\n", "append", "Ending. More.\r\n"],
+      ["Ending.", "prepend", "New Ending."],
+      ["Ending.\n", "prepend", "New Ending.\n"],
+      ["Ending.\r\n", "prepend", "New Ending.\r\n"],
+    ] as const)("%j %s reaches the chapter's own session", async ([original, side, expected]) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      const root = tex("Root intro.\n\n\\input{chapter}");
+      disk.set(path, { source: root, revision: "r1" });
+      disk.set("chapter.tex", { source: original, revision: "c1" });
+      const chapter = acquire("chapter.tex");
+      await mount(_fixture, <Surface lease={chapter} root={path} />);
+      await settle(20);
+      const source = visual.props!.source;
+      expect(source).toContain("Ending.");
+      const prepared = visual.props!.sourceSnapshot;
+      const projection = projectLatexVisualDocument(source);
+      const content = structuredClone(projection.content);
+      if (!editText(content, (text) => (side === "append" ? `${text} More.` : `New ${text}`)))
+        throw new Error("Missing fixture prose");
+      const change = applyLatexVisualDocumentChange(source, projection, content);
+      if (!change) throw new Error("Owned edge edit was refused");
+
+      let accepted!: LatexVisualEditOutcome;
+      await act(async () => {
+        accepted = visual.props!.onEdit({ snapshot: prepared, edit: change.edit });
+      });
+      expect(accepted).toMatchObject({ accepted: true });
+      if (!accepted.accepted) throw new Error("The edge edit was refused");
+      const history = accepted;
+      expect(chapter.getSnapshot().draftSource).toBe(expected);
+      expect(disk.get(path)!.source).toBe(root);
+
+      await act(async () => {
+        expect(
+          visual.props!.onEdit({ snapshot: history.snapshot, edit: history.inverseEdit }).accepted,
+        ).toBe(true);
+      });
+      expect(chapter.getSnapshot().draftSource).toBe(original);
+      // The same bytes again do not revive the first request: its version has passed.
+      await act(async () => {
+        expect(visual.props!.onEdit({ snapshot: prepared, edit: change.edit }).accepted).toBe(
+          false,
+        );
+      });
+      expect(chapter.getSnapshot().draftSource).toBe(original);
+    });
+  });
+
+  it("takes each keystroke typed at a newline-free chapter end, with no error or root draft", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const root = tex("Root intro.\n\n\\input{chapter}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("chapter.tex", { source: "Ending.", revision: "c1" });
+    const chapter = acquire("chapter.tex");
+    await mount(_fixture, <Surface lease={chapter} root={path} />);
+    await settle(20);
+    // The reported run kept " M" and dropped "ore.": each part is its own request, from the
+    // snapshot the previous one left.
+    let typed = "Ending.";
+    for (const keystroke of [" M", "o", "re."]) {
+      const source = visual.props!.source;
+      const projection = projectLatexVisualDocument(source);
+      const content = structuredClone(projection.content);
+      const append = (node: JSONContent): boolean => {
+        if (node.type === "text" && node.text === typed) {
+          node.text += keystroke;
+          return true;
+        }
+        return (node.content ?? []).some(append);
+      };
+      if (!append(content)) throw new Error("Missing fixture prose");
+      const change = applyLatexVisualDocumentChange(source, projection, content);
+      if (!change) throw new Error("The keystroke was refused before the project saw it");
+      let outcome!: LatexVisualEditOutcome;
+      await act(async () => {
+        outcome = visual.props!.onEdit({
+          snapshot: visual.props!.sourceSnapshot,
+          edit: change.edit,
+        });
+      });
+      expect(outcome).toMatchObject({ accepted: true });
+      typed += keystroke;
+      expect(chapter.getSnapshot().draftSource).toBe(typed);
+      expect(visual.props!.sourceError).toBeNull();
+    }
+    // Only the chapter changed: the root's own session holds no draft.
+    expect(acquire(path).getSnapshot().draftSource).toBe(root);
+    expect(disk.get(path)!.source).toBe(root);
   });
 
   describe("editing an included file from the root's Visual view", () => {

@@ -123,7 +123,11 @@ intervening edit does not revive a stale snapshot.
 
 The project mapper proves each patch's physical owner and expansion occurrence.
 A zero-width boundary insertion supplies its `before`/`after` affinity. Synthetic
-separators are not writable. Identical patches to repeated aliases can be
+separators are not writable. The open file's patches go to its surface in the
+`physical` form (`selectedVisualFileEdit`): the surface checks its binding, and
+`applyVisualFileEdit` checks owner, version and bytes, but does not map them by
+position again, which would lose the side of an insertion at offset 0 or the
+file's end. Identical patches to repeated aliases can be
 deduplicated; contradictory edits to repeated includes are refused. The mapper
 must not guess a destination from a preferred path or a whole-source diff.
 

@@ -376,6 +376,43 @@ export function planVisualProjectEdit(
   }
 }
 
+/**
+ * The request for an open file's own session, carrying a project plan's already mapped patches.
+ * They are physical: mapping them again by position would lose the side of an insertion at the
+ * file's very start or end.
+ */
+export function selectedVisualFileEdit(
+  path: string,
+  contents: string,
+  edit: PhysicalLatexSourceEdit,
+): LatexSourceEdit {
+  return {
+    source: contents,
+    patches: [],
+    physical: [{ path, documentId: edit.documentId, source: contents, patches: edit.patches }],
+  };
+}
+
+/** Plans an edit against one open file and its working owner, as the file's surface does. */
+export function planVisualFileEdit(
+  path: string,
+  file: VisualProjectFile,
+  edit: LatexSourceEdit,
+): VisualProjectEditPlan {
+  return planVisualProjectEdit(
+    {
+      source: file.contents,
+      spans: [{ from: 0, to: file.contents.length, path, sourceFrom: 0, occurrence: 1 }],
+      paths: [path],
+      missing: [],
+      errors: [],
+    },
+    edit,
+    new Map([[path, file]]),
+    path,
+  );
+}
+
 const placedAnchors = new WeakMap<LatexBuildPageAnchors, LatexSourcePageAnchors>();
 /** Per build and file: the contents last checked and whether they were compiled. */
 const checkedFiles = new WeakMap<

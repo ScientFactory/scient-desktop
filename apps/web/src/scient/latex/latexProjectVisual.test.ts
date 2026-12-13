@@ -9,7 +9,9 @@ import {
 import {
   assembleVisualProject,
   placeBuildPageAnchors,
+  planVisualFileEdit,
   planVisualProjectEdit,
+  selectedVisualFileEdit,
   type VisualProjectFile,
 } from "./latexProjectVisual";
 import { sha256 } from "@noble/hashes/sha2";
@@ -371,6 +373,17 @@ describe("owned source inverse boundaries", () => {
   });
 });
 
+function prependOwnedText(node: JSONContent, needle: string, prefix: string): boolean {
+  if (node.type === "text" && node.text === needle) {
+    node.text = prefix + node.text;
+    return true;
+  }
+  let changed = false;
+  for (const child of node.content ?? [])
+    if (prependOwnedText(child, needle, prefix)) changed = true;
+  return changed;
+}
+
 function appendOwnedText(node: JSONContent, needle: string, suffix: string): boolean {
   if (node.type === "text" && node.text === needle) {
     node.text += suffix;
@@ -459,6 +472,70 @@ describe("adapter insertion provenance through physical includes", () => {
 });
 
 describe("empty and leading physical source boundaries", () => {
+  // The open chapter's own session plans the project's physical patches a second time.
+  it.for([
+    ["Ending.", "append", "Ending. More."],
+    ["Ending.\n", "append", "Ending. More.\n"],
+    ["Ending.\r\n", "append", "Ending. More.\r\n"],
+    ["Ending.", "prepend", "New Ending."],
+    ["Ending.\n", "prepend", "New Ending.\n"],
+    ["Ending.\r\n", "prepend", "New Ending.\r\n"],
+  ] as const)(
+    "lets the open chapter's session take an edit at its very edge: %j %s",
+    ([chapter, side, expected]) => {
+      const root = document("Root.\n\n\\input{chapter}");
+      const { files, assembled } = project(root, [["chapter.tex", chapter]]);
+      const projection = projectLatexVisualDocument(assembled.source);
+      const content = structuredClone(projection.content);
+      const changed =
+        side === "append"
+          ? appendOwnedText(content, "Ending.", " More.")
+          : prependOwnedText(content, "Ending.", "New ");
+      if (!changed) throw new Error("Missing fixture prose");
+      const change = applyLatexVisualDocumentChange(assembled.source, projection, content);
+      if (!change) throw new Error("Owned edge edit was refused");
+      const plan = planVisualProjectEdit(assembled, change.edit, files, "main.tex");
+      expect(plan.error).toBeNull();
+      const physical = plan.edits.get("chapter.tex")!;
+      const [patch] = physical.patches;
+      expect(patch!.start === patch!.end).toBe(true);
+      // Without a trailing line break the append is at the file's physical end.
+      expect(patch!.start).toBe(side === "prepend" ? 0 : "Ending.".length);
+
+      const file = files.get("chapter.tex")!;
+      const selected = planVisualFileEdit(
+        "chapter.tex",
+        file,
+        selectedVisualFileEdit("chapter.tex", chapter, physical),
+      );
+      expect(selected.error).toBeNull();
+      const edit = selected.edits.get("chapter.tex")!;
+      expect(edit.basedOnVersion).toBe(file.owner!.editVersion);
+      const next = applyDocumentSourcePatches(chapter, edit.patches);
+      expect(next).toBe(expected);
+      expect(
+        applyDocumentSourcePatches(next, invertLatexSourcePatches(chapter, edit.patches)),
+      ).toBe(chapter);
+
+      // The owner and its bytes are still checked: another owner or changed text is refused.
+      const elsewhere = { ...file, owner: { documentId: "another-owner", editVersion: 0 } };
+      expect(
+        planVisualFileEdit(
+          "chapter.tex",
+          elsewhere,
+          selectedVisualFileEdit("chapter.tex", chapter, physical),
+        ).error,
+      ).not.toBeNull();
+      expect(
+        planVisualFileEdit(
+          "chapter.tex",
+          { ...file, contents: chapter + "%" },
+          selectedVisualFileEdit("chapter.tex", chapter, physical),
+        ).error,
+      ).not.toBeNull();
+    },
+  );
+
   it("prepends into an input-only root without inventing an empty parent owner", () => {
     const root = "\\input{chapter}";
     const { files, assembled } = project(root, [["chapter.tex", "Ending."]]);

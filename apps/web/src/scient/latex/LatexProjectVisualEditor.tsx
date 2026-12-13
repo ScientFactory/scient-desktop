@@ -22,6 +22,7 @@ import {
   assembleVisualProject,
   placeBuildPageAnchors,
   planVisualProjectEdit,
+  selectedVisualFileEdit,
   type VisualProjectFile,
   type PhysicalLatexSourceEdit,
   type VisualProjectDocument,
@@ -652,7 +653,7 @@ export function LatexProjectVisualEditor(props: Props) {
       if (path === props.relativePath) {
         const outcome = props.onEdit({
           snapshot: current.selectedSnapshot,
-          edit: { source: file.contents, patches: edit.patches },
+          edit: selectedVisualFileEdit(path, file.contents, edit),
         });
         if (!outcome.accepted) return refuse(outcome.reason);
         selectedSnapshot = outcome.snapshot;
