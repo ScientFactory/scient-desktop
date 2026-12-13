@@ -62,4 +62,45 @@ describe("explicit piece edits", () => {
     expect(pieceEdit(source, 0, String.raw`\todo{y}`, "")).toBeNull();
     expect(pieceEdit(source, 1, String.raw`\todo{x}`, "")).toBeNull();
   });
+
+  it("refuses an edit that changes how neighbouring source reads", () => {
+    // The review's probes: a bracket would become the note mark's argument,
+    const mark = document(String.raw`A \footnotemark\todo{check this}[7] B.`);
+    expect(pieceEdit(mark, 0, String.raw`\todo{check this}`, "")).toBeNull();
+    // and a comment, the document's end or an open group would swallow what follows.
+    const keep = document(String.raw`Alpha \todo{check this} beta \mbox{keep}.`);
+    for (const draft of ["%off", String.raw`\end{document}`, String.raw`\mbox{a`, "x\n\ny"])
+      expect(pieceEdit(keep, 0, String.raw`\todo{check this}`, draft), draft).toBeNull();
+    // A blank line or a definition starts something new after the chip.
+    expect(
+      pieceEdit(keep, 0, String.raw`\todo{check this}`, String.raw`\newcommand{\q}{Q}`),
+    ).toBeNull();
+    // Ordinary replacements are written exactly.
+    expect(pieceEdit(keep, 0, String.raw`\todo{check this}`, String.raw`\todo{new}`)).toBe(
+      document(String.raw`Alpha \todo{new} beta \mbox{keep}.`),
+    );
+    expect(pieceEdit(keep, 1, String.raw`\mbox{keep}`, "kept")).toBe(
+      document(String.raw`Alpha \todo{check this} beta kept.`),
+    );
+  });
+
+  it("separates a control word from a following letter or space", () => {
+    // The review's probe: deleting the chip must not make \abcé one control word.
+    const unicode = String.raw`\newcommand{\abc}{Z}
+
+A \abc\todo{check this}é.`;
+    expect(pieceEdit(document(unicode), 1, String.raw`\todo{check this}`, "", 1)).toBe(
+      document(String.raw`\newcommand{\abc}{Z}
+
+A \abc{}é.`),
+    );
+    // A space TeX printed after the chip is not skipped after the control word.
+    expect(pieceEdit(document(String.raw`A \zoo\todo{x} beta.`), 1, String.raw`\todo{x}`, "")).toBe(
+      document(String.raw`A \zoo{} beta.`),
+    );
+    // A replacement that starts with a letter after a control word is separated too.
+    expect(
+      pieceEdit(document(String.raw`A \zoo\todo{x} beta.`), 1, String.raw`\todo{x}`, "é"),
+    ).toBe(document(String.raw`A \zoo{}é beta.`));
+  });
 });

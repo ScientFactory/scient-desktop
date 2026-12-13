@@ -384,11 +384,103 @@ export function latexSourcePieceEdit(
   if (!span || span.raw !== original || source.slice(span.from, span.to) !== original) return null;
   const before = source.slice(0, span.from);
   const after = source.slice(span.to);
+  // TeX reads a letter after a control word as part of its name and skips spaces there.
   const word = /\\[A-Za-z]+$/u;
-  const leading = replacement && word.test(before) && /^[A-Za-z]/u.test(replacement) ? "{}" : "";
-  const joined = word.test(before + replacement) && /^[A-Za-z]/u.test(after) ? "{}" : "";
-  const patch = latexOwnedSourcePatch(source, span.from, span.to, leading + replacement + joined);
-  return { source, patches: patch ? [patch] : [] };
+  const leading =
+    replacement && word.test(before) && /^[\p{L}\p{M}]/u.test(replacement) ? "{}" : "";
+  const joined = word.test(before + replacement) && /^[\p{L}\p{M}\s]/u.test(after) ? "{}" : "";
+  const written = leading + replacement + joined;
+  const patch = latexOwnedSourcePatch(source, span.from, span.to, written);
+  if (!patch) return { source, patches: [] };
+  const setup = blockReadingSetups(projection)[blockIndex]!;
+  const atom = lockedAtoms(block.sourceNode ?? block.node)[occurrence]!;
+  return readsAsBefore(projection, blockIndex, atom, written, setup(), patch)
+    ? { source, patches: [patch] }
+    : null;
+}
+
+/** Inline content as comparable units: graphemes, atoms and block breaks. */
+function readingUnits(nodes: readonly JSONContent[], atom?: JSONContent): string[] {
+  return nodes.flatMap((node): string[] => {
+    if (node === atom) return ["\u0000atom"];
+    if (node.type === "text")
+      return Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) =>
+        /^\s+$/u.test(segment) ? " " : latexVisualNodeSignature({ ...node, text: segment }),
+      );
+    return node.content
+      ? [...readingUnits(node.content, atom), `\u0000break:${node.type}`]
+      : [latexVisualNodeSignature(node)];
+  });
+}
+
+/** TeX's reading of spaces: runs collapse, and none starts or ends a block. */
+function collapsedSpaces(units: readonly string[]): string[] {
+  const result: string[] = [];
+  for (const unit of units) {
+    const edge = result.length === 0 || result.at(-1)!.startsWith("\u0000break:");
+    if (unit === " " && (edge || result.at(-1) === " ")) continue;
+    if (unit.startsWith("\u0000break:") && result.at(-1) === " ") result.pop();
+    result.push(unit);
+  }
+  if (result.at(-1) === " ") result.pop();
+  return result;
+}
+
+/**
+ * Whether replacing one atom with `written` leaves everything else reading as before:
+ * every other block is unchanged and the edited block reads as its content before and
+ * after the atom, with the replacement read on its own in between.
+ */
+function readsAsBefore(
+  projection: LatexVisualDocument,
+  blockIndex: number,
+  atom: JSONContent,
+  written: string,
+  setup: LatexVisualSetup,
+  patch: LatexOwnedSourcePatch,
+): boolean {
+  const result = applyDocumentSourcePatches(projection.source, [patch]);
+  const next = projectLatexVisualDocument(result, 0, projection.setup ?? result);
+  const shift = patch.replacement.length - (patch.end - patch.start);
+  if (next.blocks.length !== projection.blocks.length) return false;
+  const same = next.blocks.every((block, index) => {
+    if (index === blockIndex) return true;
+    const previous = projection.blocks[index]!;
+    return (
+      block.source === previous.source &&
+      block.from === previous.from + (index > blockIndex ? shift : 0) &&
+      latexVisualNodeSignature(block.node) ===
+        latexVisualNodeSignature(previous.sourceNode ?? previous.node)
+    );
+  });
+  if (!same) return false;
+  const previous = projection.blocks[blockIndex]!;
+  const edited = next.blocks[blockIndex]!;
+  const node = previous.sourceNode ?? previous.node;
+  if (
+    edited.from !== previous.from ||
+    edited.node.type !== node.type ||
+    JSON.stringify(edited.node.attrs ?? {}) !== JSON.stringify(node.attrs ?? {})
+  )
+    return false;
+  const inserted = parseInline(written, [], false, setup);
+  if (!inserted) return false;
+  const marks = atom.marks ?? [];
+  const units = readingUnits([node], atom);
+  const at = units.indexOf("\u0000atom");
+  const expected = [
+    ...units.slice(0, at),
+    ...readingUnits(
+      inserted.map((child) =>
+        marks.length ? { ...child, marks: [...marks, ...(child.marks ?? [])] } : child,
+      ),
+    ),
+    ...units.slice(at + 1),
+  ];
+  return (
+    JSON.stringify(collapsedSpaces(expected)) ===
+    JSON.stringify(collapsedSpaces(readingUnits([edited.node])))
+  );
 }
 
 /** `label` is a `msg()` string: resolve it with `useMessages()` where it is shown. */

@@ -10521,7 +10521,22 @@ function LatexVisualEditorReady(
             )
           : null;
       if (!edit) {
-        setNotice(gt`This LaTeX changed. Copy your draft, then open it again.`);
+        // The piece is still where it was: the draft itself cannot be written there.
+        const located =
+          occurrence >= 0 &&
+          latexSourcePieceEdit(
+            currentSource.current,
+            projection.current,
+            index,
+            occurrence,
+            original,
+            original,
+          ) !== null;
+        setNotice(
+          located
+            ? gt`This edit is unavailable in Visual. Edit this part in Source.`
+            : gt`This LaTeX changed. Copy your draft, then open it again.`,
+        );
         return false;
       }
       if (!commitDocumentSource(edit, undefined, position)) return false;
