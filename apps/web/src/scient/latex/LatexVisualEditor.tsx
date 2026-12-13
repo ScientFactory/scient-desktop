@@ -6,8 +6,10 @@ import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { latexQuote } from "../annotations/quoteFormat";
 import {
+  latexClipboardContent,
   latexMathClipboardSource,
   latexMathNodeSource,
+  latexSelectedBlocksSource,
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
@@ -611,18 +613,6 @@ const LatexMathEditingContext = createContext<{
   setupSource: () => string;
   deactivate: (id: string) => void;
 } | null>(null);
-
-function latexClipboardBlocks(source: string): JSONContent[] | null {
-  if (!/[\\$]/u.test(source)) return null;
-  const parsed = projectLatexVisualDocument(source);
-  if (parsed.rawBlocks > 0) return null;
-  return (
-    parsed.content.content?.map((node) => ({
-      ...node,
-      attrs: { ...node.attrs, sourceId: null },
-    })) ?? null
-  );
-}
 
 function insertVisualMath(
   editor: Editor,
@@ -7605,6 +7595,17 @@ function LatexVisualEditorReady(
       ? block.source
       : null;
   });
+  // Whole blocks copy as the exact source they were read from; anything else is serialized.
+  const copiedSource = useStableCallback(
+    (content: Slice, view: EditorView) =>
+      latexSelectedBlocksSource(
+        view.state.doc,
+        view.state.selection.from,
+        view.state.selection.to,
+        projection.current,
+        currentSource.current,
+      ) ?? latexSelectionClipboard(content),
+  );
   const syncZoomLayout = useStableCallback(() => syncZoomFrameRef.current());
   const guardSourceAppend = useStableCallback(
     (transactions: readonly Transaction[], previousState: EditorState, nextState: EditorState) => {
@@ -7921,7 +7922,7 @@ function LatexVisualEditorReady(
     editable: !surfaceReadOnly,
     editorProps: {
       handleClickOn: handleLatexObjectClick,
-      clipboardTextSerializer: latexSelectionClipboard,
+      clipboardTextSerializer: copiedSource,
       handleDOMEvents: {
         beforeinput: (_view, event) => {
           if (!loadingPlan.current) return false;
@@ -7976,10 +7977,25 @@ function LatexVisualEditorReady(
         if (!editor) return false;
         const pasted = latexMathClipboardSource(source);
         if (!pasted) {
-          const blocks = latexClipboardBlocks(source);
+          const blocks = latexClipboardContent(source, currentSetupSource.current);
+          if (blocks === "source") {
+            event.preventDefault();
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            return true;
+          }
           if (!blocks?.length) return false;
           event.preventDefault();
-          return editor.chain().focus().insertContent(blocks).run();
+          // One pasted paragraph joins the text at the caret instead of splitting it.
+          const paragraph = blocks.length === 1 ? blocks[0]! : null;
+          const inline =
+            paragraph?.type === "paragraph" &&
+            Object.values(paragraph.attrs ?? {}).every((value) => value == null) &&
+            view.state.selection.$from.parent.isTextblock;
+          return editor
+            .chain()
+            .focus()
+            .insertContent(inline ? (paragraph.content ?? []) : blocks)
+            .run();
         }
         event.preventDefault();
         return insertVisualMath(editor, pasted.display, pasted.attributes.tex, pasted.attributes);

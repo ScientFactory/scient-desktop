@@ -662,7 +662,9 @@ second press deletes it; Enter (or clicking it again) opens its LaTeX, where
 Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. **Open Source**
 in a selected piece's footer shows its exact LaTeX in Source. Visual refuses
 edits that would move a piece, format across it, type over it, or join text to
-it, and Replace skips matches that include one. A command whose package is not
+it, and Replace skips matches that include one. Copying whole paragraphs copies
+their exact LaTeX, comments included. Pasting LaTeX that would make a new piece,
+or that Visual would keep as source, is refused; paste it in Source. A command whose package is not
 loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
 its paragraph as source. Pieces appear in body paragraphs and list items; in
 headings, captions, notes and table cells the field stays source.

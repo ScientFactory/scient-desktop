@@ -19,8 +19,8 @@ import "./scient-latex.css";
 let source = "";
 let edits = 0;
 const draftKey = "clipboard-regression";
-const document = (body: string) =>
-  `\\documentclass{article}\n\\usepackage{amsmath,hyperref,natbib}\n\\begin{document}\n${body}\n\\end{document}`;
+const document = (body: string, packages = "amsmath,hyperref,natbib") =>
+  `\\documentclass{article}\n\\usepackage{${packages}}\n\\begin{document}\n${body}\n\\end{document}`;
 
 async function _cleanupFixture0(_fixture: _Fixture) {
   await _fixture.root0?.unmount();
@@ -29,9 +29,9 @@ async function _cleanupFixture0(_fixture: _Fixture) {
   clearVisualDraft(draftKey);
 }
 
-async function mount(_fixture: _Fixture, body: string, disabled = false) {
+async function mount(_fixture: _Fixture, body: string, disabled = false, packages?: string) {
   await page.viewport(1300, 900);
-  source = document(body);
+  source = document(body, packages);
   edits = 0;
   clearVisualDraft(draftKey);
   _fixture.host = window.document.createElement("div");
@@ -185,6 +185,63 @@ it("copies read-only source without enabling cut or paste", async () => {
   clipboard(editor, "paste", transfer);
   expect(source).toBe(original);
   expect(edits).toBe(0);
+});
+
+it("copies whole paragraphs and a definition as their exact source", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const paragraph = "Alpha   word % note\r\n and \\todo{check this} beta.";
+  const definition = String.raw`\newcommand{\zoo}{Z}`;
+  const editor = await mount(
+    _fixture,
+    `${definition}\n\n${paragraph}\n\nNext.`,
+    false,
+    "todonotes",
+  );
+  const original = source;
+  const start = editor.state.doc.child(0).nodeSize;
+  const end = start + editor.state.doc.child(1).nodeSize;
+  editor.commands.setTextSelection({ from: start + 1, to: end - 1 });
+  expect(clipboard(editor, "copy").getData("text/plain")).toBe(paragraph);
+  editor.commands.setTextSelection({ from: start + 1, to: editor.state.doc.content.size - 1 });
+  expect(clipboard(editor, "copy").getData("text/plain")).toBe(`${paragraph}\n\nNext.`);
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
+  expect(clipboard(editor, "copy").getData("text/plain")).toBe(definition);
+  expect(source).toBe(original);
+  expect(edits).toBe(0);
+});
+
+it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(
+    _fixture,
+    String.raw`Alpha \todo{check this} beta.`,
+    false,
+    "todonotes",
+  );
+  const original = source;
+  const paste = (text: string) => {
+    editor.commands.setTextSelection(2);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", text);
+    clipboard(editor, "paste", transfer);
+  };
+  for (const text of [String.raw`\todo{X}`, String.raw`\mbox{x}`, String.raw`C:\Users\foo`]) {
+    paste(text);
+    await expect
+      .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+      .toBeVisible();
+    expect(source, text).toBe(original);
+  }
+  expect(edits).toBe(0);
+  paste(String.raw`\textbf{x}`);
+  await expect.poll(() => source).toBe(original.replace("Alpha", String.raw`A\textbf{x}lpha`));
+  expect(editor.state.doc.childCount).toBe(1);
+  paste("plain");
+  await expect.poll(() => source).toContain("Aplain");
 });
 
 function _createFixture() {

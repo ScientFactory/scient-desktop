@@ -467,7 +467,11 @@ paragraphs and table cells containing a switch are never re-serialized whole; an
 edit without a narrow patch is refused. Table cells use the same narrow patcher
 (`patchLatexInlineSource`). A bare switch outside a group (scoped to the rest of
 the document) remains source.
-Document copy/cut uses the source serializer when a selection contains math,
+A selection covering whole top-level blocks copies their exact source, from the
+first block's start to the last one's end, comments, spacing, line endings and
+definitions included (`latexSelectedBlocksSource`), while the blocks still match
+the current source and projection. Otherwise document copy/cut uses the source
+serializer when a selection contains math,
 recognized inline-command atoms (including supported references/links/notes), a
 table, or a whole environment box, switch, spacing piece or exact-source block. If
 the selected structure cannot be serialized, it falls back to text. Plain prose and
@@ -476,6 +480,12 @@ ordinary guarded deletion/history action, refused when the selection holds a
 protected wrapper or piece, since Visual never inserts one on paste.
 Pasting a reference carries its key, not its target source or bibliography record,
 and remains subject to the destination's admission.
+Pasted text holding a command or formula is read with the destination's preamble
+(`latexClipboardContent`). One plain paragraph is inserted into the text at the
+caret; several blocks are inserted as blocks. A paste that would bring a locked
+piece, a definition, a box, a layout switch or a block Visual keeps as source is
+refused with the shared Source notice rather than pasted as escaped text; plain text
+without a backslash pastes as text.
 
 Comments are hidden in supported prose, including standalone comment lines;
 escaped percent signs and literal-code percent signs remain content. Comment line

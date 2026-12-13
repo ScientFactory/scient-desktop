@@ -1,13 +1,18 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
+  isLatexBodyDefinition,
+  isLatexGuardedAtom,
   isSupportedLatexInlineCommand,
   latexAuthoredHeadingSource,
+  latexVisualNodeSignature,
+  projectLatexVisualDocument,
   latexVisualMathSource,
   parseLatexVisualDisplayMath,
   parseLatexVisualMathSource,
   parseStructuredMathEnvironment,
   serializeLatexVisualBlock,
+  type LatexVisualDocument,
   type LatexVisualMathAttributes,
 } from "./latexVisualDocument";
 
@@ -35,13 +40,86 @@ export function latexMathClipboardSource(
 
 /** A box, a declaration group or an exact-source piece: its wrapper or bytes are protected. */
 function protectedSource(node: ProseMirrorNode): boolean {
-  const name = node.type.name;
+  return protectedSourceNode(node.type.name, node.attrs);
+}
+
+function protectedSourceNode(
+  name: string | undefined,
+  attrs: Readonly<Record<string, unknown>> | undefined,
+): boolean {
+  const layout = attrs?.layout as { readonly kind?: unknown } | null | undefined;
   return (
     name === "latexRawBlock" ||
-    (name === "latexRichPreview" && ["switch", "spacing"].includes(String(node.attrs.kind))) ||
-    (name === "latexScientific" &&
-      ["environment", "contentGroup"].includes(String(node.attrs.layout?.kind)))
+    (name === "latexRichPreview" && ["switch", "spacing"].includes(String(attrs?.kind))) ||
+    (name === "latexScientific" && ["environment", "contentGroup"].includes(String(layout?.kind)))
   );
+}
+
+/**
+ * Pasted LaTeX, read the way the destination document reads it. Text without a command or
+ * formula is ordinary text (null). LaTeX Visual cannot insert, because it holds source only
+ * an explicit edit may write (a piece, a definition, a box, a layout switch or a block Visual
+ * keeps as source), is refused ("source") instead of being pasted as escaped text.
+ */
+export function latexClipboardContent(
+  source: string,
+  setupSource: string,
+): JSONContent[] | "source" | null {
+  if (!/[\\$]/u.test(source)) return null;
+  const parsed = projectLatexVisualDocument(source, 0, setupSource);
+  const blocks = parsed.content.content ?? [];
+  if (parsed.rawBlocks > 0 || blocks.some(holdsProtectedSource))
+    return /\\/u.test(source) ? "source" : null;
+  return blocks.map((node) => ({ ...node, attrs: { ...node.attrs, sourceId: null } }));
+}
+
+function holdsProtectedSource(node: JSONContent): boolean {
+  return (
+    isLatexGuardedAtom(node) ||
+    isLatexBodyDefinition(node) ||
+    protectedSourceNode(node.type, node.attrs) ||
+    (node.content ?? []).some(holdsProtectedSource)
+  );
+}
+
+/**
+ * Whole top-level blocks copy as the exact source they were read from, with their comments,
+ * spacing, line endings and the source between them. Null when the selection cuts into a
+ * block or the blocks no longer match the current source.
+ */
+export function latexSelectedBlocksSource(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+  projection: LatexVisualDocument,
+  source: string,
+): string | null {
+  if (from >= to || projection.source !== source) return null;
+  if (doc.childCount !== projection.blocks.length) return null;
+  let first: number | null = null;
+  let last: number | null = null;
+  let exact = true;
+  doc.forEach((node, position, index) => {
+    const end = position + node.nodeSize;
+    if (to <= position || from >= end) return;
+    // A paragraph or heading is whole from its first to its last character.
+    const inside = node.isTextblock ? 1 : 0;
+    const block = projection.blocks[index];
+    const signature = latexVisualNodeSignature(node.toJSON());
+    if (
+      from > position + inside ||
+      to < end - inside ||
+      !block ||
+      latexVisualNodeSignature(block.node) !== signature ||
+      latexVisualNodeSignature(block.sourceNode ?? block.node) !== signature ||
+      source.slice(block.from, block.to) !== block.source
+    )
+      exact = false;
+    first ??= index;
+    last = index;
+  });
+  if (!exact || first === null || last === null) return null;
+  return source.slice(projection.blocks[first]!.from, projection.blocks[last]!.to);
 }
 
 /**

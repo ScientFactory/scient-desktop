@@ -1,7 +1,11 @@
 import { Schema } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
-import { latexSelectionClipboard } from "./latexClipboard";
+import {
+  latexClipboardContent,
+  latexSelectedBlocksSource,
+  latexSelectionClipboard,
+} from "./latexClipboard";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const schema = new Schema({
@@ -120,5 +124,59 @@ describe("LaTeX selection clipboard", () => {
     expect([...copied.matchAll(/\\ref\{key:(\d+)\}/gu)].map((match) => Number(match[1]))).toEqual(
       Array.from({ length: 2000 }, (_, index) => index),
     );
+  });
+});
+
+describe("whole blocks on the clipboard", () => {
+  const source = "Alpha   word % note\r\n and \\ref{sec:one} beta.\n\n% between\nNext.";
+  const projection = projectLatexVisualDocument(source);
+  const doc = schema.nodeFromJSON(projection.content);
+  const first = doc.child(0).nodeSize;
+
+  it("copies a whole paragraph as its exact source, comments and spacing included", () => {
+    expect(latexSelectedBlocksSource(doc, 1, first - 1, projection, source)).toBe(
+      "Alpha   word % note\r\n and \\ref{sec:one} beta.",
+    );
+  });
+
+  it("copies the source between whole blocks", () => {
+    expect(latexSelectedBlocksSource(doc, 0, doc.content.size, projection, source)).toBe(source);
+  });
+
+  it("leaves a selection that cuts into a block to the serializer", () => {
+    expect(latexSelectedBlocksSource(doc, 2, first - 1, projection, source)).toBeNull();
+    expect(latexSelectedBlocksSource(doc, 1, first + 2, projection, source)).toBeNull();
+  });
+
+  it("never reads blocks against source they were not read from", () => {
+    expect(latexSelectedBlocksSource(doc, 1, first - 1, projection, `${source} `)).toBeNull();
+    const edited = schema.nodeFromJSON(projectLatexVisualDocument("Alpha.\n\nNext.").content);
+    expect(latexSelectedBlocksSource(edited, 1, 7, projection, source)).toBeNull();
+  });
+});
+
+describe("pasted LaTeX", () => {
+  const setup = "\\documentclass{article}\n\\usepackage{todonotes}\n\\begin{document}\n";
+
+  it("refuses LaTeX Visual would lock or keep as source instead of escaping it", () => {
+    expect(latexClipboardContent(String.raw`\todo{X}`, setup)).toBe("source");
+    expect(latexClipboardContent(String.raw`\mbox{x}`, setup)).toBe("source");
+    expect(latexClipboardContent(String.raw`\newcommand{\zoo}{Z}`, setup)).toBe("source");
+    expect(latexClipboardContent(String.raw`C:\Users\foo`, setup)).toBe("source");
+  });
+
+  it("pastes supported LaTeX as content and plain text as text", () => {
+    expect(latexClipboardContent(String.raw`\textbf{x} y`, setup)).toEqual([
+      {
+        type: "paragraph",
+        attrs: { sourceId: null },
+        content: [
+          { type: "text", text: "x", marks: [{ type: "bold" }] },
+          { type: "text", text: " y" },
+        ],
+      },
+    ]);
+    expect(latexClipboardContent("plain words", setup)).toBeNull();
+    expect(latexClipboardContent("costs $5", setup)).toBeNull();
   });
 });
