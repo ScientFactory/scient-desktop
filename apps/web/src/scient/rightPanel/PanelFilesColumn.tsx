@@ -17,6 +17,8 @@ import {
   SCIENT_DEFAULT_RENDER_MARKDOWN,
 } from "~/scient/fileOpening/fileOpeningPolicy";
 
+import { SurfaceErrorBoundary } from "~/scient/fileSurfaces/SurfaceErrorBoundary";
+
 import { ScientFilesIcon } from "./ScientRightPanelSurfaceIcon";
 
 const FileBrowserPanel = lazy(() => import("~/components/files/FileBrowserPanel"));
@@ -105,6 +107,19 @@ export function PanelFilesLayout(props: {
   readonly children: ReactNode;
 }) {
   const [open] = usePanelFilesOpen();
+  // A tab whose page throws fails alone; the tab strip, the file list and chat keep working.
+  const page = (
+    <SurfaceErrorBoundary
+      resetKeys={[
+        props.environmentId,
+        props.cwd,
+        props.surface?.id,
+        props.surface?.kind === "file" ? props.surface.relativePath : null,
+      ]}
+    >
+      {props.children}
+    </SurfaceErrorBoundary>
+  );
   // The file viewer's Markdown view choice, so Open preview opens the file rendered.
   const [, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
@@ -117,13 +132,13 @@ export function PanelFilesLayout(props: {
     !props.cwd ||
     props.projectName === null
   ) {
-    return props.children;
+    return page;
   }
   // The file viewer's resizable explorer, so every tab shares the file list's width.
   return (
     <div className="@container/panel-files flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 @max-[30rem]/panel-files:[&>aside]:hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{props.children}</div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>
         <FileExplorerPane resizable>
           <Suspense fallback={null}>
             <FileBrowserPanel

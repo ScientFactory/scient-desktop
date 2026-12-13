@@ -1,9 +1,8 @@
-import { T, useGT } from "gt-react";
-import { Children, isValidElement, lazy, type ReactNode, Suspense, useState } from "react";
+import { Children, isValidElement, lazy, type ReactNode, Suspense } from "react";
 
-import { RenderErrorBoundary } from "~/components/RenderErrorBoundary";
-import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
+
+import { SurfaceErrorBoundary } from "./SurfaceErrorBoundary";
 
 /*
  * The Scient surfaces the files panel mounts for PDFs, LaTeX, compute sources,
@@ -38,36 +37,19 @@ export const isScientNotebookFile = (path: string | null): boolean =>
   path !== null && /\.ipynb$/i.test(path);
 
 /**
- * The loading state shared by the lazily loaded file surfaces, and their error
- * boundary: a surface that throws fails alone, and the rest of the window keeps
- * working. React logs the error as it does for the app's root boundary.
+ * The loading state shared by the lazily loaded file surfaces, and their error boundary: a
+ * surface that throws fails alone, and its draft, kept by the panel, is there on Try again.
  */
 export function ScientSurfaceSuspense(props: {
   readonly children: ReactNode;
   readonly fallback?: ReactNode;
 }) {
-  const gt = useGT();
-  // Each attempt mounts the surface afresh. Its draft lives outside it, with the panel.
-  const [attempt, setAttempt] = useState(0);
   // Another file opening in the same place starts without the last one's failure.
   const surfaceKeys = Children.toArray(props.children).map((child) =>
     isValidElement(child) ? child.key : null,
   );
   return (
-    <RenderErrorBoundary
-      resetKeys={[attempt, ...surfaceKeys]}
-      fallback={
-        <div
-          role="alert"
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
-        >
-          <p>{gt`Something went wrong.`}</p>
-          <Button size="sm" variant="outline" onClick={() => setAttempt((count) => count + 1)}>
-            <T>Try again</T>
-          </Button>
-        </div>
-      }
-    >
+    <SurfaceErrorBoundary resetKeys={surfaceKeys}>
       <Suspense
         fallback={
           props.fallback ?? (
@@ -79,6 +61,6 @@ export function ScientSurfaceSuspense(props: {
       >
         {props.children}
       </Suspense>
-    </RenderErrorBoundary>
+    </SurfaceErrorBoundary>
   );
 }
