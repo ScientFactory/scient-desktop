@@ -1,0 +1,119 @@
+import { render as _fixtureRender } from "../../../test/render";
+import type { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
+import { useState, type ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
+
+vi.mock("~/scient/presentation/ScientTooltip", () => ({
+  ScientTooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+
+import { LatexVisualEditor } from "./LatexVisualEditor";
+import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { clearVisualDraft } from "./visualDrafts";
+import "./scient-latex.css";
+
+const draftKey = "browser-experience";
+let latest = "";
+
+async function mount(stack: AsyncDisposableStack, initial: string) {
+  latest = initial;
+  clearVisualDraft(draftKey);
+  function Harness() {
+    const [source, setSource] = useState(initial);
+    const owner = useLatexVisualTestOwner(source);
+    return (
+      <LatexVisualEditor
+        sourceSnapshot={owner.snapshot}
+        draftKey={draftKey}
+        fileRevision="r1"
+        source={source}
+        disabled={false}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={(request) => {
+          const result = owner.edit(request);
+          if (result.accepted) {
+            latest = result.snapshot.source;
+            setSource(result.snapshot.source);
+          }
+          return result;
+        }}
+      />
+    );
+  }
+  await page.viewport(1400, 900);
+  const container = document.createElement("div");
+  Object.assign(container.style, { width: "1200px", height: "900px" });
+  document.body.append(container);
+  stack.defer(() => {
+    container.remove();
+    clearVisualDraft(draftKey);
+  });
+  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
+  await expect
+    .poll(
+      () =>
+        (
+          container.querySelector(".scient-latex-visual-document") as
+            | (HTMLElement & { editor?: Editor })
+            | null
+        )?.editor,
+    )
+    .toBeTruthy();
+  const editor = (
+    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
+  ).editor;
+  await expect
+    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
+    .toBe(false);
+  return { editor, container };
+}
+
+/** Puts the caret after the first occurrence of `before` in the document text. */
+function caretAfter(editor: Editor, before: string) {
+  let target = -1;
+  editor.state.doc.descendants((node, position) => {
+    if (target >= 0 || !node.isText) return target < 0;
+    const at = node.text!.indexOf(before);
+    if (at >= 0) target = position + at + before.length;
+    return false;
+  });
+  expect(target, before).toBeGreaterThan(0);
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, target)),
+  );
+  editor.view.focus();
+}
+
+const doc = (body: string, preamble = "") =>
+  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+
+it.each([
+  ["inside a word", "runs lo", ""],
+  ["at a space", "runs long", ""],
+  [
+    "in Hebrew",
+    "המאמר",
+    "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
+  ],
+])("Backspace joins back what Enter split in a quote, %s", async (_case, before, preamble) => {
+  await using stack = new AsyncDisposableStack();
+  const original = doc(
+    preamble.includes("hebrew")
+      ? "\\begin{quote}\nציטוט ארוך מתוך המאמר המקורי, שנמשך לאורך.\n\\end{quote}\n\nסוף."
+      : "\\begin{quote}\nA quoted paragraph that runs long enough to wrap.\n\\end{quote}\n\nNext.",
+    preamble,
+  );
+  const { editor } = await mount(stack, original);
+  caretAfter(editor, before);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(latest).not.toBe(original));
+  expect(editor.state.doc.firstChild!.childCount).toBe(2);
+  await userEvent.keyboard("{Backspace}");
+  await vi.waitFor(() => expect(latest).toBe(original));
+  expect(editor.state.doc.firstChild!.type.name).toBe("blockquote");
+  expect(editor.state.doc.firstChild!.childCount).toBe(1);
+});

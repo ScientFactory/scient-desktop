@@ -72,6 +72,7 @@ import {
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Code from "@tiptap/extension-code";
+import Blockquote from "@tiptap/extension-blockquote";
 import { LATEX_CANVAS_TEXT_MARKS, latexConflictingTextMarks } from "./latexTextFormatting";
 import {
   LATEX_DIRECTION_MARKS,
@@ -6245,6 +6246,14 @@ const baseExtensions = [
     strike: false,
     code: false,
     trailingNode: false,
+    blockquote: false,
+  }),
+  // Tiptap lifts a quote's later paragraph out on Backspace; ProseMirror's join puts back the
+  // paragraph Enter split off, as in the Markdown editor.
+  Blockquote.extend({
+    addKeyboardShortcuts() {
+      return { "Mod-Shift-b": () => this.editor.commands.toggleBlockquote() };
+    },
   }),
   ...LatexTextMarks,
   LatexFontSize,
