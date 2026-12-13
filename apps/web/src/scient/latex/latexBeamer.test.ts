@@ -811,7 +811,7 @@ describe("overlay syntax Beamer reads", () => {
 const editSlide = (source: string, change: (nodes: JSONContent[]) => JSONContent[] | void) =>
   save(source, (content) => {
     const slide = walk(content).find((node) => node.attrs?.layout?.kind === "slide")!;
-    slide.content = change(slide.content!) ?? slide.content;
+    slide.content = change(slide.content!) ?? slide.content!;
   });
 const firstParagraph = (nodes: JSONContent[]) =>
   nodes.flatMap(walk).find((node) => node.type === "paragraph")!;
