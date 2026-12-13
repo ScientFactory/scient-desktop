@@ -1229,6 +1229,53 @@ describe("include resolution as TeX reads it", () => {
     expect(other.incomplete).toBe(true);
   });
 
+  it("edits or deletes an include kept in place in its parent alone, byte for byte", () => {
+    // The review's probe and its neighbours: missing, refused, macro path, two candidates.
+    const cases: [string, Record<string, string>, string[]][] = [
+      ["\\input{chapters/gone}", {}, []],
+      ["\\input{locked}", { "locked.tex": "Locked.\n" }, ["locked.tex"]],
+      ["\\input{\\dest}", { "a.tex": "A.\n" }, []],
+      [
+        "\\import{x/}{b}",
+        { "x/b.tex": "\\input{a}\n", "x/a.tex": "Inner.\n", "a.tex": "Outer.\n" },
+        [],
+      ],
+    ];
+    for (const [command, entries, unreadable] of cases) {
+      const root = document(`Before.\n\n${command}\n\nAfter.`);
+      const map = files({ "main.tex": root, ...entries });
+      for (const path of unreadable) map.delete(path);
+      const assembled = assembleVisualProject("main.tex", map, {
+        absent: { has: (path) => !map.has(path) && !unreadable.includes(path) },
+        unreadable: new Set(unreadable),
+      });
+      // The command is the parent's own text, wherever it leads.
+      const inPlace = command.startsWith("\\import") ? "\\input{a}" : command;
+      const shown = assembled.source.indexOf(inPlace);
+      expect(shown).toBeGreaterThanOrEqual(0);
+      const owner = inPlace === command ? "main.tex" : "x/b.tex";
+      for (const replacement of ["", "\\input{other}"]) {
+        const plan = planVisualProjectEdit(
+          assembled,
+          {
+            source: assembled.source,
+            patches: [
+              { start: shown, end: shown + inPlace.length, expected: inPlace, replacement },
+            ],
+          },
+          map,
+          "main.tex",
+        );
+        expect(plan.error).toBeNull();
+        expect([...plan.edits.keys()]).toEqual([owner]);
+        const before = map.get(owner)!.contents;
+        expect(applyDocumentSourcePatches(before, plan.edits.get(owner)!.patches)).toBe(
+          before.replace(inPlace, replacement),
+        );
+      }
+    }
+  });
+
   it("keeps a missing file's include in place once the file is known not to exist", () => {
     const root = document("Before.\n\n\\include{gone}\n\nAfter.");
     const waiting = assembleVisualProject("main.tex", files({ "main.tex": root }));
