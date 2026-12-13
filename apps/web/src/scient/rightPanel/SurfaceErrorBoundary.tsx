@@ -1,8 +1,8 @@
 import { T, useGT } from "gt-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { RenderErrorBoundary } from "~/components/RenderErrorBoundary";
 import { Button } from "~/components/ui/button";
+import { isChunkLoadError } from "~/lib/chunkReloadGuard";
 
 /** Where focus goes in a view mounted again: its own default target, else its first control. */
 const FOCUS_TARGET =
@@ -34,6 +34,44 @@ function Failure(props: { readonly onRetry: (hadFocus: boolean) => void }) {
       </Button>
     </div>
   );
+}
+
+interface BoundaryProps {
+  readonly children: ReactNode;
+  readonly fallback: ReactNode;
+  readonly resetKeys: ReadonlyArray<unknown>;
+}
+
+interface BoundaryState {
+  readonly failure: { readonly error: unknown } | null;
+  readonly resetKeys: ReadonlyArray<unknown>;
+}
+
+/**
+ * Shows `fallback` for a render failure until `resetKeys` change. A module that failed to
+ * download stays failed in its lazy component, so that error goes on to the route, whose Try
+ * again reloads the page.
+ */
+class Boundary extends Component<BoundaryProps, BoundaryState> {
+  override state: BoundaryState = { failure: null, resetKeys: this.props.resetKeys };
+
+  static getDerivedStateFromProps(props: BoundaryProps, state: BoundaryState) {
+    return props.resetKeys.length === state.resetKeys.length &&
+      props.resetKeys.every((key, index) => Object.is(key, state.resetKeys[index]))
+      ? null
+      : { failure: null, resetKeys: props.resetKeys };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    return { failure: { error } };
+  }
+
+  override render() {
+    const { failure } = this.state;
+    if (failure === null) return this.props.children;
+    if (isChunkLoadError(failure.error)) throw failure.error;
+    return this.props.fallback;
+  }
 }
 
 /**
@@ -73,7 +111,7 @@ export function SurfaceErrorBoundary(props: {
   }, [attempt]);
   return (
     <div ref={view} className="contents">
-      <RenderErrorBoundary
+      <Boundary
         resetKeys={[attempt, ...props.resetKeys]}
         fallback={
           <Failure
@@ -85,7 +123,7 @@ export function SurfaceErrorBoundary(props: {
         }
       >
         {props.children}
-      </RenderErrorBoundary>
+      </Boundary>
     </div>
   );
 }
