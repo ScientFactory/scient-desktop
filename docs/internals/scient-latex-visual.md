@@ -173,7 +173,10 @@ source. That covers:
 - Every include of a file opened with no root (option `fragment`).
 - A file past one of the limits: depth (32), include occurrences (4096), files
   asked for in one assembly (1024, requested 64 at a time), or source size
-  (4,000,000 characters, with the parent's remaining text reserved).
+  (4,000,000 characters, with the parent's remaining text reserved). Text read for
+  includes counts toward the same size whether it is shown or not; once it is
+  reached, or once a file did not fit, no more files are asked for. A file read
+  but not shown is held without a session unless it already has unsaved work.
 
 All of these except missing files and cycles set `incomplete`, so preparation
 treats independently pending workspace input as relevant. A missing path is
@@ -188,7 +191,9 @@ inline code that cannot be read exactly, is an assembly error.
 A chapter opened with no resolved root is assembled as a fragment: its own text,
 its includes in place. A file the workspace refused to read keeps its include in
 place while the rest opens; preparation still refuses to save or build until it
-can be read.
+can be read. A chapter with no unsaved text whose file is deleted gives up its
+session and counts as not there, so its include falls back to the next candidate or
+stays in place; a chapter with unsaved text keeps its draft and save state.
 
 `latexProjectContext.ts` builds read-only declaration context for the projection:
 the main document's preamble for a `subfiles` chapter, and project `.sty`/`.cls`
@@ -207,10 +212,12 @@ Only their readable top-level, unconditional declarations are kept
 
 Redefinitions, conditional declarations, category codes and other package code are
 dropped, so a standard environment a package redefines keeps its adapter. A later
-change to a name the package declared is kept differently. Made at the top level,
+change to a name declared earlier, by the document's preamble or a package loaded
+before, in load order, is kept differently. Made at the top level,
 it is kept as written. Otherwise it is replaced by a statement that leaves the name
 unknown: `\let\name\relax`, an empty `\renewenvironment`, or `\setcounter{name}{0}`.
-Either way a moved counter suppresses numbering, and an invalidated macro or
+Either way a moved counter (`\setcounter`, `\addtocounter`, `\stepcounter`,
+`\refstepcounter`) suppresses numbering, and an invalidated macro or
 statement is not shown with its old meaning. A theorem title given as a macro is
 resolved after the preamble. The kept
 text is inserted after the loading command in a virtual preamble and the result
@@ -1802,14 +1809,19 @@ storage failure can prevent a save from reaching transport even while typing
 remains available. See the saving owner for platform and publication limits.
 
 `prepareLatexDocument.ts` synchronously asks relevant mounted views to finish
-input, discovers literal includes from current working source and flushes actual
-sessions even if Visual has never opened. Clean unopened dependencies are read,
+input and discovers dependencies with the same assembly and package context as
+Visual. Discovery never saves: a session's text is read as it stands, and only a
+clean session is first brought up to date. Clean unopened dependencies are read,
 not assigned competing savers. A read the server reports as not found (ENOENT or
 ENOTDIR, `latexReadFoundNothing`) makes the path absent; any other read failure
-stops preparation. Project packages, classes and a subfile's main document are read
-only while a `.sty`, `.cls` or `.tex` file outside the document has unsaved work.
-While one does, preparation is not current. A conflict, failed save, unfinished field or
-unsaved generic include blocks preparation. Unresolved includes also make
+stops preparation before anything is written. Only proved files are saved: those
+whose text the assembly shows, project packages and classes, and a subfile's main
+document. A dirty file the document reads without proving it, such as an include
+kept in place with more than one candidate, blocks preparation before any write.
+Disk is read again before and after the saves: every file must still be at its
+revision and every path looked for must still be missing, or the attempt starts
+over. A conflict, failed save, unfinished field or unsaved generic include blocks
+preparation. Unresolved includes also make
 independently pending workspace input relevant because the dependency set cannot
 be proven complete. Explicit linked bibliography setup remains an incomplete
 ownership boundary: pending/attention-needed bibliography sessions block rather

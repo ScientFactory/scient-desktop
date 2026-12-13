@@ -1632,7 +1632,9 @@ of the document opens. This covers:
 - Includes past Visual's limits in a very large project.
 
 A file created later is read once it exists, including one TeX tries before the
-file it found. A root file too large to load, or one with inline code Visual cannot
+file it found. A chapter deleted while open, with nothing unsaved, is treated as not
+there and the rest of the document stays editable; one with unsaved edits keeps
+them. A root file too large to load, or one with inline code Visual cannot
 read exactly, keeps Visual from opening. Saving and building still stop at a file
 that cannot be read.
 
