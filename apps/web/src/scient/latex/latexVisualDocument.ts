@@ -1470,7 +1470,8 @@ function parseList(
       attrs: {
         sourceMeta: {
           from: range.from,
-          ...(label === null ? {} : { itemLabel: latexItemLabelText(label) }),
+          // The marker's authored bytes travel with the item into other lists.
+          ...(label === null ? {} : { itemLabel: latexItemLabelText(label), itemSource: label }),
         },
       },
       content: projected.content.content ?? [],
@@ -7703,7 +7704,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     const items = (node.content ?? []).map((item) => {
       const children = (item.content ?? []).map(serializeLatexVisualBlock);
       if (children.some((child) => child === null)) return null;
-      return `\\item ${children.join("\n\n")}`;
+      return `${authoredItemPrefix(item)}${children.join("\n\n")}`;
     });
     if (items.some((item) => item === null)) return null;
     const start = Number(node.attrs?.start ?? 1);
@@ -8842,6 +8843,12 @@ function joinedListParagraphSource(
   return null;
 }
 
+/** `\item ` or, for an item with its own marker, `\item[marker] ` from its authored bytes. */
+function authoredItemPrefix(item: JSONContent): string {
+  const marker = item.attrs?.sourceMeta?.itemSource;
+  return typeof marker === "string" ? `\\item[${marker}] ` : "\\item ";
+}
+
 /** Retain surviving list children and item separators; only newly authored structure is canonical. */
 function serializeLosslessList(
   node: JSONContent,
@@ -8906,6 +8913,16 @@ function serializeLosslessList(
     const range = meta.items[oldIndex];
     if (range) used.add(oldIndex);
     itemOwners.push(oldIndex);
+    // An item moved in from another list keeps its own marker; a copy of a
+    // marked item (a split) cannot tell which part keeps it.
+    if (
+      !range &&
+      typeof item.attrs?.sourceMeta?.itemSource === "string" &&
+      (node.content ?? []).some(
+        (other) => other !== item && other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from,
+      )
+    )
+      return null;
     const split = splitValues.get(index);
     if (split !== undefined) {
       const owner = meta.items.find(
@@ -8955,7 +8972,7 @@ function serializeLosslessList(
             : "";
       children.push(gap + value);
     }
-    const prefix = range ? meta.raw.slice(range.from, range.bodyFrom) : "\\item ";
+    const prefix = range ? meta.raw.slice(range.from, range.bodyFrom) : authoredItemPrefix(item);
     const suffix = range ? meta.raw.slice(range.bodyTo, range.to) : eol;
     values.push(prefix + children.join("") + suffix);
   }

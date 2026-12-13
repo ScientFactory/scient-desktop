@@ -746,3 +746,58 @@ describe("list item order", () => {
     );
   });
 });
+
+describe("items with their own markers across lists", () => {
+  const enumitem = "\\usepackage{enumitem}";
+  const body = "\\begin{enumerate}\n\\item Alpha\n\\item[X] Beta\n\\item Gamma\n\\end{enumerate}";
+
+  it("keeps the marker when part of a list becomes another kind of list", () => {
+    const source = document(body, enumitem);
+    const projection = projectLatexVisualDocument(source);
+    const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+    const list = doc.content![0]!;
+    const [alpha, beta, gamma] = list.content!;
+    // What the list control builds: the list before, the converted items, and
+    // the rest continuing at the next automatic number.
+    doc.content!.splice(
+      0,
+      1,
+      { ...list, content: [alpha!] },
+      { type: "bulletList", content: [beta!] },
+      { ...list, attrs: { ...list.attrs, sourceId: null, start: 2 }, content: [gamma!] },
+    );
+    expect(applyLatexVisualDocumentChange(source, projection, doc)?.source).toBe(
+      document(
+        "\\begin{enumerate}\n\\item Alpha\n\\end{enumerate}\n\n\\begin{itemize}\n\\item[X] Beta\n\\end{itemize}\n\n\\begin{enumerate}[start=2]\n\\item Gamma\n\\end{enumerate}",
+        enumitem,
+      ),
+    );
+  });
+
+  it("keeps the marker when the item is indented into a new list", () => {
+    const source = document(body);
+    expect(
+      edit(source, (list) => {
+        const [alpha, beta, gamma] = list.content!;
+        alpha!.content!.push({ type: "orderedList", content: [beta!] });
+        list.content = [alpha!, gamma!];
+      }),
+    ).toBe(
+      document(
+        "\\begin{enumerate}\n\\item Alpha\n\n\\begin{enumerate}\n\\item[X] Beta\n\\end{enumerate}\n\\item Gamma\n\\end{enumerate}",
+      ),
+    );
+  });
+
+  it("refuses a split of an item with its own marker", () => {
+    expect(
+      edit(document(body), (list) => {
+        const beta = list.content![1]!;
+        const second = structuredClone(beta);
+        nodes(beta).find((node) => node.text === "Beta")!.text = "Be";
+        nodes(second).find((node) => node.text === "Beta")!.text = "ta";
+        list.content!.splice(2, 0, second);
+      }),
+    ).toBeNull();
+  });
+});

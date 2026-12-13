@@ -81,6 +81,14 @@ function descriptionItems(node: ProseMirrorNode, state: EditorState): ProseMirro
   return items;
 }
 
+/** Items before `end` that step the counter: `\item[marker]` does not. */
+function automaticItems(list: ProseMirrorNode, end: number): number {
+  let count = 0;
+  for (let index = 0; index < end; index++)
+    if (typeof list.child(index).attrs.sourceMeta?.itemLabel !== "string") count++;
+  return count;
+}
+
 function orderedListStart(state: EditorState, position: number): number {
   const counters = new Map<number, number>();
   let result = 1;
@@ -93,7 +101,7 @@ function orderedListStart(state: EditorState, position: number): number {
       if (resolved.node(depth).type.name === "orderedList") level++;
     const start =
       node.attrs.resume === true ? (counters.get(level) ?? 0) + 1 : Number(node.attrs.start ?? 1);
-    counters.set(level, start + node.childCount - 1);
+    counters.set(level, start + automaticItems(node, node.childCount) - 1);
     if (pos === position) result = start;
   });
   return result;
@@ -186,7 +194,10 @@ export function changeLatexList(
               ...range.node.attrs,
               sourceId: null,
               ...(range.node.type.name === "orderedList"
-                ? { start: orderedListStart(state, from) + range.last, resume: false }
+                ? {
+                    start: orderedListStart(state, from) + automaticItems(range.node, range.last),
+                    resume: false,
+                  }
                 : {}),
             },
             items.slice(range.last),
