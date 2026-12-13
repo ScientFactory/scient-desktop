@@ -95,6 +95,7 @@ import {
   latexMathGlyphs,
 } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import { latexBlockSwitchEnd, latexBlockSwitchNode } from "./latexBlockSwitches";
 import {
   latexCommandSignature,
   latexPreambleDefinedNames,
@@ -5139,7 +5140,10 @@ function parseEnvironmentContainer(
       environment: range.environment,
       title: "",
       raw: source,
-      layout: latexEnvironmentContainerLayout(range.environment),
+      layout: latexEnvironmentContainerLayout(
+        range.environment,
+        source.slice(range.from, range.to),
+      ),
     },
     content: body.content.content ?? [{ type: "paragraph" }],
   };
@@ -5157,7 +5161,9 @@ function patchEnvironmentContainer(
     !range ||
     next.attrs?.environment !== range.environment ||
     JSON.stringify(next.attrs.layout) !==
-      JSON.stringify(latexEnvironmentContainerLayout(range.environment))
+      JSON.stringify(
+        latexEnvironmentContainerLayout(range.environment, raw.slice(range.from, range.to)),
+      )
   )
     return null;
   const body = raw.slice(range.from, range.to);
@@ -5538,6 +5544,8 @@ function classifyBlock(
       type: "latexRichPreview",
       attrs: { kind: "spacing", environment: spacing, raw: source, editable: true },
     };
+  const switchEnd = latexBlockSwitchEnd(source);
+  if (switchEnd !== null && !source.slice(switchEnd).trim()) return latexBlockSwitchNode(source);
   return (
     centeredTablePreview(source, setup) ??
     parsePageLayoutStructure(source, depth, setup) ??
@@ -5648,7 +5656,26 @@ export function projectLatexVisualDocument(
       continue;
     }
     const id = sourceId(blocks.length);
+    // A switch heading a block that would make the rest of the document source-only, such as a
+    // declaration running to the end, stays a protected piece; what follows opens on its own.
+    const keepSwitch = (end: number) => {
+      const piece = raw.slice(0, end);
+      blocks.push({
+        id,
+        from,
+        to: from + piece.length,
+        node: withSourceId(latexBlockSwitchNode(piece), id),
+        source: piece,
+        editable: true,
+      });
+      cursor += end;
+    };
     if (!dynamicSyntax && changesFollowingSyntax(raw)) {
+      const leadingSwitch = latexBlockSwitchEnd(raw);
+      if (leadingSwitch !== null && !changesFollowingSyntax(raw.slice(0, leadingSwitch))) {
+        keepSwitch(leadingSwitch);
+        continue;
+      }
       // Nested bodies keep today's rule: their container falls back whole.
       const definition = depth === 0 ? bodyDefinitionSpan(raw, depth, blockSetup) : null;
       if (definition?.from === 0) {
@@ -5713,6 +5740,16 @@ export function projectLatexVisualDocument(
       classified === null && candidate === null && !dynamicSyntax
         ? parseEnvironmentContainer(raw, depth, setup)
         : null;
+    // A bare switch in front of content that would otherwise open as source stays a small
+    // protected piece; what follows it is projected on its own.
+    const switchEnd =
+      classified === null && preview === null && container === null && !dynamicSyntax
+        ? latexBlockSwitchEnd(raw)
+        : null;
+    if (switchEnd !== null) {
+      keepSwitch(switchEnd);
+      continue;
+    }
     const node = withSourceId(
       classified ??
         preview ??
@@ -7506,9 +7543,16 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     if (node.attrs.kind === "bibliography" && node.attrs.sourceMeta?.externalBibliography)
       return raw;
     if (
-      ["title", "toc", "pagebreak", "spacing", "rule", "columnMode", "documentCommand"].includes(
-        String(node.attrs.kind),
-      )
+      [
+        "title",
+        "toc",
+        "pagebreak",
+        "spacing",
+        "rule",
+        "columnMode",
+        "documentCommand",
+        "switch",
+      ].includes(String(node.attrs.kind))
     )
       return raw;
     if (node.attrs.kind === "part") {

@@ -23,3 +23,14 @@
 .scient-latex-environment-body > div > p:first-child {
   margin-block-start: 0;
 }
+/* A bare switch such as \footnotesize, kept in place as protected source. */
+.scient-latex-block-switch {
+  font: 10px/1.4 var(--font-mono);
+  color: #7a8899;
+  text-indent: 0;
+  text-align: start;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

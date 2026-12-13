@@ -223,7 +223,10 @@ import {
   LatexAlgorithmLine,
   LatexAlgorithmComment,
 } from "./LatexAlgorithmView";
-import { LatexEnvironmentContainerView } from "./LatexEnvironmentContainerView";
+import {
+  LatexBlockSwitchView,
+  LatexEnvironmentContainerView,
+} from "./LatexEnvironmentContainerView";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 import { LatexInlineField } from "./LatexInlineField";
 import {
@@ -4011,6 +4014,7 @@ function LatexRichPreviewView({
       />
     );
   }
+  if (kind === "switch") return <LatexBlockSwitchView source={String(node.attrs.raw ?? "")} />;
   if (kind === "spacing") {
     return (
       <NodeViewWrapper

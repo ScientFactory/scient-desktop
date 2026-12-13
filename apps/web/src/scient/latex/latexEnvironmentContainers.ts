@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { latexBlockSwitchEnd } from "./latexBlockSwitches";
 import { inlineLatexLiteral, LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
 
@@ -422,11 +423,31 @@ export function latexEnvironmentContainer(
   };
 }
 
+const SIZE_COMMAND =
+  /\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|fontsize|selectfont)(?![A-Za-z@])/gu;
+
+/**
+ * A size is shown only where its scope is certain: a size environment, or a size switch that
+ * opens the body and holds to its end because no other size command follows anywhere in it.
+ */
+function bodySize(body: string): string | null {
+  const start = /^(?:\s|%[^\r\n]*(?:\r?\n|$))*/u.exec(body)![0].length;
+  const end = latexBlockSwitchEnd(body.slice(start));
+  if (end === null) return null;
+  const sizes = [...body.slice(start, start + end).matchAll(SIZE_COMMAND)].map(
+    (match) => match[1]!,
+  );
+  const size = sizes.at(-1);
+  if (!size || !SIZES.has(size) || sizes.some((name) => !SIZES.has(name))) return null;
+  return body.slice(start + end).search(SIZE_COMMAND) < 0 ? size : null;
+}
+
 /** Presentation the container can show without evaluating its definition. */
-export function latexEnvironmentContainerLayout(environment: string) {
+export function latexEnvironmentContainerLayout(environment: string, body = "") {
+  const size = bodySize(body) ?? (SIZES.has(environment) ? environment : null);
   return {
     kind: LATEX_ENVIRONMENT_CONTAINER,
-    ...(SIZES.has(environment) && environment !== "normalsize" ? { size: environment } : {}),
+    ...(size && size !== "normalsize" ? { size } : {}),
   };
 }
 
@@ -448,7 +469,8 @@ function protectedPieces(
   deleted: ReadonlySet<JSONContent>,
 ): string[] {
   return nodes.flatMap((node) =>
-    node.type === "latexRawBlock"
+    node.type === "latexRawBlock" ||
+    (node.type === "latexRichPreview" && node.attrs?.kind === "switch")
       ? [String(node.attrs?.raw ?? "")]
       : deleted.has(node)
         ? []
@@ -457,9 +479,9 @@ function protectedPieces(
 }
 
 /**
- * Exact-source pieces keep their order through a Visual change. Containers are matched by
- * wrapper source and may only disappear whole; when one does, the rest must be unchanged, so
- * two bodies cannot be joined across a lost `\end`/`\begin` pair.
+ * Exact-source pieces and block switches keep their order through a Visual change. Containers
+ * are matched by wrapper source and may only disappear whole; when one does, the rest must be
+ * unchanged, so two bodies cannot be joined across a lost `\end`/`\begin` pair.
  */
 export function latexProtectedSourceKept(
   before: readonly JSONContent[],

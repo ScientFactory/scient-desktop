@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useGT } from "gt-react";
 import { latexEnvironmentContainer } from "./latexEnvironmentContainers";
+import { latexWithoutComments } from "./latexSourceSyntax";
 import "./latexEnvironmentContainer.css";
 
 /**
@@ -36,6 +37,20 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
         className="scient-latex-environment-body"
         aria-label={gt`${{ environment }} content`}
       />
+    </NodeViewWrapper>
+  );
+}
+
+/** A bare declaration at block level, kept in place as a small protected piece of source. */
+export function LatexBlockSwitchView({ source }: { source: string }) {
+  const gt = useGT();
+  return (
+    <NodeViewWrapper
+      className="scient-latex-block-switch"
+      contentEditable={false}
+      aria-label={gt`Layout command`}
+    >
+      {latexWithoutComments(source).replace(/\s+/gu, " ").trim()}
     </NodeViewWrapper>
   );
 }
