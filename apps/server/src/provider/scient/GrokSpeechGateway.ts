@@ -11,10 +11,9 @@ import * as Pull from "effect/Pull";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { PODCAST_SPEECH_ROUTES } from "../../speech/podcastVoiceRoutes.ts";
 import { SCIENT_AGENT_CONFIG_FILES_ENV } from "./ScientAgentHostConfig.ts";
 
-/** Grok's voices for the first and second host, as the xAI key route uses. */
-const GROK_VOICES = { first: "eve", second: "rex" } as const;
 /** A passage's MP3, base64 in one JSON line. */
 const MAX_LINE_CHARACTERS = 16 * 1024 * 1024;
 /**
@@ -43,7 +42,7 @@ const encodeRequest = Schema.encodeSync(
       id: Schema.Number,
       path: Schema.Literal("/v1/audio/speech"),
       body: Schema.Struct({
-        model: Schema.Literal("xai-oauth/grok-tts"),
+        model: Schema.Literal(PODCAST_SPEECH_ROUTES.grok.model),
         input: Schema.String,
         voice: Schema.String,
         response_format: Schema.Literal("mp3"),
@@ -119,9 +118,9 @@ export const openGrokGateway = Effect.fn("ScientAgent.openGrokGateway")(function
       id,
       path: "/v1/audio/speech",
       body: {
-        model: "xai-oauth/grok-tts",
+        model: PODCAST_SPEECH_ROUTES.grok.model,
         input: text,
-        voice: GROK_VOICES[speaker],
+        voice: PODCAST_SPEECH_ROUTES.grok.voices[speaker],
         response_format: "mp3",
       },
     });

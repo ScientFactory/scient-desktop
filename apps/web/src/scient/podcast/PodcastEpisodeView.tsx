@@ -21,6 +21,7 @@ import {
   readPodcastDocument,
   type PodcastDocument,
 } from "./podcastDocument";
+import { PodcastRecordingDetails } from "./PodcastRecordingDetails";
 import { PodcastScriptText } from "./PodcastScriptText";
 import { PodcastSourceList } from "./PodcastSourceList";
 import { isTargetMinutes } from "./podcastVersions";
@@ -321,15 +322,17 @@ export function EpisodePlayer({
           element.pause();
         }}
       >
-        <WorkspaceAudioPreview
-          environmentId={project.environmentId}
-          draft
-          absolutePath={joinHostPath(cwd, path)}
-          workspaceRoot={cwd}
-          name={path.slice("Podcasts/".length)}
-          workspaceMutationId={null}
-          refreshKey={0}
-        />
+        <PodcastRecordingDetails key={key}>
+          <WorkspaceAudioPreview
+            environmentId={project.environmentId}
+            draft
+            absolutePath={joinHostPath(cwd, path)}
+            workspaceRoot={cwd}
+            name={path.slice("Podcasts/".length)}
+            workspaceMutationId={null}
+            refreshKey={0}
+          />
+        </PodcastRecordingDetails>
       </AudioPreviewUnmountContext>
       {scriptPath && (
         <div>

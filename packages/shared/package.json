@@ -11,6 +11,10 @@
       "types": "./src/podcastDialogue.ts",
       "import": "./src/podcastDialogue.ts"
     },
+    "./podcastRecording": {
+      "types": "./src/podcastRecording.ts",
+      "import": "./src/podcastRecording.ts"
+    },
     "./podcastFiles": {
       "types": "./src/podcastFiles.ts",
       "import": "./src/podcastFiles.ts"

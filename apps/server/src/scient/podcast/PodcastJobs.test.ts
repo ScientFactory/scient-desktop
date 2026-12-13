@@ -27,6 +27,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as Clock from "effect/Clock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readPodcastRecording } from "@t3tools/shared/podcastRecording";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
@@ -276,6 +277,10 @@ const podcastFixture = Effect.fn("podcastFixture")(function* (
   };
 });
 
+function audioFrames(bytes: Uint8Array) {
+  return Uint8Array.from(bytes.subarray(readPodcastRecording(bytes)?.audioOffset ?? 0));
+}
+
 it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
   it.effect("publishes desktop audio beside its script without invoking server narration", () =>
     Effect.gen(function* () {
@@ -309,7 +314,13 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       const started = yield* project.jobs.execute(publish);
       expect(yield* project.until("ready")).toMatchObject({ jobId: started?.jobId });
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
-      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+      const recorded = yield* test.fs.readFile(test.audioPath);
+      expect(audioFrames(recorded)).toEqual(test.audio);
+      expect(readPodcastRecording(recorded)?.recording).toEqual({
+        engine: "chatterbox",
+        model: "chatterbox-multilingual",
+        voices: ["first"],
+      });
       expect(test.calls()).toBe(0);
       expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
     }),
@@ -361,7 +372,9 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
         detail: expect.stringContaining("changed or moved"),
       });
       expect(yield* test.fs.exists(scriptPath)).toBe(false);
-      expect(yield* test.stagedPath(started?.jobId)).toBeDefined();
+      const stagePath = yield* test.stagedPath(started?.jobId);
+      expect(stagePath).toBeDefined();
+      const stagedBytes = yield* test.fs.readFile(stagePath!);
 
       yield* test.fs.rename(movedPath, scriptPath);
       const audioPath = path.join(test.cwd, "Podcasts", stem + ".mp3");
@@ -371,7 +384,8 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       });
       expect(yield* jobs.execute(retry)).toMatchObject({ jobId: started?.jobId });
       yield* until("ready", stem);
-      expect(Uint8Array.from(yield* test.fs.readFile(audioPath))).toEqual(test.audio);
+      expect(yield* test.fs.readFile(audioPath)).toEqual(stagedBytes);
+      expect(audioFrames(stagedBytes)).toEqual(test.audio);
       expect(yield* test.fs.readFileString(scriptPath)).toBe(transcript);
       expect(yield* move().pipe(Effect.flip)).toMatchObject({
         message: expect.stringContaining("finished saving"),
@@ -380,9 +394,19 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
         yield* jobs.guardEpisodeMove(
           test.cwd,
           [...items, { from: `Podcasts/${stem}.mp3`, to: "Podcasts/Renamed.mp3" }],
-          Effect.succeed("moved"),
+          Effect.gen(function* () {
+            yield* test.fs.rename(scriptPath, path.join(test.cwd, "Podcasts", "Renamed.md"));
+            yield* test.fs.rename(audioPath, path.join(test.cwd, "Podcasts", "Renamed.mp3"));
+          }),
         ),
-      ).toBe("moved");
+      ).toBeUndefined();
+      expect(yield* test.fs.exists(stagePath!)).toBe(false);
+      const renamed = yield* test.fs.readFile(path.join(test.cwd, "Podcasts", "Renamed.mp3"));
+      expect(renamed).toEqual(stagedBytes);
+      expect(readPodcastRecording(renamed)?.recording).toMatchObject({
+        engine: "chatterbox",
+        voices: ["first"],
+      });
       expect(test.calls()).toBe(0);
     }),
   );
@@ -421,7 +445,7 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
         phase: "ready",
         jobId: retry?.jobId,
       });
-      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+      expect(audioFrames(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
       yield* restarted.close;
 
       const observer = yield* test.open();
@@ -456,7 +480,7 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       const started = yield* jobs.jobs.execute(test.command);
       yield* Deferred.succeed(test.gate(spoken).release, undefined);
       yield* jobs.until("ready");
-      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+      expect(audioFrames(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
       expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
     }),
   );
@@ -499,18 +523,28 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
         const orphan = path.join(path.dirname(staged!), "abandoned-job.mp3");
         yield* test.fs.writeFileString(orphan, "audio of a superseded job");
 
-        // No narrator is configured, so only the staged audio can satisfy this start.
+        // A different narrator was requested, but the already-staged audio must be reused.
         const second = yield* test.open();
         yield* test.fs.remove(audioPath);
-        const retry = yield* second.jobs.startSaved(project, episode, actor);
+        const retry = yield* second.jobs.startSaved(
+          project,
+          { ...episode, provider: "xai", engineId: "other-account" },
+          actor,
+        );
         expect(retry).toMatchObject({ jobId: started?.jobId, audioStaged: true });
         expect(yield* test.fs.exists(orphan)).toBe(false);
         yield* second.until("ready", stem);
         expect(test.calls()).toBe(1);
-        expect(Uint8Array.from(yield* test.fs.readFile(audioPath))).toEqual(test.audio);
+        const recorded = yield* test.fs.readFile(audioPath);
+        expect(audioFrames(recorded)).toEqual(test.audio);
+        expect(readPodcastRecording(recorded)?.recording).toEqual({
+          engine: "openai",
+          model: "gpt-realtime-2.1-mini",
+          voices: ["marin"],
+        });
 
         // Audio a crash left after the files were published goes once status confirms them.
-        yield* test.fs.writeFile(staged!, test.audio);
+        yield* test.fs.writeFile(staged!, recorded);
         expect(yield* second.jobs.savedJob(project, "status", episode)).toMatchObject({
           phase: "ready",
         });
@@ -577,6 +611,7 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       yield* Deferred.succeed(test.gate(spoken).release, undefined);
       yield* until("ready");
       const status = { ...test.command, action: "status" } as const;
+      const recorded = yield* test.fs.readFile(test.audioPath);
       const realAudioPath = yield* test.fs.realPath(test.audioPath);
       const opened = vi.mocked(NodeFSP.open);
       const reads = () => opened.mock.calls.filter(([file]) => file === realAudioPath).length;
@@ -591,12 +626,12 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       const touch = test.fs.utimes(test.audioPath, wholeSecond, wholeSecond);
       yield* touch;
       expect(yield* jobs.execute(status)).toMatchObject({ phase: "ready" });
-      yield* test.fs.writeFile(test.audioPath, new Uint8Array(test.audio.byteLength).fill(1));
+      yield* test.fs.writeFile(test.audioPath, new Uint8Array(recorded.byteLength).fill(1));
       yield* touch;
       expect(yield* jobs.execute(status)).toMatchObject({ phase: "interrupted" });
 
       // The recording's bytes back under a new identity are read once, then trusted again.
-      yield* test.fs.writeFile(test.audioPath, test.audio);
+      yield* test.fs.writeFile(test.audioPath, recorded);
       const rehashed = reads();
       expect(yield* jobs.execute(status)).toMatchObject({ phase: "ready" });
       expect(reads()).toBe(rehashed + 1);
@@ -1160,6 +1195,12 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
         { ...binding, text: second, speaker: "first" },
       ]);
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(transcript);
+      const recorded = yield* test.fs.readFile(test.audioPath);
+      expect(readPodcastRecording(recorded)?.recording).toEqual({
+        engine: "openai",
+        model: "gpt-realtime-2.1-mini",
+        voices: ["cedar", "marin"],
+      });
       // Both passages share one job's record of logged accounts.
       const [firstLog, secondLog] = test.loggedAccounts;
       expect(firstLog).toBeInstanceOf(Set);

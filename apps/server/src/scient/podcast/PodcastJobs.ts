@@ -34,6 +34,7 @@ import {
   type PodcastDocument,
 } from "@t3tools/shared/podcastDocument";
 import { pairPodcastFiles } from "@t3tools/shared/podcastFiles";
+import { tagPodcastRecording } from "@t3tools/shared/podcastRecording";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -62,6 +63,7 @@ import { revisionForBytes } from "../workspace/WorkspaceFileMutations.ts";
 import { inspectGuardedFile } from "../workspace/RetainedFileMutation.ts";
 import { narratePodcastPassage } from "./narratePodcastPassage.ts";
 import { PodcastMedia } from "./PodcastMedia.ts";
+import { podcastRecording, podcastSpeakerRoute } from "./podcastRecording.ts";
 import { saveWorkspacePodcast } from "./saveWorkspacePodcast.ts";
 import {
   PodcastRead,
@@ -831,7 +833,12 @@ const make = Effect.gen(function* () {
         job.record = { ...job.record, state: { ...job.record.state, completed } };
         return emitJob(root, stem, versionId, job.record.state);
       });
-    const publish = Effect.fn("PodcastJobs.publish")(function* (audio: Uint8Array) {
+    const publish = Effect.fn("PodcastJobs.publish")(function* (encoded: Uint8Array) {
+      // A recovered stage keeps the original bytes, even if the caller chose another narrator.
+      const recording = staged ? undefined : podcastRecording(narrator);
+      const audio = recording ? tagPodcastRecording(encoded, recording) : encoded;
+      if (audio.byteLength > MAX_PODCAST_AUDIO_BYTES)
+        return yield* failure("The podcast MP3 exceeds the audio size limit.");
       const revision = job.record.audioRevision ?? (yield* audioRevision(audio));
       // From here a cancel sees the job saving, until its final record is saved.
       if (!(yield* transition({ phase: "saving" }, { audioRevision: revision }))) return;
@@ -873,12 +880,6 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           passages,
           ({ text, speaker }, index) => {
-            const mapped = narrator.reverseVoices
-              ? speaker === "first"
-                ? "second"
-                : "first"
-              : speaker;
-            const voice = speaker === "first" ? narrator.phononVoice : narrator.secondPhononVoice;
             return narratePodcastPassage(
               providers,
               cloud,
@@ -888,8 +889,7 @@ const make = Effect.gen(function* () {
                 provider: narrator.provider,
                 language: narrator.language,
                 text,
-                speaker: mapped,
-                ...(voice ? { phononVoice: voice } : {}),
+                ...podcastSpeakerRoute(narrator, speaker),
               },
               agent,
               { loggedAccounts },

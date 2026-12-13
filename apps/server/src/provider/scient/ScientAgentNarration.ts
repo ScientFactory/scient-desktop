@@ -6,6 +6,7 @@ import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { prepareScientAgent } from "../../scient/extensions/ProviderPluginCommand.ts";
+import { phononPodcastVoice } from "../../speech/podcastVoiceRoutes.ts";
 import {
   OmpExecutableBusyError,
   OmpExecutableGate,
@@ -94,9 +95,7 @@ export const makePhononNarrator = Effect.fn("ScientAgent.makePhononNarrator")(fu
     speaker: "first" | "second",
     voice?: PhononPodcastVoice,
   ) {
-    return yield* narrate((synthesize) =>
-      synthesize(text, voice ?? (speaker === "first" ? "maeve" : "trevor")),
-    );
+    return yield* narrate((synthesize) => synthesize(text, phononPodcastVoice(speaker, voice)));
   });
 });
 

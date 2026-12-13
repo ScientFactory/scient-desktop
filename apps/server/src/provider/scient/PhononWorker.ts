@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { pcm24kHzWav } from "../../speech/pcm24kHzWav.ts";
+import { PODCAST_SPEECH_ROUTES } from "../../speech/podcastVoiceRoutes.ts";
 
 const invalid = () =>
   new PodcastNarrationError({ detail: "Phonon returned an invalid audio frame." });
@@ -13,7 +14,7 @@ const encodeRequest = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
       type: Schema.Literal("synthesize"),
-      modelKey: Schema.Literal("phonon-31m"),
+      modelKey: Schema.Literal(PODCAST_SPEECH_ROUTES.phonon.model),
       id: Schema.String,
       text: Schema.String,
       voice: PhononPodcastVoice,
@@ -76,7 +77,7 @@ export const openPhononWorker = Effect.fn("ScientAgent.openPhononWorker")(functi
     const json = Buffer.from(
       encodeRequest({
         type: "synthesize",
-        modelKey: "phonon-31m",
+        modelKey: PODCAST_SPEECH_ROUTES.phonon.model,
         id,
         text,
         voice,

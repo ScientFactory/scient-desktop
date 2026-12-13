@@ -1,4 +1,5 @@
 import { pcm24kHzWav } from "../speech/pcm24kHzWav.ts";
+import { PODCAST_SPEECH_ROUTES } from "../speech/podcastVoiceRoutes.ts";
 import { fetch, WebSocket } from "undici";
 
 type Section = {
@@ -12,9 +13,12 @@ const MAX_SECTION_BYTES = 8 * 1024 * 1024;
 function realtime(section: Section, key: string, signal: AbortSignal): Promise<Uint8Array> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini", {
-      headers: { Authorization: "Bearer " + key },
-    });
+    const socket = new WebSocket(
+      `wss://api.openai.com/v1/realtime?model=${PODCAST_SPEECH_ROUTES.openai.model}`,
+      {
+        headers: { Authorization: "Bearer " + key },
+      },
+    );
     const chunks: Buffer[] = [];
     let bytes = 0;
     const close = () => {
@@ -45,7 +49,7 @@ function realtime(section: Section, key: string, signal: AbortSignal): Promise<U
                   (section.language ? " The episode language is " + section.language + "." : ""),
                 audio: {
                   output: {
-                    voice: section.speaker === "first" ? "marin" : "cedar",
+                    voice: PODCAST_SPEECH_ROUTES.openai.voices[section.speaker],
                     format: { type: "audio/pcm", rate: 24000 },
                   },
                 },
@@ -90,15 +94,15 @@ export async function renderCloudSpeech(
   const name = router ? "OpenRouter" : "xAI";
   const body = router
     ? {
-        model: "mistralai/voxtral-mini-tts-2603",
+        model: PODCAST_SPEECH_ROUTES.openrouter.model,
         input: section.text,
-        voice: section.speaker === "first" ? "en_paul_neutral" : "gb_jane_neutral",
+        voice: PODCAST_SPEECH_ROUTES.openrouter.voices[section.speaker],
         response_format: "mp3",
       }
     : {
         text: section.text,
         language: section.language ?? "en",
-        voice_id: section.speaker === "first" ? "eve" : "rex",
+        voice_id: PODCAST_SPEECH_ROUTES.xai.voices[section.speaker],
       };
   const response = await fetch(
     router ? "https://openrouter.ai/api/v1/audio/speech" : "https://api.x.ai/v1/tts",

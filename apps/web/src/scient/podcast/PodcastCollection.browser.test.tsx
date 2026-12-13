@@ -13,6 +13,7 @@ import {
   type PodcastJobState,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { tagPodcastRecording } from "@t3tools/shared/podcastRecording";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
@@ -174,6 +175,24 @@ it("plays a paired episode once after verification and keeps ordinary opens sile
     refresh: () => {},
   });
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  const source = location.origin + "/synthetic-podcast.mp3";
+  const audioSource = vi
+    .spyOn(HTMLMediaElement.prototype, "currentSrc", "get")
+    .mockReturnValue(source);
+  const originalFetch = window.fetch.bind(window);
+  const tagged = tagPodcastRecording(Uint8Array.of(255, 243), {
+    engine: "kokoro",
+    model: "kokoro-q8",
+    voices: ["am_adam", "af_heart"],
+  });
+  const fetchAudio = vi.spyOn(window, "fetch").mockImplementation(async (input, init) =>
+    input === source
+      ? new Response(Uint8Array.from(tagged), {
+          status: 206,
+          headers: { "Content-Range": `bytes 0-${tagged.length - 1}/${tagged.length}` },
+        })
+      : originalFetch(input, init),
+  );
   try {
     await using screen = await render(<PodcastsPage project={talks} />);
     await screen.getByRole("button", { name: "Play", exact: true }).click();
@@ -200,6 +219,15 @@ it("plays a paired episode once after verification and keeps ordinary opens sile
     await screen.getByRole("button", { name: /^Field notes/u }).click();
     await expect.element(audio).toBeVisible();
     audio.element().dispatchEvent(new Event("loadedmetadata"));
+    await expect.element(screen.getByText("Kokoro · kokoro-q8")).toBeVisible();
+    await expect.element(screen.getByText("Adam", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Heart", { exact: true })).toBeVisible();
+    expect(fetchAudio).toHaveBeenCalledWith(
+      source,
+      expect.objectContaining({
+        headers: { Range: "bytes=0-1023" },
+      }),
+    );
     expect(play).toHaveBeenCalledTimes(1);
 
     await screen.getByRole("button", { name: "Back to Podcasts" }).click();
@@ -210,6 +238,8 @@ it("plays a paired episode once after verification and keeps ordinary opens sile
     audio.element().dispatchEvent(new Event("loadedmetadata"));
     expect(play).toHaveBeenCalledTimes(1);
   } finally {
+    fetchAudio.mockRestore();
+    audioSource.mockRestore();
     play.mockRestore();
   }
 });

@@ -179,6 +179,9 @@ export const make = Effect.fn("PodcastMedia.make")(function* (run: MediaRunner) 
           "libmp3lame",
           "-b:a",
           "96k",
+          // PodcastJobs writes the single ID3 tag with the actual recording details.
+          "-id3v2_version",
+          "0",
           output,
         ],
         {

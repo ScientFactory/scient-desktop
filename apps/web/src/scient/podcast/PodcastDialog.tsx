@@ -10,6 +10,7 @@ import { Button } from "~/components/ui/button";
 import { joinHostPath } from "~/components/files/filePath";
 import { AudioPreview } from "~/components/files/AudioPreview";
 import { WorkspaceAudioPreview } from "~/components/files/FilePreviewPanel";
+import { PodcastRecordingDetails } from "./PodcastRecordingDetails";
 import { podcastDocumentAudioStem, type PodcastDocument } from "./podcastDocument";
 import { usePodcastAudio, type PodcastAudio } from "./usePodcastAudio";
 import { PodcastNarratorStatus } from "./PodcastNarratorStatus";
@@ -168,15 +169,17 @@ function AudioResult({
           {renderPlayer ? (
             renderPlayer(path)
           ) : (
-            <WorkspaceAudioPreview
-              environmentId={environmentId}
-              {...(threadRef ? { threadRef, draft: false as const } : { draft: true as const })}
-              absolutePath={joinHostPath(root, path)}
-              workspaceRoot={root}
-              name={path.split("/").at(-1) ?? path}
-              workspaceMutationId={null}
-              refreshKey={0}
-            />
+            <PodcastRecordingDetails key={joinHostPath(root, path)}>
+              <WorkspaceAudioPreview
+                environmentId={environmentId}
+                {...(threadRef ? { threadRef, draft: false as const } : { draft: true as const })}
+                absolutePath={joinHostPath(root, path)}
+                workspaceRoot={root}
+                name={path.split("/").at(-1) ?? path}
+                workspaceMutationId={null}
+                refreshKey={0}
+              />
+            </PodcastRecordingDetails>
           )}
           {onOpenFile && (
             <Button size="sm" variant="outline" onClick={() => onOpenFile(path)}>
