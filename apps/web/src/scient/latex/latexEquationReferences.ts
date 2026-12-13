@@ -274,7 +274,7 @@ export function navigateToEquation(view: EditorView, target: EquationTarget): vo
   const node = view.nodeDOM(target.position);
   const selector =
     target.kind === "listing"
-      ? '.scient-latex-simple-preview:is([data-environment="lstlisting"], [data-environment="minted"])'
+      ? '.scient-latex-simple-preview:is([data-environment="lstlisting"], [data-environment="lstinputlisting"], [data-environment="minted"])'
       : target.kind === "algorithm"
         ? ".scient-latex-algorithm"
         : target.kind === "statement"
