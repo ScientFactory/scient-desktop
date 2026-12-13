@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Fragment, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   isLatexBodyDefinition,
@@ -16,6 +17,7 @@ import {
   type LatexVisualDocument,
   type LatexVisualMathAttributes,
 } from "./latexVisualDocument";
+import type { LatexSourceEdit } from "./latexSourceEditPlan";
 
 /** A copied formula carries its whole source: wrapper arguments, labels and comments. */
 export function latexMathNodeSource(
@@ -74,15 +76,64 @@ export function latexClipboardContent(
   if (plainText && !source.includes("\\") && !COMPLETE_FORMULA.test(source)) return null;
   // A Windows path from elsewhere is text, whatever its folder names spell in TeX.
   if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
-  const parsed = projectLatexVisualDocument(source, 0, setupSource);
-  const blocks = parsed.content.content ?? [];
-  if (parsed.rawBlocks > 0 || blocks.some(holdsProtectedSource))
-    return /\\/u.test(source) ? "source" : null;
+  const blocks = latexClipboardBlocks(source, setupSource);
+  if (!Array.isArray(blocks)) return blocks;
   const written = blocks.map((node) =>
     node.type === "heading" ? latexAuthoredHeadingSource(node) : serializeLatexVisualBlock(node),
   );
   if (written.join("\n\n") !== source.replace(/\r\n/gu, "\n")) return "source";
+  return blocks;
+}
+
+/**
+ * Pasted LaTeX as the destination reads it, however Visual would spell it. "source" when
+ * something in it needs an explicit edit; null for text with no command in it.
+ */
+export function latexClipboardBlocks(
+  source: string,
+  setupSource: string,
+): JSONContent[] | "source" | null {
+  const parsed = projectLatexVisualDocument(source, 0, setupSource);
+  const blocks = parsed.content.content ?? [];
+  if (parsed.rawBlocks > 0 || blocks.some(holdsProtectedSource))
+    return /\\/u.test(source) ? "source" : null;
   return blocks.map((node) => ({ ...node, attrs: { ...node.attrs, sourceId: null } }));
+}
+
+/** Typed at the caret to find where pasted bytes go in the source. */
+export const LATEX_PASTE_MARKER = "\uE000";
+
+/**
+ * LaTeX Visual would respell (`\\textit` as `\\emph`) pasted as its own bytes: `typed` is the
+ * edit that types the marker at the caret, and the bytes take the marker's place. Null unless
+ * the document then reads as `expected`, the document with the pasted content inserted.
+ */
+export function latexExactPasteEdit(
+  bytes: string,
+  setupSource: string,
+  typed: LatexSourceEdit | null,
+  expected: JSONContent,
+): LatexSourceEdit | null {
+  if (!typed || typed.root?.patches.length) return null;
+  const marked = typed.patches.filter((patch) => patch.replacement.includes(LATEX_PASTE_MARKER));
+  if (marked.length !== 1 || marked[0]!.replacement.split(LATEX_PASTE_MARKER).length !== 2)
+    return null;
+  const edit: LatexSourceEdit = {
+    source: typed.source,
+    patches: typed.patches.map((patch) =>
+      patch === marked[0]
+        ? { ...patch, replacement: patch.replacement.replace(LATEX_PASTE_MARKER, () => bytes) }
+        : patch,
+    ),
+  };
+  const read = projectLatexVisualDocument(
+    applyDocumentSourcePatches(edit.source, edit.patches),
+    0,
+    setupSource,
+  );
+  return latexVisualNodeSignature(read.content) === latexVisualNodeSignature(expected)
+    ? edit
+    : null;
 }
 
 function holdsProtectedSource(node: JSONContent): boolean {

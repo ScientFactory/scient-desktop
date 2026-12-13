@@ -6,7 +6,10 @@ import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { latexQuote } from "../annotations/quoteFormat";
 import {
+  LATEX_PASTE_MARKER,
+  latexClipboardBlocks,
   latexClipboardContent,
+  latexExactPasteEdit,
   latexMathClipboardSource,
   latexMathNodeSource,
   latexSelectedBlocksSource,
@@ -157,7 +160,11 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Slice, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import {
+  Fragment as ProseMirrorFragment,
+  Slice,
+  type Node as ProseMirrorNode,
+} from "@tiptap/pm/model";
 import { closeHistory, undoDepth } from "@tiptap/pm/history";
 import {
   LatexSourceStep,
@@ -8111,9 +8118,8 @@ function LatexVisualEditorReady(
         const source = payload?.trim();
         if (!payload || !source) return false;
         // Spaces around the pasted text are text: joining the caret's text, they stay.
-        const edges = [/^[\t ]*/u.exec(payload)![0], /[\t ]*$/u.exec(payload)![0]].map((space) =>
-          space ? [{ type: "text", text: space }] : [],
-        );
+        const spaces = [/^[\t ]*/u.exec(payload)![0], /[\t ]*$/u.exec(payload)![0]] as const;
+        const edges = spaces.map((space) => (space ? [{ type: "text", text: space }] : []));
         const editor = editorRef.current;
         if (!editor) return false;
         // Neither LaTeX nor a copy from Visual: text from elsewhere.
@@ -8123,26 +8129,28 @@ function LatexVisualEditorReady(
         const pasted = latexMathClipboardSource(source);
         if (!pasted) {
           const blocks = latexClipboardContent(source, currentSetupSource.current, plainText);
+          // One pasted paragraph joins the text at the caret instead of splitting it.
+          const inserted = (pastedBlocks: JSONContent[]) => {
+            const paragraph = pastedBlocks.length === 1 ? pastedBlocks[0]! : null;
+            return paragraph?.type === "paragraph" &&
+              Object.values(paragraph.attrs ?? {}).every((value) => value == null) &&
+              view.state.selection.$from.parent.isTextblock
+              ? [...edges[0]!, ...(paragraph.content ?? []), ...edges[1]!]
+              : pastedBlocks;
+          };
           if (blocks === "source") {
             event.preventDefault();
-            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            // Supported LaTeX Visual would respell keeps the bytes that were copied.
+            const exact = latexClipboardBlocks(source, currentSetupSource.current);
+            const nodes = Array.isArray(exact) ? inserted(exact) : null;
+            const bytes = nodes === exact ? source : `${spaces[0]}${source}${spaces[1]}`;
+            if (!nodes || !pasteExactRef.current(bytes, nodes))
+              setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
             return true;
           }
           if (!blocks?.length) return false;
           event.preventDefault();
-          // One pasted paragraph joins the text at the caret instead of splitting it.
-          const paragraph = blocks.length === 1 ? blocks[0]! : null;
-          const inline =
-            paragraph?.type === "paragraph" &&
-            Object.values(paragraph.attrs ?? {}).every((value) => value == null) &&
-            view.state.selection.$from.parent.isTextblock;
-          return editor
-            .chain()
-            .focus()
-            .insertContent(
-              inline ? [...edges[0]!, ...(paragraph.content ?? []), ...edges[1]!] : blocks,
-            )
-            .run();
+          return editor.chain().focus().insertContent(inserted(blocks)).run();
         }
         event.preventDefault();
         if (!pasted.display && edges.some((edge) => edge.length))
@@ -8465,6 +8473,9 @@ function LatexVisualEditorReady(
     },
   };
   const renameLabelRef = useRef<(before: string, after: string, fieldId?: string) => boolean>(
+    () => false,
+  );
+  const pasteExactRef = useRef<(bytes: string, nodes: readonly JSONContent[]) => boolean>(
     () => false,
   );
   const renameLabel = useStableCallback((before: string, after: string, fieldId?: string) =>
@@ -9795,9 +9806,29 @@ function LatexVisualEditorReady(
     setNotice(null);
     return true;
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the rename label callback for the title block to call
+  /** Pasted bytes written where typing at the caret goes, when the result reads as `nodes` there. */
+  const pasteExactSource = (bytes: string, nodes: readonly JSONContent[]) => {
+    if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    const { state } = editor;
+    const fragment = ProseMirrorFragment.fromArray(
+      nodes.map((node) => editor.schema.nodeFromJSON(node)),
+    );
+    const expected = state.tr.replaceSelection(new Slice(fragment, 0, 0));
+    const content = pendingVisualContent(state.tr.insertText(LATEX_PASTE_MARKER).doc, state.doc);
+    const typed =
+      content && applyDocumentChange.current(currentSource.current, projection.current, content);
+    const edit = latexExactPasteEdit(
+      bytes,
+      currentSetupSource.current,
+      typed?.edit ?? null,
+      visualDocumentJson(expected.doc),
+    );
+    return !!edit && commitDocumentSource(edit, undefined, expected.selection.from);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the rename label and exact paste callbacks for the title block and paste to call
   useLayoutEffect(() => {
     renameLabelRef.current = renameDocumentLabel;
+    pasteExactRef.current = pasteExactSource;
   });
   const addTitleBlock = () => {
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;

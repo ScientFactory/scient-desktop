@@ -1,12 +1,17 @@
+import type { JSONContent } from "@tiptap/core";
 import { Schema } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
+  LATEX_PASTE_MARKER,
+  latexClipboardBlocks,
   latexClipboardContent,
+  latexExactPasteEdit,
   latexSelectedBlocksSource,
   latexSelectionClipboard,
 } from "./latexClipboard";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const schema = new Schema({
   nodes: {
@@ -213,5 +218,62 @@ describe("pasted LaTeX", () => {
     // The review's probe: the comment was dropped, the spaces collapsed and \textit respelled.
     expect(latexClipboardContent("A  \\textit{kept} % comment\nB.", setup)).toBe("source");
     expect(latexClipboardContent("Save 10% on $50", setup)).toBe("source");
+  });
+});
+
+describe("pasted LaTeX written as its own bytes", () => {
+  const source = "\\documentclass{article}\n\\begin{document}\nX\n\nY\n\\end{document}\n";
+  /** Pastes `bytes` at the start of Y: the marker typed there finds the place. */
+  const paste = (bytes: string) => {
+    const projection = projectLatexVisualDocument(source);
+    const blocks = latexClipboardBlocks(bytes, source);
+    if (!Array.isArray(blocks)) return blocks;
+    const at = (text: (y: JSONContent[]) => JSONContent[]) => {
+      const content = structuredClone(projection.content);
+      const y = content.content![1]!;
+      y.content = text(y.content ?? []);
+      return content;
+    };
+    const typed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      at((y) => [{ type: "text", text: LATEX_PASTE_MARKER }, ...y]),
+    );
+    const edit = latexExactPasteEdit(
+      bytes,
+      source,
+      typed?.edit ?? null,
+      // As the editor holds it: neighbouring text with the same marks is one node.
+      at((y) =>
+        [...(blocks[0]!.content ?? []), ...y].reduce<JSONContent[]>((nodes, node) => {
+          const last = nodes.at(-1);
+          if (
+            last?.type === "text" &&
+            node.type === "text" &&
+            JSON.stringify(last.marks) === JSON.stringify(node.marks)
+          )
+            nodes[nodes.length - 1] = { ...last, text: `${last.text}${node.text}` };
+          else nodes.push(node);
+          return nodes;
+        }, []),
+      ),
+    );
+    return edit && applyDocumentSourcePatches(edit.source, edit.patches);
+  };
+
+  it("pastes a paragraph Visual would respell as the bytes that were copied", () => {
+    // The review's probe: a cut paragraph with \textit moves by paste.
+    expect(paste(String.raw`A \textit{word}.`)).toBe(
+      source.replace("\nY\n", `\n${String.raw`A \textit{word}.`}Y\n`),
+    );
+    expect(paste("A  \\textit{kept} % comment\nB.")).toBe(
+      source.replace("\nY\n", "\nA  \\textit{kept} % comment\nB.Y\n"),
+    );
+  });
+
+  it("refuses bytes the destination would read otherwise, and protected pieces", () => {
+    // A comment at the end would hide Y.
+    expect(paste(String.raw`A \textit{word}. % note`)).toBeNull();
+    expect(latexClipboardBlocks(String.raw`\mbox{x}`, source)).toBe("source");
   });
 });

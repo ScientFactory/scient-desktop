@@ -244,6 +244,22 @@ it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock"
   await expect.poll(() => source).toContain("Aplain");
 });
 
+it("moves a paragraph Visual would respell by cut and paste, keeping its bytes", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  // The review's probe: whole-paragraph copy gives these bytes; paste once refused them.
+  const editor = await mount(_fixture, "A \\textit{word}.\n\nNext.");
+  const original = source;
+  editor.commands.setTextSelection({ from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 });
+  const copied = clipboard(editor, "copy");
+  expect(copied.getData("text/plain")).toBe("A \\textit{word}.");
+  const next = editor.state.doc.firstChild!.nodeSize;
+  editor.commands.setTextSelection(next + 1);
+  clipboard(editor, "paste", copied);
+  await expect.poll(() => source).toBe(original.replace("Next.", "A \\textit{word}.Next."));
+});
+
 it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -263,7 +279,7 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await expect.poll(() => source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
 });
 
-it("pastes text from elsewhere as typed and refuses LaTeX it would respell", async () => {
+it("pastes text from elsewhere as typed and LaTeX it would respell as written", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
@@ -275,23 +291,24 @@ it("pastes text from elsewhere as typed and refuses LaTeX it would respell", asy
     transfer.setData(type, text);
     clipboard(editor, "paste", transfer);
   };
-  // The review's probe: the comment and spacing would be lost.
+  // The review's probe: the comment and spacing are kept as written, or nothing is pasted.
   paste("A  \\textit{kept} % comment\nB.", "application/x-latex");
+  await expect
+    .poll(() => source)
+    .toBe(original.replace("Alpha.", "AA  \\textit{kept} % comment\nB.lpha."));
+  paste(String.raw`\textit{x} % end`, "application/x-latex");
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
     .toBeVisible();
-  expect(source).toBe(original);
+  const pasted = source;
   // The review's probe: the percent sign once hid the rest of the text.
   paste("Save 10% on $50");
-  await expect.poll(() => source).toBe(original.replace("Alpha.", "ASave 10\\% on \\$50lpha."));
+  await expect.poll(() => source).toBe(pasted.replace("AA", "ASave 10\\% on \\$50A"));
   paste(String.raw`C:\ae\o`);
   await expect
     .poll(() => source)
     .toBe(
-      original.replace(
-        "Alpha.",
-        String.raw`AC:\textbackslash{}ae\textbackslash{}oSave 10\% on \$50lpha.`,
-      ),
+      pasted.replace("AA", String.raw`AC:\textbackslash{}ae\textbackslash{}oSave 10\% on \$50A`),
     );
 });
 
