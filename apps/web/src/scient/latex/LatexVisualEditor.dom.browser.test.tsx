@@ -458,6 +458,33 @@ describe("writing editor source transactions", () => {
     },
   );
 
+  // Re-check R24: edits queued while composition blocks publication keep their own ranges.
+  it.for([
+    ["Other", 0, "A test test  note.\n\nOther.", "A test  note.\n\nOther!."],
+    ["note", 1, "A test test  note.\n\nA test test  note.", "A test  note.\n\nA test test  note!."],
+    ["Other", 0, "\\textbf{A test test  note.}\n\nOther.", "\\textbf{A test  note.}\n\nOther!."],
+  ] as const)(
+    "deletes a repeated word and types after %s in separate edits during composition",
+    async ([word, index, body, expected], testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      await mount(_fixture, body);
+      const view = editor(_fixture).view;
+      const published = nextWriteReceipt(_fixture, (source) => source === tex(expected));
+      view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      expect(view.composing).toBe(true);
+      const from = textPosition(_fixture, "test");
+      await act(() => view.dispatch(view.state.tr.delete(from, from + 5)));
+      const after = nthTextPosition(_fixture, word, index) + word.length;
+      await act(() => view.dispatch(view.state.tr.insertText("!", after)));
+      view.dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      await settleTyping(published);
+      expect(current).toBe(tex(expected));
+    },
+  );
+
   it("deletes a different repeated word in each of two equal paragraphs", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

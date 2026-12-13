@@ -230,3 +230,28 @@ export function latexEditedContent(
   };
   return visit(doc, content, 0);
 }
+
+/** A document queued for publication: the edits that made it and those made since. */
+export interface LatexQueuedEdits {
+  readonly doc: ProseMirrorNode;
+  readonly ranges: LatexEditTracker | null;
+  readonly since: LatexEditTracker | null;
+}
+
+/** `doc` queued after `queue`: its edits count from the last queued document, else `tracker`'s. */
+export function latexEditsQueued(
+  queue: readonly LatexQueuedEdits[],
+  tracker: LatexEditTracker | null,
+  doc: ProseMirrorNode,
+): LatexQueuedEdits {
+  const from = queue.length ? queue.at(-1)!.since : tracker;
+  return { doc, ranges: from?.doc === doc ? from : null, since: latexEditsAccepted(doc) };
+}
+
+/** `queue` with what each document's later edits are after `transactions`. */
+export function latexQueuedEditsAfter(
+  queue: readonly LatexQueuedEdits[],
+  transactions: readonly Transaction[],
+): LatexQueuedEdits[] {
+  return queue.map((entry) => ({ ...entry, since: latexEditsAfter(entry.since, transactions) }));
+}

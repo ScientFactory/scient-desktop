@@ -321,7 +321,10 @@ import {
   latexEditedContent,
   latexEditsAccepted,
   latexEditsAfter,
+  latexEditsQueued,
+  latexQueuedEditsAfter,
   type LatexEditTracker,
+  type LatexQueuedEdits,
 } from "./latexEditTracker";
 import { visualProjectionCache } from "./visualProjectionCache";
 import { latexNavigationEntries } from "./latexNavigationEntries";
@@ -7244,7 +7247,7 @@ function LatexVisualEditorReady(
   const pendingTyping = useRef<ProseMirrorNode | null>(null);
   // Documents awaiting publication when IME prevents settling an earlier PM
   // undo event. Undo itself remains exclusively in ProseMirror history.
-  const pendingTypingEvents = useRef<ProseMirrorNode[]>([]);
+  const pendingTypingEvents = useRef<LatexQueuedEdits[]>([]);
   const cancelTyping = useRef<(() => void) | null>(null);
   const cancelConversion = useRef<(() => void) | null>(null);
   const processingContext = useRef({
@@ -7767,8 +7770,13 @@ function LatexVisualEditorReady(
   );
 
   const handleUpdate = useStableCallback(
-    (doc: ProseMirrorNode, retainLiveText: boolean = false): boolean => {
+    (
+      doc: ProseMirrorNode,
+      retainLiveText: boolean = false,
+      queued?: LatexEditTracker | null,
+    ): boolean => {
       if (applying.current) return true;
+      const ranges = queued === undefined ? editRanges.current : queued;
       const expected = currentSource.current;
       const previousProjection = projection.current;
       const cached = accepted.current;
@@ -7789,14 +7797,14 @@ function LatexVisualEditorReady(
         const content = retainLiveText
           ? pendingVisualContent(doc)
           : withoutLatexPendingParagraphs(
-              latexEditedContent(editRanges.current, doc, visualDocumentJson(doc)),
+              latexEditedContent(ranges, doc, visualDocumentJson(doc)),
               doc,
             );
         changed = content
           ? applyDocumentChange.current(
               expected,
               projection.current,
-              retainLiveText ? latexEditedContent(editRanges.current, doc, content) : content,
+              retainLiveText ? latexEditedContent(ranges, doc, content) : content,
             )
           : null;
       }
@@ -7865,12 +7873,18 @@ function LatexVisualEditorReady(
     }
     while (pendingTypingEvents.current.length) {
       const previous = pendingTypingEvents.current[0]!;
-      if (!handleUpdateRef.current(previous, true) || !flushSourceEditRef.current()) {
+      if (
+        !handleUpdateRef.current(previous.doc, true, previous.ranges) ||
+        !flushSourceEditRef.current()
+      ) {
         retainOwnTyping(base, doc);
         reportDraft("ordinary-text", true);
         return false;
       }
       pendingTypingEvents.current.shift();
+      // The source is now this document's: the later edits count from it.
+      if (editRanges.current?.base === previous.doc && editRanges.current.doc === previous.doc)
+        editRanges.current = previous.since;
     }
     if (!handleUpdateRef.current(doc, true) || !flushSourceEditRef.current()) {
       retainOwnTyping(base, doc);
@@ -8089,8 +8103,10 @@ function LatexVisualEditorReady(
           undoDepth(previousState) !== undoDepth(nextState)
         ) {
           const previous = pendingTyping.current;
-          if (!flushTypingRef.current() && pendingTypingEvents.current.at(-1) !== previous)
-            pendingTypingEvents.current.push(previous);
+          if (!flushTypingRef.current() && pendingTypingEvents.current.at(-1)?.doc !== previous)
+            pendingTypingEvents.current.push(
+              latexEditsQueued(pendingTypingEvents.current, editRanges.current, previous),
+            );
         }
         return null;
       }
@@ -8640,6 +8656,11 @@ function LatexVisualEditorReady(
       editRanges.current = isLatexVisualLoading(transaction)
         ? latexEditsAccepted(updated.state.doc)
         : latexEditsAfter(editRanges.current, [transaction, ...appendedTransactions]);
+      if (pendingTypingEvents.current.length)
+        pendingTypingEvents.current = latexQueuedEditsAfter(pendingTypingEvents.current, [
+          transaction,
+          ...appendedTransactions,
+        ]);
       if (isLatexVisualLoading(transaction)) return;
       // Setup-only steps can leave the projected body equal. Tiptap omits
       // onUpdate for those transactions, but their source and undo still belong
