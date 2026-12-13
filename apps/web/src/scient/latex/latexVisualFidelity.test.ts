@@ -845,14 +845,14 @@ describe("literal text, spacing and references inside fields", () => {
     }
   });
 
-  it("keeps the spaces inside literal text in a cell", () => {
+  it("shows literal text in a cell with its spaces and never edits that cell", () => {
     const body = oneCellTable("Beta \\verb|a  b|");
     expect(firstBlock(document(body)).attrs?.rows[0][0]).toBe("Beta \\verb|a  b|");
     expect(
       edit(document(body), (node) => {
         node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (text) => `X${text}`);
       }),
-    ).toBe(document(body.replace("Beta", "XBeta")));
+    ).toBeNull();
   });
 
   it("keeps a reference or citation beside the typed text as written", () => {
