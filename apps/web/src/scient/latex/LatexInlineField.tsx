@@ -17,6 +17,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
 import {
   latexInlineFieldContent,
+  latexInlineFieldEdges,
   latexTableInlineContent,
   latexVisualNodeSignature,
   patchLatexInlineSource,
@@ -86,6 +87,8 @@ export function LatexInlineField(props: {
   const pending = useRef<string | null>(initialSource === props.source ? null : initialSource);
   // Typed input the writer could not place: it stays on screen and finishing fails.
   const unwritten = useRef(false);
+  // The whitespace the shown source hid at its edges; spaces typed since are text.
+  const hidden = useRef(latexInlineFieldEdges(initialSource));
   const acknowledged = useRef(props.source);
   const root = useRef<HTMLDivElement>(null);
   const innerEditor = useRef<Editor | null>(null);
@@ -122,7 +125,9 @@ export function LatexInlineField(props: {
     if (isSourceOwnedTyping(transaction, () => true)) return true;
     if (!flushCell.current()) return false;
     const paragraph = transaction.doc.toJSON().content?.[0];
-    const source = paragraph ? patchLatexInlineSource(acknowledged.current, paragraph) : "";
+    const source = paragraph
+      ? patchLatexInlineSource(acknowledged.current, paragraph, hidden.current)
+      : "";
     // Formatting and embedded objects must pass the owning table's
     // source check. Ordinary typing uses the coalesced task instead.
     if (
@@ -189,7 +194,9 @@ export function LatexInlineField(props: {
   const handleFieldUpdate = useStableCallback((field: Editor) => {
     const paragraph = field.getJSON().content?.[0];
     // Only the edited bytes change; the cell's other source keeps its spelling.
-    const source = paragraph ? patchLatexInlineSource(acknowledged.current, paragraph) : "";
+    const source = paragraph
+      ? patchLatexInlineSource(acknowledged.current, paragraph, hidden.current)
+      : "";
     unwritten.current = source === null || source === undefined;
     if (unwritten.current) {
       reportDraft(id, true);
@@ -287,6 +294,7 @@ export function LatexInlineField(props: {
         whileAdopting(adopting, () =>
           editor.commands.setContent(inlineDocument(props.source), { emitUpdate: false }),
         );
+        hidden.current = latexInlineFieldEdges(props.source);
         editor.view.dispatch(
           editor.state.tr
             .setSelection(
@@ -318,6 +326,7 @@ export function LatexInlineField(props: {
       whileAdopting(adopting, () =>
         editor.commands.setContent(inlineDocument(event.detail), { emitUpdate: false }),
       );
+      hidden.current = latexInlineFieldEdges(event.detail);
       reportDraft(id, false);
       const key = current.current.draftKey;
       fieldJournal.clear(key);

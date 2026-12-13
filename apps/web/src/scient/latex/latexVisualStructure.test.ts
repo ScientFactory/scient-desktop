@@ -5,6 +5,7 @@ import {
   applyLatexVisualDocumentChange,
   latexFootnoteSource,
   latexInlineFieldContent,
+  latexInlineFieldEdges,
   patchLatexInlineSource,
   prepareLatexDocumentTitle,
   projectLatexVisualDocument,
@@ -374,13 +375,17 @@ describe("notes", () => {
    */
   const typeIntoNote = (body: string, steps: readonly string[]) => {
     let source = document(body);
+    let hidden: ReturnType<typeof latexInlineFieldEdges> | undefined;
     for (const text of steps) {
       const next = edit(source, (paragraph) => {
         const attrs = note(paragraph, "footnote").attrs!;
-        const value = patchLatexInlineSource(attrs.argument, {
-          type: "paragraph",
-          content: text ? [{ type: "text", text }] : [],
-        });
+        // The field hides the whitespace at the edges of the source it opened with.
+        hidden ??= latexInlineFieldEdges(attrs.argument);
+        const value = patchLatexInlineSource(
+          attrs.argument,
+          { type: "paragraph", content: text ? [{ type: "text", text }] : [] },
+          hidden,
+        );
         if (value === null) throw new Error(`the field refused ${JSON.stringify(text)}`);
         attrs.raw = latexFootnoteSource(attrs.raw, value);
         attrs.argument = value;
@@ -395,6 +400,20 @@ describe("notes", () => {
     // The review's probe: delete 1, publish, type 2.
     expect(typeIntoNote(r`A\footnote{See Fig.\ 1}.`, ["See Fig. ", "See Fig. 2"])).toBe(
       document(r`A\footnote{See Fig.\ 2}.`),
+    );
+  });
+
+  it("writes a typed space once, whether or not the note's source hides one", () => {
+    // The review's probes: a pause after Space, then w; a space after a hidden line break.
+    expect(typeIntoNote(r`A\footnote{Hello}.`, ["Hello ", "Hello w"])).toBe(
+      document(r`A\footnote{Hello w}.`),
+    );
+    expect(typeIntoNote("A\\footnote{Hello\n}.", ["Hello "])).toBe(
+      document("A\\footnote{Hello \n}."),
+    );
+    // The hidden line break stays where it was, around later typing too.
+    expect(typeIntoNote("A\\footnote{\nHello\n}.", ["Hello ", "Hello w"])).toBe(
+      document("A\\footnote{\nHello w\n}."),
     );
   });
 

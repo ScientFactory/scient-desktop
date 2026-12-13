@@ -7268,6 +7268,13 @@ export function latexFootnoteSource(raw: string, argument: string): string | nul
     ? { ...note.text, source: raw.slice(note.text.from, note.text.to), next: note.end }
     : requiredArgument(raw, "\\footnote".length);
   if (!previous || previous.next !== raw.length) return null;
+  // Whitespace typed at an edge changes the edges: the field's bytes are the note's text.
+  const [before, after] = [sourceEdges(previous.source), sourceEdges(argument)];
+  if (
+    (before.lead !== after.lead || before.trail !== after.trail) &&
+    latexTableInlineContent(argument) !== null
+  )
+    return raw.slice(0, previous.from) + argument + raw.slice(previous.to);
   const patched = fieldPatch(previous.source, latexTableInlineContent(argument), () => argument);
   return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);
 }
@@ -10712,27 +10719,54 @@ export function latexInlineFieldContent(source: string): JSONContent[] | null {
   return content && withoutEdgeSpaces(content, Boolean(lead), Boolean(trail));
 }
 
+/** The whitespace at a field source's edges, which its field shows as nothing. */
+export function latexInlineFieldEdges(source: string): LatexInlineFieldEdges {
+  return sourceEdges(source);
+}
+
+export interface LatexInlineFieldEdges {
+  readonly lead: string;
+  readonly trail: string;
+}
+
 /**
- * The whitespace at a field source's edges stays as written; only the text
- * between is patched. Undefined when the source has no such whitespace.
+ * The whitespace at a field source's edges stays as written; only the text between is
+ * patched. Undefined when there is none. `hidden` is what the field's shown source hid:
+ * `next` never shows it, and spaces typed since are text. Without it, `next` shows each
+ * source edge as one space.
  */
 function edgeSpacePatch(
   source: string,
   next: readonly JSONContent[],
   patch: (core: string, content: JSONContent[]) => string | null,
+  hidden?: LatexInlineFieldEdges,
 ): string | null | undefined {
-  const { lead, trail } = sourceEdges(source);
+  const { lead, trail } = hidden ?? sourceEdges(source);
   if (!lead && !trail) return undefined;
+  if (
+    lead.length + trail.length > source.length ||
+    !source.startsWith(lead) ||
+    !source.endsWith(trail)
+  )
+    return null;
   const core = patch(
     source.slice(lead.length, source.length - trail.length),
-    withoutEdgeSpaces(next, Boolean(lead), Boolean(trail)),
+    hidden ? [...next] : withoutEdgeSpaces(next, Boolean(lead), Boolean(trail)),
   );
   return core === null ? null : lead + core + trail;
 }
 
-export function patchLatexInlineSource(source: string, paragraph: JSONContent): string | null {
-  const edged = edgeSpacePatch(source, paragraph.content ?? [], (core, content) =>
-    patchLatexInlineSource(core, { ...paragraph, content }),
+export function patchLatexInlineSource(
+  source: string,
+  paragraph: JSONContent,
+  hidden?: LatexInlineFieldEdges,
+): string | null {
+  const edged = edgeSpacePatch(
+    source,
+    paragraph.content ?? [],
+    (core, content) =>
+      patchLatexInlineSource(core, { ...paragraph, content }, { lead: "", trail: "" }),
+    hidden,
   );
   if (edged !== undefined) return edged;
   const content = latexTableInlineContent(source);
