@@ -12,7 +12,11 @@ import {
   prepareLatexParagraphDirectionSetup,
 } from "./latexParagraphDirectionSetup";
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
-import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
+import {
+  latexClassCommand,
+  latexDocumentOwnNames,
+  latexOpensConditional,
+} from "./latexDocumentOwnCommands";
 import {
   latexClassColumns,
   latexFrontMatterFields,
@@ -35,7 +39,6 @@ import {
   composeLatexSourcePatches,
   latexCommentRanges as sourceCommentRanges,
   latexVerbatimArgumentEnd,
-  latexOpensConditional,
 } from "./latexSourceSyntax";
 import {
   applyDocumentSourcePatches,
@@ -2208,10 +2211,17 @@ function parseList(
   // not proved.
   let conditionals = 0;
   const hidden: number[] = [];
+  const ownText = () => `${setup.math.packages.preamble}\n${source}`;
   for (let cursor = 0; cursor < body.length; cursor++) {
     const word =
       scan[cursor] === "\\" ? /^\\([A-Za-z@]+)/u.exec(scan.slice(cursor, cursor + 96)) : null;
-    if (word && (word[1] === "fi" || word[1] === "newif" || latexOpensConditional(word[1]!))) {
+    const following = word ? scan.slice(cursor + word[0].length, cursor + word[0].length + 64) : "";
+    if (
+      word &&
+      (word[1] === "fi" ||
+        word[1] === "newif" ||
+        latexOpensConditional(word[1]!, following, ownText))
+    ) {
       cursor += word[0].length - 1;
       if (word[1] === "fi") conditionals = Math.max(0, conditionals - 1);
       else if (word[1] !== "newif") conditionals++;
