@@ -17,9 +17,8 @@ import {
   SCIENT_DEFAULT_RENDER_MARKDOWN,
 } from "~/scient/fileOpening/fileOpeningPolicy";
 
-import { SurfaceErrorBoundary } from "~/scient/fileSurfaces/SurfaceErrorBoundary";
-
 import { ScientFilesIcon } from "./ScientRightPanelSurfaceIcon";
+import { SurfaceErrorBoundary } from "./SurfaceErrorBoundary";
 
 const FileBrowserPanel = lazy(() => import("~/components/files/FileBrowserPanel"));
 

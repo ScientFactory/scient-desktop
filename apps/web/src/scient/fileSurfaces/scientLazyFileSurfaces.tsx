@@ -2,7 +2,7 @@ import { Children, isValidElement, lazy, type ReactNode, Suspense } from "react"
 
 import { Spinner } from "~/components/ui/spinner";
 
-import { SurfaceErrorBoundary } from "./SurfaceErrorBoundary";
+import { SurfaceErrorBoundary } from "~/scient/rightPanel/SurfaceErrorBoundary";
 
 /*
  * The Scient surfaces the files panel mounts for PDFs, LaTeX, compute sources,
