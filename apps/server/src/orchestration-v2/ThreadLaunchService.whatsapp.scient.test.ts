@@ -304,7 +304,20 @@ it.effect(
         () => true,
       );
       yield* router.send(target, "wa-middle", "Other work", undefined, () => true);
-      yield* router.send(target, "wa-last", "Another reply", undefined, () => true);
+      const lastRun = yield* router.send(
+        target,
+        "wa-last",
+        "Another reply",
+        undefined,
+        () => true,
+        "private routing data",
+      );
+      assert.equal((yield* router.followUpContext(target, lastRun, true)).request, "Another reply");
+      assert.equal(
+        (yield* router.followUpContext(target, run, true)).request,
+        "WhatsApp test message",
+      );
+      assert.equal((yield* router.followUpContext(target, notice, true)).request, undefined);
       const { makeTalkUpdates } = yield* Effect.promise(
         () => import("../scient/whatsapp/talkUpdates.ts"),
       );
