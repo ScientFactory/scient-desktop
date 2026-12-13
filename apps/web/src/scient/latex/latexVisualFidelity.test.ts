@@ -346,3 +346,38 @@ describe("field edits that change more than an append", () => {
     ).toBe(document(body.replace("Beta $x$", "Beta 5\\%$x$")));
   });
 });
+
+describe("text next to a control word", () => {
+  const twoMacros = "\\newcommand{\\foo}{Foo}\\newcommand{\\footest}{Other}";
+
+  it("keeps a macro separate when the space after it is deleted", () => {
+    for (const preamble of ["\\newcommand{\\foo}{Foo}", twoMacros]) {
+      const source = document("\\foo test", preamble);
+      const changed = edit(source, (block) => {
+        expect(block.content![1]!.text).toBe(" test");
+        block.content![1]!.text = "test";
+      });
+      expect(changed).toBe(document("\\foo{}test", preamble));
+      const macro = nodes(projectLatexVisualDocument(changed!).content).find(
+        (node) => node.attrs?.name === "proseMacro",
+      );
+      expect(macro?.attrs?.argument).toBe("foo");
+    }
+  });
+
+  it("keeps a macro separate when the text between it and a word is deleted", () => {
+    const source = document("\\foo{} and test", twoMacros);
+    const changed = edit(source, (block) => {
+      block.content![1]!.text = block.content![1]!.text!.replace(" and ", "");
+    });
+    expect(changed).toBe(document("\\foo{}test", twoMacros));
+  });
+
+  it("keeps a typed letter out of a preceding control word", () => {
+    const source = document("\\foo{} test", twoMacros);
+    const changed = edit(source, (block) => {
+      block.content![1]!.text = `X${block.content![1]!.text}`;
+    });
+    expect(changed === null || !/\\fooX/u.test(changed)).toBe(true);
+  });
+});

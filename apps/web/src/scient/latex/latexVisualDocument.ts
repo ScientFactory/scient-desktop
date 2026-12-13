@@ -7449,8 +7449,13 @@ function minimallyPatchedBlock(
           })),
         );
         const before = block.source.slice(0, start);
+        // Inserted or remaining text must not extend a control word: \foo test
+        // without its space would run \footest.
         const delimiter =
-          /\\[A-Za-z]+$/u.test(before) && /^[A-Za-z\t\r\n ]/u.test(inserted) ? "{}" : "";
+          /\\[A-Za-z]+$/u.test(before) &&
+          /^[A-Za-z\t\r\n ]/u.test(inserted + block.source.slice(end))
+            ? "{}"
+            : "";
         const preserved = preserveSourceComments(
           block.source.slice(start, end),
           inserted,
@@ -8388,7 +8393,15 @@ export function applyLatexVisualDocumentChange(
         latexVisualNodeSignature(nonText(newBlock)) ||
       hasMultilineText(newBlock) ||
       rootEdit ||
-      changedSource !== source.slice(0, from) + replacement + source.slice(to)
+      changedSource !== source.slice(0, from) + replacement + source.slice(to) ||
+      // The source must still contain the same commands and formulas, so text
+      // joined to a control word cannot run a different macro.
+      !projected.blocks.some(
+        (block) =>
+          block.from === from &&
+          latexVisualNodeSignature(nonText(block.node)) ===
+            latexVisualNodeSignature(nonText(newBlock)),
+      )
     )
       return null;
     // Text is escaped by serializeInline. Preserve the unchanged inline atoms
