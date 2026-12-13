@@ -28,6 +28,8 @@ import {
 import { setLatexEnvironmentOption } from "./latexObjectProperties";
 import {
   latexTableColumns,
+  latexTableRowPrefix,
+  latexTableRowTerminator,
   latexTableSourceShape,
   type LatexTableRule,
 } from "./latexTableAuthoring";
@@ -2491,6 +2493,8 @@ interface TableSourceSlice {
   readonly source: string;
   readonly from: number;
   readonly to: number;
+  /** The end of the row terminator (with its option), or `to` for the last slice. */
+  readonly next: number;
 }
 
 interface EditableTableCell {
@@ -2526,7 +2530,7 @@ function splitTable(source: string, delimiter: "row" | "cell"): TableSourceSlice
       delimiter === "cell" &&
       source[index] === "&"
     ) {
-      values.push({ source: source.slice(from, index), from, to: index });
+      values.push({ source: source.slice(from, index), from, to: index, next: index + 1 });
       from = index + 1;
     } else if (
       depth === 0 &&
@@ -2534,11 +2538,12 @@ function splitTable(source: string, delimiter: "row" | "cell"): TableSourceSlice
       math === null &&
       delimiter === "row" &&
       source[index] === "\\" &&
-      source[index + 1] === "\\"
+      latexTableRowTerminator(source, index) !== null
     ) {
-      values.push({ source: source.slice(from, index), from, to: index });
-      index++;
-      from = index + 1;
+      const next = latexTableRowTerminator(source, index)!;
+      values.push({ source: source.slice(from, index), from, to: index, next });
+      index = next - 1;
+      from = next;
     } else if (source[index] === "\\") {
       const environment = /^\\(begin|end)\{/u.exec(source.slice(index));
       if (environment && depth === 0)
@@ -2546,7 +2551,7 @@ function splitTable(source: string, delimiter: "row" | "cell"): TableSourceSlice
       index++;
     }
   }
-  values.push({ source: source.slice(from), from, to: source.length });
+  values.push({ source: source.slice(from), from, to: source.length, next: source.length });
   return values;
 }
 
@@ -2728,16 +2733,11 @@ function parseSpannedTable(
   if (!columns || body.columnSpec.includes("||")) return null;
   const width = columns.length;
   const slices = splitTable(body.source, "row");
-  const count = slices.filter(
-    (slice) =>
-      slice.to < body.source.length ||
-      slice.source
-        .replace(
-          /\\(?:hline|toprule|midrule|bottomrule)\b|\\cline\{\d+-\d+\}|\\arrayrulecolor\{[^{}]+\}/gu,
-          "",
-        )
-        .trim(),
-  ).length;
+  const count = slices.filter((slice) => {
+    if (slice.to < body.source.length) return true;
+    const prefix = latexTableRowPrefix(slice.source, 0);
+    return !prefix || slice.source.slice(prefix.end).trim() !== "";
+  }).length;
   if (!width || width > 20 || !count || count * width > 20_000) return null;
   const layout: (LatexTableCellLayout | null)[][] = Array.from({ length: count }, () =>
     Array.from({ length: width }, () => null),
@@ -2757,45 +2757,28 @@ function parseSpannedTable(
   let ruleColor = "currentColor";
   const ruleColors = Array.from({ length: count + 1 }, () => ruleColor);
   for (const [rowIndex, slice] of slices.entries()) {
-    let prefix = 0;
-    while (true) {
-      const whitespace = /^\s*/u.exec(slice.source.slice(prefix))![0];
-      prefix += whitespace.length;
-      const command = /^\\(hline|toprule|midrule|bottomrule|cline|rowcolor|arrayrulecolor)\b/u.exec(
-        slice.source.slice(prefix),
-      );
-      if (!command) break;
+    const rowPrefix = latexTableRowPrefix(slice.source, 0);
+    if (!rowPrefix) return null;
+    const prefix = rowPrefix.end;
+    for (const rule of rowPrefix.rules) {
       if (rowIndex > count) return null;
-      prefix += command[0].length;
-      if (["hline", "toprule", "midrule", "bottomrule"].includes(command[1]!)) {
+      if (rule.kind === "full") {
         rules[rowIndex]!.fill(true);
-        ruleKinds[rowIndex]!.fill(command[1] as LatexTableRule);
-      } else {
-        const argument = requiredArgument(slice.source, prefix);
-        if (!argument) return null;
-        prefix = argument.next;
-        if (command[1] === "cline") {
-          const range = /^(\d+)-(\d+)$/u.exec(argument.source.trim());
-          if (
-            !range ||
-            Number(range[1]) < 1 ||
-            Number(range[2]) > width ||
-            Number(range[1]) > Number(range[2])
-          )
-            return null;
-          for (let column = Number(range[1]) - 1; column < Number(range[2]); column++) {
-            rules[rowIndex]![column] = true;
-            ruleKinds[rowIndex]![column] = "cline";
-          }
-        } else if (command[1] === "arrayrulecolor") {
-          const color = latexColorCss(argument.source, documentColors);
-          if (!color) return null;
-          ruleColor = color;
-        } else {
-          const color = latexColorCss(argument.source, documentColors);
-          if (!color || rowIndex === count || colors[rowIndex]) return null;
-          colors[rowIndex] = color;
+        ruleKinds[rowIndex]!.fill(rule.rule);
+      } else if (rule.kind === "partial") {
+        if (rule.first < 0 || rule.last >= width || rule.first > rule.last) return null;
+        for (let column = rule.first; column <= rule.last; column++) {
+          rules[rowIndex]![column] = true;
+          ruleKinds[rowIndex]![column] = rule.rule;
         }
+      } else if (rule.kind === "arrayrulecolor") {
+        const color = latexColorCss(rule.color, documentColors);
+        if (!color) return null;
+        ruleColor = color;
+      } else {
+        const color = latexColorCss(rule.color, documentColors);
+        if (!color || rowIndex === count || colors[rowIndex]) return null;
+        colors[rowIndex] = color;
       }
     }
     ruleColors[rowIndex] = ruleColor;
@@ -2948,7 +2931,7 @@ function parseSpannedTable(
       rows: row,
       ranges: ranges[index]!,
       sources: sources[index]!,
-      end: body.from + slices[index]!.to + 2,
+      end: body.from + slices[index]!.next,
       terminated: true,
     })),
   };
@@ -3061,9 +3044,11 @@ function parseTablePreview(
   if (remainder.trim()) return null;
   if (body.environment === "longtable" && !preparedBody)
     return parseLongTablePreview(source, body, setup);
+  // Partial rules, spacing and colors are read by the source-preserving grid.
   const needsSpans =
-    /\\(?:multicolumn|multirow|rowcolor|cellcolor|cline|arrayrulecolor)\b/u.test(body.source) ||
-    /\\columncolor\b/u.test(body.columnSpec);
+    /\\(?:multicolumn|multirow|rowcolor|cellcolor|cline|cmidrule|morecmidrules|addlinespace|specialrule|hhline|noalign|arrayrulecolor)\b|\\(?:toprule|midrule|bottomrule)\s*\[/u.test(
+      body.source,
+    ) || /\\columncolor\b/u.test(body.columnSpec);
   const spanned = needsSpans ? parseSpannedTable(body, setup.colors) : null;
   if (needsSpans && !spanned) return null;
   const parsedRows =
@@ -3090,7 +3075,7 @@ function parseTablePreview(
           ranges: editableCells.map((cell) =>
             cell ? { from: cell.from, to: cell.to, original: cell.display } : null,
           ),
-          end: body.from + row.to + (row.to < body.source.length ? 2 : 0),
+          end: body.from + row.next,
           terminated: row.to < body.source.length,
         };
       })

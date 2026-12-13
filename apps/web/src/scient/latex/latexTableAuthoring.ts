@@ -114,13 +114,107 @@ export function latexTableSourceShape(source: string) {
   return null;
 }
 
+/**
+ * The end of the row terminator at `at`: `\\`, `\\*` or `\tabularnewline`, with
+ * the optional `[length]` TeX reads after spaces and one line end. The option
+ * belongs to the row it ends, never to the next row's first cell.
+ */
+export function latexTableRowTerminator(source: string, at: number): number | null {
+  let end: number;
+  if (source.startsWith("\\\\", at)) {
+    end = at + 2;
+    if (source[end] === "*") end++;
+  } else if (/^\\tabularnewline(?![A-Za-z@])/u.test(source.slice(at, at + 16))) {
+    end = at + "\\tabularnewline".length;
+  } else return null;
+  const space = /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(end))![0];
+  if (source[end + space.length] === "[") {
+    const option = arg(source, end + space.length, "[", "]");
+    if (option) end = option.end;
+  }
+  return end;
+}
+
+export type LatexTableRowRule =
+  | { kind: "full"; rule: LatexTableRule }
+  | { kind: "partial"; rule: LatexTableRule; first: number; last: number }
+  | { kind: "rowcolor" | "arrayrulecolor"; color: string };
+
+const ROW_PREFIX_COMMAND =
+  /^\\(hline|toprule|midrule|bottomrule|cline|cmidrule|addlinespace|specialrule|hhline|morecmidrules|rowcolor|arrayrulecolor|noalign)(?![A-Za-z@])/u;
+
+/**
+ * Rules, spacing and row colors TeX reads before a row's first cell. Their
+ * source stays as written; `rules` only describes how the row is drawn.
+ */
+export function latexTableRowPrefix(
+  source: string,
+  from: number,
+  to = source.length,
+): { end: number; rules: LatexTableRowRule[] } | null {
+  const rules: LatexTableRowRule[] = [];
+  let at = from;
+  const optional = (open: string, close: string) => {
+    const value = arg(source, at, open, close);
+    if (!value || value.end > to) return null;
+    at = value.end;
+    return value;
+  };
+  const required = () => optional("{", "}");
+  for (;;) {
+    at += /^(?:\s|%[^\r\n]*(?:\r?\n|$))*/u.exec(source.slice(at, to))![0].length;
+    const token = ROW_PREFIX_COMMAND.exec(source.slice(at, to));
+    if (!token) return { end: at, rules };
+    at += token[0].length;
+    const name = token[1]!;
+    if (name === "hline" || name === "toprule" || name === "midrule" || name === "bottomrule") {
+      if (name !== "hline") optional("[", "]");
+      rules.push({ kind: "full", rule: name });
+    } else if (name === "cline" || name === "cmidrule") {
+      if (name === "cmidrule") {
+        optional("[", "]");
+        optional("(", ")");
+      }
+      const range = required();
+      const columns = range && /^\s*(\d+)\s*-\s*(\d+)\s*$/u.exec(range.value);
+      if (!columns) return null;
+      rules.push({
+        kind: "partial",
+        rule: "cline",
+        first: Number(columns[1]) - 1,
+        last: Number(columns[2]) - 1,
+      });
+    } else if (name === "addlinespace") optional("[", "]");
+    else if (name === "specialrule") {
+      if (!required() || !required() || !required()) return null;
+      rules.push({ kind: "full", rule: "midrule" });
+    } else if (name === "hhline" || name === "noalign") {
+      if (!required()) return null;
+      if (name === "hhline") rules.push({ kind: "full", rule: "hline" });
+    } else if (name === "rowcolor" || name === "arrayrulecolor") {
+      optional("[", "]");
+      const color = required();
+      if (!color) return null;
+      if (name === "rowcolor") {
+        optional("[", "]");
+        optional("[", "]");
+      }
+      rules.push({ kind: name, color: color.value });
+    }
+  }
+}
+
 function split(source: string, separator: "&" | "\\\\", offset: number) {
-  const ranges: LatexSourceRange[] = [];
+  const ranges: (LatexSourceRange & { next: number })[] = [];
   let start = 0,
     depth = 0,
     env = 0;
   let math: string | null = null;
   for (let at = 0; at < source.length; at++) {
+    const terminator =
+      separator === "\\\\" && !depth && !env && math === null
+        ? latexTableRowTerminator(source, at)
+        : null;
     if (source[at] === "%") {
       const end = source.indexOf("\n", at);
       if (end < 0) break;
@@ -131,36 +225,26 @@ function split(source: string, separator: "&" | "\\\\", offset: number) {
       at++;
     } else if (source[at] === "{") depth++;
     else if (source[at] === "}") depth--;
-    else if (!depth && !env && math === null && source.startsWith(separator, at)) {
-      ranges.push({ from: start + offset, to: at + offset });
-      at += separator.length - 1;
-      start = at + 1;
+    else if (
+      terminator !== null ||
+      (separator === "&" && !depth && !env && math === null && source[at] === "&")
+    ) {
+      const end = terminator ?? at + 1;
+      ranges.push({ from: start + offset, to: at + offset, next: end + offset });
+      at = end - 1;
+      start = end;
     } else if (source[at] === "\\") {
       const token = /^\\(begin|end)\{/u.exec(source.slice(at));
       if (token && !depth) env += token[1] === "begin" ? 1 : -1;
       at++;
     }
   }
-  ranges.push({ from: start + offset, to: source.length + offset });
+  ranges.push({ from: start + offset, to: source.length + offset, next: source.length + offset });
   return ranges;
 }
 
 function skipRowPrefix(source: string, range: LatexSourceRange) {
-  let at = range.from;
-  for (;;) {
-    const trivia = /^(?:\s|%[^\r\n]*(?:\r?\n|$))*/u.exec(source.slice(at, range.to))![0];
-    at += trivia.length;
-    const token = /^\\(hline|toprule|midrule|bottomrule|cline|rowcolor|arrayrulecolor)\b/u.exec(
-      source.slice(at),
-    );
-    if (!token) return at;
-    at += token[0].length;
-    if (["cline", "rowcolor", "arrayrulecolor"].includes(token[1]!)) {
-      const value = arg(source, at);
-      if (!value) return null;
-      at = value.end;
-    }
-  }
+  return latexTableRowPrefix(source, range.from, range.to)?.end ?? null;
 }
 
 export interface LatexTableBounds {
@@ -387,9 +471,8 @@ export function editLatexTable(
       return { source: source.slice(0, head.from) + value + source.slice(head.to) };
     }
     const last = rows[action.rows - 1]!;
-    if (!source.startsWith("\\\\", last.to))
-      return fail("The header needs a terminating row break.");
-    const at = last.to + 2;
+    if (last.next === last.to) return fail("The header needs a terminating row break.");
+    const at = last.next;
     const header = source.slice(rows[0]!.from, at);
     return {
       source:
@@ -439,18 +522,42 @@ export function editLatexTable(
     if (action.kind === "row") {
       const index = bounds.firstRow,
         row = rows[index]!;
+      const eol = source.includes("\r\n") ? "\r\n" : "\n";
+      const lineStart = source.lastIndexOf("\n", row.contentFrom - 1) + 1;
+      const ownLine = /^[\t ]*$/u.test(source.slice(lineStart, row.contentFrom));
+      const indent = ownLine ? source.slice(lineStart, row.contentFrom) : "";
+      const terminated = row.next > row.to;
+      // The rest of the terminator's line: spaces, a comment and the line end.
+      const lineEnd = terminated
+        ? /^[\t ]*(?:%[^\r\n]*)?\r?\n/u.exec(source.slice(row.next))
+        : null;
       if (action.operation.startsWith("insert")) {
-        const at = action.operation === "insert-before" ? row.contentFrom : row.to;
-        const empty = " & ".repeat(columns.length - 1);
-        patches.push({
-          from: at,
-          to: at,
-          value: action.operation === "insert-before" ? `${empty}\\\\\n` : `\\\\\n${empty}`,
-        });
+        const empty = `${" & ".repeat(columns.length - 1)}\\\\`;
+        if (action.operation === "insert-before")
+          patches.push({
+            from: row.contentFrom,
+            to: row.contentFrom,
+            value: `${empty}${eol}${indent}`,
+          });
+        else if (lineEnd) {
+          // A new row starts on its own line; the row break, its spacing option
+          // and its comment stay with the row they end.
+          const at = row.next + lineEnd[0].length;
+          patches.push({ from: at, to: at, value: `${indent}${empty}${eol}` });
+        } else if (terminated)
+          patches.push({ from: row.next, to: row.next, value: `${eol}${indent}${empty}` });
+        else {
+          const at = row.contentFrom + source.slice(row.contentFrom, row.to).trimEnd().length;
+          patches.push({ from: at, to: at, value: `\\\\${eol}${indent}${empty.slice(0, -2)}` });
+        }
       } else if (action.operation === "delete") {
         if (rows.length <= 1) return fail("Keep at least one row.");
-        const terminated = source.startsWith("\\\\", row.to);
-        patches.push({ from: row.contentFrom, to: row.to + (terminated ? 2 : 0), value: "" });
+        const whole = ownLine && lineEnd && /^[\t ]*\r?\n$/u.test(lineEnd[0]);
+        patches.push({
+          from: whole ? lineStart : row.contentFrom,
+          to: whole ? row.next + lineEnd[0].length : row.next,
+          value: "",
+        });
       } else {
         const other = rows[index + (action.operation === "previous" ? -1 : 1)];
         if (!other || other.band !== row.band)
@@ -585,8 +692,8 @@ export function editLatexTable(
     const last = rows[bounds.lastRow]!;
     const nextRow = rows[row];
     const atBandEnd = action.edge === "below" && (!nextRow || nextRow.band !== last.band);
-    const terminated = source.startsWith("\\\\", last.to);
-    const from = atBandEnd ? last.to + (terminated ? 2 : 0) : nextRow!.from;
+    const terminated = last.next > last.to;
+    const from = atBandEnd ? last.next : nextRow!.from;
     const bands =
       shape.environment === "longtable" ? longTableSections(source, shape.from, shape.to) : null;
     const to = atBandEnd

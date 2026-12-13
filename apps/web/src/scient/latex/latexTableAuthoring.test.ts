@@ -1,0 +1,210 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import {
+  applyLatexVisualDocumentChange,
+  latexTableInlineContent,
+  projectLatexVisualDocument,
+  serializeLatexVisualBlock,
+} from "./latexVisualDocument";
+import { editLatexTable, type LatexTableAction } from "./latexTableAuthoring";
+
+// Real-world tables open in Visual; an accepted edit changes only the bytes the
+// person changed, and no-change saves are byte-identical.
+
+const r = String.raw;
+const document = (body: string, preamble = "", eol = "\n") =>
+  [
+    "\\documentclass{article}",
+    ...(preamble ? [preamble] : []),
+    "\\begin{document}",
+    "Before the table.",
+    "",
+    body,
+    "",
+    "After the table.",
+    "\\end{document}",
+  ].join(eol);
+
+function nodes(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(nodes)];
+}
+
+function tableOf(doc: JSONContent): JSONContent {
+  const table = nodes(doc).find((node) => node.attrs?.kind === "table");
+  if (!table) throw new Error(`no table: ${JSON.stringify(nodes(doc).map((n) => n.type))}`);
+  return table;
+}
+
+function open(source: string) {
+  const projection = projectLatexVisualDocument(source);
+  expect(projection.rawBlocks).toBe(0);
+  const table = tableOf(projection.content);
+  expect(table.attrs?.editable).toBe(true);
+  return { projection, table };
+}
+
+/** Applies `action` to the projected document and returns the accepted source, or null. */
+function edit(source: string, action: (table: JSONContent, doc: JSONContent) => void) {
+  const projection = projectLatexVisualDocument(source);
+  const doc = structuredClone(projection.content);
+  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
+    source,
+  );
+  action(tableOf(doc), doc);
+  const change = applyLatexVisualDocumentChange(source, projection, doc);
+  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
+  return change?.source ?? null;
+}
+
+/** What a cell's nested field writes back after appending `suffix` to its last text run. */
+function appended(value: string, suffix = "X"): string {
+  const content = latexTableInlineContent(value);
+  if (!content) throw new Error(`not an inline field: ${value}`);
+  const paragraph = structuredClone({ type: "paragraph", content });
+  const run = nodes(paragraph).findLast((node) => node.text !== undefined);
+  if (run) run.text += suffix;
+  else paragraph.content.push({ type: "text", text: suffix });
+  return serializeLatexVisualBlock(paragraph)!;
+}
+
+function typeInCell(source: string, row: number, column: number) {
+  return edit(source, (table) => {
+    table.attrs!.rows[row][column] = appended(table.attrs!.rows[row][column]);
+  });
+}
+
+/** A toolbar operation runs on the table's own source and must reopen in Visual. */
+function control(
+  source: string,
+  action: LatexTableAction,
+  bounds = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 },
+) {
+  const { table } = open(source);
+  const raw = String(table.attrs!.raw);
+  const result = editLatexTable(raw, bounds, action);
+  if ("error" in result) throw new Error(result.error);
+  const next = source.replace(raw, result.source);
+  open(next);
+  return next;
+}
+
+describe("row endings and rules", () => {
+  const endings = [
+    ["a spacing option", r`\\[8pt]`],
+    ["a spaced spacing option", r`\\ [2pt]`],
+    ["a starred row break", r`\\*`],
+    ["a starred break with spacing", r`\\*[1ex]`],
+    ["\\tabularnewline", r`\tabularnewline`],
+    ["a trailing comment", r`\\ % first row`],
+    ["spacing and a comment", r`\\[3pt]% note`],
+  ] as const;
+  const cases = ["\n", "\r\n"].flatMap((eol) =>
+    endings.map(([name, ending]) => {
+      const body = ["\\begin{tabular}{ll}", `A & B${ending}`, "C & D\\\\", "\\end{tabular}"].join(
+        eol,
+      );
+      return {
+        name: `${name} (${JSON.stringify(eol)})`,
+        ending,
+        eol,
+        source: document(body, "", eol),
+      };
+    }),
+  );
+  it.each(cases)("reads $name as part of its row", ({ source, ending }) => {
+    expect(open(source).table.attrs?.rows).toEqual([
+      ["A", "B"],
+      ["C", "D"],
+    ]);
+    expect(typeInCell(source, 1, 0)).toBe(source.replace("C &", "CX &"));
+    expect(typeInCell(source, 0, 1)).toBe(source.replace("B" + ending, "BX" + ending));
+  });
+  it.each(cases)("adds a row next to $name without moving it", ({ source, ending, eol }) => {
+    expect(control(source, { kind: "row", operation: "insert-after" })).toBe(
+      source.replace(`A & B${ending}${eol}`, `A & B${ending}${eol} & \\\\${eol}`),
+    );
+    const second = { firstRow: 1, lastRow: 1, firstColumn: 0, lastColumn: 0 };
+    expect(control(source, { kind: "row", operation: "insert-before" }, second)).toBe(
+      source.replace(`${eol}C & D`, `${eol} & \\\\${eol}C & D`),
+    );
+  });
+
+  it("deletes a row with its spacing option and keeps the line structure", () => {
+    const body = "\\begin{tabular}{ll}\n  A & B\\\\[8pt]\n  C & D\\\\\n\\end{tabular}";
+    const source = document(body);
+    expect(control(source, { kind: "row", operation: "delete" })).toBe(
+      source.replace("  A & B\\\\[8pt]\n", ""),
+    );
+    expect(control(source, { kind: "row", operation: "insert-after" })).toBe(
+      source.replace("[8pt]\n", "[8pt]\n   & \\\\\n"),
+    );
+  });
+
+  it("adds a row after a final row that has no row break", () => {
+    const source = document("\\begin{tabular}{ll}\nA & B\\\\\nC & D\n\\end{tabular}");
+    expect(
+      control(
+        source,
+        { kind: "row", operation: "insert-after" },
+        {
+          firstRow: 1,
+          lastRow: 1,
+          firstColumn: 0,
+          lastColumn: 0,
+        },
+      ),
+    ).toBe(source.replace("C & D\n", "C & D\\\\\n & \n"));
+  });
+
+  const booktabs = r`\begin{tabular}{lcc}
+\toprule[1.5pt]
+ & \multicolumn{2}{c}{Dose} \\
+\cmidrule(lr){2-3}
+Group & Low & High \\
+\midrule
+Control & 1.0 & 2.0 \\
+\addlinespace
+	Treated & 1.5 & 2.5 \\
+\addlinespace[3pt]
+Other & 3 & 4 \\
+\specialrule{.1em}{.05em}{.05em}
+\bottomrule
+\end{tabular}`;
+  it("opens booktabs spacing, trimmed partial rules and rule widths", () => {
+    const source = document(booktabs, "\\usepackage{booktabs}");
+    const { table } = open(source);
+    expect(table.attrs?.rows.map((row: string[]) => row[0])).toEqual([
+      "",
+      "Group",
+      "Control",
+      "Treated",
+      "Other",
+    ]);
+    const layout = table.attrs?.sourceMeta.tableLayout;
+    expect(layout[1][1].top).toBe(true);
+    expect(layout[1][0].top).toBe(false);
+    expect(typeInCell(source, 3, 0)).toBe(source.replace("\tTreated", "\tTreatedX"));
+    expect(typeInCell(source, 4, 2)).toBe(source.replace("Other & 3 & 4", "Other & 3 & 4X"));
+  });
+
+  it("opens \\hhline and \\noalign rows", () => {
+    const body =
+      "\\begin{tabular}{|l|l|}\n\\hhline{|-|-|}\nA & B\\\\\n\\noalign{\\smallskip}\nC & D\\\\\n\\hline\\hline\n\\end{tabular}";
+    const source = document(body, "\\usepackage{hhline}");
+    expect(open(source).table.attrs?.rows).toEqual([
+      ["A", "B"],
+      ["C", "D"],
+    ]);
+    expect(typeInCell(source, 1, 1)).toBe(source.replace("C & D", "C & DX"));
+  });
+
+  it("leaves the table byte-identical when a neighbouring paragraph changes", () => {
+    const source = document(booktabs, "\\usepackage{booktabs}");
+    const changed = edit(source, (_table, doc) => {
+      const paragraph = doc.content!.find((node) => node.type === "paragraph")!;
+      paragraph.content![0]!.text += " More.";
+    });
+    expect(changed).toBe(source.replace("Before the table.", "Before the table. More."));
+  });
+});
