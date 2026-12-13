@@ -4,7 +4,10 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
 import {
   applyLatexVisualDocumentChange,
+  latexCitationParts,
+  latexCitationSource,
   latexInlineCommandSource,
+  latexReferenceRetargetable,
   latexTableInlineContent,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
@@ -552,6 +555,111 @@ describe("citation forms", () => {
         );
       }),
     ).toBe(document("Beta \\citep*[see][p. 2]{key,other}.", natbib));
+  });
+});
+
+describe("citation controls", () => {
+  const natbib = "\\usepackage{natbib}";
+  /** The atom of the first citation, changed as the controls change it. */
+  const citationEdit = (body: string, change: (attrs: Record<string, any>) => void) =>
+    edit(document(body, natbib), (block) => {
+      change(nodes(block).find((node) => node.type === "latexInlineCommand")!.attrs!);
+    });
+  /** Note → Apply: the form's fields start from the decoded notes and are re-encoded. */
+  const applyNotes = (attrs: Record<string, any>, before: string | null, after: string | null) => {
+    const notes = latexCitationParts(attrs.raw)!.notes;
+    const decoded = (note: string | undefined) =>
+      note === undefined ? "" : (firstBlock(document(note)).content?.[0]?.text ?? "");
+    const prefix = before ?? decoded(notes.length === 2 ? notes[0] : undefined);
+    const suffix = after ?? decoded(notes.at(-1));
+    const next = prefix ? [prefix, suffix] : suffix ? [suffix] : [];
+    attrs.raw = latexCitationSource(attrs.raw, { name: attrs.name, notes: next });
+  };
+  /** Add reference / remove reference. */
+  const setKeys = (attrs: Record<string, any>, keys: string[]) => {
+    attrs.raw = latexInlineCommandSource(attrs.name, keys.join(","), "", attrs.raw);
+    attrs.argument = latexCitationParts(attrs.raw)!.argument;
+  };
+
+  it("changes only the page note and keeps the star, gaps and other note", () => {
+    for (const [before, after] of [
+      ["Beta \\citep*[see][p. 2]{key}.", "Beta \\citep*[see][p. 3]{key}."],
+      ["Beta \\citep* [see--also] [p. 2] {key}.", "Beta \\citep* [see--also] [p. 3] {key}."],
+      ["Beta \\citep*[see][p.~2]{key}.", "Beta \\citep*[see][p.~3]{key}."],
+    ]) {
+      const page = before!.includes("~") ? "p.\u00a03" : "p. 3";
+      expect(citationEdit(before!, (attrs) => applyNotes(attrs, null, page))).toBe(
+        document(after!, natbib),
+      );
+    }
+  });
+
+  it("adds or removes a prenote without touching the rest", () => {
+    expect(
+      citationEdit("Beta \\citep* [see] [p. 2] {key}.", (attrs) => applyNotes(attrs, "", null)),
+    ).toBe(document("Beta \\citep* [p. 2] {key}.", natbib));
+    expect(
+      citationEdit("Beta \\citep* [p. 2] {key}.", (attrs) => applyNotes(attrs, "see", null)),
+    ).toBe(document("Beta \\citep* [see][p. 2] {key}.", natbib));
+    expect(citationEdit("Beta \\citep* [p. 2] {key}.", (attrs) => applyNotes(attrs, "", ""))).toBe(
+      document("Beta \\citep* {key}.", natbib),
+    );
+  });
+
+  it("changes the form and keeps the notes and keys as written", () => {
+    expect(
+      citationEdit("Beta \\citep [see--also][p. 2]{a, b}.", (attrs) => {
+        attrs.raw = latexCitationSource(attrs.raw, {
+          name: "citet",
+          notes: latexCitationParts(attrs.raw)!.notes,
+        });
+        attrs.name = "citet";
+      }),
+    ).toBe(document("Beta \\citet [see--also][p. 2]{a, b}.", natbib));
+  });
+
+  it("adds and removes keys with the existing separator", () => {
+    expect(citationEdit("Beta \\citep*{a, b}.", (attrs) => setKeys(attrs, ["a", "b", "c"]))).toBe(
+      document("Beta \\citep*{a, b, c}.", natbib),
+    );
+    expect(citationEdit("Beta \\citep*{a, b, c}.", (attrs) => setKeys(attrs, ["a", "c"]))).toBe(
+      document("Beta \\citep*{a, c}.", natbib),
+    );
+    expect(citationEdit("Beta \\citep*{a, b}.", (attrs) => setKeys(attrs, ["a"]))).toBe(
+      document("Beta \\citep*{a}.", natbib),
+    );
+  });
+});
+
+describe("reference targets", () => {
+  const preamble = "\\usepackage{hyperref}\n\\usepackage{cleveref}";
+  const retarget = (body: string, target: string) =>
+    edit(document(body, preamble), (block) => {
+      const attrs = nodes(block).find((node) => node.type === "latexInlineCommand")!.attrs!;
+      expect(latexReferenceRetargetable(attrs.raw)).toBe(true);
+      attrs.argument = target;
+      attrs.raw = latexInlineCommandSource(attrs.name, target, attrs.linkText ?? "", attrs.raw);
+    });
+
+  it("replaces only the key of a single-target reference", () => {
+    expect(retarget("Beta \\cref  {a}.\n\n\\section{C}\\label{c}", "c")).toBe(
+      document("Beta \\cref  {c}.\n\n\\section{C}\\label{c}", preamble),
+    );
+    expect(retarget("Beta \\ref{a}.", "c")).toBe(document("Beta \\ref{c}.", preamble));
+  });
+
+  it("keeps a reference with several targets or a comment protected", () => {
+    for (const reference of ["\\cref{a%secret\n,b}", "\\cref{a,b}", "\\cref{a, b}"]) {
+      const source = document(`Beta ${reference}.\n\n\\section{C}\\label{c}`, preamble);
+      const atom = nodes(firstBlock(source)).find((node) => node.type === "latexInlineCommand");
+      expect(atom?.attrs?.raw).toBe(reference);
+      expect(latexReferenceRetargetable(reference)).toBe(false);
+      expect(
+        edit(source, (block) => {
+          block.content![0]!.text = "BetaX ";
+        }),
+      ).toBe(document(`BetaX ${reference}.\n\n\\section{C}\\label{c}`, preamble));
+    }
   });
 });
 

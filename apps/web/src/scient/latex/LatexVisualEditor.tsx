@@ -391,6 +391,9 @@ import {
   escapeText,
   latexInlineCommandSource,
   latexCitationParts,
+  latexCitationSource,
+  latexReferenceRetargetable,
+  LATEX_REFERENCE_COMMANDS,
   metadataText,
   latexTableInlineContent,
   latexVisualLayoutProfile,
@@ -1703,20 +1706,7 @@ function LatexMathView({
 }
 
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
-  if (
-    ![
-      "eqref",
-      "ref",
-      "subref",
-      "pageref",
-      "autoref",
-      "cref",
-      "Cref",
-      "hyperref",
-      "hyperlink",
-    ].includes(name)
-  )
-    return null;
+  if (!LATEX_REFERENCE_COMMANDS.has(name)) return null;
   const references = latexEquationReferencesKey.getState(state);
   const target =
     (name === "hyperlink"
@@ -1759,19 +1749,7 @@ function LatexInlineCommandView({
     },
   );
   const equationReference = useLatexReferenceState(
-    [
-      "eqref",
-      "ref",
-      "subref",
-      "autoref",
-      "cref",
-      "Cref",
-      "hyperref",
-      "hyperlink",
-      "pageref",
-    ].includes(name)
-      ? referenceEditor
-      : null,
+    LATEX_REFERENCE_COMMANDS.has(name) ? referenceEditor : null,
     (current) => {
       const target = current && inlineReferenceTarget(current.state, name, argument);
       // Moving a target while typing does not change its printed reference.
@@ -1831,17 +1809,7 @@ function LatexInlineCommandView({
   const linkPlain = metadataText(linkText);
   const isLink = ["href", "url", "hyperref", "hyperlink"].includes(name);
   const isExternalLink = name === "href" || name === "url";
-  const isCrossReference = [
-    "eqref",
-    "ref",
-    "subref",
-    "pageref",
-    "autoref",
-    "cref",
-    "Cref",
-    "hyperref",
-    "hyperlink",
-  ].includes(name);
+  const isCrossReference = LATEX_REFERENCE_COMMANDS.has(name);
   const hasLinkText = ["href", "hyperref", "hyperlink", "hypertarget"].includes(name);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for outside pointerdown on the owner document while footnote text editing is open
   useEffect(() => {
@@ -2359,12 +2327,14 @@ function LatexInlineCommandView({
           <LatexCitationControls
             command={name}
             notes={citation.notes}
-            onPresentation={(command, notes) =>
-              updateAttributes({
+            onPresentation={(command, notes) => {
+              // Only the changed form or note is written; the rest stays as typed.
+              const raw = latexCitationSource(String(node.attrs.raw ?? ""), {
                 name: command,
-                raw: `\\${command}${notes.map((note) => `[${note}]`).join("")}{${argument}}`,
-              })
-            }
+                notes,
+              });
+              if (raw !== null) updateAttributes({ name: command, raw });
+            }}
             keys={argument
               .split(",")
               .map((key) => key.trim())
@@ -2373,15 +2343,16 @@ function LatexInlineCommandView({
             disabled={!editable}
             onOpen={referenceManager?.open}
             onKeys={(keys) => {
-              const argument = keys.join(",");
+              const raw = latexInlineCommandSource(
+                name,
+                keys.join(","),
+                linkText,
+                String(node.attrs.raw ?? ""),
+              );
+              // The argument keeps the source's separators, as the source does.
               updateAttributes({
-                argument,
-                raw: latexInlineCommandSource(
-                  name,
-                  argument,
-                  linkText,
-                  String(node.attrs.raw ?? ""),
-                ),
+                argument: latexCitationParts(raw)?.argument ?? keys.join(","),
+                raw,
               });
             }}
           />
@@ -2391,7 +2362,7 @@ function LatexInlineCommandView({
             editor={referenceEditor}
             command={name}
             value={argument}
-            disabled={!editable}
+            disabled={!editable || !latexReferenceRetargetable(String(node.attrs.raw ?? ""))}
             onChange={(argument) =>
               updateAttributes({
                 argument,

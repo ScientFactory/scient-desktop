@@ -5170,17 +5170,19 @@ export function latexCitationParts(source: string) {
   // natbib and biblatex forms, starred or not. Both packages give \cite a
   // prenote and a postnote; plain LaTeX reads one note, kept verbatim either way.
   const command =
-    /^\\(cite|citep|citet|citealp|citealt|citenum|parencite|textcite|autocite|footcite|citeauthor|citeyear)\b\*?\s*/u.exec(
+    /^\\(cite|citep|citet|citealp|citealt|citenum|parencite|textcite|autocite|footcite|citeauthor|citeyear)\b(\*?)\s*/u.exec(
       source,
     );
   if (!command) return null;
   let cursor = command[0].length;
   const notes: string[] = [];
+  const noteRanges: OptionalArgumentRange[] = [];
   while (source[cursor] === "[") {
     if (notes.length >= 2) return null;
     const optional = optionalArgumentRange(source, cursor);
     if (!optional || metadataText(optional.source) === null) return null;
     notes.push(optional.source);
+    noteRanges.push(optional);
     cursor = optional.end;
     cursor += /^[\t\r\n ]*/u.exec(source.slice(cursor))![0].length;
   }
@@ -5188,11 +5190,169 @@ export function latexCitationParts(source: string) {
   if (!argument || /[{}\\%]/u.test(argument.source)) return null;
   return {
     name: command[1]!,
+    /** End of the command word and its star, before any gap. */
+    commandEnd: 1 + command[1]!.length + command[2]!.length,
     argument: argument.source,
+    argumentFrom: argument.from,
     notes,
+    noteRanges,
     prefix: source.slice(0, argument.from - 1),
     end: argument.next,
   };
+}
+
+/** Keys with their source spans inside a citation's key argument. */
+function citationKeySpans(argument: string): { key: string; from: number; to: number }[] {
+  const spans: { key: string; from: number; to: number }[] = [];
+  let at = 0;
+  for (const part of argument.split(",")) {
+    const key = part.trim();
+    const from = at + part.length - part.trimStart().length;
+    if (key) spans.push({ key, from, to: from + key.length });
+    at += part.length + 1;
+  }
+  return spans;
+}
+
+/**
+ * The citation's key argument after the person adds or removes keys. Existing
+ * keys and their separators keep their spelling; a new key copies the last
+ * separator. Null for any other change, such as a new order.
+ */
+function patchedCitationKeys(argument: string, keys: readonly string[]): string | null {
+  const spans = citationKeySpans(argument);
+  const old = spans.map((span) => span.key);
+  if (old.join(",") === keys.join(",")) return argument;
+  const kept = spans.filter((span) => keys.includes(span.key));
+  const added = keys.slice(kept.length);
+  if (
+    kept.map((span) => span.key).join(",") !== keys.slice(0, kept.length).join(",") ||
+    added.some((key) => old.includes(key))
+  )
+    return null;
+  let result = argument;
+  // Remove each dropped key with one separator, from the end so offsets hold.
+  for (const [index, span] of [...spans.entries()].toReversed()) {
+    if (kept.includes(span)) continue;
+    const following = spans[index + 1];
+    const previous = spans[index - 1];
+    const [from, to] = following
+      ? [span.from, following.from]
+      : previous
+        ? [previous.to, span.to]
+        : [span.from, span.to];
+    result = result.slice(0, from) + result.slice(to);
+  }
+  if (!added.length) return result;
+  const last = kept.at(-1);
+  if (!last) return added.join(",");
+  const lastIndex = spans.indexOf(last);
+  const separator = lastIndex > 0 ? argument.slice(spans[lastIndex - 1]!.to, last.from) : ",";
+  const end = citationKeySpans(result).at(-1)!.to;
+  return result.slice(0, end) + added.map((key) => separator + key).join("") + result.slice(end);
+}
+
+/**
+ * A citation after its form, notes or keys change. Only what changed is
+ * written: the star, the gaps between arguments, the spelling of unchanged
+ * notes and the separators between keys stay as they were. Notes are in the
+ * citation's own order (postnote alone, or prenote then postnote).
+ */
+export function latexCitationSource(
+  raw: string,
+  next: { name?: string; notes?: readonly string[]; keys?: readonly string[] },
+): string | null {
+  const citation = latexCitationParts(raw);
+  if (!citation) return null;
+  const patches: { from: number; to: number; value: string }[] = [];
+  if (next.name !== undefined && next.name !== citation.name)
+    // The form menu offers unstarred commands; a new form is that command.
+    patches.push({ from: 0, to: citation.commandEnd, value: `\\${next.name}` });
+  if (next.notes) {
+    const notes = next.notes;
+    const ranges = citation.noteRanges;
+    // Pair from the end: one note is a postnote, two are prenote and postnote.
+    const paired = Math.min(notes.length, ranges.length);
+    for (let index = 1; index <= paired; index++) {
+      const range = ranges.at(-index)!;
+      const value = notes.at(-index)!;
+      if (value === range.source || metadataText(value) === metadataText(range.source)) continue;
+      const text = metadataText(value);
+      patches.push({
+        from: range.from,
+        to: range.to,
+        value:
+          text !== null && !/[[\]]/u.test(text)
+            ? patchedPlainFieldSource(range.source, text)
+            : value,
+      });
+    }
+    if (ranges.length > notes.length) {
+      // Removed notes are the leading ones; take each with the gap after it.
+      const removed = ranges.slice(0, ranges.length - notes.length);
+      const following = ranges[removed.length];
+      patches.push({
+        from: removed[0]!.from - 1,
+        to: following ? following.from - 1 : citation.argumentFrom - 1,
+        value: "",
+      });
+    } else if (notes.length > ranges.length) {
+      const at = ranges[0] ? ranges[0].from - 1 : citation.argumentFrom - 1;
+      patches.push({
+        from: at,
+        to: at,
+        value: notes
+          .slice(0, notes.length - ranges.length)
+          .map((note) => `[${note}]`)
+          .join(""),
+      });
+    }
+  }
+  if (next.keys) {
+    const keys = patchedCitationKeys(citation.argument, next.keys);
+    if (keys === null) return null;
+    if (keys !== citation.argument)
+      patches.push({
+        from: citation.argumentFrom,
+        to: citation.argumentFrom + citation.argument.length,
+        value: keys,
+      });
+  }
+  return applyPatches(raw.slice(0, citation.end), patches) + raw.slice(citation.end);
+}
+
+/** Commands whose argument names a label the person can choose in Visual. */
+export const LATEX_REFERENCE_COMMANDS: ReadonlySet<string> = new Set([
+  "eqref",
+  "ref",
+  "subref",
+  "pageref",
+  "autoref",
+  "cref",
+  "Cref",
+  "hyperref",
+  "hyperlink",
+]);
+
+/**
+ * A reference Visual can retarget: its argument is one literal key with a
+ * known span. A list of targets or a comment in the argument stays protected.
+ */
+export function latexReferenceRetargetable(raw: string): boolean {
+  const name = /^\\([A-Za-z]+)/u.exec(raw)?.[1];
+  if (!name || !LATEX_REFERENCE_COMMANDS.has(name)) return false;
+  const range = referenceArgumentRange(raw, name);
+  return range !== null && /^[^\s,%{}\\[\]]+$/u.test(raw.slice(range.from, range.to));
+}
+
+function referenceArgumentRange(raw: string, name: string): { from: number; to: number } | null {
+  const at = 1 + name.length;
+  if (name === "hyperref") {
+    const option = optionalArgumentRange(raw, at);
+    return option ? { from: option.from, to: option.to } : null;
+  }
+  const argument = requiredArgument(raw, at);
+  return argument ? { from: argument.from, to: argument.to } : null;
 }
 
 export function latexInlineCommandSource(
@@ -5215,7 +5375,40 @@ export function latexInlineCommandSource(
   const citation = latexCitationParts(raw);
   if (citation?.name === name) {
     if (citation.argument === argument) return raw.slice(0, citation.end);
-    return `${citation.prefix}{${argument}}`;
+    const keys = argument
+      .split(",")
+      .map((key) => key.trim())
+      .filter(Boolean);
+    return (
+      latexCitationSource(raw, { keys }) ??
+      raw.slice(0, citation.argumentFrom) +
+        argument +
+        raw.slice(citation.argumentFrom + citation.argument.length, citation.end)
+    );
+  }
+  if (
+    LATEX_REFERENCE_COMMANDS.has(name) &&
+    /^\\([A-Za-z]+)/u.exec(raw)?.[1] === name &&
+    latexReferenceRetargetable(raw)
+  ) {
+    // A new target replaces only the key (and changed link text); the
+    // command's spacing and unchanged text stay.
+    const range = referenceArgumentRange(raw, name)!;
+    const link = ["hyperref", "hyperlink"].includes(name)
+      ? requiredArgument(raw, range.to + 1)
+      : null;
+    if (!["hyperref", "hyperlink"].includes(name) || link) {
+      const patches = [
+        ...(raw.slice(range.from, range.to) === argument
+          ? []
+          : [{ from: range.from, to: range.to, value: argument }]),
+        ...(link && link.source !== linkText
+          ? [{ from: link.from, to: link.to, value: linkText }]
+          : []),
+      ];
+      const end = link?.next ?? range.to + 1;
+      return applyPatches(raw.slice(0, end), patches) + raw.slice(end);
+    }
   }
   const note = latexNoteSource(raw, 0);
   if (note?.name === name && note.end === raw.length && name !== "footnote") {
