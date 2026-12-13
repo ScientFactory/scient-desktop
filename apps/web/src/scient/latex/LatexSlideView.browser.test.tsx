@@ -369,11 +369,13 @@ it("keeps typing over a wrapper's last letters inside the wrapper", async () => 
       .run();
     await userEvent.keyboard(typed);
     const replaced = input.replace(`{AX}`, `{${"AX".slice(0, 2 - selected.length)}${typed}}`);
-    await expect.poll(() => source, wrapper).toBe(replaced);
+    await expect.poll(() => source, { message: wrapper }).toBe(replaced);
     // Typing after the wrapper stays outside it.
     editor.chain().focus().setTextSelection(textRange(editor, " tail").from).run();
     await userEvent.keyboard("Q");
-    await expect.poll(() => source, wrapper).toBe(replaced.replace("} tail", "}Q tail"));
+    await expect
+      .poll(() => source, { message: wrapper })
+      .toBe(replaced.replace("} tail", "}Q tail"));
   }
 });
 
