@@ -4435,7 +4435,7 @@ function parseScientificStructure(
   const ranges = scientificSourceRanges(source, setup);
   if (!ranges) return null;
   const body = projectLatexVisualDocument(source.slice(ranges.from, ranges.to), depth + 1, setup);
-  if (body.rawBlocks > 0 || !supportedScientificMath(body.content, setup)) return null;
+  if (body.rawBlocks > 0) return null;
   return {
     type: "latexScientific",
     attrs: {
@@ -4444,8 +4444,52 @@ function parseScientificStructure(
       titleSource: ranges.titleRange?.source ?? null,
       raw: source,
     },
-    content: body.content.content ?? [{ type: "paragraph" }],
+    content: lockUnsupportedMath(body.content.content ?? [{ type: "paragraph" }], setup),
   };
+}
+
+/**
+ * A statement formula using a command outside the editor's set renders as usual but is locked:
+ * only Source changes it, and the rest of the statement stays editable.
+ */
+function lockUnsupportedMath(nodes: JSONContent[], setup: LatexVisualSetup): JSONContent[] {
+  return nodes.map((node) =>
+    (node.type === "latexInlineMath" || node.type === "latexDisplayMath") &&
+    !supportedScientificMath(node, setup)
+      ? { ...node, attrs: { ...node.attrs, locked: true } }
+      : node.content
+        ? { ...node, content: lockUnsupportedMath(node.content, setup) }
+        : node,
+  );
+}
+
+function lockedMathTex(nodes: readonly JSONContent[]): string[] {
+  return nodes.flatMap((node) =>
+    node.attrs?.locked === true
+      ? [String(node.attrs.tex ?? "")]
+      : lockedMathTex(node.content ?? []),
+  );
+}
+
+/** Locked formulas may be removed but never changed: each one left must match one in order. */
+function keepsLockedMath(before: readonly JSONContent[], after: readonly JSONContent[]): boolean {
+  const original = lockedMathTex(before);
+  let at = 0;
+  return lockedMathTex(after).every((tex) => {
+    while (at < original.length && original[at] !== tex) at++;
+    return at++ < original.length;
+  });
+}
+
+/** The statement body as its own projection gives it, before formulas are locked. */
+function withoutMathLocks(nodes: readonly JSONContent[]): JSONContent[] {
+  return nodes.map((node) => {
+    if (node.attrs?.locked === true) {
+      const { locked: _locked, ...attrs } = node.attrs;
+      return { ...node, attrs };
+    }
+    return node.content ? { ...node, content: withoutMathLocks(node.content) } : node;
+  });
 }
 
 /** Definitions inside a TeX environment/group do not change later source blocks. */
@@ -7598,13 +7642,14 @@ function patchScientificStructure(
     (setup.declarations.environments.get(environment)?.kind === "quote" && title !== "")
   )
     return null;
+  if (!keepsLockedMath(block.node.content ?? [], next.content ?? [])) return null;
   const originalBody = block.source.slice(ranges.from, ranges.to);
   const body = applyLatexVisualDocumentChange(
     originalBody,
     projectLatexVisualDocument(originalBody, 0, setup),
     {
       type: "doc",
-      content: next.content ?? [],
+      content: withoutMathLocks(next.content ?? []),
     },
     { rootSource, setupSource: rootSource, allowRootUpdates: true },
   );

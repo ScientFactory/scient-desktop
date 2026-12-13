@@ -640,8 +640,8 @@ function LatexMathView({
   );
   const controls = useRef<ActiveMathEditor | null>(null);
   const display = node.type.name === "latexDisplayMath";
-  // A locked display is drawn like any other but only Source can change it.
-  const editable = useEditorEditable(editor) && !node.attrs.lockedSource;
+  // A locked formula is drawn like any other but only Source can change it.
+  const editable = useEditorEditable(editor) && !node.attrs.lockedSource && !node.attrs.locked;
   const mathField = useRef<LatexMathFieldHandle>(null);
   const sourceEditor = useRef<HTMLTextAreaElement>(null);
   const activationId = useId();
@@ -4889,7 +4889,11 @@ const LatexInlineMath = Node.create<MathReadingNodeOptions>({
     return { readingContext: null };
   },
   addAttributes() {
-    return { tex: { default: "" }, wrapper: { default: "paren" } };
+    return {
+      tex: { default: "" },
+      wrapper: { default: "paren" },
+      locked: { default: null, rendered: false },
+    };
   },
   parseHTML() {
     return [{ tag: "span[data-latex-inline-math]" }];
@@ -4924,6 +4928,7 @@ const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
       numbering: { default: null, rendered: false },
       numberingSource: { default: null, rendered: false },
       lockedSource: { default: null, rendered: false },
+      locked: { default: null, rendered: false },
     };
   },
   parseHTML() {

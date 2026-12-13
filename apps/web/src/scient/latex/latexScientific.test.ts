@@ -61,11 +61,13 @@ describe("scientific block prose and math", () => {
       attrs: { raw },
     });
   });
-  it("keeps exact source for unsupported math", () => {
+  it("locks only the formula that uses unsupported math", () => {
     const raw = "\\begin{theorem}\nText $\\custom{u}$.\n\\end{theorem}";
-    expect(projectLatexVisualDocument(raw).blocks[0]!.node).toMatchObject({
-      type: "latexRawBlock",
-      attrs: { raw },
+    const node = projectLatexVisualDocument(raw).blocks[0]!.node;
+    expect(node.type).toBe("latexScientific");
+    expect(find(node, (child) => child.type === "latexInlineMath")?.attrs).toMatchObject({
+      tex: "\\custom{u}",
+      locked: true,
     });
   });
 });

@@ -1,0 +1,137 @@
+/**
+ * Maths inside theorems and proofs: a formula outside the editor's maths set no longer turns the
+ * whole statement into raw source. Only that formula is locked; the statement stays editable.
+ */
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+const r = String.raw;
+const document = (body: string) => `\\documentclass{article}
+\\usepackage{amsmath,amsthm,bbm}
+\\newtheorem{theorem}{Theorem}
+\\newtheorem{lemma}[theorem]{Lemma}
+\\newtheorem*{remark*}{Remark}
+\\begin{document}
+${body}
+\\end{document}
+`;
+
+function all(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(all)];
+}
+
+function edited(source: string, action: (nodes: JSONContent[]) => void) {
+  const projection = projectLatexVisualDocument(source);
+  const content = structuredClone(projection.content) as JSONContent;
+  action(all(content));
+  const changed = applyLatexVisualDocumentChange(source, projection, content, {});
+  if (changed)
+    expect(applyDocumentSourcePatches(source, changed.edit.patches)).toBe(changed.source);
+  return changed?.source ?? null;
+}
+
+const text = (nodes: JSONContent[], start: string) =>
+  nodes.find((node) => node.text?.startsWith(start) === true)!;
+
+const statements = r`\begin{lemma}[Indicator]\label{lem:ind}
+Let $\mathbbm{1}_A$ be the indicator of $A \subseteq X$. Then
+\[
+  \mathbb{E}\,\mathbbm{1}_A = \mu(A).
+\]
+\end{lemma}
+
+\begin{proof}
+Write $\mathbbm{1}_A(x) = 1$ for $x \in A$ and
+\begin{equation}\label{eq:int}
+  \int_X f \, d\mu = 0.
+\end{equation}
+\end{proof}
+
+\begin{remark*}
+Here $\smashoperator{\sum_{i \in I}} a_i$ is finite.
+\end{remark*}
+
+A closing paragraph.`;
+
+describe("maths inside statements", () => {
+  const source = document(statements);
+
+  it("opens every statement without raw source and locks only the unsupported formulas", () => {
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.content.content!.map((node) => node.type)).toEqual([
+      "latexScientific",
+      "latexScientific",
+      "latexScientific",
+      "paragraph",
+    ]);
+    const math = all(projection.content).filter((node) => /Math$/u.test(node.type ?? ""));
+    expect(math.map((node) => [node.attrs?.tex, node.attrs?.locked === true])).toEqual([
+      [r`\mathbbm{1}_A`, true],
+      [r`A \subseteq X`, false],
+      [r`\mathbb{E}\,\mathbbm{1}_A = \mu(A).`, true],
+      [r`\mathbbm{1}_A(x) = 1`, true],
+      [r`x \in A`, false],
+      [r`\int_X f \, d\mu = 0.`, false],
+      [r`\smashoperator{\sum_{i \in I}} a_i`, true],
+    ]);
+  });
+
+  it("saves an unchanged document byte for byte", () => {
+    expect(edited(source, () => {})).toBe(source);
+  });
+
+  it("edits prose beside a locked formula and changes only those bytes", () => {
+    expect(
+      edited(source, (nodes) => {
+        const words = text(nodes, " be the indicator");
+        words.text = words.text!.replace("indicator", "characteristic function");
+      }),
+    ).toBe(source.replace("be the indicator", "be the characteristic function"));
+    expect(
+      edited(source, (nodes) => {
+        const words = text(nodes, " is finite");
+        words.text = " is bounded.";
+      }),
+    ).toBe(source.replace("is finite.", "is bounded."));
+  });
+
+  it("edits a supported formula in the same statement narrowly", () => {
+    expect(
+      edited(source, (nodes) => {
+        nodes.find((node) => node.attrs?.tex === r`x \in A`)!.attrs!.tex = r`x \notin A`;
+      }),
+    ).toBe(source.replace(r`$x \in A$`, r`$x \notin A$`));
+  });
+
+  it("leaves every statement byte for byte when a neighbouring paragraph changes", () => {
+    expect(
+      edited(source, (nodes) => {
+        text(nodes, "A closing").text = "A final paragraph.";
+      }),
+    ).toBe(source.replace("A closing paragraph.", "A final paragraph."));
+  });
+
+  it("refuses a change to a locked formula but allows removing it", () => {
+    expect(
+      edited(source, (nodes) => {
+        nodes.find((node) => node.attrs?.locked === true)!.attrs!.tex = r`\mathbbm{1}_B`;
+      }),
+    ).toBeNull();
+    expect(
+      edited(source, (nodes) => {
+        const paragraph = nodes.find((node) =>
+          node.content?.some((child) => child.attrs?.tex === r`\smashoperator{\sum_{i \in I}} a_i`),
+        )!;
+        paragraph.content = [{ type: "text", text: "Here the sum is finite." }];
+      }),
+    ).toBe(
+      source.replace(
+        r`Here $\smashoperator{\sum_{i \in I}} a_i$ is finite.`,
+        "Here the sum is finite.",
+      ),
+    );
+  });
+});
