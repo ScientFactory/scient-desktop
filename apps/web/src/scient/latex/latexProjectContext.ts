@@ -35,12 +35,23 @@ export interface VisualProjectContext {
   readonly owned: readonly string[];
   /**
    * A package or class loaded, or the main document a subfile is read with, may change how
-   * TeX finds inputs: it could not be read, it reads files of its own, or it shows a sign.
+   * TeX finds inputs: it could not be read, or it or a file it reads sets the search path or
+   * changes an include command.
    */
   readonly changesIncludes: boolean;
+  /** Project files the local packages read themselves, at any depth. */
+  readonly packageInputs: readonly string[];
+  /**
+   * Names those packages build at run time, as their literal pieces in order, a bare extension
+   * left out. One with no piece left names no file Visual can tell.
+   */
+  readonly builtPackageInputs: readonly (readonly string[])[];
 }
 
 const PACKAGE_LIMIT = 64;
+// A file a package reads itself: the name braced, quoted or bare, or an import's two parts.
+const PACKAGE_INPUT =
+  /\\(?:sub)?(?:import|inputfrom|includefrom)\*?\s*\{([^{}]*)\}\s*\{([^{}]*)\}|\\(?:input|include|subfile|subfileinclude|InputIfFileExists|@input|@iinput|@@input)(?![A-Za-z@])\s*(?:\{([^{}]*)\}|"([^"]*)"|([^\s{}"%]+))/gu;
 const LOADS = new Set(["usepackage", "RequirePackage", "LoadClass", "documentclass"]);
 
 // How a class built on exam prints points, labels and answers; some take no argument.
@@ -418,6 +429,8 @@ export function visualProjectContext(
       absent: [],
       owned: [],
       changesIncludes: false,
+      packageInputs: [],
+      builtPackageInputs: [],
     };
   const preambleEnd = latexPreambleEnd(document.source);
   const rootDirectory = latexPathDirectory(root);
@@ -491,6 +504,40 @@ export function visualProjectContext(
   // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
   // counters. A package that changes one of them later invalidates it.
   const declared = new Set<string>();
+  const packageInputs = new Set<string>();
+  const builtPackageInputs: string[][] = [];
+  /**
+   * Read a local package, or a project file one reads, for what it does to inputs: a search
+   * path or a changed include command makes the project not plain. The files it reads itself
+   * are read the same way; a name outside the project is like an installed package's.
+   */
+  const inspect = (path: string) => {
+    const scan = assembleVisualProject(path, files, { locked: true });
+    if (scan.changesIncludes || scan.errors.length > 0) changesIncludes = true;
+    const text = maskLatexSource(files.get(path)!.contents, { literals: true });
+    for (const match of text.matchAll(PACKAGE_INPUT)) {
+      const name = (
+        match[1] !== undefined ? `${match[1]}${match[2]}` : (match[3] ?? match[4] ?? match[5])!
+      ).trim();
+      if (/[\\#]/u.test(name)) {
+        const pieces = name
+          .split(/\\[A-Za-z@]+|\\.|#+\d?/u)
+          .filter((piece) => piece && !/^\.[A-Za-z0-9_.]+$/u.test(piece));
+        if (pieces.length) builtPackageInputs.push(pieces);
+        continue;
+      }
+      const names = /\.[A-Za-z0-9_]{1,8}$/u.test(name)
+        ? [name, `${name}.tex`]
+        : [`${name}.tex`, name];
+      const found = find(
+        directories.flatMap((base) => names.map((item) => resolveLatexPath(base, item))),
+      );
+      if (found === null || packageInputs.has(found) || packages.has(found)) continue;
+      packageInputs.add(found);
+      paths.add(found);
+      inspect(found);
+    }
+  };
   const loadIn =
     (owner: boolean): LoadAt =>
     (command, names, certain) => {
@@ -517,9 +564,7 @@ export function visualProjectContext(
         packages.add(path);
         if (owner && certain) owned.add(path);
         // Read for what it does to inputs, then for what it declares.
-        const scan = assembleVisualProject(path, files, { locked: true });
-        if (scan.changesIncludes || scan.incomplete || scan.errors.length > 0)
-          changesIncludes = true;
+        inspect(path);
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
         // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`. One
         // loaded only maybe declares nothing for certain.
@@ -545,6 +590,8 @@ export function visualProjectContext(
     absent: [...absent].filter((path) => !own.has(path)),
     owned: [...owned],
     changesIncludes,
+    packageInputs: [...packageInputs],
+    builtPackageInputs,
   };
 }
 
@@ -567,17 +614,45 @@ export function assembleLatexProject(
     ...(options.absent ? { absent: options.absent } : {}),
     ...(options.unreadable ? { unreadable: options.unreadable } : {}),
   };
-  const read = (locked: boolean): VisualProject => {
-    const document = assembleVisualProject(root, files, { ...options, locked });
+  const read = (locked: boolean, held?: (path: string) => boolean): VisualProject => {
+    const document = assembleVisualProject(root, files, {
+      ...options,
+      locked,
+      ...(held ? { held } : {}),
+    });
     return { document, context: visualProjectContext(root, document, files, context) };
   };
-  const plain = read(false);
-  if (!plain.document.changesIncludes && !plain.context.changesIncludes) return plain;
+  let plain = read(false);
+  // A file a package also reads has two owners: its include stays in place.
+  const named = new Set(plain.context.packageInputs);
+  const built = plain.context.builtPackageInputs;
+  const held = (path: string) =>
+    named.has(path) ||
+    built.some((pieces) => {
+      let at = 0;
+      for (const piece of pieces) {
+        const found = path.indexOf(piece, at);
+        if (found < 0) return false;
+        at = found + piece.length;
+      }
+      return true;
+    });
+  if (
+    plain.document.spans.some((span) => span.path !== null && span.path !== root && held(span.path))
+  )
+    plain = read(false, held);
+  const changed = plain.document.changesIncludes || plain.context.changesIncludes;
+  if (!changed) return plain;
   const locked = read(true);
   const wasRead = (paths: readonly string[]) => paths.filter((path) => files.has(path));
   const paths = new Set([...locked.document.paths, ...wasRead(plain.document.paths)]);
   return {
-    document: { ...locked.document, paths: [...paths], incomplete: true, changesIncludes: true },
+    document: {
+      ...locked.document,
+      paths: [...paths],
+      incomplete: true,
+      changesIncludes: changed,
+    },
     context: {
       ...locked.context,
       paths: [...new Set([...locked.context.paths, ...wasRead(plain.context.paths)])].filter(

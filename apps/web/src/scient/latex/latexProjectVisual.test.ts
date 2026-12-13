@@ -1099,21 +1099,23 @@ describe("include resolution as TeX reads it", () => {
     }
   });
 
-  it("marks inputs it does not follow as unknown: a loop body and a package's own input", () => {
-    for (const [main, extra] of [
-      [document("\\loop\\input{a}\\iffalse\\repeat"), {}],
-      [
-        document("Body.").replace("\\begin", "\\usepackage{notes}\n\\begin"),
-        { "notes.sty": "\\input{a}\n" },
-      ],
-    ] as const) {
-      const map = files({ "main.tex": main, "a.tex": "Start.\n", ...extra });
-      const { document: assembled } = assembleLatexProject("main.tex", map, {
-        absent: absentUnless(map),
-      });
-      expect(assembled.paths).toEqual(["main.tex"]);
-      expect(assembled.incomplete).toBe(true);
-    }
+  it("marks a loop body's inputs as unknown and reads a package's own input as the package's", () => {
+    const map = files({
+      "main.tex": document("\\loop\\input{a}\\iffalse\\repeat"),
+      "a.tex": "Start.\n",
+    });
+    const looped = assembleLatexProject("main.tex", map, { absent: absentUnless(map) }).document;
+    expect(looped.paths).toEqual(["main.tex"]);
+    expect(looped.incomplete).toBe(true);
+    const own = files({
+      "main.tex": document("Body.").replace("\\begin", "\\usepackage{notes}\n\\begin"),
+      "notes.sty": "\\input{a}\n",
+      "a.tex": "Start.\n",
+    });
+    const read = assembleLatexProject("main.tex", own, { absent: absentUnless(own) });
+    expect(read.document.paths).toEqual(["main.tex"]);
+    expect(read.context.packageInputs).toEqual(["a.tex"]);
+    expect(read.context.paths).toContain("a.tex");
   });
 
   it("locks the includes of a project that may read them otherwise: the re-check's probes", () => {
@@ -1233,6 +1235,16 @@ describe("include resolution as TeX reads it", () => {
       [article("\\includeonly{a}", "\\include{a}"), { "a.tex": "Intro.\n" }, "a.tex"],
       // A grouped include that names no file yet, like a bibliography before the first build.
       [article("", "{\\small\\input{main.bbl}}\n\\input{a}"), { "a.tex": "Intro.\n" }, null],
+      // A package that reads build outputs and installed files only.
+      [
+        article("\\usepackage{notes}", "\\input{a}"),
+        {
+          "notes.sty":
+            '\\InputIfFileExists{\\jobname.pre}{}{}\n\\input{glyphtounicode}\n\\@@input"\\AsyFile.tex"\\relax\n\\newcommand\\code{\\input{\\jobname.pyg}}\n',
+          "a.tex": "Intro.\n",
+        },
+        "a.tex",
+      ],
       [
         article("\\usepackage{subfiles}", "\\subfile{part}"),
         {
@@ -1260,6 +1272,16 @@ describe("include resolution as TeX reads it", () => {
         expect(assembled.paths).toEqual(["main.tex", followed]);
       }
     }
+    // A chapter a package reads too stays in place; the chapters after it are still followed.
+    const shared = opened("main.tex", {
+      "main.tex": article("\\usepackage{notes}", "\\input{a}\n\\input{b}"),
+      "notes.sty": "\\input{a}\n",
+      "a.tex": "Shared.\n",
+      "b.tex": "Intro.\n",
+    }).document;
+    expect(shared.source).toContain("\\input{a}");
+    expect(shared.source).toContain("Intro.");
+    expect(shared.spans.map((span) => span.path)).not.toContain("a.tex");
     // A literal search path opens as before: the document, with the include in place.
     const searched = opened("main.tex", {
       "main.tex": article(
