@@ -9151,22 +9151,27 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
         });
     } else {
       const start = include.index + "\\includegraphics[".length;
-      const key = /(^|,)([\t ]*)width[\t ]*=[\t ]*([^,]*?)[\t ]*(?=,|$)/u.exec(include[1]);
+      // The key is found in the masked options, which keep every offset; the value is the
+      // exact run of real bytes after it, and only spaces, line ends or a comment may
+      // follow it before the next comma, so a comment never moves.
+      const key = /(^|,)(\s*)width\s*=[\t ]*/u.exec(include[1]);
+      const valueFrom = key ? start + key.index + key[0].length : 0;
+      const value = key ? (/^[^\s,%\]]+/u.exec(raw.slice(valueFrom))?.[0] ?? "") : "";
+      const rest = key ? include[1].slice(valueFrom - start + value.length) : "";
+      if (key && (!value || !/^\s*(?:,|$)/u.test(rest))) return null;
       if (key && width) {
-        const valueFrom = start + key.index + key[0].length - key[3]!.length;
-        patches.push({ from: valueFrom, to: valueFrom + key[3]!.length, value: width });
+        patches.push({ from: valueFrom, to: valueFrom + value.length, value: width });
       } else if (key) {
-        // Drop the key with one separating comma.
-        const after = include[1].slice(key.index + key[0].length);
-        patches.push({
-          from: start + key.index,
-          to:
-            start +
-            key.index +
-            key[0].length +
-            (key[1] ? 0 : (/^,[\t ]*/u.exec(after)?.[0].length ?? 0)),
-          value: "",
-        });
+        // Drop the key with one separating comma, never a comment.
+        const after = include[1].slice(key.index + key[0].length + value.length);
+        const to =
+          start +
+          key.index +
+          key[0].length +
+          value.length +
+          (key[1] ? 0 : (/^,[\t ]*/u.exec(after)?.[0].length ?? 0));
+        if (raw.slice(start + key.index, to).includes("%")) return null;
+        patches.push({ from: start + key.index, to, value: "" });
       } else if (width)
         patches.push({
           from: start,

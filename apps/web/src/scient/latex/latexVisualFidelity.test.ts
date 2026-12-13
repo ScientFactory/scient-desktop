@@ -1515,6 +1515,33 @@ describe("figures whose caption has maths, references or citations", () => {
     ).toBeNull();
   });
 
+  it("changes only the width's own bytes when the image options hold a comment", () => {
+    // The re-check's probes: the comment moved after \end{figure}, or a second width appeared.
+    const after = document(
+      "\\begin{figure}\n\\includegraphics[width=2cm% keep this\n]{f}\n\\caption{\\mystery{x}}\n\\end{figure}",
+      graphicx,
+    );
+    const before = after.replace("[width=2cm% keep this\n]", "[% keep this\nwidth=2cm]");
+    for (const source of [after, before])
+      expect(
+        edit(source, (node) => {
+          node.attrs!.figureWidth = "3cm";
+        }),
+      ).toBe(source.replace("width=2cm", "width=3cm"));
+    // A value Visual cannot bound exactly is refused, and removing the key never cuts a comment.
+    const split = after.replace("width=2cm% keep this\n", "width=2\ncm");
+    expect(
+      edit(split, (node) => {
+        node.attrs!.figureWidth = "3cm";
+      }),
+    ).toBeNull();
+    expect(
+      edit(before, (node) => {
+        node.attrs!.figureWidth = "";
+      }),
+    ).toBeNull();
+  });
+
   it("keeps a figure with unknown material beside the image as source", () => {
     const source = document(figure("A $x$.", "\\mysterybox{y}"), graphicx);
     expect(firstBlock(source).type).toBe("latexRawBlock");
