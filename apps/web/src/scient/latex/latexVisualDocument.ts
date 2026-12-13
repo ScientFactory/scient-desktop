@@ -3446,23 +3446,30 @@ function parseBibliographyPreview(source: string): JSONContent | null {
   const closing = "\\end{thebibliography}";
   if (!opening || !source.endsWith(closing)) return null;
   const body = source.slice(opening[0].length, -closing.length);
-  if (/%/u.test(body)) return null;
-  const matches = [...body.matchAll(/\\bibitem\s*(?:\[([^[\]]*)\]\s*)?\{([^{}\\\s]+)\}/gu)];
+  // Comments are kept as written: they never hide an entry or start one.
+  const masked = maskLatexSource(body);
+  const matches = [...masked.matchAll(/\\bibitem\s*(?:\[([^[\]]*)\]\s*)?\{([^{}\\\s]+)\}/gu)];
   if (matches.length > 100) return null;
-  let editable = !body.slice(0, matches[0]?.index ?? body.length).trim();
-  const items = matches.map((match, index) => {
+  const firstEntry = matches[0]?.index ?? body.length;
+  const entries = matches.map((match, index) => {
+    const start = match.index + match[0].length;
     const end = matches[index + 1]?.index ?? body.length;
-    const raw = body.slice(match.index! + match[0].length, end).trim();
-    const inline = parseInline(raw);
-    if (
-      !inline ||
-      inline.some((node) => node.type !== "text" && node.type !== "hardBreak") ||
-      (match[1] !== undefined && metadataText(match[1]) === null)
-    )
-      editable = false;
+    const text = masked.slice(start, end);
+    // An entry's text: leading spacing and trailing spacing or comment lines stay as they are.
+    const from = start + text.length - text.trimStart().length;
+    const to = Math.max(from, start + text.trimEnd().length);
+    const raw = body.slice(from, to);
     return {
-      label: match[2]!,
+      key: match[2]!,
+      displayLabel: match[1] === undefined ? null : metadataText(match[1]),
       body: raw,
+      source: body.slice(match.index, end),
+      bodyFrom: from - match.index,
+      bodyTo: to - match.index,
+      // A comment inside an entry's text, or content its field cannot hold, keeps it locked.
+      editable:
+        latexInlineFieldContent(raw) !== null &&
+        (match[1] === undefined || metadataText(match[1]) !== null),
     };
   });
   return {
@@ -3470,22 +3477,30 @@ function parseBibliographyPreview(source: string): JSONContent | null {
     attrs: {
       kind: "bibliography",
       raw: source,
-      items,
+      items: entries.map((entry) => ({ label: entry.key, body: entry.body })),
       widestLabel: opening[1],
-      editable,
+      editable: !masked.slice(0, firstEntry).trim(),
       sourceMeta: {
         bibliographySource: true,
-        header:
-          source.slice(0, opening[0].length) + body.slice(0, matches[0]?.index ?? body.length),
-        entries: matches.map((match, index) => ({
-          key: match[2]!,
-          displayLabel: match[1] === undefined ? null : metadataText(match[1]),
-          body: items[index]!.body,
-          source: body.slice(match.index, matches[index + 1]?.index ?? body.length),
-        })),
+        header: source.slice(0, opening[0].length) + body.slice(0, firstEntry),
+        entries,
       },
     },
   };
+}
+
+/**
+ * A `thebibliography` entry after its text changes: only the text's own bytes
+ * change, or null refuses the edit.
+ */
+function bibliographyEntrySource(
+  entry: { source: string; body: string; bodyFrom: number; bodyTo: number },
+  body: string,
+): string | null {
+  const patched = fieldPatch(entry.body, latexTableInlineContent(body), () => body);
+  return patched === null
+    ? null
+    : entry.source.slice(0, entry.bodyFrom) + patched + entry.source.slice(entry.bodyTo);
 }
 
 /**
@@ -9008,6 +9023,9 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           key: string;
           body: string;
           source: string;
+          bodyFrom: number;
+          bodyTo: number;
+          editable: boolean;
         }[];
         const keys = new Set<string>();
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";
@@ -9018,17 +9036,14 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           keys.add(key);
           const entry = retained.find((candidate) => candidate.key === key);
           if (entry) {
-            if (entry.body === item.body) entries.push(entry.source);
-            else {
-              const inline = parseInline(item.body);
-              const command = /^\\bibitem\s*(?:\[[^[\]]*\]\s*)?\{[^{}]+\}/u.exec(entry.source);
-              if (
-                !command ||
-                !inline?.every((part) => part.type === "text" || part.type === "hardBreak")
-              )
-                return null;
-              entries.push(`${command[0]} ${item.body}${eol}`);
-            }
+            const source =
+              entry.body === item.body
+                ? entry.source
+                : entry.editable
+                  ? bibliographyEntrySource(entry, item.body)
+                  : null;
+            if (source === null) return null;
+            entries.push(source);
           } else {
             // Entry contents remain source-owned until their editing interaction is designed.
             if (item.body !== "") return null;
@@ -9037,7 +9052,11 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         }
         return (
           original.sourceMeta.header +
-          entries.map((entry) => (entry.endsWith("\n") ? entry : entry + eol)).join("") +
+          entries
+            .map((entry, index) =>
+              entry.endsWith("\n") || index === entries.length - 1 ? entry : entry + eol,
+            )
+            .join("") +
           "\\end{thebibliography}"
         );
       }

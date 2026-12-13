@@ -954,6 +954,27 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}").replace("gap}", "gap, magnon}")));
   });
 
+  it("types in a reference list entry and writes only the typed text", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const body =
+      "\\begin{thebibliography}{9}\n%% numbered\n\\bibitem{a}\n  A. Author,\n  \\textit{Title}.\n\\bibitem{b} B.,% note\n Other.\n\\end{thebibliography}";
+    await mount(_fixture, body);
+    expect(_fixture.container.querySelector("[data-latex-raw]")).toBeNull();
+    // The entry with a comment in its text is drawn and locked.
+    expect(_fixture.container.querySelector('[data-table-cell="bibitem-1"]')).toBeNull();
+    const field = _fixture.container.querySelector<HTMLElement>('[data-table-cell="bibitem-0"]') as
+      | (HTMLElement & { editor?: Editor })
+      | null;
+    expect(field?.getAttribute("aria-label")).toBe("a");
+    await act(() => field!.editor!.commands.focus("end"));
+    await act(() => field!.editor!.commands.insertContent(" 2024."));
+    await advance();
+    expect(current).toBe(tex(body.replace("\\textit{Title}.", "\\textit{Title}. 2024.")));
+  });
+
   it("keeps Backspace typed in the title inside the title, whatever the document selects", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

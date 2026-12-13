@@ -3939,6 +3939,9 @@ function LatexRichPreviewView({
   if (kind === "bibliography") {
     const external = sourceMeta?.externalBibliography === true;
     const bibliographyItems = external ? (bibliographyPresentation?.items ?? []) : items;
+    const bibliographyEntries = external
+      ? null
+      : (sourceMeta?.entries as { editable?: boolean }[] | undefined);
     return (
       <NodeViewWrapper
         ref={objectRoot}
@@ -3972,13 +3975,49 @@ function LatexRichPreviewView({
                   <span className="scient-latex-bibliography-label">
                     [{bibliographyPresentation?.labels[index] ?? "?"}]
                   </span>
-                  <LatexProsePreview
-                    source={
-                      sourceMeta?.bibliographySource === true || external
-                        ? String(item.body ?? "")
-                        : escapeText(String(item.body ?? ""))
-                    }
-                  />
+                  {bibliographyEntries?.[index]?.editable === true &&
+                  node.attrs.editable === true ? (
+                    <LatexInlineField
+                      owner={editor}
+                      source={String(item.body ?? "")}
+                      // The entry's citation key names it, as its \bibitem does.
+                      label={String(item.label ?? "")}
+                      cell={`bibitem-${index}`}
+                      width="paragraph"
+                      extensions={inlineFieldExtensions}
+                      disabled={!editorEditable}
+                      draftKey={fieldDraft(`bibitem:${key}`)}
+                      onFocus={() => setDescriptionItem(index)}
+                      onChange={(value) => {
+                        const position = getPos();
+                        if (!editorEditable || typeof position !== "number") return false;
+                        updateAttributes({
+                          items: items.map((entry, at) =>
+                            at === index ? { ...entry, body: value } : entry,
+                          ),
+                        });
+                        return (
+                          editor.state.doc.nodeAt(position)?.attrs.items?.[index]?.body === value
+                        );
+                      }}
+                      onTab={(direction) => {
+                        const next = objectRoot.current?.querySelector<
+                          HTMLElement & { editor?: Editor }
+                        >(`[data-table-cell="bibitem-${index + direction}"]`);
+                        if (next?.editor) next.editor.commands.focus("end");
+                        else leaveObject(direction);
+                      }}
+                      onExit={leaveObject}
+                    />
+                  ) : (
+                    <LatexProsePreview
+                      source={
+                        sourceMeta?.bibliographySource === true || external
+                          ? String(item.body ?? "")
+                          : escapeText(String(item.body ?? ""))
+                      }
+                    />
+                  )}
                 </li>
               </Fragment>
             ),
