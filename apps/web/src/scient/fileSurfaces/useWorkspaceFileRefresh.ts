@@ -85,6 +85,8 @@ export interface FileReloadNotice {
   readonly relativePath: string;
   readonly contents: string | null;
   readonly revision: string;
+  /** The disk version can't take text back (not UTF-8), so it is never overwritten. */
+  readonly readOnly?: true;
 }
 
 export interface FileSaveErrorNotice {
@@ -209,17 +211,27 @@ export function useWorkspaceFileRefresh(input: {
     const authoritative = file.authoritativeData;
     setNoticeSource(authoritative);
     if (authoritative !== null)
-      setReloadNotice((current) =>
-        current !== null &&
-        current.relativePath === input.relativePath &&
-        !(current.kind === "confirm-overwrite" && current.contents !== null)
-          ? {
-              ...current,
-              contents: authoritative.contents,
-              revision: authoritative.revision,
-            }
-          : current,
-      );
+      setReloadNotice((current) => {
+        if (current === null || current.relativePath !== input.relativePath) return current;
+        // A confirmed overwrite keeps the version it was confirmed against, unless that
+        // version can no longer be overwritten at all.
+        if (
+          current.kind === "confirm-overwrite" &&
+          current.contents !== null &&
+          !authoritative.readOnly
+        )
+          return current;
+        return {
+          kind:
+            current.kind === "confirm-overwrite" && authoritative.readOnly
+              ? "external-change"
+              : current.kind,
+          relativePath: current.relativePath,
+          contents: authoritative.contents,
+          revision: authoritative.revision,
+          ...(authoritative.readOnly ? { readOnly: true as const } : {}),
+        };
+      });
   }
 
   const handleSaveFailure = (path: string, error: unknown) => {
@@ -243,15 +255,20 @@ export function useWorkspaceFileRefresh(input: {
     ) {
       setSaveError(null);
       const authoritative = file.authoritativeData;
+      const current = authoritative?.revision === error.currentRevision ? authoritative : null;
       setReloadNotice({
         kind: "external-change",
         relativePath: path,
-        contents: authoritative?.revision === error.currentRevision ? authoritative.contents : null,
+        contents: current?.contents ?? null,
         revision: error.currentRevision,
+        ...(current?.readOnly ? { readOnly: true as const } : {}),
       });
       refreshAuthoritativeFile();
       return;
     }
+    // The file on disk is no longer UTF-8 text: learn that, so nothing offers to overwrite it.
+    if (isProjectWriteFileError(error) && error.failure === "binary_file")
+      refreshAuthoritativeFile();
     const kind = classifyMarkdownPersistenceFailure(error);
     setSaveError({
       relativePath: path,
@@ -312,6 +329,7 @@ export function useWorkspaceFileRefresh(input: {
       refreshAuthoritativeFile();
       return;
     }
+    if (authoritative.readOnly) return;
     setSaveResolution({
       id: (saveResolution?.id ?? 0) + 1,
       relativePath: input.relativePath,
@@ -349,6 +367,7 @@ export function useWorkspaceFileRefresh(input: {
     if (publicationBlocked) return;
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
+    if (action === "retry" && reloadNotice.readOnly) return;
     setSaveResolution({
       id: (saveResolution?.id ?? 0) + 1,
       relativePath: input.relativePath,
@@ -374,7 +393,7 @@ export function useWorkspaceFileRefresh(input: {
 
   const requestOverwrite = useStableCallback(() => {
     setReloadNotice((current) =>
-      current?.kind === "external-change" && current.contents !== null
+      current?.kind === "external-change" && current.contents !== null && !current.readOnly
         ? { ...current, kind: "confirm-overwrite" }
         : current,
     );
@@ -396,7 +415,8 @@ export function useWorkspaceFileRefresh(input: {
     resolveReloadNotice,
     saveResolution,
     saveError,
-    saveRetryReady: file.authoritativeData !== null && !publicationBlocked,
+    saveRetryReady:
+      file.authoritativeData !== null && !file.authoritativeData.readOnly && !publicationBlocked,
     viewerRefreshKey,
     manualReloadKey,
   };

@@ -11,6 +11,7 @@ import {
   fileIdentity,
   fileRevision,
   inspectGuardedFile,
+  replacesTextOnly,
   leasePoint,
   peerEntry,
   holdsOnly,
@@ -489,7 +490,10 @@ export async function runWindowsRetainedMutation(
             (condition === "revision" && snapshot.revision !== record.expected) ||
             (kind === "rename" && snapshot.revision !== stageRevision) ||
             (input.guardMaxBytes !== undefined &&
-              (snapshot.byteLength > input.guardMaxBytes || snapshot.binary)))
+              (snapshot.byteLength > input.guardMaxBytes ||
+                snapshot.binary ||
+                (replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes }) &&
+                  !snapshot.utf8))))
         )
           return await finish("skipped", "revision");
         await save({ currentRevision: snapshot?.revision ?? null });

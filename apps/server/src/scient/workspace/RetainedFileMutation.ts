@@ -475,6 +475,15 @@ export async function fileRevision(file: string): Promise<string | null> {
   }
 }
 
+/**
+ * Only text saves guard a write by its first MiB. They may replace UTF-8 text only: the editor
+ * shows any other file decoded or not at all, so its text written back would change the bytes.
+ */
+export const replacesTextOnly = (intent: {
+  readonly kind?: RetainedMutationInput["kind"];
+  readonly guardMaxBytes?: number | undefined;
+}) => intent.kind === "write" && intent.guardMaxBytes !== undefined;
+
 export async function inspectGuardedFile(file: string, maxBytes?: number, helper?: string) {
   let handle;
   try {
@@ -492,7 +501,9 @@ export async function inspectGuardedFile(file: string, maxBytes?: number, helper
     const limit = maxBytes ?? Number.MAX_SAFE_INTEGER,
       leadingLimit = maxBytes ?? 1024 * 1024;
     let byteLength = 0,
-      binary = false;
+      binary = false,
+      utf8 = true;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
     while (byteLength <= limit) {
       const length = Math.min(buffer.length, limit + 1 - byteLength);
       if (length <= 0) break;
@@ -503,7 +514,22 @@ export async function inspectGuardedFile(file: string, maxBytes?: number, helper
       if (byteLength < leadingLimit)
         leading.update(chunk.subarray(0, Math.min(bytesRead, leadingLimit - byteLength)));
       binary ||= chunk.includes(0);
+      if (utf8) {
+        try {
+          decoder.decode(chunk, { stream: true });
+        } catch {
+          utf8 = false;
+        }
+      }
       byteLength += bytesRead;
+    }
+    // A read the limit cut may end inside a character; only a whole file must end cleanly.
+    if (utf8 && byteLength <= limit) {
+      try {
+        decoder.decode();
+      } catch {
+        utf8 = false;
+      }
     }
     const after = await handle.stat({ bigint: true });
     if (
@@ -525,6 +551,7 @@ export async function inspectGuardedFile(file: string, maxBytes?: number, helper
           : { dev: String(stat.dev), ino: String(stat.ino) },
       byteLength,
       binary,
+      utf8,
       revision: `sha256:${hash.digest("hex")}`,
       leadingRevision: `sha256:${leading.digest("hex")}`,
     };
@@ -1130,14 +1157,18 @@ async function run(
   };
   const guarded = async (file: string) => {
     if (!(await regular(file))) return false;
-    if (condition !== "revision") return true;
+    const textOnly = replacesTextOnly({ kind, guardMaxBytes: input.guardMaxBytes });
+    if (condition !== "revision" && !textOnly) return true;
     const snapshot = await inspectGuardedFile(file, input.guardMaxBytes);
     if (!snapshot) return false;
-    record = {
-      ...record,
-      currentRevision:
-        input.guardMaxBytes === undefined ? snapshot.revision : snapshot.leadingRevision,
-    };
+    if (condition === "revision")
+      record = {
+        ...record,
+        currentRevision:
+          input.guardMaxBytes === undefined ? snapshot.revision : snapshot.leadingRevision,
+      };
+    if (textOnly && !snapshot.utf8) return false;
+    if (condition !== "revision") return true;
     if (
       input.guardMaxBytes !== undefined &&
       (snapshot.byteLength > input.guardMaxBytes || snapshot.binary)

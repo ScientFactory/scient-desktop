@@ -427,6 +427,75 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
+    // regression: a pending draft saved as UTF-8 over a Latin-1 file, turning é (E9) into C3 A9.
+    it.effect("refuses a text save over a file that is not UTF-8, up to the last check", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const latin1 = Uint8Array.from([0x43, 0x61, 0x66, 0xe9, 0x0a]); // "Café\n"
+        const revision = `sha256:${NodeCrypto.createHash("sha256").update(latin1).digest("hex")}`;
+        const file = path.join(cwd, "latin1.css");
+        yield* fs.writeFile(file, latin1);
+        const save = (input: { relativePath: string; expectedRevision?: string }, host = false) =>
+          service.writeFile({ cwd, contents: "Café\n", ...input }, host).pipe(Effect.flip);
+
+        // The editor's save, and the conflict's overwrite against the revision it was shown.
+        expect(
+          yield* save({ relativePath: "latin1.css", expectedRevision: revision }),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+        expect(yield* save({ relativePath: "latin1.css" })).toBeInstanceOf(
+          WorkspaceFileSystem.WorkspaceBinaryFileError,
+        );
+        // Host editing of an outside file.
+        const outside = path.join(yield* makeTempDir, "latin1.css");
+        yield* fs.writeFile(outside, latin1);
+        expect(
+          yield* save({ relativePath: outside, expectedRevision: revision }, true),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+        expect(Uint8Array.from(yield* fs.readFile(file))).toEqual(latin1);
+        expect(Uint8Array.from(yield* fs.readFile(outside))).toEqual(latin1);
+
+        // Another program writes Latin-1 just after the save's first look found UTF-8:
+        // the check on the bytes being replaced still refuses.
+        const raced = path.join(cwd, "raced.css");
+        yield* fs.writeFile(raced, new TextEncoder().encode("Cafe\n"));
+        const racedPaths = new Set([raced, yield* fs.realPath(raced)]);
+        const open = vi.mocked(NodeFSP.open);
+        const actualOpen = open.getMockImplementation()!;
+        let swapped = false;
+        open.mockImplementation(async (...args: Parameters<typeof NodeFSP.open>) => {
+          const handle = await actualOpen(...args);
+          if (swapped || !racedPaths.has(String(args[0]))) return handle;
+          const stat = handle.stat.bind(handle);
+          const close = handle.close.bind(handle);
+          let inspected = false;
+          handle.stat = ((options?: { bigint?: boolean }) => {
+            inspected = true;
+            return stat(options as never);
+          }) as typeof handle.stat;
+          handle.close = async () => {
+            await close();
+            if (inspected && !swapped) {
+              swapped = true;
+              await NodeFSP.writeFile(raced, latin1);
+            }
+          };
+          return handle;
+        });
+        const racedSave = yield* service
+          .writeFile({ cwd, relativePath: "raced.css", contents: "Café\n" })
+          .pipe(
+            Effect.result,
+            Effect.ensuring(Effect.sync(() => open.mockImplementation(actualOpen))),
+          );
+        expect(swapped).toBe(true);
+        expect(racedSave._tag).toBe("Failure");
+        expect(Uint8Array.from(yield* fs.readFile(raced))).toEqual(latin1);
+      }),
+    );
+
     // Without host editing, every spelling of an external path is read-only.
     it.effect("reads an outside file read-only through a path that climbs out of the root", () =>
       Effect.gen(function* () {

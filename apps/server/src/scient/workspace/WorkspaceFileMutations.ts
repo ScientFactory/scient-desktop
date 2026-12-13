@@ -29,6 +29,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import {
+  WorkspaceBinaryFileError,
   WorkspaceFilePathEscapeError,
   WorkspaceFileSystemOperationError,
   type WorkspaceFileSystemError,
@@ -68,6 +69,7 @@ import {
   readRetainedRecord,
   peersIntact,
   replaceByRename,
+  replacesTextOnly,
   type MutationPoint,
   type RetainedRecord,
   retainedFileNames,
@@ -102,6 +104,12 @@ import {
 
 const isWorkspaceFileRevisionConflictError = Schema.is(WorkspaceFileRevisionConflictError);
 const isWorkspaceFileExistsError = Schema.is(WorkspaceFileExistsError);
+/** By tag: the error's module imports this one, so its schema isn't ready at load. */
+const isBinaryFileRefusal = (cause: unknown): cause is WorkspaceBinaryFileError =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "_tag" in cause &&
+  cause._tag === "WorkspaceBinaryFileError";
 const decodeRefusalRecord = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -340,7 +348,11 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       relativePath: input.relativePath,
       resolvedPath: target,
     };
-    if (isWorkspaceFileRevisionConflictError(cause) || isWorkspaceFileExistsError(cause))
+    if (
+      isWorkspaceFileRevisionConflictError(cause) ||
+      isWorkspaceFileExistsError(cause) ||
+      isBinaryFileRefusal(cause)
+    )
       return cause;
     if (cause instanceof RetainedMutationError) {
       if (cause.reason === "intent")
@@ -1427,8 +1439,10 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         refused ??= stage;
       });
       // Narrow the window for another program: check the folder and guarded bytes again last.
+      // A text save checks them even unguarded: only bytes found to be UTF-8 may be replaced.
       await folderUnchanged();
-      if (intent.condition === "revision" && snapshot) {
+      const recheck = (intent.condition === "revision" || replacesTextOnly(intent)) && snapshot;
+      if (recheck) {
         const now = await beforeChange(() =>
           inspectGuardedFile(resolved.target, intent.guardMaxBytes, deps.nativePublicationHelper),
         );
@@ -1456,7 +1470,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           if (refused !== null) throw refused;
           // Checked before each try, since a held file can keep this waiting.
           await replaceByRename(temporary, resolved.target, async (from, to) => {
-            if (intent.condition === "revision" && snapshot) {
+            if (recheck) {
               const now = await inspectGuardedFile(
                 resolved.target,
                 intent.guardMaxBytes,
@@ -1790,6 +1804,19 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       rememberPlain(intent.id, fingerprint, result);
       return result;
     };
+    // Text never replaces a file that is not UTF-8: it was shown decoded, or not at all.
+    // A save made against another version gets the conflict below, which shows the change.
+    if (
+      replacesTextOnly(intent) &&
+      snapshot &&
+      !snapshot.utf8 &&
+      (intent.condition !== "revision" || snapshot.revision === intent.expectedRevision)
+    )
+      throw new WorkspaceBinaryFileError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: resolved.target,
+      });
     // A lost reply can leave the requested bytes already on disk; converge without writing.
     if (
       intent.condition !== "absent" &&
@@ -2958,6 +2985,26 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         () => false,
       ),
     );
+    // Text never replaces a file that is not UTF-8: it was shown decoded, or not at all.
+    // Native publication checks this again on the bytes it replaces, reporting a conflict;
+    // this first look names the refusal. A save against another version gets the conflict.
+    if (replacesFile && !input.createOnly) {
+      const current = yield* Effect.tryPromise({
+        try: () =>
+          inspectGuardedFile(resolved.target, intent.guardMaxBytes, deps.nativePublicationHelper),
+        catch: (cause) => errorFor(input, resolved.target, cause),
+      });
+      if (
+        current &&
+        !current.utf8 &&
+        (input.expectedRevision === undefined || current.revision === input.expectedRevision)
+      )
+        return yield* new WorkspaceBinaryFileError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: resolved.target,
+        });
+    }
     const result = yield* publish(input, resolved, intent);
     yield* receipt(input, resolved, result);
     // Autosave leaves the indexed paths unchanged and the watcher applies new contents,

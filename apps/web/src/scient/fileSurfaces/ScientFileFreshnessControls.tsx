@@ -195,14 +195,17 @@ export function ScientFileFreshnessNotices(props: {
                 : gt`This file changed on disk while you were editing. Nothing was overwritten.`}
           </div>
           {visibleNotice.kind === "external-change" ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!resolutionReady}
-              onClick={props.onRequestOverwrite}
-            >
-              <T>Use my edits</T>
-            </Button>
+            // A disk version that is not UTF-8 text is never overwritten; the draft stays open.
+            visibleNotice.readOnly ? null : (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={!resolutionReady}
+                onClick={props.onRequestOverwrite}
+              >
+                <T>Use my edits</T>
+              </Button>
+            )
           ) : (
             <Button size="xs" variant="ghost" onClick={props.onCancel}>
               <T>Cancel</T>
