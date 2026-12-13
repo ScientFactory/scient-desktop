@@ -517,6 +517,8 @@ const INLINE_ATOMS = new Set([
   "eqref",
   "subref",
   "autoref",
+  "cref",
+  "Cref",
   "pageref",
   "nameref",
   "label",

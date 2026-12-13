@@ -1671,7 +1671,19 @@ function LatexMathView({
 }
 
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
-  if (!["eqref", "ref", "subref", "pageref", "autoref", "hyperref", "hyperlink"].includes(name))
+  if (
+    ![
+      "eqref",
+      "ref",
+      "subref",
+      "pageref",
+      "autoref",
+      "cref",
+      "Cref",
+      "hyperref",
+      "hyperlink",
+    ].includes(name)
+  )
     return null;
   const references = latexEquationReferencesKey.getState(state);
   const target =
@@ -1715,7 +1727,17 @@ function LatexInlineCommandView({
     },
   );
   const equationReference = useLatexReferenceState(
-    ["eqref", "ref", "subref", "autoref", "hyperref", "hyperlink", "pageref"].includes(name)
+    [
+      "eqref",
+      "ref",
+      "subref",
+      "autoref",
+      "cref",
+      "Cref",
+      "hyperref",
+      "hyperlink",
+      "pageref",
+    ].includes(name)
       ? referenceEditor
       : null,
     (current) => {
@@ -1783,6 +1805,8 @@ function LatexInlineCommandView({
     "subref",
     "pageref",
     "autoref",
+    "cref",
+    "Cref",
     "hyperref",
     "hyperlink",
   ].includes(name);
@@ -2192,13 +2216,15 @@ function LatexInlineCommandView({
                   ? `[${argument}]`
                   : name === "pageref"
                     ? referencePage
-                    : name === "autoref"
+                    : name === "autoref" || name === "Cref"
                       ? `${equationReference.title ?? "Equation"} ${equationReference.number}`
-                      : name === "subref"
-                        ? equationReference.panelNumber
-                        : name === "eqref"
-                          ? `(${equationReference.number})`
-                          : equationReference.number}
+                      : name === "cref"
+                        ? `${(equationReference.title ?? "Equation").toLowerCase()} ${equationReference.number}`
+                        : name === "subref"
+                          ? equationReference.panelNumber
+                          : name === "eqref"
+                            ? `(${equationReference.number})`
+                            : equationReference.number}
               </span>
             </ScientTooltip>
           ) : (

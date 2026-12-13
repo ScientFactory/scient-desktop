@@ -454,3 +454,42 @@ describe("display formula edits", () => {
     }
   });
 });
+
+/** Types `X` after the first text run's `Beta`, and after the paragraph's last run. */
+function typeAround(source: string) {
+  const projection = projectLatexVisualDocument(source);
+  const block = projection.content.content![0]!;
+  expect(block.type).toBe("paragraph");
+  return [
+    edit(source, (node) => {
+      const run = node.content!.find((child) => child.text?.includes("Beta"))!;
+      run.text = run.text!.replace("Beta", "BetaX");
+    }),
+    edit(source, (node) => {
+      const last = node.content!.at(-1)!;
+      if (last.type === "text") last.text += "X";
+      else node.content!.push({ type: "text", text: "X" });
+    }),
+  ];
+}
+
+describe("cleveref references", () => {
+  const preamble = "\\usepackage{hyperref}\n\\usepackage{cleveref}";
+
+  it("keeps \\cref and \\Cref as protected pieces in an editable paragraph", () => {
+    for (const reference of ["\\cref{fig:test}", "\\Cref{fig:test}", "\\cref{fig:a,fig:b}"]) {
+      const source = document(`Beta ${reference} and more.`, preamble);
+      const atom = nodes(firstBlock(source)).find((node) => node.type === "latexInlineCommand");
+      expect(atom?.attrs?.raw).toBe(reference);
+      expect(typeAround(source)).toEqual([
+        document(`BetaX ${reference} and more.`, preamble),
+        document(`Beta ${reference} and more.X`, preamble),
+      ]);
+    }
+  });
+
+  it("types directly after a reference without changing it", () => {
+    const source = document("Beta \\cref{fig:test}", preamble);
+    expect(typeAround(source)[1]).toBe(document("Beta \\cref{fig:test}X", preamble));
+  });
+});
