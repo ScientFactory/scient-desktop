@@ -206,6 +206,54 @@ describe("exam questions, parts and choices", () => {
     }
   });
 
+  it("joins two items only when the joined item's opening carries nothing", () => {
+    const joined = (source: string, typed = "") =>
+      apply(source, (content) => {
+        const list = listOf(content);
+        const [removed] = list.content!.splice(1, 1);
+        const paragraph = list.content![0]!.content![0]!;
+        paragraph.content = [
+          ...(paragraph.content ?? []),
+          ...(typed ? [{ type: "text", text: typed }] : []),
+          ...(removed!.content![0]!.content ?? []),
+        ];
+      });
+    const choices = (second: string) =>
+      exam(
+        `\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice One\n${second} Two\n\\end{choices}\n\\end{questions}`,
+      );
+    const inner = (source: string, edit: (list: JSONContent) => void) =>
+      apply(source, (content) => edit(listOf(content, 1)));
+    const joinInner = (source: string, typed = "") =>
+      inner(source, (list) => {
+        const [removed] = list.content!.splice(1, 1);
+        const paragraph = list.content![0]!.content![0]!;
+        paragraph.content = [
+          ...(paragraph.content ?? []),
+          ...(typed ? [{ type: "text", text: typed }] : []),
+          ...(removed!.content![0]!.content ?? []),
+        ];
+      });
+    // Delete after "One": a plain choice joins; the correct choice would lose its mark.
+    expect(joinInner(choices("\\choice"))).toBe(
+      choices("\\choice").replace("One\n\\choice Two", "OneTwo"),
+    );
+    expect(joinInner(choices("\\CorrectChoice"))).toBeNull();
+    // Pasting over just the boundary joins them too.
+    expect(joinInner(choices("\\CorrectChoice"), "X")).toBeNull();
+    // Deleting the whole item is always allowed.
+    expect(inner(choices("\\CorrectChoice"), (list) => list.content!.splice(1, 1))).toBe(
+      choices("\\CorrectChoice").replace("\\CorrectChoice Two\n", ""),
+    );
+    const questions = exam(
+      "\\begin{questions}\n\\question Alpha\n\\bonustitledquestion{Design}[5] Beta\n\\end{questions}",
+    );
+    expect(joined(questions)).toBeNull();
+    expect(apply(questions, (content) => listOf(content).content!.splice(1, 1))).toBe(
+      questions.replace("\\bonustitledquestion{Design}[5] Beta\n", ""),
+    );
+  });
+
   it("restores a cut item's opening where it is pasted", () => {
     const pasted = (source: string, at: number, list = 0) =>
       apply(source, (content) => {

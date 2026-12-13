@@ -11807,6 +11807,32 @@ function serializeLosslessList(
     if (leading === null || trailing === null) return null;
     values.push(prefix + leading + children.join("") + trailing + suffix);
   }
+  // A join takes the joined item's text into the one before it, never its title, points, bonus
+  // or correct mark: such a join is refused. Deleting the whole item leaves that one as it was.
+  const movedItems = new Set<unknown>();
+  const collectMoved = (child: JSONContent) => {
+    if (child.type === "listItem") movedItems.add(child.attrs?.sourceMeta?.source);
+    child.content?.forEach(collectMoved);
+  };
+  if (exam) collectMoved(node);
+  for (const [at, range] of exam ? meta.items.entries() : []) {
+    if (
+      used.has(at) ||
+      latexExamItemMovesPlainly(meta.raw.slice(range.from, range.bodyFrom)) ||
+      // An item moved a level down, into the item before it, is not joined to it.
+      movedItems.has(meta.raw.slice(range.from, range.to))
+    )
+      continue;
+    let previous = at - 1;
+    while (previous >= 0 && !used.has(previous)) previous--;
+    const index = itemOwners.indexOf(previous);
+    if (
+      index >= 0 &&
+      latexVisualNodeSignature(node.content![index]!) !==
+        latexVisualNodeSignature(oldItems[previous]!)
+    )
+      return null;
+  }
   const optionRange = optionalArgumentRange(meta.raw, `\\begin{${meta.environment}}`.length);
   const originalOptions = parseLatexListOptions(optionRange?.source ?? "");
   const unchangedOpening =
