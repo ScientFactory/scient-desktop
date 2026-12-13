@@ -17,7 +17,7 @@ import {
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
-import { assembleLatexProject } from "./latexProjectContext";
+import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 
 const nativeFile = (contents: string, documentId: string, editVersion = 0): VisualProjectFile => ({
   contents,
@@ -1217,6 +1217,25 @@ describe("include resolution as TeX reads it", () => {
     expect(ended.paths).toEqual(["main.tex", "finish.tex"]);
     expect(ended.source).not.toContain("Wrong.");
     expect(ended.spans.map((span) => span.path)).not.toContain("a.tex");
+  });
+
+  it("follows no include until every local package is known", () => {
+    // A package not read yet may set the search path: nothing is followed, so nothing is owned,
+    // until it is read.
+    const root =
+      "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\n\\input{a}\n\\end{document}";
+    const pending = assembleLatexProject("main.tex", files({ "main.tex": root, "a.tex": "A.\n" }), {
+      absent: { has: () => false },
+    });
+    expect(pending.context.missing).toContain("notes.sty");
+    expect(pending.document.source).toContain("\\input{a}");
+    expect(latexProjectOwners("main.tex", pending)).toEqual(new Set(["main.tex"]));
+    const map = files({ "main.tex": root, "a.tex": "A.\n", "notes.sty": "\\relax\n" });
+    const known = assembleLatexProject("main.tex", map, { absent: absentUnless(map) });
+    expect(known.document.source).toContain("A.");
+    expect(latexProjectOwners("main.tex", known)).toEqual(
+      new Set(["main.tex", "a.tex", "notes.sty"]),
+    );
   });
 
   it("still opens the includes of an ordinary project", () => {

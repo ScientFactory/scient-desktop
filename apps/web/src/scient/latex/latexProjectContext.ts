@@ -642,7 +642,8 @@ export function assembleLatexProject(
   )
     plain = read(false, held);
   const changed = plain.document.changesIncludes || plain.context.changesIncludes;
-  if (!changed) return plain;
+  // Includes are followed only once every local package is known.
+  if (!changed && plain.context.missing.length === 0) return plain;
   const locked = read(true);
   const wasRead = (paths: readonly string[]) => paths.filter((path) => files.has(path));
   const paths = new Set([...locked.document.paths, ...wasRead(plain.document.paths)]);
