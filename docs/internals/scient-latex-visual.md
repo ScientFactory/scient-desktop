@@ -405,9 +405,13 @@ Supported inline styles include bold, italic/emphasis, typewriter, small capital
 underline, roman/sans families and bounded standard font/size declarations.
 The LaTeX 2.09 switches `\bf \it \rm \em \sc \sl \tt \sf` read as scoped
 declarations (`{\bf …}`): each starts from the normal font, replacing weight,
-shape and family, and `\em` toggles italic like `\emph`. Narrow typing keeps their
-spelling; formatting changes serialize the paragraph with modern commands. A bare
-switch outside a group (scoped to the rest of the document) remains source.
+shape and family, and `\em` toggles italic like `\emph`. Narrow edits keep their
+spelling: a deletion right after a switch keeps a space delimiter, and a style
+change covering a whole group replaces just that group. Paragraphs, headings, list
+paragraphs and table cells containing a switch are never re-serialized whole; an
+edit without a narrow patch is refused. Table cells use the same narrow patcher
+(`patchLatexInlineSource`). A bare switch outside a group (scoped to the rest of
+the document) remains source.
 Document copy/cut uses the source serializer when a selection contains math,
 recognized inline-command atoms (including supported references/links/notes) or a
 table. If the selected structure cannot be serialized, it falls back to text.
@@ -469,21 +473,36 @@ outer-row-count or equation-type change. A single outer equation label has a
 bounded independent patch; per-row labels and unsupported numbering remain
 Source-owned. Malformed and nested numbering can force source fallback.
 
-Outer `equation`, `align`, `gather`, `multline`, `flalign` and `displaymath`
-(with starred forms) share the editable path: body edits patch only the body
-range, so wrappers, labels, tags and `nonumber` keep their bytes. The field draws
-align-like rows in `aligned`, gather rows in `gathered` and `multline` in
-MathLive's own environment. `alignat` (its column count), `eqnarray`,
-`subequations` around one display, and numbered displays with comments render
-locked: the node keeps `lockedSource`, the field is read-only, serialization
-returns that source and refuses a changed body. Statement formulas using
-commands outside the statement math set get `locked` on the node instead of
-turning the statement raw; statement patches refuse a changed locked formula but
-allow removing it. Prose formulas with unknown commands are not locked; they
-render and edit as before. `$$ … $$` inside a paragraph is a block boundary like
-`\[`. `multline` takes one number on its last row; `subequations` takes one
-number, letters its rows and gives its outer label the shared number.
-`\intertext` draws as text through a non-expanding macro.
+`latexDisplayMathKinds.ts` describes each outer display once: the field wrapper,
+whether that wrapper is itself an outer display, the numbering unit (row or whole
+display) and editable or locked. `equation`, `align`, `gather`, `multline`,
+`flalign` (each with its starred form) and `displaymath` (no starred form) are
+editable; body edits patch only the range between the display's own delimiters, at
+paragraph level and in list items, so wrappers, labels, tags, `nonumber`, CRLF and
+indentation keep their bytes. The field draws align-like rows in `aligned`, gather
+rows in `gathered` and `multline` as the field's root. The field publishes
+MathLive's spelling together with its spelling of the acknowledged value;
+`narrowMathFieldEdit` maps their token difference onto the authored body and
+refuses an unprovable mapping. A `multline` only toggles its star: other
+placements would nest an outer display, and the adapter refuses any changed
+formula containing one.
+
+`alignat` (its column count), `eqnarray`, a `subequations` group around exactly
+one display, any display with a real comment and any display with `\intertext`
+render locked: the node keeps `lockedSource`, the field is read-only, the reading
+view never prepares an editor for it, serialization returns that source and copy
+writes it whole. Comments are removed for drawing as TeX reads them (a control
+word stays delimited); escaped `\%` is maths. `\intertext` ends a row and draws
+as its own unnumbered row. Statement formulas using commands outside the
+statement math set get `locked` instead of turning the statement raw; nested
+statements lock their own. A locked formula, top-level or in a statement, must
+survive unchanged or be deleted (alone, with surrounding text, or replaced by
+text); other maths in its place is refused, checked against the projection, not
+the edit's flags. Prose formulas with unknown commands are not locked. `$$ … $$`
+inside a paragraph is a block boundary like `\[` when it closes before the
+paragraph ends. `multline` (starred too) is one equation on its last row;
+`subequations` takes one number, letters its rows and gives its outer label
+(`groupLabel`, read at parse time) the shared number.
 
 Placement converts supported inline/display forms without losing the body;
 inline-to-display splits the containing paragraph. Aligned/gathered bodies retain

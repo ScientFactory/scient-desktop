@@ -176,7 +176,9 @@ colours, and keeps links, language and direction.
 
 Older papers written with `{\bf …}`, `{\it …}`, `{\em …}` and the other two-letter
 switches (`\rm`, `\sc`, `\sl`, `\tt`, `\sf`) show their formatting and stay
-editable. Typing keeps them as written; new formatting uses the commands above.
+editable, also in table cells. Typing keeps them as written; new formatting uses the
+commands above. Removing a style from a whole group removes that group. An edit that
+would rewrite another group in the paragraph is refused.
 
 **Text > Paragraph style** contains Paragraph,
 the heading levels, Quote and Long quotation, plus Part and Chapter where
@@ -442,10 +444,16 @@ pan with horizontal trackpad gestures or Shift-wheel after clicking into them,
 without a scroll bar. Moving the caret follows the part being edited. Selection
 highlights stay attached to their contents during vertical and horizontal scrolling.
 
-Besides `equation`, `align` and `gather`, you can edit `multline`, `flalign` and
-`displaymath` displays, starred or not. `alignat`, `eqnarray`, `subequations` and
-numbered displays with a `%` comment inside are shown with their numbers, but
-only Source changes them. `$$ … $$` inside a paragraph shows as its own display.
+Besides `equation`, `align` and `gather`, you can edit `multline`, `multline*`,
+`flalign`, `flalign*` and `displaymath` displays. An edit changes only the
+characters you typed; spacing, line breaks and other rows stay as written. A
+`multline` can switch between numbered and unnumbered but cannot become inline
+or another kind of display. `alignat`, `eqnarray`, displays with a `%` comment
+inside, displays with `\intertext`, and a `subequations` group holding one display
+are shown with their numbers, but only Source changes them. Selecting one selects
+it for copying or deleting; it does not open the equation editor. A `subequations`
+group with more than one display stays as source. `$$ … $$` inside a paragraph
+shows as its own display when it closes in the same paragraph.
 
 Supported numbered equations show their number at the right edge. A `multline`
 takes one number on its last line; `subequations` numbers its rows 2a, 2b, and
@@ -790,8 +798,8 @@ choosing a theorem wraps that selection; with a caret inside an existing theorem
 a new theorem is inserted after it. Unsupported selections ask you to use ordinary
 text or Source. Edit statement prose, math and references on paper, with title and
 structural options in the footer. A formula that uses a command Visual cannot
-edit is shown as usual but changes only in Source; the rest of the statement
-stays editable. Missing standard statement declarations are
+edit is shown as usual but changes only in Source; it can be deleted, and the rest
+of the statement stays editable. Missing standard statement declarations are
 added using the existing source adapter; custom definitions remain in Source.
 
 Theorem bodies use the same root macro setup, including commands such as `\R`
