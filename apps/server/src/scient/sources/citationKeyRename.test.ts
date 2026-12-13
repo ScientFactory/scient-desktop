@@ -87,4 +87,19 @@ describe("citation key rename next to LaTeX definitions", () => {
       ),
     ).toBe("\\newcommand{\\zz}{\\cite{other}}\n\nA \\mbox{\\cite{new}} and \\zz{} \\cite{new}.\n");
   });
+
+  // A project-wide rename is a source operation: a wrapped citation is renamed with the rest,
+  // since leaving it would break it. Comments, code and definitions still keep their keys.
+  it("renames a wrapped key with the others and leaves comments, code and definitions", () => {
+    expect(
+      renameCitationKeyInDocument(
+        "latex",
+        "% \\cite{old}\nA \\mbox{\\cite{old}} \\verb|\\cite{old}|\n\\begin{verbatim}\n\\cite{old}\n\\end{verbatim}\n",
+        "old",
+        "new",
+      ),
+    ).toBe(
+      "% \\cite{old}\nA \\mbox{\\cite{new}} \\verb|\\cite{old}|\n\\begin{verbatim}\n\\cite{old}\n\\end{verbatim}\n",
+    );
+  });
 });
