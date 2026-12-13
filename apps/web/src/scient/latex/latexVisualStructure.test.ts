@@ -567,3 +567,34 @@ describe("author blocks as printed", () => {
     }
   });
 });
+
+describe("table captions with a short caption", () => {
+  const table = (caption: string) =>
+    `\\begin{table}\n${caption}\n\\label{t}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\end{table}`;
+
+  it("reads a short caption with an escaped percent or nested braces", () => {
+    for (const caption of [r`\caption[Cost 5\%]{Long}`, r`\caption[\textbf{A {B}}]{Long}`])
+      bothEndings(table(caption), (body) => {
+        const source = document(body);
+        const [float] = blocks(source);
+        expect(float?.attrs?.caption, caption).toBe("Long");
+        expect(
+          edit(source, (float) => {
+            float.attrs!.caption = "New";
+          }),
+        ).toBe(document(body.replace("{Long}", "{New}")));
+      });
+  });
+
+  it("never adds a second caption beside one it cannot read", () => {
+    const body = table("\\caption[Cost % note\n]{Long}");
+    const source = document(body);
+    const [float] = blocks(source);
+    expect(float?.attrs?.editable).toBe(true);
+    expect(
+      edit(source, (float) => {
+        float.attrs!.caption = "New";
+      }),
+    ).toBeNull();
+  });
+});

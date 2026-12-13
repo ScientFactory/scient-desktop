@@ -2748,11 +2748,8 @@ function parseBibliographyPreview(source: string): JSONContent | null {
  * literal text (\\verb, verbatim) is not the command, so a commented-out
  * \\caption never stands in for the live one.
  */
-function liveCommandMatch(
-  source: string,
-  command: string,
-  pattern = new RegExp(`\\\\${command}\\s*\\{`, "u"),
-): RegExpExecArray | null {
+function liveCommandMatch(source: string, command: string): RegExpExecArray | null {
+  const pattern = new RegExp(`\\\\${command}\\s*\\{`, "u");
   if (!pattern.test(source)) return null;
   return pattern.exec(maskLatexSource(source, { literals: true }));
 }
@@ -3736,33 +3733,34 @@ function optionalArgumentRange(source: string, cursor: number): OptionalArgument
 }
 
 /**
- * The first `\command{…}`, or `\command[short]{…}`: a short caption keeps its
- * bytes outside the argument range. Starred and longer names never match.
+ * The first live `\command{…}`, or `\command[short]{…}`: a short caption keeps
+ * its bytes outside the argument range. Starred and longer names never match.
+ * Null when the first live command cannot be read; see `hasLiveCommand`.
  */
 function commandFullRange(
   source: string,
   command: string,
 ): { source: string; from: number; to: number; argument: OptionalArgumentRange } | null {
-  const pattern = new RegExp(
-    `\\\\${command}(?![A-Za-z@*])(?:[\\t ]*\\[(?:[^[\\]{}%\\r\\n]|\\{[^{}%\\r\\n]*\\})*\\])?\\s*\\{`,
-    "u",
-  );
-  const match = liveCommandMatch(source, command, pattern);
-  if (!match) return null;
-  const opening = match.index + match[0].lastIndexOf("{");
-  const close = closingBrace(source, opening);
-  if (close === null) return null;
+  const found = latexSourceCommands(source).find((item) => item.name === command);
+  if (!found || source[found.to] === "*") return null;
+  const short = /^[\t ]*\[/u.test(source.slice(found.to))
+    ? latexSourceArgument(source, found.to, "[", "]")
+    : null;
+  if (short && hasLatexComment(short.value)) return null;
+  const argument = latexSourceArgument(source, short?.end ?? found.to);
+  if (!argument || hasLatexComment(source.slice(short?.end ?? found.to, argument.open)))
+    return null;
   return {
-    source: source.slice(match.index, close + 1),
-    from: match.index,
-    to: close + 1,
-    argument: {
-      source: source.slice(opening + 1, close),
-      from: opening + 1,
-      to: close,
-      end: close + 1,
-    },
+    source: source.slice(found.from, argument.end),
+    from: found.from,
+    to: argument.end,
+    argument: { source: argument.value, from: argument.from, to: argument.to, end: argument.end },
   };
+}
+
+/** Whether `source` has a live `\command`, readable or not. */
+function hasLiveCommand(source: string, command: string): boolean {
+  return latexSourceCommands(source).some((item) => item.name === command);
 }
 
 function parseScientificEnvironment(source: string): JSONContent | null {
@@ -6731,10 +6729,14 @@ function tableMetadataPatches(node: JSONContent, source: string) {
     }
   }
   if (removeCaption) return patches;
-  const addCaption =
-    meta.captionRange === null && caption !== "" && !commandArgumentRange(source, "caption");
-  const addLabel =
-    meta.labelRange === null && label !== "" && !commandArgumentRange(source, "label");
+  const addCaption = meta.captionRange === null && caption !== "";
+  const addLabel = meta.labelRange === null && label !== "";
+  // An unreadable caption or label is not missing: never add a second one.
+  if (
+    (addCaption && hasLiveCommand(source, "caption")) ||
+    (addLabel && hasLiveCommand(source, "label"))
+  )
+    return null;
   if (!addCaption && !addLabel) return patches;
   if (!meta.hasFloat && !meta.longtable) return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
