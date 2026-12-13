@@ -406,3 +406,78 @@ describe("kernel and package commands inside a paragraph", () => {
     expect(exam.rawBlocks).toBe(0);
   });
 });
+
+describe("a project's own text macros", () => {
+  const preamble = String.raw`\usepackage{xepersian}
+\newcommand{\cmd}[1]{\lr{\texttt{#1}}}
+\newcommand{\en}[1]{\lr{#1}}
+\newcommand{\q}[1]{«#1»}
+\newcommand{\odd}[1]{\mystery{#1}}
+`;
+  const drawn = (node: JSONContent): string[][] =>
+    node.type === "latexInlineCommand"
+      ? [[String(node.attrs?.name), String(node.attrs?.raw), String(node.attrs?.linkText)]]
+      : (node.content ?? []).flatMap(drawn);
+
+  it("draws a call from its replacement inside an editable paragraph", () => {
+    const source = document(String.raw`متن \en{Linux} و \cmd{ls -l} و \q{نقل} پایان.`, preamble);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(drawn(projection.blocks[0]!.node)).toEqual([
+      ["proseMacro", String.raw`\en{Linux}`, String.raw`\lr{Linux}`],
+      ["proseMacro", String.raw`\cmd{ls -l}`, String.raw`\lr{\texttt{ls -l}}`],
+      ["proseMacro", String.raw`\q{نقل}`, "«نقل»"],
+    ]);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      editText(projection.content, " پایان", " تمام"),
+    );
+    expect(changed?.source).toBe(source.replace(" پایان", " تمام"));
+  });
+
+  it("keeps comments and CRLF line ends around a drawn call", () => {
+    const source = document("A \\en{B} c % note\r\nd \\cmd{e} f.", preamble).replaceAll(
+      /(?<!\r)\n/gu,
+      "\r\n",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      editText(projection.content, " f.", " g."),
+    );
+    expect(changed?.source).toBe(source.replace(" f.", " g."));
+  });
+
+  it("edits xepersian's \\lr text in place", () => {
+    const source = document(String.raw`متن \lr{English text} پایان.`, preamble);
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    const changed = applyLatexVisualDocumentChange(
+      source,
+      projection,
+      editText(projection.content, "English", "Plain"),
+    );
+    expect(changed?.source).toBe(source.replace("English", "Plain"));
+  });
+
+  it("keeps a call as a source piece or source when its replacement cannot be drawn", () => {
+    // The replacement uses a command Visual does not know: the paragraph stays source.
+    expect(
+      projectLatexVisualDocument(document(String.raw`A \odd{x} b.`, preamble)).blocks[0]!.node.type,
+    ).toBe("latexRawBlock");
+    // An argument Visual cannot draw keeps the call as an exact piece.
+    const piece = projectLatexVisualDocument(
+      document(String.raw`A \en{\todo{x}} b.`, `\\usepackage{todonotes}${preamble}`),
+    );
+    expect(drawn(piece.blocks[0]!.node)).toEqual([["source", String.raw`\en{\todo{x}}`, "m"]]);
+  });
+});

@@ -11,6 +11,9 @@ export const LATEX_DIRECTION_MARKS = [
   { command: "RL", name: "latexRL", direction: "rtl", language: null },
   { command: "textLR", name: "latexTextLR", direction: "ltr", language: null },
   { command: "textRL", name: "latexTextRL", direction: "rtl", language: null },
+  // xepersian's short forms.
+  { command: "lr", name: "latexLr", direction: "ltr", language: null },
+  { command: "rl", name: "latexRl", direction: "rtl", language: null },
   {
     command: "foreignlanguage{english}",
     name: "latexForeignEnglish",

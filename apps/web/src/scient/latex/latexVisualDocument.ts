@@ -1557,6 +1557,59 @@ function signaturePackages(setup: LatexVisualSetup): ReadonlySet<string> {
   return loaded;
 }
 
+/** Whether a macro's replacement draws as prose a small preview can show. */
+const drawableProse = (nodes: readonly JSONContent[]) =>
+  nodes.every(
+    (part) =>
+      ["text", "hardBreak", "latexInlineMath"].includes(String(part.type)) ||
+      (part.type === "latexInlineCommand" && ["ref", "eqref"].includes(String(part.attrs?.name))),
+  );
+
+/**
+ * A call of a preamble macro with arguments whose replacement only wraps them in text,
+ * formatting or direction Visual reads, such as `\\newcommand{\\en}[1]{\\lr{#1}}`: drawn
+ * from its replacement as locked text.
+ */
+function drawnMacroAt(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup,
+  marks: readonly string[],
+): InlinePiece | null {
+  const call = LATEX_CONTROL_WORD.exec(source.slice(at));
+  const opaque = setup.opaque?.commands ?? new Map<string, LatexBodyDefinition | null>();
+  if (!call || opaque.has(call[1]!)) return null;
+  const definition = preambleLiteralDefinitions(setup).get(call[1]!);
+  if (!definition?.args || definition.body.length > 16_384) return null;
+  const read = readLatexSignature(source, at + call[0].length, "m".repeat(definition.args));
+  if (!read) return null;
+  const raw = source.slice(at, read.end);
+  if (maskLatexSource(raw, { literals: true }) !== raw || /\\verb|\\(?:begin|end)\b/u.test(raw))
+    return null;
+  if (!inertReplacement(definition.body, setup, opaque)) return null;
+  const values: string[] = [];
+  for (let cursor = at + call[0].length; values.length < definition.args;) {
+    const argument = latexSourceArgument(source, cursor);
+    if (!argument) return null;
+    values.push(argument.value);
+    cursor = argument.end;
+  }
+  const expansion = definition.body.replace(
+    /#([1-9])/gu,
+    (_, index: string) => values[Number(index) - 1]!,
+  );
+  const content = parseInline(expansion, [], false, setup);
+  if (!content || !drawableProse(content)) return null;
+  return {
+    end: read.end,
+    node: {
+      type: "latexInlineCommand",
+      attrs: { name: "proseMacro", argument: call[1], raw, linkText: expansion },
+      ...(marks.length ? { marks: marks.map(latexMarkNode) } : {}),
+    },
+  };
+}
+
 // Names the standard classes print in English; babel and other languages change them.
 const LATEX_ENGLISH_NAMES: Readonly<Record<string, string>> = {
   figurename: "Figure",
@@ -1723,16 +1776,7 @@ function parseInline(
       const macro =
         call && !setup.opaque?.commands.has(call[1]!) ? setup.math.macros[call[1]!] : undefined;
       const body = macro?.args === 0 && macro.def.length <= 16_384 ? parseInline(macro.def) : null;
-      if (
-        call &&
-        macro &&
-        body?.every(
-          (part) =>
-            ["text", "hardBreak", "latexInlineMath"].includes(String(part.type)) ||
-            (part.type === "latexInlineCommand" &&
-              ["ref", "eqref"].includes(String(part.attrs?.name))),
-        )
-      )
+      if (call && macro && body && drawableProse(body))
         piece = {
           end: at + call[0].length,
           node: {
@@ -1741,6 +1785,7 @@ function parseInline(
           },
         };
     }
+    if (!piece && setup) piece = drawnMacroAt(source, at, setup, currentMarks);
     if (!piece && setup) piece = kernelTextAt(source, at, setup, currentMarks);
     if (!piece && setup) piece = delimitedUrlAt(source, at, setup, currentMarks);
     if (!piece && setup) piece = sourcePieceAt(source, at, setup, currentMarks);
