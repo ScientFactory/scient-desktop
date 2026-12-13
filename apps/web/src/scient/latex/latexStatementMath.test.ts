@@ -5,6 +5,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { latexMathNodeSource } from "./latexClipboard";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const r = String.raw;
@@ -186,6 +187,26 @@ describe("a locked formula cannot change in place", () => {
         paragraph(nodes).content = [{ type: "text", text: "Q CD." }];
       }),
     ).toBe(source.replace(r`AB $\mathbbm{1}$ CD.`, "Q CD."));
+  });
+});
+
+describe("copying a locked display from a statement", () => {
+  const display = r`\begin{multline}  \mathbbm{1}\\x   \end{multline}`;
+  const source = document(r`\begin{theorem}Text
+${display}
+\end{theorem}`);
+
+  it("gives the display as written, padding included", () => {
+    const node = all(projectLatexVisualDocument(source).content).find(
+      (candidate) => candidate.type === "latexDisplayMath",
+    )!;
+    expect(node.attrs?.locked).toBe(true);
+    expect(latexMathNodeSource(node.attrs!, true)).toBe(display);
+    expect(
+      edited(source, (nodes) => {
+        nodes.find((candidate) => candidate.text === "Text")!.text = "Texts";
+      }),
+    ).toBe(source.replace("Text\n", "Texts\n"));
   });
 });
 

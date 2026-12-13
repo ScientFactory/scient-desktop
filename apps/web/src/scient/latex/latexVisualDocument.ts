@@ -5499,23 +5499,37 @@ function parseScientificStructure(
       titleSource: ranges.titleRange?.source ?? null,
       raw: source,
     },
-    content: lockUnsupportedMath(body.content.content ?? [{ type: "paragraph" }], setup),
+    content: lockUnsupportedMath(body.content.content ?? [{ type: "paragraph" }], setup, body),
   };
 }
 
 /**
  * A statement formula using a command outside the editor's set renders as usual but is locked:
- * only Source changes it, and the rest of the statement stays editable.
+ * only Source changes it, and the rest of the statement stays editable. A locked display keeps
+ * its source as written, so copying it gives those bytes.
  */
-function lockUnsupportedMath(nodes: JSONContent[], setup: LatexVisualSetup): JSONContent[] {
+function lockUnsupportedMath(
+  nodes: JSONContent[],
+  setup: LatexVisualSetup,
+  body: LatexVisualDocument,
+): JSONContent[] {
   return nodes.map((node) =>
     (node.type === "latexInlineMath" || node.type === "latexDisplayMath") &&
     !supportedScientificMath(node, setup)
-      ? { ...node, attrs: { ...node.attrs, locked: true } }
+      ? { ...node, attrs: { ...node.attrs, locked: true, ...writtenDisplay(node, body) } }
       : node.content && node.type !== "latexScientific"
-        ? { ...node, content: lockUnsupportedMath(node.content, setup) }
+        ? { ...node, content: lockUnsupportedMath(node.content, setup, body) }
         : node,
   );
+}
+
+function writtenDisplay(node: JSONContent, body: LatexVisualDocument): { lockedSource?: string } {
+  if (node.type !== "latexDisplayMath" || node.attrs?.lockedSource) return {};
+  const block = body.blocks.find((candidate) => candidate.id === node.attrs?.sourceId);
+  const source = block?.node.type === "latexDisplayMath" ? block.source.trim() : "";
+  return source && parseLatexVisualDisplayMath(source)?.tex === node.attrs?.tex
+    ? { lockedSource: source }
+    : {};
 }
 
 interface StatementUnit {
@@ -5602,8 +5616,12 @@ function keepsLockedMath(before: readonly JSONContent[], after: readonly JSONCon
 function withoutMathLocks(nodes: readonly JSONContent[]): JSONContent[] {
   return nodes.map((node) => {
     if (node.attrs?.locked === true) {
-      const { locked: _locked, ...attrs } = node.attrs;
-      return { ...node, attrs };
+      const { locked: _locked, lockedSource, ...attrs } = node.attrs;
+      // The lock's copy of a display's source goes too; a display locked on its own keeps it.
+      return typeof lockedSource === "string" &&
+        parseLatexVisualDisplayMath(lockedSource)?.lockedSource
+        ? { ...node, attrs: { ...attrs, lockedSource } }
+        : { ...node, attrs };
     }
     return node.content && node.type !== "latexScientific"
       ? { ...node, content: withoutMathLocks(node.content) }
