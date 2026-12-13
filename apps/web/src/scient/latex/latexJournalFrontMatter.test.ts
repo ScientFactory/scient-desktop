@@ -623,3 +623,56 @@ describe("keywords and CCS concepts where the class prints them", () => {
     expect(title(titled).attrs?.author).toBe("A");
   });
 });
+
+describe("where the title block is drawn", () => {
+  const order = (source: string) =>
+    blocks(source).map((node) =>
+      node.type === "latexRichPreview"
+        ? String(node.attrs?.kind === "documentCommand" ? node.attrs.environment : node.attrs?.kind)
+        : node.type,
+    );
+  const unchanged = (source: string) => {
+    const projection = projectLatexVisualDocument(source);
+    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+      source,
+    );
+  };
+
+  it("keeps an abstract the class prints after the title in source when it is declared first", () => {
+    for (const documentClass of ["amsart", "acmart"]) {
+      const source = document(
+        "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\maketitle\nBody.",
+        documentClass,
+        "\\title{T}\n\\author{Jane}",
+      );
+      expect(order(source).slice(0, 2), documentClass).toEqual(["latexRawBlock", "title"]);
+      unchanged(source);
+    }
+    // In article the abstract prints where it stands.
+    const article = document(
+      "\\begin{abstract}\nSummary.\n\\end{abstract}\n\\maketitle\nBody.",
+      "article",
+      "\\title{T}\n\\author{Jane}",
+    );
+    expect(order(article)[0]).not.toBe("latexRawBlock");
+  });
+
+  it("draws the title at \\maketitle when printed text lies between it and the declarations", () => {
+    const preface = document(
+      "\\title{T}\n\\author{Jane}\n\nA preface.\n\n\\maketitle\nBody.",
+      "article",
+    );
+    // The declarations print nothing; the title block is drawn after the preface.
+    expect(order(preface)).toEqual(["title", "author", "paragraph", "title", "paragraph"]);
+    expect(blocks(preface)[0]?.attrs?.kind).toBe("documentCommand");
+    unchanged(preface);
+    // Declarations right before \maketitle draw the title where they start.
+    const adjacent = document("\\title{T}\n\\author{Jane}\n\\maketitle\nBody.", "article");
+    expect(order(adjacent).slice(0, 3)).toEqual(["title", "author", "maketitle"]);
+    const revtex = document(
+      "\\title{T}\n\\author{Jane}\n\\affiliation{Lab}\n\nA preface.\n\n\\maketitle\nBody.",
+      "revtex4-2",
+    );
+    expect(order(revtex).indexOf("paragraph")).toBeLessThan(order(revtex).indexOf("title", 1));
+  });
+});

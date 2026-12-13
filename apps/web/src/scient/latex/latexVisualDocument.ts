@@ -8,6 +8,7 @@ import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { latexFrontMatterLayout } from "./latexFrontMatterLayout";
 import { placeLatexTopMatterLines } from "./latexTopMatterLines";
+import { latexTitleAnchorPlan } from "./latexTitleAnchor";
 import {
   frontMatterMark,
   frontMatterMarks,
@@ -3149,11 +3150,28 @@ function anchorTitleBlock(blocks: LatexVisualSourceBlock[], source: string, setu
     block.node.attrs?.kind === "documentCommand" &&
     isLatexTitleBlockCommand(String(block.node.attrs.environment));
   const first = blocks.findIndex(isDeclaration);
-  if (first < 0) return;
   const titles = blocks.flatMap((block, index) =>
     block.node.type === "latexRichPreview" && block.node.attrs?.kind === "title" ? [index] : [],
   );
-  const maketitle = titles.length === 1 && titles[0]! > first ? titles[0]! : -1;
+  const begin = findDelimiter(source, "\\begin{document}", 0);
+  const plan = latexTitleAnchorPlan(
+    blocks,
+    first,
+    titles.length === 1 ? titles[0]! : -1,
+    latexFrontMatterLayout(setupPreamble || (begin < 0 ? source : source.slice(0, begin))),
+  );
+  for (const index of plan.sourceAbstracts) {
+    const block = blocks[index]!;
+    blocks[index] = {
+      ...block,
+      node: {
+        type: "latexRawBlock",
+        attrs: { raw: block.source, sourceId: block.node.attrs?.sourceId },
+      },
+    };
+  }
+  if (first < 0) return;
+  const maketitle = plan.move ? titles[0]! : -1;
   const frontmatter =
     titles.length === 0 &&
     /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:elsarticle|cas-sc|cas-dc)\s*\}/u.test(
