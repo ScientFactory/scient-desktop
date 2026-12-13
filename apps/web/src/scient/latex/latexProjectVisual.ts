@@ -218,6 +218,11 @@ export function assembleVisualProject(
   const uncertain = new Map<string, boolean>();
   // Every file asked for, found or not.
   const asked = new Set<string>();
+  // Text of the included files read so far, shown or not. Past the text limit, or once a file
+  // did not fit, no more are asked for.
+  let retained = 0;
+  let full = false;
+  const counted = new Set<string>();
   const append = (text: string, path: string | null, sourceFrom: number, occurrence: number) => {
     if (text.length === 0) return;
     const from = length;
@@ -228,6 +233,7 @@ export function assembleVisualProject(
   };
   /** Ask for a file not known yet; false when a limit stops the request. */
   const request = (path: string): boolean => {
+    if (full || retained >= SOURCE_LIMIT) return false;
     if (!asked.has(path) && asked.size >= READ_LIMIT) return false;
     asked.add(path);
     if (!result.missing.includes(path)) {
@@ -306,6 +312,10 @@ export function assembleVisualProject(
         if (files.has(candidate) || options.unreadable?.has(candidate)) {
           asked.add(candidate);
           found.push(candidate);
+          if (files.has(candidate) && !counted.has(candidate)) {
+            counted.add(candidate);
+            retained += files.get(candidate)!.contents.length;
+          }
           break;
         }
         if (!options.absent?.has(candidate)) {
@@ -558,13 +568,15 @@ export function assembleVisualProject(
       if (!uncertain.has(targetPath))
         uncertain.set(targetPath, latexUncertainLiterals(included.contents).length > 0);
       const tail = reserve + end - (after + consumed);
+      const tooLong = length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT;
+      if (tooLong) full = true;
       if (
         circular ||
         included.truncated ||
         uncertain.get(targetPath) === true ||
         stack.length + 1 >= DEPTH_LIMIT ||
         occurrences >= INCLUDE_LIMIT ||
-        length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT
+        tooLong
       ) {
         // Kept in place. A file already read stays part of the document's inputs; past a
         // limit its own includes are not known.

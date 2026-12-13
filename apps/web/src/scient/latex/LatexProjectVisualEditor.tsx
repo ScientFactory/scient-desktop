@@ -942,8 +942,12 @@ export function LatexProjectVisualEditor(props: Props) {
   useEffect(() => {
     if (observingOpen && preparationFailure) reportPreparationResult(preparationFailure);
   }, [observingOpen, preparationFailure]);
+  // Read but not shown, such as a chapter past the text limit: no edit reaches it, so it is
+  // read without a session unless it already has unsaved work.
+  const shown = new Set(document?.spans.map((span) => span.path));
+  const kept = paths.filter((path) => !shown.has(path) && files.has(path));
   const sessionPaths = new Set([
-    ...paths,
+    ...paths.filter((path) => !kept.includes(path)),
     // Watched, so a file created later joins the document.
     ...(document?.absent ?? []),
     ...pendingPaths,
@@ -965,7 +969,7 @@ export function LatexProjectVisualEditor(props: Props) {
           detach={detach}
         />
       ))}
-      {declarationPaths
+      {[...new Set([...kept, ...declarationPaths])]
         .filter((path) => !sessionPaths.has(path))
         .map((path) => (
           <ProjectFileSession

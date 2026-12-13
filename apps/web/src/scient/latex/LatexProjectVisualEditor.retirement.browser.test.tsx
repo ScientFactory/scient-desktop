@@ -1239,6 +1239,28 @@ describe("retiring the project's recovery copy", () => {
     });
   });
 
+  it("opens no session for a chapter past the text limit", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const root = tex("\\input{a}\n\n\\input{b}\n\n\\input{c}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("a.tex", { source: `${"x".repeat(3_990_000)}\n`, revision: "a1" });
+    disk.set("b.tex", { source: "Too much.\n".repeat(2_000), revision: "b1" });
+    disk.set("c.tex", { source: "Small.\n", revision: "c1" });
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    expect(visual.props?.source).toContain("\\input{b}");
+    expect(visual.props?.disabled).toBe(false);
+    // A session no one holds is let go after a while; the shown chapter's is held.
+    await settle(60_001);
+    const has = (file: string) =>
+      markdownPersistenceRegistry.has({ environmentId, cwd, relativePath: file });
+    expect(has("a.tex")).toBe(true);
+    expect(has("b.tex")).toBe(false);
+  });
+
   it("keeps a deleted chapter's unsaved text", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

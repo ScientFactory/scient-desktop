@@ -1392,6 +1392,25 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.absent).toContain("d/a.tex");
   });
 
+  it("asks for no more chapters once the text read reaches its limit", () => {
+    // The review's probe: 80 chapters, the first 64 read at 100,000 characters each.
+    const names = Array.from({ length: 80 }, (_, index) => `c${index}`);
+    const chapters = (size: number) =>
+      files({
+        "main.tex": document(names.map((name) => `\\input{${name}}`).join("\n")),
+        ...Object.fromEntries(names.slice(0, 64).map((name) => [`${name}.tex`, "x".repeat(size)])),
+      });
+    const large = assembleVisualProject("main.tex", chapters(100_000));
+    expect(large.missing).toEqual([]);
+    expect(large.incomplete).toBe(true);
+    const shown = new Set(large.spans.flatMap((span) => (span.path ? [span.path] : [])));
+    expect(shown.size - 1).toBeLessThanOrEqual(40);
+    expect(large.source).toContain("\\input{c79}");
+    // Small chapters are all asked for.
+    const small = assembleVisualProject("main.tex", chapters(10));
+    expect(small.missing).toEqual(names.slice(64).map((name) => `${name}.tex`));
+  });
+
   it("bounds the files, the text and the path expansion one assembly may reach", () => {
     // The review's probes. 5,000 chapters not read yet: asked for in batches, never all at once,
     // and never more than a bounded number in all.
