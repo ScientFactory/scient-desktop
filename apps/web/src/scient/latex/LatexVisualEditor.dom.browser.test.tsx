@@ -491,7 +491,8 @@ describe("writing editor source transactions", () => {
     await _setupFixture0(_fixture);
 
     // The review's probes: spacing, dashes, commands and the comment's line stay as written.
-    const labelled = "\\section[Short]{Gamma}\\label{sec:g}\n\nSee \\ref{sec:g}.";
+    const labelled =
+      "\\section[Short]{Gamma}\\label{sec:g}\n\nSee \\ref{sec:g}.\n\n\\section{Delta}\\label{s}";
     await mount(
       _fixture,
       `\\section{A -- B  C \\textit{kept}}\n\n\\begin{quote}\nAlpha % note\nBeta\n\\end{quote}\n\n${labelled}`,
@@ -501,10 +502,15 @@ describe("writing editor source transactions", () => {
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Beta")));
     await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
     expect(current).toBe(tex(`A -- B  C \\textit{kept}\n\nAlpha % note\nBeta\n\n${labelled}`));
-    // The reference would lose its label: nothing changes.
-    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
-    await chooseMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
-    expect(current).toBe(tex(`A -- B  C \\textit{kept}\n\nAlpha % note\nBeta\n\n${labelled}`));
+    // The reference would lose its label: the choice is disabled and nothing changes.
+    for (const title of ["Gamma", "Delta"]) {
+      await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, title)));
+      const paragraph = await openMenu(_fixture, "Text", ["Paragraph style", "Paragraph"]);
+      expect(paragraph.getAttribute("aria-disabled")).toBe("true");
+      await act(() => paragraph.click());
+      await advance();
+      expect(current).toBe(tex(`A -- B  C \\textit{kept}\n\nAlpha % note\nBeta\n\n${labelled}`));
+    }
   });
 
   it("returns a list to paragraphs by removing only its wrapper, never its markers", async (testContext) => {
@@ -521,9 +527,12 @@ describe("writing editor source transactions", () => {
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "A B") + 1));
     await chooseMenu(_fixture, "List: Bullet", ["No list"]);
     expect(current).toBe(tex(`A  B % c\n\nA B\n\nNext.\n\n${marked}`));
-    // Proof would be lost: nothing changes.
+    // Proof would be lost: the choice is disabled and nothing changes.
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
-    await chooseMenu(_fixture, "List: Bullet", ["No list"]);
+    const none = await openMenu(_fixture, "List: Bullet", ["No list"]);
+    expect(none.getAttribute("aria-disabled")).toBe("true");
+    await act(() => none.click());
+    await advance();
     expect(current).toBe(tex(`A  B % c\n\nA B\n\nNext.\n\n${marked}`));
   });
 

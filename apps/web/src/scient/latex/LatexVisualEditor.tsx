@@ -6003,6 +6003,29 @@ interface LatexFormatAction {
   readonly disabled: boolean;
 }
 
+/**
+ * The top-level heading, quote or list of `types` the selection lifts, and its selected children
+ * (a caret in a list lifts the whole list). Null when the selection is not in one such block, or
+ * is in a nested one.
+ */
+function latexUnwrapSelection(state: EditorState, types: readonly string[]) {
+  const { selection, doc } = state;
+  const { $from, $to } = selection;
+  const index = $from.index(0);
+  const block = doc.maybeChild(index);
+  const last = selection instanceof NodeSelection ? index : $to.index(0);
+  if (!block || !types.includes(block.type.name) || last !== index) return null;
+  for (const $position of [$from, $to])
+    for (let depth = 2; depth <= $position.depth; depth++)
+      if (types.includes($position.node(depth).type.name)) return null;
+  const list = block.type.name === "bulletList" || block.type.name === "orderedList";
+  const children =
+    $from.depth >= 2 && $to.depth >= 2 && !(list && selection.empty)
+      ? { first: $from.index(1), last: $to.index(1) + 1 }
+      : undefined;
+  return { index, children };
+}
+
 type LatexProseMark =
   | "bold"
   | "italic"
@@ -9107,31 +9130,38 @@ function LatexVisualEditorReady(
   };
   /**
    * The selected paragraphs or items of one top-level heading, quote or list as plain
-   * paragraphs, written by removing only the wrapper. A caret in a list lifts the whole list, as
-   * the List menu does. Null when the selection is not in one such block, or is in a nested one.
+   * paragraphs, written by removing only the wrapper. Null when the selection lifts none.
    */
   const unwrapBlock = (types: readonly string[]) => {
-    if (!editor) return null;
-    const { selection, doc } = editor.state;
-    const { $from, $to } = selection;
-    const index = $from.index(0);
-    const block = doc.maybeChild(index);
-    const last = selection instanceof NodeSelection ? index : $to.index(0);
-    if (!block || !types.includes(block.type.name) || last !== index) return null;
-    for (const $position of [$from, $to])
-      for (let depth = 2; depth <= $position.depth; depth++)
-        if (types.includes($position.node(depth).type.name)) return null;
-    const list = block.type.name === "bulletList" || block.type.name === "orderedList";
-    const children =
-      $from.depth >= 2 && $to.depth >= 2 && !(list && selection.empty)
-        ? { first: $from.index(1), last: $to.index(1) + 1 }
-        : undefined;
-    const changed = formatBlocks(index, index, (context, target) =>
-      latexBlockUnwrapEdit(context, target, children),
+    const lift = editor && latexUnwrapSelection(editor.state, types);
+    if (!editor || !lift) return null;
+    const changed = formatBlocks(lift.index, lift.index, (context, target) =>
+      latexBlockUnwrapEdit(context, target, lift.children),
     );
     if (changed) editor.view.focus();
     return changed;
   };
+  // Whether Paragraph and No list can lift the selection: null when they would not lift it, false
+  // only when the lift's own plan fails.
+  const unwrapChoices = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const lifts = (types: readonly string[]) => {
+        const lift = current && latexUnwrapSelection(current.state, types);
+        if (!current || !lift) return null;
+        const context = formattingSource();
+        if (!context) return true;
+        const target = latexBlockTarget(
+          current.state.doc,
+          context.projection,
+          lift.index,
+          lift.index,
+        );
+        return Boolean(target && latexBlockUnwrapEdit(context, target, lift.children));
+      };
+      return { text: lifts(["heading", "blockquote"]), list: lifts(["bulletList", "orderedList"]) };
+    },
+  });
   // The menus' choices for the selection; null while there is no editor.
   const textBlock = useEditorState({
     editor,
@@ -10971,7 +11001,10 @@ function LatexVisualEditorReady(
       <MenuRadioGroup value={activeStyle}>
         <DockCommandRadioItem
           value="paragraph"
-          disabled={textReadOnly || (textBlock?.environment != null && !textBlock.remove)}
+          disabled={
+            textReadOnly ||
+            (textBlock?.environment != null ? !textBlock.remove : unwrapChoices?.text === false)
+          }
           onClick={setStandardStyle}
         >
           <MenuRow
@@ -11196,7 +11229,10 @@ function LatexVisualEditorReady(
         <MenuSeparator />
         <DockCommandRadioItem
           value="none"
-          disabled={textReadOnly || (Boolean(listState?.type) && !listState?.canRemove)}
+          disabled={
+            textReadOnly ||
+            (Boolean(listState?.type) && !(unwrapChoices?.list ?? listState?.canRemove))
+          }
           onClick={() => {
             // Outside a list this is the current state, not a change.
             if (listState?.type) setListStyle(null);

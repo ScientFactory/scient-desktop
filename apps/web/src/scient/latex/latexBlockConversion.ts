@@ -343,6 +343,18 @@ export function latexBlockUnwrapEdit(
   target: LatexBlockTarget,
   children?: { readonly first: number; readonly last: number },
 ): LatexSourceEdit | null {
+  return latexMemoizedEdit(
+    context.projection,
+    `${target.index}:${target.count}:unwrap:${children ? `${children.first}-${children.last}` : ""}`,
+    () => blockUnwrapEdit(context, target, children),
+  );
+}
+
+function blockUnwrapEdit(
+  context: LatexBlockSource,
+  target: LatexBlockTarget,
+  children?: { readonly first: number; readonly last: number },
+): LatexSourceEdit | null {
   const { source, blocks } = context.projection;
   const block = blocks[target.index];
   if (!block || target.count !== 1) return null;
