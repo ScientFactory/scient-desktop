@@ -1099,6 +1099,7 @@ export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
       locks.push(`atom:${node.attrs.raw}`);
     if (typeof node.attrs?.layout?.lock === "string")
       locks.push(`container:${node.attrs.environment}:${node.attrs.layout.lock}`);
+    locks.push(...itemLocks(node));
     // Each run of text under one wrapper is one wrapper in the source.
     let open = new Set<string>();
     for (const child of node.content ?? []) {
@@ -1114,6 +1115,33 @@ export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
   };
   nodes.forEach(visit);
   return locks;
+}
+
+/**
+ * Item openings with an overlay specification, `\\item<2->`, in list order. A split copies the
+ * item's source position to the new part, which gets a plain `\\item`, so only the first part of
+ * each original item counts.
+ */
+function itemLocks(node: JSONContent): string[] {
+  const meta = node.attrs?.sourceMeta as
+    | { raw?: unknown; items?: readonly { from: number; bodyFrom: number }[] }
+    | undefined;
+  if (
+    !["bulletList", "orderedList"].includes(node.type ?? "") ||
+    typeof meta?.raw !== "string" ||
+    !Array.isArray(meta.items)
+  )
+    return [];
+  const raw = meta.raw;
+  const seen = new Set<unknown>();
+  return (node.content ?? []).flatMap((item) => {
+    const from: unknown = item.attrs?.sourceMeta?.from;
+    if (seen.has(from)) return [];
+    seen.add(from);
+    const range = meta.items!.find((candidate) => candidate.from === from);
+    const opening = range ? raw.slice(range.from, range.bodyFrom) : "";
+    return /^\\item\s*</u.test(opening) ? [`item:${opening}`] : [];
+  });
 }
 
 /**

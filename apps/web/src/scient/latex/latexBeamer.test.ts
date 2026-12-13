@@ -932,3 +932,46 @@ describe("locked overlays survive every edit", () => {
     fidelity(source, ["Body", "Text"], ["Other", "Else"]);
   });
 });
+
+describe("item specifications", () => {
+  const source = deck(
+    "\\begin{frame}\n\\begin{itemize}\n  \\item<1-> First\n  \\item<2-> Second\n  \\item<3-> Last\n\\end{itemize}\n\\end{frame}",
+  );
+  const items = (change: (list: JSONContent) => void) =>
+    editSlide(source, (nodes) => {
+      change(nodes.flatMap(walk).find((node) => node.type === "bulletList")!);
+    });
+
+  it("refuses joining two items or reordering them", () => {
+    expect(
+      items((list) => {
+        const [first, second, last] = list.content!;
+        const paragraph = first!.content![0]!;
+        paragraph.content = [text(`First${second!.content![0]!.content![0]!.text}`)];
+        list.content = [first!, last!];
+      }),
+    ).toBeNull();
+    expect(
+      items((list) => {
+        list.content = list.content!.toReversed();
+      }),
+    ).toBeNull();
+    expect(
+      items((list) => {
+        list.content = list.content!.slice(1);
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps each specification with its item through edits and new items", () => {
+    fidelity(source, ["Second", "Middle"], ["Last", "Final"]);
+    const added = items((list) => {
+      const last = list.content![2]!;
+      list.content!.push({
+        ...structuredClone(last),
+        content: [{ type: "paragraph", content: [text("More")] }],
+      });
+    });
+    expect(added).toBe(source.replace("  \\item<3-> Last\n", "  \\item<3-> Last\n\\item More\n"));
+  });
+});

@@ -16,7 +16,9 @@ import "./scient-latex.css";
 import { userEvent } from "vitest/browser";
 
 let source = "";
-const draftKey = "beamer-slides-review";
+// Each mount gets its own draft: a refused edit keeps a recovery copy of the writing.
+let mounts = 0;
+let draftKey = "beamer-slides-review";
 async function _cleanupFixture0(_fixture: _Fixture) {
   await _fixture.root0?.unmount();
   _fixture.host?.remove();
@@ -25,6 +27,7 @@ async function _cleanupFixture0(_fixture: _Fixture) {
 async function mount(_fixture: _Fixture, input: string) {
   await page.viewport(1300, 1750);
   source = input;
+  draftKey = `beamer-slides-review-${++mounts}`;
   clearVisualDraft(draftKey);
   _fixture.host = document.createElement("div");
   _fixture.host.style.cssText = "width:1100px;height:1700px";
@@ -192,40 +195,77 @@ function textRange(editor: Editor, text: string): { from: number; to: number } {
 const overlayDeck = (body: string) =>
   `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{T}\n${body}\n\\end{frame}\n\\end{document}\n`;
 
-it("keeps overlay wrappers and pauses when typing, splitting, formatting or copying", async () => {
+const overlayInput = overlayDeck(
+  "Before   \\only<2>{AB}  after.\n\nA \\pause B \\only<2>{XYZ} tail",
+);
+
+/** Visual's existing messages when it does not save an edit. */
+const REFUSED =
+  /Your LaTeX was not changed|could not yet be synchronized to LaTeX|Visual could not synchronize it yet|This edit is unavailable in Visual/u;
+
+/** Runs `refused` on `input` and shows that Visual says so and leaves the source unchanged. */
+async function refusesEdit(input: string, refused: (editor: Editor) => Promise<void>) {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const input = overlayDeck("Before   \\only<2>{AB}  after.\n\nA \\pause B \\only<2>{XYZ} tail");
   const editor = await mount(_fixture, input);
-  // Typing over text and the whole wrapper would drop \\only<2>.
-  editor.commands.setTextSelection(textRange(editor, "Before AB"));
-  await userEvent.keyboard("X");
-  await expect.poll(() => editor.state.doc.textContent).toContain("Before AB after.");
-  // Enter inside a wrapper would write it twice.
-  editor.commands.setTextSelection(textRange(editor, "XYZ").from + 1);
-  await userEvent.keyboard("{Enter}");
-  await expect.poll(() => textRange(editor, "XYZ").to - textRange(editor, "XYZ").from).toBe(3);
-  // Bold across the wrapper can only be saved by rewriting the paragraph.
-  editor.chain().setTextSelection(textRange(editor, "Before AB")).toggleMark("bold").run();
-  const bolded = () => {
-    let found = false;
-    editor.state.doc.descendants((node) => {
-      found ||= node.marks.some((mark) => mark.type.name === "bold");
-    });
-    return found;
-  };
-  await expect.poll(bolded).toBe(false);
-  // A copy of the pause after A.
-  const pause = textRange(editor, "\uFFFC");
-  editor.view.dispatch(
-    editor.state.tr.insert(pause.to, editor.state.doc.nodeAt(pause.from)!.copy()),
-  );
-  // A later ordinary edit saves alone, so none of the edits above reached the source.
-  editor.commands.focus(textRange(editor, "tail").to);
-  await userEvent.keyboard("!");
-  await expect.poll(() => source).toBe(input.replace("tail", "tail!"));
-  expect(editor.state.doc.textContent).toContain("Before AB after.");
-});
+  await refused(editor);
+  await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
+  expect(source).toBe(input);
+}
+const refusesOverlayEdit = (refused: (editor: Editor) => Promise<void>) =>
+  refusesEdit(overlayInput, refused);
+
+it("refuses typing over a wrapper", () =>
+  refusesOverlayEdit(async (editor) => {
+    editor.chain().focus().setTextSelection(textRange(editor, "Before AB")).run();
+    await userEvent.keyboard("X");
+  }));
+
+it("refuses Enter inside a wrapper, which would write it twice", () =>
+  refusesOverlayEdit(async (editor) => {
+    editor
+      .chain()
+      .focus()
+      .setTextSelection(textRange(editor, "XYZ").from + 1)
+      .run();
+    await userEvent.keyboard("{Enter}");
+  }));
+
+it("refuses bold across a wrapper, which only a paragraph rewrite could save", () =>
+  refusesOverlayEdit(async (editor) => {
+    editor
+      .chain()
+      .focus()
+      .setTextSelection(textRange(editor, "Before AB"))
+      .toggleMark("bold")
+      .run();
+  }));
+
+it("refuses a copy of a pause", () =>
+  refusesOverlayEdit(async (editor) => {
+    const pause = textRange(editor, "\uFFFC");
+    editor.view.dispatch(
+      editor.state.tr.insert(pause.to, editor.state.doc.nodeAt(pause.from)!.copy()),
+    );
+  }));
+
+it("keeps each item's overlay specification when deleting across items", () =>
+  refusesEdit(
+    overlayDeck(
+      "\\begin{itemize}\n  \\item<1-> First\n  \\item<2-> Second\n  \\item<3-> Last\n\\end{itemize}",
+    ),
+    async (editor) => {
+      editor
+        .chain()
+        .focus()
+        .setTextSelection({
+          from: textRange(editor, "First").to,
+          to: textRange(editor, "Second").to,
+        })
+        .run();
+      await userEvent.keyboard("{Backspace}");
+    },
+  ));
 
 function _createFixture() {
   const stack = new AsyncDisposableStack();
