@@ -36738,10 +36738,7 @@
     [
       "count",
       "plural",
-      {
-        "one": [["waiting"], " paper in progress"],
-        "other": [["waiting"], " papers in progress"]
-      }
+      { "one": [["waiting"], " paper in progress"], "other": [["waiting"], " papers in progress"] }
     ]
   ],
   "9bc3b17a7995beca": [["saved"], " saved"],
@@ -36759,10 +36756,7 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " paper waiting"],
-        "other": [["count"], " papers waiting"]
-      }
+      { "one": [["count"], " paper waiting"], "other": [["count"], " papers waiting"] }
     ]
   ],
   "db0c77917ab29132": "Encryption key in a local file",

@@ -5379,26 +5379,6 @@
       }
     ]
   ],
-  "e87bc69ee114c678": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Used podcasts ", ["count"], " time"],
-        "other": ["Used podcasts ", ["count"], " times"]
-      }
-    ]
-  ],
-  "b835f2daff5cc77f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to use podcasts ", ["count"], " time"],
-        "other": ["Tried to use podcasts ", ["count"], " times"]
-      }
-    ]
-  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -11350,5 +11330,25 @@
   "1d712cbfb1c36bc6": "グループ名",
   "2cec26b48868bb17": "作成",
   "24f4b84c739c460f": [["name"], " のグループを解除しますか？"],
-  "3399ff8d8652ca56": "スレッドは現在の一覧に残ります。"
+  "3399ff8d8652ca56": "スレッドは現在の一覧に残ります。",
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ]
 }
