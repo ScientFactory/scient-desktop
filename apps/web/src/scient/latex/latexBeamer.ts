@@ -1045,6 +1045,49 @@ function beamerPiece(source: string, depth: number, beamer: LatexBeamerSetup): J
   return lockedPiece(source, names.every((name) => name === "pause") ? "pause" : "setup");
 }
 
+/** A top-level block of the deck, as the contents list reads it. */
+export interface LatexContentsBlock {
+  type: string;
+  attrs: Record<string, unknown>;
+  text: string;
+  at: number;
+}
+
+const CONTENTS_OPTIONS = new Set(["hideallsubsections", "pausesections", "pausesubsections"]);
+const CONTENTS_SOURCE =
+  /\\(?:part|appendix|lecture|section|subsection|subsubsection|addcontentsline|addtocontents)(?![A-Za-z@])/u;
+
+/**
+ * The entries `\tableofcontents` prints in the deck, or null when Visual cannot tell: options it
+ * does not read, parts and the appendix, or sections it keeps as source.
+ */
+export function latexBeamerContents(
+  raw: string,
+  blocks: readonly LatexContentsBlock[],
+): { at: number; level: number; text: string }[] | null {
+  const commands = [...raw.matchAll(/\\tableofcontents(?![A-Za-z@])/gu)];
+  if (commands.length !== 1) return null;
+  const end = commands[0]!.index + commands[0]![0].length;
+  const next = skipSpaces(raw, end);
+  const options =
+    raw[next] === "[" ? (latexSourceArgument(raw, next, "[", "]")?.value.split(",") ?? [""]) : [];
+  const names = options.map((option) => option.trim()).filter(Boolean);
+  if (names.some((name) => !CONTENTS_OPTIONS.has(name))) return null;
+  const deepest = names.includes("hideallsubsections") ? 1 : 3;
+  const entries: { at: number; level: number; text: string }[] = [];
+  for (const block of blocks) {
+    if (block.type === "heading") {
+      const level = Number(block.attrs.level);
+      if (level >= 1 && level <= deepest && block.attrs.unnumbered !== true)
+        entries.push({ at: block.at, level, text: block.text });
+      continue;
+    }
+    if (block.attrs.kind === "part") return null;
+    if (typeof block.attrs.raw === "string" && CONTENTS_SOURCE.test(block.attrs.raw)) return null;
+  }
+  return entries;
+}
+
 /** Locked pieces must survive an edit around them, as raw source blocks do. */
 export function isProtectedLatexBeamerNode(node: JSONContent): boolean {
   return (
@@ -1517,6 +1560,14 @@ export function latexBeamerBlockEnd(
 ): number | null {
   const hidden = hiddenModeEnd(source, at, beamer);
   if (hidden !== null) return hidden;
+  // Beamer reads `[options]` after `\tableofcontents`, across one line end.
+  if (/^\\tableofcontents(?![A-Za-z@])/u.test(source.slice(at, at + 17))) {
+    if (!beamerCommand("tableofcontents", beamer)) return null;
+    const end = at + "\\tableofcontents".length;
+    const next = skipSpaces(source, end);
+    if (source[next] !== "[") return end;
+    return latexSourceArgument(source, next, "[", "]")?.end ?? null;
+  }
   const command = /^\\(frame|note)(?![A-Za-z@])/u.exec(source.slice(at, at + 8));
   if (!command || !beamerCommand(command[1]!, beamer)) return null;
   let cursor = at + command[0].length;

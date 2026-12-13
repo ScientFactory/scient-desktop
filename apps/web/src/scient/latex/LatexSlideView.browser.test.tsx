@@ -267,6 +267,30 @@ it("keeps each item's overlay specification when deleting across items", () =>
     },
   ));
 
+it("lists in the contents only what the PDF lists", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = String.raw`\documentclass{beamer}
+\begin{document}
+\begin{frame}\tableofcontents[hideallsubsections]\end{frame}
+\section{Intro}
+\subsection{Details}
+\begin{frame}First\end{frame}
+\section*{Unlisted}
+\begin{frame}Last\end{frame}
+\end{document}
+`;
+  await mount(_fixture, input);
+  const slide = _fixture.host.querySelector<HTMLElement>(".scient-latex-slide")!;
+  await expect
+    .poll(() =>
+      [...slide.querySelectorAll(".scient-latex-slide-contents > li")].map((li) => li.textContent),
+    )
+    .toEqual(["Intro"]);
+  expect(slide.textContent).not.toContain("hideallsubsections");
+  expect(source).toBe(input);
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

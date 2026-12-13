@@ -1,6 +1,11 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { latexBeamerSetup, latexFrameWrappers, isLatexFrameEnvironment } from "./latexBeamer";
+import {
+  latexBeamerContents,
+  latexBeamerSetup,
+  latexFrameWrappers,
+  isLatexFrameEnvironment,
+} from "./latexBeamer";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const deck = (body: string, preamble = "", options = "") =>
@@ -1016,5 +1021,64 @@ describe("title page and contents in a slide", () => {
       fidelity(source, ["Body", "BodyX"]);
       expect(editSlide(source, (nodes) => nodes.slice(1))).toBeNull();
     }
+  });
+});
+
+describe("contents as Beamer prints them", () => {
+  const nodeText = (node: JSONContent): string =>
+    node.text ?? (node.content ?? []).map(nodeText).join("");
+  function contents(source: string) {
+    const doc = project(source).content;
+    const piece = walk(doc).find((node) => node.attrs?.sourceMeta?.role === "contents");
+    const blocks = (doc.content ?? []).map((node, at) => ({
+      type: node.type ?? "",
+      attrs: node.attrs ?? {},
+      text: nodeText(node),
+      at,
+    }));
+    return {
+      raw: piece?.attrs?.raw,
+      entries: latexBeamerContents(piece?.attrs?.raw ?? "", blocks),
+    };
+  }
+  const listed = (source: string) =>
+    contents(source).entries?.map((entry) => `${entry.level} ${entry.text}`) ?? null;
+  const outline = (command: string, after = "") =>
+    deck(
+      `\\begin{frame}${command}\\end{frame}\n\\section{Intro}\n\\subsection{Details}\n\\subsubsection{Deep}\n\\begin{frame}First\\end{frame}\n\\section*{Unlisted}\n\\begin{frame}Last\\end{frame}${after}`,
+    );
+
+  it("reads the whole option and lists only what the PDF lists", () => {
+    const source = deck(
+      "\\begin{frame}\\tableofcontents[hideallsubsections]\\end{frame}\n\\section{Intro}\n\\subsection{Details}\n\\begin{frame}First\\end{frame}\n\\section*{Unlisted}\n\\begin{frame}Last\\end{frame}",
+    );
+    expect(contents(source).raw).toBe("\\tableofcontents[hideallsubsections]");
+    expect(raws(source)).toEqual([]);
+    expect(listed(source)).toEqual(["1 Intro"]);
+    expect(save(source, () => {})).toBe(source);
+  });
+
+  it("lists subsubsections and skips unnumbered headings", () => {
+    expect(listed(outline("\\tableofcontents"))).toEqual(["1 Intro", "2 Details", "3 Deep"]);
+    expect(listed(outline("\\tableofcontents[pausesections]"))).toEqual([
+      "1 Intro",
+      "2 Details",
+      "3 Deep",
+    ]);
+    expect(listed(outline("\\tableofcontents\n[hideallsubsections]"))).toEqual(["1 Intro"]);
+  });
+
+  it("shows the source when the list depends on what Visual does not read", () => {
+    expect(listed(outline("\\tableofcontents[currentsection]"))).toBeNull();
+    expect(listed(outline("\\tableofcontents[sections={1}]"))).toBeNull();
+    expect(listed(outline("\\tableofcontents", "\n\\appendix\n\\section{Extra}"))).toBeNull();
+    expect(listed(outline("\\tableofcontents", "\n\\part{Two}"))).toBeNull();
+    expect(listed(outline("\\tableofcontents", "\n\\section[Short]{Long}"))).toBeNull();
+  });
+
+  it("leaves an option after a blank line to the text", () => {
+    const source = deck("\\begin{frame}\n\\tableofcontents\n\n[x]\n\\end{frame}");
+    expect(contents(source).raw).toBe("\\tableofcontents");
+    expect(save(source, () => {})).toBe(source);
   });
 });

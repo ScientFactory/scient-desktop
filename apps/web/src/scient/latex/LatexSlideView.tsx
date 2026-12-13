@@ -10,7 +10,13 @@ import {
 } from "@tiptap/react";
 import { useGT } from "gt-react";
 import { LatexProsePreview } from "./LatexProsePreview";
-import { LATEX_BEAMER_MARK, isLatexSlideLayout, latexBeamerAtomParts } from "./latexBeamer";
+import {
+  LATEX_BEAMER_MARK,
+  isLatexSlideLayout,
+  latexBeamerAtomParts,
+  latexBeamerContents,
+  type LatexContentsBlock,
+} from "./latexBeamer";
 import "./latexSlides.css";
 
 /** Slides, their titles, columns, blocks, notes and overlay environments. */
@@ -85,29 +91,32 @@ function titlePageSource(value: unknown): string {
     .replace(/\\(?:and|samelineand)(?![A-Za-z@])/gu, ", ");
 }
 
-/** Sections and subsections of the deck, as Beamer's contents list shows them. */
-function SlideContents({ editor }: Pick<NodeViewProps, "editor">) {
+/** Sections and subsections of the deck, as Beamer's contents list shows them; else its source. */
+function SlideContents({ editor, raw }: Pick<NodeViewProps, "editor"> & { raw: string }) {
   const entries = useEditorState({
     editor,
     selector: ({ editor: current }) => {
-      const found: { at: number; level: number; text: string }[] = [];
-      current?.state.doc.forEach((child, at) => {
-        const level = Number(child.attrs.level);
-        if (child.type.name === "heading" && (level === 1 || level === 2))
-          found.push({ at, level, text: child.textContent });
-      });
-      return found;
+      const blocks: LatexContentsBlock[] = [];
+      current?.state.doc.forEach((child, at) =>
+        blocks.push({ type: child.type.name, attrs: child.attrs, text: child.textContent, at }),
+      );
+      return latexBeamerContents(raw, blocks);
     },
     // Typing elsewhere moves positions but leaves the list as it reads.
     equalityFn: (a, b) =>
-      a?.length === b?.length &&
-      (a ?? []).every(
-        (entry, index) => entry.level === b?.[index]?.level && entry.text === b[index]?.text,
-      ),
+      a === b ||
+      (a !== null &&
+        b !== null &&
+        a.length === b.length &&
+        a.every(
+          (entry, index) => entry.level === b[index]?.level && entry.text === b[index]?.text,
+        )),
   });
+  if (!entries)
+    return <code className="scient-latex-beamer-source">{raw.trim().split(/\r?\n/u)[0]}</code>;
   return (
     <ol className="scient-latex-slide-contents">
-      {(entries ?? []).map((entry) => (
+      {entries.map((entry) => (
         <li key={entry.at} data-level={entry.level}>
           {entry.text}
         </li>
@@ -141,7 +150,7 @@ export function LatexBeamerPieceView({ node, editor, selected }: NodeViewProps) 
           )}
         </div>
       ) : role === "contents" ? (
-        <SlideContents editor={editor} />
+        <SlideContents editor={editor} raw={raw} />
       ) : role === "pause" ? (
         <span className="scient-latex-beamer-pause" aria-label={gt`Pause`} />
       ) : role === "text" ? (
