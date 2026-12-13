@@ -1457,9 +1457,31 @@ function serializeNumberedMath(
  */
 const LOCKED_DISPLAY_MATH = /^\\begin\{([A-Za-z]+\*?)\}/u;
 
+/**
+ * A display with its comments removed as TeX reads it: a comment also ends its line and the next
+ * line's indentation, and a control word before it stays apart from the next letter.
+ */
+function mathDrawingSource(source: string): string {
+  let result = "";
+  let cursor = 0;
+  for (const range of latexCommentRanges(source)) {
+    result += source.slice(cursor, range.from);
+    cursor = range.to;
+    while (source[cursor] === " " || source[cursor] === "\t") cursor++;
+    if (/\\[A-Za-z]+$/u.test(result)) result += " ";
+  }
+  return result + source.slice(cursor);
+}
+
+/** Any display maths source: editable when Visual can keep its bytes, locked otherwise. */
+export function parseLatexVisualDisplayMath(source: string): LatexVisualMathAttributes | null {
+  if (latexCommentRanges(source).length) return parseLockedDisplayMath(source);
+  return parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
+}
+
 export function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
   const trimmed = source.trim();
-  const plain = trimmed.includes("%") ? withoutVisualComments(trimmed) : trimmed;
+  const plain = mathDrawingSource(trimmed);
   if (plain !== trimmed) {
     // Comments inside a display: draw it without them and keep its source as written.
     const display = parseLatexVisualMathSource(plain, true) ?? parseLockedDisplayMath(plain);
@@ -1494,8 +1516,6 @@ export function parseLockedDisplayMath(source: string): LatexVisualMathAttribute
     return { ...display, numberingSource: null, lockedSource: trimmed };
   }
   const tex = body.trim();
-  // The drawing does not read comments; such a display stays source.
-  if (tex.includes("%")) return null;
   const commands = /\\(?:label|tag|notag|nonumber)\b/u.test(tex);
   const numbered = commands ? projectMathNumbering(tex) : null;
   if (commands && numbered === null) return null;
@@ -1619,7 +1639,7 @@ function patchedBlockquote(
 }
 
 function parseDisplayMath(source: string): JSONContent | null {
-  const attributes = parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
+  const attributes = parseLatexVisualDisplayMath(source);
   return attributes === null ? null : { type: "latexDisplayMath", attrs: attributes };
 }
 
@@ -6417,7 +6437,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
   }
   if (node.type === "latexDisplayMath") {
     if (typeof node.attrs?.lockedSource === "string")
-      return parseLockedDisplayMath(node.attrs.lockedSource)?.tex === node.attrs.tex
+      return parseLatexVisualDisplayMath(node.attrs.lockedSource)?.tex === node.attrs.tex
         ? node.attrs.lockedSource
         : null;
     if (typeof node.attrs?.numberingSource === "string")

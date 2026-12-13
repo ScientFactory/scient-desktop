@@ -153,52 +153,52 @@ describe("more display maths environments", () => {
   });
 });
 
-describe("numbering of the new environments", () => {
-  const schema = new Schema({
-    nodes: {
-      doc: { content: "block+" },
-      paragraph: { content: "inline*", group: "block" },
-      text: { group: "inline" },
-      latexDisplayMath: {
-        group: "block",
-        atom: true,
-        attrs: {
-          tex: { default: "" },
-          environment: { default: null },
-          numbering: { default: null },
-          lockedSource: { default: null },
-        },
+const schema = new Schema({
+  nodes: {
+    doc: { content: "block+" },
+    paragraph: { content: "inline*", group: "block" },
+    text: { group: "inline" },
+    latexDisplayMath: {
+      group: "block",
+      atom: true,
+      attrs: {
+        tex: { default: "" },
+        environment: { default: null },
+        numbering: { default: null },
+        lockedSource: { default: null },
       },
     },
+  },
+});
+
+function numbers(body: string) {
+  const source = document(body);
+  const projection = projectLatexVisualDocument(source);
+  const nodes = projection.content.content!.map((node) =>
+    node.type === "latexDisplayMath"
+      ? schema.node("latexDisplayMath", {
+          tex: node.attrs?.tex,
+          environment: node.attrs?.environment ?? null,
+          numbering: node.attrs?.numbering ?? null,
+          lockedSource: node.attrs?.lockedSource ?? null,
+        })
+      : schema.node("paragraph"),
+  );
+  const state = EditorState.create({
+    schema,
+    doc: schema.node("doc", null, nodes),
+    plugins: [latexEquationReferences(() => source)],
   });
+  const references = latexEquationReferencesKey.getState(state)!;
+  return {
+    rows: [...references.equations.values()].map((rows) => rows.map((row) => row.number)),
+    labels: Object.fromEntries(
+      [...references.labels].map(([label, target]) => [label, target.number]),
+    ),
+  };
+}
 
-  function numbers(body: string) {
-    const source = document(body);
-    const projection = projectLatexVisualDocument(source);
-    const nodes = projection.content.content!.map((node) =>
-      node.type === "latexDisplayMath"
-        ? schema.node("latexDisplayMath", {
-            tex: node.attrs?.tex,
-            environment: node.attrs?.environment ?? null,
-            numbering: node.attrs?.numbering ?? null,
-            lockedSource: node.attrs?.lockedSource ?? null,
-          })
-        : schema.node("paragraph"),
-    );
-    const state = EditorState.create({
-      schema,
-      doc: schema.node("doc", null, nodes),
-      plugins: [latexEquationReferences(() => source)],
-    });
-    const references = latexEquationReferencesKey.getState(state)!;
-    return {
-      rows: [...references.equations.values()].map((rows) => rows.map((row) => row.number)),
-      labels: Object.fromEntries(
-        [...references.labels].map(([label, target]) => [label, target.number]),
-      ),
-    };
-  }
-
+describe("numbering of the new environments", () => {
   it("numbers multline once on its last row and per row elsewhere", () => {
     expect(numbers(`${multline}\n\n${flalign}\n\n${alignat}\n\n${eqnarray}`)).toEqual({
       rows: [[null, "1"], [null], [null, "2"], [null, "3"]],
@@ -244,5 +244,50 @@ c &= d
         node.attrs!.tex = String(node.attrs!.tex).replace("c &= d", "c &= e");
       }),
     ).toBe(source.replace("c &= d", "c &= e"));
+  });
+});
+
+describe("comments inside a display", () => {
+  const firstMath = (body: string) => math(projectLatexVisualDocument(document(body)).content);
+
+  it("locks an unlabelled equation with a comment and keeps later numbers", () => {
+    const commented = "\\begin{equation}a % note\n+ b + c\\end{equation}";
+    const body = `${commented}\n\n${r`\begin{equation}g\label{last}\end{equation}`}`;
+    expect(firstMath(body).attrs).toMatchObject({
+      tex: "a + b + c",
+      environment: "equation",
+      lockedSource: commented,
+    });
+    expect(edited(document(body), () => {})).toBe(document(body));
+    expect(
+      edited(document(body), (content) => {
+        math(content).attrs!.tex = "a + b + d";
+      }),
+    ).toBeNull();
+    expect(numbers(body)).toEqual({ rows: [["1"], ["2"]], labels: { last: "2" } });
+  });
+
+  it("draws a comment after a control word without joining it to the next letter", () => {
+    const commented = "\\begin{equation}\\alpha% note\nx\\label{x}\\end{equation}";
+    expect(firstMath(commented).attrs).toMatchObject({
+      tex: r`\alpha x`,
+      numbering: [[r`\label{x}`]],
+      lockedSource: commented,
+    });
+    expect(numbers(commented).labels).toEqual({ x: "1" });
+  });
+
+  it("reads an escaped percent sign as maths, not a comment", () => {
+    const body = r`\begin{alignat}{1}x&=10\%\label{x}\end{alignat}`;
+    const source = document(body);
+    expect(projectLatexVisualDocument(source).rawBlocks).toBe(0);
+    expect(firstMath(body).attrs).toMatchObject({
+      tex: r`x&=10\%`,
+      environment: "alignat",
+      numbering: [[r`\label{x}`]],
+      lockedSource: body,
+    });
+    expect(edited(source, () => {})).toBe(source);
+    expect(numbers(body).labels).toEqual({ x: "1" });
   });
 });
