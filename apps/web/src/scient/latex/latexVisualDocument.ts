@@ -14103,7 +14103,13 @@ function planLatexVisualDocumentChange(
       to = after.from;
     else if (!replacement && !after)
       to += /^[\t ]*%[^\r\n]*/u.exec(source.slice(to))?.[0].length ?? 0;
-    const inserted = latexBlockInsertion(source, from, oldChanged.length, before, after, eol);
+    // A new paragraph is a blank line and its text, beside any block; a display beside a
+    // display keeps math's single line end.
+    const inserted =
+      (before?.node.type === "latexDisplayMath" || after?.node.type === "latexDisplayMath") &&
+      !newChanged.every((node) => node.type === "paragraph")
+        ? null
+        : latexBlockInsertion(source, from, oldChanged.length, before, after, eol);
     if (inserted && replacement) {
       from = to = inserted.at;
       replacement = inserted.before + replacement + inserted.after;
