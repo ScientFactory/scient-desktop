@@ -972,7 +972,10 @@ follow TeX: spaces may precede the delimiter, options and language; a braced
 is balanced, and `\verb{…{` uses `{` as an ordinary delimiter. Structure/comment/
 package scans, including the shared lexer in `scient-document`, skip their payload;
 `latexUncertainLiterals` reports inline code with no end, and label renaming and
-project loading then refuse. Edits retain the command, options and language and
+project loading then refuse. Inline `lstinline`/`mintinline` whose escapes are
+active (local options or the document's settings, read as for blocks below) is a
+locked atom: shown as code, its field read-only, its source guarded like a source
+piece. Edits retain the command, options and language and
 keep the delimiter. Choosing an unused delimiter happens only in running text
 (`inlineLatexLiteralOutsideArguments`): inside a command argument `\verb` and a
 changed delimiter are not safe, so the edit is refused. A braced `\lstinline` never

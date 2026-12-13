@@ -642,6 +642,18 @@ function literalState(
   );
 }
 
+/** Whether inline code must stay locked: TeX may be active in it; see `literalState`. */
+export function latexInlineLiteralLocked(
+  literal: NonNullable<ReturnType<typeof inlineLatexLiteral>>,
+) {
+  if (literal.name === "verb") return false;
+  const local = literal.options
+    ? literalOptions(literal.options, 0, literal.options.length, true)
+    : new Map<string, { value: string }>();
+  const family = literal.name === "lstinline" ? "listings" : "minted";
+  return literalState(family, local, literal.language, true) !== null;
+}
+
 /** How a code block's body must be shown; see `literalState`. */
 export function latexLiteralBlockState(
   environment: string,

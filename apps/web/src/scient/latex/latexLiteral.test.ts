@@ -398,6 +398,40 @@ describe("review findings", () => {
     fidelity(source, "hello", "bye");
   });
 
+  // Re-check B2: inline code whose escapes are active is shown locked.
+  it.each([
+    ["\\lstset{escapechar=@}", "\\lstinline|@\\textbf{hi}@|"],
+    ["\\setminted{escapeinside=@@}", "\\mintinline{python}|@\\textbf{hi}@|"],
+    ["\\setmintedinline[python]{escapeinside=@@}", "\\mintinline{python}|@\\textbf{hi}@|"],
+    ["", "\\lstinline[escapechar=@]|@\\textbf{hi}@|"],
+    ["", "\\mintinline[escapeinside=@@]{python}|@\\textbf{hi}@|"],
+  ])("locks inline code with %s %s", (settings, code) => {
+    const source = document(`A ${code} B.`, `\\usepackage{minted,listings}\n${settings}`);
+    const verb = (content: JSONContent) =>
+      walk(content).find((node) => node.attrs?.name === "verb")!;
+    expect(verb(project(source).content).attrs).toMatchObject({ linkText: "locked" });
+    expect(save(source, () => {})).toBe(source);
+    expect(
+      save(source, (content) => {
+        verb(content).attrs!.argument = "@\\textbf{hi@";
+      }),
+    ).toBeNull();
+    expect(save(source, editNeighbour)).toBe(source.replace("After text.", "Later text."));
+  });
+
+  it("still edits inline code whose escapes are off", () => {
+    const source = document(
+      "A \\lstinline|a@b| and \\mintinline{ruby}|c@d| B.",
+      "\\usepackage{minted,listings}\n\\lstset{escapechar=}\\setminted[python]{escapeinside=@@}",
+    );
+    expect(
+      save(source, (content) => {
+        for (const node of walk(content).filter((item) => item.attrs?.name === "verb"))
+          node.attrs!.argument = String(node.attrs!.argument).replace("@", "!");
+      }),
+    ).toBe(source.replace("a@b", "a!b").replace("c@d", "c!d"));
+  });
+
   // Finding 4: listings ends a brace form at the first `}`.
   it("never writes nested braces into a brace-delimited \\lstinline", () => {
     const original = "\\lstinline{abc}";

@@ -154,6 +154,7 @@ import {
   activeLatexSource,
   inlineLatexLiteral,
   inlineLatexLiteralSource,
+  latexInlineLiteralLocked,
   latexLiteralFileInput,
   latexLiteralObject,
   latexLiteralBlockState,
@@ -825,6 +826,8 @@ export function isSupportedLatexInlineCommand(name: string): boolean {
 
 /** An inline atom holding exact source Visual shows but never writes into. */
 export const LATEX_SOURCE_PIECE = "source";
+/** An inline code atom's `linkText` when TeX may be active in it: shown, never edited. */
+export const LATEX_LOCKED_LITERAL = "locked";
 
 /** Atoms whose bytes only an explicit source edit may change. */
 export function isLatexLockedAtom(node: {
@@ -834,7 +837,9 @@ export function isLatexLockedAtom(node: {
   const type = typeof node.type === "string" ? node.type : node.type?.name;
   return (
     type === "latexInlineCommand" &&
-    (node.attrs?.name === LATEX_SOURCE_PIECE || node.attrs?.name === "proseMacro")
+    (node.attrs?.name === LATEX_SOURCE_PIECE ||
+      node.attrs?.name === "proseMacro" ||
+      (node.attrs?.name === "verb" && node.attrs.linkText === LATEX_LOCKED_LITERAL))
   );
 }
 const STRUCTURED_MATH_ENVIRONMENTS = [
@@ -1233,6 +1238,7 @@ function inlinePiece(
           name: "verb",
           argument: literal.text,
           raw: source.slice(at, literal.end),
+          ...(latexInlineLiteralLocked(literal) ? { linkText: LATEX_LOCKED_LITERAL } : {}),
         },
       },
     };
@@ -6623,7 +6629,10 @@ export function latexInlineCommandSource(
   linkText = "",
   raw = "",
 ): string {
-  if (["includegraphics", "proseMacro", LATEX_SOURCE_PIECE, LATEX_BEAMER_ATOM].includes(name))
+  if (
+    ["includegraphics", "proseMacro", LATEX_SOURCE_PIECE, LATEX_BEAMER_ATOM].includes(name) ||
+    (name === "verb" && linkText === LATEX_LOCKED_LITERAL)
+  )
     return raw;
   if (name === "hfill") return "\\hfill";
   const protection = /^(?:\\protect(?![A-Za-z])[\t\r\n ]*)+(?=\\[A-Za-z])/u.exec(raw);

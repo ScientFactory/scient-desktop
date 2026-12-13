@@ -471,6 +471,7 @@ import {
   latexSourcePieceEdit,
   isLatexGuardedAtom,
   LATEX_SOURCE_PIECE,
+  LATEX_LOCKED_LITERAL,
   latexRomanNumber,
   LATEX_HEADING_STYLES,
   type LatexTableCellLayout,
@@ -1916,7 +1917,7 @@ function LatexInlineCommandView({
           rows={1}
           wrap="off"
           spellCheck={false}
-          disabled={!editable}
+          disabled={!editable || linkText === LATEX_LOCKED_LITERAL}
           value={argument}
           onFocus={() => preserveLatexCaret(editor.view)}
           onValueChange={(value) => {
