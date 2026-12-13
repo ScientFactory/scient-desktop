@@ -318,7 +318,14 @@ it("saves typing after a contents or title command in a slide", async () => {
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const input = overlayDeck(`${command}\n\nBody`);
     const editor = await mount(_fixture, input);
-    editor.chain().focus().setTextSelection(textblockEnd(editor, "Body")).run();
+    const end = textblockEnd(editor, "Body");
+    editor.chain().focus().setTextSelection(end).run();
+    // Focus is deferred: type only once the editor has it and the caret is after Body.
+    await expect
+      .poll(
+        () => editor.view.hasFocus() && editor.state.selection.empty && editor.state.selection.from,
+      )
+      .toBe(end);
     await userEvent.keyboard("X");
     await expect.poll(() => source).toBe(input.replace("Body", "BodyX"));
   }
