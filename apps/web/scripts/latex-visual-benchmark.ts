@@ -1042,19 +1042,19 @@ if (scenarios.has("scroll") && opening.readyForInteraction) {
   }
   report.scroll = jumps;
 }
+// A busy laptop: the person's machine also runs the rest of the app.
+const throttle = Number(option("cpu-throttle") ?? 1);
+if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
 if (scenarios.has("wheel") && opening.readyForInteraction) {
-  // A busy laptop: the person's machine also runs the rest of the app.
-  const throttle = Number(option("cpu-throttle") ?? 1);
-  if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
   const stopWheelProfile = await profile(cdp, "wheel");
   report.wheel = { ...(await wheel(page)), profile: await stopWheelProfile() };
-  if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 }
 if (scenarios.has("typing") && opening.readyForInteraction) {
   const stopTypingProfile = await profile(cdp, "typing");
   report.typing = { ...(await typing(page)), profile: await stopTypingProfile() };
   if (shots) await page.screenshot({ path: NodePath.join(shots, "typing.png") });
 }
+if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 if (scenarios.has("structure") && opening.readyForInteraction) {
   // Reopen so Undo history covers only this scenario.
   await open(page, source, "benchmark-structure");
