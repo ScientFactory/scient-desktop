@@ -1,7 +1,12 @@
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ComputeExecutionId, ComputeSessionId, NotebookError } from "@t3tools/contracts";
+import {
+  ComputeExecutionId,
+  ComputeSessionId,
+  NotebookError,
+  type NotebookEdit,
+} from "@t3tools/contracts";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -521,23 +526,59 @@ describe("NotebookStore", () => {
     ),
   );
 
-  it.effect("keeps text waiting to be saved when another writer removes its cell", () =>
+  // regression: replay sent unguarded text for a removed cell to a copy the edits after it missed.
+  it.effect.each([
+    { kind: "delete", then: [{ _tag: "delete", cellId: "second" }], kept: [] },
+    {
+      kind: "undo of a delete",
+      then: [
+        { _tag: "delete", cellId: "second" },
+        { _tag: "restore", cellId: "second", afterCellId: "first" },
+      ],
+      kept: ["second"],
+    },
+    { kind: "move", then: [{ _tag: "move", cellId: "second", offset: -1 }], kept: [] },
+    {
+      kind: "convert",
+      then: [{ _tag: "convert", cellId: "second", cellType: "markdown" }],
+      kept: [],
+    },
+    {
+      kind: "set-parameters",
+      then: [{ _tag: "set-parameters", cellId: "second", enabled: true }],
+      kept: [],
+    },
+    {
+      kind: "set-fold",
+      then: [{ _tag: "set-fold", cellId: "second", part: "source", folded: true }],
+      kept: [],
+    },
+    {
+      kind: "insert after it",
+      then: [
+        { _tag: "insert", cellId: "added", afterCellId: "second", cellType: "code", source: "" },
+      ],
+      kept: [],
+    },
+  ] satisfies ReadonlyArray<{
+    kind: string;
+    then: ReadonlyArray<NotebookEdit>;
+    kept: ReadonlyArray<string>;
+  }>)("replays text for a cell removed outside as main does, followed by $kind", ({ then, kept }) =>
     scoped(
       Effect.gen(function* () {
         const { cwd, store, onDisk, writeOutside } = yield* fixture;
         yield* store.read({ cwd, path });
-        yield* store.edit({
-          cwd,
-          path,
-          edits: [{ _tag: "set-source", cellId: "second", source: "mine" }],
-        });
+        for (const edits of [[{ _tag: "set-source", cellId: "second", source: "typed" }], then])
+          yield* store.edit({ cwd, path, edits: edits as ReadonlyArray<NotebookEdit> });
         const outside = structuredClone(notebook);
         outside.cells.pop();
         yield* writeOutside(`${JSON.stringify(outside, null, 1)}\n`);
         yield* store.flush({ cwd, path });
-        const saved = (yield* onDisk).cells;
-        expect(saved.map((cell) => cell.source)).toContainEqual(["mine"]);
-        expect(saved.some((cell) => cell.id === "second")).toBe(false);
+        const holding = (yield* onDisk).cells.filter(
+          (cell) => (cell.source as ReadonlyArray<string>).join("") === "typed",
+        );
+        expect(holding.map((cell) => cell.id)).toEqual(kept);
       }),
     ),
   );

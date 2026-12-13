@@ -245,15 +245,11 @@ function applyRunResult(index: NotebookIndex, result: RunResult): NotebookIndex 
   };
 }
 
-/**
- * Someone changed or removed this cell after the writer last saw it, so its edit would overwrite
- * them or change nothing.
- */
+/** Someone changed this cell after the writer last saw it, so its edit would overwrite them. */
 function sourceMovedOn(index: NotebookIndex, edit: NotebookEdit): boolean {
-  if (edit._tag !== "set-source") return false;
+  if (edit._tag !== "set-source" || edit.base === undefined) return false;
   const cell = index.cells.find((entry) => entry.id === edit.cellId);
   if (cell === undefined) return true;
-  if (edit.base === undefined) return false;
   const current = notebookCodeHash(notebookText(cell.fields.source));
   return current !== edit.base && current !== notebookCodeHash(edit.source);
 }
@@ -1030,8 +1026,13 @@ export const makeNotebookStore = Effect.gen(function* () {
         const expired: string[] = [];
         for (const change of request.edits) {
           if (change._tag === "restore-file-version") continue;
-          if (sourceMovedOn(notebook.index, change)) {
-            refused.push((change as Extract<NotebookEdit, { _tag: "set-source" }>).cellId);
+          // Text for a cell that is not here would change nothing, so the writer keeps it.
+          if (
+            change._tag === "set-source" &&
+            (sourceMovedOn(notebook.index, change) ||
+              !notebook.index.cells.some((cell) => cell.id === change.cellId))
+          ) {
+            refused.push(change.cellId);
             continue;
           }
           const record =

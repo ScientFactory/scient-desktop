@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import type { NotebookEdit } from "@t3tools/contracts";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
@@ -448,4 +449,151 @@ it.live("refuses an edit to a cell a restore removed, so the editor keeps the te
     expect(await NodeFSP.readFile(file)).toEqual(titleOnly);
     await close();
   }),
+);
+
+const cellsOf = (cells: ReadonlyArray<Record<string, unknown>>) =>
+  `${JSON.stringify({ cells, metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1)}\n`;
+const titleCell = { cell_type: "markdown", id: "title", metadata: {}, source: ["Title"] };
+const codeCell = (id: string, source: string) => ({
+  cell_type: "code",
+  execution_count: null,
+  id,
+  metadata: {},
+  outputs: [],
+  source: [source],
+});
+
+/** A store over `cells`, on either publication path, whose next write can be held. */
+async function openCells(
+  h: Fixture,
+  nativeSaves: boolean,
+  cells: ReadonlyArray<Record<string, unknown>>,
+) {
+  const base = await h.restart({ nativeSaves });
+  let held: { readonly reached: () => void; readonly released: Promise<void> } | null = null;
+  const files: Files = {
+    ...base,
+    writeBinaryFile: (input) => {
+      const hold = held;
+      held = null;
+      return hold === null
+        ? base.writeBinaryFile(input)
+        : Effect.promise(async () => {
+            hold.reached();
+            await hold.released;
+          }).pipe(Effect.andThen(base.writeBinaryFile(input)));
+    },
+  };
+  const file = NodePath.join(h.cwd, "study.ipynb");
+  await NodeFSP.writeFile(file, cellsOf(cells));
+  const { store, close } = await storeOver(h, files);
+  const address = { cwd: h.cwd, path: "study.ipynb" };
+  await h.run(store.read(address));
+  const edit = (edits: ReadonlyArray<NotebookEdit>, durable = false) =>
+    h.run(store.edit({ ...address, edits, ...(durable ? { durable: true } : {}) }));
+  /** Holds the next write until `release`, and resolves once it is held. */
+  const holdNextWrite = () => {
+    let reached!: () => void;
+    let release!: () => void;
+    const reachedWrite = new Promise<void>((resolve) => (reached = resolve));
+    held = { reached, released: new Promise<void>((resolve) => (release = resolve)) };
+    return { reachedWrite, release };
+  };
+  const onDisk = async () =>
+    JSON.parse(await NodeFSP.readFile(file, "utf8")).cells as ReadonlyArray<{
+      id: string;
+      cell_type: string;
+      source: ReadonlyArray<string>;
+    }>;
+  return { edit, holdNextWrite, onDisk, file, close };
+}
+
+const publication = [{ saves: "plain" }, { saves: "native" }] as const;
+const typed = (source: string, base?: string): NotebookEdit => ({
+  _tag: "set-source",
+  cellId: "calc",
+  source,
+  ...(base === undefined ? {} : { base: notebookCodeHash(base) }),
+});
+const deleteUndo: ReadonlyArray<ReadonlyArray<NotebookEdit>> = [
+  [{ _tag: "delete", cellId: "calc" }],
+  [{ _tag: "restore", cellId: "calc", afterCellId: "title" }],
+];
+
+// regression: replay across Delete and Undo split one cell in two, and refused the next edit.
+it.live.each(publication)(
+  "keeps one cell through edit, delete, undo and edit replayed over an outside change ($saves saves)",
+  ({ saves }) =>
+    fileMutationFixture(async (h) => {
+      const nb = await openCells(h, saves === "native", [titleCell, codeCell("calc", "1+2")]);
+      for (const edits of [[typed("first")], ...deleteUndo, [typed("second", "first")]])
+        await nb.edit(edits);
+      await NodeFSP.writeFile(nb.file, cellsOf([titleCell]));
+      expect((await nb.edit([], true)).saveProblem).toBeUndefined();
+      expect((await nb.edit([typed("third", "second")], true)).refused).toEqual([]);
+      expect((await nb.onDisk()).map((cell) => [cell.id, cell.source.join("")])).toEqual([
+        ["title", "Title"],
+        ["calc", "third"],
+      ]);
+      await nb.close();
+    }),
+);
+
+it.live.each(publication)(
+  "keeps one cell when the outside change lands during the durable write ($saves saves)",
+  ({ saves }) =>
+    fileMutationFixture(async (h) => {
+      const nb = await openCells(h, saves === "native", [titleCell, codeCell("calc", "1+2")]);
+      for (const edits of [[typed("first")], ...deleteUndo, [typed("second", "first")]])
+        await nb.edit(edits);
+      const write = nb.holdNextWrite();
+      const saving = nb.edit([], true);
+      await write.reachedWrite;
+      await NodeFSP.writeFile(nb.file, cellsOf([titleCell]));
+      write.release();
+      expect((await saving).saveProblem).toBeUndefined();
+      expect((await nb.edit([typed("third", "second")], true)).refused).toEqual([]);
+      expect((await nb.onDisk()).map((cell) => [cell.id, cell.source.join("")])).toEqual([
+        ["title", "Title"],
+        ["calc", "third"],
+      ]);
+      await nb.close();
+    }),
+);
+
+it.live.each(publication)(
+  "saves one copy of text kept through delete and undo over an outside change ($saves saves)",
+  ({ saves }) =>
+    fileMutationFixture(async (h) => {
+      const nb = await openCells(h, saves === "native", [titleCell, codeCell("calc", "1+2")]);
+      for (const edits of [[typed("first")], ...deleteUndo]) await nb.edit(edits);
+      await NodeFSP.writeFile(nb.file, cellsOf([titleCell]));
+      await nb.edit([], true);
+      expect((await nb.onDisk()).map((cell) => [cell.id, cell.source.join("")])).toEqual([
+        ["title", "Title"],
+        ["calc", "first"],
+      ]);
+      await nb.close();
+    }),
+);
+
+// regression: a raw or Markdown cell's text came back as a code cell, which Run all would run.
+it.live.each(publication)(
+  "never turns a raw or Markdown cell's text into code when the cell is removed outside ($saves saves)",
+  ({ saves }) =>
+    fileMutationFixture(async (h) => {
+      const nb = await openCells(h, saves === "native", [
+        titleCell,
+        { cell_type: "raw", id: "raw", metadata: {}, source: ["raw"] },
+        { cell_type: "markdown", id: "prose", metadata: {}, source: ["prose"] },
+      ]);
+      await nb.edit([
+        { _tag: "set-source", cellId: "raw", source: "rm -rf data" },
+        { _tag: "set-source", cellId: "prose", source: "Some prose" },
+      ]);
+      await NodeFSP.writeFile(nb.file, cellsOf([titleCell]));
+      await nb.edit([], true);
+      expect((await nb.onDisk()).filter((cell) => cell.cell_type === "code")).toEqual([]);
+      await nb.close();
+    }),
 );
