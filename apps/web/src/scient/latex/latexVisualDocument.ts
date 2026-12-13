@@ -5169,10 +5169,12 @@ function parseFigurePreview(source: string): JSONContent | null {
   if (!opening) return null;
   const environment = opening[1]!;
   const endingSource = `\\end{${environment}}`;
-  const endingFrom = source.lastIndexOf(endingSource);
+  // Commands are found in live source: a commented-out image or alignment is not the figure's.
+  const live = latexWithoutComments(source);
+  const endingFrom = live.lastIndexOf(endingSource);
   if (endingFrom < opening[0].length) return null;
-  const include = /\\includegraphics(?:\[([^\]]*)\])?\s*\{/u.exec(source);
-  if (!include || source.slice(include.index + include[0].length).includes("\\includegraphics"))
+  const include = /\\includegraphics(?:\[([^\]]*)\])?\s*\{/u.exec(live);
+  if (!include || live.slice(include.index + include[0].length).includes("\\includegraphics"))
     return null;
   const pathOpening = include.index + include[0].lastIndexOf("{");
   const pathClose = closingBrace(source, pathOpening);
@@ -5214,9 +5216,9 @@ function parseFigurePreview(source: string): JSONContent | null {
     .replace(/\\(?:centering|raggedleft|raggedright)\b/gu, "")
     .trim();
   const editable = path !== null && (labelRange === null || label !== null) && residual === "";
-  const alignment = /\\raggedleft\b/u.test(source)
+  const alignment = /\\raggedleft\b/u.test(live)
     ? "right"
-    : /\\raggedright\b/u.test(source)
+    : /\\raggedright\b/u.test(live)
       ? "left"
       : "center";
   return {
@@ -8825,7 +8827,7 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
   if (node.attrs?.figureWidth !== original.figureWidth) {
     const width = safeGraphicsWidth(node.attrs?.figureWidth ?? "");
     if (width === null) return null;
-    const include = /\\includegraphics(?:\[([^\]]*)\])?/u.exec(raw)!;
+    const include = /\\includegraphics(?:\[([^\]]*)\])?/u.exec(latexWithoutComments(raw))!;
     if (include[1] === undefined) {
       if (width)
         patches.push({

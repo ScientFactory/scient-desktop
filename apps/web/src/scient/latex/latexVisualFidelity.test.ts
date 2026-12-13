@@ -1289,6 +1289,40 @@ describe("figures whose caption has maths, references or citations", () => {
     ).toBeNull();
   });
 
+  it("never takes a commented-out image for the figure's image", () => {
+    // The review's probe: the only image is in a comment, so there is nothing to replace.
+    const commented =
+      "\\begin{figure}\n% \\includegraphics{old}\n\\caption{Test $x$.}\n\\end{figure}";
+    const source = document(commented, graphicx);
+    const block = firstBlock(source);
+    expect(block.attrs?.kind === "figure" && block.attrs.editable).toBeFalsy();
+    expect(
+      edit(source, (node) => {
+        if (node.attrs?.path !== undefined) node.attrs.path = "g";
+      }) ?? source,
+    ).toBe(source);
+    // A live image beside a commented one is the figure's; the comment stays as written.
+    const body =
+      "\\begin{figure}\n% \\includegraphics[width=1cm]{old}\n\\includegraphics{new}\n\\caption{Test $x$.}\n\\end{figure}";
+    const live = document(body, graphicx);
+    expect(firstBlock(live).attrs?.path).toBe("new");
+    expect(
+      edit(live, (node) => {
+        node.attrs!.path = "g";
+      }),
+    ).toBe(document(body.replace("{new}", "{g}"), graphicx));
+    expect(
+      edit(live, (node) => {
+        node.attrs!.figureWidth = "3cm";
+      }),
+    ).toBe(
+      document(
+        body.replace("\\includegraphics{new}", "\\includegraphics[width=3cm]{new}"),
+        graphicx,
+      ),
+    );
+  });
+
   it("draws a caption Visual cannot edit exactly read-only", () => {
     const source = document(figure("A \\mystery{x}."), graphicx);
     const block = firstBlock(source);
