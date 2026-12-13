@@ -259,11 +259,11 @@ describe("back matter", () => {
       "Text.\n\n\\printbibliography[title={Books},\n  heading=bibintoc]\n\nAfter.",
       biblatex,
     );
-    const text = blocks(source)
-      .flatMap((node) => nodes(node))
-      .map((node) => node.text ?? "")
-      .join("");
-    expect(text).not.toContain("title=");
+    expect(blocks(source).map((node) => node.type)).toEqual([
+      "paragraph",
+      "latexRawBlock",
+      "paragraph",
+    ]);
   });
 
   it("treats \\bibliography and \\bibliographystyle alike in either order", () => {

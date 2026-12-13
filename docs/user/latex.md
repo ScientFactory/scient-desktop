@@ -211,9 +211,15 @@ Paragraph, and Ctrl/Cmd+Alt+1, 2 or 3 selects the first three heading levels.
 Imported headings stay editable when they have a short title for the contents
 (`\section[Short]{Long title}`), a space or line break before the title, or a
 `\label` on the same or the next line. You edit the long title; the short title
-keeps its text. Changing the level, numbering or label changes only that part of
-the command, so the line break before a label and the title's spelling stay as
-written.
+keeps its text and is the entry the table of contents shows. Changing the level,
+numbering or label changes only that part of the command, so the line break
+before a label and the title's spelling stay as written. Copying, cutting and
+pasting a heading keeps its short title and label line. A heading with a short
+title keeps its number, because `\section*[Short]{Long}` does not work in standard
+classes; such an imported heading stays in Source. Pressing Enter inside a
+heading with a short title or a label is refused, because only one of the two
+headings could keep them, and formatting across a comment in a title is refused
+rather than moving the comment.
 
 As in the Markdown editor, typing a prefix and a space at the start of an
 ordinary paragraph changes its style: `# `, `## ` and `### ` make the first
@@ -258,8 +264,12 @@ description environment in Source. Custom source-only lists also remain editable
 there.
 
 Items with their own label, such as `\item[(a)]`, show that label instead of a
-bullet or number and keep it when you edit the item. Comments after, between or
-before items stay where they are and no longer turn the list into source.
+bullet or number and keep it when you edit, reorder, indent, outdent or convert
+the item to another kind of list; numbering after it continues as in the PDF.
+Comments after, between or before items stay where they are and no longer turn
+the list into source. Splitting an item that holds a comment or its own label is
+refused, so the comment or label is never moved or doubled. A list whose label
+follows a comment on the `\item` line stays in Source.
 
 Nested bulleted and numbered lists remain editable with ordinary enumitem labels
 such as `label=\alph*)`, including bold or italic item text. Supported decimal,
@@ -291,9 +301,12 @@ Author blocks from journal and conference classes appear at `\maketitle` roughly
 as printed: several authors with `\and` or the authblk package (`\author[1]`,
 `\affil[1]`), line breaks, `\thanks` and superscript affiliation marks, IEEE
 author blocks, and `\institute`, `\email`, `\orcid`, `\address` and
-`\affiliation`. These author blocks, and titles with math or formatting, are
-shown as text and edited in Source. A title with a short version
-(`\title[Short]{Long}`) edits its long title.
+`\affiliation`. As in the PDF, a later `\author` replaces an earlier one unless
+the class or authblk adds authors, repeated authors stay, and commented text is
+not shown. These author blocks, and titles with math or formatting, are shown as
+text (maths symbols such as α as characters) and edited in Source. A title with a
+short version (`\title[Short]{Long}`) edits its long title. **Add a title** adds
+only the declarations that are missing and leaves existing ones as written.
 
 Abstracts support ordinary paragraphs and inline or display math. **Insert >
 Document blocks > Abstract** visits an existing abstract in the open file before
@@ -809,7 +822,10 @@ Removing a caption or clearing a label cuts only that command. A caption that
 contains a comment is read-only in Visual; the image and label stay editable.
 Labels commit on Enter or blur and reject invalid or duplicate keys.
 A figure or table caption with a short version for the list of figures
-(`\caption[Short]{Long}`) edits its long caption and keeps the short one.
+(`\caption[Short]{Long}`) edits its long caption and keeps the short one, which
+the list of figures or tables shows. Width, alignment, placement and label
+changes leave the caption as written; moving such a caption above or below the
+image is done in Source.
 Backspace or Delete in an already-empty table caption closes its editing area and
 returns focus to the table.
 
@@ -1039,9 +1055,10 @@ Cross-references, including `\cref` and `\Cref`, have a searchable **Target**
 menu for a reference with one key. A reference to several targets, or with a
 comment in its argument, keeps its source and has no **Target** choice. Package-specific citation styles
 remain compiler-owned. Bibliographies have no separate footer.
-`\printbibliography`, with or without options, shows the document's bibliography
-like `\bibliography`. `\printindex` and `\printglossary` are kept for the
-compiler, like `\appendix`, without a box of source on the page.
+`\printbibliography` shows the bibliography heading; its biblatex entries appear
+only in the PDF. With options such as `heading=none` or `title=`, it is kept for
+the compiler, like `\printindex`, `\printglossary` and `\appendix`, without a
+box of source on the page.
 Open **Document > References** to search, add, edit and remove entries in a side
 panel. It reads the first 24 explicitly linked `.bib` files and existing `\bibitem` lists;
 use Source for bibliography files beyond that panel limit. These files remain
@@ -1124,9 +1141,12 @@ as emphasis is shown in the note. Custom counters and unsupported note bodies
 remain approximate or show source fallback; PDF pagination remains authoritative.
 
 A numbered footnote such as `\footnote[2]{…}` shows its own number and keeps it
-when you edit its text. `\footnotemark`, `\footnotetext` and `\marginpar`
-appear as small note pieces in the paragraph; the text around them stays
-editable, and their own text is edited in Source.
+when you edit its text; later footnotes continue as in the PDF. A value that is
+not a plain number shows no number. `\footnotemark`, `\footnotetext` and
+`\marginpar` appear as small note pieces in the paragraph; the text around them
+stays editable, and their own text is edited in Source. Pasting over, cutting,
+deleting or formatting one of these pieces is refused, and renaming a label used
+inside one is refused too.
 
 Visual does not split an oversized note across pages like TeX. For long notes,
 minipage-specific notes or custom counters, inspect the compiled PDF and edit the

@@ -425,9 +425,20 @@ Headings are read by `latexHeadingSource.ts`: an optional short title, spaces or
 one line break before the title brace and a `\label` on the same or the next line.
 The short title and separators are retained bytes outside the projected title.
 A level, star or label change patches only the command name, star or label
-argument before any narrow title patch; if a heading with a short title cannot be
-patched narrowly, the edit is refused rather than reserialized. Headings with an
-inline `\texorpdfstring` still depend on the inline parser.
+argument before any narrow title patch; removing a label deletes exactly the
+`\label{…}` command. If a heading with a short title cannot be patched narrowly,
+the edit is refused rather than reserialized. Adding a star to a heading with a
+short title is refused (standard classes read `\section*[` as the title "["), and
+an imported starred heading with a short title is a raw block. Retained headings
+are matched to their source owner by `sourceId` before positional patching; a
+split or paste that would give one owner's short title to two headings, or that
+repeats a heading label, is refused. Headings whose generic serialization would
+differ carry their authored bytes in the unrendered `latexSource` attribute
+(`keepOnSplit: false`, ignored by signatures); copy writes it and an inserted
+heading is saved from it via `latexAuthoredHeadingSource`, patched to any title
+change. Contents entries use its short title. Formatting a span that contains a
+comment is refused rather than letting `preserveSourceComments` move the comment.
+Headings with an inline `\texorpdfstring` still depend on the inline parser.
 
 Lists read `\item[label]` in `itemize` and `enumerate`: the label stays in the
 item's retained prefix bytes and its plain-text form is `sourceMeta.itemLabel`,
@@ -436,7 +447,13 @@ that does not step the counter. Comments inside a list are skipped by the item
 scanner, so a commented `\item` is not an item; a comment stays inside the item
 it follows. Comments before the first item are retained leading bytes. Deleting
 an item keeps its comments through the general comment-retention path, which
-can move them after the list.
+can move them after the list; splitting an item whose body holds a comment is
+refused instead. A comment between `\item` and a `[label]` keeps the list raw.
+The item's sourceMeta also carries `itemSource` (the label's bytes):
+`authoredItemPrefix` writes it for an item moved into another list by
+conversion, indent or outdent, and a split copy of a labelled item is refused.
+`itemLabel` takes part in node signatures, so a reorder of items with equal text
+is saved. List continuation counts only unlabelled items.
 
 Supported inline styles include bold, italic/emphasis, typewriter, small capitals,
 underline, roman/sans families and bounded standard font/size declarations.
@@ -881,8 +898,14 @@ upload starts when Insert is confirmed. Existing
 uploaded assets can remain after a later stale-insertion refusal.
 
 Simple figure and table captions accept `\caption[Short]{Long}`: the shared
-`commandFullRange` reads an optional short caption, the caption field edits the
-long argument, and removing a caption removes the whole command. Figure captions
+`commandFullRange` reads the first live caption command with balanced optional
+and required arguments, the caption field edits the long argument, and removing
+a caption removes the whole command. A live caption or label that cannot be read
+refuses an edit that would add another. Figure width, placement, alignment,
+star and label add/remove are spliced by `spliceFigureAppearance`; any other
+structural figure change rebuilds only when the rebuild reproduces the original
+figure byte for byte, otherwise it is refused. List-of-figures and list-of-tables
+entries use the short caption. Figure captions
 with math, citations or formatting still make a simple figure fall back to
 source, and table captions of that kind show their source text and stay locked:
 both need a rich caption field in the figure and table views. `\caption*`,
@@ -933,8 +956,14 @@ Bands never enter source or history.
 `latexNoteSource.ts` reads `\footnote[n]{…}`, `\footnotemark[n]`,
 `\footnotemark{}`, `\footnotetext[n]{…}` and `\marginpar[…]{…}` as inline
 command atoms. A numbered footnote uses the footnote editor; its source writer
-patches only the text after `[n]`, and the counter shows `n` without stepping.
-Marks, separate note texts and margin notes keep their raw source whole.
+patches only the text after `[n]`. Any optional value leaves the counter
+unstepped; a plain integer shows as printed and other values show no number.
+Marks, separate note texts and margin notes keep their raw source whole; their
+raw and marks join the raw-block retention check (`lockedInlineSources`), so
+paste, cut, deletion and formatting that would drop or change one are refused,
+and `renameLatexLabel` refuses a rename inside one or inside a title-block
+declaration. Note previews and locked front matter strip comments with
+`latexDisplayWithoutComments`.
 
 Document > References opens the adjacent panel, or a right-edge overlay on narrow
 panes. Citation footer actions can open that panel at a key; insertion pickers
@@ -982,7 +1011,12 @@ paragraph-to-title command. Clearing author/date can hide the corresponding
 field. Default/today date presentation intentionally uses the current date; it
 is not evidence of an unwanted source mutation. Custom title formatting/pages
 remain Source-owned. `latexTitleDeclarationList` collects every title-block
-declaration before `\maketitle` (deduplicating the setup copy): several authors
+declaration before `\maketitle`; the setup preamble's copy of a root's own
+declarations is matched against the document and counted once, and unless
+authblk or an AMS, Elsevier or REVTeX class adds authors a later declaration
+replaces an earlier one of the same name. Adding a title creates only missing
+declarations, read with the same parser, and is refused when one exists that it
+cannot read. Several authors
 (authblk `\author[1]`), `\affil`, `\institute`, `\email`, `\orcid`, `\address`
 and `\affiliation` form a locked compound author. Locked title, author and date
 fields display `latexFrontMatterText` (names, `\and`, `\\`, `\thanks` and
@@ -992,10 +1026,12 @@ hidden document-command blocks. `\title[Short]{Long}` patches only the long
 title. Keyword lists (`\keywords`, `IEEEkeywords`, elsarticle `keyword`),
 `frontmatter`, `\subtitle` and acmart CCS concepts are not yet recognized.
 
-`\printbibliography` (with options on one line) projects as an external
-bibliography like `\bibliography`. `\printindex`, `\printglossary`,
-`\printglossaries`, `\printnoidxglossary` and `\printacronyms` are hidden
-document commands like `\appendix`; options keep their bytes.
+A plain `\printbibliography` projects as an external bibliography marked
+`biblatex`: it shows the heading but no compiled entries and no rebuild prompt,
+because the compiled reader reads only `thebibliography`. With options it is a
+hidden document command, like `\printindex`, `\printglossary`,
+`\printglossaries`, `\printnoidxglossary` and `\printacronyms` and `\appendix`;
+options of any shape keep their bytes or the command falls back to source.
 
 Document settings reads supported current values, retains an opening source
 snapshot and applies only changed fields. It exposes supported page, style,
