@@ -13,6 +13,7 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
+import { setLatexParagraphDirection } from "./latexParagraphDirection";
 import "./scient-latex.css";
 
 const draftKey = "browser-experience";
@@ -443,3 +444,45 @@ it.each([
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(latest).toBe(doc(`Visit ${written}now.`, preamble)));
 });
+
+it.each([
+  ["", "\\usepackage{hyperref}\n", true],
+  ["% !TEX program = xelatex\n", "", true],
+  [
+    "",
+    "\\usepackage{polyglossia}\n\\setdefaultlanguage{english}\n\\setotherlanguage{hebrew}\n",
+    true,
+  ],
+  ["% !TEX program = pdflatex\n", "", false],
+])(
+  "Right to left on a paragraph adds only the setup it lacks, undone in one step (%j, %j)",
+  async (engine, preamble, allowed) => {
+    await using stack = new AsyncDisposableStack();
+    const original = engine + doc("Text here.\n\nNeighbour.", preamble);
+    const { editor } = await mount(stack, original);
+    caretAfter(editor, "Text");
+    const setup = latest.slice(0, latest.indexOf("\\begin{document}"));
+    setLatexParagraphDirection(
+      editor.state,
+      (tr) => editor.view.dispatch(tr),
+      "rtl",
+      latest,
+      setup,
+    );
+    if (!allowed) {
+      // Visual never rewrites a declared engine; pdfLaTeX cannot set bidi.
+      expect(latest).toBe(original);
+      return;
+    }
+    await vi.waitFor(() => expect(latest).toContain("\\begin{RTL}\nText here.\n\\end{RTL}"));
+    const added = latest.slice(0, latest.indexOf("\\begin{document}"));
+    expect(added.match(/% !TEX program/gu)?.length ?? 0).toBe(
+      engine || !preamble.includes("polyglossia") ? 1 : 0,
+    );
+    if (engine) expect(added.startsWith(engine)).toBe(true);
+    expect(added.includes("\\usepackage{bidi}")).toBe(!preamble.includes("polyglossia"));
+    editor.view.focus();
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await vi.waitFor(() => expect(latest).toBe(original));
+  },
+);

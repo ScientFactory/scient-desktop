@@ -37,11 +37,24 @@ describe("paragraph direction setup", () => {
       expect(latexParagraphDirectionSupported(prepared.source)).toBe(true);
     },
   );
-  it("upgrades explicit pdfLaTeX to the Unicode engine needed by bidi and preserves CRLF", () => {
-    const source = ("% !TEX program = pdflatex\n" + document()).replace(/\n/gu, "\r\n");
-    const prepared = prepareLatexParagraphDirectionSetup(source)!;
+  it("refuses rather than switch a declared pdfLaTeX engine", () => {
+    expect(prepareLatexParagraphDirectionSetup("% !TEX program = pdflatex\n" + document())).toBe(
+      null,
+    );
+  });
+  it("preserves CRLF", () => {
+    const prepared = prepareLatexParagraphDirectionSetup(document().replace(/\n/gu, "\r\n"))!;
     expect(prepared.source).toMatch(/^% !TEX program = xelatex\r\n/u);
     expect(prepared.source).not.toMatch(/(?<!\r)\n/u);
+  });
+  it("keeps a declared Tectonic engine, which sets bidi", () => {
+    const prepared = prepareLatexParagraphDirectionSetup(
+      "% !TEX program = tectonic\n" + document(),
+    )!;
+    expect(prepared.source).toMatch(/^% !TEX program = tectonic\n/u);
+    expect(prepared.source.split("\\begin{document}")[0]!.match(/% !TEX program/gu)).toHaveLength(
+      1,
+    );
   });
   it.each([
     "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n",

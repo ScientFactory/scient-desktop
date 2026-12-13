@@ -43,8 +43,10 @@ export function prepareLatexParagraphDirectionSetup(source: string): {
       command.name === "begin" &&
       latexSourceArgument(source, command.to)?.value === "document",
   );
-  if (!boundary) return null;
   const compiler = declaredLatexCompiler(source);
+  // A declared engine is the author's: Visual writes one only where none is named, and
+  // refuses rather than switch pdfLaTeX, which cannot set bidi.
+  if (!boundary || compiler === "pdflatex") return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const preamble = source.slice(0, boundary.from);
   // bidi patches packages already loaded, so add it after the existing preamble.
@@ -53,8 +55,7 @@ export function prepareLatexParagraphDirectionSetup(source: string): {
     (preamble.endsWith("\n") ? "" : eol) +
     (compiler === "lualatex" ? "\\usepackage{luabidi}" : "\\usepackage{bidi}") +
     eol;
-  if (compiler !== "lualatex" && compiler !== "xelatex")
-    prepared = updateLatexCompilerSource(prepared, "xelatex");
+  if (compiler === null) prepared = updateLatexCompilerSource(prepared, "xelatex");
   return {
     source: prepared + source.slice(boundary.from),
     patches: [{ start: 0, end: boundary.from, expected: preamble, replacement: prepared }],
