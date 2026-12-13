@@ -2008,7 +2008,7 @@ function AccountsContent({
               autoComplete="off"
               type="search"
               aria-label={gt`Search saved accounts, keys and secrets`}
-              placeholder={gt`Search saved accounts, keys and secrets`}
+              placeholder={gt`Search`}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
