@@ -521,6 +521,27 @@ describe("NotebookStore", () => {
     ),
   );
 
+  it.effect("keeps text waiting to be saved when another writer removes its cell", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { cwd, store, onDisk, writeOutside } = yield* fixture;
+        yield* store.read({ cwd, path });
+        yield* store.edit({
+          cwd,
+          path,
+          edits: [{ _tag: "set-source", cellId: "second", source: "mine" }],
+        });
+        const outside = structuredClone(notebook);
+        outside.cells.pop();
+        yield* writeOutside(`${JSON.stringify(outside, null, 1)}\n`);
+        yield* store.flush({ cwd, path });
+        const saved = (yield* onDisk).cells;
+        expect(saved.map((cell) => cell.source)).toContainEqual(["mine"]);
+        expect(saved.some((cell) => cell.id === "second")).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("keeps a newer result when an older one arrives late", () =>
     scoped(
       Effect.gen(function* () {

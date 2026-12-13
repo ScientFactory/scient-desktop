@@ -300,3 +300,152 @@ it.live("answers a restore sent again instead of restoring over newer work", () 
     await close();
   }),
 );
+
+const withCalc = (calc: string | null) =>
+  `${JSON.stringify(
+    {
+      cells: [
+        { cell_type: "markdown", id: "title", metadata: {}, source: ["Title"] },
+        ...(calc === null
+          ? []
+          : [
+              {
+                cell_type: "code",
+                execution_count: null,
+                id: "calc",
+                metadata: {},
+                outputs: [],
+                source: [calc],
+              },
+            ]),
+      ],
+      metadata: {},
+      nbformat: 4,
+      nbformat_minor: 5,
+    },
+    null,
+    1,
+  )}\n`;
+
+// regression: a restore sent right after an edit replaced the cell, and the edit still succeeded.
+const overlaps = [false, true].flatMap((nativeSaves) =>
+  [false, true].flatMap((base) =>
+    [false, true].map((durable) => ({
+      nativeSaves,
+      base,
+      durable,
+      label: `${nativeSaves ? "native" : "plain"} saves, ${base ? "with" : "no"} base, ${durable ? "durable" : "autosaved"}`,
+    })),
+  ),
+);
+it.live.each(overlaps)(
+  "saves or refuses an edit a restore follows ($label)",
+  ({ nativeSaves, base, durable }) =>
+    fileMutationFixture(async (h) => {
+      const plain = await h.restart({ nativeSaves: false });
+      const target = { cwd: h.cwd, relativePath: "study.ipynb" };
+      const file = NodePath.join(h.cwd, target.relativePath);
+      const titleOnly = Buffer.from(withCalc(null), "utf8");
+      const current = Buffer.from(withCalc("1+2"), "utf8");
+      // File versions keeps the title-only version; the file has the code cell.
+      await NodeFSP.writeFile(file, titleOnly);
+      await h.run(
+        plain.writeBinaryFile({
+          ...target,
+          bytes: current,
+          expectedRevision: bytesRevision(titleOnly),
+          keepPreviousVersion: true,
+        }),
+      );
+      const older = (await h.run(plain.listFileVersions(target))).versions.find(
+        (entry) => entry.revision === bytesRevision(titleOnly),
+      )!;
+      const files = nativeSaves ? await h.restart({ nativeSaves: true }) : plain;
+      const { store, close } = await storeOver(h, files);
+      const address = { cwd: h.cwd, path: target.relativePath };
+      await h.run(store.read(address));
+
+      const [edited] = await Promise.all([
+        h.run(
+          Effect.exit(
+            store.edit({
+              ...address,
+              requestId: "typed",
+              ...(durable ? { durable: true } : {}),
+              edits: [
+                {
+                  _tag: "set-source",
+                  cellId: "calc",
+                  source: "important",
+                  ...(base ? { base: notebookCodeHash("1+2") } : {}),
+                },
+              ],
+            }),
+          ),
+        ),
+        h.run(
+          Effect.exit(
+            store.edit({
+              ...address,
+              edits: [{ _tag: "restore-file-version", versionId: older.versionId }],
+            }),
+          ),
+        ),
+      ]);
+      await h.run(store.edit({ ...address, edits: [], durable: true }));
+      await h.run(store.flush(address));
+      await close();
+
+      const accepted = Exit.isSuccess(edited) && !edited.value.refused.includes("calc");
+      // Accepted text is on disk, or in the version a later restore kept.
+      const { versions } = await h.run(files.listFileVersions(target));
+      const copies = await Promise.all([
+        NodeFSP.readFile(file, "utf8"),
+        ...versions.map((entry) => NodeFSP.readFile(entry.retainedPath, "utf8")),
+      ]);
+      expect(copies.some((copy) => copy.includes("important"))).toBe(accepted);
+    }),
+);
+
+// regression: an edit without `base` to a cell a restore removed was answered as applied.
+it.live("refuses an edit to a cell a restore removed, so the editor keeps the text", () =>
+  fileMutationFixture(async (h) => {
+    const files = await h.restart({ nativeSaves: false });
+    const target = { cwd: h.cwd, relativePath: "study.ipynb" };
+    const file = NodePath.join(h.cwd, target.relativePath);
+    const titleOnly = Buffer.from(withCalc(null), "utf8");
+    const current = Buffer.from(withCalc("1+2"), "utf8");
+    await NodeFSP.writeFile(file, titleOnly);
+    await h.run(
+      files.writeBinaryFile({
+        ...target,
+        bytes: current,
+        expectedRevision: bytesRevision(titleOnly),
+        keepPreviousVersion: true,
+      }),
+    );
+    const older = (await h.run(files.listFileVersions(target))).versions.find(
+      (entry) => entry.revision === bytesRevision(titleOnly),
+    )!;
+    const { store, close } = await storeOver(h, files);
+    const address = { cwd: h.cwd, path: target.relativePath };
+    await h.run(store.read(address));
+    await h.run(
+      store.edit({
+        ...address,
+        edits: [{ _tag: "restore-file-version", versionId: older.versionId }],
+      }),
+    );
+
+    const edited = await h.run(
+      store.edit({
+        ...address,
+        durable: true,
+        edits: [{ _tag: "set-source", cellId: "calc", source: "important" }],
+      }),
+    );
+    expect(edited.refused).toEqual(["calc"]);
+    expect(await NodeFSP.readFile(file)).toEqual(titleOnly);
+    await close();
+  }),
+);

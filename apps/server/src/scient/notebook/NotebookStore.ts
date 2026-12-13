@@ -245,11 +245,15 @@ function applyRunResult(index: NotebookIndex, result: RunResult): NotebookIndex 
   };
 }
 
-/** Someone changed this cell after the writer last saw it, so its edit would overwrite them. */
+/**
+ * Someone changed or removed this cell after the writer last saw it, so its edit would overwrite
+ * them or change nothing.
+ */
 function sourceMovedOn(index: NotebookIndex, edit: NotebookEdit): boolean {
-  if (edit._tag !== "set-source" || edit.base === undefined) return false;
+  if (edit._tag !== "set-source") return false;
   const cell = index.cells.find((entry) => entry.id === edit.cellId);
   if (cell === undefined) return true;
+  if (edit.base === undefined) return false;
   const current = notebookCodeHash(notebookText(cell.fields.source));
   return current !== edit.base && current !== notebookCodeHash(edit.source);
 }
@@ -701,7 +705,7 @@ export const makeNotebookStore = Effect.gen(function* () {
     notebook.version += 1;
   });
 
-  /** `look` false skips the strict read of an open notebook, for a restore that reads it itself. */
+  /** `look` false skips reading an open notebook again, for work that reads it under its own lock. */
   const open = Effect.fn("NotebookStore.open")(function* (
     address: {
       readonly cwd: string;
@@ -979,8 +983,9 @@ export const makeNotebookStore = Effect.gen(function* () {
       const restored = yield* restoreUnopened(request, only.versionId);
       if (restored !== null) return restored;
     }
-    // A restore reads the file itself, which may be a version that is not UTF-8.
-    const notebook = yield* openFor(request, !restoring);
+    // The edit reads the file under the same lock it applies under, so nothing gets in between. A
+    // restore reads it itself, as it may be a version that is not UTF-8.
+    const notebook = yield* openFor(request, false);
     const outcome = yield* notebook.lock.withPermits(1)(
       Effect.gen(function* () {
         const pendingBefore = notebook.pending.length;
