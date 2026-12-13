@@ -354,6 +354,22 @@ describe("list items bound by their source", () => {
     }
   });
 
+  it("lifts the only item of a list that starts the document to its paragraph", () => {
+    // The review's probe: Shift-Tab on Alpha. The item's paragraph and the list share an id.
+    for (const intro of ["", "Intro.\n\n"]) {
+      const source = `${intro}\\begin{itemize}\n\\item Alpha\n\\end{itemize}`;
+      const projection = projectLatexVisualDocument(source);
+      const before = structuredClone(projection.content);
+      const content = structuredClone(projection.content);
+      const index = content.content!.length - 1;
+      content.content![index] = content.content![index]!.content![0]!.content![0]!;
+      const rebound = rebindVisualTypingContent(content, projection.content, before);
+      expect(rebound && applyLatexVisualDocumentChange(source, projection, rebound)?.source).toBe(
+        `${intro}Alpha`,
+      );
+    }
+  });
+
   it("saves a reorder of equal items and sends typing to the item that moved", () => {
     const source =
       "\\begin{enumerate}\n\\item Beta\n\\item[X] Beta\n\\item Gamma\n\\end{enumerate}";

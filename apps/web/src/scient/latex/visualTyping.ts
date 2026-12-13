@@ -66,6 +66,10 @@ export function isSourceOwnedTyping(
   });
 }
 
+/** A list or a quote, whose children carry ids of their own level, or another block. */
+const blockLevel = (type: string | undefined) =>
+  type === "bulletList" || type === "orderedList" ? "list" : type === "blockquote" ? type : "";
+
 function visualNodeOrigin(node: JSONContent): string | number | null {
   if (node.type === "listItem")
     return typeof node.attrs?.sourceMeta?.from === "number" ? node.attrs.sourceMeta.from : null;
@@ -305,6 +309,9 @@ export function rebindVisualTypingContent(
         // the list is not the document block of another kind that shares its id.
         if (before.content?.[originalIndex]?.type !== node.type) originalIndex = -1;
       }
+      // Ids count within each level: a lifted item's paragraph can share its list's id.
+      const owner = before.content?.[originalIndex];
+      if (owner && blockLevel(owner.type) !== blockLevel(node.type)) originalIndex = -1;
     }
     if (originalIndex < 0 && sameOwner) originalIndex = baseline.content?.indexOf(node) ?? -1;
     const rebound = rebindVisualTypingContent(
