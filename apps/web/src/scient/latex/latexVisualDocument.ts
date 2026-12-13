@@ -6576,6 +6576,18 @@ function patchedCitationKeys(argument: string, keys: readonly string[]): string 
   return result.slice(0, end) + added.map((key) => separator + key).join("") + result.slice(end);
 }
 
+/** Citation forms that take a star in natbib or biblatex, wherever Visual offers them. */
+const STARRED_CITATIONS: ReadonlySet<string> = new Set([
+  "cite",
+  "citep",
+  "citet",
+  "citealp",
+  "citealt",
+  "citeauthor",
+  "parencite",
+  "autocite",
+]);
+
 /**
  * A citation after its form, notes or keys change. Only what changed is
  * written: the star, the gaps between arguments, the spelling of unchanged
@@ -6589,9 +6601,12 @@ export function latexCitationSource(
   const citation = latexCitationParts(raw);
   if (!citation) return null;
   const patches: { from: number; to: number; value: string }[] = [];
-  if (next.name !== undefined && next.name !== citation.name)
-    // The form menu offers unstarred commands; a new form is that command.
-    patches.push({ from: 0, to: citation.commandEnd, value: `\\${next.name}` });
+  if (next.name !== undefined && next.name !== citation.name) {
+    // Only the command word changes; a star stays, so a form that takes none is refused.
+    if (citation.commandEnd > citation.name.length + 1 && !STARRED_CITATIONS.has(next.name))
+      return null;
+    patches.push({ from: 1, to: 1 + citation.name.length, value: next.name });
+  }
   if (next.notes) {
     const notes = next.notes;
     const ranges = citation.noteRanges;

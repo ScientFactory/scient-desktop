@@ -658,6 +658,15 @@ describe("citation controls", () => {
     ).toBe(document("Beta \\citet [see--also][p. 2]{a, b}.", natbib));
   });
 
+  it("changes a starred form's command word alone, or refuses a form with no star", () => {
+    // The review's probe: In text wrote \citet, which can shorten the author list.
+    expect(latexCitationSource("\\citep* [p. 2] {a, b}", { name: "citet", notes: ["p. 2"] })).toBe(
+      "\\citet* [p. 2] {a, b}",
+    );
+    expect(latexCitationSource("\\citep*{a}", { name: "citeyear" })).toBeNull();
+    expect(latexCitationSource("\\parencite*{a}", { name: "textcite" })).toBeNull();
+  });
+
   it("adds and removes keys with the existing separator", () => {
     expect(citationEdit("Beta \\citep*{a, b}.", (attrs) => setKeys(attrs, ["a", "b", "c"]))).toBe(
       document("Beta \\citep*{a, b, c}.", natbib),
