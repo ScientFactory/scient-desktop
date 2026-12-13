@@ -981,12 +981,14 @@ fancyvrb `Verbatim(*)`, `lstlisting` and `minted` retain exact body, option and
 language ranges. TeX ends each of them at the first `\end{env}` anywhere in a line,
 so a block whose closing does not stand alone on its line opens as source. Only
 minted reads options from the next line; for `lstlisting` and `Verbatim` that
-bracket is printed code. `latexLiteralBlockLocked` keeps a block as source when
-TeX still reads commands in it (escape characters, `escapeinside`, `mathescape`,
-`texcl`, `commandchars`, `codes` and similar, from local options, a style resolved
-through `\lstdefinestyle`, or top-level `\lstset`/`\fvset`/`\setminted` defaults;
-an unresolved style or an unread setting counts as active) or when only some lines
-print (`firstline`, `lastline`, `linerange`). Body changes are spliced line by line
+bracket is printed code. `latexLiteralBlockState` draws a block locked (`codeLocked`:
+shown, body read-only, a changed body refused) when TeX still reads commands in it
+(escape characters, `escapeinside`, `mathescape`, `texcl`, `commandchars`, `codes`,
+`moredelim` and similar, from local options, a style resolved through
+`\lstdefinestyle`, top-level `\lstset`/`\fvset`/`\setminted` defaults, or minted's
+`\setminted[language]` for the block's language; a setting in the document body counts
+wherever it stands; an unresolved style or an unread setting counts as active), and keeps
+it as source when only some lines print (`firstline`, `lastline`, `linerange`). Body changes are spliced line by line
 in LF space and mapped back, so every untouched line keeps its own ending and a new
 line copies a neighbour's. Body text containing the closing is refused, an empty
 body gains its first line before the closing, and the saved block must read back

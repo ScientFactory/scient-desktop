@@ -79,6 +79,8 @@ export function LatexLiteralCodeView(props: {
   caption: string | null;
   /** The caption is shown as its source; the text mapper cannot edit it exactly. */
   captionLocked?: boolean | undefined;
+  /** TeX is active in the code, or its settings cannot be read: shown, never edited. */
+  bodyLocked?: boolean | undefined;
   captionEditing: boolean;
   ordinal: string;
   presentation: LatexListingPresentation | null;
@@ -241,7 +243,7 @@ export function LatexLiteralCodeView(props: {
           autoCorrect="off"
           wrap={settings?.breakLines ? "soft" : "off"}
           value={props.body}
-          disabled={props.disabled}
+          disabled={props.disabled || props.bodyLocked === true}
           draftKey={props.bodyDraftKey}
           onInput={(event) => setLive(event.currentTarget.value)}
           onValueChange={props.onBodyChange}

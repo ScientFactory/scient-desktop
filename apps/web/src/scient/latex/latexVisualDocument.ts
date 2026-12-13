@@ -156,7 +156,8 @@ import {
   inlineLatexLiteralSource,
   latexLiteralFileInput,
   latexLiteralObject,
-  latexLiteralBlockLocked,
+  latexLiteralBlockState,
+  withLatexLiteralSettings,
   latexVerbatimPresentation,
   LATEX_LITERAL_BLOCK_ENVIRONMENTS,
   latexListingPresentation,
@@ -2827,7 +2828,11 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
   if (!source.endsWith(closing)) return null;
   if (LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(environment)) {
     const range = literal ?? latexLiteralObject(source);
-    if (!range || latexLiteralBlockLocked(environment, range.options, preamble)) return null;
+    if (!range) return null;
+    // Code in which TeX is active, or whose settings cannot be read, is shown but locked.
+    const state = latexLiteralBlockState(environment, range.options, range.language?.value);
+    if (state === "source") return null;
+    const codeLocked = state === "locked";
     const presentation =
       environment === "minted" || environment.startsWith("Verbatim")
         ? {
@@ -2868,6 +2873,7 @@ function parseSimpleLayout(source: string, preamble: string): JSONContent | null
           literal: true,
           ...(range.float ? { float: true } : {}),
           ...(captionLocked ? { captionLocked: true } : {}),
+          ...(codeLocked ? { codeLocked: true } : {}),
           boxLayout: range.box?.layout ?? null,
           listingPresentation: presentation,
           captionRange: caption
@@ -5974,7 +5980,24 @@ export function projectLatexVisualDocument(
   root: string | LatexVisualSetup = source,
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
-  return withLatexBeamerSetup(setup.beamer, () => projectWithSetup(source, depth, setup));
+  return withLatexBeamerSetup(setup.beamer, () =>
+    withLatexLiteralSettings(
+      setup.math.packages.preamble,
+      literalSettingsBody(source, typeof root === "string" ? root : null),
+      () => projectWithSetup(source, depth, setup),
+    ),
+  );
+}
+
+/**
+ * The text whose code settings count wherever they stand: the document's body, and for a
+ * fragment read with another file's preamble, that file's body and the whole fragment.
+ */
+function literalSettingsBody(source: string, root: string | null) {
+  const end = latexPreambleEnd(source);
+  if (root === source) return source.slice(end);
+  const own = end < source.length ? source.slice(end) : source;
+  return root === null ? own : `${root.slice(latexPreambleEnd(root))}\n${own}`;
 }
 
 function projectWithSetup(
@@ -8001,6 +8024,8 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         if (!range || range.environment !== environment) return null;
         // The package ends the body at this text wherever it appears in a line.
         if (body.includes(`\\end{${environment}}`)) return null;
+        if (node.attrs.sourceMeta?.codeLocked && body !== raw.slice(range.bodyFrom, range.bodyTo))
+          return null;
         const captionOption = range.caption;
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";
         let bodyValue = splicedLiteralBody(raw.slice(range.bodyFrom, range.bodyTo), body, eol);
@@ -11109,19 +11134,25 @@ export function applyLatexVisualDocumentChange(
   const setup = declarations
     ? visualSetup(declarations)
     : (projection.setup ?? visualSetup(source));
-  // Inline readers do not carry the document setup: the deck is set for this run.
-  return withLatexBeamerSetup(setup.beamer, () => {
-    const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
-    if (!change) return null;
-    return keepsLockedSpans(
-      lockedSourceSpans(projection),
-      change.edit.patches,
-      source,
-      change.source,
-    )
-      ? change
-      : null;
-  });
+  // Inline readers do not carry the document setup: the deck and code settings are set for this run.
+  return withLatexBeamerSetup(setup.beamer, () =>
+    withLatexLiteralSettings(
+      setup.math.packages.preamble,
+      literalSettingsBody(source, declarations ?? source),
+      () => {
+        const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
+        if (!change) return null;
+        return keepsLockedSpans(
+          lockedSourceSpans(projection),
+          change.edit.patches,
+          source,
+          change.source,
+        )
+          ? change
+          : null;
+      },
+    ),
+  );
 }
 
 function planLatexVisualDocumentChange(

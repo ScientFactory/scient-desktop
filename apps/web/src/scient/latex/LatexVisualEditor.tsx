@@ -3788,6 +3788,7 @@ function LatexRichPreviewView({
             body={String(node.attrs.body ?? "")}
             caption={typeof node.attrs.caption === "string" ? node.attrs.caption : null}
             captionLocked={sourceMeta.captionLocked === true}
+            bodyLocked={sourceMeta.codeLocked === true}
             captionEditing={environment === "lstlisting" && captionEditing}
             ordinal={listingOrdinal ?? ""}
             presentation={

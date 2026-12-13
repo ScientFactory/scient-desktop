@@ -345,11 +345,49 @@ describe("review findings", () => {
     ["\\begin{Verbatim}\na \\textbf{hi}\n\\end{Verbatim}", "\\fvset{commandchars=\\\\\\{\\}}"],
     ["\\begin{minted}{python}\n# $x$\n\\end{minted}", "\\setminted{mathescape}"],
     ["\\begin{minted}[escapeinside=||]{python}\n|\\textbf{x}|\n\\end{minted}", ""],
-  ])("keeps %s as source", (body, settings) => {
+  ])("shows %s locked", (body, settings) => {
     const source = document(body, `\\usepackage{minted,listings,fancyvrb}\n${settings}`);
-    expect(raw(source)).toBe(true);
+    lockedCode(source);
+  });
+
+  /** Drawn as code, never as raw source; the body cannot change, the rest still edits. */
+  function lockedCode(source: string, block = codeBlock) {
+    const node = block(project(source).content);
+    expect(node.attrs!.sourceMeta).toMatchObject({ literal: true, codeLocked: true });
     expect(save(source, () => {})).toBe(source);
+    expect(
+      save(source, (content) => {
+        const code = block(content);
+        code.attrs!.body = `${String(code.attrs!.body)}x`;
+      }),
+    ).toBeNull();
     expect(save(source, editNeighbour)).toBe(source.replace("After text.", "Later text."));
+  }
+
+  // Re-check B1: settings in the body hold for the code, minted settings by language.
+  it.each([
+    ["\\lstset{escapechar=@}\n\n\\begin{lstlisting}\n@\\textbf{hi}@\n\\end{lstlisting}"],
+    ["\\setminted{escapeinside=@@}\n\n\\begin{minted}{python}\n@\\textbf{hi}@\n\\end{minted}"],
+  ])("locks code after a body setting: %s", (body) => {
+    const blocks = (content: JSONContent) =>
+      walk(content).find((node) => node.attrs?.sourceMeta?.literal === true)!;
+    lockedCode(document(body), blocks);
+  });
+
+  it("resolves minted settings for the code's own language", () => {
+    const settings =
+      "\\usepackage{minted}\n\\setminted[python]{mathescape=true}\\setminted[ruby]{mathescape=false}";
+    lockedCode(document("\\begin{minted}{python}\n# $x$ {}\n\\end{minted}", settings));
+    fidelity(document("\\begin{minted}{ruby}\n# $x$\n\\end{minted}", settings), "$x$", "$y$");
+    // A language's setting overrides the global one.
+    fidelity(
+      document(
+        "\\begin{minted}{ruby}\n# $x$\n\\end{minted}",
+        "\\usepackage{minted}\n\\setminted{mathescape}\\setminted[Ruby]{mathescape=false}",
+      ),
+      "$x$",
+      "$y$",
+    );
   });
 
   it("still edits a listing whose style is resolved and cosmetic", () => {

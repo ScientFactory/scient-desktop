@@ -13,6 +13,8 @@ export function inlineLatexLiteral(source: string, from = 0) {
   if (command[2] && name !== "verb") return null;
   const gap = (at: number) => at + /^[\t ]*/u.exec(source.slice(at))![0].length;
   let opening = gap(from + command[0].length);
+  let options = "",
+    language = "";
   if (name !== "verb") {
     const optional = group(source, opening, "[", "]");
     if (
@@ -21,11 +23,13 @@ export function inlineLatexLiteral(source: string, from = 0) {
     )
       return null;
     if (optional) opening = gap(optional.end);
+    options = optional ? source.slice(optional.from, optional.to) : "";
   }
   if (name === "mintinline") {
-    const language = group(source, opening);
-    if (!language || !/^[\w#+.-]+$/u.test(source.slice(language.from, language.to))) return null;
-    opening = gap(language.end);
+    const range = group(source, opening);
+    language = range ? source.slice(range.from, range.to) : "";
+    if (!range || !/^[\w#+.-]+$/u.test(language)) return null;
+    opening = gap(range.end);
   }
   const delimiter = source[opening];
   if (!delimiter || /\s/u.test(delimiter) || (name === "verb" && /[A-Za-z*]/u.test(delimiter)))
@@ -54,6 +58,9 @@ export function inlineLatexLiteral(source: string, from = 0) {
     /** The command with its options, language and spaces, up to the opening delimiter. */
     prefix: source.slice(from, opening),
     text: source.slice(opening + 1, closing),
+    /** The text of the local options, without brackets. */
+    options,
+    language,
   };
 }
 
@@ -445,35 +452,42 @@ export function latexListingDefaults(preamble: string) {
 }
 
 /**
- * Keys that make code text active TeX (escapes, math, command characters, TeX comments)
- * or change which source lines print. Such a body is not plain code: it opens as source.
+ * Keys that make code text active TeX (escapes, math, command characters, TeX comments,
+ * delimiters with their own TeX): such code is shown but locked.
  */
 const ACTIVE_KEYS = {
-  listings:
-    /^(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|firstline|lastline|linerange)$/u,
-  fancyvrb: /^(?:commandchars|codes\*?|firstline|lastline)$/u,
-  minted:
-    /^(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes\*?|firstline|lastline)$/u,
+  listings: /^(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|moredelim)$/u,
+  fancyvrb: /^(?:commandchars|codes\*?)$/u,
+  minted: /^(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes\*?)$/u,
 };
-/** The same keys written anywhere Visual does not read as settings. */
+/** Keys that print only some lines: the drawing would differ, so the code opens as source. */
+const LINE_KEYS = /^(?:firstline|lastline|linerange)$/u;
+/** Either kind written anywhere Visual does not read as settings. */
 const UNREAD_ACTIVE_KEYS = {
   listings:
-    /\b(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|firstline|lastline|linerange)\b/u,
+    /\b(?:escapeinside|escapechar|escapebegin|escapeend|mathescape|texcl|moredelim|firstline|lastline|linerange)\b/u,
   fancyvrb:
     /\b(?:commandchars|codes|firstline|lastline)\b|\\(?:Recustom|Define)VerbatimEnvironment\b/u,
   minted:
     /\b(?:escapeinside|mathescape|texcomments|texcl|commandchars|codes|firstline|lastline)\b|\\(?:newminted|newmint|newmintedfile)\b/u,
 };
-const activeOption = (pattern: RegExp, key: string, value: string) =>
-  pattern.test(key) && !["", "false", "{}"].includes(value.trim());
+const set = (value: string) => !["", "false", "{}"].includes(value.trim());
+/** "source" when only some lines print, "locked" when TeX is active, else null. */
+const optionState = (pattern: RegExp, key: string, value: string) =>
+  !set(value) ? null : LINE_KEYS.test(key) ? "source" : pattern.test(key) ? "locked" : null;
+const worse = (a: "source" | "locked" | null, b: "source" | "locked" | null) =>
+  a === "source" || b === "source" ? "source" : (a ?? b);
 
+/**
+ * Settings read in order: `lstset`, `fvset`, `setminted` and `setmintedinline`, the minted
+ * ones for one language under `setminted[python]`; null when a value cannot be read.
+ */
 function literalSettings(preamble: string) {
   const clean = latexWithoutComments(activeLatexSource(preamble));
-  const read = {
-    lstset: new Map<string, string>() as Map<string, string> | null,
-    fvset: new Map<string, string>() as Map<string, string> | null,
-    setminted: new Map<string, string>() as Map<string, string> | null,
-  };
+  const read = new Map<string, Map<string, string> | null>([
+    ["lstset", new Map()],
+    ["fvset", new Map()],
+  ]);
   const styles = new Map<string, Map<string, string> | null>();
   let unread = "",
     cursor = 0,
@@ -483,7 +497,11 @@ function literalSettings(preamble: string) {
     if (match[0] === "{") depth++;
     else if (match[0] === "}") depth--;
     const name = match[1] ?? "";
-    if (depth !== 0 || !["lstset", "lstdefinestyle", "fvset", "setminted"].includes(name)) continue;
+    if (
+      depth !== 0 ||
+      !["lstset", "lstdefinestyle", "fvset", "setminted", "setmintedinline"].includes(name)
+    )
+      continue;
     let at = match.index + match[0].length;
     const skip = () => (at += /^\s*/u.exec(clean.slice(at))![0].length);
     skip();
@@ -492,7 +510,7 @@ function literalSettings(preamble: string) {
       at = style.end;
       skip();
     }
-    const language = name === "setminted" ? group(clean, at, "[", "]") : null;
+    const language = name.startsWith("setminted") ? group(clean, at, "[", "]") : null;
     if (language) {
       at = language.end;
       skip();
@@ -506,51 +524,138 @@ function literalSettings(preamble: string) {
       if (style) styles.set(clean.slice(style.from, style.to).trim(), values);
       continue;
     }
-    const target = read[name as keyof typeof read];
-    if (!values || !target) read[name as keyof typeof read] = null;
-    else for (const [key, value] of values) target.set(key, value);
+    const key = language
+      ? `${name}[${clean.slice(language.from, language.to).trim().toLowerCase()}]`
+      : name;
+    const target = read.has(key) ? read.get(key)! : new Map<string, string>();
+    if (values && target) for (const [option, value] of values) target.set(option, value);
+    read.set(key, values ? target : null);
   }
   unread += clean.slice(cursor);
-  return { ...read, styles, unread };
+  return { read, styles, unread };
+}
+
+/** Commands in a document body that set code options, with their arguments. */
+const BODY_SETTINGS =
+  /\\(?:lstset|lstdefinestyle|lstdefinelanguage|setminted|setmintedinline|fvset|newminted|newmint|newmintinline|newmintedfile|(?:Define|Recustom)Verbatim(?:Environment|Command)|CustomVerbatimCommand)(?![A-Za-z])/gu;
+
+function bodySettings(body: string) {
+  if (
+    !/\\(?:lst|setminted|fvset|newmint|DefineVerbatim|RecustomVerbatim|CustomVerbatim)/u.test(body)
+  )
+    return "";
+  const clean = latexWithoutComments(activeLatexSource(body));
+  let text = "";
+  for (const match of clean.matchAll(BODY_SETTINGS)) {
+    let at = match.index + match[0].length;
+    for (let count = 0; count < 4; count++) {
+      at += /^\s*/u.exec(clean.slice(at))![0].length;
+      const argument = group(clean, at, "[", "]") ?? group(clean, at);
+      if (argument) at = argument.end;
+      // An argument that does not close leaves the rest of the body unread.
+      else if (/^[[{]/u.test(clean.slice(at))) at = clean.length;
+      if (!argument) break;
+    }
+    text += `${clean.slice(match.index, at)}\n`;
+  }
+  return text;
+}
+
+/** The code settings of the document being read; inline readers do not carry the setup. */
+let reading: {
+  preamble: string;
+  body: string;
+  settings?: ReturnType<typeof literalSettings>;
+  bodySettings?: string;
+} | null = null;
+
+/**
+ * Reads with a document's code settings: its `preamble` in order, and a setting anywhere
+ * in its `body` as if it held for all code, since a block's place in the body is not known
+ * to every reader. An outer read keeps its own settings.
+ */
+export function withLatexLiteralSettings<T>(preamble: string, body: string, read: () => T): T {
+  if (reading) return read();
+  reading = { preamble, body };
+  try {
+    return read();
+  } finally {
+    reading = null;
+  }
 }
 
 /**
- * Whether a code block's body must stay source: TeX is active in it, it prints only some
- * of its lines, or its inherited settings cannot be read. Local options, preamble defaults
- * and listings styles all count.
+ * How code must be shown: "source" when it prints only some of its lines, "locked" when TeX
+ * is active in it or the settings in force cannot be read, else null. Local options, the
+ * document's defaults (minted ones for the code's language too) and listings styles count.
  */
-export function latexLiteralBlockLocked(
-  environment: string,
-  options: ReadonlyMap<string, { value: string }>,
-  preamble: string,
-) {
-  if (environment === "verbatim" || environment === "verbatim*") return false;
-  const settings = literalSettings(preamble);
-  const local = [...options].map(([key, entry]) => [key, entry.value] as const);
-  if (environment === "lstlisting" || environment === "tcblisting") {
-    if (!settings.lstset || UNREAD_ACTIVE_KEYS.listings.test(settings.unread)) return true;
-    const active = (entries: Iterable<readonly [string, string]>, depth: number): boolean => {
+function literalState(
+  family: "listings" | "fancyvrb" | "minted",
+  local: ReadonlyMap<string, { value: string }> | null,
+  language: string,
+  inline: boolean,
+): "source" | "locked" | null {
+  if (!local) return "locked";
+  const context = reading;
+  const settings = context
+    ? (context.settings ??= literalSettings(context.preamble))
+    : literalSettings("");
+  const unread = `${settings.unread}\n${context ? (context.bodySettings ??= bodySettings(context.body)) : ""}`;
+  const own = [...local].map(([key, entry]) => [key, entry.value] as const);
+  if (family === "listings") {
+    const defaults = settings.read.get("lstset");
+    if (!defaults || UNREAD_ACTIVE_KEYS.listings.test(unread)) return "locked";
+    const state = (
+      entries: Iterable<readonly [string, string]>,
+      depth: number,
+    ): "source" | "locked" | null => {
+      let result: "source" | "locked" | null = null;
       for (const [key, value] of entries) {
-        if (activeOption(ACTIVE_KEYS.listings, key, value)) return true;
+        result = worse(result, optionState(ACTIVE_KEYS.listings, key, value));
         if (key !== "style") continue;
         const style = settings.styles.get(value.trim());
-        if (!style || depth > 8 || active(style, depth + 1)) return true;
+        result = worse(result, !style || depth > 8 ? "locked" : state(style, depth + 1));
       }
-      return false;
+      return result;
     };
-    return active(settings.lstset, 0) || active(local, 0);
+    return worse(state(defaults, 0), state(own, 0));
   }
-  const minted = environment === "minted";
+  const minted = family === "minted";
   if (
-    !settings.fvset ||
-    UNREAD_ACTIVE_KEYS.fancyvrb.test(settings.unread) ||
-    (minted && (!settings.setminted || UNREAD_ACTIVE_KEYS.minted.test(settings.unread)))
+    UNREAD_ACTIVE_KEYS.fancyvrb.test(unread) ||
+    (minted && UNREAD_ACTIVE_KEYS.minted.test(unread))
   )
-    return true;
+    return "locked";
+  const name = language.toLowerCase();
+  // minted: a language's settings override the global ones, inline ones override both.
+  const layers = [
+    "fvset",
+    ...(minted ? ["setminted", `setminted[${name}]`] : []),
+    ...(minted && inline ? ["setmintedinline", `setmintedinline[${name}]`] : []),
+  ].map((key) => (settings.read.has(key) ? settings.read.get(key)! : new Map<string, string>()));
+  if (layers.some((layer) => !layer)) return "locked";
+  const resolved = new Map([...layers.flatMap((layer) => [...layer!]), ...own]);
   const pattern = minted ? ACTIVE_KEYS.minted : ACTIVE_KEYS.fancyvrb;
-  return [...settings.fvset, ...(minted ? (settings.setminted ?? []) : []), ...local].some(
-    ([key, value]) => activeOption(pattern, key, value),
+  return [...resolved].reduce<"source" | "locked" | null>(
+    (result, [key, value]) => worse(result, optionState(pattern, key, value)),
+    null,
   );
+}
+
+/** How a code block's body must be shown; see `literalState`. */
+export function latexLiteralBlockState(
+  environment: string,
+  options: ReadonlyMap<string, { value: string }>,
+  language = "",
+) {
+  if (environment === "verbatim" || environment === "verbatim*") return null;
+  const family =
+    environment === "lstlisting" || environment === "tcblisting"
+      ? "listings"
+      : environment === "minted"
+        ? "minted"
+        : "fancyvrb";
+  return literalState(family, options, language, false);
 }
 
 const colors: Record<string, readonly number[]> = {
