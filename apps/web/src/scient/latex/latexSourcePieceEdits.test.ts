@@ -255,6 +255,35 @@ describe("typing beside pieces whose bytes repeat", () => {
     );
   });
 
+  it("refuses a chip edit two equal chips would read the same after", () => {
+    // The review's sources: a listing keeps the pieces from being told apart, and deleting
+    // either text chip reads the same, so neither place is proved.
+    const listings = String.raw`\usepackage{listings}
+`;
+    for (const first of [String.raw`$\mbox{X}$`, String.raw`\footnote{\mbox{X}}`]) {
+      const source = document(`${first} \\mbox{X}{}\\mbox{X} \\lstinline[mathescape]|x|`, listings);
+      // The last chip holding these bytes is the second text chip.
+      const second = [0, 1, 2, 3].findLast(
+        (occurrence) =>
+          pieceEdit(source, occurrence, String.raw`\mbox{X}`, String.raw`\mbox{X}`) !== null,
+      )!;
+      expect(pieceEdit(source, second - 1, String.raw`\mbox{X}`, ""), first).toBe(
+        source.replace(String.raw` \mbox{X}{}`, " {}"),
+      );
+      expect(pieceEdit(source, second, String.raw`\mbox{X}`, ""), first).toBeNull();
+      expect(
+        pieceEdit(source, second, String.raw`\mbox{X}`, String.raw`\mbox{X}\mbox{X}`),
+        first,
+      ).toBeNull();
+    }
+    // More copies than are tried: refused, never the first that reads the same.
+    const many = document(
+      String.raw`$\mbox{X}\mbox{X}\mbox{X}\mbox{X}\mbox{X}\mbox{X}\mbox{X}\mbox{X}$ then \mbox{X} end. \lstinline[mathescape]|x|`,
+      listings,
+    );
+    expect(pieceEdit(many, 0, String.raw`\mbox{X}`, "")).toBeNull();
+  });
+
   it("locks every copy, not the whole block, when the pieces cannot be told apart", () => {
     // Too long to read again for each copy on every key.
     const filler = "Plain words fill the paragraph. ".repeat(2500);

@@ -457,13 +457,14 @@ export function latexSourcePieceEdit(
   if (!atom || atom.attrs?.raw !== original) return null;
   if (replacement === original) return { source, patches: [] };
   const located = blockLockedSpans(block, setup, definitions);
-  // Where equal bytes elsewhere hide the atom's place, each copy that may be it is tried in
-  // order: the reading of the result, checked below, proves the place.
+  // Where equal bytes elsewhere hide the atom's place, every copy that may be it is tried:
+  // the edit is written only when exactly one result reads as before.
+  const copies = located ? [] : atomCopies(block, atoms, occurrence);
+  if (copies.length > 8) return null;
   const spans = located
     ? [located[occurrence]!]
-    : atomCopies(block, atoms, occurrence)
-        .slice(0, 8)
-        .map((at) => lockedSpan(atom, block.from + at));
+    : copies.map((at) => lockedSpan(atom, block.from + at));
+  let found: LatexOwnedSourcePatch | null = null;
   for (const span of spans) {
     if (source.slice(span.from, span.to) !== original) continue;
     const before = source.slice(0, span.from);
@@ -476,10 +477,11 @@ export function latexSourcePieceEdit(
     const written = leading + replacement + joined;
     const patch = latexOwnedSourcePatch(source, span.from, span.to, written);
     if (!patch) return { source, patches: [] };
-    if (readsAsBefore(projection, blockIndex, atom, written, setup(), patch))
-      return { source, patches: [patch] };
+    if (!readsAsBefore(projection, blockIndex, atom, written, setup(), patch)) continue;
+    if (found) return null;
+    found = patch;
   }
-  return null;
+  return found && { source, patches: [found] };
 }
 
 /**
