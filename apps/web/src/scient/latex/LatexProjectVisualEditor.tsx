@@ -497,7 +497,9 @@ export function LatexProjectVisualEditor(props: Props) {
   // Declarations other files make for this document, read and never written.
   const context = root && document ? visualProjectContext(root, document, files, { absent }) : null;
   const setupSource = context === null ? null : context.setupSource;
-  const declarationPaths = context === null ? [] : [...context.paths, ...context.missing];
+  // Watched while the document loads them, found or not, so a file created later is read.
+  const declarationPaths =
+    context === null ? [] : [...context.paths, ...context.missing, ...context.absent];
   const declarationsPending = context !== null && context.missing.length > 0;
   const visualNavigation =
     document && props.sourceNavigation

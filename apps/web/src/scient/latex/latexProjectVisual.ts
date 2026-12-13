@@ -36,7 +36,10 @@ export interface VisualProjectDocument {
   paths: string[];
   /** Included files not read yet; the document waits for them. */
   missing: string[];
-  /** Included paths known not to exist; their include commands stay in place as source. */
+  /**
+   * Paths an include looked for that are known not to exist: those of an include that stays in
+   * place as source, and those TeX tries before the file it reads.
+   */
   absent: string[];
   /**
    * True when an include stays in place without a known file: its path is built at run time,
@@ -495,11 +498,12 @@ export function assembleVisualProject(
         continue;
       }
       const { path: targetPath, tried } = locate(bases, target, pageBreak);
-      for (const candidate of tried) asked.add(candidate);
-      if (targetPath === null) {
-        for (const candidate of tried) absent.add(candidate);
-        continue;
+      for (const candidate of tried) {
+        asked.add(candidate);
+        // One created later is read instead.
+        if (candidate !== targetPath) absent.add(candidate);
       }
+      if (targetPath === null) continue;
       const included = files.get(targetPath);
       // Read in batches; the rest stay in place until those arrive.
       if (!included && result.missing.length >= BATCH_LIMIT) continue;

@@ -20,34 +20,38 @@ const { analyticsBegin, analyticsFinish } = vi.hoisted(() => {
 });
 vi.mock("~/scient/analytics/client", () => ({ beginScientUiOperation: analyticsBegin }));
 
-const { disk, denied, optimistic, visual, saveProject, projectState } = vi.hoisted(() => ({
-  // Files that are there but the workspace may not read.
-  denied: new Set<string>(),
-  // Text another editor holds for a file and has not saved yet.
-  optimistic: new Map<string, string>(),
-  projectState: {
-    current: { pending: false, error: null } as {
-      pending: boolean;
-      error: string | null;
-      sourceKey?: string;
+const { disk, diskChanges, denied, optimistic, visual, saveProject, projectState } = vi.hoisted(
+  () => ({
+    // Tells mounted file queries that a file on disk changed, as the workspace watcher does.
+    diskChanges: { version: 0, listeners: new Set<() => void>() },
+    // Files that are there but the workspace may not read.
+    denied: new Set<string>(),
+    // Text another editor holds for a file and has not saved yet.
+    optimistic: new Map<string, string>(),
+    projectState: {
+      current: { pending: false, error: null } as {
+        pending: boolean;
+        error: string | null;
+        sourceKey?: string;
+      },
     },
-  },
-  saveProject: { current: null as null | (() => Promise<boolean>) },
-  // What is on disk for each file of the synthetic workspace.
-  disk: new Map<string, { source: string; revision: string; readOnly?: boolean }>(),
-  visual: {
-    props: null as null | {
-      source: string;
-      disabled: boolean;
-      sourceSnapshot: LatexEditorSourceSnapshot;
-      onEdit: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
-      flushReferenceEdits: () => Promise<boolean>;
-      confirmedReferenceSource: () => string | null;
-      sourceError: string | null;
-      resolveSourceOwner?: ResolveLatexSourceOwner;
+    saveProject: { current: null as null | (() => Promise<boolean>) },
+    // What is on disk for each file of the synthetic workspace.
+    disk: new Map<string, { source: string; revision: string; readOnly?: boolean }>(),
+    visual: {
+      props: null as null | {
+        source: string;
+        disabled: boolean;
+        sourceSnapshot: LatexEditorSourceSnapshot;
+        onEdit: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
+        flushReferenceEdits: () => Promise<boolean>;
+        confirmedReferenceSource: () => string | null;
+        sourceError: string | null;
+        resolveSourceOwner?: ResolveLatexSourceOwner;
+      },
     },
-  },
-}));
+  }),
+);
 vi.mock("~/state/projects", () => ({
   projectEnvironment: { fileChanges: () => ({}) },
 }));
@@ -58,8 +62,14 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 });
 vi.mock("~/components/files/projectFilesQueryState", async () => {
   const { ProjectReadFileError } = await import("@t3tools/contracts");
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    diskChanges.listeners.add(listener);
+    return () => diskChanges.listeners.delete(listener);
+  };
   return {
     useProjectFileQuery: (_environment: unknown, cwd: string, file: string, enabled: boolean) => {
+      useSyncExternalStore(subscribe, () => diskChanges.version);
       const onDisk = enabled ? disk.get(file) : undefined;
       // A file that is not there, or one it may not read, fails its read as the server reports
       // it, from a host that cannot also prove the absence race-free.
@@ -1147,6 +1157,26 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.source).toBe(root.replace("\\input{chapter}", "Chapter.\n"));
     expect(visual.props?.disabled).toBe(false);
     expect(visual.props?.sourceError).toBeNull();
+  });
+
+  it("reads a package created after the document opened", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: notes.sty is not there when the document opens, then is created.
+    const root =
+      "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\n$\\myop$\n\\end{document}";
+    disk.set(path, { source: root, revision: "r1" });
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    expect(visual.props?.sourceSnapshot.setupSource).not.toContain("\\newcommand");
+    await act(async () => {
+      disk.set("notes.sty", { source: "\\newcommand{\\myop}{x}\n", revision: "n1" });
+      diskChanges.version += 1;
+      for (const listener of diskChanges.listeners) listener();
+    });
+    expect(visual.props?.sourceSnapshot.setupSource).toContain("\\newcommand{\\myop}{x}");
   });
 
   it("still reports a chapter it may not read", async () => {

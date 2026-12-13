@@ -23,6 +23,8 @@ export interface VisualProjectContext {
   readonly paths: readonly string[];
   /** Files to read before the context is complete. */
   readonly missing: readonly string[];
+  /** Files looked for and known not to be there; one created later changes the context. */
+  readonly absent: readonly string[];
 }
 
 const PACKAGE_LIMIT = 64;
@@ -272,13 +274,19 @@ export function visualProjectContext(
   files: ReadonlyMap<string, VisualProjectFile>,
   options: { readonly absent?: { has(path: string): boolean } } = {},
 ): VisualProjectContext {
-  const none: VisualProjectContext = { setupSource: document.source, paths: [], missing: [] };
+  const none: VisualProjectContext = {
+    setupSource: document.source,
+    paths: [],
+    missing: [],
+    absent: [],
+  };
   const boundary = latexDocumentBoundary(document.source);
   if (!boundary) return none;
   const preambleEnd = latexPreambleEnd(document.source);
   const rootDirectory = latexPathDirectory(root);
   const directories = [rootDirectory];
   const missing = new Set<string>();
+  const absent = new Set<string>();
   const known = (path: string) => files.has(path) || options.absent?.has(path) === true;
   /** The first candidate that exists; unknown candidates before it are read first. */
   const find = (candidates: readonly (string | null)[]): string | null => {
@@ -289,6 +297,7 @@ export function visualProjectContext(
         missing.add(candidate);
         return null;
       }
+      absent.add(candidate);
     }
     return null;
   };
@@ -356,7 +365,8 @@ export function visualProjectContext(
     return result + text.slice(cursor);
   };
   const preamble = withPackages(prefix ? `${prefix}\n${ownPreamble}` : ownPreamble);
-  if (!prefix && packages.size === 0) return { ...none, missing: [...missing] };
+  if (!prefix && packages.size === 0)
+    return { ...none, missing: [...missing], absent: [...absent] };
   const contextRoot = `${rootDirectory ? `${rootDirectory}/` : ""}\u0000visual-context.tex`;
   overlay.set(contextRoot, {
     contents: `${preamble}\\begin{document}\\end{document}`,
@@ -377,5 +387,6 @@ export function visualProjectContext(
       (path) => path !== contextRoot && !own.has(path),
     ),
     missing: [...missing].filter((path) => !own.has(path)),
+    absent: [...absent, ...context.absent].filter((path) => !own.has(path)),
   };
 }

@@ -98,6 +98,16 @@ describe("declarations other files make for a document", () => {
     expect(latexDocumentMathSetup(`${unknown}\\begin{document}`).macros["myop"]).toBeUndefined();
   });
 
+  it("names the package files it looked for that are not there", () => {
+    // The review's probe: a package created later must be read, so its lookup stays known.
+    const { context } = open("main.tex", {
+      "main.tex":
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\n$\\myop$\n\\end{document}\n",
+    });
+    expect(context.missing).toEqual([]);
+    expect(context.absent).toEqual(expect.arrayContaining(["article.cls", "notes.sty"]));
+  });
+
   it("asks for no more package files than its limit, the class included", () => {
     const names = Array.from({ length: 1000 }, (_, index) => `pkg${index}`).join(",");
     const files = workspace({

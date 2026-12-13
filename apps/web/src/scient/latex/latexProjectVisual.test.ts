@@ -1150,6 +1150,17 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.incomplete).toBe(true);
   });
 
+  it("names a file TeX tries first even when it reads a later one", () => {
+    // Inside \subimport{d/}, \input{a} tries d/a.tex before a.tex: created later, it is read.
+    const { assembled } = assemble("main.tex", {
+      "main.tex": document("\\subimport{d/}{c}"),
+      "d/c.tex": "\\input{a}\n",
+      "a.tex": "Fallback.\n",
+    });
+    expect(assembled.source).toContain("Fallback.");
+    expect(assembled.absent).toContain("d/a.tex");
+  });
+
   it("bounds the files, the text and the path expansion one assembly may reach", () => {
     // The review's probes. 5,000 chapters not read yet: asked for in batches, never all at once,
     // and never more than a bounded number in all.
