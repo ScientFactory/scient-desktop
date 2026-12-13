@@ -51,6 +51,18 @@ describe("source language resolution", () => {
       latexDirectionOpening(String.raw`\begin{otherlanguage}{english}`, setup)?.layout,
     ).toMatchObject({ direction: "ltr", paragraphDirection: "ltr" });
   });
+  it("sets the direction of a passage in any named language", () => {
+    const setup = latexDocumentLanguage(
+      String.raw`\usepackage{polyglossia}\setdefaultlanguage{hebrew}\setotherlanguages{german,arabic}`,
+    );
+    expect(
+      latexDirectionOpening(String.raw`\begin{otherlanguage}{ngerman}`, setup)?.layout,
+    ).toMatchObject({ direction: "ltr", language: null, paragraphDirection: "ltr" });
+    expect(
+      latexDirectionOpening(String.raw`\begin{otherlanguage*}{arabic}`, setup)?.layout,
+    ).toMatchObject({ direction: "rtl", language: null, paragraphDirection: "inherit" });
+    expect(latexDirectionOpening(String.raw`\begin{otherlanguage}[variant=x]{german}`)).toBeNull();
+  });
   it.each([String.raw`\usepackage{babel}`, String.raw`\usepackage[french]{babel}`])(
     "reports unresolved or unsupported setup: %s",
     (source) => {

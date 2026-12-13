@@ -157,6 +157,18 @@ export function latexLanguageFont(font: string | null, fallback: string): string
     : fallback;
 }
 
+const RIGHT_TO_LEFT_LANGUAGES = new Set([
+  "hebrew",
+  "arabic",
+  "farsi",
+  "persian",
+  "urdu",
+  "syriac",
+  "yiddish",
+  "divehi",
+  "uyghur",
+]);
+
 export function latexDirectionOpening(source: string, setup?: LatexLanguageSetup) {
   const opening = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(source);
   if (!opening) return null;
@@ -166,16 +178,21 @@ export function latexDirectionOpening(source: string, setup?: LatexLanguageSetup
   let from = opening[0].length;
   let language: LatexWritingLanguage | null =
     tagged ?? (environment === "english" || environment === "hebrew" ? environment : null);
+  let rightToLeft = environment === "RTL";
   if (environment.startsWith("otherlanguage")) {
-    const argument = /^\s*\{(english|hebrew)\}/u.exec(source.slice(from));
+    // Any named language sets the passage's direction; only English and Hebrew also choose
+    // Visual's language styling.
+    const argument = /^\s*\{([a-z]+)\}/u.exec(source.slice(from));
     if (!argument) return null;
-    language = argument[1] as LatexWritingLanguage;
+    language = ["english", "hebrew"].includes(argument[1]!)
+      ? (argument[1] as LatexWritingLanguage)
+      : null;
+    rightToLeft = RIGHT_TO_LEFT_LANGUAGES.has(argument[1]!);
     from += argument[0].length;
   }
   // Options and uncommon variants stay source-owned rather than being silently dropped.
   if (/^\s*\[/u.test(source.slice(from))) return null;
-  const direction: LatexTextDirection =
-    environment === "RTL" || language === "hebrew" ? "rtl" : "ltr";
+  const direction: LatexTextDirection = rightToLeft || language === "hebrew" ? "rtl" : "ltr";
   return {
     environment,
     from,

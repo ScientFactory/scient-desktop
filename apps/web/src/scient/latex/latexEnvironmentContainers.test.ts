@@ -240,6 +240,20 @@ describe("generic environment containers", () => {
     expect(serializeLatexVisualBlock(projection.content.content![0]!)).toBe(block);
   });
 
+  it("opens a passage in another language with its direction", () => {
+    const source = document(
+      "\\begin{otherlanguage}{ngerman}\nGuten Tag.\n\\end{otherlanguage}",
+      "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{german}\n",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.rawBlocks).toBe(0);
+    expect(projection.content.content![0]!.attrs?.layout).toMatchObject({
+      kind: "direction",
+      direction: "ltr",
+    });
+    expectNarrow(source, "Guten Tag", "Guten Abend");
+  });
+
   it("shows a size environment at its size", () => {
     const projection = projectLatexVisualDocument(
       document("\\begin{small}\nSmall words.\n\\end{small}"),
