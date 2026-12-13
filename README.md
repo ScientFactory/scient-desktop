@@ -10,6 +10,10 @@ The original app was `8970e2d9b88`. The zoom and usage comparisons used `1600fe6
 | Type Hebrew with English terms in thread title instructions and voice vocabulary | Both fields started on the right. English-first text returned to the left. The fields fit at 800 × 660 in both themes. |
 | Leave a mixed-language draft, reopen it, edit and reload | The [edited draft](restored-draft.png) returned intact. No message was sent. |
 
+## After review
+
+On `d39e6228c5c`, I repeated the checks above in the isolated app. [Zoom in light](review-zoom-light.png) and [dark](review-zoom-dark.png) produced the same 507 → 787 → 507 result. [Weekly opened Limits](review-metric.png). [Thread titles](review-titles.png) and [voice vocabulary](review-voice.png) switched direction with the text. The [draft](review-draft.png) returned after reload and was cleared. The four files edited after the original recording produced identical executable JavaScript.
+
 ## Screenshots
 
 | Area | Before, light | After, light | Before, dark | After, dark |
