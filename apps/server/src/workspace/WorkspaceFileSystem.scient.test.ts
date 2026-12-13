@@ -393,6 +393,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
+    it.effect("shows a Latin-1 text file read-only, keeping its bytes as the revision", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        // "Café – ½\r\n" in Windows-1252: é, en dash and ½ are single bytes, not UTF-8.
+        const bytes = Uint8Array.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x96, 0x20, 0xbd, 0x0d, 0x0a]);
+        yield* fs.writeFile(path.join(cwd, "latin1.tex"), bytes);
+        const revision = `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`;
+
+        const shown = yield* service.viewFile({ cwd, relativePath: "latin1.tex" });
+        expect(shown).toMatchObject({
+          contents: "Café – ½\r\n",
+          byteLength: bytes.length,
+          revision,
+          readOnly: true,
+        });
+        // Every other reader still refuses it, so nothing saves the decoded text back.
+        expect(
+          yield* service.readFile({ cwd, relativePath: "latin1.tex" }).pipe(Effect.flip),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+        // Host editing of an outside file does not make it editable either.
+        const outside = path.join(yield* makeTempDir, "latin1.tex");
+        yield* fs.writeFile(outside, bytes);
+        expect((yield* service.viewFile({ cwd, relativePath: outside }, true)).readOnly).toBe(true);
+        // Control bytes other than line breaks and tabs are not text in any encoding.
+        yield* fs.writeFile(path.join(cwd, "data.bin"), Uint8Array.from([0x41, 0x01, 0xe9]));
+        expect(
+          yield* service.viewFile({ cwd, relativePath: "data.bin" }).pipe(Effect.flip),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
+      }),
+    );
+
     // Without host editing, every spelling of an external path is read-only.
     it.effect("reads an outside file read-only through a path that climbs out of the root", () =>
       Effect.gen(function* () {

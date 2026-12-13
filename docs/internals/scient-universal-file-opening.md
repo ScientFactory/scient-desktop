@@ -64,6 +64,10 @@ file manager) remain host actions.
 
 Classification prefers content signatures for PDF and common images, then
 uses decoded text plus the extension. UTF-8 and BOM-marked UTF-16 are supported.
+A workspace text file that is not valid UTF-8 but reads as Windows-1252
+("Latin-1") opens read-only in Files: saving that text as UTF-8 would change the
+file's bytes. Its revision stays the hash of the bytes on disk, and other server
+readers still refuse it as binary.
 Text and Markdown transport is range-bounded to 2 MiB and decoding preserves a
 valid prefix if the range ends within a multibyte character.
 

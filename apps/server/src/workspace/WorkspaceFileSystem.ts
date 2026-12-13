@@ -59,6 +59,7 @@ import {
   makeWorkspaceFileWatch,
   type WorkspaceFileWatchMethods,
 } from "../scient/workspace/WorkspaceFileWatch.ts";
+import { decodeWindows1252Text } from "../scient/workspace/legacyTextEncoding.ts";
 // SCIENT-FORK:END
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
@@ -747,11 +748,25 @@ export const make = Effect.gen(function* () {
           if (fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
-          const contents = yield* Effect.try({
-            try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+          const { contents, legacyEncoding } = yield* Effect.try({
+            try: () => ({
+              contents: new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                stream: truncated,
+              }),
+              legacyEncoding: false,
+            }),
             catch: binaryFileError,
-          });
+          }).pipe(
+            // SCIENT-FORK:START — Files shows a Windows-1252 ("Latin-1") text file read-only,
+            // since saving it as UTF-8 would silently change its bytes. Other readers refuse it.
+            Effect.catch((error) => {
+              const legacy = purpose === "view" ? decodeWindows1252Text(fileBytes) : null;
+              return legacy === null
+                ? Effect.fail(error)
+                : Effect.succeed({ contents: legacy, legacyEncoding: true });
+            }),
+            // SCIENT-FORK:END
+          );
           return {
             relativePath: target.relativePath,
             contents,
@@ -759,7 +774,7 @@ export const make = Effect.gen(function* () {
             truncated,
             // SCIENT-FORK:START — raw-byte revisions and viewer authority.
             revision: revisionForBytes(fileBytes),
-            ...(target.readOnly ? { readOnly: true } : {}),
+            ...(target.readOnly || legacyEncoding ? { readOnly: true } : {}),
             ...(target.outsideWorkspace ? { outsideWorkspace: true } : {}),
             // SCIENT-FORK:END
           };
@@ -937,6 +952,10 @@ export const make = Effect.gen(function* () {
       result.outsideWorkspace &&
       !result.truncated &&
       result.revision !== PROJECT_MISSING_FILE_REVISION &&
+      // A file shown from another encoding stays read-only: its text is not its bytes.
+      [result.contents, UTF8_BOM + result.contents].some(
+        (text) => revisionForBytes(new TextEncoder().encode(text)) === result.revision,
+      ) &&
       (yield* knownWorkspaces.assertContains(path.resolve(input.cwd)).pipe(Effect.isSuccess)) &&
       (yield* externalEditTarget(input))
     ) {
