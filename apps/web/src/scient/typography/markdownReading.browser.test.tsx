@@ -102,6 +102,38 @@ describe("Markdown reading typography", () => {
     }
   });
 
+  // Notebook text cells take the editor's table, code and nested-list layout; chat replies keep
+  // their own: Copy table on a row below the table, chat's code padding, nested list spacing.
+  it("keeps chat tables, code blocks and nested lists as they were", async () => {
+    const source =
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```javascript\nconst a = 1;\nconst b = 2;\n```\n\n- One\n  - Inner\n- Two\n";
+    await using screen = await render(<ChatMarkdown cwd={undefined} text={source} />, {
+      router: false,
+    });
+    const rem = px(getComputedStyle(document.documentElement).fontSize);
+    const chat = screen.container.querySelector(".chat-markdown")!;
+    const table = chat.querySelector<HTMLElement>(".chat-markdown-table-container")!;
+    const scroller = table.firstElementChild!.getBoundingClientRect();
+    const copyRow = table.lastElementChild as HTMLElement;
+    expect([getComputedStyle(table).paddingTop, getComputedStyle(table).paddingBottom]).toEqual([
+      "0px",
+      "0px",
+    ]);
+    expect(getComputedStyle(copyRow).position).toBe("static");
+    expect(getComputedStyle(copyRow).opacity).toBe("1");
+    expect(copyRow.getBoundingClientRect().top).toBeGreaterThanOrEqual(scroller.bottom);
+    expect(
+      getComputedStyle(table.querySelector("[data-slot='scroll-area-viewport']")!).paddingBottom,
+    ).toBe("10px");
+
+    const pre = getComputedStyle(chat.querySelector(".chat-markdown-codeblock pre")!);
+    expect([px(pre.paddingTop) / rem, px(pre.paddingBottom) / rem]).toEqual([0.8, 0.8]);
+    expect(pre.lineHeight).not.toBe(`${px(pre.fontSize) * 1.55}px`);
+
+    const inner = getComputedStyle(chat.querySelector("li > ul")!);
+    expect([px(inner.marginTop) / rem, px(inner.marginBottom) / rem]).toEqual([0.65, 0.65]);
+  });
+
   it("draws inline code and quotes in documents as chat does", async () => {
     const source = "Run `fit.py`.\n\n> A quote.\n";
     await using screen = await render(<ChatMarkdown cwd={undefined} text={source} />, {

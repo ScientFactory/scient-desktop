@@ -164,6 +164,52 @@
   line-height: 1.2;
 }
 
+/* Tables sit in the editor's frame: their own margins inside the scroller, 6px for its bar. */
+.chat-markdown.scient-document-prose .chat-markdown-table-container {
+  position: relative;
+  padding-block: 0.65rem;
+}
+
+.chat-markdown.scient-document-prose
+  .chat-markdown-table-container
+  [data-slot="scroll-area-viewport"] {
+  padding-bottom: 6px;
+}
+
+/* Copy table floats over the table's end corner instead of taking a row, and shows on hover or
+   focus; it stays in the tab order. */
+.chat-markdown.scient-document-prose .chat-markdown-table-container > :last-child {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  margin: 0;
+  opacity: 0;
+  transition: opacity 150ms;
+}
+
+.chat-markdown.scient-document-prose
+  .chat-markdown-table-container:is(:hover, :focus-within, :has([data-popup-open]))
+  > :last-child {
+  opacity: 1;
+}
+
+/* Code reads at the editor's size, leading and padding. */
+.chat-markdown.scient-document-prose .chat-markdown-codeblock pre {
+  padding: 0.55rem 0.8rem 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.chat-markdown.scient-document-prose .chat-markdown-codeblock pre code {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* A nested list follows its item's text as the editor's paragraph does, and ends with it. */
+.chat-markdown.scient-document-prose li > :is(ul, ol) {
+  margin-block: 0.65rem 0;
+}
+
 .scient-markdown-document > :first-child,
 .chat-markdown.scient-document-prose > :first-child {
   margin-block-start: 0;
