@@ -87,7 +87,7 @@ import {
 } from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
-import { latexFrontMatterText } from "./latexFrontMatter";
+import { latexDisplayWithoutComments, latexFrontMatterText } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import {
   latexCommandSignature,
@@ -2207,16 +2207,51 @@ export function metadataText(value: string): string | null {
   return nodes.map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? ""))).join("");
 }
 
-function titleMetadata(source: string) {
+/**
+ * The author block as printed. Setup repeats a root's own declarations, so
+ * those count once. Unless authors add up (authblk, AMS, Elsevier, REVTeX),
+ * a later declaration replaces an earlier one of the same name.
+ */
+function authorBlockDeclarations(source: string, setupPreamble: string) {
+  const text = (value: string) => latexDisplayWithoutComments(value).replace(/\s+/gu, " ").trim();
+  const key = (command: { name: string; option: string | null; value: string }) =>
+    `${command.name}\u0000${command.option ?? ""}\u0000${text(command.value)}`;
+  const own = latexTitleDeclarationList(source).all;
+  const remaining = own.map(key);
+  const inherited = setupPreamble
+    ? latexTitleDeclarationList(setupPreamble).all.filter((command) => {
+        const index = remaining.indexOf(key(command));
+        if (index < 0) return true;
+        remaining.splice(index, 1);
+        return false;
+      })
+    : [];
+  const all = [...inherited, ...own].filter((command) => !["title", "date"].includes(command.name));
+  const setup = maskLatexSource(`${setupPreamble}\n${source}`, { literals: true });
+  const additive =
+    /\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\bauthblk\b/u.test(setup) ||
+    /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*(?:amsart|amsproc|amsbook|elsarticle|revtex4(?:-\d)?|cas-sc|cas-dc)\s*\}/u.test(
+      setup,
+    );
+  return additive
+    ? all
+    : all.filter(
+        (command, index) => !all.slice(index + 1).some((later) => later.name === command.name),
+      );
+}
+
+function titleMetadata(source: string, setupPreamble = "") {
   const begin = findDelimiter(source, "\\begin{document}", 0);
   const preamble = begin < 0 ? source : source.slice(0, begin);
-  const { last: declarations, all } = latexTitleDeclarationList(source);
+  const { last: declarations } = latexTitleDeclarationList(
+    setupPreamble ? `${setupPreamble}\n${source}` : source,
+  );
   const title = declarations.get("title")?.value ?? null;
   const author = declarations.get("author")?.value ?? null;
   const date = declarations.get("date")?.value ?? null;
   // Several authors (authblk) or affiliation, email and ORCID declarations
   // print one author block. It is shown roughly as printed and stays locked.
-  const authorBlock = all.filter((command) => !["title", "date"].includes(command.name));
+  const authorBlock = authorBlockDeclarations(source, setupPreamble);
   const compoundAuthor = authorBlock.length > 1 || (authorBlock.length > 0 && author === null);
   const authorDisplay = compoundAuthor
     ? latexFrontMatterText(
@@ -2407,7 +2442,11 @@ export function projectLatexSourceEdit(
   };
 }
 
-function parseDocumentFrontMatter(source: string, documentSource: string): JSONContent | null {
+function parseDocumentFrontMatter(
+  source: string,
+  documentSource: string,
+  setupPreamble = "",
+): JSONContent | null {
   const declaration = latexContentDeclarations(source);
   if (declaration.from === source.trimEnd().length && Object.keys(declaration.style).length > 0)
     return {
@@ -2439,7 +2478,7 @@ function parseDocumentFrontMatter(source: string, documentSource: string): JSONC
       attrs: {
         kind: "title",
         raw: source,
-        ...titleMetadata(documentSource),
+        ...titleMetadata(documentSource, setupPreamble),
         editable: true,
       },
     };
@@ -4293,7 +4332,7 @@ function parseRichPreview(
   setup = visualSetup(documentSource),
 ): JSONContent | null {
   return (
-    parseDocumentFrontMatter(source, setup.math.packages.preamble + "\n" + documentSource) ??
+    parseDocumentFrontMatter(source, documentSource, setup.math.packages.preamble) ??
     parsePartPreview(source) ??
     parseSimpleLayout(source, setup.math.packages.preamble) ??
     parseBibliographyPreview(source) ??

@@ -378,6 +378,7 @@ import { LatexLayoutControls } from "./LatexLayoutControls";
 import { LatexCodeControls } from "./LatexCodeControls";
 import { LatexListControls } from "./LatexListControls";
 import { renameLatexLabel } from "./latexLabelAuthoring";
+import { latexDisplayWithoutComments } from "./latexFrontMatter";
 import {
   editLatexTable,
   latexTableRulePresentation,
@@ -2217,6 +2218,9 @@ function LatexInlineCommandView({
                 // The mark of a note whose text is given separately; only a
                 // plain integer is shown as the printed number.
                 <sup>{/^[\t ]*\d+[\t ]*$/u.test(argument) ? String(Number(argument)) : "*"}</sup>
+              ) : name === "footnotetext" || name === "marginpar" ? (
+                // Commented text does not print.
+                `[${latexDisplayWithoutComments(argument).replace(/\s+/gu, " ").trim() || name}]`
               ) : (
                 `[${argument || name}]`
               )}

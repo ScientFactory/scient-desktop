@@ -114,16 +114,8 @@ export function latexTitleDeclarationList(source: string) {
       if (command && TITLE_BLOCK_COMMANDS.has(command.name)) {
         if (["title", "author", "date"].includes(command.name))
           declarations.set(command.name, command);
-        // Assembled setup can repeat the root's own declarations.
-        if (
-          !all.some(
-            (other) =>
-              other.name === command.name &&
-              other.option === command.option &&
-              other.value === command.value,
-          )
-        )
-          all.push(command);
+        // Repeated declarations are the author's: each one is kept.
+        all.push(command);
         at = command.end - 1;
       } else at++;
     }

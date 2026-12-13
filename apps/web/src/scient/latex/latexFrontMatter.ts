@@ -1,4 +1,4 @@
-import { latexSourceArgument } from "./latexSourceSyntax";
+import { latexCommentRanges, latexSourceArgument } from "./latexSourceSyntax";
 
 /** Declarations that add to a paper's author block, beyond `\author{…}`. */
 export const LATEX_AUTHOR_BLOCK_COMMANDS = [
@@ -74,7 +74,7 @@ function replaceCommand(
  */
 export function latexFrontMatterText(source: string): string {
   // A single line break in source is a space; printed breaks come from commands.
-  let text = source.replace(/(^|[^\\])%[^\n]*(?:\r?\n[\t ]*)?/gu, "$1").replace(/\s+/gu, " ");
+  let text = latexDisplayWithoutComments(source).replace(/\s+/gu, " ");
   text = replaceCommand(text, "texorpdfstring", (argument) => argument);
   for (const name of ["thanks", "footnote", "corref", "fnref"])
     text = replaceCommand(text, name, () => "*");
@@ -105,4 +105,18 @@ export function latexFrontMatterText(source: string): string {
     .join("\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
+}
+
+/**
+ * Display text without TeX comments: a comment ends with its line break and
+ * the next line's indentation, as TeX reads it. Never written back.
+ */
+export function latexDisplayWithoutComments(source: string): string {
+  let result = "";
+  let cursor = 0;
+  for (const comment of latexCommentRanges(source)) {
+    result += source.slice(cursor, comment.from);
+    cursor = comment.to + (/^\r?\n[\t ]*/u.exec(source.slice(comment.to))?.[0].length ?? 0);
+  }
+  return result + source.slice(cursor);
 }

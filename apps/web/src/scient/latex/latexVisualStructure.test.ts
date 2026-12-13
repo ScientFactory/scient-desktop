@@ -7,6 +7,7 @@ import {
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
 import { renameLatexLabel } from "./latexLabelAuthoring";
+import { latexDisplayWithoutComments } from "./latexFrontMatter";
 
 // Document structure (headings, lists, notes, front and back matter) renders
 // in Visual, and an accepted edit changes only the bytes the person changed.
@@ -527,5 +528,42 @@ describe("label rename", () => {
     const body = "\\section{Long}\n\\label{s}\nA\\footnote{See \\ref{s}} B \\ref{s}.";
     const result = renameLatexLabel(document(body), "s", "new");
     expect("source" in result && result.source).toBe(document(body.replaceAll("{s}", "{new}")));
+  });
+});
+
+describe("author blocks as printed", () => {
+  const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
+
+  it("shows the last author of a standard class and every repeated authblk author", () => {
+    expect(
+      title(document("\\title{T}\n\\author{Old}\n\\author{New}\n\\maketitle")).attrs?.author,
+    ).toBe("New");
+    const authblk = title(
+      document(
+        "\\title{T}\n\\author[1]{A}\n\\author[1]{A}\n\\affil[1]{Lab}\n\\maketitle",
+        "\\usepackage{authblk}",
+      ),
+    );
+    expect(authblk.attrs?.author).toBe("¹A\n¹A\n¹Lab");
+    expect(authblk.attrs?.sourceMeta?.authorEditable).toBe(false);
+  });
+
+  it("never shows commented text in an author block", () => {
+    bothEndings("\\title{T}\n\\author{A\\\\% secret\nB}\n\\maketitle", (body) => {
+      expect(title(document(body)).attrs?.author).toBe("A\nB");
+    });
+    bothEndings(
+      "\\title{T}\n\\author[1]{Ann % private\n Lee}\n\\affil[1]{Lab}\n\\maketitle",
+      (body) => {
+        expect(title(document(body, "\\usepackage{authblk}")).attrs?.author).toBe("¹Ann Lee\n¹Lab");
+      },
+    );
+  });
+
+  it("shows note texts and margin notes without their comments", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      expect(latexDisplayWithoutComments(`Text% private${eol}here`)).toBe("Texthere");
+      expect(latexDisplayWithoutComments(`C% secret${eol}  D \\% kept`)).toBe("CD \\% kept");
+    }
   });
 });
