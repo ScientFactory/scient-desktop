@@ -485,6 +485,49 @@ describe("the LaTeX surface on a document session", () => {
     },
   );
 
+  it.each(["source", "visual"] as const)(
+    "saves the file open in %s when another file of the document cannot be read",
+    async (mode) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+      // The class, a package or a chapter on a drive that dropped: a read that fails, not one
+      // that finds nothing.
+      vi.mocked(createMarkdownPersistenceTransport).mockImplementation((target) => ({
+        read: async () => {
+          if (target.relativePath !== relativePath) throw new Error("The drive is not available.");
+          return disk;
+        },
+        write: async () => {
+          throw "terminal";
+        },
+        classifyFailure: () => "terminal",
+        subscribe: () => () => {},
+        project: () => {},
+      }));
+      await mount(_fixture, mode);
+      await act(async () => {
+        lease.change(typed("Saved anyway."), lease.getSnapshot().editVersion);
+      });
+      const editor = _fixture.container.querySelector<HTMLElement>(
+        `[data-testid="${mode === "source" ? "source-pane" : "visual-editor"}"]`,
+      )!;
+      editor.tabIndex = 0;
+      editor.focus();
+      await act(async () => {
+        editor.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "s",
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      expect(disk.source).toBe(typed("Saved anyway."));
+    },
+  );
+
   it("keeps the saved source ahead of its PDF stale until a matching build receipt arrives", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

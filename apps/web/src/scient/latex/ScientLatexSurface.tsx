@@ -1705,14 +1705,19 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       if (!ownsSave(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      void saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind);
+      // The open file is saved under its own revision whatever the document's other files
+      // allow; only the build waits for those.
+      finishVisualEditingRef.current?.();
+      void (persistence?.flushNow() ?? Promise.resolve(true)).then(() =>
+        saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind),
+      );
     };
     window.addEventListener("keydown", save, true);
     return () => {
       releaseClaim();
       window.removeEventListener("keydown", save, true);
     };
-  }, [saveAndBuild, compilationMode, build.toolchain?.kind]);
+  }, [saveAndBuild, persistence, compilationMode, build.toolchain?.kind]);
 
   // Every mode with a right-hand pane: PDF, Visual, and Split's PDF or Visual.
   const mergesReaderBar = showRightPane;
