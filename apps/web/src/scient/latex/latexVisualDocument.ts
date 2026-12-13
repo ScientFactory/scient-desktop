@@ -3100,7 +3100,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
 /** Whether `name` keeps its built-in meaning at `at` in `body`: a reader may assume it there. */
 function builtInAt(body: string, at: number, name: string): boolean {
   const names = latexDocumentNamesInForce();
-  return !names || names.meaning(name, names.body === body ? at : null, 0, body).kind === "builtin";
+  return !names || names.meaning(name, names.body === body ? at : null, body).kind === "builtin";
 }
 
 function contentsEntryRange(source: string, from: number) {
@@ -7117,7 +7117,7 @@ function bodyDefinitionSpan(
     const internal = new Set<string>();
     for (const { name, definition, copies, replacement, created } of run.statements) {
       if (name === null) continue;
-      if (place?.names.meaning(name, place.at + span.to, place.at).kind === "builtin") {
+      if (place?.names.meaning(name, place.at + span.to).kind === "builtin") {
         commands.delete(name);
         leaky.delete(name);
         internal.delete(name);
@@ -7426,7 +7426,7 @@ function readsUnprovedName(raw: string, node: JSONContent | null, block: number 
   const names = latexDocumentNamesInForce();
   if (!names) return false;
   const meaning = (name: string, at: number) =>
-    names.meaning(name, block === null ? null : block + at, block ?? 0, raw);
+    names.meaning(name, block === null ? null : block + at, raw);
   const proved = (name: string, at: number) =>
     meaning(name, at).kind === "defined" && names.count(name) === 1;
   const masked = node ? unaccountedSource(raw, node, proved) : callMask(raw);

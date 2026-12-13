@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { algorithmBlockPairs, algorithmKeywords } from "./latexAlgorithm";
 import { LATEX_FRONT_MATTER_FIELD_NAMES } from "./latexFrontMatterFields";
 import { LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
+import { latexDocumentNames, latexRunPlace } from "./latexDocumentRedefinitions";
+import { assembleVisualProject } from "./latexProjectVisual";
 import { LATEX_INLINE_MARKS } from "./latexTextFormatting";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -323,5 +325,87 @@ describe("a built-in reader draws a name only where its meaning is the built-in 
         ).join(" "),
         name,
       ).not.toContain("Probe");
+  });
+});
+
+describe("a definition contained in a group stays in it", () => {
+  const chapters = "\\chapter{One}\n\nText.\n\n\\chapter{Two}\n\nMore.";
+  const headings = (source: string) =>
+    projectLatexVisualDocument(source)
+      .blocks.filter((block) => block.node.type === "heading")
+      .map((block) => block.source);
+
+  it("draws every chapter around a bibliography group that redefines it (the thesis idiom)", () => {
+    const source = document(
+      `${chapters}\n\n\\begingroup\n\\def\\chapter*#1{}\n\n\\chapter*{Inside}\n\n\\bibliography{refs}\n\\endgroup\n\n\\chapter{After}`,
+    );
+    expect(headings(source)).toEqual(["\\chapter{One}", "\\chapter{Two}", "\\chapter{After}"]);
+    expect(drawnWords(source, "\\chapter*{Inside}").join(" ")).not.toContain("Inside");
+  });
+
+  it("keeps a global definition in a group the document's own everywhere", () => {
+    for (const definition of ["\\gdef\\chapter#1{}", "\\global\\def\\chapter#1{}"])
+      expect(
+        headings(
+          document(`${chapters}\n\n\\begingroup\n${definition}\n\\endgroup\n\n\\chapter{After}`),
+        ),
+        definition,
+      ).toEqual([]);
+  });
+
+  it("draws later sections after a grouped redefinition", () => {
+    expect(
+      headings(document("{\\renewcommand{\\section}[1]{X}\\section{Hidden}}\n\n\\section{Later}")),
+    ).toEqual(["\\section{Later}"]);
+  });
+
+  it("keeps a definition in a brace group that is an argument the document's own everywhere", () => {
+    expect(
+      headings(document("\\mbox{\\renewcommand{\\section}[1]{X}}\n\n\\section{Later}")),
+    ).toEqual([]);
+    // A group whose delimiters do not pair, or that can carry a meaning out, contains nothing.
+    expect(
+      headings(
+        document("{\\renewcommand{\\section}[1]{X}\\aftergroup\\relax}\n\n\\section{Later}"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("affects the uses in a file read inside the group", () => {
+    const file = (contents: string) => ({ contents, revision: "r", truncated: false });
+    const files = new Map([
+      [
+        "main.tex",
+        file(
+          document("\\begingroup\n\\def\\section#1{}\n\\input{part}\n\\endgroup\n\n\\section{Out}"),
+        ),
+      ],
+      ["part.tex", file("\\section{In}\n\nWords.\n")],
+    ]);
+    expect(headings(assembleVisualProject("main.tex", files).source)).toEqual(["\\section{Out}"]);
+  });
+});
+
+describe("questions other readers ask of the set", () => {
+  it("tells whether calling a document name may change a counter or a definition", () => {
+    const names = latexDocumentNames(
+      "\\newcommand{\\X}{\\stepcounter{enumi}}\n\\newcommand{\\XX}{\\X\\X}\n\\newcommand{\\Y}{\\textbf{y}}\n\\newcommand{\\Z}{\\def\\w{1}}\n",
+      "",
+    );
+    expect(["X", "XX", "Y", "Z"].map((name) => names.changesState(name))).toEqual([
+      true,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("tells where TeX runs a place: at the top, in a group, or not certainly there", () => {
+    const text =
+      "\\def\\a{1}\\begingroup\\def\\b{2}\\endgroup\\mbox{\\def\\c{3}}\\ifx\\a\\b\\def\\d{4}\\fi";
+    const place = latexRunPlace(text);
+    expect(
+      ["\\def\\a", "\\def\\b", "\\def\\c", "\\def\\d"].map((at) => place(text.indexOf(at))),
+    ).toEqual(["standing", "local", "stored", "stored"]);
   });
 });

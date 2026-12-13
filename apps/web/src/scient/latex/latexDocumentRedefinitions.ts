@@ -30,6 +30,11 @@ const ALGORITHM_WORDS =
 // Forms that can only create a name; with a built name they redefine nothing.
 const CREATING =
   /^(?:newcommand|(?:New|NewExpandable)DocumentCommand|newrobustcmd|newenvironment|NewDocumentEnvironment|algnewcommand|NewCommandCopy|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|new(?:length|savebox|count|dimen|skip|muskip|toks|box))$/u;
+// Forms whose effect is global: counters, register allocation, hooks, patches and expl3 `new`.
+const GLOBAL_FORM =
+  /^(?:[gx]def|cs[gx]def|cs_gset|cs_new|(?:set|addto|step|refstep)counter|new(?:length|savebox|count|dimen|skip|muskip|toks|box)|x?patchcmd|cspatchcmd|x?(?:ap|pre)tocmd|[gex]?(?:appto|preto)|cs[gex]?(?:appto|preto)|robustify|AddToHook(?:Next)?|(?:AtBegin|AtEnd|BeforeBegin|AfterEnd)Environment)/u;
+const OWN_ENVIRONMENT =
+  /\\(?:(?:new|renew|provide)environment|(?:New|Renew|Provide|Declare)DocumentEnvironment)\*?\s*\{([^{}]*)\}/gu;
 // Counter and length changes are statements Visual reads in place; nested, they hide a value.
 const NESTED_ONLY =
   /^(?:(?:set|addto)length|advance|multiply|divide|(?:set|addto|step|refstep)counter)$/u;
@@ -58,7 +63,9 @@ const PAGE_ONLY =
   /^(?:\s*\\(?:clearpage|cleardoublepage|newpage|FloatBarrier|phantomsection|relax)(?![A-Za-z@]))*\s*/u;
 
 type Target = { readonly name: string } | { readonly pattern: RegExp } | null;
-type Where = "standing" | "local" | "stored";
+/** Where TeX runs a place: at the top level, in a group that ends, or not certainly there. */
+export type LatexRunPlace = "standing" | "local" | "stored";
+type Where = LatexRunPlace;
 
 interface Site {
   readonly segment: 0 | 1;
@@ -73,11 +80,14 @@ interface Site {
   /** The text the definition stores and runs when the name is called. */
   readonly stored: readonly [number, number] | null;
   readonly copies?: string;
+  /** For a definition contained in a group, where the group closes. */
+  readonly close?: number;
 }
 
 interface Reading {
   readonly segments: readonly [string, string];
   readonly arities: ReadonlyMap<string, number | null>;
+  readonly environments: ReadonlySet<string>;
   readonly sites: readonly Site[];
 }
 
@@ -96,12 +106,17 @@ function classify(text: string): Target {
  * place inside a group or an environment, or in text stored for later: a replacement, an
  * argument, a hook or a conditional branch.
  */
-function contexts(masked: string, arities: ReadonlyMap<string, number | null>) {
+function contexts(
+  masked: string,
+  arities: ReadonlyMap<string, number | null>,
+  environments: ReadonlySet<string>,
+) {
+  type Entry = "plain" | "owned" | "group" | "unproved" | "if";
   let at = 0;
-  const stack: ("plain" | "owned" | "group" | "if")[] = [];
+  const stack: Entry[] = [];
   let previous = "";
   let prior = "";
-  const close = (kinds: readonly ("plain" | "owned" | "group" | "if")[]) => {
+  const close = (kinds: readonly Entry[]) => {
     const index = Math.max(...kinds.map((kind) => stack.lastIndexOf(kind)));
     if (index >= 0) stack.splice(index);
   };
@@ -119,8 +134,13 @@ function contexts(masked: string, arities: ReadonlyMap<string, number | null>) {
         // What `\let` copies opens and closes nothing.
         if (prior === "let" || previous === "let") {
           // Neither a group nor a conditional.
-        } else if (["begingroup", "bgroup", "begin"].includes(word)) stack.push("group");
-        else if (["endgroup", "egroup", "end"].includes(word)) close(["group"]);
+        } else if (word === "begin") {
+          // An environment the document defines runs begin code Visual has not proved.
+          const name = /^\s*\{([^{}]*)\}/u.exec(masked.slice(at + 6))?.[1]?.trim() ?? "";
+          stack.push(environments.has(name) ? "unproved" : "group");
+        } else if (["begingroup", "bgroup"].includes(word)) stack.push("group");
+        else if (word === "end") close(["group", "unproved"]);
+        else if (["endgroup", "egroup"].includes(word)) close(["group"]);
         else if (word === "fi") close(["if"]);
         else if (
           /^if/u.test(word) &&
@@ -133,12 +153,52 @@ function contexts(masked: string, arities: ReadonlyMap<string, number | null>) {
         at += word.length;
       }
     }
-    // A group opened inside the innermost stored text keeps a definition inside the call.
-    const stored = stack.lastIndexOf("owned");
-    if (stack.slice(stored + 1).some((entry) => entry === "plain" || entry === "group"))
-      return "local";
-    return stack.length ? "stored" : "standing";
+    // Inside stored text, a branch or an unproved environment, a group is not where TeX runs it.
+    if (stack.some((entry) => entry === "owned" || entry === "if" || entry === "unproved"))
+      return "stored";
+    return stack.length ? "local" : "standing";
   };
+}
+
+const GROUP_TOKEN =
+  /\\(begingroup|bgroup|begin|endgroup|egroup|end)(?![A-Za-z@])|\\[\s\S]|([{}])/gu;
+const OPENS: Readonly<Record<string, string>> = {
+  "{": "}",
+  bgroup: "}",
+  begingroup: "endgroup",
+  begin: "end",
+};
+// Text in a group that can carry a meaning past its close.
+const ESCAPE =
+  /\\(?:aftergroup|global|[gx]def)(?![A-Za-z@])|\\expandafter\s*(?:\\(?:endgroup|egroup|end)(?![A-Za-z@])|\})/u;
+
+/** Every group in masked source as [open, close]; close is -1 where the delimiters do not pair. */
+function groupSpans(masked: string): (readonly [number, number])[] {
+  const spans: [number, number][] = [];
+  const stack: { kind: string; at: number }[] = [];
+  for (const token of masked.matchAll(GROUP_TOKEN)) {
+    const word = token[1] ?? token[2];
+    if (word === undefined) continue;
+    if (word in OPENS) stack.push({ kind: word, at: token.index });
+    else {
+      const open = stack.pop();
+      if (!open) continue;
+      const kind = word === "egroup" ? "}" : word;
+      spans.push([open.at, OPENS[open.kind] === kind ? token.index + token[0].length : -1]);
+    }
+  }
+  for (const open of stack) spans.push([open.at, -1]);
+  return spans;
+}
+
+/** Where the innermost group around `at` closes, when it contains a local definition. */
+function containedUntil(masked: string, spans: readonly (readonly [number, number])[], at: number) {
+  let inner: readonly [number, number] | undefined;
+  for (const span of spans)
+    if (span[0] < at && (span[1] < 0 || at < span[1]) && (!inner || span[0] > inner[0]))
+      inner = span;
+  if (!inner || inner[1] < 0 || ESCAPE.test(masked.slice(inner[0], inner[1]))) return null;
+  return inner[1];
 }
 
 /** Whether the brace at `at` holds a command's argument or replacement, which may be stored. */
@@ -281,10 +341,16 @@ function readDocument(preamble: string, body: string): Reading {
         count = 0;
       arities.set(name, arities.has(name) && arities.get(name) !== count ? null : count);
     }
+  const environments = new Set(
+    segments.flatMap((masked) =>
+      Array.from(masked.matchAll(OWN_ENVIRONMENT), (match) => match[1]!.trim()),
+    ),
+  );
   const sites: Site[] = [];
   segments.forEach((masked, index) => {
     const segment = index as 0 | 1;
-    const where = contexts(masked, arities);
+    const where = contexts(masked, arities, environments);
+    const spans = groupSpans(masked);
     const found: Omit<Site, "segment" | "where" | "global">[] = [];
     const add = (
       at: number,
@@ -342,30 +408,33 @@ function readDocument(preamble: string, body: string): Reading {
         add(match.index, match.index + match[0].length, match[1]!, { name: word[1]! });
     found.sort((left, right) => left.at - right.at);
     for (const site of found) {
-      const context = where(site.at);
+      let context = where(site.at);
       const global =
-        /^(?:[gx]def|cs[gx]def|cs_gset)/u.test(site.form) ||
+        GLOBAL_FORM.test(site.form) ||
         /\\global\s*(?:\\(?:long|protected|outer)\s*)*$/u.test(
           masked.slice(Math.max(0, site.at - 40), site.at),
         );
+      if (context === "standing" && mayBeArgument(masked, site.at, arities)) context = "stored";
+      // A local definition stays in a group whose delimiters pair and that nothing escapes.
+      const close = context === "local" && !global ? containedUntil(masked, spans, site.at) : null;
+      if (context === "local" && !global && close === null) context = "stored";
       sites.push({
         ...site,
         segment,
         global,
-        where:
-          context === "standing" && mayBeArgument(masked, site.at, arities) ? "stored" : context,
+        where: context,
+        ...(close === null ? {} : { close }),
       });
     }
   });
-  const reading = { segments, arities, sites };
+  const reading = { segments, arities, environments, sites };
   if (readings.size >= 8) readings.delete(readings.keys().next().value!);
   readings.set(key, reading);
   return reading;
 }
 
-/** Whether a site defines something past its place: not a local definition in a group. */
-const lasting = (site: Site) =>
-  site.where !== "local" || site.global || /AddToHook|Environment$/u.test(site.form);
+/** Whether a site defines something past its place: not a definition contained in a group. */
+const lasting = (site: Site) => site.where !== "local" || site.global;
 
 /** The names a site defines: an environment's begin and end, a conditional's switches. */
 function definedNames(site: Site): string[] {
@@ -399,13 +468,34 @@ export interface LatexDocumentNames {
   /** How many definitions of `name` last past their place. */
   count(name: string): number;
   /**
-   * The meaning of `name` at a body offset, after a block starting at `block`; at `null`, the
-   * one meaning it has at every call, or unknown.
+   * Whether calling `name` may change a counter, a length, a definition or how TeX reads: its
+   * stored text, or that of a document name it calls, holds such a change.
    */
-  meaning(name: string, at: number | null, block?: number, text?: string): LatexNameMeaning;
+  changesState(name: string): boolean;
+  /**
+   * The meaning of `name` at a body offset; at `null`, the one meaning it has wherever `text`
+   * stands in the body, or unknown.
+   */
+  meaning(name: string, at: number | null, text?: string): LatexNameMeaning;
 }
 
 const namesCache = new Map<string, LatexDocumentNames>();
+
+/**
+ * Where TeX runs each offset of `text`, asked in increasing or any order: standing at the top
+ * level, local inside a group that ends, or stored (an argument, a replacement, a branch or an
+ * environment the text defines) and not certainly run where it stands.
+ */
+export function latexRunPlace(text: string): (offset: number) => LatexRunPlace {
+  const { segments, arities, environments } = readDocument("", text);
+  let where = contexts(segments[1], arities, environments);
+  let last = 0;
+  return (offset) => {
+    if (offset < last) where = contexts(segments[1], arities, environments);
+    last = offset;
+    return where(offset);
+  };
+}
 
 /** The spans of the definition sites in `text`: what they mention is not called there. */
 export function latexDefinitionSpans(text: string): (readonly [number, number])[] {
@@ -498,18 +588,54 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
     body,
     names,
     count: (name) => standing.get(name)?.length ?? 0,
-    meaning(name, at, block = 0, text) {
-      // A definition local to a group ends with it: inside its block the name is unknown. Read
-      // at no known place, `text` meets a local one only if it holds it.
-      const holds = (site: Site) =>
-        text === undefined || text.includes(body.slice(site.at, site.end));
+    changesState(name) {
+      const seen = new Set<string>();
+      const changes = (current: string): boolean => {
+        if (seen.has(current)) return false;
+        seen.add(current);
+        return sites.some((site) => {
+          if (!definedNames(site).includes(current)) return false;
+          if (site.copies !== undefined) return changes(site.copies);
+          if (!site.stored) return false;
+          const [from, to] = site.stored;
+          const text = segments[site.segment].slice(from, to);
+          SYNTAX_CHANGE.lastIndex = 0;
+          return (
+            sites.some(
+              (inner) => inner.segment === site.segment && from <= inner.at && inner.at < to,
+            ) ||
+            SYNTAX_CHANGE.test(text) ||
+            Array.from(text.matchAll(/\\([A-Za-z@]+)/gu), (use) => use[1]!).some(
+              (use) => names.has(use) && changes(use),
+            )
+          );
+        });
+      };
+      return changes(name);
+    },
+    meaning(name, at, text) {
+      // A contained definition holds from its place to its group's close. Read at no known
+      // place, `text` is where it stands in the body, or inside a group if it holds the definition.
+      const inside = (site: Site, from: number, to: number) => site.at < to && from < site.close!;
+      const sites = local.get(name)?.filter((site) => site.segment === 1) ?? [];
+      const places: number[] = [];
+      for (
+        let found = text ? body.indexOf(text) : -1;
+        found >= 0;
+        found = body.indexOf(text!, found + 1)
+      )
+        places.push(found);
       if (
         at === null
           ? !!standing.get(name)?.some((site) => site.segment === 1) ||
-            !!local.get(name)?.some((site) => site.segment === 1 && holds(site))
-          : !!local
-              .get(name)
-              ?.some((site) => site.segment === 1 && site.at >= block && site.at < at)
+            sites.some((site) =>
+              text === undefined
+                ? true
+                : places.length
+                  ? places.some((place) => inside(site, place, place + text.length))
+                  : text.includes(body.slice(site.at, site.end)),
+            )
+          : sites.some((site) => inside(site, at, at + 1))
       )
         return { kind: "unknown" };
       const found = value(name, 1, at ?? 0);
@@ -545,7 +671,7 @@ export interface LatexUnreadEffects {
 
 /** Where each offset of a segment stands, read in one pass. */
 function placesOf(reading: Reading, segment: 0 | 1, offsets: readonly number[]) {
-  const where = contexts(reading.segments[segment], reading.arities);
+  const where = contexts(reading.segments[segment], reading.arities, reading.environments);
   return new Map([...new Set(offsets)].sort((a, b) => a - b).map((at) => [at, where(at)]));
 }
 
