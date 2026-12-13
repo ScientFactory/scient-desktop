@@ -1219,8 +1219,29 @@ const OVERLAY_STYLE_COMMANDS = new Set([
   "underline",
 ]);
 
-/** `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the prefix exact. */
-function latexBeamerInlineWrapper(source: string, at: number) {
+/**
+ * Commands that also take their overlay specification after the argument. Tectonic reads
+ * `\only{x}<2>`, `\alert{x}<2>`, `\structure{x}<2>`, `\emph{x}<2>` and `\alt{a}{b}<2>` so, and
+ * prints the `<2>` after `\uncover`, `\visible`, `\textbf` and the other wrappers as text.
+ */
+const TRAILING_SPECIFICATION = new Set(["only", "alert", "structure", "emph"]);
+
+/** The overlay specification after TeX spaces from `at`, or null. */
+function specificationAfter(source: string, at: number) {
+  const from = skipSpaces(source, at);
+  const to = overlaySpecification(source, from);
+  return to === null ? null : { from, to, value: source.slice(from, to) };
+}
+
+/** Whether the deck's mode prints what every specification shows. */
+function shownSpecifications(specifications: readonly string[]): boolean {
+  return specifications.every(
+    (spec) => latexOverlayModeVisibility(spec, reading?.mode ?? "beamer") === "shown",
+  );
+}
+
+/** A wrapper command at `at` with its specification, modifier and argument, or null. */
+function beamerWrapperAt(source: string, at: number) {
   const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(source.slice(at, at + 32));
   const name = command?.[1] ?? "";
   if (
@@ -1230,16 +1251,41 @@ function latexBeamerInlineWrapper(source: string, at: number) {
   )
     return null;
   let cursor = at + command[0].length;
-  const spec = overlaySpecification(source, skipBlanks(source, cursor));
-  if (spec === null && !WRAPPER_COMMANDS.has(name)) return null;
-  if (spec !== null) cursor = spec;
+  if (name === "onslide" && /^[+*]/u.test(source[cursor] ?? "")) cursor++;
+  const leading = specificationAfter(source, cursor);
+  if (leading) cursor = leading.to;
   cursor = skipSpaces(source, cursor);
   if (source[cursor] !== "{") return null;
   const body = latexSourceArgument(source, cursor);
   if (!body) return null;
+  const trailing = specificationAfter(source, body.end);
+  const consumed = trailing && TRAILING_SPECIFICATION.has(name) ? trailing : null;
+  // Two specifications are not one Visual can show.
+  if (leading && consumed) return null;
+  if (!leading && !consumed && !WRAPPER_COMMANDS.has(name)) return null;
+  const end = consumed?.to ?? body.end;
   return {
-    body: { from: body.from, to: body.to, end: body.end, value: body.value },
-    attrs: { command: name, prefix: source.slice(at, body.from) },
+    name,
+    body,
+    end,
+    prefix: source.slice(at, body.from),
+    suffix: source.slice(body.to, end),
+    specifications: [leading, consumed].flatMap((spec) => (spec ? [spec.value] : [])),
+  };
+}
+
+/** `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the source around it exact. */
+export function latexBeamerInlineWrapper(source: string, at: number) {
+  const wrapper = beamerWrapperAt(source, at);
+  if (!wrapper || !shownSpecifications(wrapper.specifications)) return null;
+  return {
+    body: {
+      from: wrapper.body.from,
+      to: wrapper.body.to,
+      end: wrapper.end,
+      value: wrapper.body.value,
+    },
+    attrs: { command: wrapper.name, prefix: wrapper.prefix, suffix: wrapper.suffix },
   };
 }
 
@@ -1263,37 +1309,13 @@ export function latexInlineWrapperSource(
 ): string | null {
   if (mark.type !== LATEX_BEAMER_MARK) return latexColorMarkSource(mark.attrs, text);
   const prefix = String(mark.attrs?.prefix ?? "");
-  return /^\\[A-Za-z]+[^{}]*\{$/u.test(prefix) ? `${prefix}${text}}` : null;
+  const suffix = String(mark.attrs?.suffix ?? "}");
+  return /^\\[A-Za-z]+[^{}]*\{$/u.test(prefix) && /^\}(?:\s*<[^<>{}\r\n]*>)?$/u.test(suffix)
+    ? `${prefix}${text}${suffix}`
+    : null;
 }
 
-/** `\pause`, an `\onslide<…>` switch, `\alt` and `\temporal`: locked atoms with exact source. */
-export function latexBeamerInlineAtom(
-  source: string,
-  at: number,
-): { end: number; node: JSONContent } | null {
-  const command = /^\\(pause|onslide|alt|temporal)(?![A-Za-z@])/u.exec(source.slice(at, at + 16));
-  if (!command || !beamerCommand(command[1]!)) return null;
-  const name = command[1]!;
-  let end = at + command[0].length;
-  if (name === "pause") {
-    const count = /^[\t ]*\[\s*\d+\s*\]/u.exec(source.slice(end));
-    if (count) end += count[0].length;
-  } else if (name === "onslide") {
-    const spec = overlaySpecification(source, skipBlanks(source, end));
-    if (spec !== null) end = spec;
-    // `\onslide<2>{…}` is a wrapper, read before atoms.
-    if (source[skipSpaces(source, end)] === "{") return null;
-  } else {
-    const spec = overlaySpecification(source, skipBlanks(source, end));
-    if (spec === null) return null;
-    end = spec;
-    for (let count = name === "alt" ? 2 : 3; count > 0; count--) {
-      const next = skipSpaces(source, end);
-      const argument = source[next] === "{" ? latexSourceArgument(source, next) : null;
-      if (!argument) return null;
-      end = argument.end;
-    }
-  }
+function overlayAtom(source: string, at: number, end: number, name: string) {
   return {
     end,
     node: {
@@ -1303,12 +1325,58 @@ export function latexBeamerInlineAtom(
   };
 }
 
+/**
+ * `\pause`, an `\onslide<…>` switch, `\alt` and `\temporal`: locked atoms with exact source. A
+ * wrapper whose content the deck's mode may not print is one too.
+ */
+export function latexBeamerInlineAtom(
+  source: string,
+  at: number,
+): { end: number; node: JSONContent } | null {
+  const wrapper = beamerWrapperAt(source, at);
+  if (wrapper) {
+    return shownSpecifications(wrapper.specifications)
+      ? null
+      : overlayAtom(source, at, wrapper.end, wrapper.name);
+  }
+  const command = /^\\(pause|onslide|alt|temporal)(?![A-Za-z@])/u.exec(source.slice(at, at + 16));
+  if (!command || !beamerCommand(command[1]!)) return null;
+  const name = command[1]!;
+  let end = at + command[0].length;
+  if (name === "pause") {
+    // TeX looks for the optional count past spaces and one line end.
+    const next = skipSpaces(source, end);
+    const count = source[next] === "[" ? latexSourceArgument(source, next, "[", "]") : null;
+    if (count) end = count.end;
+  } else if (name === "onslide") {
+    if (/^[+*]/u.test(source[end] ?? "")) end++;
+    const spec = specificationAfter(source, end);
+    if (spec) end = spec.to;
+    // `\onslide<2>{…}` is a wrapper, read before atoms.
+    if (source[skipSpaces(source, end)] === "{") return null;
+  } else {
+    const spec = specificationAfter(source, end);
+    if (spec) end = spec.to;
+    for (let count = name === "alt" ? 2 : 3; count > 0; count--) {
+      const next = skipSpaces(source, end);
+      const argument = source[next] === "{" ? latexSourceArgument(source, next) : null;
+      if (!argument) return null;
+      end = argument.end;
+    }
+    // `\alt{a}{b}<2>` takes its specification last; `\temporal` does not.
+    const trailing = spec || name !== "alt" ? null : specificationAfter(source, end);
+    if (!spec && !trailing) return null;
+    if (trailing) end = trailing.to;
+  }
+  return overlayAtom(source, at, end, name);
+}
+
 /** What a locked overlay atom shows: its kind and the content of its alternatives. */
 export function latexBeamerAtomParts(raw: string): { kind: string; parts: string[] } {
   const kind = /^\\([A-Za-z]+)/u.exec(raw)?.[1] ?? "";
   const parts: string[] = [];
   if (kind === "alt" || kind === "temporal") {
-    let at = overlaySpecification(raw, skipBlanks(raw, kind.length + 1)) ?? kind.length + 1;
+    let at = specificationAfter(raw, kind.length + 1)?.to ?? kind.length + 1;
     for (;;) {
       const next = skipSpaces(raw, at);
       const argument = raw[next] === "{" ? latexSourceArgument(raw, next) : null;

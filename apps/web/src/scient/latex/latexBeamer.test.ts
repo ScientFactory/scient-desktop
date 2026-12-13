@@ -738,3 +738,63 @@ describe("column rows", () => {
     expect(save(source, () => {})).toBe(source);
   });
 });
+
+const texts = (source: string) =>
+  walk(project(source).content)
+    .filter((node) => node.type === "text")
+    .map((node) => node.text)
+    .join("|");
+
+describe("overlay syntax Beamer reads", () => {
+  const inFrame = (body: string) => deck(`\\begin{frame}\n${body}\n\\end{frame}`);
+
+  it("keeps a specification after the argument, a modifier and a count on the next line", () => {
+    for (const [body, text] of [
+      ["A \\only{Later}<2> end", "Later"],
+      ["A \\alert{B}<2> now", "B"],
+      ["A \\structure{S}<2> now", "S"],
+      ["A \\emph{E}<2> now", "E"],
+    ] as const) {
+      const source = inFrame(body);
+      expect(texts(source)).not.toContain("2");
+      expect(marks(source)).toContain("latexBeamer");
+      fidelity(source, [text, `${text}x`], [body.slice(-3), "tail"]);
+    }
+    for (const [body, atom] of [
+      ["A \\onslide+<2-> B", "\\onslide+<2->"],
+      ["A \\pause\n[2] B", "\\pause\n[2]"],
+      ["A \\alt{X}{Y}<2> B", "\\alt{X}{Y}<2>"],
+    ] as const) {
+      const source = inFrame(body);
+      expect(atoms(source)).toEqual([atom]);
+      expect(texts(source)).not.toContain("2");
+      fidelity(source, ["A ", "C "]);
+    }
+    expect(atoms(crlf(inFrame("A \\pause\n[2] B")))).toEqual(["\\pause\r\n[2]"]);
+  });
+
+  it("reads the specification after a line end and wrappers with a modifier", () => {
+    const next = inFrame("A \\only\n<2>{N} e");
+    expect(texts(next)).toBe("A |N| e");
+    fidelity(next, ["N", "M"]);
+    const starred = inFrame("A \\onslide*<2->{Z} e");
+    expect(texts(starred)).toBe("A |Z| e");
+    fidelity(starred, ["Z", "Y"]);
+  });
+
+  it("leaves text a wrapper does not read as text", () => {
+    // Tectonic prints this `<2>` after \uncover, \visible and \textbf.
+    const source = inFrame("A \\uncover{U}<2> e \\textbf{T}<3> f");
+    expect(texts(source)).toContain("<2> e ");
+    expect(texts(source)).toContain("<3> f");
+    fidelity(source, ["U", "V"]);
+  });
+
+  it("locks a wrapper the deck's mode does not print", () => {
+    const source = inFrame("A \\only<article>{Hidden} B \\emph{Gone}<article> C");
+    expect(texts(source)).not.toContain("Hidden");
+    expect(texts(source)).not.toContain("Gone");
+    expect(atoms(source)).toEqual(["\\only<article>{Hidden}", "\\emph{Gone}<article>"]);
+    fidelity(source, [" B ", " D "]);
+  });
+});

@@ -180,14 +180,18 @@ export function LatexBeamerAtomView({ node, editor }: NodeViewProps) {
   );
 }
 
-/** `\alert`, `\structure` and overlay wrappers; the attributes keep the exact opening. */
+/** `\alert`, `\structure` and overlay wrappers; the attributes keep the exact source around the text. */
 export const LatexBeamerMark = Mark.create({
   name: LATEX_BEAMER_MARK,
   priority: 1100,
   inclusive: false,
   excludes: "",
   addAttributes() {
-    return { command: { default: "alert" }, prefix: { default: "\\alert{" } };
+    return {
+      command: { default: "alert" },
+      prefix: { default: "\\alert{" },
+      suffix: { default: "}" },
+    };
   },
   parseHTML() {
     return [
@@ -196,6 +200,7 @@ export const LatexBeamerMark = Mark.create({
         getAttrs: (element) => ({
           command: element.getAttribute("data-latex-beamer"),
           prefix: element.getAttribute("data-latex-beamer-prefix"),
+          suffix: element.getAttribute("data-latex-beamer-suffix") ?? "}",
         }),
       },
     ];
@@ -206,6 +211,7 @@ export const LatexBeamerMark = Mark.create({
       {
         "data-latex-beamer": String(mark.attrs.command),
         "data-latex-beamer-prefix": String(mark.attrs.prefix),
+        "data-latex-beamer-suffix": String(mark.attrs.suffix),
       },
       0,
     ];

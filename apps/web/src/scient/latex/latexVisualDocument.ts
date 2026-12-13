@@ -1162,6 +1162,9 @@ function inlinePiece(
   marks: readonly string[],
   scoped = false,
 ): InlinePiece | null {
+  // Before style groups: `\emph{x}<article>` is one overlay command.
+  const overlay = latexBeamerInlineAtom(source, at);
+  if (overlay) return { end: overlay.end, node: overlay.node };
   const rest = source.slice(at);
   const image = /^\\includegraphics\b/u.exec(rest);
   if (image) {
@@ -1240,8 +1243,6 @@ function inlinePiece(
     ...node,
     ...(marks.length ? { marks: marks.map(latexMarkNode) } : {}),
   });
-  const overlay = latexBeamerInlineAtom(source, at);
-  if (overlay) return { end: overlay.end, node: overlay.node };
   const columnBreak = /^\\columnbreak\b(?:[\t ]*\[4\])?[\t ]*(?:\r?\n[\t ]*)?/u.exec(rest);
   if (columnBreak) {
     if (/^\s*\[/u.test(rest.slice(columnBreak[0].length))) return null;
