@@ -40,6 +40,10 @@ import {
   type ProviderRegistryShape,
 } from "../../provider/ProviderRegistry.ts";
 import { ManagedRuntimeFileError } from "@scientfactory/provider-runtime";
+import {
+  layer as ProviderInstallationGateLayer,
+  ProviderInstallationGate,
+} from "../../provider/ProviderInstallationGate.ts";
 import { ProviderActivity, type ProviderActivityShape } from "./ProviderActivity.ts";
 import { ProviderConnectionActionError } from "./ProviderConnectionActions.ts";
 import {
@@ -143,6 +147,8 @@ function makeHarness(
     readonly useProductionLayer?: boolean;
     readonly isBusy?: ProviderActivityShape["isBusy"];
     readonly closeInstance?: ProviderSessionManagerV2Shape["closeInstance"];
+    /** Whether the idle-only close before a switch found every session idle. Default: yes. */
+    readonly sessionsIdle?: Effect.Effect<boolean>;
     readonly requests?: ProviderRuntimeRequests["Service"];
     readonly agentPolicy?: AgentPolicy.ScientAgentRuntimePolicy["Service"];
     readonly observeRegistryChanges?: boolean;
@@ -261,13 +267,23 @@ function makeHarness(
         read: Ref.get(policyRef),
         update: (change) => Ref.modify(policyRef, (before) => [before, change(before)]),
       });
+    const stopInstance = (instanceId: ProviderInstanceId) =>
+      Ref.update(stopCountRef, (count) => count + 1).pipe(
+        Effect.andThen(Ref.update(closedInstancesRef, (instances) => [...instances, instanceId])),
+        Effect.andThen((hooks.closeInstance ?? closeInstance)(instanceId)),
+      );
     const providerSessionsLayer = Layer.mock(ProviderSessionManagerV2)({
-      closeInstance: (instanceId) =>
-        Ref.update(stopCountRef, (count) => count + 1).pipe(
-          Effect.andThen(Ref.update(closedInstancesRef, (instances) => [...instances, instanceId])),
-          Effect.andThen((hooks.closeInstance ?? closeInstance)(instanceId)),
+      closeInstance: stopInstance,
+      closeIdleInstance: (instanceId) =>
+        (hooks.sessionsIdle ?? Effect.succeed(true)).pipe(
+          Effect.flatMap((idle) =>
+            idle ? stopInstance(instanceId).pipe(Effect.as(true)) : Effect.succeed(false),
+          ),
         ),
     });
+    const installationGate = yield* ProviderInstallationGate.pipe(
+      Effect.provide(ProviderInstallationGateLayer),
+    );
     const manager = hooks.useProductionLayer
       ? yield* Layer.build(
           ProviderRuntimeManagerLayer.pipe(
@@ -276,6 +292,7 @@ function makeHarness(
                 Layer.succeed(ProviderRegistry, registry),
                 Layer.succeed(ProviderLifecycleCoordinator, trackedCoordinator),
                 Layer.succeed(ProviderActivity, activity),
+                Layer.succeed(ProviderInstallationGate, installationGate),
                 providerSessionsLayer,
                 requestsLayer,
                 NodeServices.layer,
@@ -295,6 +312,7 @@ function makeHarness(
           Effect.provideService(ProviderRegistry, registry),
           Effect.provideService(ProviderLifecycleCoordinator, trackedCoordinator),
           Effect.provideService(ProviderActivity, activity),
+          Effect.provideService(ProviderInstallationGate, installationGate),
           Effect.provide(
             Layer.mergeAll(
               providerSessionsLayer,
@@ -316,6 +334,7 @@ function makeHarness(
       reloadOperationsRef,
       stopCountRef,
       coordinator: trackedCoordinator,
+      installationGate,
       lifecycleReleaseCountRef,
       requestLogRef,
     };
@@ -742,6 +761,153 @@ describe("ProviderRuntimeManager", () => {
       );
       assert.strictEqual(yield* Ref.get(installed), true);
       assert.strictEqual(yield* Ref.get(stopCountRef), 2);
+    }),
+  );
+
+  it.effect("leaves sign-in and setup available while a staged change waits for idle", () =>
+    Effect.gen(function* () {
+      const busy = yield* Ref.make(true);
+      const installed = yield* Ref.make(false);
+      const actions: ProviderManagedRuntimeActions = {
+        getSummary: Effect.succeed(systemRuntime),
+        plan: () => Effect.succeed(installPlan()),
+        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
+          awaitActivationWindow.pipe(Effect.andThen(Ref.set(installed, true))),
+      };
+      const { manager, providersRef, coordinator, requestLogRef } = yield* makeHarness(
+        actions,
+        [systemProvider],
+        undefined,
+        undefined,
+        undefined,
+        { isBusy: () => Ref.get(busy) },
+      );
+      const start = {
+        instanceId: INSTANCE,
+        action: "install",
+        catalogRevision: "reviewed:1",
+      } as const;
+      yield* manager.start(start);
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.waitingForIdle === true,
+      );
+
+      // A second runtime change is still refused, and leaves no request to recover later.
+      const second = yield* manager.start(start).pipe(Effect.flip);
+      assert.strictEqual(second.reason, "runtime_busy");
+      assert.deepStrictEqual(yield* SubscriptionRef.get(requestLogRef), ["requested:install"]);
+
+      // A sign-in starts while the change waits, and the change does not switch under it.
+      assert.isTrue(
+        yield* coordinator.reserve({
+          instanceId: INSTANCE,
+          provider: systemProvider.driver,
+          reservation: { operationId: "sign-in", kind: "connection" },
+        }),
+      );
+      yield* Ref.set(busy, false);
+      for (let tick = 0; tick < 4; tick += 1) yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* Ref.get(installed), false);
+
+      yield* coordinator.release({ operationId: "sign-in" });
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.status === "succeeded",
+      );
+      assert.strictEqual(yield* Ref.get(installed), true);
+    }),
+  );
+
+  it.effect("goes back to waiting when a turn starts before its session is closed", () =>
+    Effect.gen(function* () {
+      const turnStarting = yield* Ref.make(true);
+      const installed = yield* Ref.make(false);
+      const actions: ProviderManagedRuntimeActions = {
+        getSummary: Effect.succeed(systemRuntime),
+        plan: () => Effect.succeed(installPlan()),
+        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
+          awaitActivationWindow.pipe(Effect.andThen(Ref.set(installed, true))),
+      };
+      const { manager, providersRef, installationGate } = yield* makeHarness(
+        actions,
+        [systemProvider],
+        undefined,
+        undefined,
+        undefined,
+        { sessionsIdle: Ref.get(turnStarting).pipe(Effect.map((starting) => !starting)) },
+      );
+      yield* manager.start({
+        instanceId: INSTANCE,
+        action: "install",
+        catalogRevision: "reviewed:1",
+      });
+
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.waitingForIdle === true,
+      );
+      assert.strictEqual(yield* Ref.get(installed), false);
+      // The turn that got there first is not kept waiting behind the change.
+      let turnRan = false;
+      yield* installationGate.execute(
+        INSTANCE,
+        Effect.sync(() => {
+          turnRan = true;
+        }),
+      );
+      assert.isTrue(turnRan);
+
+      yield* Ref.set(turnStarting, false);
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.status === "succeeded",
+      );
+      assert.strictEqual(yield* Ref.get(installed), true);
+    }),
+  );
+
+  it.effect("holds new sessions back from the switch until the instances are reloaded", () =>
+    Effect.gen(function* () {
+      const switched = yield* Deferred.make<void>();
+      const reload = yield* Deferred.make<void>();
+      const log: Array<string> = [];
+      const actions: ProviderManagedRuntimeActions = {
+        getSummary: Effect.succeed(systemRuntime),
+        plan: () => Effect.succeed(installPlan()),
+        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
+          awaitActivationWindow.pipe(Effect.andThen(Deferred.succeed(switched, undefined))),
+      };
+      const { manager, providersRef, installationGate } = yield* makeHarness(
+        actions,
+        [systemProvider],
+        undefined,
+        undefined,
+        Deferred.await(reload).pipe(Effect.andThen(Effect.sync(() => log.push("reloaded")))),
+      );
+      yield* manager.start({
+        instanceId: INSTANCE,
+        action: "install",
+        catalogRevision: "reviewed:1",
+      });
+      yield* Deferred.await(switched);
+
+      const session = yield* installationGate
+        .execute(
+          INSTANCE,
+          Effect.sync(() => log.push("session opened")),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.succeed(reload, undefined);
+      yield* Fiber.join(session);
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.status === "succeeded",
+      );
+
+      assert.deepStrictEqual(log, ["reloaded", "session opened"]);
     }),
   );
 
