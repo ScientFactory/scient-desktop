@@ -16,7 +16,7 @@ const schema = new Schema({
       group: "inline",
       inline: true,
       atom: true,
-      attrs: { name: { default: "label" }, argument: { default: "" } },
+      attrs: { name: { default: "label" }, argument: { default: "" }, raw: { default: "" } },
     },
     latexScientific: {
       group: "block",
@@ -161,5 +161,31 @@ describe("reference counter dependencies", () => {
     );
     expect(latexReferenceRevision(state)).not.toBe(counted);
     expect(latexEquationReferencesKey.getState(state)?.labels.has("tab:values")).toBe(false);
+  });
+});
+
+describe("footnote numbers", () => {
+  it("shows an explicit value as printed and never steps the counter for it", () => {
+    const note = (raw: string) =>
+      schema.node("latexInlineCommand", { name: "footnote", argument: "N", raw });
+    const raws = ["\\footnote[02]{N}", "\\footnote[\\value{footnote}]{S}", "\\footnote{T}"];
+    const native = source(`A${raws[0]} B${raws[1]} C${raws[2]}`);
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("paragraph", null, [
+          schema.text("A"),
+          note(raws[0]!),
+          schema.text(" B"),
+          note(raws[1]!),
+          schema.text(" C"),
+          note(raws[2]!),
+        ]),
+      ]),
+      plugins: [latexEquationReferences(() => native)],
+    });
+    const footnotes = latexEquationReferencesKey.getState(state)?.footnotes;
+    // LaTeX prints 2, 0 and 1; the computed value is not shown.
+    expect([...footnotes!.values()].map((footnote) => footnote.number)).toEqual(["2", null, "1"]);
   });
 });

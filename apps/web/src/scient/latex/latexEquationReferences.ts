@@ -14,6 +14,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { latexCounterLabel } from "./latexDocumentStructure";
+import { latexNoteSource } from "./latexNoteSource";
 import { projectMathNumbering } from "./latexMathNumbering";
 import { latexWithoutComments, latexDocumentBoundary } from "./latexSourceSyntax";
 import {
@@ -577,11 +578,13 @@ function equationReferences(
           });
       }
       if (node.attrs.name === "footnote") {
-        // `\footnote[2]{…}` prints its own number and leaves the counter alone.
-        const own = /^\\footnote[\t ]*\[[\t ]*(\d+)[\t ]*\]/u.exec(String(node.attrs.raw ?? ""));
-        if (!own) footnote++;
+        // `\footnote[…]{…}` prints its own value and leaves the counter alone;
+        // only a plain integer is a number Visual can show as printed.
+        const own = latexNoteSource(String(node.attrs.raw ?? ""), 0)?.option ?? null;
+        if (own === null) footnote++;
+        const literal = own !== null && /^[\t ]*\d+[\t ]*$/u.test(own) ? String(Number(own)) : null;
         result.footnotes.set(position, {
-          number: own ? own[1]! : footnotesReliable ? String(footnote) : null,
+          number: !footnotesReliable ? null : own === null ? String(footnote) : literal,
           body: String(node.attrs.argument),
         });
       }
