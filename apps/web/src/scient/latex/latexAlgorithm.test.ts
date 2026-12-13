@@ -424,6 +424,7 @@ const schema = new Schema({
       ),
     },
   },
+  marks: { bold: {} },
 });
 
 /** Run one Steps operation with the caret in `row` (or rows `row`..`to`) and save it. */
@@ -592,6 +593,31 @@ describe("review findings", () => {
     const source = steps("\\If{a}", "  \\State x", "\\EndIf");
     expect(step(source, "unwrap", 0)).toBe(
       source.replace("\\If{a}\n  \\State x\n\\EndIf", "\\State a\n  \\State x"),
+    );
+  });
+
+  // Re-check B5: unwrap changes only the wrapper; the condition keeps its bytes.
+  it.each([
+    ["\\If{a % keep\n b}", "\\State a % keep\n b"],
+    ["\\If{{\\bf Alpha}   Beta}", "\\State {\\bf Alpha}   Beta"],
+    ["\\If{ a } \\Comment{c}", "\\State a \\Comment{c}"],
+  ])("unwraps %s in place", (condition, unwrapped) => {
+    const source = steps(condition, "\\State OK", "\\EndIf");
+    expect(step(source, "unwrap", 0)).toBe(
+      source.replace(`${condition}\n\\State OK\n\\EndIf`, `${unwrapped}\n\\State OK`),
+    );
+  });
+
+  it("unwraps an uppercase condition in place", () => {
+    const source = document(
+      "\\begin{algorithmic}\n\\IF{ {\\bf Alpha}   Beta } \\COMMENT{c}\n\\STATE OK\n\\ENDIF\n\\end{algorithmic}",
+      uppercase,
+    );
+    expect(step(source, "unwrap", 0)).toBe(
+      source.replace(
+        "\\IF{ {\\bf Alpha}   Beta } \\COMMENT{c}\n\\STATE OK\n\\ENDIF",
+        "\\STATE {\\bf Alpha}   Beta \\COMMENT{c}\n\\STATE OK",
+      ),
     );
   });
 

@@ -7170,9 +7170,15 @@ function algorithmMappedPatches(
     }
     // Only a Steps operation changes a row's command, such as unwrapping a condition.
     if (!structural || node.attrs?.command === rows[index]!.command) return null;
-    const value = serializeAlgorithmLine(node, dialect);
-    if (value === null) return null;
-    patches.push({ from: rows[index]!.from, to: rows[index]!.to, value });
+    const rewrapped = algorithmRowCommandPatches(
+      raw,
+      rows[index]!,
+      original[index]!,
+      node,
+      dialect,
+    );
+    if (!rewrapped) return null;
+    patches.push(...rewrapped);
   }
   const used = new Set(kept);
   for (const [index, row] of rows.entries()) {
@@ -7235,6 +7241,51 @@ function algorithmMappedPatches(
     position = last;
   }
   return patches;
+}
+
+/**
+ * A row whose command alone changed (a Steps unwrap): only its wrapper is rewritten, so the
+ * text keeps its bytes, comments and spacing. Null when anything else changed or the old
+ * wrapper is not the one Visual reads for its command.
+ */
+function algorithmRowCommandPatches(
+  raw: string,
+  row: ParsedAlgorithm["rows"][number],
+  original: JSONContent,
+  next: JSONContent,
+  dialect: AlgorithmDialect,
+): AlgorithmPatch[] | null {
+  const content = (node: JSONContent) =>
+    roundTripSignature({ type: "paragraph", content: node.content ?? [] });
+  if (content(next) !== content(original)) return null;
+  const mark = "\u0000";
+  const wrapper = (command: string) => {
+    const line = algorithmLineSource(command, mark, null, dialect);
+    const at = line?.indexOf(mark) ?? -1;
+    return line && at >= 0 ? { head: line.slice(0, at), tail: line.slice(at + 1) } : null;
+  };
+  const before = wrapper(row.command);
+  const after = wrapper(String(next.attrs?.command ?? ""));
+  if (!before || !after) return null;
+  const end = row.commentFrom ?? row.to;
+  const first = row.segments[0],
+    last = row.segments.at(-1);
+  if (!first || !last) {
+    // No text: the wrapper is all there is, written as Visual writes it with no text.
+    const own = raw.slice(row.from, end).trimEnd();
+    const value = algorithmLineSource(String(next.attrs?.command ?? ""), "", null, dialect);
+    return own === algorithmLineSource(row.command, "", null, dialect) && value !== null
+      ? [{ from: row.from, to: row.from + own.length, value }]
+      : null;
+  }
+  const tight = (text: string) => text.replace(/\s+/gu, "");
+  const head = raw.slice(row.from, first.from);
+  const tail = raw.slice(last.to, end).trimEnd();
+  if (tight(head) !== tight(before.head) || tight(tail) !== tight(before.tail)) return null;
+  return [
+    { from: row.from, to: first.from, value: after.head },
+    { from: last.to, to: last.to + tail.length, value: after.tail },
+  ];
 }
 
 /** Patches inside one row's text and comment ranges, or null when its structure changed. */

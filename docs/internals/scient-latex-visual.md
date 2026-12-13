@@ -1043,8 +1043,9 @@ an earlier version match nothing and the save falls back to content alignment,
 which refuses when start-first and end-first alignment disagree or when one span
 both removes and adds rows. Removed rows take only their own line and line ending
 (a trailing comment stays in place), added rows go after the previous kept line or
-before the next in its indentation, moves exchange whole lines, and only a Steps
-command change (such as unwrap) regenerates a row. New uppercase rows are written
+before the next in its indentation, moves exchange whole lines, and a Steps command
+change (such as unwrap) rewrites only the row's wrapper, keeping its text, comments and
+spacing byte for byte (refused when the text also changed or the wrapper is unusual). New uppercase rows are written
 in uppercase, and Insert hides `Statex` there. Procedure/EndProcedure and
 Function/EndFunction pair like other blocks. algorithm2e rows are pieces of brace structure: Visual edits their
 text but refuses row additions, removals and numbering changes, hides Steps and
