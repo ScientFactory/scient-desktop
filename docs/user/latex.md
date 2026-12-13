@@ -1496,20 +1496,48 @@ You can also state the root explicitly near the top of the included file:
 The path is relative to the file containing the comment. Scient compiles
 `main.tex` when you request Rebuild PDF. If no root can be found, open the main
 document or add the comment; Scient leaves the fragment unbuilt rather than
-compiling the wrong file.
+compiling the wrong file. If Scient cannot tell which documents include the file,
+for example because a document uses an input form the dependency scan does not
+read, the toolbar lists every document of the project.
+
+Until a root is chosen, Visual shows the file on its own. Its text is editable and
+saves to that file. Its includes stay in place as locked source, because which file
+they name depends on where the document is compiled.
 
 <a id="editing-included-chapters"></a>
 
 ### Edit included chapters
 
 Visual shows the assembled document from the same resolved root as PDF, even when
-Source is showing a chapter. `\input`, `\include`, `\subfile`, `\import`,
-`\subimport` and their starred and `from` forms are expanded in order, including
-nested files, and paths are found where TeX finds them: with or without `.tex`, with
-spaces or non-Latin names, relative to the importing file for `\subimport`, and
-through simple path macros such as `\newcommand{\chapdir}{chapters/}`.
-Literal top-level `\includeonly` is supported and `\include` retains its page breaks. Edits save
-back to the file that owns the content; the original include commands stay intact.
+Source is showing a chapter. These commands are expanded in order, including nested
+files:
+
+- `\input`, braced or bare; a quoted bare name is read whole.
+- `\include`, `\subfile` and `\subfileinclude`.
+- The `import` package's `\import`, `\subimport`, their starred forms and the
+  `\inputfrom`/`\includefrom` family.
+
+Visual looks for a file in the project folder the way TeX does:
+
+- For `\input`, `name.tex` comes before the bare name; `\include` reads only `.tex`.
+- Files are found from the folder the document is compiled in. Inside an imported
+  file, the import folders come first, innermost first.
+- Names with spaces or non-Latin characters work. Paths are matched as written.
+- Folders TeX searches outside the project, such as the TeX distribution or
+  `TEXINPUTS`, are not read; an include of such a file stays in place.
+
+A path may use a macro whose value Visual can prove. That means a definition without
+parameters and with literal text, made earlier at the top level and outside any
+condition, such as `\newcommand{\chapdir}{chapters/}`. `\edef` keeps the value the
+macro had when it was defined. A definition inside a group or condition, or one a
+project package or class may make, leaves the value unknown.
+
+Literal top-level `\includeonly` is supported. It is compared with the name
+`\include` is given, import folder included, and `\include` keeps its page breaks.
+Edits save back to the file that owns the content; the original include commands
+stay intact. An edit that could equally belong to the end of one file and the start
+of another, such as deleting one of a run of equal letters at a chapter boundary, is
+refused rather than guessed.
 
 Visual uses the selected root document for page settings and image paths. If a
 supported insertion would need to change both a chapter and the root preamble,
@@ -1520,9 +1548,19 @@ file saves. Switching views keeps those saves active. A selection spanning multi
 source files must be edited one file at a time.
 
 An include Visual cannot follow stays in its place as locked source and the rest
-of the document opens: a missing file, a cycle, an include inside a group or
-condition, or a path built by a macro Visual cannot read. Only a root file too large
-to load blocks Visual.
+of the document opens. This covers:
+
+- A file that is not there, or one the workspace cannot read.
+- A file with inline code Visual cannot read exactly.
+- A cycle.
+- An include inside a group or condition. A closed `\loop … \repeat` is skipped whole.
+- A path built by a macro Visual cannot read.
+- Includes past Visual's limits in a very large project.
+
+A file created later is read once it exists, including one TeX tries before the
+file it found. A root file too large to load, or one with inline code Visual cannot
+read exactly, keeps Visual from opening. Saving and building still stop at a file
+that cannot be read.
 
 Theorem-like environments and simple macros declared in the root preamble, in files
 it inputs before `\begin{document}`, in the main document of a `subfiles` chapter,
@@ -1533,7 +1571,10 @@ declarations only and never changes them. `\newtheorem`, `\declaretheorem`,
 written literally; `\newtcbtheorem` statements stay locked. A statement numbered within a counter other
 than section or chapter is shown without a number. Only declarations a package
 makes plainly are read; its other code, such as conditional definitions or a
-redefined `abstract`, does not change what Visual shows.
+redefined `abstract`, does not change what Visual shows. If the package later changes
+a name it declared in a way Visual does not read, Visual no longer takes that name
+from the package. A theorem titled with a macro, such as `\newtheorem{claim}{\claimname}`,
+shows the macro's value at the end of the preamble, where LaTeX reads it.
 
 Visual's include scanner is independent from TeX execution. Some inactive
 `\includeonly`, document-ending commands inside conditionals and commands inside

@@ -101,36 +101,106 @@ into the session registry.
 ### Physical source and project context
 
 `LatexProjectVisualEditor` displays the resolved root and supported included
-sources even when Source shows an included physical file. The assembler expands
-`input` (braced or bare), `include`, `subfile`, `subfileinclude`, `import`,
-`subimport`, their starred forms and the `inputfrom`/`includefrom` family,
-records source spans, omits supported subfile document wrappers and represents
-include page separators with synthetic spans. It interprets literal
-`includeonly`. Paths resolve as TeX does: `name.tex` before the bare name for
-`input` (`include` reads `.tex` only), plain inputs from the run directory,
-`subimport` relative to the importing file, and inputs inside a subfile from the
-run directory first. A path built from a parameterless, unconditional, top-level
-macro with a literal body (`\newcommand`, `\def`, in any file read earlier)
-expands; anything else is unprovable.
+sources even when Source shows an included physical file.
+
+The assembler expands these commands:
+
+- `input`, braced or bare. A bare name is read as TeX scans it: a quoted name is
+  read whole, and a name that runs into a control sequence, `%`, `~` or an unclosed
+  quote stays in place.
+- `include`, `subfile` and `subfileinclude`.
+- `import`, `subimport`, the starred forms of that family, and the
+  `inputfrom`/`includefrom` family.
+
+It records source spans, omits supported subfile document wrappers and represents
+include page separators with synthetic spans.
+
+Paths resolve as TeX resolves them inside the project folder:
+
+- `name.tex` comes before the bare name for `input`; `include` reads only `.tex`.
+- The import family keeps `import.sty`'s path list. `\import` starts a new list,
+  and the `sub` forms (`subfile` is `subimport`) extend the innermost directory.
+  TeX reads the file by its whole path and, inside an import, searches the list
+  innermost first and then the run directory.
+- A subfile's main document adds its own directory.
+- Paths are compared as written. `TEXINPUTS` and the distribution are not searched.
+
+Literal `includeonly` is compared with the name `include` receives, import path
+included, before the file is read.
+
+A path macro expands only when it is parameterless, unconditional, top-level and
+has a literal body. It may be defined with `\newcommand` or `\def`, in any file
+read earlier. `\edef` and `\xdef` store the value at the definition. Anything else
+is unprovable:
+
+- A definition inside a `begingroup`/`bgroup` group or a condition.
+- A name built with `\csname`.
+- Any name that a project package or class loaded on the way may define, and every
+  name, if that file uses `\csname`.
+
+A value longer than 4096 characters, or a macro that names itself, is also
+unprovable.
+
+Conditions are read by `latexOpensConditional` and `latexLoopEnd` in
+`latexSourceSyntax.ts`, shared with the package filter and environment
+declarations. TeX's primitive conditionals and names declared with `\newif` open a
+condition, whatever follows them, and a closed `\loop … \repeat` is skipped as one
+unit. `\endinput` ends the file after the rest of its line.
 
 An include that cannot be followed stays in place as its parent's protected
-source: an include inside a group or open conditional, an unprovable or
-unparseable path, a file known not to exist (`assembleVisualProject` option
-`absent`, from a missing-file read), a cycle, or a file past the depth (32),
-include (4096) or source (4 MB) limits. Such a document sets `incomplete`, so
-preparation treats independently pending workspace input as relevant. Only a
-truncated root is an assembly error. Include commands inside macro definitions are
-not expanded; their presence also marks the document `incomplete`.
+source. That covers:
+
+- An include inside a group or open conditional.
+- An unprovable or unparseable path.
+- A file known not to exist (option `absent`, from a read the server reports as not
+  found).
+- A file that exists but could not be read (option `unreadable`); no later
+  candidate is tried.
+- A file with inline code that cannot be read exactly.
+- A cycle.
+- Every include of a file opened with no root (option `fragment`).
+- A file past one of the limits: depth (32), include occurrences (4096), files
+  asked for in one assembly (1024, requested 64 at a time), or source size
+  (4,000,000 characters, with the parent's remaining text reserved).
+
+All of these except missing files and cycles set `incomplete`, so preparation
+treats independently pending workspace input as relevant. A missing path is
+reported in `absent` instead, together with every path TeX tries before the file it
+reads. The editor watches those paths, and preparation refuses while one of them
+has unsaved work elsewhere. A cycle's file is already part
+of the document. Include commands inside macro definitions are not expanded, and
+inputs the assembler does not follow (`InputIfFileExists`, `@input` and similar) are
+not read. Either marks the document `incomplete`. A truncated root, or a root with
+inline code that cannot be read exactly, is an assembly error.
+
+A chapter opened with no resolved root is assembled as a fragment: its own text,
+its includes in place. A file the workspace refused to read keeps its include in
+place while the rest opens; preparation still refuses to save or build until it
+can be read.
 
 `latexProjectContext.ts` builds read-only declaration context for the projection:
 the main document's preamble for a `subfiles` chapter, and project `.sty`/`.cls`
 files loaded by `usepackage`, `RequirePackage`, `documentclass` or `LoadClass`
-(found beside the root or main, at most 64, with `@` read as a letter). Only their
-readable top-level, unconditional declarations are kept (`readablePackageDeclarations`):
-theorem declarations and styles, `newcommand`/`providecommand`/`DeclareMathOperator`,
-`numberwithin`, package loads, and `def`/`renewcommand` of a name with a literal text
-body. Redefinitions, conditional declarations, category codes and other package code are
-dropped, so a standard environment a package redefines keeps its adapter. The kept
+(found beside the root or main, with `@` read as a letter). At most 64 names are
+asked for, the class included. Lookups that find nothing are reported in `absent`
+and stay watched, so a package created later is read.
+
+Only their readable top-level, unconditional declarations are kept
+(`readablePackageDeclarations`):
+
+- Theorem declarations and styles.
+- `newcommand`, `providecommand` and `DeclareMathOperator`.
+- `numberwithin` and package loads.
+- `def` or `renewcommand` of a name with a literal text body.
+
+Redefinitions, conditional declarations, category codes and other package code are
+dropped, so a standard environment a package redefines keeps its adapter. A later
+change to a name the package declared is kept differently. Made at the top level,
+it is kept as written. Otherwise it is replaced by a statement that leaves the name
+unknown: `\let\name\relax`, an empty `\renewenvironment`, or `\setcounter{name}{0}`.
+Either way a moved counter suppresses numbering, and an invalidated macro or
+statement is not shown with its old meaning. A theorem title given as a macro is
+resolved after the preamble. The kept
 text is inserted after the loading command in a virtual preamble and the result
 becomes `setupSource`. These files are mounted as declaration-only sessions; they are
 never written and never part of the routed edit graph. A title edit validates with
@@ -157,7 +227,10 @@ separators are not writable. The open file's patches go to its surface in the
 position again, which would lose the side of an insertion at offset 0 or the
 file's end. Identical patches to repeated aliases can be
 deduplicated; contradictory edits to repeated includes are refused. The mapper
-must not guess a destination from a preferred path or a whole-source diff.
+must not guess a destination from a preferred path or a whole-source diff. Before
+routing, a patch is minimized and slid through runs of equal characters on both
+sides. If an equivalent placement reaches text of another file or appearance, the
+edit is refused.
 
 A Visual operation requiring two physical files is refused before publication.
 This includes a chapter edit that also needs a declaration in another root file:
@@ -1615,7 +1688,11 @@ remains available. See the saving owner for platform and publication limits.
 `prepareLatexDocument.ts` synchronously asks relevant mounted views to finish
 input, discovers literal includes from current working source and flushes actual
 sessions even if Visual has never opened. Clean unopened dependencies are read,
-not assigned competing savers. A conflict, failed save, unfinished field or
+not assigned competing savers. A read the server reports as not found (ENOENT or
+ENOTDIR, `latexReadFoundNothing`) makes the path absent; any other read failure
+stops preparation. Project packages, classes and a subfile's main document are read
+only while a `.sty`, `.cls` or `.tex` file outside the document has unsaved work.
+While one does, preparation is not current. A conflict, failed save, unfinished field or
 unsaved generic include blocks preparation. Unresolved includes also make
 independently pending workspace input relevant because the dependency set cannot
 be proven complete. Explicit linked bibliography setup remains an incomplete
