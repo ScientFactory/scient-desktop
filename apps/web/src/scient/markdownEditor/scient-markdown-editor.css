@@ -153,11 +153,24 @@
   font-weight: 650;
 }
 
-.scient-markdown-document > :first-child {
+/* Notebook text cells, which the chat renderer shows while they are not edited (and in the
+   notebook reader), read as documents: the same leading and headings, so a cell keeps its size
+   when it is clicked into this editor. The doubled class outranks chat's own rules. */
+.chat-markdown.scient-document-prose {
+  line-height: var(--scient-line-height-markdown-body);
+}
+
+.chat-markdown.scient-document-prose :not(pre) > code {
+  line-height: 1.2;
+}
+
+.scient-markdown-document > :first-child,
+.chat-markdown.scient-document-prose > :first-child {
   margin-block-start: 0;
 }
 
-.scient-markdown-document > :last-child {
+.scient-markdown-document > :last-child,
+.chat-markdown.scient-document-prose > :last-child {
   margin-block-end: 0;
 }
 
@@ -226,7 +239,8 @@
   line-height: 1.3;
 }
 
-.scient-markdown-document h1 {
+.scient-markdown-document h1,
+.chat-markdown.scient-document-prose h1 {
   margin-block: 2.25rem 0.9rem;
   font-size: var(--scient-font-size-document-h1);
   font-weight: 650;
@@ -239,20 +253,23 @@
   margin-block-start: 0;
 }
 
-.scient-markdown-document h2 {
+.scient-markdown-document h2,
+.chat-markdown.scient-document-prose h2 {
   margin-block: 1.9rem 0.55rem;
   font-size: var(--scient-font-size-document-h2);
   font-weight: 650;
 }
 
-.scient-markdown-document h3 {
+.scient-markdown-document h3,
+.chat-markdown.scient-document-prose h3 {
   margin-block: 1.5rem 0.45rem;
   font-size: var(--scient-font-size-document-h3);
 }
 
 .scient-markdown-document h4,
 .scient-markdown-document h5,
-.scient-markdown-document h6 {
+.scient-markdown-document h6,
+.chat-markdown.scient-document-prose :is(h4, h5, h6) {
   margin-block: 1.2rem 0.35rem;
   font-size: var(--scient-font-size-markdown-body);
 }

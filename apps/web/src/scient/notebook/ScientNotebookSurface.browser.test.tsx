@@ -454,3 +454,53 @@ it("lets the author choose sweep values and shows the failed settings", async ()
     },
   });
 });
+
+it("shows a text cell in the document's reading styles, so clicking into it moves nothing", async () => {
+  useNotebookRunDrafts.setState({ drafts: {} });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ScientNotebookSurface
+        environmentId={environmentId}
+        cwd="/project"
+        relativePath="threshold.ipynb"
+        threadRef={threadRef}
+        fileRevision="1.0"
+      />
+    </RegistryContext.Provider>,
+  );
+  const measure = (title: HTMLElement) => {
+    const cell = title.closest("section")!;
+    const body = Array.from(cell.querySelectorAll("p")).find((paragraph) =>
+      paragraph.textContent?.includes("Ten synthetic predictions."),
+    )!;
+    const heading = getComputedStyle(title);
+    return {
+      heading: [heading.fontSize, heading.fontWeight, heading.lineHeight, heading.marginBottom],
+      body: [getComputedStyle(body).fontSize, getComputedStyle(body).lineHeight],
+      gap: Math.round(body.getBoundingClientRect().top - title.getBoundingClientRect().bottom),
+    };
+  };
+  const shown = await vi.waitFor(() => {
+    const title = screen.container.querySelector<HTMLElement>(".chat-markdown h1");
+    expect(title?.textContent).toBe("Threshold analysis");
+    return title!;
+  });
+  const before = measure(shown);
+  // The document editor's sizes: 1.6rem headings at 650 over a 1.55 body line.
+  const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  expect(before.heading.slice(0, 2)).toEqual([`${1.6 * rem}px`, "650"]);
+  expect(Number.parseFloat(before.body[1]!) / Number.parseFloat(before.body[0]!)).toBeCloseTo(
+    1.55,
+    2,
+  );
+
+  await screen.getByText("Threshold analysis").click();
+  const edited = await vi.waitFor(() => {
+    const title = screen.container.querySelector<HTMLElement>(".ProseMirror h1");
+    expect(title?.textContent).toBe("Threshold analysis");
+    return title!;
+  });
+  expect(measure(edited)).toEqual(before);
+});

@@ -42,6 +42,7 @@ import { resultTime } from "~/scient/results/resultState";
 import type { NotebookCaret, NotebookCellActivity, NotebookController } from "./notebookController";
 import { NOTEBOOK_MARKDOWN, NotebookCellOutputs, type NotebookPlace } from "./NotebookOutputs";
 import { NotebookCodeHeader, NotebookCodeSource, notebookCodeCardSurface } from "./NotebookCode";
+import "../markdownEditor/scient-markdown-editor.css";
 
 type Cell = NotebookCellView;
 
@@ -432,6 +433,8 @@ function RenderedText(props: { readonly source: string; readonly live: boolean }
       cwd={undefined}
       parseRawHtml={false}
       extensions={NOTEBOOK_MARKDOWN}
+      // Reads as the document editor does, so the cell keeps its size when clicked into.
+      className="scient-document-prose"
     />
   ) : (
     <p className="text-sm whitespace-pre-wrap">{props.source}</p>
