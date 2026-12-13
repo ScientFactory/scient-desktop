@@ -874,6 +874,56 @@ describe("include resolution as TeX reads it", () => {
     });
   });
 
+  it("reads a nested subfile and inputs in imported files through the import path list", () => {
+    // The review's probes. \subfile is \subimport: inside x/b.tex, \subfile{a} is x/a.tex.
+    const wrapped = (main: string, body: string) =>
+      `\\documentclass[${main}]{subfiles}\n\\begin{document}\n${body}\n\\end{document}`;
+    const nested = assemble("main.tex", {
+      "main.tex": document("\\subfile{x/b}"),
+      "x/b.tex": wrapped("../main", "\\subfile{a}"),
+      "x/a.tex": wrapped("../main", "Right."),
+      "a.tex": wrapped("main", "Start."),
+    });
+    expect(nested.assembled.source).toContain("Right.");
+    expect(nested.assembled.source).not.toContain("Start.");
+    expect(nested.assembled.paths).toEqual(["main.tex", "x/b.tex", "x/a.tex"]);
+    // With no innermost copy, the next import directory comes before the run directory.
+    const outer = assemble("main.tex", {
+      "main.tex": document("\\import{x/}{b}"),
+      "x/b.tex": "\\subimport{d/}{c}\n",
+      "x/d/c.tex": "\\input{a}\n",
+      "x/a.tex": "Right.\n",
+      "a.tex": "Start.\n",
+    });
+    expect(outer.assembled.source).toContain("Right.");
+    expect(outer.assembled.source).not.toContain("Start.");
+    expect(ownerOf(outer.assembled, "Right.")).toEqual({ path: "x/a.tex", at: 0 });
+    // TeX reads `\import{x/}{b}` as x/b searched on the path list, x/x/b first: Visual waits to
+    // know that file does not exist rather than guess.
+    const imported = files({
+      "main.tex": document("\\import{x/}{b}"),
+      "x/b.tex": "\\input{a}\n",
+      "x/a.tex": "Right.\n",
+    });
+    expect(assembleVisualProject("main.tex", imported).missing).toEqual(["x/x/b.tex"]);
+    const known = assembleVisualProject("main.tex", imported, {
+      absent: new Set(["x/x/b.tex", "x/x/b"]),
+    });
+    expect(known.missing).toEqual([]);
+    expect(known.paths).toEqual(["main.tex", "x/b.tex", "x/a.tex"]);
+  });
+
+  it("filters \\includefrom by the name LaTeX is given, its import path included", () => {
+    const included = (only: string) =>
+      assemble("main.tex", {
+        "main.tex": `\\documentclass{book}\n\\usepackage{import}\n\\includeonly{${only}}\n\\begin{document}\n\\includefrom{x/}{a}\n\\end{document}`,
+        "x/a.tex": "Wrong.\n",
+      }).assembled;
+    expect(included("a").source).not.toContain("Wrong.");
+    expect(included("a").paths).toEqual(["main.tex"]);
+    expect(included("x/a").source).toContain("Wrong.");
+  });
+
   it("reads a subfile's inputs from where TeX runs, not a doubled subfile path", () => {
     const { assembled } = assemble("main.tex", {
       "main.tex": document("\\subfile{chapters/one}"),

@@ -207,16 +207,16 @@ export function assembleVisualProject(
     return { path: null, tried };
   };
   /**
-   * `importBase` is where `\subimport` and plain inputs of an imported or subfile document
-   * resolve. Inside `\import`ed files that directory is searched first; inside subfiles the
-   * directory TeX runs in comes first, as it does when the main document is compiled.
+   * `imports` is the import package's path list as TeX holds it while reading this file: the
+   * directories of the enclosing `\import`, `\subimport` and `\subfile` commands, innermost
+   * first, relative to the directory TeX runs in. Inside an import TeX searches them before that
+   * directory.
    */
   const expand = (
     path: string,
     stack: readonly string[],
-    importBase: string | null,
+    imports: readonly string[],
     subfile: boolean,
-    runFirst: boolean,
   ) => {
     visited.add(path);
     const file = files.get(path);
@@ -327,7 +327,7 @@ export function assembleVisualProject(
         continue;
       }
       const imported = /^(?:sub)?(?:import|inputfrom|includefrom)$/u.test(name);
-      const relative = name.startsWith("sub") && name !== "subfile" && name !== "subfileinclude";
+      const nextSubfile = name === "subfile" || name === "subfileinclude";
       const pageBreak = /include/u.test(name);
       const star = imported ? (/^\s*\*/u.exec(rest)?.[0].length ?? 0) : 0;
       const args = imported
@@ -345,26 +345,44 @@ export function assembleVisualProject(
         result.incomplete = true;
         continue;
       }
-      const target = rawTarget.trim().replace(/^"|"$/gu, "");
-      let nextBase = importBase;
-      if (imported) {
-        // `\import` paths start where TeX runs; `\subimport` paths from the importing file.
-        nextBase = resolveLatexPath(
-          relative ? (importBase ?? rootDirectory) : rootDirectory,
-          rawDirectory,
-        );
-        if (nextBase === null) {
+      let target = rawTarget.trim().replace(/^"|"$/gu, "");
+      let nextImports = imports;
+      if (imported || nextSubfile) {
+        // `\subfile{dir/name}` is `\subimport{dir/}{name}`. `\import` starts again where TeX
+        // runs; the `sub` forms extend the current import directory. TeX then reads the file by
+        // its whole path, searching the import list first.
+        const split = target.lastIndexOf("/") + 1;
+        let extension = nextSubfile ? target.slice(0, split) : rawDirectory;
+        if (nextSubfile) target = target.slice(split);
+        if (extension && !extension.endsWith("/")) extension += "/";
+        const current = name.startsWith("sub") ? (imports[0] ?? "") : "";
+        if (resolveLatexPath(rootDirectory, `${current}${extension}`) === null) {
           result.incomplete = true;
           continue;
         }
+        nextImports = [`${current}${extension}`, ...imports];
+        target = `${current}${extension}${target}`;
       }
-      const bases = imported
-        ? [nextBase!]
-        : importBase === null
-          ? directories
-          : runFirst
-            ? [...directories, importBase]
-            : [importBase, ...directories];
+      if (
+        pageBreak &&
+        includeOnly &&
+        !includeOnly.has(target.replace(/\.tex$/u, "")) &&
+        !includeOnly.has(target)
+      ) {
+        // LaTeX compares the name \include is given, with its import path. An excluded
+        // \include still ends the page; its file is not read.
+        append(source.slice(cursor, at), path, cursor, occurrence);
+        cursor = after + consumed;
+        append("\n\\clearpage\n", null, 0, occurrence);
+        continue;
+      }
+      const bases = nextImports.length
+        ? [
+            ...nextImports.map((entry) => resolveLatexPath(rootDirectory, entry)!),
+            ...directories.slice(1),
+            rootDirectory,
+          ]
+        : directories;
       const { path: targetPath, tried } = locate(bases, target, pageBreak);
       if (targetPath === null) {
         for (const candidate of tried) absent.add(candidate);
@@ -385,29 +403,10 @@ export function assembleVisualProject(
         if (!circular) result.incomplete = true;
         continue;
       }
-      if (
-        pageBreak &&
-        includeOnly &&
-        !includeOnly.has(target.replace(/\.tex$/u, "")) &&
-        !includeOnly.has(target)
-      ) {
-        // An excluded \include still ends the page; its file is not read.
-        append(source.slice(cursor, at), path, cursor, occurrence);
-        cursor = after + consumed;
-        append("\n\\clearpage\n", null, 0, occurrence);
-        continue;
-      }
       append(source.slice(cursor, at), path, cursor, occurrence);
       cursor = after + consumed;
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
-      const nextSubfile = name === "subfile" || name === "subfileinclude";
-      expand(
-        targetPath,
-        [...stack, path],
-        nextSubfile ? directory(targetPath) : nextBase,
-        nextSubfile,
-        nextSubfile || (!imported && runFirst),
-      );
+      expand(targetPath, [...stack, path], nextImports, nextSubfile);
       // File EOF ends a TeX input line, including an unterminated comment.
       if (!result.source.endsWith("\n")) append("\n", null, 0, occurrence);
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
@@ -468,7 +467,7 @@ export function assembleVisualProject(
     );
     return bodyEnd;
   };
-  expand(root, [], null, false, false);
+  expand(root, [], [], false);
   result.paths = [...visited];
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
