@@ -41,6 +41,8 @@ export interface LatexFrameWrapper {
   readonly subtitle: number | null;
   /** The frame options the definition gives, such as `t`. */
   readonly options?: readonly string[];
+  /** The overlay specification the definition gives, such as `<article>`. */
+  readonly spec?: string;
   /** The optional parameter's default, printed when a use leaves it out. */
   readonly fallback?: string;
 }
@@ -406,6 +408,7 @@ function frameWrapper(declarations: string, at: number): LatexFrameWrapper | nul
     title: titles[0] ?? null,
     subtitle: titles[1] ?? null,
     options: start.options,
+    ...(start.spec === null ? {} : { spec: start.spec }),
     ...(optional ? { fallback: optional.value } : {}),
   };
 }
@@ -535,6 +538,8 @@ interface Container {
   readonly environment: string;
   readonly layout: Record<string, unknown>;
   readonly slots: readonly Slot[];
+  /** The overlay specification a wrapper's definition gives the frame. */
+  readonly inherited?: string;
 }
 
 /** The argument range trimmed of surrounding whitespace, which TeX ignores. */
@@ -734,6 +739,7 @@ function frameContainer(source: string, beamer: LatexBeamerSetup): Container | n
     environment,
     layout: frameLayout(options, "environment", beamer),
     slots: [...titles, { from: bodyFrom, to: close, type: "body" }],
+    ...(wrapper?.spec ? { inherited: wrapper.spec } : {}),
   };
 }
 
@@ -1184,7 +1190,7 @@ function project(source: string, shape: Container, hooks: LatexBeamerHooks): JSO
 
 /**
  * The container's own source before its body, title text left out: where its overlay
- * specifications are, a block's after its title too.
+ * specifications are, a block's after its title too, and a wrapper's from its definition.
  */
 function openingSource(source: string, shape: Container): string {
   const end =
@@ -1197,7 +1203,7 @@ function openingSource(source: string, shape: Container): string {
     opening += source.slice(at, slot.from);
     at = slot.to;
   }
-  return opening + source.slice(at, end);
+  return opening + source.slice(at, end) + (shape.inherited ?? "");
 }
 
 /**

@@ -627,6 +627,25 @@ describe("frame wrappers", () => {
     expect(slides(aligned)[0]!.attrs?.layout?.align).toBe("t");
     fidelity(aligned, ["Title", "Head"], ["Text", "Body"]);
   });
+
+  it("applies the specification a wrapper's definition gives its frame", () => {
+    const hidden = deck(
+      "\\begin{myframe}\nHidden\n\\end{myframe}",
+      "\\newenvironment{myframe}{\\begin{frame}<article>[environment=myframe]}{\\end{frame}}\n",
+    );
+    expect(slides(hidden)).toEqual([]);
+    expect(pieces(hidden)).toEqual(["\\begin{myframe}\nHidden\n\\end{myframe}"]);
+    const later = deck(
+      "\\begin{myframe}\nLater\n\\end{myframe}\n\n\\begin{frame}Other\\end{frame}",
+      "\\newenvironment{myframe}{\\begin{frame}<2->[environment=myframe]}{\\end{frame}}\n",
+    );
+    expect(
+      save(later, (content) => {
+        content.content = content.content!.slice(1);
+      }),
+    ).toBeNull();
+    fidelity(later, ["Later", "Soon"], ["Other", "Else"]);
+  });
 });
 
 const pieces = (source: string) =>
