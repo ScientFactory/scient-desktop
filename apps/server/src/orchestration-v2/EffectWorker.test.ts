@@ -130,6 +130,8 @@ function layerExecutorFor(input: {
         isLive: () => Effect.succeed(false),
         close: () => Effect.void,
         closeInstance: () => Effect.void,
+        // SCIENT-FORK: a runtime switch closes only idle sessions.
+        closeIdleInstance: () => Effect.succeed(true),
         release: () => record("release"),
         detach: () => record("detach"),
         otherWorkingThreads: () => Effect.succeed([]),

@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Fiber from "effect/Fiber";
@@ -966,5 +967,62 @@ it.effect(
         assert.deepEqual(yield* grantsFor("full", "full-access"), local);
         assert.deepEqual(yield* grantsFor("auto", "auto"), local);
       }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 1000 })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 closes an instance's idle sessions and keeps one that owns a turn",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const open = Effect.fn("open")(function* (name: string) {
+          const threadId = ThreadId.make(`thread-close-idle-${name}`);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return { threadId, providerSessionId };
+        });
+        const idle = yield* open("idle");
+        const working = yield* open("working");
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId: working.threadId,
+          providerSessionId: working.providerSessionId,
+          now,
+          nativeThreadId: "native-close-idle-working",
+        });
+        const turnStarted = yield* Deferred.make<void>();
+        const turnDone = yield* Deferred.make<void>();
+        const turn = yield* manager
+          .holdForTurnStart(
+            {
+              providerSessionId: working.providerSessionId,
+              providerThreadId: providerThread.id,
+              runOrdinal: 1,
+            },
+            Deferred.succeed(turnStarted, undefined).pipe(Effect.andThen(Deferred.await(turnDone))),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(turnStarted);
+
+        assert.isFalse(yield* manager.closeIdleInstance(modelSelection.instanceId));
+        assert.isFalse(yield* manager.isLive(idle.providerSessionId));
+        assert.isTrue(yield* manager.isLive(working.providerSessionId));
+
+        yield* Deferred.succeed(turnDone, undefined);
+        yield* Fiber.join(turn);
+        assert.isTrue(yield* manager.closeIdleInstance(modelSelection.instanceId));
+        assert.isFalse(yield* manager.isLive(working.providerSessionId));
+      }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 60_000 })));
     }),
 );

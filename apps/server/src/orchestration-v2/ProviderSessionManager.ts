@@ -378,6 +378,15 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  // SCIENT-FORK:START — a runtime switch stops only sessions it cannot interrupt.
+  /**
+   * Closes the instance's sessions that own no turn, as an idle release would. False when a
+   * session was kept because a turn is running on it or about to start.
+   */
+  readonly closeIdleInstance: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
+  // SCIENT-FORK:END
   readonly release: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly reason: ProviderSessionReleaseReason;
@@ -4584,6 +4593,10 @@ export const layerWithOptions = (
                     }
                   }
 
+                  // SCIENT-FORK:START — a runtime switch rebuilds the instance. An open that
+                  // arrives during one waits here, then starts on the replacement's adapter.
+                  yield* installationGate.execute(target.instanceId, Effect.void);
+                  // SCIENT-FORK:END
                   const adapter = yield* lookupAdapter(target);
                   yield* checkDriver(target, adapter.driver);
                   // SCIENT-FORK:START provider-enabled-at-open
@@ -4981,6 +4994,52 @@ export const layerWithOptions = (
               ),
             ),
         ),
+        // SCIENT-FORK:START — see the service's `closeIdleInstance`.
+        closeIdleInstance: Effect.fn("ProviderSessionManager.closeIdleInstance")(
+          function* (instanceId) {
+            const ownedByInstance = (entry: LiveSessionEntry) =>
+              entry.runtime.instanceId === instanceId;
+            // A session already closing ignores the idle condition and is waited for.
+            const candidates = [
+              ...new Map(
+                [
+                  ...(yield* Ref.get(sessions)).values(),
+                  ...[...closingSessions.values()].map((owner) => owner.entry),
+                ].map((entry) => [entry.runtime, entry] as const),
+              ).values(),
+            ].filter(ownedByInstance);
+            const outcomes = yield* Effect.forEach(
+              candidates,
+              (entry) =>
+                releaseEntry({
+                  providerSessionId: entry.runtime.providerSessionId,
+                  expectedRuntime: entry.runtime,
+                  reason: "manual_shutdown",
+                  detail: `Provider instance ${instanceId} is changing its runtime.`,
+                  onlyIfIdleGeneration: entry.idleGeneration,
+                }).pipe(Effect.exit),
+              { concurrency: "unbounded" },
+            );
+            const failure = outcomes.find(Exit.isFailure);
+            if (failure !== undefined && Exit.isFailure(failure)) {
+              return yield* Effect.failCause(failure.cause);
+            }
+            return ![...(yield* Ref.get(sessions)).values()].some(ownedByInstance);
+          },
+          (effect, instanceId) =>
+            effect.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSessionCloseError({
+                    providerSessionId: ProviderSessionId.make(
+                      `provider-session:provider-instance:${instanceId}`,
+                    ),
+                    cause,
+                  }),
+              ),
+            ),
+        ),
+        // SCIENT-FORK:END
         release: releaseEntry,
         holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
           input: {
