@@ -127,7 +127,9 @@ export function latexDocumentLanguage(source: string) {
   const polyglossia = has("polyglossia");
   return {
     main,
-    direction: (main === "hebrew" ? "rtl" : "ltr") as LatexTextDirection,
+    // The main language sets the page's direction, whether or not Visual styles the language.
+    direction: (latexLanguageDirection(main) === "rtl" ? "rtl" : "ltr") as LatexTextDirection,
+    directionKnown: latexLanguageDirection(main) !== null,
     languages,
     otherLanguages,
     provider: polyglossia ? ("polyglossia" as const) : babel ? ("babel" as const) : null,

@@ -101,3 +101,29 @@ describe("the bibliography heading is the language package's own name", () => {
     expect(latest).toBe(source);
   });
 });
+
+describe("a right-to-left document language sets the page's direction", () => {
+  it.each(["arabic", "persian", "urdu"])(
+    "Polyglossia %s, after an English first line",
+    async (language) => {
+      await using stack = new AsyncDisposableStack();
+      const source = doc(
+        "English abstract.\n\nنص الفقرة.\n\n\\begin{enumerate}\n\\item بند.\n\\end{enumerate}",
+        `\\usepackage{polyglossia}\n\\setdefaultlanguage{${language}}\n\\setotherlanguage{english}\n`,
+      );
+      const { container } = await mount(stack, source);
+      const item = await vi.waitFor(() => {
+        const found = container.querySelector<HTMLElement>(".scient-latex-visual-document li");
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      const paragraphs = [
+        ...container.querySelectorAll<HTMLElement>(".scient-latex-visual-document > p"),
+      ];
+      expect(paragraphs.length).toBeGreaterThan(1);
+      for (const element of [...paragraphs, item])
+        expect(getComputedStyle(element).direction, element.textContent ?? "").toBe("rtl");
+      expect(latest).toBe(source);
+    },
+  );
+});

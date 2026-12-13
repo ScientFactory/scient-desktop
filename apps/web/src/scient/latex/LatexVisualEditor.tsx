@@ -10506,8 +10506,10 @@ function LatexVisualEditorReady(
       documentLanguage.englishFont,
       '"KaTeX_Main", "Cambria", serif',
     ),
-    "--scient-latex-text-direction": documentLanguage.resolved ? documentLanguage.direction : "ltr",
-    "--scient-latex-paragraph-direction": documentLanguage.resolved
+    "--scient-latex-text-direction": documentLanguage.directionKnown
+      ? documentLanguage.direction
+      : "ltr",
+    "--scient-latex-paragraph-direction": documentLanguage.directionKnown
       ? documentLanguage.direction
       : "ltr",
     "--scient-latex-math-text-font":
@@ -12384,7 +12386,7 @@ function LatexVisualEditorReady(
                                     <div
                                       className="scient-latex-visual-paper"
                                       dir={
-                                        documentLanguage.resolved
+                                        documentLanguage.directionKnown
                                           ? documentLanguage.direction
                                           : "auto"
                                       }
