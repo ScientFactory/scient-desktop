@@ -67,3 +67,33 @@ it("never draws English labels for a language that prints its own", () => {
   expect(style["--scient-latex-enumerate-label-2"]).toBe('"\\\\labelenumii "');
   expect(style["--scient-latex-itemize-label-2"]).toBeUndefined();
 });
+
+it.each([
+  ["\\renewcommand*{\\labelenumi}{Q}"],
+  ["\\def\\labelenumi{Q}"],
+  ["\\iffalse\\renewcommand{\\labelenumi}{Q}\\fi"],
+  ["\\AtBeginDocument{\\renewcommand\\labelenumi{Q}}"],
+  ["\\expandafter\\def\\csname labelenumi\\endcsname{Q}"],
+])("any definition of a label command shows that label as source (%s)", (definition) => {
+  expect(labels(definition)["--scient-latex-enumerate-label-1"]).toBe('"\\\\labelenumi "');
+});
+
+it.each([
+  ["\\iffalse\\setlist[enumerate,1]{label=Q}\\fi"],
+  ["\\ifdefined\\x\\setlist[enumerate]{label=Q}\\fi"],
+  ["\\AtBeginDocument{\\setlist[enumerate,1]{label=Q}}"],
+  ["\\newcommand\\lists{\\setlist[enumerate,1]{label=Q}}"],
+  ["\\begingroup\\setlist[enumerate,1]{label=Q}\\endgroup"],
+])("a label setting TeX may not run where it stands leaves the label unknown (%s)", (setting) => {
+  expect(labels(`\\usepackage{enumitem}\n${setting}`)["--scient-latex-enumerate-label-1"]).toBe(
+    '"\\\\labelenumi "',
+  );
+});
+
+it("a later proved setting of the same reach replaces an unknown one", () => {
+  expect(
+    labels(
+      "\\usepackage{enumitem}\n\\iffalse\\setlist[enumerate,1]{label=Q}\\fi\n\\setlist[enumerate,1]{label=\\alph*)}",
+    )["--scient-latex-enumerate-label-1"],
+  ).toBe('counter(list-item, lower-alpha) ") "');
+});

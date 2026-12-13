@@ -1,3 +1,5 @@
+import { latexDocumentOwnNames } from "./latexDocumentOwnCommands";
+import { latexExamNested } from "./latexExamSettings";
 import { latexDocumentLanguage, latexLanguageDirection } from "./latexLanguage";
 import { latexOptionList } from "./latexOptionList";
 import {
@@ -96,28 +98,23 @@ export function latexListLabelStyle(source: string): Record<string, string> {
   // Only French and Spanish of these change itemize's bullets.
   const standardBullets = !/^(?:french|francais|acadian|canadien|spanish)$/u.test(language.main);
   // enumitem applies global, level, kind and then kind-and-level settings; within each, the
-  // last one wins. A label command the document redefines is its own.
+  // last one wins. A label command the document defines anywhere, however, is its own.
   const labels: Record<ListKind, (string | null)[]> = {
     itemize: [...STANDARD.itemize],
     enumerate: [...STANDARD.enumerate],
   };
+  const own = latexDocumentOwnNames(source);
   const sourceOwned: Record<ListKind, boolean[]> = {
-    itemize: [false, false, false, false],
-    enumerate: [false, false, false, false],
+    itemize: LEVELS.map((level) => own.has(`labelitem${level}`)),
+    enumerate: LEVELS.map((level) =>
+      [`labelenum${level}`, `theenum${level}`, `p@enum${level}`].some((name) => own.has(name)),
+    ),
   };
+  // A setting counts where TeX certainly runs it; one in a group, definition or conditional
+  // leaves the labels it reaches unknown.
+  const nested = latexExamNested(preamble);
   const settings: { rank: number; kinds: string[]; levels: number[]; label: string | null }[] = [];
   for (const command of latexSourceCommands(preamble)) {
-    if (command.depth !== 0) continue;
-    if (command.name === "renewcommand" || command.name === "def") {
-      const named = /^\s*\{?\\(labelitem|labelenum|theenum|p@enum)(i{1,3}|iv)\b/u.exec(
-        preamble.slice(command.to),
-      );
-      if (named) {
-        const kind = named[1] === "labelitem" ? "itemize" : "enumerate";
-        sourceOwned[kind][LEVELS.indexOf(named[2] as (typeof LEVELS)[number])] = true;
-      }
-      continue;
-    }
     const named = /^set(itemize|enumerate)$/u.exec(command.name)?.[1];
     if (command.name !== "setlist" && !named) continue;
     let at = command.to;
@@ -142,7 +139,7 @@ export function latexListLabelStyle(source: string): Record<string, string> {
         kinds,
         levels,
         // label* adds to the parent's label, which Visual does not compose.
-        label: key === "label" ? value : null,
+        label: key === "label" && !command.depth && !nested(command.from) ? value : null,
       });
     }
   }
