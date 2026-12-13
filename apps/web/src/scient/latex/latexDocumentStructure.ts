@@ -1,6 +1,28 @@
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { latexSourceArgument } from "./latexSourceSyntax";
 
+/**
+ * Where TeX reads the next argument from `at`: past spaces, one line end and comments with
+ * their line ends. A blank line is a paragraph break, so reading stops before it.
+ */
+function argumentGap(source: string, at: number): number {
+  let end = at;
+  let lineStart = false;
+  for (;;) {
+    while (source[end] === " " || source[end] === "\t") end++;
+    if (source[end] === "%") {
+      const newline = source.indexOf("\n", end);
+      if (newline < 0) return source.length;
+      end = newline + 1;
+      lineStart = true;
+    } else if (source[end] === "\n" || (source[end] === "\r" && source[end + 1] === "\n")) {
+      if (lineStart) return end;
+      end += source[end] === "\r" ? 2 : 1;
+      lineStart = true;
+    } else return end;
+  }
+}
+
 /** Literal document controls. Ranges always refer to the original source. */
 export function latexDocumentCommand(source: string, from = 0) {
   const generated = latexGeneratedListCommand(source, from);
@@ -14,15 +36,14 @@ export function latexDocumentCommand(source: string, from = 0) {
   let end = from + match[0].length;
   if (name === "appendix" || name === "noaffiliation")
     return { name, from: end, to: end, end, value: "", option: null };
-  while (/\s/u.test(source[end] ?? "")) end++;
+  end = argumentGap(source, end);
   let option: string | null = null;
   if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {
     // `\title[Short]{…}`, authblk's `\author[1]{…}` and `\affil[1]{…}`.
     const argument = latexSourceArgument(source, end, "[", "]");
     if (!argument || /[%\r\n]/u.test(argument.value)) return null;
     option = argument.value;
-    end = argument.end;
-    while (/[\t ]/u.test(source[end] ?? "")) end++;
+    end = argumentGap(source, argument.end);
   }
   if (source[end] !== "{") return null;
   const start = ++end;
@@ -116,6 +137,8 @@ export function latexTitleDeclarationList(source: string) {
   const all: NonNullable<ReturnType<typeof latexDocumentCommand>>[] = [];
   const declarations = new Map<string, NonNullable<ReturnType<typeof latexDocumentCommand>>>();
   const own = latexDocumentOwnNames(source);
+  // A title, author or date declaration Visual cannot read: its field is locked, never absent.
+  const unread = new Set<string>();
   let depth = 0;
   for (let at = 0; at < source.length; at++) {
     if (source[at] === "%") {
@@ -133,10 +156,17 @@ export function latexTitleDeclarationList(source: string) {
         // Repeated declarations are the author's: each one is kept.
         all.push(command);
         at = command.end - 1;
-      } else at++;
+      } else {
+        const name =
+          depth === 0 && !command
+            ? /^\\(title|author|date)(?![A-Za-z@])/u.exec(source.slice(at))
+            : null;
+        if (name && !own.has(name[1]!)) unread.add(name[1]!);
+        at++;
+      }
     }
   }
-  return { last: declarations, all };
+  return { last: declarations, all, unread };
 }
 
 const TITLE_BLOCK_COMMANDS = new Set([

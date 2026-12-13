@@ -3065,7 +3065,7 @@ function frontMatterEntry(
 function titleMetadata(source: string, setupPreamble = "") {
   const begin = findDelimiter(source, "\\begin{document}", 0);
   const preamble = begin < 0 ? source : source.slice(0, begin);
-  const { last: declarations } = latexTitleDeclarationList(
+  const { last: declarations, unread } = latexTitleDeclarationList(
     setupPreamble ? `${setupPreamble}\n${source}` : source,
   );
   const title = declarations.get("title")?.value ?? null;
@@ -3111,9 +3111,13 @@ function titleMetadata(source: string, setupPreamble = "") {
     dateMode,
     frontMatter,
     sourceMeta: {
-      titleEditable: title === null || metadataText(title) !== null,
-      authorEditable: !frontMatter.length && (author === null || metadataText(author) !== null),
-      dateEditable: dateMode !== "explicit" || metadataText(date ?? "") !== null,
+      titleEditable: !unread.has("title") && (title === null || metadataText(title) !== null),
+      authorEditable:
+        !unread.has("author") &&
+        !frontMatter.length &&
+        (author === null || metadataText(author) !== null),
+      dateEditable:
+        !unread.has("date") && (dateMode !== "explicit" || metadataText(date ?? "") !== null),
     },
   };
 }
@@ -10550,7 +10554,15 @@ function updateTitleMetadata(
     return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let changed = source;
-  const declarations = latexTitleDeclarations(source);
+  const { last: declarations, unread } = latexTitleDeclarationList(source);
+  // A declaration Visual cannot read is never absent: writing would add a second one.
+  for (const [name, keys] of [
+    ["title", ["title"]],
+    ["author", ["author", "authorEnabled"]],
+    ["date", ["date", "dateMode"]],
+  ] as const)
+    if (unread.has(name) && keys.some((key) => node.attrs?.[key] !== previous.attrs?.[key]))
+      return null;
   // Text keeps the source spelling of what it leaves unchanged. Lines are
   // text between hard breaks, so editing one line leaves the others and the
   // breaks as written. Null: no exact patch, so the edit is refused.

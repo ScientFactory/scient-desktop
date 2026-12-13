@@ -413,3 +413,37 @@ describe("the document's own commands", () => {
     expect(JSON.stringify(title(declared).attrs?.frontMatter ?? [])).toContain("x@y.org");
   });
 });
+
+describe("split title declarations", () => {
+  const retitle = (doc: JSONContent) => {
+    nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += "X";
+  };
+
+  it("reads the argument after a line end or a comment, as TeX does, and edits it alone", () => {
+    for (const declaration of [
+      "\\title[Short]%\n{Long}",
+      "\\title[Short]\n{Long}",
+      "\\title% keep\n{Long}",
+      "\\title[Short] % keep\n   {Long}",
+    ])
+      bothEndings(declaration, (split) => {
+        const source = document("\\maketitle\nBody.", "amsart", `${split}\n\\author{Jane}`);
+        expect(title(source).attrs?.title, split).toBe("Long");
+        expect(edit(source, retitle), split).toBe(source.replace("{Long}", "{LongX}"));
+      });
+  });
+
+  it("locks a declaration it cannot read and never writes a second one", () => {
+    for (const declaration of [
+      "\\title[Sh%\nort]{Long}",
+      "\\title\n\n{Long}",
+      "\\title[Short]\n\n{Long}",
+    ]) {
+      const source = document("\\maketitle\nBody.", "amsart", `${declaration}\n\\author{Jane}`);
+      expect(title(source).attrs?.sourceMeta?.titleEditable, declaration).toBe(false);
+      expect(edit(source, retitle), declaration).toBeNull();
+    }
+    const date = document("\\maketitle", "article", "\\title{T}\n\\date[x]\n\n{May}");
+    expect(title(date).attrs?.sourceMeta?.dateEditable).toBe(false);
+  });
+});
