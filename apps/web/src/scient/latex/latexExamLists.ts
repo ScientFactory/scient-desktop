@@ -574,6 +574,7 @@ export function latexExamItemFromElement(element: HTMLElement): LatexExamItem | 
  */
 const EXAM_SIGNATURES: ReadonlyMap<string, string> = new Map([
   ["fillin", "oo"],
+  ["answerline", "o"],
   ["half", ""],
   ["droppoints", ""],
   ["uplevel", "m"],

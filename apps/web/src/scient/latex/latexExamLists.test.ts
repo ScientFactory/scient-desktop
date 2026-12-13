@@ -403,6 +403,24 @@ describe("exam questions, parts and choices", () => {
     expectNarrow(source, "Done.", "Finished.");
   });
 
+  it("keeps answer blanks as small pieces in an editable prompt", () => {
+    for (const eol of ["\n", "\r\n"])
+      for (const blank of [
+        "\\answerline[XYZ]",
+        "\\answerline",
+        "\\makebox[2in]{Name}",
+        "\\fillin[XYZ][1in]",
+      ]) {
+        const source = exam(
+          `\\begin{questions}${eol}\\question Alpha ${blank}${eol}\\question Next${eol}\\end{questions}`,
+        ).replaceAll("\n", eol);
+        const projection = expectUnchanged(source);
+        expect(raws(projection.content)).toEqual([]);
+        expect(pieces(projection.content)).toEqual([blank]);
+        expectNarrow(source, "Alpha", "Beta");
+      }
+  });
+
   it("shows points as written and no labels it cannot follow", () => {
     const source = exam(
       SAMPLE,
