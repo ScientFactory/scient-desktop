@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyLatexVisualDocumentChange,
+  isLatexBodyDefinition,
   latexSourcePieceEdit,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
@@ -289,5 +290,43 @@ describe("preamble definitions in a scope", () => {
 `,
     );
     expect(atomRaws(declared)).toEqual([String.raw`\pair{X}{Keep}`]);
+  });
+});
+
+describe("redefined definers", () => {
+  it("never hides a declaration whose definer was redefined", () => {
+    // The review's probe: TeX prints VISIBLE, then After.
+    for (const body of [
+      String.raw`\def\newcommand#1#2{VISIBLE}
+\newcommand{\abc}{Z}
+
+After.`,
+      String.raw`\def\newcommand#1#2{VISIBLE}
+
+\newcommand{\abc}{Z}
+
+After.`,
+    ]) {
+      const projection = projectLatexVisualDocument(document(body, ""));
+      expect(
+        projection.blocks.some((block) => isLatexBodyDefinition(block.node)),
+        body,
+      ).toBe(false);
+      expect(
+        projection.blocks.every((block) => block.node.type === "latexRawBlock"),
+        body,
+      ).toBe(true);
+    }
+    // The same redefinition in the preamble.
+    const preamble = projectLatexVisualDocument(
+      document(
+        String.raw`\newcommand{\abc}{Z}
+
+After.`,
+        String.raw`\def\newcommand#1#2{VISIBLE}
+`,
+      ),
+    );
+    expect(preamble.blocks.some((block) => isLatexBodyDefinition(block.node))).toBe(false);
   });
 });

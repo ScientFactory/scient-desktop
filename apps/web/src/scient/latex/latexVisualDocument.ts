@@ -5756,6 +5756,17 @@ function inertReplacement(
   return true;
 }
 
+// The definers and primitives Visual's reader relies on to read declarations literally.
+const READER_PRIMITIVES = new Set(
+  (
+    "def gdef edef xdef let futurelet global long outer protected newcommand renewcommand " +
+    "providecommand DeclareRobustCommand NewDocumentCommand RenewDocumentCommand " +
+    "ProvideDocumentCommand DeclareDocumentCommand newenvironment renewenvironment catcode " +
+    "makeatletter makeatother relax csname endcsname expandafter noexpand string begingroup " +
+    "endgroup bgroup egroup input include"
+  ).split(" "),
+);
+
 /**
  * A run of literal definitions on lines of its own, whose names Visual never interprets
  * and whose replacements end with their call, changes only later uses of those names.
@@ -5768,6 +5779,9 @@ function bodyDefinitionSpan(
   setup: LatexVisualSetup,
 ): { readonly from: number; readonly to: number; readonly setup: LatexVisualSetup } | null {
   const masked = maskLatexSource(source);
+  // With a definer or a primitive redefined, no declaration reads literally.
+  for (const name of latexPreambleDefinedNames(setup.math.packages.preamble))
+    if (READER_PRIMITIVES.has(name)) return null;
   for (const line of masked.matchAll(/(?:^|\n)([\t ]*)(?=\\(?:newcommand|renewcommand|def)\b)/gu)) {
     const from = line.index + line[0].length;
     const before = source.slice(0, from).replace(/\s+$/u, "");
@@ -5783,6 +5797,7 @@ function bodyDefinitionSpan(
     for (const definition of run.definitions) {
       if (
         visualInterpretsCommand(definition.name) ||
+        READER_PRIMITIVES.has(definition.name) ||
         !inertReplacement(definition.body, setup, commands)
       )
         return null;
