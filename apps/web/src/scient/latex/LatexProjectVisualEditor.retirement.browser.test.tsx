@@ -1198,6 +1198,68 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.sourceError).toBeNull();
   });
 
+  it("lets a clean chapter deleted on disk go and keeps the rest editable", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: a chapter is there, then deleted, then back.
+    const root = tex("Before.\n\n\\input{a}\n\n\\input{b}\n\nAfter.");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("a.tex", { source: "Chapter.\n", revision: "a1" });
+    disk.set("a", { source: "Bare.\n", revision: "x1" });
+    disk.set("b.tex", { source: "Second.\n", revision: "b1" });
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    const changed = async (change: () => void) =>
+      await act(async () => {
+        change();
+        diskChanges.version += 1;
+        for (const listener of diskChanges.listeners) listener();
+      });
+    expect(visual.props?.source).toContain("Chapter.");
+    // Deleted: the next file TeX tries is read; the rest stays editable.
+    await changed(() => disk.delete("a.tex"));
+    expect(visual.props?.source).not.toContain("Chapter.");
+    expect(visual.props?.source).toContain("Bare.");
+    expect(visual.props?.disabled).toBe(false);
+    expect(visual.props?.sourceError).toBeNull();
+    await act(async () => {
+      expect(replaceVisualText(visual.props!.source, "Second.", "Edited.").accepted).toBe(true);
+    });
+    // With no file left, the command stays in place.
+    await changed(() => disk.delete("a"));
+    expect(visual.props?.source).toContain("\\input{a}");
+    expect(visual.props?.disabled).toBe(false);
+    // Back again, it is read again and opens a session of its own.
+    await changed(() => disk.set("a.tex", { source: "Restored.\n", revision: "a2" }));
+    expect(visual.props?.source).toContain("Restored.");
+    await act(async () => {
+      expect(replaceVisualText(visual.props!.source, "Restored.", "Again.").accepted).toBe(true);
+    });
+  });
+
+  it("keeps a deleted chapter's unsaved text", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const root = tex("Before.\n\n\\input{a}\n\nAfter.");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("a.tex", { source: "Chapter.\n", revision: "a1" });
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    await act(async () => {
+      expect(replaceVisualText(visual.props!.source, "Chapter.", "Draft.").accepted).toBe(true);
+    });
+    await act(async () => {
+      disk.delete("a.tex");
+      diskChanges.version += 1;
+      for (const listener of diskChanges.listeners) listener();
+    });
+    expect(visual.props?.source).toContain("Draft.");
+  });
+
   it("reads a package created after the document opened", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

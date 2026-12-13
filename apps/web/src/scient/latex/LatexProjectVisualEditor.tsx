@@ -230,7 +230,9 @@ function ProjectFileSession(props: {
   const selected = path === owner.relativePath;
   const query = useProjectFileQuery(environmentId, cwd, path, !selected);
   const ownsSession = !selected && !props.declarationsOnly && isLatexPreviewFile(path);
-  const target = ownsSession ? { environmentId, cwd, relativePath: path } : null;
+  // A clean file deleted on disk gives up its session; created again, it gets a new one.
+  const [released, setReleased] = useState(false);
+  const target = ownsSession && !released ? { environmentId, cwd, relativePath: path } : null;
   const { lease, snapshot, admissionError, retryAdmission } = useMarkdownPersistenceLease({
     target,
     authoritativeSnapshot: query.authoritativeData,
@@ -257,11 +259,18 @@ function ProjectFileSession(props: {
   }, [change, selected, sessionOpen, ownsSession, refresh, retryAdmission]);
 
   const disk = query.authoritativeData;
+  // Not there, with no unsaved text of a session's own: an include of it stays in place.
+  const gone =
+    !selected &&
+    (query.isMissing === true ||
+      latexReadFoundNothing(query.readError, { cwd, relativePath: path })) &&
+    (snapshot === null || (!snapshot.pending && snapshot.draftSource === snapshot.baselineSource));
   // Too large, read-only, or not a LaTeX file: never written from here, and
   // shown as it is on disk. Text another editor has not saved yet is not part
   // of what this document compiles from or keeps a recovery copy of.
   const sessionless =
-    !selected && (ownsSession ? disk !== null && (disk.truncated || disk.readOnly === true) : true);
+    !selected &&
+    (target !== null ? disk !== null && (disk.truncated || disk.readOnly === true) : true);
   const selectedSource = selected ? sourceLease?.getSnapshot() : undefined;
   const file: VisualProjectFile | null = selected
     ? {
@@ -277,7 +286,7 @@ function ProjectFileSession(props: {
             }
           : {}),
       }
-    : snapshot && lease
+    : snapshot && lease && !gone
       ? {
           contents: snapshot.draftSource,
           revision: snapshot.baselineRevision,
@@ -303,11 +312,13 @@ function ProjectFileSession(props: {
   // read failures stay errors. A declarations file that cannot be read only leaves its
   // declarations unknown.
   const absent =
-    !selected &&
-    snapshot === null &&
-    (query.isMissing === true ||
-      latexReadFoundNothing(query.readError, { cwd, relativePath: path }) ||
-      (props.declarationsOnly && query.error !== null && query.authoritativeData === null));
+    gone ||
+    (!selected &&
+      snapshot === null &&
+      props.declarationsOnly &&
+      query.error !== null &&
+      query.authoritativeData === null);
+  if (ownsSession && released !== gone) setReleased(gone);
   const { pending, failure, reported, update } = props;
   const isPending = snapshot?.pending ?? false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports this file pending state into the parent registry until unmount
@@ -316,7 +327,7 @@ function ProjectFileSession(props: {
     return () => pending(path, false);
   }, [path, isPending, pending]);
   const needsAttention =
-    snapshot !== null && (snapshot.conflict !== null || snapshot.error !== null);
+    snapshot !== null && !gone && (snapshot.conflict !== null || snapshot.error !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports this file save-failure state into the parent registry when attention changes
   useEffect(() => {
     failure(
