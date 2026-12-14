@@ -1,12 +1,13 @@
-import { latexOpensConditional } from "./latexDocumentOwnCommands";
+import { type LatexOwnText, latexConditionalHere } from "./latexOwnText";
 import { maskLatexSource } from "./latexSourceSyntax";
 
 /**
  * The end of the conditional `\if…` at `at` opens, past its `\fi` and the spaces TeX skips
  * after it; null when no `\fi` in `source` closes it or a loop's `\if` stands inside. `own` is
- * the document's own text, which says which names are conditionals.
+ * the document's own text, which says which names are conditionals; one not proved either way
+ * is read as one, so its span stays as written.
  */
-export function latexConditionalEnd(source: string, at: number, own: () => string): number | null {
+export function latexConditionalEnd(source: string, at: number, own: LatexOwnText): number | null {
   const masked = maskLatexSource(source, { literals: true });
   const tokens = /\\([A-Za-z@]+)/gu;
   tokens.lastIndex = at;
@@ -21,7 +22,7 @@ export function latexConditionalEnd(source: string, at: number, own: () => strin
     } else if (name === "fi") {
       if (--depth === 0)
         return after + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(after))![0].length;
-    } else if (latexOpensConditional(name, masked, after, own)) depth++;
+    } else if (latexConditionalHere(name, masked, after, own) !== false) depth++;
   }
   return null;
 }
@@ -32,7 +33,7 @@ export function latexConditionalEnd(source: string, at: number, own: () => strin
  */
 export function latexLeadConditionals(
   lead: string,
-  own: () => string,
+  own: LatexOwnText,
 ): { rest: string; pieces: string[] } | null {
   const masked = maskLatexSource(lead, { literals: true });
   let rest = "";
@@ -40,7 +41,8 @@ export function latexLeadConditionals(
   let cursor = 0;
   for (const word of masked.matchAll(/\\([A-Za-z@]+)/gu)) {
     if (word.index < cursor) continue;
-    if (!latexOpensConditional(word[1]!, masked, word.index + word[0].length, own)) continue;
+    if (latexConditionalHere(word[1]!, masked, word.index + word[0].length, own) === false)
+      continue;
     const end = latexConditionalEnd(lead, word.index, own);
     if (end === null) return null;
     rest += lead.slice(cursor, word.index);

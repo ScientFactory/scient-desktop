@@ -10,7 +10,6 @@ import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
 import {
   latexClassCommand,
   latexDocumentOwnNames,
-  latexOpensConditional,
   latexOwnCommandMayChangeState,
 } from "./latexDocumentOwnCommands";
 import {
@@ -137,6 +136,7 @@ import { latexConditionalEnd, latexLeadConditionals } from "./latexConditionalSp
 import { latexExamBodySettings } from "./latexExamBody";
 import { latexMarkedItemTextMoved } from "./latexMarkedItemText";
 import { latexCanvasItemIndex, latexListItemsBound } from "./latexListBinding";
+import { type LatexOwnText, latexConditionalHere, latexOwnTextOf } from "./latexOwnText";
 import {
   latexExamCommandSignature,
   latexExamItemCommand,
@@ -2039,8 +2039,14 @@ function conditionalPieceAt(
   marks: readonly string[],
 ): InlinePiece | null {
   const call = LATEX_CONTROL_WORD.exec(source.slice(at));
-  const own = setup ? ownText(setup, source) : (documentOwnText ?? (() => source));
-  if (!call || !latexOpensConditional(call[1]!, source, at + call[0].length, own)) return null;
+  const own = setup
+    ? ownText(setup, source)
+    : documentOwn
+      ? ownTextAt(documentOwn.place)
+      : latexOwnTextOf(() => source);
+  // One not proved a conditional here is kept as written too.
+  if (!call || latexConditionalHere(call[1]!, source, at + call[0].length, own) === false)
+    return null;
   const end = latexConditionalEnd(source, at, own);
   return end === null
     ? null
@@ -2272,12 +2278,13 @@ function parseList(
   for (let cursor = 0; cursor < body.length; cursor++) {
     const word =
       scan[cursor] === "\\" ? /^\\([A-Za-z@]+)/u.exec(scan.slice(cursor, cursor + 96)) : null;
-    if (
-      word &&
-      (word[1] === "fi" ||
-        word[1] === "newif" ||
-        latexOpensConditional(word[1]!, body, cursor + word[0].length, own))
-    ) {
+    const opens =
+      word && word[1] !== "fi" && word[1] !== "newif"
+        ? latexConditionalHere(word[1]!, body, cursor + word[0].length, own)
+        : false;
+    // A name declared only here or later is not proved a conditional: the list stays as written.
+    if (opens === "unknown") return null;
+    if (word && (word[1] === "fi" || word[1] === "newif" || opens)) {
       cursor += word[0].length - 1;
       if (word[1] === "fi") conditionals = Math.max(0, conditionals - 1);
       else if (word[1] !== "newif") conditionals++;
@@ -7539,12 +7546,51 @@ function classifyBlock(
   );
 }
 
-// The document's own text, read once for a whole projection: its setup's preamble and its body.
-let documentOwnText: (() => string) | null = null;
+// The document's own text, read once for a whole projection: its setup's preamble and its body;
+// where the projection's source starts in it, and the place of the block being read.
+let documentOwn: {
+  readonly source: string;
+  readonly text: () => string;
+  readonly offset: number;
+  place: number;
+  declarations?: readonly number[];
+  readonly cuts: Map<number, string>;
+} | null = null;
 
-/** The text that says which names the document declares itself, wherever they stand. */
-function ownText(setup: LatexVisualSetup, source: string): () => string {
-  return documentOwnText ?? (() => `${setup.math.packages.preamble}\n${source}`);
+// The statements that can declare a name. One Visual does not list here leaves a later block
+// with the cut of an earlier one: the name then reads as not proved there, never as declared.
+const OWN_DECLARATION =
+  /\\(?:newif|let|[gex]?def|(?:re)?newcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Document|Expandable)Command|(?:re)?newenvironment|(?:New|Renew|Provide|Declare)DocumentEnvironment|newbool|providebool|newtoggle|providetoggle)(?![A-Za-z@])/gu;
+
+/**
+ * The own text as the block at `from` in the projected source sees it: before it, the text up
+ * to the block; cut once for each count of declarations before, so a block after no new
+ * declaration reads what the one before it read.
+ */
+function ownTextAt(from: number): LatexOwnText {
+  const own = documentOwn!;
+  const before = () => {
+    const text = own.text();
+    const at = Math.max(0, Math.min(text.length, own.offset + from));
+    own.declarations ??= Array.from(text.matchAll(OWN_DECLARATION), (match) => match.index);
+    let count = 0;
+    for (let high = own.declarations.length; count < high;) {
+      const middle = (count + high) >> 1;
+      if (own.declarations[middle]! < at) count = middle + 1;
+      else high = middle;
+    }
+    let cut = own.cuts.get(count);
+    if (cut === undefined) own.cuts.set(count, (cut = text.slice(0, at)));
+    return cut;
+  };
+  return { before, all: own.text };
+}
+
+/** The text that says which names the document declares itself, as the block read now sees it. */
+function ownText(setup: LatexVisualSetup, source: string): LatexOwnText {
+  return documentOwn
+    ? ownTextAt(documentOwn.place)
+    : latexOwnTextOf(() => `${setup.math.packages.preamble}\n${source}`);
 }
 
 export function projectLatexVisualDocument(
@@ -7553,15 +7599,25 @@ export function projectLatexVisualDocument(
   root: string | LatexVisualSetup = source,
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
-  if (documentOwnText) return projectWithSettings(source, depth, root, setup);
+  if (documentOwn) return projectWithSettings(source, depth, root, setup);
   let text: string | undefined;
+  const preamble = setup.math.packages.preamble;
   const body = literalSettingsBody(source, typeof root === "string" ? root : null);
-  documentOwnText = () =>
-    (text ??= `${setup.math.packages.preamble}\n${maskLatexSource(body, { literals: true })}`);
+  // The projected source's own part of that body, and where it starts in the source.
+  const end = latexPreambleEnd(source);
+  const sliced = root === source || end < source.length;
+  const part = sliced ? source.length - end : source.length;
+  documentOwn = {
+    source,
+    text: () => (text ??= `${preamble}\n${maskLatexSource(body, { literals: true })}`),
+    offset: preamble.length + 1 + body.length - part - (sliced ? end : 0),
+    place: sliced ? end : 0,
+    cuts: new Map(),
+  };
   try {
     return projectWithSettings(source, depth, root, setup);
   } finally {
-    documentOwnText = null;
+    documentOwn = null;
   }
 }
 
@@ -7641,6 +7697,8 @@ function projectWithSetup(
       cursor = commentEnd(body, cursor);
       continue;
     }
+    // The block read now is where the document's own text is cut for what TeX read before it.
+    if (depth === 0 && documentOwn?.source === source) documentOwn.place = bodyFrom + cursor;
     // Nested structures must retain commands in their own serialization path.
     const entry = dynamicSyntax || depth > 0 ? null : contentsEntry(body, cursor);
     if (entry) {
@@ -8042,7 +8100,9 @@ function projectWithSetup(
     blocks.splice(
       0,
       blocks.length,
-      ...latexExamBodySettings(blocks, setup.exam, ownText(setup, source)),
+      ...latexExamBodySettings(blocks, setup.exam, (from) =>
+        documentOwn?.source === source ? ownTextAt(from) : ownText(setup, source),
+      ),
     );
   return {
     source,

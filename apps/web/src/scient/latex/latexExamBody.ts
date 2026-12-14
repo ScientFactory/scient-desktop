@@ -8,6 +8,7 @@ import {
   latexExamItemOpening,
   latexExamListLabels,
 } from "./latexExamLists";
+import type { LatexOwnText } from "./latexOwnText";
 import { maskLatexSource } from "./latexSourceSyntax";
 
 /** The source text a block that draws no other block runs: its own and its inline pieces'. */
@@ -39,14 +40,13 @@ function shown(
 /**
  * The blocks with each exam solution, list, item and points drawn by the settings in force where
  * it stands, read in source order. What an unproved setting would change is left out: no solution
- * muted, no choice marked, points as written, no labels. `own` is the document's own text, which
- * says which names are conditionals.
+ * muted, no choice marked, points as written, no labels. `ownAt` gives the document's own text
+ * as a block at `from` sees it, which says which names are conditionals there.
  */
-export function latexExamBodySettings<Block extends { readonly node: JSONContent }>(
-  blocks: readonly Block[],
-  exam: LatexExamSetup,
-  own: () => string,
-): Block[] {
+export function latexExamBodySettings<
+  Block extends { readonly node: JSONContent; readonly from: number },
+>(blocks: readonly Block[], exam: LatexExamSetup, ownAt: (from: number) => LatexOwnText): Block[] {
+  let own = ownAt(blocks[0]?.from ?? 0);
   let state: LatexExamSettings = {
     answers: exam.answers,
     pointsAsWritten: !exam.defaultPoints,
@@ -126,6 +126,7 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
       : next;
   };
   return blocks.map((block) => {
+    own = ownAt(block.from);
     const node = visit(block.node, null);
     return node === block.node ? block : { ...block, node };
   });

@@ -1,4 +1,4 @@
-import { latexOpensConditional } from "./latexDocumentOwnCommands";
+import { type LatexOwnText, latexConditionalHere, latexOwnTextOf } from "./latexOwnText";
 import { latexSourceArgument } from "./latexSourceSyntax";
 
 /**
@@ -62,20 +62,25 @@ const DEFINITION =
  * opened before it.
  */
 export function latexExamNested(masked: string, openConditionals = 0): (index: number) => boolean {
-  const { where } = nestedRanges(masked, openConditionals, {}, () => masked);
+  const { where } = nestedRanges(
+    masked,
+    openConditionals,
+    {},
+    latexOwnTextOf(() => masked),
+  );
   return (index) => where(index) !== null;
 }
 
 /**
  * Where each position stands, read in one pass, with the flags in force where `masked` starts;
  * how many conditionals are still open at the end, and the flags then. `own` is the document's
- * own text, which says which names are conditionals.
+ * own text, which says which names are conditionals; one not proved either way may not run.
  */
 function nestedRanges(
   masked: string,
   openConditionals: number,
   flags: Readonly<Record<string, boolean | null>>,
-  own: () => string,
+  own: LatexOwnText,
 ): {
   where: (index: number) => Place;
   open: number;
@@ -130,7 +135,7 @@ function nestedRanges(
       }
     } else if (flag !== undefined && typeof values[flag] === "boolean")
       levels.push({ kind: "flag", from: token.index, runs: values[flag] });
-    else if (latexOpensConditional(name, masked, after, own))
+    else if (latexConditionalHere(name, masked, after, own) !== false)
       levels.push({ kind: "conditional", from: token.index });
   }
   for (const level of levels) close(level, masked.length);
@@ -162,8 +167,8 @@ let trackedCache: { text: string; names: ReadonlySet<string> } | null = null;
  * The `\newif` flags whose value Visual follows: the document sets each only by name, never in
  * a definition (where it counts wherever the definition is used), and never redefines it.
  */
-function trackedFlags(own: () => string): ReadonlySet<string> {
-  const text = own();
+function trackedFlags(own: LatexOwnText): ReadonlySet<string> {
+  const text = own.all();
   if (trackedCache?.text === text) return trackedCache.names;
   const names = new Set<string>();
   for (const declared of text.matchAll(/\\newif\s*\\if([A-Za-z@]+)/gu)) names.add(declared[1]!);
@@ -255,7 +260,7 @@ function definitions(masked: string): Array<{ name: string; from: number; to: nu
 export function latexExamSettingsAfter(
   masked: string,
   start: LatexExamSettings,
-  own: () => string = () => masked,
+  own: LatexOwnText = latexOwnTextOf(() => masked),
 ): LatexExamSettings {
   const open = start.openConditionals ?? 0;
   const nested = nestedRanges(masked, open, start.flags ?? {}, own);

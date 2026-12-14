@@ -263,3 +263,85 @@ function projectSourceWithAnswers(place: "preamble" | "before" | "between" | "gr
         : "";
   return `\\documentclass[answers]{exam}\n${place === "preamble" ? `${setting}\n` : ""}\\begin{document}\n${place === "before" ? `${setting}\n` : ""}${list(between)}\n\n\\begin{questions}\n\\question Again\n\\begin{choices}\n\\CorrectChoice Three\n\\CorrectChoice Three\n\\end{choices}\n\\end{questions}\n\\end{document}\n`;
 }
+
+describe("a flag's declaration in the files TeX reads", () => {
+  // `\ifblank` is etoolbox's test unless the project declares `\newif\ifblank` before it. A
+  // declaration only in this block or later leaves it not proved there.
+  const conditional =
+    "\\begin{enumerate}\n\\item A\n\\ifblank{x}\\item B\\fi\n\\item C\n\\end{enumerate}\n";
+  // As the test, the switch runs: the answer is marked. As a conditional, or not proved, the
+  // switch may not run: nothing is marked.
+  const switched =
+    "\\ifblank{}\\printanswers\\fi\n\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}\n";
+  /** The project's main file's projection, read through its own files. */
+  const project = (entries: Record<string, string>) => {
+    const files = new Map(
+      Object.entries(entries).map(([path, contents]): [string, VisualProjectFile] => [
+        path,
+        { contents, revision: path, truncated: false },
+      ]),
+    );
+    const absent = { has: (path: string) => !files.has(path) };
+    const assembled = assembleVisualProject("main.tex", files, { absent });
+    const context = visualProjectContext("main.tex", assembled, files, { absent });
+    return projectLatexVisualDocument(assembled.source, 0, context.setupSource).content;
+  };
+  /** How many items the list draws; "source" when it stays as written. */
+  const items = (entries: Record<string, string>) => {
+    let count: number | "source" = "source";
+    const walk = (node: JSONContent) => {
+      if (node.type === "orderedList") count = node.content?.length ?? 0;
+      else node.content?.forEach(walk);
+    };
+    walk(project(entries));
+    return count;
+  };
+  /** Whether any choice list or choice marks its answer. */
+  const marked = (entries: Record<string, string>) => {
+    let found = false;
+    const walk = (node: JSONContent) => {
+      if (node.attrs?.latexExamList?.answers || node.attrs?.latexExamHere?.answers) found = true;
+      node.content?.forEach(walk);
+    };
+    walk(project(entries));
+    return found;
+  };
+  const main = (preamble: string, body: string, cls = "article") =>
+    `\\documentclass{${cls}}\n${preamble}\\begin{document}\n${body}\\end{document}\n`;
+
+  it("reads a flag declared in a file the preamble inputs", () => {
+    const declared = { "macros.tex": "\\newif\\ifblank\n" };
+    expect(items({ ...declared, "main.tex": main("\\input{macros}\n", conditional) })).toBe(2);
+    expect(marked({ ...declared, "main.tex": main("\\input{macros}\n", switched, "exam") })).toBe(
+      false,
+    );
+    expect(
+      marked({ "macros.tex": "", "main.tex": main("\\input{macros}\n", switched, "exam") }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["in a chapter before its use: a conditional", "\\input{decl}\n\\input{use}\n", 2, false],
+    ["in a file nothing includes: the test", "\\input{use}\n", null, true],
+    ["in a chapter after its use: not proved", "\\input{use}\n\\input{decl}\n", "source", false],
+  ] as const)("reads a flag declared %s", (_case, body, read, answers) => {
+    const decl = { "decl.tex": "\\newif\\ifblank\n" };
+    if (read !== null)
+      expect(items({ ...decl, "use.tex": conditional, "main.tex": main("", body) })).toBe(read);
+    expect(marked({ ...decl, "use.tex": switched, "main.tex": main("", body, "exam") })).toBe(
+      answers,
+    );
+  });
+
+  it("leaves a flag declared earlier in the same list not proved", () => {
+    const inside = conditional.replace("\\item A\n", "\\item A \\newif\\ifblank\n");
+    expect(items({ "main.tex": main("", inside) })).toBe("source");
+  });
+
+  // The project reviewer's M5 probe, through the project's files.
+  it("marks no answer after a test of a flag the preamble declares", () => {
+    const main = `\\documentclass{exam}\n\\newif\\ifblank\n\\begin{document}\n${switched}\\end{document}\n`;
+    expect(JSON.stringify(project({ "main.tex": main }))).toContain("CorrectChoice");
+    expect(marked({ "main.tex": main })).toBe(false);
+  });
+});
