@@ -183,6 +183,11 @@ import {
   type LatexBeamerHooks,
 } from "./latexBeamer";
 import {
+  latexSliceInsertions,
+  latexWithoutEmptied,
+  latexWithoutSlices,
+} from "./latexWrapperSlices";
+import {
   latexCodeEdit,
   latexKeptEnds,
   latexKeptPairs,
@@ -12543,6 +12548,87 @@ function legacyFontGroup(
   return null;
 }
 
+/**
+ * Text units `prefix`..`-suffix` replaced across wrappers' edges: their slices deleted in place,
+ * a wrapper they emptied removed or kept as the editor shows, the new text at the boundary
+ * whose reparse proves it. Null when no such patch gives the editor's paragraph.
+ */
+function latexSlicedPatch(
+  block: LatexVisualSourceBlock,
+  from: number,
+  to: number,
+  oldUnits: readonly InlineSourceUnit[],
+  nextUnits: readonly JSONContent[],
+  prefix: number,
+  suffix: number,
+): string | null {
+  const keys = nextUnits.map(latexVisualNodeSignature);
+  const removed = oldUnits.slice(prefix, oldUnits.length - suffix);
+  const changed = nextUnits
+    .slice(prefix, keys.length - suffix)
+    .filter((node) => !isLatexEmptyWrapper(node));
+  const contexts = [
+    oldUnits[prefix - 1]?.marks,
+    oldUnits[oldUnits.length - suffix]?.marks,
+    removed[0]?.marks,
+    removed.at(-1)?.marks,
+    [],
+  ].filter((context): context is readonly string[] => !!context);
+  // Spaces left side by side by a deletion print as one, as TeX reads their run.
+  const read = (nodes: readonly JSONContent[]) => {
+    const keys = nodes.map(latexVisualNodeSignature);
+    return keys.filter((key, index) => !(nodes[index]!.text === " " && key === keys[index - 1]));
+  };
+  const shown = read(nextUnits);
+  const proves = (candidate: string) => {
+    const inline = candidate.slice(from, to + candidate.length - block.source.length);
+    return [false, true].some((literal) => {
+      const units = blockInlineSourceUnits(block, inline, from, literal);
+      const written = units && read(units.map((unit) => unit.node));
+      return (
+        written?.length === shown.length && written.every((key, index) => key === shown[index])
+      );
+    });
+  };
+  // A run of spaces at either end may stay: next to a kept one it prints nothing more, and
+  // keeping it deletes fewer bytes.
+  const space = (unit?: InlineSourceUnit) => unit?.node.type === "text" && unit.node.text === " ";
+  const kept = [oldUnits[prefix - 1], oldUnits[oldUnits.length - suffix]];
+  const removals = [
+    ...(removed.length > 1 && space(removed[0]) && space(kept[1]) ? [removed.slice(1)] : []),
+    ...(removed.length > 1 && space(removed.at(-1)) && space(kept[0])
+      ? [removed.slice(0, -1)]
+      : []),
+    removed,
+  ];
+  for (const sliced of removals.flatMap((units) =>
+    latexWithoutEmptied(latexWithoutSlices(block.source, units)),
+  )) {
+    if (!changed.length) {
+      if (proves(sliced.source)) return sliced.source;
+      continue;
+    }
+    for (const at of latexSliceInsertions(sliced))
+      for (const context of contexts) {
+        if (
+          changed.some((node) =>
+            context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
+          )
+        )
+          continue;
+        const inserted = serializeInline(
+          changed.map((node) => ({
+            ...node,
+            marks: (node.marks ?? []).filter((mark) => !context.includes(latexMarkKey(mark))),
+          })),
+        );
+        const candidate = sliced.source.slice(0, at) + inserted + sliced.source.slice(at);
+        if (proves(candidate)) return candidate;
+      }
+  }
+  return null;
+}
+
 function minimallyPatchedBlock(
   block: LatexVisualSourceBlock,
   next: JSONContent,
@@ -12714,17 +12800,24 @@ function minimallyPatchedBlock(
   }
   if (commandPart) onCommandPart?.();
   if (prefix < oldUnits.length - suffix) {
-    // A change across a wrapper's edge rewrites that whole wrapper, with its kept text in it.
     const [first, last] = [prefix, oldUnits.length - suffix - 1].map((index) =>
       latexWrapperKeys(oldUnits[index]!.node),
     );
-    const crossed = [...first!, ...last!].filter(
-      (key) => !first!.includes(key) || !last!.includes(key),
-    );
-    const inside = (unit?: InlineSourceUnit) =>
-      !!unit && latexWrapperKeys(unit.node).some((key) => crossed.includes(key));
-    while (prefix > 0 && inside(oldUnits[prefix - 1])) prefix--;
-    while (suffix > 0 && inside(oldUnits[oldUnits.length - suffix])) suffix--;
+    // An edit across a wrapper's edge deletes each wrapper's selected slice where it stands
+    // and puts what was typed at one command boundary: no other byte is written.
+    // An emptied wrapper's piece goes with exactly its command's bytes, wherever that stands.
+    const removed = oldUnits.slice(prefix, oldUnits.length - suffix);
+    if (
+      [...first!, ...last!].some((key) => !first!.includes(key) || !last!.includes(key)) ||
+      removed.some((unit) => isLatexEmptyWrapper(unit.node))
+    )
+      return latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix);
+    // So do a wrapper's letters deleted, and the wrapper with them when they were all of it.
+    const sliced =
+      first!.length && !stretches && prefix + suffix === keys.length
+        ? latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix)
+        : null;
+    if (sliced !== null) return sliced;
   }
   const oldEnd = oldUnits.length - suffix;
   /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
