@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { JSONContent } from "@tiptap/core";
-import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
+import {
+  latexContinuedNumbering,
+  latexKeyboardLiftChange,
+  latexNestedLiftContent,
+} from "./latexKeyboardLift";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const document = (body: string) =>
@@ -79,6 +83,39 @@ describe("Backspace or Shift-Tab lifting a one-item list", () => {
       expect(kinds(lifted)).toEqual(["paragraph", "paragraph", "paragraph"]);
     }
   });
+});
+
+it("keeps two identical subpart leads distinct when a lift splits the second list", () => {
+  const lead = "\\ifprintanswers\\subpart[5] Hidden\\fi";
+  const subparts = `\\begin{subparts}\n${lead}\n\\subpart A\n\\subpart B\n\\subpart C\n\\end{subparts}`;
+  const source = `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n\\question Q\n\\begin{parts}\n\\part P\n${subparts}\n\\part R\n${subparts}\n\\end{parts}\n\\end{questions}\n\\end{document}\n`;
+  const projection = projectLatexVisualDocument(source);
+  const before = projection.content;
+  const questions = before.content![0]!;
+  const question = questions.content![0]!;
+  const parts = question.content![1]!;
+  const parent = parts.content![1]!;
+  const original = parent.content![1]!;
+  const [a, b, c] = original.content!;
+  // The two halves share the original metadata, as ProseMirror's copy does.
+  const head = { ...original, content: [a!] };
+  const tail = { ...original, content: [c!] };
+  const lifted = { ...b!, content: [...b!.content!, tail] };
+  const split = { ...parent, content: [parent.content![0]!, head] };
+  const changed = { ...parts, content: [parts.content![0]!, split, lifted] };
+  const item = { ...question, content: [question.content![0]!, changed] };
+  const next = { ...before, content: [{ ...questions, content: [item] }] };
+  const saved = applyLatexVisualDocumentChange(
+    source,
+    projection,
+    latexNestedLiftContent(before, next),
+  );
+  expect(saved?.source).toBe(
+    source.replace(
+      `\\part R\n${subparts}`,
+      `\\part R\n${subparts.replace("\\subpart B", "\\end{subparts}\n\\part B\n\n\\begin{subparts}")}`,
+    ),
+  );
 });
 
 describe("Shift-Tab on a middle numbered item", () => {

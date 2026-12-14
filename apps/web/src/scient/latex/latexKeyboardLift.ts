@@ -81,6 +81,54 @@ function liftedChildren(wrapper: JSONContent, lifted: readonly JSONContent[]) {
 }
 
 /**
+ * A nested lift leaves the first items under their parent and puts the rest under the last
+ * lifted item. Both lists copy the original attributes. Before rebinding their source ranges,
+ * the metadata object identifies that exact list, even beside another with identical TeX.
+ */
+export function latexNestedLiftContent(before: JSONContent, next: JSONContent): JSONContent {
+  if (before === next || before.type !== next.type || !before.content || !next.content) return next;
+  const previous = before.content;
+  const content = next.content;
+  const added = content.length - previous.length;
+  if (added < 0) return next;
+  const at = previous.findIndex(
+    (child, i) =>
+      child !== content[i] &&
+      latexVisualNodeSignature(child) !== latexVisualNodeSignature(content[i]!),
+  );
+  if (at < 0) return next;
+  const replace = (parent: JSONContent, index: number, child: JSONContent) => ({
+    ...parent,
+    content: parent.content!.with(index, child),
+  });
+  if (!added) {
+    const child = latexNestedLiftContent(previous[at]!, content[at]!);
+    return child === content[at] ? next : replace(next, at, child);
+  }
+  if (next.type !== "orderedList" && next.type !== "bulletList") return next;
+  const parent = content[at]!;
+  const lifted = content[at + added]!;
+  if (!parent.content?.length) return next;
+  const head = parent.content.at(-1)!;
+  const tail = lifted.content?.at(-1);
+  const original = previous[at]!.content?.[parent.content.length - 1];
+  const owner = original?.attrs?.sourceMeta;
+  if (
+    !owner ||
+    !head.attrs?.latexListLead ||
+    !tail?.attrs?.latexListLead ||
+    head.attrs.sourceMeta !== owner ||
+    tail.attrs.sourceMeta !== owner ||
+    !head.content?.length ||
+    !tail.content?.length ||
+    head.content.length + added + tail.content.length !== original?.content?.length
+  )
+    return next;
+  const rest = { ...tail, attrs: { ...tail.attrs, latexListLead: null } };
+  return replace(next, at + added, replace(lifted, -1, rest));
+}
+
+/**
  * `next` with the numbered items after a keyboard lift out of one top-level numbered list
  * starting where they were, as No list numbers them: Shift-Tab on a middle item copies the
  * list's own start to the items after it.

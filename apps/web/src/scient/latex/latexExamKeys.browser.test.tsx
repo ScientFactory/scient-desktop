@@ -780,6 +780,52 @@ it.each(
   },
 );
 
+it.each(
+  (
+    [
+      ["parts", "\\part", "[5]"],
+      ["choices", "\\choice", ""],
+      ["enumerate", "\\item", ""],
+      ["itemize", "\\item", ""],
+    ] as const
+  ).flatMap(([kind, opener, points]) =>
+    ["{Backspace}", "{Shift>}{Tab}{/Shift}"].map((key) => [kind, key, opener, points] as const),
+  ),
+)("keeps the nested %s lead with A when %s lifts B", async (kind, key, opener, points) => {
+  await using stack = new AsyncDisposableStack();
+  const lead = `\\ifprintanswers${opener}${points} Hidden\\fi`;
+  const list = (body: string) => `\\begin{${kind}}\n${body}\n\\end{${kind}}`;
+  const editor = await mount(
+    stack,
+    exam(`\\question Q\n${list(`${lead}\n${opener} A\n${opener} B\n${opener} C`)}`),
+  );
+  select(editor, position(editor, "B", true));
+  await userEvent.keyboard(key);
+  await vi.waitFor(() => expect(latest).toContain("\\question B"));
+  const expected = (a: string, c: string) =>
+    exam(
+      `\\question Q\n${list(`${lead}\n${opener} ${a}`)}\n\\question B\n\n${list(`${opener} ${c}`)}`,
+    );
+  expect(latest).toBe(expected("A", "C"));
+  for (const word of ["C", "A"]) {
+    select(editor, position(editor, word));
+    await userEvent.keyboard("x");
+    await vi.waitFor(() => expect(latest).toBe(expected(word === "A" ? "Ax" : "A", "Cx")));
+  }
+});
+
+it.each(["A", "C"])("keeps the sole nested lead when lifting %s leaves one list", async (word) => {
+  await using stack = new AsyncDisposableStack();
+  const lead = "\\ifprintanswers\\part[5] Hidden\\fi";
+  const list = (items: string) => `\\begin{parts}\n${lead}\n${items}\n\\end{parts}`;
+  const editor = await mount(stack, exam(`\\question Q\n${list("\\part A\n\\part B\n\\part C")}`));
+  select(editor, position(editor, word, true));
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await vi.waitFor(() => expect(latest).toContain(`\\question ${word}`));
+  expect(latest.split(lead)).toHaveLength(2);
+  expect(latest).toContain(list(word === "A" ? "\\part B\n\\part C" : "\\part A\n\\part B"));
+});
+
 it.each([
   [
     "before the first question",

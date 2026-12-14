@@ -463,7 +463,11 @@ import {
   latexWriteVisualCopy,
 } from "./latexPasteAdmission";
 import { latexRecoveryEdit } from "./latexRecoveryEdit";
-import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
+import {
+  latexContinuedNumbering,
+  latexKeyboardLiftChange,
+  latexNestedLiftContent,
+} from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { latexKeyWithoutComments, latexRepeatsLabel } from "./latexLabelAuthoring";
 import {
@@ -7873,8 +7877,9 @@ function LatexVisualEditorReady(
       // A pending empty paragraph is not written, so neither side carries it.
       const written = (node: ProseMirrorNode) =>
         withoutLatexPendingParagraphs(visualDocumentJson(node), node);
-      const content = written(document);
       const baseline = canvas ? written(canvas) : undefined;
+      const proposed = written(document);
+      const content = before && baseline ? latexNestedLiftContent(baseline, proposed) : proposed;
       // Typing flushed just before a structural key leaves the canvas behind its repair.
       const lagging =
         repair?.snapshotId === currentSnapshot.current.id &&
