@@ -3410,9 +3410,15 @@ function latexKeywordEnvironment(source: string) {
   if (!opening || !closing || !source.endsWith(closing)) return null;
   const inner = source.slice(opening[0].length, source.length - closing.length);
   if (inner.includes(closing) || inner.includes(`\\begin{${opening[1]}}`)) return null;
-  const from = opening[0].length + /^\s*/u.exec(inner)![0].length;
-  const to = opening[0].length + inner.trimEnd().length;
-  return from <= to ? { from, to, value: source.slice(from, to), environment: opening[1]! } : null;
+  // An empty list has an empty field after its opening line; a comment keeps its line end.
+  const lead = /^\s*/u.exec(inner)![0].length;
+  let end = inner.trimEnd().length;
+  if (end === 0) end = /^[\t ]*(?:\r?\n)?/u.exec(inner)![0].length;
+  else if (hasLatexComment(inner.slice(inner.lastIndexOf("\n", end - 1) + 1, end)))
+    end += /^[\t ]*\r?\n/u.exec(inner.slice(end))?.[0].length ?? 0;
+  const from = opening[0].length + Math.min(lead, end);
+  const to = opening[0].length + end;
+  return { from, to, value: source.slice(from, to), environment: opening[1]! };
 }
 
 /** A keyword list or CCS concept drawn as pieces, after one of its text fields changes. */

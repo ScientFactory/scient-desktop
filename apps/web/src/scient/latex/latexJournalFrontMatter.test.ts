@@ -660,6 +660,34 @@ describe("abstract and keyword forms", () => {
     });
   });
 
+  it("clears a keyword environment and fills it again, also after a comment", () => {
+    /** Types `text` into the keyword line's `piece`th piece. */
+    const typeAt = (piece: number, text: string) => (doc: JSONContent) => {
+      const line = nodes(doc).find((node) => node.attrs?.environment === "keywords")!;
+      const pieces = (line.attrs!.pieces as LatexFrontMatterEntry["pieces"]).map((item, index) =>
+        index === piece ? { ...item, text } : item,
+      );
+      line.attrs!.pieces = pieces;
+      line.attrs!.body = pieces.map((item) => item.text).join("");
+    };
+    bothEndings("\\begin{IEEEkeywords}\nfault detection\n\\end{IEEEkeywords}\nBody.", (body) => {
+      const source = document(body, "IEEEtran");
+      const cleared = edit(source, typeAt(0, ""))!;
+      expect(cleared).toBe(source.replace("fault detection", ""));
+      expect(edit(cleared, typeAt(0, "fault detection"))).toBe(source);
+    });
+    bothEndings(
+      "\\begin{frontmatter}\n\\title{T}\n\\begin{keyword}\n%% keywords here\n\n\\end{keyword}\n\\end{frontmatter}\nBody.",
+      (body) => {
+        const source = document(body, "elsarticle");
+        const eol = body.includes("\r\n") ? "\r\n" : "\n";
+        expect(edit(source, typeAt(2, "karst"))).toBe(
+          source.replace(`here${eol}`, `here${eol}karst`),
+        );
+      },
+    );
+  });
+
   it("draws Elsevier and IEEE keyword environments as a keyword line", () => {
     const elsevier = document(
       "\\begin{keyword}\nECG \\sep calibration \\MSC[2020] 92C55 \\sep 68T07\n\\end{keyword}",
