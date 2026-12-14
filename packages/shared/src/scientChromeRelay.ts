@@ -87,17 +87,19 @@ export class ChromeConnection {
 
 // Match Agent's getBaseConfigRoot and Desktop's per-instance ScientAgentDriver roots.
 // Read only the configured registries and only when Chrome discovery is requested.
+export function standaloneChromeRoot(home: string, environment: NodeJS.ProcessEnv) {
+  const assigned = environment.SCIENT_AGENT_ROOT;
+  return assigned && NodePath.isAbsolute(assigned)
+    ? assigned
+    : NodePath.join(home, environment.SCIENT_AGENT_CONFIG_DIR || ".scient-agent");
+}
+
 export async function chromeRegistries(
   home: string,
   environment: NodeJS.ProcessEnv,
   stateDir?: string,
 ) {
-  const assigned = environment.SCIENT_AGENT_ROOT;
-  const root =
-    assigned && NodePath.isAbsolute(assigned)
-      ? assigned
-      : NodePath.join(home, environment.SCIENT_AGENT_CONFIG_DIR || ".scient-agent");
-  const roots = new Set([root]);
+  const roots = new Set([standaloneChromeRoot(home, environment)]);
   if (stateDir) {
     const instances = NodePath.join(stateDir, "scient-agent", "instances");
     const entries = await NodeFSP.readdir(instances, { withFileTypes: true }).catch(() => []);
