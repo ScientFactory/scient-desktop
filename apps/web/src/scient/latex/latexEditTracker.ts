@@ -1,4 +1,4 @@
-import type { JSONContent } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import {
@@ -12,17 +12,119 @@ import {
 import {
   latexKeptThrough,
   withLatexEdit,
+  withLatexFieldEdits,
   type LatexCodeEdit,
   type LatexKeptRuns,
+  type LatexFieldChange,
   type LatexProseEdit,
 } from "./latexEditRanges";
-import { latexVisualNodeSignature } from "./latexVisualDocument";
+import { LatexSourceStep, type LatexSourceHistory } from "./LatexSourceStep";
+import { latexProseEditBase } from "./latexVisualDocument";
 
-/** A code field's change from `base` to `text`, published with the node's new body. */
+/**
+ * A field's change from `base` to `text`, published with the node's new value. A code field's
+ * `same` counts characters of its body. An inline field's, at the attribute path `field`, counts
+ * the units of the content `units` signs, as a prose edit does.
+ */
 export interface LatexFieldEdit {
   readonly base: string;
   readonly text: string;
   readonly same: LatexKeptRuns;
+  readonly field?: readonly (string | number)[];
+  readonly units?: string;
+  /** What the inline field showed after its edit. */
+  readonly content?: readonly JSONContent[];
+}
+
+/** The value at an inline field's attribute path. */
+const fieldValue = (attrs: unknown, field: readonly (string | number)[]) =>
+  field.reduce<unknown>(
+    (value, key) => (value as Record<string | number, unknown> | null)?.[key],
+    attrs,
+  );
+
+const sameField = (a?: readonly (string | number)[], b?: readonly (string | number)[]) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Undo belongs to the document, but the selection before a field edit belongs to the field. */
+export interface LatexFieldHistory {
+  readonly id: string;
+  readonly anchor: number;
+  readonly head: number;
+  readonly appended: boolean;
+}
+
+const fieldHistory = new WeakMap<LatexSourceHistory, LatexFieldHistory>();
+const restoredSelection = new WeakMap<ProseMirrorNode, LatexFieldHistory>();
+
+/** Pair the field's bookmark with the document history step, including across Redo. */
+export function trackLatexFieldHistory(transaction: Transaction, doc: ProseMirrorNode) {
+  const selection = transaction.getMeta("latexFieldSelection") as LatexFieldHistory | undefined;
+  for (const step of transaction.steps) {
+    if (!(step instanceof LatexSourceStep)) continue;
+    if (selection) fieldHistory.set(step.history, selection);
+    if (step.reversed) {
+      const bookmark = fieldHistory.get(step.history);
+      if (bookmark) restoredSelection.set(doc, bookmark);
+    }
+  }
+}
+
+export function latexFieldSelection(doc: ProseMirrorNode, id: string) {
+  const selection = restoredSelection.get(doc);
+  return selection?.id === id ? selection : null;
+}
+
+/**
+ * Sets `attributes` of the node at `pos`, whose inline field at the attribute path `field` now
+ * holds `value`, with the field's edit published: the writer places it exactly.
+ */
+export function latexUpdateFieldAttributes(
+  editor: Editor,
+  pos: number | undefined,
+  attributes: Record<string, unknown>,
+  field: readonly (string | number)[],
+  value: string,
+  change: LatexFieldChange | null,
+  history?: LatexFieldHistory,
+): boolean | "refused" {
+  if (pos === undefined) return false;
+  const tr = editor.state.tr;
+  const node = tr.doc.nodeAt(pos);
+  if (!node) return false;
+  const base = fieldValue(node.attrs, field);
+  tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attributes });
+  if (history) tr.setMeta("latexFieldSelection", history);
+  if (history?.appended) tr.setMeta("appendedTransaction", editor.state.tr);
+  setLatexInlineFieldEdit(tr, pos, field, typeof base === "string" ? base : "", value, change);
+  editor.view.dispatch(tr);
+  if (tr.getMeta("latexWriterRefused")) return "refused";
+  return fieldValue(editor.state.doc.nodeAt(pos)?.attrs, field) === value;
+}
+
+/**
+ * `tr` publishing an inline field's edit (its prose edit, from the field's own transactions) to
+ * the node at `pos`, whose value at `field` it has just set to `text` from `base`.
+ */
+function setLatexInlineFieldEdit(
+  tr: Transaction,
+  pos: number,
+  field: readonly (string | number)[],
+  base: string,
+  text: string,
+  change: LatexFieldChange | null | undefined,
+): Transaction {
+  if (!change) return tr;
+  const published: LatexFieldEdit & { pos: number } = {
+    pos,
+    field,
+    base,
+    text,
+    same: change.edit.same,
+    units: change.edit.base,
+    content: change.content,
+  };
+  return tr.setMeta(LATEX_FIELD_EDIT, published);
 }
 /** Transaction meta for a field's change to the node at `pos`. */
 export const LATEX_FIELD_EDIT = "scientLatexFieldEdit";
@@ -98,16 +200,26 @@ export function latexEditsAfter(
     const field = tr.getMeta(LATEX_FIELD_EDIT) as (LatexFieldEdit & { pos: number }) | undefined;
     const fields = state.fields.flatMap((entry) => {
       const pos = tr.mapping.mapResult(entry.pos, 1);
-      return pos.deleted || pos.pos === field?.pos ? [] : [{ ...entry, pos: pos.pos }];
+      return pos.deleted || (pos.pos === field?.pos && sameField(entry.field, field.field))
+        ? []
+        : [{ ...entry, pos: pos.pos }];
     });
     if (field) {
       // Several publications of one field before its source is accepted add up.
       const earlier = state.fields.find(
-        (entry) => tr.mapping.map(entry.pos, 1) === field.pos && entry.text === field.base,
+        (entry) =>
+          tr.mapping.map(entry.pos, 1) === field.pos &&
+          sameField(entry.field, field.field) &&
+          entry.text === field.base,
       );
       fields.push(
         earlier
-          ? { ...field, base: earlier.base, same: latexKeptThrough(earlier.same, field.same) }
+          ? {
+              ...field,
+              base: earlier.base,
+              ...(earlier.units === undefined ? {} : { units: earlier.units }),
+              same: latexKeptThrough(earlier.same, field.same),
+            }
           : field,
       );
     }
@@ -138,7 +250,7 @@ function unitStarts(block: ProseMirrorNode): Map<number, number> {
 }
 
 const contentSignature = (block: ProseMirrorNode) =>
-  latexVisualNodeSignature({ content: (block.toJSON() as JSONContent).content ?? [] });
+  latexProseEditBase((block.toJSON() as JSONContent).content ?? []);
 
 /** The prose edit of the text block whose content starts at `start`, or null if it has none. */
 function proseEdit(
@@ -213,7 +325,27 @@ export function latexEditedContent(
       const pos = start + offset;
       const original = json.content![index]!;
       let next = original;
-      const field = tracker.fields.find((entry) => entry.pos === pos);
+      const field = tracker.fields.find((entry) => entry.pos === pos && !entry.field);
+      // An inline field's edit goes with the value it made, by the field's attribute path.
+      const inline = tracker.fields.filter(
+        (entry) =>
+          entry.pos === pos &&
+          entry.field &&
+          entry.units !== undefined &&
+          entry.content !== undefined &&
+          fieldValue(child.attrs, entry.field) === entry.text,
+      );
+      if (inline.length)
+        next = withLatexFieldEdits(
+          original,
+          inline.map((entry) => [
+            entry.field!,
+            {
+              edit: { kind: "prose", base: entry.units!, same: entry.same },
+              content: entry.content!,
+            },
+          ]),
+        );
       if (field && child.attrs.body === field.text) {
         const edit: LatexCodeEdit = { kind: "code", base: field.base, same: field.same };
         next = withLatexEdit(original, edit);

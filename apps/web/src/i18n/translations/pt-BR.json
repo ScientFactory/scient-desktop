@@ -25491,7 +25491,6 @@
   "685ba0b6f96cc0b4": "O snapshot do código-fonte não está mais atualizado.",
   "5506b8e183dc88bb": "O código-fonte mudou em outro lugar. Não foi possível salvar esta edição; verifique o código-fonte atual.",
   "66081c74da60fc3d": "Não foi possível mapear este conteúdo para o código-fonte atual. Tente novamente depois de concluir a edição.",
-  "f6967d8eb2cdc9ec": "Seu texto foi mantido no editor. Ainda não foi possível sincronizá-lo com o LaTeX.",
   "2b826a6bb3448572": "Essa estrutura existe apenas no código-fonte. Seu LaTeX não foi alterado.",
   "0cb083bfd4a2c4c9": "O laço editado agora é LaTeX comum. O conteúdo gerado por ele pode ser editado de forma independente.",
   "292f10497ed9e6ca": "Seu texto foi mantido no editor e na cópia de recuperação. O código-fonte mudou antes da conversão.",

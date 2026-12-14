@@ -25841,7 +25841,6 @@
   "685ba0b6f96cc0b4": "Der Quelltext-Snapshot ist nicht mehr aktuell.",
   "5506b8e183dc88bb": "Der Quelltext wurde an anderer Stelle geändert. Diese Bearbeitung konnte nicht gespeichert werden; prüfe den aktuellen Quelltext.",
   "66081c74da60fc3d": "Dieser Inhalt konnte nicht dem aktuellen Quelltext zugeordnet werden. Versuche es erneut, nachdem du die Bearbeitung abgeschlossen hast.",
-  "f6967d8eb2cdc9ec": "Dein Text bleibt im Editor erhalten. Er konnte noch nicht mit LaTeX synchronisiert werden.",
   "2b826a6bb3448572": "Diese Struktur liegt nur im Quelltext vor. Dein LaTeX wurde nicht geändert.",
   "0cb083bfd4a2c4c9": "Die bearbeitete Schleife ist jetzt gewöhnliches LaTeX. Ihr erzeugter Inhalt kann unabhängig bearbeitet werden.",
   "292f10497ed9e6ca": "Dein Text bleibt im Editor und in seiner Wiederherstellungskopie erhalten. Sein Quelltext hat sich vor der Konvertierung geändert.",

@@ -1,8 +1,13 @@
-import type { Mark, Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Fragment, type Mark, type Node as ProseMirrorNode, type Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
-import { isLatexEmptyWrapper, latexEmptyWrapperNode, latexInnermostWrapper } from "./latexBeamer";
+import {
+  isLatexEmptyWrapper,
+  LATEX_WRAPPER_MARK_NAMES,
+  latexEmptyWrapperNode,
+  latexInnermostWrapper,
+} from "./latexBeamer";
 import { latexVisualCopyHtml } from "./latexPasteAdmission";
 
 /**
@@ -19,8 +24,17 @@ type WrapperRun = {
 
 const key = new PluginKey<WrapperRun>("latexWrapperTyping");
 
+/** What a paste or drop did here: not ours to enter, entered, or refused (nothing changed). */
+type LatexWrapperEntry = "none" | "inserted" | "refused";
+
 /** Set on an edit across a wrapper's edge or that empties one: it is checked before it shows. */
 export const LATEX_WRAPPER_EDIT = "latexWrapperEdit";
+
+/**
+ * Set on the deletion a composition starts with: it is typing, written with the text composed,
+ * or taken back with it when that cannot be written.
+ */
+export const LATEX_WRAPPER_COMPOSITION = "latexWrapperComposition";
 
 /** The inline nodes in `from`..`to`, when both are in one text block. */
 function inlineNodes(doc: ProseMirrorNode, from: number, to: number) {
@@ -136,42 +150,64 @@ function pieceAt(doc: ProseMirrorNode, at: number | null): at is number {
 function filled(doc: ProseMirrorNode, at: number) {
   const after = doc.resolve(at + 1).nodeAfter;
   const marks = doc.nodeAt(at)?.marks ?? [];
-  return !!after?.isText && marks.every((mark) => mark.isInSet(after.marks));
+  return (
+    !!after?.isInline &&
+    !isLatexEmptyWrapper(after) &&
+    marks.every((mark) => mark.isInSet(after.marks))
+  );
 }
 
 /**
- * Enters `text` over `from`..`to` as that range deleted (Backspace) and then the text typed at
- * the caret that leaves: it gets the marks a key gets there and the wrapper marks the deleted
- * text shared, filling a wrapper the deletion emptied. Keys, a plain paste and a drop all use
- * it. False when no wrapper is near: the editor enters the text its own way.
+ * Replace as Backspace followed by typing at the resulting caret. Rich content keeps its
+ * admitted marks inside the wrappers that survive the deletion.
  */
 function enterText(
   view: EditorView,
   from: number,
   to: number,
-  text: string,
+  content: string | Fragment,
   names: readonly string[],
-) {
-  if (!view.editable || view.composing) return false;
+  drop = false,
+): LatexWrapperEntry {
+  if (!view.editable || view.composing) return "none";
   const { state } = view;
   const current = key.getState(state);
   const continued = from === to && current?.pos === from ? current : null;
-  if (!continued && !nearWrapper(state.doc, from, to, names)) return false;
+  const dropOnText =
+    drop &&
+    from < to &&
+    state.doc.resolve(from).sameParent(state.doc.resolve(to)) &&
+    inlineNodes(state.doc, from, to).every((node) => node.isText);
+  if (!continued && !dropOnText && !nearWrapper(state.doc, from, to, names)) return "none";
   const tr = state.tr;
   if (from < to) tr.delete(from, to);
   const run = from < to ? leaveWrappers(tr, state.doc, from, to, names) : continued;
   const at = run?.pos ?? tr.mapping.map(from);
-  const marks = withMarks(tr.doc.resolve(at).marks(), run?.marks ?? []);
-  tr.insert(at, state.schema.text(text, marks));
-  let [start, end] = [run?.start ?? at, at + text.length];
+  const caret = tr.doc.resolve(at).marks();
+  const nodes: ProseMirrorNode[] = [];
+  if (typeof content === "string")
+    nodes.push(state.schema.text(content, withMarks(caret, run?.marks ?? [])));
+  else {
+    const wrappers = [
+      ...caret.filter((mark) => names.includes(mark.type.name)),
+      ...(run?.marks ?? []),
+    ];
+    content.forEach((node) => nodes.push(node.mark(withMarks(node.marks, wrappers))));
+  }
+  const inserted = Fragment.from(nodes);
+  tr.insert(at, inserted);
+  let [start, end] = [run?.start ?? at, at + inserted.size];
   if (run?.made != null && pieceAt(tr.doc, run.made) && filled(tr.doc, run.made)) {
     tr.delete(run.made, run.made + 1);
     [start, end] = [start - 1, end - 1];
   }
   const next = run?.marks.length ? { start, pos: end, marks: run.marks, made: null } : null;
   tr.setSelection(TextSelection.create(tr.doc, end)).setMeta(key, next);
+  if (typeof content !== "string")
+    tr.setMeta(LATEX_WRAPPER_EDIT, true).setMeta("uiEvent", drop ? "drop" : "paste");
   view.dispatch(tr.scrollIntoView());
-  return true;
+  // A guard that refused the edit left the document as it was.
+  return view.state.doc === state.doc ? "refused" : "inserted";
 }
 
 /**
@@ -179,7 +215,10 @@ function enterText(
  * a deletion that empties it leaves its empty piece, text entered there goes in it, and the
  * piece the editor made goes when the caret or focus leaves it still empty, in the same undo.
  */
-export function latexWrapperTypingPlugin(names: readonly string[]) {
+export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPER_MARK_NAMES) {
+  // The first browser replacement belongs to the deletion, even after history's delay.
+  let compositionStart: WeakRef<ProseMirrorNode> | null = null;
+  let composing = false;
   return new Plugin<WrapperRun>({
     key,
     state: {
@@ -202,11 +241,20 @@ export function latexWrapperTypingPlugin(names: readonly string[]) {
       // The caret left a wrapper the editor emptied, still empty: exactly its command goes.
       if (before?.made == null || run?.made != null) return null;
       const at = mappedThrough(before.made, transactions);
-      return pieceAt(newState.doc, at) ? newState.tr.delete(at, at + 1).setMeta(key, null) : null;
+      return pieceAt(newState.doc, at)
+        ? newState.tr
+            .delete(at, at + 1)
+            .setMeta(key, null)
+            .setMeta("appendedTransaction", transactions[0])
+        : null;
     },
     filterTransaction(tr, state) {
       if (!tr.docChanged || tr.getMeta(key) !== undefined || tr.getMeta("history$")) return true;
       if (tr.getMeta("addToHistory") === false) return true;
+      if (compositionStart?.deref() === tr.before && (composing || tr.getMeta("composition"))) {
+        tr.setMeta("appendedTransaction", state.tr);
+        compositionStart = null;
+      }
       // Any deletion near a wrapper (a key, a word, a cut) leaves what deleting it as text would.
       const removed = deletion(tr);
       if (removed && nearWrapper(tr.before, removed.from, removed.to, names)) {
@@ -233,22 +281,13 @@ export function latexWrapperTypingPlugin(names: readonly string[]) {
       return true;
     },
     props: {
-      handleTextInput: (view, from, to, text) => enterText(view, from, to, text, names),
-      handleDrop(view, event, _slice, moved) {
-        const data = event.dataTransfer;
-        const text = !moved && data && !data.files.length ? foreignText(data) : null;
-        const place = view.posAtCoords({ left: event.clientX, top: event.clientY });
-        if (!place || !text || /[\r\n]/u.test(text)) return false;
-        if (!enterText(view, place.pos, place.pos, text, names)) return false;
-        event.preventDefault();
-        return true;
-      },
+      handleTextInput: (view, from, to, text) => enterText(view, from, to, text, names) !== "none",
       handleDOMEvents: {
         // A key is typed here before the browser edits the page, which would lose the marks.
         beforeinput(view, event) {
           if (event.inputType !== "insertText" || event.isComposing || !event.data) return false;
           const { from, to } = view.state.selection;
-          if (!enterText(view, from, to, event.data, names)) return false;
+          if (enterText(view, from, to, event.data, names) === "none") return false;
           event.preventDefault();
           return true;
         },
@@ -260,12 +299,21 @@ export function latexWrapperTypingPlugin(names: readonly string[]) {
           const current = key.getState(state);
           const continued = empty && current?.pos === from ? current : null;
           if (!continued && (empty || !nearWrapper(state.doc, from, to, names))) return false;
+          if (!state.doc.resolve(from).sameParent(state.doc.resolve(to))) return false;
           const tr = state.tr;
           if (!empty) tr.delete(from, to);
           const run = empty ? continued : leaveWrappers(tr, state.doc, from, to, names);
           const at = run?.pos ?? tr.mapping.map(from);
           const marks = withMarks(tr.doc.resolve(at).marks(), run?.marks ?? []);
+          tr.setMeta(LATEX_WRAPPER_EDIT, false).setMeta(LATEX_WRAPPER_COMPOSITION, true);
           view.dispatch(tr.setStoredMarks(marks).setMeta(key, run));
+          composing = true;
+          compositionStart =
+            !empty && view.state.doc !== state.doc ? new WeakRef(view.state.doc) : null;
+          return false;
+        },
+        compositionend() {
+          composing = false;
           return false;
         },
         // Focus leaving a wrapper the editor emptied removes its piece, in the edit's undo step.
@@ -287,27 +335,66 @@ function foreignText(data: DataTransfer) {
   if (data.getData("application/x-latex")) return null;
   if (latexVisualCopyHtml(data.getData("text/html"))) return null;
   const copied = data.getData("text/plain");
-  return copied ? copied.replace(/\r?\n$|\r$/u, "") : null;
+  return copied || data.getData("text/html") ? copied.replace(/\r?\n$|\r$/u, "") : null;
+}
+
+/** The wrappers `from`..`to` stands inside: those its text shares, or a caret's both sides. */
+function insideWrappers(doc: ProseMirrorNode, from: number, to: number, names: readonly string[]) {
+  if (from < to) return sharedMarks(inlineNodes(doc, from, to), names);
+  const $at = doc.resolve(from);
+  const sides = [$at.nodeBefore, $at.nodeAfter].filter((node) => node !== null);
+  return sides.length === 2 ? sharedMarks(sides, names) : [];
+}
+
+/** The inline content of a pasted slice that is one text block's, or null. */
+function inlineContent(slice: Slice): Fragment | null {
+  const { content } = slice;
+  if (content.childCount === 1 && content.firstChild!.isTextblock)
+    return content.firstChild!.content;
+  let inline = true;
+  content.forEach((node) => {
+    if (!node.isInline) inline = false;
+  });
+  return inline ? content : null;
 }
 
 /**
- * Pastes plain text from another app where the same text typed would land. A line break in it
- * would split a wrapper the selection is inside, so that paste is refused there.
+ * Pastes another app's content where the same text typed would land: plain text, or the rich
+ * content the editor admitted from its HTML (a link keeps its address). Content that would split
+ * a wrapper the selection is inside, a line break or a second paragraph, is refused there.
  */
 export function pasteInsideLatexWrapper(
   view: EditorView,
-  event: ClipboardEvent,
-  names: readonly string[],
-) {
-  const text = event.clipboardData ? foreignText(event.clipboardData) : null;
-  if (text === null) return false;
-  const { from, to } = view.state.selection;
-  if (!text || /[\r\n]/u.test(text)) {
-    if (!sharedMarks(inlineNodes(view.state.doc, from, to), names).length) return false;
-    event.preventDefault();
-    return true;
+  event: ClipboardEvent | DragEvent,
+  slice: Slice,
+): LatexWrapperEntry {
+  const names = LATEX_WRAPPER_MARK_NAMES;
+  const drop = event instanceof DragEvent;
+  const data = drop ? event.dataTransfer : event.clipboardData;
+  if (!data || data.files.length || (drop && view.dragging)) return "none";
+  const text = foreignText(data);
+  if (text === null) return "none";
+  let { from, to } = view.state.selection;
+  if (drop) {
+    const place = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!place) return "none";
+    // Dropping on a selection replaces it. Elsewhere the selection does not move the drop.
+    if (place.pos < from || place.pos > to) from = to = place.pos;
   }
-  if (!enterText(view, from, to, text, names)) return false;
-  event.preventDefault();
-  return true;
+  const html = !!data.getData("text/html");
+  const inline = html ? inlineContent(slice) : null;
+  // Rich content is entered as admitted; plain text as copied, its spaces at either end too.
+  let plain = true;
+  inline?.forEach((node) => {
+    if (!node.isText || node.marks.length) plain = false;
+  });
+  const rich = inline && !plain ? inline : null;
+  if ((!text && !rich) || /[\r\n]/u.test(text) || (html && !inline)) {
+    if (!insideWrappers(view.state.doc, from, to, names).length) return "none";
+    event.preventDefault();
+    return "refused";
+  }
+  const entered = enterText(view, from, to, rich ?? text, names, drop);
+  if (entered !== "none") event.preventDefault();
+  return entered;
 }

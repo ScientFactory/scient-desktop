@@ -29322,7 +29322,6 @@
   "685ba0b6f96cc0b4": "The source snapshot is no longer current.",
   "5506b8e183dc88bb": "The source changed elsewhere. This edit could not be saved; check the current source.",
   "66081c74da60fc3d": "This content could not be mapped to the current source. Try again after finishing the edit.",
-  "f6967d8eb2cdc9ec": "Your writing is retained in the editor. It could not yet be synchronized to LaTeX.",
   "2b826a6bb3448572": "That structure is source-only. Your LaTeX was not changed.",
   "0cb083bfd4a2c4c9": "The edited loop is now ordinary LaTeX. Its generated content can be edited independently.",
   "292f10497ed9e6ca": "Your writing is retained in the editor and its recovery copy. Its source changed before conversion.",

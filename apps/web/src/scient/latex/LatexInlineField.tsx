@@ -8,7 +8,10 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Extension, Node, type Editor, type Extensions } from "@tiptap/core";
+import { Extension, Node, type Editor, type Extensions, type JSONContent } from "@tiptap/core";
+import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { isLatexEmptyWrapper } from "./latexBeamer";
+import { pasteInsideLatexWrapper } from "./latexWrapperTyping";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
@@ -28,6 +31,15 @@ import { LatexCommandContext } from "./LatexCompletionContext";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { createLatexFieldJournal } from "./latexFieldJournal";
+import { latexProseEdit, type LatexFieldChange } from "./latexEditRanges";
+import {
+  latexEditedContent,
+  latexEditsAccepted,
+  latexEditsAfter,
+  type LatexEditTracker,
+  type LatexFieldHistory,
+  latexFieldSelection,
+} from "./latexEditTracker";
 import { isSourceOwnedTyping } from "./visualTyping";
 import { LatexStructuredSelection } from "./latexStructuredSelection";
 import { latexAdmittedHtml, latexPastedTables } from "./latexPasteAdmission";
@@ -38,6 +50,18 @@ import {
   clearLatexEditingTarget,
   LatexInlineOwnerContext,
 } from "./latexEditingTarget";
+
+/** The field's paragraph, carrying where `tracker`'s edits changed it when that is known. */
+function editedParagraph(tracker: LatexEditTracker | null, doc: ProseMirrorNode) {
+  return latexEditedContent(tracker, doc, doc.toJSON() as JSONContent).content?.[0];
+}
+
+/** What `paragraph` shows and where its edit changed it, when that is known. */
+function fieldChange(paragraph: JSONContent | undefined): LatexFieldChange | null {
+  if (!paragraph) return null;
+  const edit = latexProseEdit(paragraph);
+  return edit ? { edit, content: paragraph.content ?? [] } : null;
+}
 
 const inlineDocument = (source: string) => ({
   type: "doc",
@@ -66,7 +90,12 @@ export function LatexInlineField(props: {
   draftKey?: string | undefined;
   extensions: Extensions;
   onFocus: () => void;
-  onChange: (source: string) => boolean;
+  /** `change` is what the field shows and where its edit changed it: the writer places it. */
+  onChange: (
+    source: string,
+    change: LatexFieldChange | null,
+    history?: LatexFieldHistory,
+  ) => boolean | "refused";
   onTab: (direction: -1 | 1) => void;
   onExit: (direction: -1 | 1) => void;
   /** An extra delete press in an empty field removes what owns it, such as a caption. */
@@ -92,7 +121,10 @@ export function LatexInlineField(props: {
   const id = useId();
   const [initialSource] = useState(() => restoredLatexFieldDraft(props.draftKey, props.source));
   const pending = useRef<string | null>(initialSource === props.source ? null : initialSource);
-  // Typed input the writer could not place: it stays on screen and finishing fails.
+  // Where the edits since the field's source was accepted changed it, and the edit of `pending`.
+  const edits = useRef<LatexEditTracker | null>(null);
+  const pendingEdit = useRef<LatexFieldChange | null>(null);
+  // Input composed that the writer cannot place yet: it is checked again when composition ends.
   const unwritten = useRef(false);
   // The whitespace the shown source hid at its edges; spaces typed since are text.
   const hidden = useRef(latexInlineFieldEdges(initialSource));
@@ -115,14 +147,25 @@ export function LatexInlineField(props: {
     if (source === null) return true;
     journal();
     if (innerEditor.current?.view.composing) return false;
-    if (current.current.disabled || !current.current.onChange(source)) return false;
+    if (current.current.disabled) return false;
+    const outcome = current.current.onChange(source, pendingEdit.current);
+    // Failed publication stays recoverable. Only a writer refusal invalidates the edit.
+    if (outcome !== true) {
+      if (outcome === "refused" && innerEditor.current) refuseFieldEdit(innerEditor.current);
+      return false;
+    }
     acknowledged.current = source;
     pending.current = null;
+    pendingEdit.current = null;
+    const field = innerEditor.current;
+    if (field && !field.isDestroyed) edits.current = latexEditsAccepted(field.state.doc);
     reportDraft(id, false);
     journal();
     return true;
   };
   const flushCell = useRef<() => boolean>(() => true);
+  // The document a guarded edit was accepted with: the field's edits count from it.
+  const accepted = useRef<ProseMirrorNode | null>(null);
   // The editor keeps its first configuration; these forward to the latest field state.
   const readField = useStableCallback(() => current.current);
   const readCompletionContext = useStableCallback(() => completionContext.current);
@@ -131,19 +174,45 @@ export function LatexInlineField(props: {
     if (current.current.disabled) return false;
     if (isSourceOwnedTyping(transaction, () => true)) return true;
     if (!flushCell.current()) return false;
-    const paragraph = transaction.doc.toJSON().content?.[0];
+    const paragraph = editedParagraph(
+      latexEditsAfter(edits.current, [transaction]),
+      transaction.doc,
+    );
     const source = paragraph
       ? patchLatexInlineSource(acknowledged.current, paragraph, hidden.current)
       : "";
+    const selection = innerEditor.current?.state.selection;
+    const history = selection && {
+      id,
+      anchor: selection.anchor,
+      head: selection.head,
+      appended: !!transaction.getMeta("appendedTransaction"),
+    };
+    const content = source == null ? null : latexTableInlineContent(source);
     // Formatting and embedded objects must pass the owning table's
     // source check. Ordinary typing uses the coalesced task instead.
     if (
       source == null ||
-      latexTableInlineContent(source) === null ||
-      !current.current.onChange(source)
-    )
+      !content ||
+      current.current.onChange(source, fieldChange(paragraph), history) !== true
+    ) {
+      notice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
       return false;
+    }
+    // The schema sorts marks by kind. Only the saved source knows which wrapper is inner.
+    const pieces = content.filter(isLatexEmptyWrapper);
+    if (pieces.length) {
+      let index = 0;
+      transaction.doc.firstChild?.forEach((node, offset) => {
+        if (!isLatexEmptyWrapper(node)) return;
+        const argument = pieces[index]?.attrs?.argument;
+        index += 1;
+        if (typeof argument === "string" && node.attrs.argument !== argument)
+          transaction.setNodeAttribute(offset + 1, "argument", argument);
+      });
+    }
     acknowledged.current = source;
+    accepted.current = transaction.doc;
     return true;
   });
   const handleFieldKeyDown = useStableCallback((view: EditorView, event: KeyboardEvent) => {
@@ -201,12 +270,21 @@ export function LatexInlineField(props: {
     return false;
   });
   // A table pasted into a cell or caption is refused, as where no table stands in the document.
-  const handleFieldPaste = useStableCallback((view: EditorView, event: ClipboardEvent) => {
-    if (latexPastedTables(view, event.clipboardData, false) === null) return false;
-    event.preventDefault();
-    notice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
-    return true;
-  });
+  // Text over a wrapper's goes in as typing it would, as in the document.
+  const handleFieldPaste = useStableCallback(
+    (view: EditorView, event: ClipboardEvent | DragEvent, slice: Slice) => {
+      const data = event instanceof DragEvent ? event.dataTransfer : event.clipboardData;
+      const entered =
+        latexPastedTables(view, data, false) === null
+          ? pasteInsideLatexWrapper(view, event, slice)
+          : "refused";
+      if (entered === "none") return false;
+      event.preventDefault();
+      if (entered === "refused")
+        notice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return true;
+    },
+  );
   const handleFieldFocus = useStableCallback((field: Editor) => {
     activateLatexEditingTarget(current.current.owner, field);
     current.current.onFocus();
@@ -221,18 +299,57 @@ export function LatexInlineField(props: {
     )
       clearLatexEditingTarget(current.current.owner, field);
   });
+  // What the source holds, shown again: the selection stays where it can.
+  const showSource = useStableCallback(
+    (field: Editor, source: string, bookmark?: LatexFieldHistory | null) => {
+      const { anchor, head } = bookmark ?? field.state.selection;
+      const marks = field.state.storedMarks;
+      whileAdopting(adopting, () =>
+        field.commands.setContent(inlineDocument(source), { emitUpdate: false }),
+      );
+      hidden.current = latexInlineFieldEdges(source);
+      const size = field.state.doc.content.size - 1;
+      field.view.dispatch(
+        field.state.tr
+          .setSelection(
+            TextSelection.between(
+              field.state.doc.resolve(Math.min(anchor, size)),
+              field.state.doc.resolve(Math.min(head, size)),
+            ),
+          )
+          .setStoredMarks(anchor === head ? marks : null),
+      );
+    },
+  );
+  // An edit the writer refuses is taken back, in the same task: nothing stays unsaved on screen.
+  const refuseFieldEdit = (field: Editor) => {
+    unwritten.current = false;
+    pending.current = null;
+    pendingEdit.current = null;
+    publication.cancel();
+    reportDraft(id, false);
+    journal();
+    notice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+    queueMicrotask(() => {
+      if (!field.isDestroyed && !field.view.composing) showSource(field, acknowledged.current);
+    });
+  };
   const handleFieldUpdate = useStableCallback((field: Editor) => {
-    const paragraph = field.getJSON().content?.[0];
+    // A guarded transaction already wrote its exact patch during admission.
+    if (edits.current?.base === field.state.doc) return;
+    const paragraph = editedParagraph(edits.current, field.state.doc);
     // Only the edited bytes change; the cell's other source keeps its spelling.
     const source = paragraph
       ? patchLatexInlineSource(acknowledged.current, paragraph, hidden.current)
       : "";
     unwritten.current = source === null || source === undefined;
     if (unwritten.current) {
-      reportDraft(id, true);
+      if (!field.view.composing) refuseFieldEdit(field);
+      else reportDraft(id, true);
       return;
     }
     pending.current = source === acknowledged.current ? null : source;
+    pendingEdit.current = pending.current === null ? null : fieldChange(paragraph);
     reportDraft(id, pending.current !== null);
     publication.schedule(() => flushCell.current());
     cancelJournal.current?.();
@@ -297,11 +414,33 @@ export function LatexInlineField(props: {
         class: "scient-latex-inline-field-content",
       },
       handleKeyDown: (view, event) => handleFieldKeyDown(view, event),
-      handlePaste: (view, event) => handleFieldPaste(view, event),
+      handlePaste: (view, event, slice) => handleFieldPaste(view, event, slice),
+      handleDrop: (view, event, slice, moved) => !moved && handleFieldPaste(view, event, slice),
+      handleDOMEvents: {
+        // Composed input the writer could not place yet is checked once composition ends.
+        compositionend: () => {
+          publication.schedule(() => {
+            const field = innerEditor.current;
+            if (field && !field.isDestroyed) {
+              if (unwritten.current) handleFieldUpdate(field);
+              else flushCell.current();
+            }
+          });
+          return false;
+        },
+      },
       transformPastedHTML: latexAdmittedHtml,
     },
     onFocus: ({ editor: field }) => handleFieldFocus(field),
     onBlur: ({ editor: field, event }) => handleFieldBlur(field, event),
+    onTransaction: ({ editor: field, transaction, appendedTransactions }) => {
+      if (adopting.current) edits.current = latexEditsAccepted(field.state.doc);
+      // An edit the guard accepted is the source's: the edits count from its document.
+      else if (accepted.current === transaction.doc)
+        edits.current = latexEditsAfter(latexEditsAccepted(transaction.doc), appendedTransactions);
+      else edits.current = latexEditsAfter(edits.current, [transaction, ...appendedTransactions]);
+      accepted.current = null;
+    },
     onUpdate: ({ editor: field }) => handleFieldUpdate(field),
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the editor and flush callback for imperative handlers to read
@@ -321,29 +460,14 @@ export function LatexInlineField(props: {
       queueMicrotask(() => {
         if (cancelled || editor.isDestroyed || pending.current !== null || unwritten.current)
           return;
-        const { from, to, anchor, head } = editor.state.selection;
-        const marks = editor.state.storedMarks;
-        whileAdopting(adopting, () =>
-          editor.commands.setContent(inlineDocument(props.source), { emitUpdate: false }),
-        );
-        hidden.current = latexInlineFieldEdges(props.source);
-        editor.view.dispatch(
-          editor.state.tr
-            .setSelection(
-              TextSelection.between(
-                editor.state.doc.resolve(Math.min(anchor, editor.state.doc.content.size - 1)),
-                editor.state.doc.resolve(Math.min(head, editor.state.doc.content.size - 1)),
-              ),
-            )
-            .setStoredMarks(from === to ? marks : null),
-        );
+        showSource(editor, props.source, latexFieldSelection(props.owner.state.doc, id));
         acknowledged.current = props.source;
       });
       return () => {
         cancelled = true;
       };
     }
-  }, [editor, props.source, props.disabled, props.label, props.cell]);
+  }, [editor, props.source, props.disabled, props.label, props.cell, props.owner, id, showSource]);
   // Listeners belong to one editor; the journal and task they reach are this field's.
   const listenToField = useEffectEvent((..._changes: readonly unknown[]) => {
     if (!editor) return;
@@ -351,6 +475,7 @@ export function LatexInlineField(props: {
     const replace = (event: Event) => {
       if (!(event instanceof CustomEvent) || typeof event.detail !== "string") return;
       pending.current = null;
+      pendingEdit.current = null;
       unwritten.current = false;
       publication.cancel();
       cancelJournal.current?.();

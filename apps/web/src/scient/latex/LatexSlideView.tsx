@@ -252,6 +252,8 @@ export const LatexBeamerMark = Mark.create({
         "data-latex-beamer": String(mark.attrs.command),
         "data-latex-beamer-prefix": String(mark.attrs.prefix),
         "data-latex-beamer-suffix": String(mark.attrs.suffix),
+        // Read back with the mark: two equal wrappers stay two.
+        ...(mark.attrs.run ? { run: String(mark.attrs.run) } : {}),
       },
       0,
     ];

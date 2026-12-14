@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { renameLatexLabel } from "./latexLabelAuthoring";
+import { withLatexFieldEdits } from "./latexEditRanges";
 import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
 import {
   applyLatexVisualDocumentChange,
@@ -12,6 +13,7 @@ import {
   latexInlineCommandSource,
   latexReferenceRetargetable,
   latexSourceEditKeepsLocks,
+  latexProseEditBase,
   latexTableInlineContent,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
@@ -1549,12 +1551,29 @@ describe("figures whose caption has maths, references or citations", () => {
 
   it("keeps a caption edit that leaves it without formatting or maths", () => {
     // Deleting the maths, or every letter, turns a rich caption into a plain one; both
-    // readings must still compare equal, or an emptied caption can never be removed. The
-    // field's bytes are written as sent: only the maths goes, both spaces stay.
+    // readings must still compare equal, or an emptied caption can never be removed. Where the
+    // field's edit is known it is written there: only the maths goes, both spaces stay.
     const source = document(
       "\\begin{figure}\\includegraphics{f}\\caption[short]{Rate $x$ end.}\\label{a}\\end{figure}",
       graphicx,
     );
+    const edited = {
+      edit: {
+        kind: "prose" as const,
+        base: latexProseEditBase(latexTableInlineContent("Rate $x$ end.")!),
+        same: [
+          [0, 0, 5],
+          [6, 5, 5],
+        ] as const,
+      },
+      content: [{ type: "text", text: "Rate  end." }],
+    };
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption = "Rate  end.";
+        Object.assign(node, withLatexFieldEdits(node, [[["caption"], edited]]));
+      }),
+    ).toBe(source.replace("Rate $x$ end.", "Rate  end."));
     expect(
       edit(source, (node) => {
         node.attrs!.caption = "Rate  end.";

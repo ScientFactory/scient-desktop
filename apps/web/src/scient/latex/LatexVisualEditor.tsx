@@ -319,8 +319,12 @@ import { LatexInputPriority } from "./latexInputPriority";
 import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
 import { visualDocumentJson } from "./visualDocumentJson";
 import { latexWrapperTypingPlugin, pasteInsideLatexWrapper } from "./latexWrapperTyping";
+import type { LatexFieldChange } from "./latexEditRanges";
 import {
   LATEX_FIELD_EDIT,
+  latexUpdateFieldAttributes,
+  trackLatexFieldHistory,
+  type LatexFieldHistory,
   latexEditedContent,
   latexEditsAccepted,
   latexEditsAfter,
@@ -2315,17 +2319,24 @@ function LatexInlineCommandView({
                 extensions={inlineFieldExtensions}
                 disabled={!editable || !footnoteEditable}
                 onFocus={() => setTextEditing(true)}
-                onChange={(value) => {
+                onChange={(value, edit, history) => {
                   const position = getPos();
                   if (!editable || typeof position !== "number") return false;
                   const current = editor.state.doc.nodeAt(position);
                   if (current?.type !== node.type || current.attrs.name !== "footnote")
                     return false;
                   // Refused when the note's text cannot change exactly; the field keeps its value.
-                  const raw = latexFootnoteSource(String(current.attrs.raw ?? ""), value);
-                  if (raw === null) return false;
-                  updateAttributes({ argument: value, raw });
-                  return editor.state.doc.nodeAt(position)?.attrs.argument === value;
+                  const raw = latexFootnoteSource(String(current.attrs.raw ?? ""), value, edit);
+                  if (raw === null) return "refused";
+                  return latexUpdateFieldAttributes(
+                    editor,
+                    position,
+                    { argument: value, raw },
+                    ["argument"],
+                    value,
+                    edit,
+                    history,
+                  );
                 }}
                 onTab={leaveFootnote}
                 onExit={leaveFootnote}
@@ -3628,15 +3639,29 @@ function LatexRichPreviewView({
     });
     focusField(index + 1, "label");
   };
-  const updateCell = (rowIndex: number, cellIndex: number, value: string) => {
-    if (!editorEditable || !tableEditable) return;
+  const updateCell = (
+    rowIndex: number,
+    cellIndex: number,
+    value: string,
+    edit: LatexFieldChange | null = null,
+    history?: LatexFieldHistory,
+  ) => {
+    if (!editorEditable || !tableEditable) return false;
     const position = getPos();
     const currentNode = typeof position === "number" ? editor.state.doc.nodeAt(position) : null;
-    if (!currentNode || currentNode.type !== node.type) return;
+    if (!currentNode || currentNode.type !== node.type) return false;
     const nextRows = (currentNode.attrs.rows as string[][]).map((row) => [...row]);
-    if (!nextRows[rowIndex] || cellIndex >= nextRows[rowIndex]!.length) return;
+    if (!nextRows[rowIndex] || cellIndex >= nextRows[rowIndex]!.length) return false;
     nextRows[rowIndex]![cellIndex] = value;
-    updateAttributes({ rows: nextRows });
+    return latexUpdateFieldAttributes(
+      editor,
+      position,
+      { rows: nextRows },
+      ["rows", rowIndex, cellIndex],
+      value,
+      edit,
+      history,
+    );
   };
   const updateTableStructure = (attributes: Record<string, unknown>) => {
     if (!editorEditable || !tableStructureEditable) return false;
@@ -4262,16 +4287,21 @@ function LatexRichPreviewView({
                       disabled={!editorEditable}
                       draftKey={fieldDraft(`bibitem:${key}`)}
                       onFocus={() => setDescriptionItem(index)}
-                      onChange={(value) => {
+                      onChange={(value, edit, history) => {
                         const position = getPos();
                         if (!editorEditable || typeof position !== "number") return false;
-                        updateAttributes({
-                          items: items.map((entry, at) =>
-                            at === index ? { ...entry, body: value } : entry,
-                          ),
-                        });
-                        return (
-                          editor.state.doc.nodeAt(position)?.attrs.items?.[index]?.body === value
+                        return latexUpdateFieldAttributes(
+                          editor,
+                          position,
+                          {
+                            items: items.map((entry, at) =>
+                              at === index ? { ...entry, body: value } : entry,
+                            ),
+                          },
+                          ["items", index, "body"],
+                          value,
+                          edit,
+                          history,
                         );
                       }}
                       onTab={(direction) => {
@@ -4751,13 +4781,16 @@ function LatexRichPreviewView({
               disabled={!figureEditable}
               draftKey={fieldDraft("caption")}
               onFocus={() => setCaptionEditing(true)}
-              onChange={(value) => {
-                updateAttributes({ caption: value });
+              onChange={(value, edit, history) => {
                 const position = getPos();
-                // Refused when the caption cannot change exactly; the field keeps its value.
-                return (
-                  typeof position === "number" &&
-                  editor.state.doc.nodeAt(position)?.attrs.caption === value
+                return latexUpdateFieldAttributes(
+                  editor,
+                  position,
+                  { caption: value },
+                  ["caption"],
+                  value,
+                  edit,
+                  history,
                 );
               }}
               onRemoveEmpty={removeEmptyCaption}
@@ -5354,15 +5387,8 @@ function LatexRichPreviewView({
                             disabled={!editorEditable}
                             draftKey={fieldDraft(`cell:${key}:${cellKey}`)}
                             onFocus={() => setSelectedCell({ row: rowIndex, column: cellIndex })}
-                            onChange={(value) => {
-                              updateCell(rowIndex, cellIndex, value);
-                              const position = getPos();
-                              return (
-                                typeof position === "number" &&
-                                editor.state.doc.nodeAt(position)?.attrs.rows?.[rowIndex]?.[
-                                  cellIndex
-                                ] === value
-                              );
+                            onChange={(value, edit, history) => {
+                              return updateCell(rowIndex, cellIndex, value, edit, history);
                             }}
                             onTab={(direction) => {
                               const current = tableCells.findIndex(
@@ -6603,11 +6629,10 @@ const LatexColor = Mark.create({
  * Typing over text wholly inside a colour or overlay wrapper keeps it inside: the wrappers do not
  * extend to typing at their end, so the replacement of their last letter would fall out.
  */
-const LATEX_WRAPPER_MARKS = ["latexColor", "latexBackground", LatexBeamerMark.name];
 const LatexWrapperTyping = Extension.create({
   name: "latexWrapperTyping",
   priority: 1001,
-  addProseMirrorPlugins: () => [latexWrapperTypingPlugin(LATEX_WRAPPER_MARKS)],
+  addProseMirrorPlugins: () => [latexWrapperTypingPlugin()],
 });
 
 // TeX's typewriter family can contain bold, accents and other text styling.
@@ -7913,6 +7938,36 @@ function LatexVisualEditorReady(
     },
   );
 
+  // Recovered typing not yet written: a refusal parks it rather than dropping it.
+  const recoveryUnpublished = useRef(false);
+  /**
+   * Typing the writer refused is taken back: the view returns to what the source holds, after
+   * the transaction being filtered or applied, in the same task. Nothing stays unsaved on screen.
+   */
+  const refuseTyping = useStableCallback(() => {
+    cancelTyping.current?.();
+    cancelConversion.current?.();
+    cancelTyping.current = cancelConversion.current = null;
+    if (recoveryUnpublished.current) setRecovery(parkUninstalledTypingDraft(props.draftKey));
+    recoveryUnpublished.current = false;
+    const revert = () => {
+      pendingTyping.current = null;
+      pendingTypingEvents.current = [];
+      queuedSourceHistory.current = [];
+      accepted.current = null;
+    };
+    revert();
+    discardOwnTyping();
+    reportDraft("ordinary-text", false);
+    setUnsynced(false);
+    setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+    queueMicrotask(() => {
+      const editor = editorRef.current;
+      if (!editor || editor.isDestroyed || editor.view.composing) return;
+      revert();
+      installProjection(projection.current, true);
+    });
+  });
   const handleUpdate = useStableCallback(
     (
       doc: ProseMirrorNode,
@@ -7954,13 +8009,12 @@ function LatexVisualEditorReady(
       }
       accepted.current = null;
       if (changed === null) {
-        if (retainLiveText) setUnsynced(true);
-        setNotice(
-          retainLiveText
-            ? gt`Your writing is retained in the editor. It could not yet be synchronized to LaTeX.`
-            : gt`That structure is source-only. Your LaTeX was not changed.`,
-        );
-        if (!retainLiveText) installProjection(projection.current, true);
+        if (retainLiveText) {
+          refuseTyping();
+          return false;
+        }
+        setNotice(gt`That structure is source-only. Your LaTeX was not changed.`);
+        installProjection(projection.current, true);
         return false;
       }
       if (!changed.edit.patches.length && !changed.edit.root?.patches.length) {
@@ -8021,8 +8075,10 @@ function LatexVisualEditorReady(
         !handleUpdateRef.current(previous.doc, true, previous.ranges) ||
         !flushSourceEditRef.current()
       ) {
-        retainOwnTyping(base, doc);
-        reportDraft("ordinary-text", true);
+        if (pendingTyping.current) {
+          retainOwnTyping(base, doc);
+          reportDraft("ordinary-text", true);
+        }
         return false;
       }
       pendingTypingEvents.current.shift();
@@ -8031,11 +8087,14 @@ function LatexVisualEditorReady(
         editRanges.current = previous.since;
     }
     if (!handleUpdateRef.current(doc, true) || !flushSourceEditRef.current()) {
-      retainOwnTyping(base, doc);
-      reportDraft("ordinary-text", true);
+      if (pendingTyping.current) {
+        retainOwnTyping(base, doc);
+        reportDraft("ordinary-text", true);
+      }
       return false;
     }
     pendingTyping.current = null;
+    recoveryUnpublished.current = false;
     reportDraft("ordinary-text", false);
     // Transfer recovery to the validated source before removing the raw draft.
     if (flushVisualDraft(props.draftKey)) discardOwnTyping(doc);
@@ -8143,6 +8202,12 @@ function LatexVisualEditorReady(
               editBlocked.current
             )
               return;
+            // The writer refused it: the main thread's check takes it back, as for every edit.
+            if (result?.kind === "change" && result.snapshotId === snapshot.id && !result.change) {
+              finish();
+              if (result.notices.length) setNotice(result.notices.join(" "));
+              return;
+            }
             if (
               result?.kind !== "change" ||
               result.snapshotId !== snapshot.id ||
@@ -8247,7 +8312,11 @@ function LatexVisualEditorReady(
           undoDepth(previousState) !== undoDepth(nextState)
         ) {
           const previous = pendingTyping.current;
-          if (!flushTypingRef.current() && pendingTypingEvents.current.at(-1)?.doc !== previous)
+          if (
+            !flushTypingRef.current() &&
+            pendingTyping.current === previous &&
+            pendingTypingEvents.current.at(-1)?.doc !== previous
+          )
             pendingTypingEvents.current.push(
               latexEditsQueued(pendingTypingEvents.current, editRanges.current, previous),
             );
@@ -8446,6 +8515,8 @@ function LatexVisualEditorReady(
       editRanges.current = latexEditsAccepted(transaction.doc);
       return true;
     }
+    // Distinguish a conversion refusal from a valid edit the source owner cannot yet accept.
+    if (!edit) transaction.setMeta("latexWriterRefused", true);
     const outcome = edit ? acceptSourceEdit(edit, snapshot) : null;
     const supported = outcome?.accepted === true;
     if (outcome?.accepted && edit) {
@@ -8772,7 +8843,11 @@ function LatexVisualEditorReady(
           event.preventDefault();
           return true;
         }
-        if (pasteInsideLatexWrapper(view, event, LATEX_WRAPPER_MARKS)) return true;
+        // Over a wrapper's text, a paste is typing; what would split the wrapper is refused.
+        const entered = pasteInsideLatexWrapper(view, event, slice);
+        if (entered === "refused")
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+        if (entered !== "none") return true;
         const editor = editorRef.current;
         const payload =
           event.clipboardData?.getData("text/plain") ||
@@ -8837,7 +8912,7 @@ function LatexVisualEditorReady(
             .run();
         return insertVisualMath(editor, pasted.display, pasted.attributes.tex, pasted.attributes);
       },
-      handleDrop(view, event, _slice, moved) {
+      handleDrop(view, event, slice, moved) {
         const items = view.dragging && view.editable ? selectedItems(view.state) : null;
         const dropAt = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
         if (items && dropAt !== undefined) {
@@ -8852,6 +8927,12 @@ function LatexVisualEditorReady(
           event.preventDefault();
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
           return true;
+        }
+        if (!moved && view.editable && !view.dragging) {
+          const entered = pasteInsideLatexWrapper(view, event, slice);
+          if (entered === "refused")
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          if (entered !== "none") return true;
         }
         if (!view.editable || !event.dataTransfer?.types.includes("Files")) return false;
         const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
@@ -8954,6 +9035,7 @@ function LatexVisualEditorReady(
       if (transaction.getMeta("uiEvent") !== "cut") lastCut.current = null;
     },
     onTransaction: ({ transaction, appendedTransactions, editor: updated }) => {
+      trackLatexFieldHistory(transaction, updated.state.doc);
       // Loading builds the accepted projection.
       editRanges.current = isLatexVisualLoading(transaction)
         ? latexEditsAccepted(updated.state.doc)
@@ -9201,6 +9283,7 @@ function LatexVisualEditorReady(
       applying.current = true;
       editor.view.dispatch(transaction);
       ownTyping.current = typingRecovery.identity;
+      recoveryUnpublished.current = true;
       queueTyping(editor.state.doc);
     });
     applying.current = false;

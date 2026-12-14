@@ -123,6 +123,37 @@ function latexEdit(node: JSONContent, kind: LatexEdit["kind"]): LatexEdit | null
     : null;
 }
 
+/** What an inline field showed after its edit, and where in it the edit changed it. */
+export interface LatexFieldChange {
+  readonly edit: LatexProseEdit;
+  readonly content: readonly JSONContent[];
+}
+
+/** `node` carrying the changes its inline fields published, each by its attribute path. */
+export function withLatexFieldEdits(
+  node: JSONContent,
+  changes: readonly (readonly [readonly (string | number)[], LatexFieldChange])[],
+): JSONContent {
+  return {
+    ...node,
+    latexFieldEdits: Object.fromEntries(
+      changes.map(([field, change]) => [JSON.stringify(field), change]),
+    ),
+  };
+}
+
+/** The change the inline field of `node` at the attribute path `field` published, if any. */
+export function latexFieldChange(
+  node: JSONContent,
+  field: readonly (string | number)[],
+): LatexFieldChange | null {
+  const changes = (node as { latexFieldEdits?: Record<string, Partial<LatexFieldChange>> })
+    .latexFieldEdits;
+  const change = changes?.[JSON.stringify(field)];
+  const edit = change?.edit ? latexProseEdit({ latexEdit: change.edit } as JSONContent) : null;
+  return edit && Array.isArray(change?.content) ? { edit, content: change.content } : null;
+}
+
 /** The prose edit `node` carries, if it is well formed. */
 export const latexProseEdit = (node: JSONContent) =>
   latexEdit(node, "prose") as LatexProseEdit | null;

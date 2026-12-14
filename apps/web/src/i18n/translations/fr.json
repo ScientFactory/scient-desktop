@@ -25519,7 +25519,6 @@
   "685ba0b6f96cc0b4": "L’instantané de la source n’est plus à jour.",
   "5506b8e183dc88bb": "La source a été modifiée ailleurs. Cette modification n’a pas pu être enregistrée ; vérifiez la source actuelle.",
   "66081c74da60fc3d": "Ce contenu n’a pas pu être associé à la source actuelle. Réessayez après avoir terminé la modification.",
-  "f6967d8eb2cdc9ec": "Votre texte est conservé dans l’éditeur. Il n’a pas encore pu être synchronisé avec LaTeX.",
   "2b826a6bb3448572": "Cette structure est propre à la source. Votre LaTeX n’a pas été modifié.",
   "0cb083bfd4a2c4c9": "La boucle modifiée est désormais du LaTeX ordinaire. Son contenu généré peut être modifié indépendamment.",
   "292f10497ed9e6ca": "Votre texte est conservé dans l’éditeur et dans sa copie de récupération. Sa source a changé avant la conversion.",

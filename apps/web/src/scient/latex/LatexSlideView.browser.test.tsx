@@ -5,18 +5,23 @@ import { useState, type ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page } from "vitest/browser";
+import { DOMParser as ProseMirrorDOMParser, DOMSerializer, Fragment } from "@tiptap/pm/model";
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { clearVisualDraft } from "./visualDrafts";
+import { LATEX_WRAPPER_MARK_NAMES } from "./latexBeamer";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import "~/index.css";
 import "./scient-latex.css";
 import { userEvent } from "vitest/browser";
 
 let source = "";
-// Each mount gets its own draft: a refused edit keeps a recovery copy of the writing.
+// What the editor's finish callback returns: false while an edit is unsaved.
+let finishEditing: (() => boolean) | null = null;
+// Each mount gets its own draft key.
 let mounts = 0;
 let draftKey = "beamer-slides-review";
 async function _cleanupFixture0(_fixture: _Fixture) {
@@ -47,6 +52,9 @@ async function mount(_fixture: _Fixture, input: string) {
         disabled={false}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
+        registerFinishEditing={(finish) => {
+          finishEditing = finish;
+        }}
         onEdit={(request) => {
           const result = owner.edit(request);
           if (result.accepted) {
@@ -173,7 +181,7 @@ it("shows frames as slide cards with editable titles and moves between them by k
 });
 
 /** The document range of `text` inside the first textblock whose text contains it. */
-function textRange(editor: Editor, text: string): { from: number; to: number } {
+function textRange(editor: Editor, text: string, occurrence = 0): { from: number; to: number } {
   let range: { from: number; to: number } | null = null;
   editor.state.doc.descendants((node, position) => {
     if (range || !node.isTextblock) return !range;
@@ -184,7 +192,8 @@ function textRange(editor: Editor, text: string): { from: number; to: number } {
       for (let index = 0; index < part.length; index++) offsets.push(position + 1 + offset + index);
       value += part;
     });
-    const at = value.indexOf(text);
+    let at = value.indexOf(text);
+    for (let n = 0; at >= 0 && n < occurrence; n++) at = value.indexOf(text, at + text.length);
     if (at >= 0) range = { from: offsets[at]!, to: offsets[at + text.length - 1]! + 1 };
     return false;
   });
@@ -211,6 +220,15 @@ async function refusesEdit(input: string, refused: (editor: Editor) => Promise<v
   await refused(editor);
   await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
   expect(source).toBe(input);
+  // Refusal leaves no draft, even if the edit first appeared as deferred typing.
+  await expect.poll(() => showsSource(editor)).toBe(true);
+  expect(finishEditing?.()).toBe(true);
+}
+
+/** Whether the editor shows what the source holds, and nothing it could not save. */
+function showsSource(editor: Editor) {
+  const shown = editor.schema.nodeFromJSON(projectLatexVisualDocument(source).content);
+  return editor.state.doc.eq(shown);
 }
 const refusesOverlayEdit = (refused: (editor: Editor) => Promise<void>) =>
   refusesEdit(overlayInput, refused);
@@ -221,11 +239,18 @@ async function press(editor: Editor, keys: string) {
   await userEvent.keyboard(keys);
 }
 
-it("refuses typing over a wrapper", () =>
-  refusesOverlayEdit(async (editor) => {
-    editor.chain().focus().setTextSelection(textRange(editor, "Before AB")).run();
+it("replaces a selected wrapper and its leading text, but refuses to take a pause with it", async () => {
+  await refusesOverlayEdit(async (editor) => {
+    await select(editor, textRange(editor, "\uFFFC B XYZ"));
     await press(editor, "X");
-  }));
+  });
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const editor = await mount(_fixture, overlayInput);
+  await select(editor, textRange(editor, "Before AB"));
+  await press(editor, "X");
+  await expect.poll(() => source).toBe(overlayInput.replace("Before   \\only<2>{AB}", "X"));
+});
 
 it("refuses Enter inside a wrapper, which would write it twice", () =>
   refusesOverlayEdit(async (editor) => {
@@ -741,6 +766,8 @@ it("pastes text with a line ending inside the wrapper or refuses it", async () =
       expect(event.defaultPrevented).toBe(true);
       expect(editor.state.doc.eq(before)).toBe(true);
       expect(source).toBe(input);
+      await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
+      expect(finishEditing?.()).toBe(true);
       continue;
     }
     await expect
@@ -950,51 +977,438 @@ it("undoes an emptied wrapper's removal on blur with the deletion", async () => 
   }
 });
 
-// Re-check R35 as written: a field writes the bytes it proved once. Deleting a coloured word
-// between runs of spaces leaves both runs.
-it("keeps both runs of spaces around a word deleted in a field", async () => {
-  const body = "Here   \\textcolor{red}{AX}   tail";
-  for (const [input, open] of [
-    [
-      article(`Before\\footnote{${body}} after.`),
-      async () => {
-        // What Insert › Footnote asks a note: open its text field.
-        document
-          .querySelector("[data-prose-command]")!
-          .dispatchEvent(new Event("scient-latex-edit-footnote-text"));
-      },
-    ],
-    [
-      article(`\\begin{tabular}{l}\n${body}\n\\end{tabular}`),
-      async () => {
-        await userEvent.click(page.elementLocator(document.querySelector("[data-table-cell]")!));
-      },
-    ],
-    [
+/** The three inline fields an edit can be made in, each around `body`, and how to open it. */
+const FIELDS = [
+  {
+    name: "note",
+    make: (body: string) => article(`Before\\footnote{${body}} after.`),
+    open: async () => {
+      // What Insert › Footnote asks a note: open its text field.
+      document
+        .querySelector("[data-prose-command]")!
+        .dispatchEvent(new Event("scient-latex-edit-footnote-text"));
+    },
+  },
+  {
+    name: "cell",
+    make: (body: string) => article(`\\begin{tabular}{l}\n${body}\n\\end{tabular}`),
+    open: async () => {
+      await userEvent.click(page.elementLocator(document.querySelector("[data-table-cell]")!));
+    },
+  },
+  {
+    name: "caption",
+    make: (body: string) =>
       article(`\\begin{figure}\\includegraphics{f}\\caption{${body}}\\end{figure}`).replace(
         "\\usepackage{xcolor}",
         "\\usepackage{xcolor}\n\\usepackage{graphicx}",
       ),
-      async () => {
-        await userEvent.click(page.getByRole("textbox", { name: "Figure caption" }));
-      },
-    ],
+    open: async () => {
+      await userEvent.click(page.getByRole("textbox", { name: "Figure caption" }));
+    },
+  },
+] as const;
+
+/** Opens `field` in the mounted document and returns its editor, focused. */
+async function openField(editor: Editor, field: (typeof FIELDS)[number]) {
+  await field.open();
+  await expect
+    .poll(() => {
+      const active = document.activeElement?.closest(".ProseMirror");
+      return !!active && active !== editor.view.dom;
+    })
+    .toBe(true);
+  return (document.activeElement!.closest(".ProseMirror") as HTMLElement & { editor: Editor })
+    .editor;
+}
+
+// Re-check R35 as written: a field writes the bytes it proved once. Deleting a coloured word
+// between runs of spaces leaves both runs.
+it("keeps both runs of spaces around a word deleted in a field", async () => {
+  const body = "Here   \\textcolor{red}{AX}   tail";
+  for (const field of FIELDS) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = field.make(body);
+    const editor = await mount(_fixture, input);
+    const inner = await openField(editor, field);
+    inner.chain().focus().setTextSelection(textRange(inner, "AX")).run();
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard("{ArrowRight}");
+    await expect
+      .poll(() => source, { message: field.name })
+      .toBe(input.replace(body, "Here      tail"));
+  }
+});
+
+// Re-check R45 as written: a field edit is written where the field's transaction made it, as a
+// document edit is. Repeated text and repeated wrappers keep the occurrence that was edited.
+it("deletes the occurrence a field edit selected among repeated text and wrappers", async () => {
+  const text = "A AX  AX    AX Z \\emph{end}";
+  const deleted = [
+    "A AX    AX Z \\emph{end}",
+    "A AX  AX Z \\emph{end}",
+    "A AX  AX    Z \\emph{end}",
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    for (const field of FIELDS)
+      for (const [index, saved] of deleted.entries()) {
+        await using _fixture = _createFixture();
+        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+        const input = field.make(text).replace(/\n/gu, eol);
+        const editor = await mount(_fixture, input);
+        const inner = await openField(editor, field);
+        inner
+          .chain()
+          .focus()
+          .setTextSelection(textRange(inner, "AX ", index))
+          .run();
+        await userEvent.keyboard("{Backspace}");
+        await userEvent.keyboard("{Escape}");
+        await expect
+          .poll(() => source, { message: `${field.name} ${index}` })
+          .toBe(input.replace(text, saved));
+        expect(finishEditing?.(), field.name).toBe(true);
+      }
+    for (const wrapper of ["\\textcolor", "\\colorbox"])
+      for (const field of FIELDS) {
+        const body = `A ${wrapper}{red}{AX}  ${wrapper} {red}  {BX}   Z`;
+        await using _fixture = _createFixture();
+        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+        const input = field.make(body).replace(/\n/gu, eol);
+        const editor = await mount(_fixture, input);
+        const inner = await openField(editor, field);
+        inner.chain().focus().setTextSelection(textRange(inner, "AX")).run();
+        await userEvent.keyboard("{Backspace}");
+        await userEvent.keyboard("{ArrowRight}");
+        await expect
+          .poll(() => source, { message: `${field.name} ${wrapper}` })
+          .toBe(input.replace(body, `A   ${wrapper} {red}  {BX}   Z`));
+        expect(finishEditing?.(), field.name).toBe(true);
+      }
+  }
+});
+
+// Re-check R42 as written: in a field, a paste over a selection is typing, as in the document.
+it("pastes over a selection across a wrapper's edge in a field as typing does", async () => {
+  const body = "Before \\colorbox{red}{High} after";
+  for (const field of FIELDS)
+    for (const enter of ["W", "PASTE"] as const) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const input = field.make(body);
+      const editor = await mount(_fixture, input);
+      const inner = await openField(editor, field);
+      const word = textRange(inner, "h a");
+      inner
+        .chain()
+        .focus()
+        .setTextSelection({ from: word.from, to: word.from + 2 })
+        .run();
+      if (enter === "PASTE") pastePlain(inner, "W");
+      else await userEvent.keyboard("W");
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .poll(() => source, { message: `${field.name} ${enter}` })
+        .toBe(input.replace(body, "Before \\colorbox{red}{Hig}Wafter"));
+    }
+});
+
+/** Drops plain text from another app at `at`, a document position. */
+function dropPlain(editor: Editor, at: number, text: string) {
+  const place = editor.view.coordsAtPos(at);
+  const data = new DataTransfer();
+  data.setData("text/plain", text);
+  editor.view.dom.dispatchEvent(
+    new DragEvent("drop", {
+      dataTransfer: data,
+      clientX: place.left + 1,
+      clientY: (place.top + place.bottom) / 2,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+// Re-check R42 as written: text dropped on the selection replaces it; elsewhere it goes at
+// the point.
+it("replaces the selection with text dropped on it, and inserts it elsewhere", async () => {
+  const input = overlayDeck("Before \\colorbox{red}{High} after");
+  for (const [selected, offset, saved] of [
+    ["h a", 1, "{Hig}Wafter"],
+    ["High", 2, "{W} after"],
+    ["Before", null, "{High} Wafter"],
+    ["after", 2, "{High} W"],
   ] as const) {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const editor = await mount(_fixture, input);
-    await open();
+    const word = textRange(editor, selected);
+    const range = selected === "h a" ? { from: word.from, to: word.from + 2 } : word;
+    await select(editor, range);
+    dropPlain(editor, offset === null ? textRange(editor, "after").from : range.from + offset, "W");
     await expect
-      .poll(() => document.activeElement?.closest(".ProseMirror") !== editor.view.dom)
-      .toBe(true);
-    const field = (
-      document.activeElement!.closest(".ProseMirror") as HTMLElement & { editor: Editor }
-    ).editor;
-    field.chain().focus().setTextSelection(textRange(field, "AX")).run();
-    await userEvent.keyboard("{Backspace}");
-    await userEvent.keyboard("{ArrowRight}");
-    await expect.poll(() => source, { message: input }).toBe(input.replace(body, "Here      tail"));
+      .poll(() => source, { message: selected })
+      .toBe(input.replace("{High} after", saved));
   }
+});
+
+// Re-check R42 and the prose re-check's finding 3: a paste over a wrapper's text is never
+// consumed silently. Two lines are refused with the notice; a link keeps its address.
+it("refuses a multi-line paste inside a wrapper and keeps a pasted link's address", async () => {
+  const input = article("A \\textcolor{red}{OLD} tail.").replace(
+    "\\usepackage{xcolor}",
+    "\\usepackage{xcolor}\n\\usepackage{hyperref}",
+  );
+  for (const [kind, data] of [
+    ["plain", { "text/plain": "one\ntwo" }],
+    ["paragraphs", { "text/plain": "one\n\ntwo", "text/html": "<p>one</p><p>two</p>" }],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const editor = await mount(_fixture, input);
+    await select(editor, textRange(editor, "OLD"));
+    const transfer = new DataTransfer();
+    for (const [type, value] of Object.entries(data)) transfer.setData(type, value);
+    editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
+    );
+    await expect.poll(() => _fixture.host.textContent ?? "", { message: kind }).toMatch(REFUSED);
+    expect(source, kind).toBe(input);
+    expect(showsSource(editor), kind).toBe(true);
+    expect(finishEditing?.()).toBe(true);
+  }
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const editor = await mount(_fixture, input);
+  await select(editor, textRange(editor, "OLD"));
+  const transfer = new DataTransfer();
+  transfer.setData("text/plain", "Report");
+  transfer.setData(
+    "text/html",
+    '<a data-pm-slice="1 1 []" href="https://example.org/r">Report</a>',
+  );
+  editor.view.dom.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
+  );
+  await expect
+    .poll(() => source)
+    .toBe(input.replace("OLD", "\\href{https://example.org/r}{Report}"));
+  expect(finishEditing?.()).toBe(true);
+});
+
+// Re-check R41 as written: each wrapper the page draws is read back with its occurrence, so two
+// equal ones stay two through an edit the browser makes. Every mark with a number is covered.
+it("reads every numbered wrapper back from the page with its number", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const editor = await mount(
+    _fixture,
+    overlayDeck(
+      "\\alert{a} \\alert{b} \\only<2>{c} \\only<2>{d} \\textcolor{red}{e} \\textcolor{red}{f} \\colorbox{red}{g} \\colorbox{red}{h}",
+    ),
+  );
+  const { schema } = editor;
+  const seen = new Set<string>();
+  editor.state.doc.descendants((node) => {
+    for (const mark of node.marks) {
+      if (!mark.attrs.run) continue;
+      seen.add(mark.type.name);
+      const dom = DOMSerializer.fromSchema(schema).serializeFragment(
+        Fragment.from(schema.text("x", [mark])),
+      );
+      const holder = document.createElement("div");
+      holder.append(dom);
+      const read = ProseMirrorDOMParser.fromSchema(schema).parse(holder).firstChild?.firstChild;
+      expect(read?.marks.find((item) => item.type === mark.type)?.attrs, mark.type.name).toEqual(
+        mark.attrs,
+      );
+    }
+  });
+  expect([...seen].sort()).toEqual([...LATEX_WRAPPER_MARK_NAMES].sort());
+});
+
+// Re-check R41 as written: composition over two equal overlay commands saves what typing does,
+// and the deletion it starts with is written with the composed text.
+it("composes over the second of two equal overlay commands as typing does", async () => {
+  for (const eol of ["\n", "\r\n"])
+    for (const command of ["\\alert", "\\only<2>"])
+      for (const [name, entry] of Object.entries(ENTRIES)) {
+        await using _fixture = _createFixture();
+        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+        const input = overlayDeck(`See ${command}{one} and ${command}{two} now.`).replace(
+          /\n/gu,
+          eol,
+        );
+        const editor = await mount(_fixture, input);
+        const word = textRange(editor, "o now");
+        await select(editor, { from: word.from, to: word.from + 2 });
+        await entry.enter(editor);
+        await expect
+          .poll(() => source, { message: command + name })
+          .toBe(input.replace("{two} now.", `{tw}${entry.text}now.`));
+        await expect.poll(() => showsSource(editor)).toBe(true);
+        expect(finishEditing?.()).toBe(true);
+      }
+});
+
+// Re-check R44 as written: a selection across emphasis nested in bold deletes each command's
+// selected letters where they stand, by every way of entering text, on both line endings.
+it("replaces a selection across nested emphasis inside the commands it crosses", async () => {
+  for (const eol of ["\n", "\r\n"])
+    for (const make of [article, overlayDeck])
+      for (const steps of [["W"], ["PASTE"], ["{Backspace}", "W"]]) {
+        await using _fixture = _createFixture();
+        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+        const input = make("Before \\textbf{one \\emph{High} two} after").replace(/\n/gu, eol);
+        const editor = await mount(_fixture, input);
+        await select(editor, textRange(editor, "h t"));
+        for (const step of steps)
+          if (step === "PASTE") pastePlain(editor, "W");
+          else await userEvent.keyboard(step);
+        await expect
+          .poll(() => source, { message: steps.join("") + JSON.stringify(eol) })
+          .toBe(input.replace("{High} two}", "{HigW}wo}"));
+        await expect.poll(() => showsSource(editor)).toBe(true);
+        expect(finishEditing?.()).toBe(true);
+      }
+});
+
+// Re-check R43 as written: a selection that takes a whole reveal is the person's own deletion;
+// the commands it did not touch keep their protection.
+it("replaces a selection that consumes a whole reveal or alert", async () => {
+  for (const eol of ["\n", "\r\n"])
+    for (const [body, selected, saved] of [
+      ["A \\only<2>{AX} and \\only<2>{YB} after", "AX and Y", "A W\\only<2>{B} after"],
+      ["A \\alert{AX} and \\alert{YB} after", "AX a", "A Wnd \\alert{YB} after"],
+      ["A \\pause \\alert{AX} and B", "AX and", "A \\pause W B"],
+    ] as const) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const input = overlayDeck(body).replace(/\n/gu, eol);
+      const editor = await mount(_fixture, input);
+      await select(editor, textRange(editor, selected));
+      await userEvent.keyboard("W");
+      await expect
+        .poll(() => source, { message: body + JSON.stringify(eol) })
+        .toBe(input.replace(body, saved));
+    }
+});
+
+it("retains an emptied final single cell with or without an authored row ending", async () => {
+  for (const end of ["", "\\\\"]) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const body = "\\textcolor{red}{AX}";
+    const field = FIELDS[1];
+    const input = field.make(body + end);
+    const editor = await mount(_fixture, input);
+    const inner = await openField(editor, field);
+    await select(inner, textRange(inner, "AX"));
+    await userEvent.keyboard("{Backspace}");
+    await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+    inner.view.dom.blur();
+    await expect.poll(() => source).toBe(field.make("\\\\"));
+    expect(_fixture.host.querySelectorAll("[data-table-cell]")).toHaveLength(1);
+    expect(finishEditing?.()).toBe(true);
+  }
+});
+
+it("undoes a field wrapper cleared then left after the history delay, restoring its selection", async () => {
+  for (const field of FIELDS)
+    for (const standalone of [false, true]) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const command = "\\textcolor{red}{AX}";
+      const end = field === FIELDS[1] && standalone ? " & B" : "";
+      const body = standalone ? command + end : `A ${command} Z`;
+      const input = field.make(body).replace("{l}", end ? "{ll}" : "{l}");
+      const editor = await mount(_fixture, input);
+      const inner = await openField(editor, field);
+      const range = textRange(inner, "AX");
+      await select(inner, range);
+      await userEvent.keyboard("{Backspace}");
+      await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+      vi.setSystemTime(Date.now() + 840);
+      try {
+        inner.view.dom.blur();
+        await expect.poll(() => source, { message: field.name }).toBe(input.replace(command, ""));
+        expect(editor.commands.undo()).toBe(true);
+        await expect.poll(() => source, { message: field.name }).toBe(input);
+        expect(inner.isDestroyed, field.name).toBe(false);
+        await expect
+          .poll(() => inner.state.selection.toJSON(), { message: field.name })
+          .toEqual({ type: "text", anchor: range.from, head: range.to });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+});
+
+it("takes back a field edit the table writer refuses", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = FIELDS[1].make("3.0").replace("{l}", "{S}").replace("{xcolor}", "{xcolor,siunitx}");
+  const editor = await mount(_fixture, input);
+  const inner = await openField(editor, FIELDS[1]);
+  await select(inner, textRange(inner, "3.0").to);
+  await userEvent.keyboard(".");
+  await expect.poll(() => _fixture.host.textContent ?? "").toMatch(REFUSED);
+  await expect.poll(() => inner.state.doc.textContent).toBe("3.0");
+  expect(source).toBe(input);
+  expect(finishEditing?.()).toBe(true);
+});
+
+it("takes back refused deferred typing and the deletion that began a refused composition", async () => {
+  for (const composing of [false, true]) {
+    await refusesEdit(overlayDeck("See   \\alert{one} and \\alert{two} now."), async (editor) => {
+      const { from } = textRange(editor, "o now");
+      await select(editor, { from, to: from + 2 });
+      if (composing)
+        editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      // A text step containing a paragraph break cannot be placed in a single source line.
+      const tr = editor.state.tr.insertText("x\ny");
+      // A long composition can cross the history grouping delay.
+      if (composing) tr.setTime(tr.time + 840);
+      editor.view.dispatch(tr);
+      if (composing)
+        editor.view.dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    });
+  }
+});
+
+// Re-check R48 as written: an emptied wrapper inside another shows the inner command.
+it("shows the inner command of a wrapper emptied inside another", async () => {
+  for (const [body, inner] of [
+    ["A \\textcolor{red}{\\only<2>{AX}} end", "\\only<2>{}"],
+    ["A \\colorbox{red}{\\alert{AX}} end", "\\alert{}"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(body);
+    const editor = await mount(_fixture, input);
+    await select(editor, textRange(editor, "AX"));
+    await userEvent.keyboard("{Backspace}");
+    await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+    await expect
+      .poll(() => _fixture.host.querySelector("[data-source-piece-chip]")?.textContent)
+      .toContain(inner);
+  }
+});
+
+it("shows the innermost emptied command inside a field", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const field = FIELDS[1];
+  const input = field.make("A \\colorbox{red}{\\textcolor{blue}{AX}} end");
+  const editor = await mount(_fixture, input);
+  const inner = await openField(editor, field);
+  await select(inner, textRange(inner, "AX"));
+  await userEvent.keyboard("{Backspace}");
+  await expect.poll(() => source).toBe(input.replace("{AX}", "{}"));
+  await expect
+    .poll(() => inner.view.dom.querySelector("[data-source-piece-chip]")?.textContent)
+    .toContain("\\textcolor{blue}{}");
 });
 
 /** Focus is deferred: keys go only once the editor has it, with this selection. */

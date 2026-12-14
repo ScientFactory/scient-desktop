@@ -4,7 +4,7 @@ import type { Transaction } from "@tiptap/pm/state";
 import { ReplaceStep, type Step } from "@tiptap/pm/transform";
 import { LatexSourceStep } from "./LatexSourceStep";
 import { serializedVisualDocument } from "./visualDocumentJson";
-import { LATEX_WRAPPER_EDIT } from "./latexWrapperTyping";
+import { LATEX_WRAPPER_COMPOSITION, LATEX_WRAPPER_EDIT } from "./latexWrapperTyping";
 import {
   latexVisualNodeSignature,
   latexVisualPrintsAlike,
@@ -18,7 +18,9 @@ export function isSourceHistoryAnnotation(step: Step): boolean {
 
 /** Classify editor operations only. No source parsing, serialization or TeX checks. */
 export function isOrdinaryTyping(transaction: Transaction): boolean {
-  // An edit across a wrapper's edge is checked before it shows: it may be refused.
+  // An edit across a wrapper's edge is checked before it shows: it may be refused. The deletion
+  // a composition starts with waits for the composed text, which is typing.
+  if (transaction.getMeta(LATEX_WRAPPER_COMPOSITION)) return true;
   if (transaction.getMeta(LATEX_WRAPPER_EDIT)) return false;
   let textChanged = false;
   const ordinary = transaction.steps.every((step, index) => {
@@ -65,6 +67,8 @@ export function isSourceOwnedTyping(
     // existing style needs only escaping and patching its text argument.
     const marks = from.marks();
     let existingStyle = true;
+    // The piece a composition's deletion leaves carries the wrappers that stood there.
+    if (transaction.getMeta(LATEX_WRAPPER_COMPOSITION)) return true;
     step.slice.content.forEach((node) => {
       if (node.marks.some((mark) => !marks.some((existing) => existing.eq(mark))))
         existingStyle = false;

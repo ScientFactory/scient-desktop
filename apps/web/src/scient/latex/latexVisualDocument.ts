@@ -203,9 +203,11 @@ import {
   latexKeptPairs,
   latexKeptRunsHold,
   latexKeptStretch,
+  latexFieldChange,
   latexProseEdit,
   withLatexEdit,
   type LatexCodeEdit,
+  type LatexFieldChange,
 } from "./latexEditRanges";
 import { latexGapOutsideMarks } from "./latexGapMarks";
 import {
@@ -4038,8 +4040,9 @@ function parseBibliographyPreview(source: string): JSONContent | null {
 function bibliographyEntrySource(
   entry: { source: string; body: string; bodyFrom: number; bodyTo: number },
   body: string,
+  change: LatexFieldChange | null,
 ): string | null {
-  const patched = fieldPatch(entry.body, latexTableInlineContent(body), () => body, body);
+  const patched = editedField(entry.body, body, change, () => body);
   return patched === null
     ? null
     : entry.source.slice(0, entry.bodyFrom) + patched + entry.source.slice(entry.bodyTo);
@@ -4383,12 +4386,10 @@ function tableCellPatchValue(
   source: string,
   range: { readonly from: number; readonly to: number },
   value: string,
+  change: LatexFieldChange | null = null,
 ): string | null {
-  return fieldPatch(
-    source.slice(range.from, range.to),
-    latexTableInlineContent(value),
-    () => serializeTableCellValue(value),
-    value,
+  return editedField(source.slice(range.from, range.to), value, change, () =>
+    serializeTableCellValue(value),
   );
 }
 
@@ -8531,12 +8532,7 @@ export function latexInlineCommandSource(
       ? { ...note.text, source: raw.slice(note.text.from, note.text.to) }
       : requiredArgument(raw, "\\footnote".length);
     const patched =
-      previous &&
-      carriedField(
-        previous.source,
-        argument,
-        patchedFieldSource(previous.source, latexTableInlineContent(argument)),
-      );
+      previous && patchedFieldSource(previous.source, latexTableInlineContent(argument));
     if (previous && patched !== null)
       return raw.slice(0, previous.from) + patched + raw.slice(previous.to);
     if (note?.text) return raw.slice(0, note.text.from) + argument + raw.slice(note.text.to);
@@ -8595,35 +8591,36 @@ function fieldPatch(
   source: string,
   next: readonly JSONContent[] | null,
   write: () => string,
-  sent?: string,
 ): string | null {
   if (next === null) return write();
-  return carriedField(
-    source,
-    sent,
-    patchedFieldSource(source, next) ?? (source.trim() ? null : write()),
-  );
+  return patchedFieldSource(source, next) ?? (source.trim() ? null : write());
 }
 
 /**
- * A field sends the bytes it proved; read again, they lose their spacing. Of what it sent and a
- * patch from what it shows, the one changing fewer of the source's bytes is written.
+ * A field's new source for its new `value`. With the field's own edit, where in it the field
+ * changed, that edit is written exactly where it was made, as a document edit is; null refuses.
  */
-function carriedField(source: string, sent: string | undefined, patched: string | null) {
-  if (sent === undefined || patched === null) return patched;
-  const changed = (value: string) => {
-    let start = 0;
-    while (start < source.length && start < value.length && source[start] === value[start]) start++;
-    let end = 0;
-    while (
-      end < source.length - start &&
-      end < value.length - start &&
-      source.at(-1 - end) === value.at(-1 - end)
-    )
-      end++;
-    return source.length + value.length - 2 * (start + end);
-  };
-  return changed(sent) <= changed(patched) ? sent : patched;
+function editedField(
+  source: string,
+  value: string,
+  change: LatexFieldChange | null,
+  write: () => string,
+): string | null {
+  const next = latexTableInlineContent(value);
+  if (!change || next === null) {
+    // A field value can still show both spaces left by a removal even when there is no
+    // transaction (e.g. a restored draft). Folding them would erase one of the two.
+    const literal =
+      next && value === value.trim() && value.includes("  ")
+        ? inlineSourceUnits(value, 0, [], [], false, true)?.map((unit) => unit.node)
+        : null;
+    return fieldPatch(source, literal ?? next, write);
+  }
+  return patchLatexInlineSource(
+    source,
+    withLatexEdit({ type: "paragraph", content: [...change.content] }, change.edit),
+    latexInlineFieldEdges(source),
+  );
 }
 
 /** A plain-text field edit, keeping the source spelling of the text it leaves unchanged. */
@@ -8635,7 +8632,11 @@ function patchedPlainFieldSource(source: string, text: string): string | null {
  * A footnote after its field changes, or null when its text cannot change
  * exactly: the field then keeps its previous value.
  */
-export function latexFootnoteSource(raw: string, argument: string): string | null {
+export function latexFootnoteSource(
+  raw: string,
+  argument: string,
+  change: LatexFieldChange | null = null,
+): string | null {
   if (!/^\\footnote(?![A-Za-z*])/u.test(raw)) return null;
   // A numbered note keeps its number: the text follows `[2]`.
   const note = latexNoteSource(raw, 0);
@@ -8650,12 +8651,7 @@ export function latexFootnoteSource(raw: string, argument: string): string | nul
     latexTableInlineContent(argument) !== null
   )
     return raw.slice(0, previous.from) + argument + raw.slice(previous.to);
-  const patched = fieldPatch(
-    previous.source,
-    latexTableInlineContent(argument),
-    () => argument,
-    argument,
-  );
+  const patched = editedField(previous.source, argument, change, () => argument);
   return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);
 }
 
@@ -9783,7 +9779,7 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
     const written = !text
       ? value
       : meta.captionRich
-        ? fieldPatch(field, latexTableInlineContent(value), () => value, value)
+        ? editedField(field, value, latexFieldChange(node, ["caption"]), () => value)
         : patchedPlainFieldSource(field, value);
     if (written === null) return null;
     patches.push({ from: range.from, to: range.to, value: written });
@@ -10255,7 +10251,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         const keys = new Set<string>();
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";
         const entries: string[] = [];
-        for (const item of items) {
+        for (const [index, item] of items.entries()) {
           const key = safeLatexLabel(item?.label);
           if (!key || keys.has(key) || typeof item.body !== "string") return null;
           keys.add(key);
@@ -10265,7 +10261,11 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
               entry.body === item.body
                 ? entry.source
                 : entry.editable
-                  ? bibliographyEntrySource(entry, item.body)
+                  ? bibliographyEntrySource(
+                      entry,
+                      item.body,
+                      latexFieldChange(node, ["items", index, "body"]),
+                    )
                   : null;
             if (source === null) return null;
             entries.push(source);
@@ -10435,7 +10435,12 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           )
             return null;
           if (value === range.original) continue;
-          const patched = tableCellPatchValue(meta.virtualRaw, range, value);
+          const patched = tableCellPatchValue(
+            meta.virtualRaw,
+            range,
+            value,
+            latexFieldChange(node, ["rows", rowIndex, cellIndex]),
+          );
           if (patched === null) return null;
           if (numericCellRefuses(columnKinds, cellIndex, meta.virtualRaw, range, patched))
             return null;
@@ -10569,7 +10574,12 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         )
           return null;
         if (value === range.original) continue;
-        const escaped = tableCellPatchValue(raw, range, value);
+        const escaped = tableCellPatchValue(
+          raw,
+          range,
+          value,
+          latexFieldChange(node, ["rows", rowIndex, cellIndex]),
+        );
         if (escaped === null) return null;
         const layout = sourceMeta.tableLayout?.[rowIndex]?.[cellIndex];
         if (
@@ -10580,13 +10590,24 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           numericCellRefuses(columnKinds, cellIndex, raw, range, escaped)
         )
           return null;
+        // Without a separator an empty final row of one cell would vanish on readback.
+        const needsTerminator =
+          !escaped.trim() &&
+          row.length === 1 &&
+          rowIndex === ranges.length - 1 &&
+          typeof sourceMeta.bodyTo === "number" &&
+          !raw.slice(range.to, sourceMeta.bodyTo).trim();
         const needsRuleSeparator =
           range.from === range.to &&
           /\\(?:toprule|midrule|bottomrule|hline)$/u.test(raw.slice(0, range.from));
         replacements.push({
           from: range.from,
           to: range.to,
-          value: needsRuleSeparator && escaped ? ` ${escaped}` : escaped,
+          value: needsTerminator
+            ? `${escaped}\\\\`
+            : needsRuleSeparator && escaped
+              ? ` ${escaped}`
+              : escaped,
         });
       }
     }
@@ -11097,6 +11118,34 @@ function adoptLatexNode(
 ): JSONContent {
   if (value === native) return value;
   if (!native) return value;
+  // Subsequent field transactions count from this save. Keep the cell ranges and
+  // retained bytes together so the next edit cannot patch the original value again.
+  if (
+    value.type === "latexRichPreview" &&
+    value.latexFieldEdits &&
+    value.attrs?.kind === native.attrs?.kind &&
+    typeof native.attrs?.raw === "string" &&
+    value.attrs?.raw !== native.attrs.raw
+  )
+    return {
+      ...value,
+      attrs: {
+        ...value.attrs,
+        raw: native.attrs.raw,
+        // A caption that just lost its last mark is still being edited in the same field.
+        sourceMeta: value.attrs?.sourceMeta?.captionRich
+          ? { ...native.attrs.sourceMeta, captionRich: true }
+          : native.attrs.sourceMeta,
+        cellRanges: native.attrs.cellRanges,
+      },
+    };
+  // An emptied wrapper's piece shows its command as the source nests it, innermost.
+  if (
+    isLatexEmptyWrapper(value) &&
+    isLatexEmptyWrapper(native) &&
+    value.attrs?.argument !== native.attrs?.argument
+  )
+    return { ...value, attrs: { ...value.attrs, argument: native.attrs?.argument } };
   let children: JSONContent[] | undefined;
   value.content?.forEach((child, index) => {
     const adopted = adoptLatexNode(child, native.content?.[index], withPresentation);
@@ -11773,6 +11822,52 @@ function blockInlineSourceUnits(
   collect(block.node);
   return inlineSourceUnits(source, offset, [], [], false, literalSpaces, retained);
 }
+
+/**
+ * What the editor's own edit left of each changed text block, before and after it: the units it
+ * kept, in order. Undefined when a block's edit is not known.
+ */
+function latexKeptOnly(
+  before: readonly JSONContent[],
+  after: readonly JSONContent[],
+): { before: JSONContent[]; after: JSONContent[] } | undefined {
+  if (before.length !== after.length) return undefined;
+  const kept = { before: [] as JSONContent[], after: [] as JSONContent[] };
+  for (const [index, old] of before.entries()) {
+    const next = after[index]!;
+    const edit = latexProseEdit(next);
+    if (edit) {
+      if (edit.base !== latexProseEditBase(old.content ?? [])) return undefined;
+      const was = inlineEditorUnits(old.content ?? []);
+      const now = inlineEditorUnits(next.content ?? []);
+      const key = (unit: JSONContent) => latexVisualNodeSignature(latexWithoutWrapperRuns(unit));
+      const pairs = latexKeptPairs(edit.same, was.map(key), now.map(key));
+      if (!pairs) return undefined;
+      kept.before.push({ ...old, content: pairs.map(([at]) => was[at]!) });
+      kept.after.push({ ...next, content: pairs.map(([, at]) => now[at]!) });
+    } else if (latexVisualNodeSignature(old) === latexVisualNodeSignature(next)) {
+      kept.before.push(old);
+      kept.after.push(next);
+    } else {
+      // A container whose text blocks changed: what each kept, inside it.
+      const inner =
+        old.type === next.type && old.content && next.content
+          ? latexKeptOnly(old.content, next.content)
+          : undefined;
+      if (!inner) return undefined;
+      kept.before.push({ ...old, content: inner.before });
+      kept.after.push({ ...next, content: inner.after });
+    }
+  }
+  return kept;
+}
+
+/**
+ * The content a prose edit counts its units in, without its wrappers' numbers: those follow the
+ * source, and the editor's copy may still hold the ones before its edit was read again.
+ */
+export const latexProseEditBase = (content: readonly JSONContent[]) =>
+  latexVisualNodeSignature({ content: content.map(latexWithoutWrapperRuns) });
 
 function inlineEditorUnits(nodes: readonly JSONContent[]): JSONContent[] {
   return nodes.flatMap((node) =>
@@ -12733,9 +12828,12 @@ function edgeSpacePatch(
 
 export function patchLatexInlineSource(
   source: string,
-  paragraph: JSONContent,
+  edited: JSONContent,
   hidden?: LatexInlineFieldEdges,
 ): string | null {
+  // Wrappers are numbered as reading the source numbers them: one that survived an equal one's
+  // removal is the first again.
+  const paragraph = latexWrapperRuns(edited);
   const edged = edgeSpacePatch(
     source,
     paragraph.content ?? [],
@@ -12983,7 +13081,7 @@ function minimallyPatchedBlock(
   )
     suffix++;
   // The editor's own ranges: every unit it did not change keeps its source.
-  const base = latexVisualNodeSignature({ content: block.node.content ?? [] });
+  const base = latexProseEditBase(block.node.content ?? []);
   const edit = latexProseEdit(next);
   const kept = edit?.base === base ? latexKeptPairs(edit.same, was, now) : null;
   const stretch = kept && latexKeptStretch(kept, oldUnits.length, keys.length);
@@ -13034,6 +13132,9 @@ function minimallyPatchedBlock(
     commandPart = true;
   }
   if (commandPart) onCommandPart?.();
+  // An edit across the braces of other commands, such as emphasis inside bold, that no patch
+  // below writes deletes each command's selected slice where it stands too.
+  let acrossStyles: (() => string | null) | null = null;
   if (prefix < oldUnits.length - suffix) {
     const [first, last] = [prefix, oldUnits.length - suffix - 1].map((index) =>
       latexWrapperKeys(oldUnits[index]!.node),
@@ -13053,6 +13154,14 @@ function minimallyPatchedBlock(
         ? latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix)
         : null;
     if (sliced !== null) return sliced;
+    if (
+      removed.some(
+        (unit) =>
+          unit.marks.length !== removed[0]!.marks.length ||
+          unit.marks.some((mark) => !removed[0]!.marks.includes(mark)),
+      )
+    )
+      acrossStyles = () => latexSlicedPatch(block, from, to, oldUnits, nextUnits, prefix, suffix);
   }
   const oldEnd = oldUnits.length - suffix;
   /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
@@ -13139,7 +13248,7 @@ function minimallyPatchedBlock(
       position: prefix + j,
     }));
   };
-  if (stretches) return patchedAround(stretches);
+  if (stretches) return patchedAround(stretches) ?? acrossStyles?.() ?? null;
   if (preserveIslands) {
     const [start = null, end = null] = [false, true].map((fromEnd) => {
       const anchors = common(fromEnd);
@@ -13342,7 +13451,7 @@ function minimallyPatchedBlock(
           if (reparsed && roundTripSignature(reparsed) === roundTripSignature(next))
             return candidate;
         }
-  return null;
+  return acrossStyles?.() ?? null;
 }
 
 /** A quote edit changes only its body; the wrapper and unchanged lines keep their bytes. */
@@ -14474,6 +14583,11 @@ function planLatexVisualDocumentChange(
       newChanged,
       latexVisualNodeSignature,
       oldChanged.flatMap((block) => latexEmptyWrapperLocks(block.source)),
+      () =>
+        latexKeptOnly(
+          oldChanged.map((block) => block.node),
+          newChanged,
+        ),
     )
   )
     return null;

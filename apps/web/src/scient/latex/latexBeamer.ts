@@ -1359,18 +1359,22 @@ export function latexBeamerLocksRetained(
   after: readonly JSONContent[],
   signature: (node: JSONContent) => string,
   emptied: readonly string[] = [],
+  retained?: () => { before: JSONContent[]; after: JSONContent[] } | undefined,
 ): boolean {
   let walked = lockWalk(before);
   let walk = lockWalk(after);
   const old = walked.locks;
   const next = walk.locks;
-  if (old.length !== next.length || old.some((lock, index) => lock !== next[index])) {
-    // Only the wrapper's own text may change: typing that emptied it, or refills it.
-    if (
-      outsideWrappers(before) !== outsideWrappers(after) ||
-      !wrappersEmptiedOrRefilled(old, next, emptied)
-    )
-      return false;
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((lock, index) => lock === b[index]);
+  if (!same(old, next)) {
+    // Removing a whole wrapper may change neighbouring text only when the transaction
+    // proves it kept every other lock. A pause, item opening or container stays locked.
+    if (!wrappersEmptiedOrRefilled(old, next, emptied)) return false;
+    if (outsideWrappers(before) !== outsideWrappers(after)) {
+      const kept = retained?.();
+      if (!kept || !same(lockWalk(kept.before).locks, lockWalk(kept.after).locks)) return false;
+    }
     walked = lockWalk(before, false);
     walk = lockWalk(after, false);
   }
@@ -1773,7 +1777,12 @@ export function latexWithoutWrapperRuns(node: JSONContent): JSONContent {
     }),
   };
 }
-const WRAPPER_MARKS = new Set(["latexColor", "latexBackground", LATEX_BEAMER_MARK]);
+export const LATEX_WRAPPER_MARK_NAMES: readonly string[] = [
+  "latexColor",
+  "latexBackground",
+  LATEX_BEAMER_MARK,
+];
+const WRAPPER_MARKS = new Set(LATEX_WRAPPER_MARK_NAMES);
 const sameWrapper = (a: WrapperMark, b: WrapperMark) =>
   a.type === b.type &&
   (a.attrs?.run ?? null) === (b.attrs?.run ?? null) &&

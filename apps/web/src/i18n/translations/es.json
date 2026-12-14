@@ -25465,7 +25465,6 @@
   "685ba0b6f96cc0b4": "La instantánea del código fuente ya no está actualizada.",
   "5506b8e183dc88bb": "El código fuente cambió en otro lugar. No se pudo guardar esta edición; revisa el código fuente actual.",
   "66081c74da60fc3d": "Este contenido no se pudo asociar al código fuente actual. Vuelve a intentarlo cuando termines la edición.",
-  "f6967d8eb2cdc9ec": "Tu texto se conserva en el editor. Aún no se pudo sincronizar con LaTeX.",
   "2b826a6bb3448572": "Esa estructura solo existe en el código fuente. Tu LaTeX no se modificó.",
   "0cb083bfd4a2c4c9": "El bucle editado ahora es LaTeX normal. Su contenido generado se puede editar de forma independiente.",
   "292f10497ed9e6ca": "Tu texto se conserva en el editor y en su copia de recuperación. Su código fuente cambió antes de la conversión.",

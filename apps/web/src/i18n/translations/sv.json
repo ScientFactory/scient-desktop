@@ -24931,7 +24931,6 @@
   "685ba0b6f96cc0b4": "Ögonblicksbilden av källkoden är inte längre aktuell.",
   "5506b8e183dc88bb": "Källkoden ändrades någon annanstans. Den här redigeringen kunde inte sparas; kontrollera den aktuella källkoden.",
   "66081c74da60fc3d": "Det här innehållet kunde inte mappas till den aktuella källkoden. Försök igen när du har slutfört redigeringen.",
-  "f6967d8eb2cdc9ec": "Din text finns kvar i redigeraren. Den kunde inte synkroniseras till LaTeX än.",
   "2b826a6bb3448572": "Den strukturen finns bara i källkoden. Din LaTeX ändrades inte.",
   "0cb083bfd4a2c4c9": "Den redigerade loopen är nu vanlig LaTeX. Dess genererade innehåll kan redigeras fristående.",
   "292f10497ed9e6ca": "Din text finns kvar i redigeraren och dess återställningskopia. Källkoden ändrades före konverteringen.",
