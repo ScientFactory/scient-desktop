@@ -89,6 +89,7 @@ import * as PreviewManager from "../preview/Manager.ts";
 // SCIENT-FORK:START — services Scient's desktop program adds.
 import * as DesktopKeepAwake from "../scient/keepAwake/DesktopKeepAwake.ts";
 import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
 
@@ -261,6 +262,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           // SCIENT-FORK:START — services Scient's desktop program adds.
           Layer.mock(DesktopKeepAwake.DesktopKeepAwake, {}),
           Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),
+          DesktopBackgroundDefault.layerTest(false),
           // SCIENT-FORK:END
           Layer.mock(AppleSpeech.AppleSpeech, {}),
           Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),

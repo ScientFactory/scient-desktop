@@ -29,6 +29,7 @@ import * as DesktopKeepAwake from "./scient/keepAwake/DesktopKeepAwake.ts";
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopBackgroundRunning from "./scient/backgroundRunning/DesktopBackgroundRunning.ts";
 import * as DesktopBackgroundFacts from "./scient/backgroundRunning/DesktopBackgroundFacts.ts";
+import * as DesktopBackgroundDefault from "./scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — feedback reports to the Scient team.
 import * as DesktopFeedback from "./scient/feedback/DesktopFeedback.ts";
@@ -200,6 +201,8 @@ const layerDesktopFoundation = Layer.mergeAll(
   // SCIENT-FORK: restart receipts for consented update restarts.
   DesktopRestartTiming.layer,
   DesktopClockFormat.layer,
+  // SCIENT-FORK: resolved before startup reads the background running switch.
+  DesktopBackgroundDefault.layer,
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
   AppleSpeech.layer,

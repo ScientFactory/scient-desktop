@@ -13,6 +13,7 @@ import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import type * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
+import * as DesktopBackgroundDefault from "./DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "./DesktopBackgroundFacts.ts";
 import * as DesktopBackgroundRunning from "./DesktopBackgroundRunning.ts";
 
@@ -20,6 +21,8 @@ interface Scenario {
   readonly platform?: NodeJS.Platform;
   /** The stored choice; `null` is nothing stored. Defaults to on. */
   readonly keepRunningInBackground?: boolean | null;
+  /** Whether a Linux desktop has a tray area. Defaults to none. */
+  readonly linuxTrayHost?: boolean;
 }
 
 interface RecordedFact {
@@ -29,6 +32,10 @@ interface RecordedFact {
 
 const setup = Effect.fn("test.setup")(function* (scenario: Scenario = {}) {
   const platform = scenario.platform ?? "win32";
+  const enabledByDefault = DesktopBackgroundDefault.enabledByDefault(
+    platform,
+    scenario.linuxTrayHost ?? false,
+  );
   const trays: Array<DesktopBackgroundRunning.BackgroundTrayActions | null> = [];
   const recorded: Array<RecordedFact> = [];
   const appListeners = new Map<string, (...args: ReadonlyArray<unknown>) => void>();
@@ -58,10 +65,12 @@ const setup = Effect.fn("test.setup")(function* (scenario: Scenario = {}) {
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
             platform,
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          DesktopBackgroundDefault.layerTest(enabledByDefault),
           Layer.effect(
             DesktopBackgroundFacts.DesktopBackgroundFacts,
             DesktopBackgroundFacts.make({
               platform,
+              enabledByDefault,
               record: (name, properties) =>
                 Effect.sync(() => void recorded.push({ name, properties })),
             }),
@@ -131,6 +140,29 @@ describe("DesktopBackgroundRunning", () => {
           { kind: "setting-changed", platform: "windows", enabled: false, previousSetBy: "person" },
           { kind: "setting-changed", platform: "windows", enabled: true, previousSetBy: "person" },
         ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { platform: "win32", linuxTrayHost: false, enabled: true },
+    { platform: "darwin", linuxTrayHost: false, enabled: true },
+    { platform: "linux", linuxTrayHost: true, enabled: true },
+    { platform: "linux", linuxTrayHost: false, enabled: false },
+  ] satisfies ReadonlyArray<{
+    platform: NodeJS.Platform;
+    linuxTrayHost: boolean;
+    enabled: boolean;
+  }>)(
+    "with no choice stored, the switch, the tray and the summary follow this computer's default: %o",
+    ({ platform, linuxTrayHost, enabled }) =>
+      Effect.gen(function* () {
+        const harness = yield* setup({ platform, linuxTrayHost, keepRunningInBackground: null });
+        assert.strictEqual(yield* harness.readSwitch, enabled);
+        assert.strictEqual(yield* Ref.get(harness.state.backgroundRunningInEffect), enabled);
+        // macOS has the Dock instead of a tray.
+        assert.strictEqual(harness.trays.at(-1) != null, enabled && platform !== "darwin");
+        const summary = harness.recorded.find((fact) => fact.name === "app.background.summary");
+        assert.deepInclude(summary?.properties, { reason: "launch", enabled, setBy: "default" });
       }).pipe(Effect.scoped),
   );
 

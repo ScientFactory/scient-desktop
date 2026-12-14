@@ -68,7 +68,7 @@ export interface DesktopSettings {
   // Requires restart because the pool chooses its primary spec at layer initialization.
   readonly wslOnly: boolean;
   // SCIENT-FORK:START — per machine; agents have no path to change it. The person's choice, or
-  // null before they make one: `keepsRunningInBackground` then applies the platform's default.
+  // null before they make one: `keepsRunningInBackground` then applies this computer's default.
   readonly automaticUpdates: boolean;
   readonly keepRunningInBackground: boolean | null;
   // SCIENT-FORK:END
@@ -116,7 +116,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   wslDistro: null,
   voiceSelectedModelId: null,
   wslOnly: false,
-  // SCIENT-FORK: no choice yet, so the platform's default applies.
+  // SCIENT-FORK: no choice yet, so this computer's default applies.
   keepRunningInBackground: null,
   automaticUpdates: true,
 };
@@ -506,14 +506,14 @@ function setKeepRunningInBackground(settings: DesktopSettings, enabled: boolean)
 }
 
 /**
- * Whether closing the last window leaves Scient running. With no choice made it is on for macOS,
- * where apps stay in the Dock anyway, and off for Windows and Linux.
+ * Whether closing the last window leaves Scient running: the person's choice, else the default
+ * `DesktopBackgroundDefault` resolves for this computer.
  */
 export function keepsRunningInBackground(
   settings: Pick<DesktopSettings, "keepRunningInBackground">,
-  platform: NodeJS.Platform,
+  enabledByDefault: boolean,
 ): boolean {
-  return settings.keepRunningInBackground ?? platform === "darwin";
+  return settings.keepRunningInBackground ?? enabledByDefault;
 }
 // SCIENT-FORK:END
 
