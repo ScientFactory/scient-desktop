@@ -48,20 +48,7 @@ export interface NotebookTransport {
   ) => Promise<NotebookRecordRunResult | null>;
   readonly onError: (title: string) => void;
   readonly onNotice: (title: string) => void;
-  /**
-   * Why edits are not on disk, or `null` once that reason ends: the server could not write the
-   * notebook, or this view's edits are not sent. `again` asks to show a closed warning again.
-   */
-  readonly onSaveProblem: (
-    reason: NotebookSaveReason,
-    title: string | null,
-    again: boolean,
-  ) => void;
-  /** The view has closed. */
-  readonly onClosed: () => void;
 }
-
-export type NotebookSaveReason = "server" | "unsent";
 
 export interface NotebookLiveRun {
   readonly sessionId: string;
@@ -172,9 +159,8 @@ export function createNotebookController(transport: NotebookTransport) {
   /** Edits the server has that it has not yet said are on disk. */
   let unsettled = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Edited since last told that edits are not saved; a closed view raises nothing. */
-  let editedSinceTold = false;
-  let disposed = false;
+  /** The server's save problem last shown, so one problem is reported once. */
+  let shownSaveProblem: string | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let sourceTimer: ReturnType<typeof setTimeout> | undefined;
   let staleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -208,11 +194,11 @@ export function createNotebookController(transport: NotebookTransport) {
     staleTimer = setTimeout(refreshStale, STALE_DELAY_MS);
   };
 
-  const showSaveProblem = (reason: NotebookSaveReason, failing: boolean) => {
-    if (failing && disposed) return;
-    const title = failing ? m(msg("This notebook could not be saved. Trying again.")) : null;
-    transport.onSaveProblem(reason, title, failing && editedSinceTold);
-    if (failing) editedSinceTold = false;
+  const showSaveProblem = (problem: string | undefined) => {
+    if (problem !== undefined && problem !== shownSaveProblem) {
+      transport.onError(m(msg("This notebook could not be saved. Trying again.")));
+    }
+    shownSaveProblem = problem;
   };
   /** Asks the server to save now, and shows whether that worked. */
   const settle = async () => {
@@ -220,7 +206,7 @@ export function createNotebookController(transport: NotebookTransport) {
     if (!unsettled || sending !== null || inflight !== null || queue.length > 0) return;
     unsettled = false;
     const result = await transport.edit({ edits: [], durable: true });
-    if (result !== null) showSaveProblem("server", result.saveProblem !== undefined);
+    if (result !== null) showSaveProblem(result.saveProblem);
     // Asked again until the server answers that the notebook is on disk.
     if (result === null || result.saveProblem !== undefined) {
       unsettled = true;
@@ -251,16 +237,14 @@ export function createNotebookController(transport: NotebookTransport) {
       });
       if (result === null) {
         // What was typed stays on screen, and the same batch goes again when the server answers.
+        if (!failing) transport.onError(m(msg("This notebook could not be saved. Trying again.")));
         failing = true;
-        showSaveProblem("unsent", true);
         retryTimer = setTimeout(() => void startSending(), SAVE_RETRY_MS);
         return;
       }
       failing = false;
       unsettled = true;
-      showSaveProblem("unsent", false);
-      // Only a durable save or a read says the server's problem has ended.
-      if (result.saveProblem !== undefined) showSaveProblem("server", true);
+      showSaveProblem(result.saveProblem);
       revision = result.revision;
       serverSources = inflight.sources;
       inflight = null;
@@ -328,7 +312,6 @@ export function createNotebookController(transport: NotebookTransport) {
   };
   const enqueue = (edit: NotebookEdit) => {
     queue.push(edit);
-    editedSinceTold = true;
     void startSending();
   };
   /**
@@ -369,7 +352,7 @@ export function createNotebookController(transport: NotebookTransport) {
       reloadWanted = true;
       return false;
     }
-    showSaveProblem("server", view.saveProblem !== undefined);
+    showSaveProblem(view.saveProblem);
     revision = view.revision;
     // Outputs loaded for the cells this replaces may belong to another version of them.
     outputs.clear();
@@ -456,7 +439,6 @@ export function createNotebookController(transport: NotebookTransport) {
       } else {
         queue.push({ _tag: "set-source", cellId, source });
       }
-      editedSinceTold = true;
       clearTimeout(sourceTimer);
       sourceTimer = setTimeout(() => void startSending(), SOURCE_SEND_DELAY_MS);
       scheduleStale();
@@ -640,9 +622,6 @@ export function createNotebookController(transport: NotebookTransport) {
     stopEditing: () => store.setState({ editing: null }),
     dispose: () => {
       clearTimeout(staleTimer);
-      disposed = true;
-      if (queue.length === 0 && inflight === null) showSaveProblem("unsent", false);
-      transport.onClosed();
       void flush().then(settle);
     },
   };

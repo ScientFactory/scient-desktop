@@ -77,7 +77,6 @@ import {
   type NotebookCaret,
   type NotebookController,
 } from "./notebookController";
-import { createNotebookSaveWarnings } from "./notebookSaveWarning";
 import { notebookBatchFailureSummary, notebookNeedsSetup } from "./notebookRunSummary";
 
 /** Where focus goes next: the cell itself (command mode) or a place in its editor. */
@@ -132,8 +131,6 @@ function latestCellRuns(
   return latest;
 }
 
-const notebookSaveWarnings = createNotebookSaveWarnings(toastManager);
-
 function useNotebookController(props: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
@@ -172,7 +169,6 @@ function useNotebookController(props: {
       },
       onError: (title) => toastManager.add({ type: "error", title }),
       onNotice: (title) => toastManager.add({ type: "warning", title }),
-      ...notebookSaveWarnings(JSON.stringify([environmentId, cwd, path])),
     }),
   );
   return controller;
