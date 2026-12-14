@@ -594,8 +594,7 @@ it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wr
 });
 
 // Re-check R31, the list writer's: an item's overlay stays when a wrapper in it is retyped.
-// It fails until that writer's fix lands, then this marker must go.
-it.fails("keeps an item's overlay when a wrapper in it is retyped", async () => {
+it("keeps an item's overlay when a wrapper in it is retyped", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const input = overlayDeck(
