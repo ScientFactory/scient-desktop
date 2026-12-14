@@ -19,18 +19,17 @@ import * as Stream from "effect/Stream";
 
 import type * as EffectOutbox from "../EffectOutbox.ts";
 import type * as EventSink from "../EventSink.ts";
-import type { CheckpointServiceV2Error } from "../CheckpointService.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProjectionStore from "../ProjectionStore.ts";
 import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type { RunExecutionServiceV2StartRootRunInput } from "../RunExecutionService.ts";
 
-export type PendingStartPreparation = (
-  preparation: Effect.Effect<void, CheckpointServiceV2Error>,
+export type PendingStartPreparation = <A, E>(
+  preparation: Effect.Effect<A, E>,
 ) => Effect.Effect<
-  void,
-  CheckpointServiceV2Error | EventSink.EventSinkV2Error | ProjectionStore.ProjectionStoreV2Error
+  A | undefined,
+  E | EventSink.EventSinkV2Error | ProjectionStore.ProjectionStoreV2Error
 >;
 
 /** Stop can cancel local preparation without interrupting a native offer or its receipt ingestion. */
@@ -72,7 +71,7 @@ export const pendingStartPreparation =
         Stream.runHead,
         Effect.flatMap((stop) => (Option.isSome(stop) ? Effect.void : Effect.never)),
       );
-      yield* Effect.raceFirst(preparation, stopped);
+      return yield* Effect.raceFirst(preparation, stopped.pipe(Effect.as(undefined)));
     }).pipe(Effect.scoped);
 
 /** The captured owner of a locally declined start, never a native acceptance receipt. */

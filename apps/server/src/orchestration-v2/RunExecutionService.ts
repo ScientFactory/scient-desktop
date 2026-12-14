@@ -2791,23 +2791,38 @@ export const layer: Layer.Layer<
                 providerThread: input.providerThread,
                 interruptProviderEvents,
               });
-              // SCIENT-FORK:END
-              yield* touchMcpCredential;
-              const appContext = yield* McpAppModelContext.forProvider(
-                mcpAppModelContext,
-                input.run.threadId,
+              // Stop also owns local preparation while the MCP context is being read.
+              const readContext = touchMcpCredential.pipe(
+                Effect.andThen(
+                  McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId),
+                ),
               );
+              const appContext = yield* (
+                input.prepareBeforeProviderTurn?.(readContext) ?? readContext
+              ).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new RunExecutionStartError({
+                      commandId: input.commandId,
+                      runId: input.run.id,
+                      cause,
+                    }),
+                ),
+              );
+              // SCIENT-FORK:END
               // Ingestion can settle the run during the context read. A failed
               // ownership read fails the start below.
               const shouldStart =
                 input.shouldStartProviderTurn === undefined
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
-              if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
-                // SCIENT-FORK: settle a Stop that won before native acceptance.
-                if (yield* cancelDeclinedStart) yield* settleDeclinedStart;
-                return null;
+              // SCIENT-FORK:START — a committed Stop owns the subscription until retained work ends.
+              if (appContext === undefined || (Exit.isSuccess(shouldStart) && !shouldStart.value)) {
+                if (!(yield* cancelDeclinedStart)) return null;
+                yield* settleDeclinedStart;
+                return "settled" as const;
               }
+              // SCIENT-FORK:END
               return {
                 providerEventFiber,
                 interruptProviderEvents,
@@ -2821,7 +2836,9 @@ export const layer: Layer.Layer<
               ? subscriptionLifetime.interrupt(fiber)
               : Effect.void,
         );
-        if (prepared === null) return;
+        // SCIENT-FORK:START — settlement already handled subscription cleanup.
+        if (prepared === null || prepared === "settled") return;
+        // SCIENT-FORK:END
         const {
           providerEventFiber,
           interruptProviderEvents,
