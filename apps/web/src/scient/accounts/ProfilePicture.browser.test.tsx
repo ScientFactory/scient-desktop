@@ -44,10 +44,10 @@ it("keeps Main legible at both profile sizes in each theme", async () => {
         i ? "scient-symbol.svg" : "scient-symbol-strong.svg",
       );
       expect(getComputedStyle(mark).backgroundColor).toBe(
-        theme === "light" ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)",
+        theme === "light" ? "rgb(56, 56, 56)" : "rgb(228, 228, 228)",
       );
       expect(getComputedStyle(frame).backgroundColor).toBe(
-        theme === "light" ? "rgb(25, 25, 25)" : "rgb(238, 238, 238)",
+        theme === "light" ? "rgb(234, 234, 234)" : "rgb(51, 51, 51)",
       );
     }
   }
