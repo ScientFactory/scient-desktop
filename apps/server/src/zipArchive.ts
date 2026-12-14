@@ -7,6 +7,7 @@ import * as Yauzl from "yauzl";
 export const openZipArchive = Effect.fn("zipArchive.open")(function* <E>(
   archive: string | Buffer,
   makeError: (detail: string, cause: unknown) => E,
+  settings?: { readonly normalizeWindowsPaths: boolean },
 ) {
   const opened = yield* Effect.acquireRelease(
     Effect.callback<
@@ -21,7 +22,7 @@ export const openZipArchive = Effect.fn("zipArchive.open")(function* <E>(
         lazyEntries: true,
         autoClose: false,
         validateEntrySizes: true,
-        strictFileNames: true,
+        strictFileNames: !settings?.normalizeWindowsPaths,
       };
       const onOpen = (error: Error | null, zip?: Yauzl.ZipFile) => {
         if (error || !zip) {

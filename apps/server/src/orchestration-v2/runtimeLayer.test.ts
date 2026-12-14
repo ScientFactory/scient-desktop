@@ -114,6 +114,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+// SCIENT-FORK: verify Compute admission across physical promotion.
+import { withComputeWorkspaceReservation } from "../scient/compute/ComputeWorkspaceLifetime.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -11654,6 +11656,11 @@ it.layer(layerTest)("snooze queued runs", (it) => {
 const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
+  // SCIENT-FORK:START — terminal owners participate in physical Scratch promotion.
+  Layer.provideMerge(
+    Layer.mock(TerminalManager.TerminalManager)({ listMetadata: Effect.succeed([]) }),
+  ),
+  // SCIENT-FORK:END
   Layer.provide(
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
@@ -11751,10 +11758,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
               assert.equal(from, source);
               assert.equal(input.name, "Statistics");
               yield* fs.makeDirectory(workspaceRoot);
-              yield* fs.copyFile(
-                path.join(source, "notes.txt"),
-                path.join(workspaceRoot, "notes.txt"),
-              );
+              yield* fs.link(path.join(source, "notes.txt"), path.join(workspaceRoot, "notes.txt"));
               yield* projects.create({
                 commandId: CommandId.make("physical-create"),
                 projectId: newId,
@@ -11764,12 +11768,44 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
               return { projectId: newId, workspaceRoot };
             }).pipe(Effect.orDie),
         });
-        const result = yield* ThreadWorkspaceService.ThreadWorkspaceService.pipe(
+        const promote = ThreadWorkspaceService.ThreadWorkspaceService.pipe(
           Effect.flatMap((service) =>
             service.promote({ threadId, destination: { name: "Statistics" } }),
           ),
           Effect.provide(Layer.fresh(ThreadWorkspaceService.layer.pipe(Layer.provide(folders)))),
         );
+        const release = yield* withComputeWorkspaceReservation(
+          path.join(yield* fs.realPath(source), "sub"),
+          Effect.succeed,
+        );
+        const blocked = yield* promote.pipe(Effect.flip, Effect.ensuring(release));
+        assert.include(blocked.message, "Compute");
+        assert.isFalse(yield* fs.exists(workspaceRoot));
+        const terminalBlocked = yield* promote.pipe(
+          Effect.provide(
+            Layer.mock(TerminalManager.TerminalManager)({
+              listMetadata: Effect.succeed([
+                {
+                  threadId,
+                  terminalId: "shell",
+                  cwd: source,
+                  worktreePath: null,
+                  status: "running",
+                  pid: 123,
+                  exitCode: null,
+                  exitSignal: null,
+                  hasRunningSubprocess: false,
+                  label: "",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                },
+              ]),
+            }),
+          ),
+          Effect.flip,
+        );
+        assert.include(terminalBlocked.message, "terminal");
+        assert.isFalse(yield* fs.exists(workspaceRoot));
+        const result = yield* promote;
         assert.equal(result.projectId, newId);
         assert.isUndefined(result.recoveryPath);
         assert.equal(yield* fs.realPath(source), yield* fs.realPath(workspaceRoot));

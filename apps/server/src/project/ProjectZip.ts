@@ -23,17 +23,17 @@ const tooLarge = () =>
   zipError("Choose a ZIP with at most 20,000 entries and 2 GiB of expanded files.");
 
 // Validate and extract in a private, scoped folder before claiming any user-visible destination.
-export const stageProjectZip = Effect.fn("ProjectZip.stage")(function* (source: string) {
+export const stageProjectZip = Effect.fn("ProjectZip.stage")(function* (
+  source: string,
+  root: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   if (!path.isAbsolute(source) || isNetworkPath(source) || !/\.zip$/i.test(source))
     return yield* zipError("Choose a local ZIP file.");
   const stat = yield* fs.stat(source).pipe(Effect.mapError(invalid));
   if (stat.type !== "File") return yield* invalid();
-  const root = yield* fs
-    .makeTempDirectoryScoped({ prefix: "scient-import-" })
-    .pipe(Effect.mapError(() => zipError("Could not create a temporary folder for the import.")));
-  const archive = yield* openZipArchive(source, invalid);
+  const archive = yield* openZipArchive(source, invalid, { normalizeWindowsPaths: true });
   if (archive.entryCount > 20_000) return yield* tooLarge();
   const paths = new Map<string, string>();
   const entries = new Set<string>();
@@ -60,6 +60,7 @@ export const stageProjectZip = Effect.fn("ProjectZip.stage")(function* (source: 
     ) {
       return yield* unsafe();
     }
+    if (parts[0] === "__MACOSX" || parts.at(-1) === ".DS_Store") continue;
     if (parts[0]?.toLowerCase() === ".scient")
       return yield* zipError(
         "This archive already contains Scient project data. Extract it and choose its folder instead.",
@@ -100,7 +101,10 @@ export const stageProjectZip = Effect.fn("ProjectZip.stage")(function* (source: 
                   yield data;
                 }
               },
-              NodeFS.createWriteStream(destination, { flags: "wx", mode: 0o600 }),
+              NodeFS.createWriteStream(destination, {
+                flags: "wx",
+                mode: (entry.externalFileAttributes >>> 16) & 0o111 ? 0o700 : 0o600,
+              }),
               { signal },
             );
             if (size !== entry.uncompressedSize || crc !== entry.crc32) throw invalid();
@@ -112,5 +116,18 @@ export const stageProjectZip = Effect.fn("ProjectZip.stage")(function* (source: 
     files++;
   }
   if (!files) return yield* zipError("The ZIP has no files to import.");
+  const names = yield* fs.readDirectory(root).pipe(Effect.mapError(invalid));
+  if (names.length === 1 && names[0]) {
+    const child = path.join(root, names[0]);
+    if ((yield* fs.stat(child).pipe(Effect.mapError(invalid))).type === "Directory") {
+      if (
+        (yield* fs.readDirectory(child).pipe(Effect.mapError(invalid))).some(
+          (name) => name.toLowerCase() === ".scient",
+        )
+      )
+        return yield* unsafe();
+      return child;
+    }
+  }
   return root;
 });

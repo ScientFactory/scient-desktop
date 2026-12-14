@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verify actual file contents across volumes and preserve links to the old location.
+// @effect-diagnostics nodeBuiltinImport:off -- Native link identity and streaming verification across volumes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -10,71 +10,94 @@ async function fingerprint(file: string) {
   return hash.digest("hex");
 }
 
-async function walk(root: string, directory = "", entries = new Map<string, string | null>()) {
-  for (const name of await NodeFSP.readdir(NodePath.join(root, directory))) {
-    const relative = NodePath.join(directory, name);
-    const file = NodePath.join(root, relative);
-    const stat = await NodeFSP.lstat(file);
-    if (stat.isDirectory()) {
-      entries.set(relative, null);
-      await walk(root, relative, entries);
-    } else if (stat.isFile()) {
-      entries.set(relative, await fingerprint(file));
-    } else throw new Error("Only ordinary files and folders can be moved.");
+const sameFile = (a: NodeFS.BigIntStats, b: NodeFS.BigIntStats) =>
+  a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+
+// Walk only real directories. A virtual environment can contain absolute interpreter
+// links and npm installs relative bin links. Never copy the contents of their targets.
+export async function stageScratch(source: string, destination: string) {
+  async function visit(from: string, to: string) {
+    if (!(await NodeFSP.lstat(from)).isDirectory()) throw new Error("Expected a plain folder.");
+    await NodeFSP.mkdir(to, { mode: 0o700 });
+    for (const name of await NodeFSP.readdir(from)) {
+      const file = NodePath.join(from, name);
+      const target = NodePath.join(to, name);
+      const stat = await NodeFSP.lstat(file);
+      if (stat.isDirectory()) {
+        await visit(file, target);
+      } else if (stat.isSymbolicLink()) {
+        const link = await NodeFSP.readlink(file);
+        const relative = NodePath.relative(source, NodePath.resolve(from, link));
+        if (
+          !NodePath.isAbsolute(link) &&
+          (relative === ".." || relative.startsWith(".." + NodePath.sep))
+        )
+          throw new Error("A relative link would change target.");
+        // On Windows a symlink has a file/directory type. Copy the link verbatim.
+        await NodeFSP.cp(file, target, {
+          verbatimSymlinks: true,
+          force: false,
+          errorOnExist: true,
+        });
+      } else if (stat.isFile()) {
+        // Preserve open file handles. Setup only creates missing files. On a volume
+        // without hard links we verify a copy and retain the original for recovery.
+        try {
+          await NodeFSP.link(file, target);
+        } catch {
+          await NodeFSP.copyFile(file, target, NodeFS.constants.COPYFILE_EXCL);
+        }
+      } else throw new Error("Unsupported file type.");
+    }
   }
-  return entries;
+  await visit(source, destination);
 }
 
-export async function copyProjectFiles(source: string, destination: string) {
-  const from = await NodeFSP.realpath(source);
-  const to = await NodeFSP.realpath(destination);
-  const relative = NodePath.relative(from, to);
-  if (
-    !(await NodeFSP.lstat(source)).isDirectory() ||
-    !relative ||
-    !(
-      relative === ".." ||
-      relative.startsWith(".." + NodePath.sep) ||
-      NodePath.isAbsolute(relative)
-    )
-  )
-    throw new Error("Choose a destination outside the original folder.");
-  for (const name of await NodeFSP.readdir(from))
-    await NodeFSP.cp(NodePath.join(from, name), NodePath.join(to, name), {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-      preserveTimestamps: true,
-      mode: NodeFS.constants.COPYFILE_FICLONE,
-      filter: async (file) => {
-        const stat = await NodeFSP.lstat(file);
-        if (!stat.isFile() && !stat.isDirectory()) throw new Error("Unsupported file or link.");
-        return true;
-      },
-    });
-}
-
-// Setup can add files to the destination. Every original name and byte must still be there.
+// Setup can add files. Every original directory, link and file must still be represented.
+// Independent copies are never safe to unlink while a writer may hold the original open.
 export async function verifyProjectFiles(source: string, destination: string) {
+  const entries: string[] = [];
+  let linked = true;
+  async function visit(from: string, to: string) {
+    const a = await NodeFSP.lstat(from, { bigint: true });
+    const b = await NodeFSP.lstat(to, { bigint: true });
+    if (a.isDirectory() && b.isDirectory()) {
+      for (const name of await NodeFSP.readdir(from))
+        await visit(NodePath.join(from, name), NodePath.join(to, name));
+    } else if (a.isSymbolicLink() && b.isSymbolicLink()) {
+      if ((await NodeFSP.readlink(from)) !== (await NodeFSP.readlink(to)))
+        throw new Error("Link changed during the move.");
+    } else if (a.isFile() && b.isFile()) {
+      if (!sameFile(a, b)) {
+        linked = false;
+        if (a.size !== b.size || (await fingerprint(from)) !== (await fingerprint(to)))
+          throw new Error("File changed during the move.");
+      }
+    } else throw new Error("Entry changed during the move.");
+    entries.push(from);
+  }
   if (
     !(await NodeFSP.lstat(source)).isDirectory() ||
     !(await NodeFSP.lstat(destination)).isDirectory()
   )
-    throw new Error("The folder changed while moving.");
-  const entries = await walk(source);
-  for (const [relative, hash] of entries) {
-    const target = NodePath.join(destination, relative);
-    const stat = await NodeFSP.lstat(target);
-    if (
-      hash === null ? !stat.isDirectory() : !stat.isFile() || (await fingerprint(target)) !== hash
-    )
-      throw new Error("Files changed during the move.");
-  }
-  return entries;
+    throw new Error("The folder changed during the move.");
+  await visit(source, destination);
+  return linked ? entries : undefined;
 }
 
-// Keep old absolute file links in messages working. Only retire files checked in the
-// private recovery folder. Never recursively remove a folder people can still write to.
+// On POSIX rename can overwrite an unrelated empty folder. Reserve the name first.
+// Windows rejects a directory rename onto an existing directory, even an empty one.
+export async function publishProject(staging: string, root: string, platform: NodeJS.Platform) {
+  if (platform === "win32") return NodeFSP.rename(staging, root);
+  await NodeFSP.mkdir(root, { mode: 0o700 });
+  try {
+    await NodeFSP.rename(staging, root);
+  } catch (error) {
+    await NodeFSP.rmdir(root).catch(() => {});
+    throw error;
+  }
+}
+
 export async function retireScratch(
   source: string,
   destination: string,
@@ -82,29 +105,33 @@ export async function retireScratch(
 ) {
   const recovery = await NodeFSP.mkdtemp(NodePath.join(NodePath.dirname(source), ".scient-move-"));
   const original = NodePath.join(recovery, "original");
-  await NodeFSP.rename(source, original);
   try {
-    await NodeFSP.symlink(destination, source, platform === "win32" ? "junction" : "dir");
-  } catch {
-    // A new writer might have claimed the old name. Never replace it.
-    return recovery;
+    await NodeFSP.rename(source, original);
+  } catch (error) {
+    await NodeFSP.rmdir(recovery).catch(() => {});
+    throw error;
   }
   try {
+    await NodeFSP.symlink(destination, source, platform === "win32" ? "junction" : "dir");
     const entries = await verifyProjectFiles(original, destination);
-    for (const [relative, hash] of [...entries].reverse()) {
-      const old = NodePath.join(original, relative);
-      if (hash === null) await NodeFSP.rmdir(old);
-      else {
+    if (!entries) return recovery;
+    for (const old of entries) {
+      const target = NodePath.join(destination, NodePath.relative(original, old));
+      const a = await NodeFSP.lstat(old, { bigint: true });
+      if (a.isDirectory()) {
+        await NodeFSP.rmdir(old);
+      } else {
+        const b = await NodeFSP.lstat(target, { bigint: true });
         if (
-          !(await NodeFSP.lstat(old)).isFile() ||
-          (await fingerprint(old)) !== hash ||
-          (await fingerprint(NodePath.join(destination, relative))) !== hash
+          a.isSymbolicLink()
+            ? !b.isSymbolicLink() ||
+              (await NodeFSP.readlink(old)) !== (await NodeFSP.readlink(target))
+            : !a.isFile() || !sameFile(a, b)
         )
           return recovery;
         await NodeFSP.unlink(old);
       }
     }
-    await NodeFSP.rmdir(original);
     await NodeFSP.rmdir(recovery);
     return undefined;
   } catch {

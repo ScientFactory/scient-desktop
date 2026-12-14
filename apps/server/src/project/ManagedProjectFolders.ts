@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 // SCIENT-FORK:START — product admission policy.
-import { copyProjectFiles, verifyProjectFiles } from "./ProjectTransfer.ts";
+import { stageScratch, publishProject, verifyProjectFiles } from "./ProjectTransfer.ts";
 import { stageProjectZip } from "./ProjectZip.ts";
 import { initializeScientProject } from "@scientfactory/project-init";
 import { isScientProjectName } from "@t3tools/shared/path";
@@ -164,7 +164,7 @@ export class ManagedProjectFolders extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
-    /** Removes failed/cancelled creations' folders only while no project owns them. */
+    /** Publishes prepared Scient folders before registration. Never removes a published project. */
     readonly createNamedProject: (
       input: {
         readonly name: string;
@@ -612,14 +612,14 @@ const make = Effect.fnUntraced(function* (options: FolderOptions) {
           ),
         );
       }
+      const parentPath = yield* fileSystem
+        .realPath(parent)
+        .pipe(
+          Effect.mapError(
+            () => new ScientProjectStartError({ detail: "Choose an existing location." }),
+          ),
+        );
       if (scratchSource) {
-        const targetParent = yield* fileSystem
-          .realPath(parent)
-          .pipe(
-            Effect.mapError(
-              () => new ScientProjectStartError({ detail: "Choose an existing location." }),
-            ),
-          );
         const from = yield* fileSystem
           .realPath(scratchSource)
           .pipe(
@@ -627,7 +627,7 @@ const make = Effect.fnUntraced(function* (options: FolderOptions) {
               () => new ScientProjectStartError({ detail: "The original folder is missing." }),
             ),
           );
-        const relative = path.relative(from, targetParent);
+        const relative = path.relative(from, parentPath);
         if (
           !path.isAbsolute(relative) &&
           relative !== ".." &&
@@ -637,62 +637,95 @@ const make = Effect.fnUntraced(function* (options: FolderOptions) {
             detail: "Choose a location outside the original folder.",
           });
       }
-      const source =
-        scratchSource ??
-        (input.zipPath
-          ? yield* stageProjectZip(input.zipPath).pipe(
+      const collision = () =>
+        new ScientProjectStartError({
+          detail: `This folder already exists. Open it or choose another name.\n${root}`,
+        });
+      if (yield* fileSystem.exists(root).pipe(Effect.orElseSucceed(() => false)))
+        return yield* collision();
+      const workspaceRoot = path.join(parentPath, name);
+      // Keep setup private until the directory can be published in one rename.
+      // Only the scoped staging directory can ever be recursively removed.
+      const staging = yield* fileSystem
+        .makeTempDirectoryScoped({
+          directory: parentPath,
+          prefix: ".scient-start-",
+        })
+        .pipe(
+          Effect.mapError(
+            () =>
+              new ScientProjectStartError({
+                detail: "Could not create this folder. Check the name and location.",
+              }),
+          ),
+        );
+      const pending = path.join(staging, "project");
+      const prepared =
+        input.zipPath && !scratchSource
+          ? yield* stageProjectZip(input.zipPath, pending).pipe(
               Effect.provideService(Path.Path, path),
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.mapError((error) => new ScientProjectStartError({ detail: error.message })),
             )
-          : undefined);
-      // Claim a fresh directory. Never initialize or remove another folder on a collision or retry.
-      yield* fileSystem.makeDirectory(root).pipe(
-        Effect.mapError(
-          (error) =>
-            new ScientProjectStartError({
-              detail:
-                error.reason._tag === "AlreadyExists"
-                  ? `This folder already exists. Open it or choose another name.\n${root}`
-                  : "Could not create this folder. Check the name and location.",
-            }),
-        ),
-      );
-      if (source) {
+          : pending;
+      if (scratchSource) {
         yield* Effect.tryPromise({
-          try: () => copyProjectFiles(source, root),
+          try: () => stageScratch(scratchSource, prepared),
           catch: () =>
             new ScientProjectStartError({
-              detail: `Could not copy all files. Check for links or unsupported files. The original is unchanged. Partial copy at\n${root}`,
+              detail:
+                "Could not move all files. Check for unsupported files or relative links outside the folder. The original is unchanged.",
             }),
         });
+      } else if (!input.zipPath) {
+        yield* fileSystem
+          .makeDirectory(prepared)
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ScientProjectStartError({ detail: "Could not prepare the project folder." }),
+            ),
+          );
       }
       const setup = yield* Effect.tryPromise({
         try: () =>
           initializeScientProject({
-            root,
+            root: prepared,
             title: name,
             ...(input.startingPoint ? { startingPoint: input.startingPoint } : {}),
           }),
         catch: () =>
           new ScientProjectStartError({
-            detail: `Setup stopped. Open this folder to finish setup.\n${root}`,
+            detail: "Could not finish project setup. Check the location and try again.",
           }),
       });
       if (setup.state !== "initialized")
         return yield* new ScientProjectStartError({
-          detail: `Open this folder to review a setup conflict.\n${root}`,
+          detail:
+            "The original files conflict with Scient project setup. Check the project files and try again.",
         });
       if (scratchSource) {
         yield* Effect.tryPromise({
-          try: () => verifyProjectFiles(scratchSource, setup.root),
+          try: () => verifyProjectFiles(scratchSource, prepared),
           catch: () =>
             new ScientProjectStartError({
-              detail:
-                "Files changed during setup. The original is unchanged. Check the copy at\n" + root,
+              detail: "Files changed during setup. The original is unchanged. Try again.",
             }),
         });
       }
+      const platform = yield* HostProcess.Platform;
+      yield* Effect.tryPromise({
+        try: () => publishProject(prepared, workspaceRoot, platform),
+        catch: (error) =>
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error.code === "EEXIST" || error.code === "ENOTEMPTY")
+            ? collision()
+            : new ScientProjectStartError({
+                detail: "Could not create this folder. Check the name and location.",
+              }),
+      });
       const registrationError = () =>
         new ScientProjectStartError({
           detail: `The folder is ready. Use Open folder to add it to Scient.\n${root}`,
@@ -703,7 +736,7 @@ const make = Effect.fnUntraced(function* (options: FolderOptions) {
           commandId: CommandId.make(`named-project:${id}`),
           projectId: ProjectId.make(id),
           title: name,
-          workspaceRoot: setup.root,
+          workspaceRoot,
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
         })
         .pipe(Effect.mapError(registrationError));
