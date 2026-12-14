@@ -782,10 +782,11 @@ const make = Effect.gen(function* () {
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
+    const links = threadPullRequestsOf(thread);
     // SCIENT-FORK:START — identical branch names across repositories cannot select a PR.
     const candidates =
       thread.branchPullRequest == null && url === undefined && number === undefined
-        ? threadPullRequestsOf(thread).filter(
+        ? links.filter(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
@@ -807,10 +808,37 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
+    const targetRepository = input.repository ?? branchRepository;
+    const projectHost =
+      project.repositoryIdentity == null
+        ? null
+        : sourceControlDefinitions
+            .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
+            ?.toLowerCase();
+    // A number names a PR on the project's own host when it has one; links only fill a missing host.
+    const matchedLinks =
+      input.number === undefined
+        ? []
+        : visibleThreadPullRequests(links).filter(
+            (link) =>
+              link.number === input.number &&
+              (projectHost == null || link.host.toLowerCase() === projectHost) &&
+              (targetRepository === undefined ||
+                link.repository.toLowerCase() === targetRepository.toLowerCase()),
+          );
+    // A known PR's own URL names its host, which a project without a recognised remote cannot.
+    const known =
+      input.number === undefined
+        ? branchPullRequest
+        : matchedLinks.length === 1
+          ? matchedLinks[0]
+          : undefined;
     const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest; // SCIENT-FORK: preserve the linked URL, including its host.
+      known != null
+        ? { url: known.url, repository: known.repository, number: known.number }
+        : input.number !== undefined
+          ? { number: input.number, repository: targetRepository }
+          : null;
     // SCIENT-FORK:START — explicit URLs go through the same target resolver.
     const selected = url === undefined ? named : { url };
     if (selected === null) return yield* new PullRequestBranchHasNoneError();

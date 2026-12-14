@@ -4,7 +4,6 @@ import {
   DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
-  isListedThreadLineage,
   type ModelSelection,
   type Project,
   ProjectId,
@@ -48,6 +47,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -352,7 +352,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ThreadManagement.ThreadManagementService;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const path = yield* Path.Path;
   if (!serverConfig.autoBootstrapProjectFromCwd) return {};
@@ -375,11 +375,9 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     });
     targets.bootstrapProjectId = project.id;
     targets.bootstrapProjectCreated = created;
-    const existingThread = (yield* threads.listActiveShellIndex()).find(
-      (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
-    );
-    if (existingThread !== undefined) {
-      targets.bootstrapThreadId = existingThread.id;
+    const existingThreadId = yield* threads.findWelcomeThreadId(project.id);
+    if (existingThreadId !== null) {
+      targets.bootstrapThreadId = existingThreadId;
       targets.bootstrapThreadCreated = false;
       return;
     }

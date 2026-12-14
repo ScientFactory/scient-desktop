@@ -16,6 +16,7 @@
       "types": "./src/antigravityModelPresentation.ts",
       "default": "./src/antigravityModelPresentation.ts"
     },
+    "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": {
@@ -57,6 +58,10 @@
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
+    },
+    "./weekday-label": {
+      "types": "./src/weekdayLabel.ts",
+      "default": "./src/weekdayLabel.ts"
     },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
