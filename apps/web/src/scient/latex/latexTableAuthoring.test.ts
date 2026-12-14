@@ -12,6 +12,7 @@ import {
 } from "./latexVisualDocument";
 import {
   editLatexTable,
+  latexTableCaptionSlot,
   latexTableColumnTypes,
   type LatexTableAction,
   latexTableRulePresentation,
@@ -1371,5 +1372,19 @@ describe("rule geometry in the preview", () => {
         (node) => node.attrs?.kind === "table" && node.attrs?.editable === true,
       ),
     ).toBe(false);
+  });
+});
+
+describe("a float opened past a long run of spaces", () => {
+  it("still holds the grid for its caption", () => {
+    const grid = "\\begin{tabular}{l}\nA\\\\\n\\end{tabular}";
+    const source = `\\begin${" ".repeat(100)}{table}\n\\centering\n${grid}\n\\end{table}`;
+    const openingFrom = source.indexOf("\\begin{tabular}");
+    const slot = latexTableCaptionSlot(
+      source,
+      { openingFrom, endingTo: openingFrom + grid.length },
+      null,
+    );
+    expect(slot).not.toBeNull();
   });
 });

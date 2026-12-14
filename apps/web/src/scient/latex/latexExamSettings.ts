@@ -120,9 +120,11 @@ function nestedRanges(
       levels.push({ kind: "flag", from: token.index, runs: !level.runs });
     } else if (name === "newif") {
       // `\newif\iffoo` declares a conditional, false; it opens none.
-      const declared = /^\s*\\if([A-Za-z@]+)/u.exec(masked.slice(after, after + 256));
+      const flagName = /\s*\\if([A-Za-z@]+)/uy;
+      flagName.lastIndex = after;
+      const declared = flagName.exec(masked);
       if (declared) {
-        tokens.lastIndex = after + declared[0].length;
+        tokens.lastIndex = flagName.lastIndex;
         if (tracked.has(declared[1]!)) values[declared[1]!] = everywhere(levels) ? false : null;
       }
     } else if (set && (set[1] as string) in values) {

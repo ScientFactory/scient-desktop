@@ -14,6 +14,7 @@ import {
   latexDocumentBoundary,
   latexLoopEnd,
   latexPreambleEnd,
+  latexSpacesEnd,
   maskLatexSource,
 } from "./latexSourceSyntax";
 
@@ -105,6 +106,12 @@ const PACKAGE_DECLARATIONS = new Set([
   ...EXAM_SETTINGS,
 ]);
 
+/** `pattern`, a sticky expression, matched where `at` stands in `text`, however far it reads. */
+function stickyAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
+  pattern.lastIndex = at;
+  return pattern.exec(text);
+}
+
 /** The end of a balanced group opening at `from`, or null. */
 function groupEnd(text: string, from: number, open: string, close: string): number | null {
   if (text[from] !== open) return null;
@@ -156,11 +163,12 @@ const COUNTER_CHANGES = new Set([
  * What a statement declares or changes, by kind: `c:` a command, `e:` an environment (also the
  * commands `\name` and `\endname` it is made of), `n:` a counter (also its `\thename`).
  */
-function touchedNames(command: string, following: string): string[] {
-  const named =
-    /^\s*(?:\[[^\]]*\]\s*)?(?:\\([A-Za-z@]+)|\{\s*\\([A-Za-z@]+)\s*\}|\{\s*([A-Za-z@]+\*?)\s*\})/u.exec(
-      following,
-    );
+function touchedNames(command: string, clean: string, at: number): string[] {
+  const named = stickyAt(
+    /\s*(?:\[[^\]]*\]\s*)?(?:\\([A-Za-z@]+)|\{\s*\\([A-Za-z@]+)\s*\}|\{\s*([A-Za-z@]+\*?)\s*\})/uy,
+    clean,
+    at,
+  );
   if (!named) return [];
   const plain = named[3];
   if (plain !== undefined) {
@@ -279,9 +287,9 @@ function readDeclarations(
     const name = token[1] ?? "";
     const after = token.index + token[0].length;
     if (name === "newif") {
-      // The flag it declares is not opened here.
-      const flag = /^\s*\\([A-Za-z@]+)/u.exec(clean.slice(after, after + 256));
-      if (flag) tokens.lastIndex = after + flag[0].length;
+      // The flag it declares is not opened here; its name is read past spaces and comments.
+      const flag = stickyAt(/\\([A-Za-z@]+)/uy, clean, latexSpacesEnd(text, after));
+      if (flag) tokens.lastIndex = flag.index + flag[0].length;
       // A package's flag named as an argument test: the document's setup declares it too.
       if (flag && !own && latexArgumentTest(flag[1]!)) kept.push(`\\newif\\${flag[1]}`);
       continue;
@@ -317,19 +325,19 @@ function readDeclarations(
       continue;
     // The command, an optional star, a defined name and its bracket and brace groups.
     let end = after;
-    const star = /^\s*\*/u.exec(clean.slice(end, end + 64));
+    const star = stickyAt(/\s*\*/uy, clean, end);
     if (star) end += star[0].length;
-    const touched = touchedNames(name, clean.slice(end, end + 256));
+    const touched = touchedNames(name, clean, end);
     // A package's own argument test: the document's setup lets it to something unknown.
     const test = own ? undefined : touched.find((key) => latexArgumentTest(key.slice(2)));
     if (test) kept.push(`\\let\\${test.slice(2)}\\relax`);
-    const defined = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(end, end + 256));
+    const defined = stickyAt(/\s*\\[A-Za-z@]+/uy, clean, end);
     // An exam setting names no command: `\printanswers\fi` is two statements.
     if (defined && name !== "theoremstyle" && !EXAM_SETTINGS.includes(name))
       end += defined[0].length;
     let groups = 0;
     for (;;) {
-      const space = /^\s*/u.exec(clean.slice(end, end + 4096))![0].length;
+      const space = stickyAt(/\s*/uy, clean, end)![0].length;
       const open = clean[end + space];
       const close =
         open === "{"

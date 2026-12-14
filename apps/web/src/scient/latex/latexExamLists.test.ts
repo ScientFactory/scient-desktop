@@ -10,6 +10,8 @@ import {
 } from "./latexExamLists";
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
 import { visualProjectContext } from "./latexProjectContext";
+import { latexExamNested } from "./latexExamSettings";
+import { maskLatexSource } from "./latexSourceSyntax";
 
 const exam = (body: string, options = "", preamble = "", documentClass = "exam") =>
   `\\documentclass${options ? `[${options}]` : ""}{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
@@ -850,5 +852,13 @@ Two.
       hidden: true,
     });
     expectNarrow(exam(body, "", "", "article"), "It is", "That is");
+  });
+});
+
+describe("an exam flag declared past a long comment", () => {
+  it("opens no condition where its name is declared", () => {
+    const source = `\\newif%${"x".repeat(300)}\n\\ifdraft\n\\printanswers\n`;
+    const nested = latexExamNested(maskLatexSource(source), 0, source);
+    expect(nested(source.indexOf("\\printanswers"))).toBe(false);
   });
 });

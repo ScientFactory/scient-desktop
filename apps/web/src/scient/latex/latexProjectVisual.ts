@@ -14,6 +14,7 @@ import {
   latexDocumentBoundary,
   latexFileName,
   latexLoopEnd,
+  latexSpacesEnd,
   latexUncertainLiterals,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -159,11 +160,16 @@ export function resolveLatexPath(base: string, target: string): string | null {
  * the name could run on into a control sequence or past a comment, which TeX would read as more
  * of the name.
  */
-function bareFileName(text: string): { readonly length: number; readonly name: string } | null {
-  let at = /^[ \t]*/u.exec(text)![0].length;
+function bareFileName(
+  text: string,
+  from: number,
+  to: number,
+): { readonly length: number; readonly name: string } | null {
+  let at = from;
+  while (at < to && (text[at] === " " || text[at] === "\t")) at++;
   let quoted = false;
   let name = "";
-  for (; at < text.length; at++) {
+  for (; at < to; at++) {
     const character = text[at]!;
     if (character === '"') quoted = !quoted;
     else if (character === "\\" || character === "%" || character === "~") return null;
@@ -174,7 +180,7 @@ function bareFileName(text: string): { readonly length: number; readonly name: s
       name += character;
     } else name += character;
   }
-  return quoted || name === "" ? null : { length: at, name };
+  return quoted || name === "" ? null : { length: at - from, name };
 }
 
 /** The closing offset of a balanced brace group opening at `from`, or null. */
@@ -368,6 +374,12 @@ export function assembleVisualProject(
         end = boundary.bodyTo;
       }
     }
+    // What follows a command, read however far it reaches within the text TeX reads here.
+    const next = (pattern: RegExp, from: number) => {
+      pattern.lastIndex = from;
+      const match = pattern.exec(clean);
+      return match && match.index + match[0].length <= end ? match : null;
+    };
     let cursor = start;
     const firstSpan = result.spans.length;
     let depth = 0;
@@ -395,12 +407,11 @@ export function assembleVisualProject(
       const name = token[1]!;
       const after = at + token[0].length;
       if (!(name.startsWith("if") || INCLUDE_COMMANDS.has(name) || INSPECTED.has(name))) continue;
-      const rest = clean.slice(after, Math.min(end, after + 4096));
       const skipped = conditions.includes("skip");
       if (name === "newif") {
         // The flag it declares is not opened here.
-        const declaration = /^\s*\\[A-Za-z@]+/u.exec(rest);
-        if (declaration) skipTo = after + declaration[0].length;
+        const declaration = next(/\\[A-Za-z@]+/uy, latexSpacesEnd(source, after, end));
+        if (declaration) skipTo = declaration.index + declaration[0].length;
         continue;
       }
       if (name === "loop") {
@@ -433,7 +444,7 @@ export function assembleVisualProject(
         continue;
       }
       if (name === "end" || name === "endinput") {
-        const document = name === "end" && /^\s*\{document\}/u.exec(rest);
+        const document = name === "end" && next(/\s*\{document\}/uy, after);
         if ((name === "end" && !document) || skipped) continue;
         if (depth !== 0 || conditions.length !== 0) {
           // It may stop here or not.
@@ -457,7 +468,7 @@ export function assembleVisualProject(
       }
       if (!INCLUDE_COMMANDS.has(name)) continue;
       // `\input@path`, read with `@` as a letter, is not an include.
-      if (name === "input" && rest.startsWith("@")) continue;
+      if (name === "input" && clean[after] === "@") continue;
       // A branch TeX skips for certain reads nothing.
       if (skipped) continue;
       // From here on an include either expands or stays in place as source.
@@ -470,16 +481,14 @@ export function assembleVisualProject(
       const imported = /^(?:sub)?(?:import|inputfrom|includefrom)$/u.test(name);
       const nextSubfile = name === "subfile" || name === "subfileinclude";
       const pageBreak = /include/u.test(name);
-      const star = imported ? (/^\s*\*/u.exec(rest)?.[0].length ?? 0) : 0;
+      const star = imported ? (next(/\s*\*/uy, after)?.[0].length ?? 0) : 0;
       const bare =
-        name === "input" && !/^\s*\{/u.test(rest)
-          ? bareFileName(source.slice(after, Math.min(end, after + 4096)))
-          : null;
+        name === "input" && !next(/\s*\{/uy, after) ? bareFileName(source, after, end) : null;
       const args = imported
-        ? /^\s*\{([^{}]*)\}\s*\{([^{}]+)\}/u.exec(rest.slice(star))
+        ? next(/\s*\{([^{}]*)\}\s*\{([^{}]+)\}/uy, after + star)
         : bare
           ? [source.slice(after, after + bare.length), bare.name]
-          : /^\s*\{([^{}]+)\}/u.exec(rest);
+          : next(/\s*\{([^{}]+)\}/uy, after);
       // A macro in the path, or a bare `\input` where TeX's primitive and LaTeX's lookup
       // differ: an import's search list or a second directory.
       if (
@@ -611,19 +620,23 @@ export function assembleVisualProject(
    * read; one that includes files when used reads text Visual does not know.
    */
   const definition = (command: string, clean: string, after: number, end: number): number => {
-    const rest = clean.slice(after, Math.min(end, after + 65536));
+    const read = (pattern: RegExp) => {
+      pattern.lastIndex = after;
+      const match = pattern.exec(clean);
+      return match && match.index + match[0].length <= end ? match : null;
+    };
     if (command === "let") {
-      const assignment = /^\s*\\([A-Za-z@]+)\s*=?\s*(?:\\([A-Za-z@]+|[^\r\n])|[^\s])/u.exec(rest);
+      const assignment = read(/\s*\\([A-Za-z@]+)\s*=?\s*(?:\\([A-Za-z@]+|[^\r\n])|[^\s])/uy);
       if (!assignment) return after;
       if (/^(?:fi|else|or)$/u.test(assignment[2] ?? "")) result.changesIncludes = true;
       return after + assignment[0].length;
     }
     const latex = !/^[gex]?def$/u.test(command);
     const head = latex
-      ? /^\s*\*?\s*(?:\{\s*\\([A-Za-z@]+)\s*\}|\\([A-Za-z@]+))\s*(\[[^\]]*\]\s*)?(\[[^\]]*\]\s*)?/u.exec(
-          rest,
+      ? read(
+          /\s*\*?\s*(?:\{\s*\\([A-Za-z@]+)\s*\}|\\([A-Za-z@]+))\s*(\[[^\]]*\]\s*)?(\[[^\]]*\]\s*)?/uy,
         )
-      : /^\s*\\([A-Za-z@]+)([^{]*)/u.exec(rest);
+      : read(/\s*\\([A-Za-z@]+)([^{]*)/uy);
     if (!head) return after;
     const bodyFrom = after + head[0].length;
     const bodyEnd = groupEnd(clean, bodyFrom);

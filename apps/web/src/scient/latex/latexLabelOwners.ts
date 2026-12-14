@@ -4,6 +4,7 @@ import {
   latexDocumentBoundary,
   latexSourceArgument as argument,
   latexSourceCommands,
+  latexSpacesEnd,
 } from "./latexSourceSyntax";
 
 /**
@@ -92,7 +93,7 @@ function labelOwners(source: string): ReadonlyMap<string, Owner> {
       const list = scopes.findLast(
         (scope) => NUMBERED_LISTS.has(scope.name) || OTHER_LISTS.has(scope.name),
       );
-      const marker = /^\s*\[/u.test(source.slice(command.to, command.to + 64));
+      const marker = source[latexSpacesEnd(source, command.to)] === "[";
       if (list && NUMBERED_LISTS.has(list.name) && !marker) current = token;
     } else if (name === "\\") {
       if (ROWS.has(scopes.at(-1)?.name ?? "")) current = token;

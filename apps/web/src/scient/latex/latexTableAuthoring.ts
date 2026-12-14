@@ -429,7 +429,9 @@ function enclosures(source: string, at: number): Enclosure[] | null {
     const ch = masked[index]!;
     if (/\s/u.test(ch)) continue;
     if (ch === "\\") {
-      const env = /^\\(begin|end)\s*\{([^{}]*)\}/u.exec(masked.slice(index, index + 80));
+      const environment = /\\(begin|end)\s*\{([^{}]*)\}/uy;
+      environment.lastIndex = index;
+      const env = environment.exec(masked);
       if (env) {
         if (env[1] === "begin")
           stack.push({ from: index, open: index, kind: "env", name: env[2]! });

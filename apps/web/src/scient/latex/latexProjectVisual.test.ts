@@ -19,6 +19,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { latexRedefinesIncludes } from "@scientfactory/scient-document/latex";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
+import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 
 const nativeFile = (contents: string, documentId: string, editVersion = 0): VisualProjectFile => ({
   contents,
@@ -1867,5 +1868,46 @@ describe("a project's includes, found as Visual asks for them", () => {
       "\\AddToHook{begindocument}{\\relax}",
     ])
       expect(latexRedefinesIncludes(plain)).toBe(false);
+  });
+});
+
+describe("what follows a command, read however far it reaches", () => {
+  const comment = `%${"x".repeat(5000)}\n`;
+
+  it("carries a package's flag and a changed name past a long comment into the setup", () => {
+    // The re-check's probe (N6): the M4 flag moved into a package, after 343 letters.
+    const root =
+      "\\documentclass{article}\n\\usepackage{notes}\n\\newcommand{\\claimname}{TrueName}\n\\newtheorem{fact}{\\claimname}\n\\ifblank{}\\renewcommand{\\claimname}{Bogus}\\fi\n\\begin{document}\n\\begin{fact}Start.\\end{fact}\n\\end{document}\n";
+    const setup = (notes: string) =>
+      assembleLatexProject(
+        "main.tex",
+        new Map([
+          ["main.tex", nativeFile(root, "main.tex")],
+          ["notes.sty", nativeFile(notes, "notes.sty")],
+        ]),
+      ).context.setupSource;
+    const flagged = setup(`\\newif%${"x".repeat(343)}\n\\ifblank\n`);
+    expect(latexEnvironmentDeclarations(flagged).environments.get("fact")?.title).not.toBe("Bogus");
+    // A package's change to a statement it declared counts past the same comment.
+    expect(
+      setup(`\\newtheorem{claim}{Claim}\n\\renewenvironment${comment}{claim}{A}{B}\n`),
+    ).toContain("{claim}{A}{B}");
+  });
+
+  it("reads an include's name and the document's end past a long comment", () => {
+    const files = new Map([
+      [
+        "main.tex",
+        nativeFile(
+          `\\documentclass{article}\n\\begin{document}\n\\input${comment}{a}\n\\end${comment}{document}\n\\input{b}\n`,
+          "main.tex",
+        ),
+      ],
+      ["a.tex", nativeFile("Chapter.\n", "a.tex")],
+      ["b.tex", nativeFile("After the end.\n", "b.tex")],
+    ]);
+    const assembled = assembleVisualProject("main.tex", files);
+    expect(assembled.source).toContain("Chapter.");
+    expect(assembled.source).not.toContain("After the end.");
   });
 });

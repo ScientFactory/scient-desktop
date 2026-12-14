@@ -112,6 +112,18 @@ describe("a referenced label keeps what numbers it", () => {
     );
   });
 
+  it("reads an item's marker past a comment or a long run of spaces", () => {
+    // TeX looks for the marker past spaces and comments, however far they run.
+    const base = "\\begin{enumerate}\\item A\\label{s}\\end{enumerate}\\ref{s}";
+    for (const gap of ["% note\n", `% ${"x".repeat(80)}\n`, " ".repeat(80)]) {
+      const before = document(base);
+      const after = document(base.replace("\\item A", `\\item ${gap}[x] A`));
+      const start = before.indexOf("A\\label");
+      const patch = { start, end: start, replacement: `${gap}[x] ` };
+      expect(latexMovesReferencedLabel(before, after, [patch]), gap).toBe(true);
+    }
+  });
+
   it("reads what TeX attaches a label to", () => {
     const moves = (before: string, after: string) => {
       let start = 0;
