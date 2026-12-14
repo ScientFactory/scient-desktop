@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexBlockSwitchEnd } from "./latexBlockSwitches";
 
@@ -80,7 +81,7 @@ describe("block-level switches", () => {
         ).toBe(source);
         // Front matter edits change one field.
         const content = structuredClone(projection.content);
-        Object.assign(content.content![1]!.attrs!, { author: "Bo" });
+        typeInTitleField(content.content![1]!, "author", "Bo");
         expect(applyLatexVisualDocumentChange(source, projection, content)?.source).toBe(
           source.replace("{Ann}", "{Bo}"),
         );

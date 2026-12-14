@@ -4359,26 +4359,15 @@ function LatexRichPreviewView({
     return (
       <NodeViewWrapper className="scient-latex-keywords" contentEditable={false}>
         {continued ? null : <strong>{label}</strong>}
-        {Array.isArray(node.attrs.pieces) ? (
-          <LatexFieldPiecesView
-            aria-label={label}
-            draftKey={fieldDraft("body")}
-            disabled={!editorEditable || !structureEditable}
-            pieces={node.attrs.pieces}
-            onPiecesChange={(pieces) =>
-              updateAttributes({ pieces, body: pieces.map((piece) => piece.text).join("") })
-            }
-          />
-        ) : (
-          <LatexTextField
-            aria-label={label}
-            draftKey={fieldDraft("body")}
-            disabled={!editorEditable || !structureEditable || sourceMeta?.bodyEditable !== true}
-            rows={1}
-            value={String(node.attrs.body ?? "")}
-            onValueChange={(body) => updateAttributes({ body })}
-          />
-        )}
+        <LatexFieldPiecesView
+          aria-label={label}
+          draftKey={fieldDraft("body")}
+          disabled={!editorEditable || !structureEditable}
+          pieces={Array.isArray(node.attrs.pieces) ? node.attrs.pieces : []}
+          onPiecesChange={(pieces) =>
+            updateAttributes({ pieces, body: pieces.map((piece) => piece.text).join("") })
+          }
+        />
       </NodeViewWrapper>
     );
   }
@@ -5622,12 +5611,8 @@ const LatexRichPreview = Node.create<LatexVisualWorkspace>({
       widestLabel: { default: null },
       author: { default: null },
       date: { default: null },
-      authorEnabled: { default: false },
       frontMatter: { default: null },
-      titlePieces: { default: null },
       pieces: { default: null },
-      dateEnabled: { default: true },
-      dateMode: { default: "hidden" },
       tocEntries: { default: null, rendered: false },
       descriptionStyle: { default: "standard" },
       descriptionLeftMargin: { default: null },

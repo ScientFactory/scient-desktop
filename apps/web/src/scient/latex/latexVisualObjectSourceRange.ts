@@ -1,7 +1,10 @@
 import type { Editor, JSONContent } from "@tiptap/core";
-import { latexTitleDeclarations } from "./latexDocumentStructure";
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
-import { latexTableInlineContent, latexVisualInlineSourceRange } from "./latexVisualDocument";
+import {
+  latexFrontMatterPieceRange,
+  latexTableInlineContent,
+  latexVisualInlineSourceRange,
+} from "./latexVisualDocument";
 import type { LatexSelectionSnapshot } from "./latexSelectionSession";
 import { latexLiteralBlock } from "./latexLiteral";
 import { latexMathSourceRange } from "./latexMathSourceRange";
@@ -113,21 +116,21 @@ export function latexVisualObjectSourceRange(
         };
     }
     const label = field.getAttribute("aria-label");
-    const title =
-      label === "Document title"
-        ? "title"
-        : label === "Document author"
-          ? "author"
-          : label === "Document date"
-            ? "date"
-            : null;
-    // A field of pieces holds only part of its declaration: nothing maps it by its label.
-    if (title && node.attrs?.kind === "title" && !field.closest(".scient-latex-field-pieces")) {
-      const declaration = latexTitleDeclarations(documentSource).get(title);
-      if (!declaration) return null;
+    const entry = field.closest<HTMLElement>("[data-front-matter-index]");
+    if (node.attrs?.kind === "title" && /^Document /u.test(label ?? "")) {
+      // A title block field is its declaration's text run, found by the declaration's index.
+      const found =
+        entry && field.dataset.frontMatterPiece !== undefined
+          ? latexFrontMatterPieceRange(
+              documentSource,
+              Number(entry.dataset.frontMatterIndex),
+              Number(field.dataset.frontMatterPiece),
+            )
+          : null;
+      if (!found) return null;
       source = documentSource;
       sourceFrom = 0;
-      range = declaration;
+      range = found;
     } else if (field.closest("figcaption")) {
       const command = latexSourceCommands(source).find((item) => item.name === "caption");
       const option = command && latexSourceArgument(source, command.to, "[", "]");

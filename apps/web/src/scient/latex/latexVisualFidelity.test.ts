@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
@@ -165,18 +166,23 @@ describe("comments inside nested fields", () => {
     ).toBe(document(body.replace("B\\\\", "BX\\\\")));
   });
 
-  it("locks a title, author or date that contains a comment", () => {
+  it("locks the comment in a title, author or date and edits the text beside it", () => {
     for (const key of ["title", "author", "date"]) {
       const preamble = `\\title{Title}\n\\author{Author}\n\\date{Date}`.replace(
         `{${key[0]!.toUpperCase()}${key.slice(1)}}`,
         "{Alpha% secret\nBeta}",
       );
       const source = document("\\maketitle", preamble);
-      expect(firstBlock(source).attrs?.sourceMeta[`${key}Editable`]).toBe(false);
-      const changed = edit(source, (node) => {
-        node.attrs![key] += "X";
-      });
-      expect(changed === null || changed.includes("Alpha% secret\nBeta")).toBe(true);
+      const entry = titleEntries(firstBlock(source)).find((item) => item.name === key)!;
+      // The comment is a locked piece that shows nothing.
+      expect(entry.pieces).toEqual([
+        { text: "Alpha", editable: true },
+        { text: "", editable: false },
+        { text: "Beta", editable: true },
+      ]);
+      expect(
+        edit(source, (node) => typeInTitleField(node, key, (text) => `${text}X`, { piece: 0 })),
+      ).toBe(document("\\maketitle", preamble.replace("Alpha%", "AlphaX%")));
     }
   });
 
@@ -337,9 +343,9 @@ describe("source spelling in edited fields", () => {
           `{${text}}`,
         );
         expect(
-          edit(document("\\maketitle", preamble), (node) => {
-            node.attrs![key] += "X";
-          }),
+          edit(document("\\maketitle", preamble), (node) =>
+            typeInTitleField(node, key, appendX, { piece: "last" }),
+          ),
         ).toBe(document("\\maketitle", preamble.replace(`{${text}}`, `{${text}X}`)));
       }
     }
@@ -1040,14 +1046,9 @@ describe("multiline titles", () => {
         // Each line is a field; the break between them is a locked piece.
         const lineEdit = (line: number, change: (text: string) => string) =>
           edit(source, (node) => {
-            const pieces = structuredClone(node.attrs!.titlePieces) as {
-              text: string;
-              editable: boolean;
-            }[];
-            expect(pieces.map((piece) => piece.editable)).toEqual([true, false, true]);
-            pieces[line * 2]!.text = change(pieces[line * 2]!.text);
-            node.attrs!.titlePieces = pieces;
-            node.attrs!.title = pieces.map((piece) => piece.text).join("");
+            const [entry] = titleEntries(node);
+            expect(entry!.pieces.map((piece) => piece.editable)).toEqual([true, false, true]);
+            typeInTitleField(node, "title", change, { piece: line * 2 });
           });
         expect(lineEdit(1, (text) => `${text}X`)).toBe(source.replace("Two}", "TwoX}"));
         expect(lineEdit(0, (text) => text.replace("one", "onX"))).toBe(

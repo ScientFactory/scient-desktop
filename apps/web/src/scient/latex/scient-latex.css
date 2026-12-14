@@ -2018,7 +2018,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-align: center;
 }
 .scient-latex-title-preview textarea[aria-label="Document title"],
-.scient-latex-field-pieces[data-title-pieces] {
+.scient-latex-field-pieces[data-front-matter="title"] {
   margin-bottom: calc(1.5 * var(--scient-latex-font-size));
   font-size: var(--scient-latex-title-size, 1.728em);
   font-weight: 400;

@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { typeInTitleField } from "./latexTitleBlock.testkit";
 import { latexBodyDefinitionRun } from "./latexDocumentMacros";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import {
@@ -322,14 +323,10 @@ Plain.`);
 
   it("changes only the edited bytes before and after a definition", () => {
     const projection = projectLatexVisualDocument(venueSample);
-    const content = projection.content.content!;
-    const title = content.findIndex((node) => node.attrs?.kind === "title");
-    const retitled = applyLatexVisualDocumentChange(venueSample, projection, {
-      type: "doc",
-      content: content.map((node, index) =>
-        index === title ? { ...node, attrs: { ...node.attrs, title: "A New Paper" } } : node,
-      ),
-    });
+    const content = structuredClone(projection.content);
+    const title = content.content!.find((node) => node.attrs?.kind === "title")!;
+    typeInTitleField(title, "title", "A New Paper");
+    const retitled = applyLatexVisualDocumentChange(venueSample, projection, content);
     expect(retitled?.source).toBe(venueSample.replace("A Sample Paper", "A New Paper"));
     const changed = applyLatexVisualDocumentChange(
       venueSample,

@@ -1423,6 +1423,97 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(saved(body.replace("{T}", "{TXY}")));
   });
 
+  it("clears a date, and Undo shows it again for good", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const preamble = "\\title{T}\n\\author{Ann}\n\\date{May}\n";
+    await mount(_fixture, "\\maketitle\nBody.", preamble);
+    const original = current;
+    const date = () =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        ".scient-latex-title-preview textarea[aria-label='Document date']",
+      )!;
+    const line = () => date().closest<HTMLElement>(".scient-latex-field-pieces")!;
+    await setField(date(), "");
+    expect(current).toBe(original.replace("{May}", "{}"));
+    // An empty date prints nothing; its field stays, out of sight.
+    expect(line().hidden).toBe(true);
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(original);
+    expect(date().value).toBe("May");
+    expect(line().hidden).toBe(false);
+    // Leaving the restored field writes nothing.
+    const saved = writes.mock.calls.length;
+    await act(() => date().focus());
+    await advance();
+    await act(() => date().blur());
+    await advance();
+    expect(writes.mock.calls.length).toBe(saved);
+    expect(current).toBe(original);
+  });
+
+  it("clears and fills a lone author in its own declaration, and undoes both", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const preamble = "\\title{T}\n\\author{Ann}\n";
+    await mount(_fixture, "\\maketitle\nBody.", preamble);
+    const original = current;
+    const author = () =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        ".scient-latex-title-preview textarea[aria-label='Document author']",
+      )!;
+    await setField(author(), "");
+    expect(current).toBe(original.replace("{Ann}", "{}"));
+    expect(author().value).toBe("");
+    await setField(author(), "Bob");
+    expect(current).toBe(original.replace("{Ann}", "{Bob}"));
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(original.replace("{Ann}", "{}"));
+    expect(author().value).toBe("");
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(original);
+    expect(author().value).toBe("Ann");
+    const saved = writes.mock.calls.length;
+    await act(() => author().focus());
+    await act(() => author().blur());
+    await advance();
+    expect(writes.mock.calls.length).toBe(saved);
+  });
+
+  it("adds a missing author, which then is an entry, and Undo takes it away", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const preamble = "\\title{T}\n";
+    await mount(_fixture, "\\maketitle\nBody.", preamble);
+    const original = current;
+    const block = _fixture.container.querySelector<HTMLElement>(".scient-latex-title-preview")!;
+    await act(() =>
+      block.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: "author" })),
+    );
+    await advance();
+    const added = block.querySelector<HTMLTextAreaElement>(
+      "textarea[aria-label='Document author']",
+    )!;
+    expect(added.closest("[data-front-matter]")).toBeNull();
+    await setField(added, "Ann");
+    expect(current).toBe(original.replace("\\title{T}\n", "\\title{T}\n\\author{Ann}\n"));
+    const entry = block.querySelector<HTMLTextAreaElement>(
+      "[data-front-matter='author'] textarea[aria-label='Document author']",
+    )!;
+    expect(entry.value).toBe("Ann");
+    expect(block.querySelectorAll("textarea[aria-label='Document author']")).toHaveLength(1);
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(original);
+    expect(block.querySelector("textarea[aria-label='Document author']")).toBeNull();
+  });
+
   it("edits the LNCS names beside their institute marks", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

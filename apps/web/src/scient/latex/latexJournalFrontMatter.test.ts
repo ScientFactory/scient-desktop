@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
@@ -28,8 +29,16 @@ const shown = (entry: LatexFrontMatterEntry) => ({
   text: entry.pieces.map((piece) => piece.text).join(""),
   editable: entry.pieces.length === 1 && entry.pieces[0]!.editable,
 });
+/** The lines under the title: its entries but the titles. */
 const entries = (source: string) =>
-  ((title(source).attrs?.frontMatter ?? []) as LatexFrontMatterEntry[]).map(shown);
+  titleEntries(title(source))
+    .filter((entry) => entry.name !== "title")
+    .map(shown);
+/** What the `nth` title declaration shows. */
+const titleText = (source: string, nth = 0) => {
+  const titles = titleEntries(title(source)).filter((entry) => entry.name === "title");
+  return titles[nth]?.pieces.map((piece) => piece.text).join("");
+};
 
 /** Applies `action` to the whole document and returns the accepted source, or null when refused. */
 function edit(source: string, action: (doc: JSONContent) => void) {
@@ -44,24 +53,40 @@ function edit(source: string, action: (doc: JSONContent) => void) {
   return change?.source ?? null;
 }
 
-/** Changes one text field of one line of the title block: by its place, or the text it shows. */
+/** Types into a keyword line's or concept's only text field, as the view does. */
+const typeInLine =
+  (environment: string, text: (current: string) => string) => (doc: JSONContent) => {
+    const line = nodes(doc).find((node) => node.attrs?.environment === environment)!;
+    const pieces = line.attrs!.pieces as LatexFrontMatterEntry["pieces"];
+    expect(pieces.filter((piece) => piece.editable)).toHaveLength(1);
+    line.attrs!.pieces = pieces.map((piece) =>
+      piece.editable ? { ...piece, text: text(piece.text) } : piece,
+    );
+    line.attrs!.body = (line.attrs!.pieces as LatexFrontMatterEntry["pieces"])
+      .map((piece) => piece.text)
+      .join("");
+  };
+
+/**
+ * Changes one text field of one line under the title: the line by its place, the field by its
+ * place or the text it shows.
+ */
 const editEntry =
   (index: number, text: string, piece: number | string = 0) =>
   (doc: JSONContent) => {
     const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
-    block.attrs!.frontMatter = (block.attrs!.frontMatter as LatexFrontMatterEntry[]).map(
-      (entry, at) => {
-        if (at !== index) return entry;
-        const place =
-          typeof piece === "number"
-            ? piece
-            : entry.pieces.findIndex((item) => item.editable && item.text === piece);
-        return {
-          ...entry,
-          pieces: entry.pieces.map((item, where) => (where === place ? { ...item, text } : item)),
-        };
-      },
-    );
+    const line = titleEntries(block).filter((entry) => entry.name !== "title")[index];
+    block.attrs!.frontMatter = titleEntries(block).map((entry) => {
+      if (entry !== line) return entry;
+      const place =
+        typeof piece === "number"
+          ? piece
+          : entry.pieces.findIndex((item) => item.editable && item.text === piece);
+      return {
+        ...entry,
+        pieces: entry.pieces.map((item, where) => (where === place ? { ...item, text } : item)),
+      };
+    });
   };
 
 function bothEndings(body: string, run: (body: string) => void) {
@@ -162,7 +187,11 @@ describe("REVTeX front matter", () => {
     const source = document(revtex, "revtex4-2");
     const projection = projectLatexVisualDocument(source);
     const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
-    nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title = "Magnon gaps";
+    typeInTitleField(
+      nodes(doc).find((node) => node.attrs?.kind === "title")!,
+      "title",
+      "Magnon gaps",
+    );
     const first = applyLatexVisualDocumentChange(source, projection, doc)!;
     expect(first.source).toBe(
       document(revtex.replace("{Magnon gap}", "{Magnon gaps}"), "revtex4-2"),
@@ -196,7 +225,7 @@ Body.`;
 
   it("draws the frontmatter environment's declarations as written, with no marks", () => {
     const source = document(body, "elsarticle");
-    expect(title(source).attrs?.title).toBe("Heartbeat classification");
+    expect(titleText(source)).toBe("Heartbeat classification");
     expect(all(source).some((node) => node.type === "latexRawBlock")).toBe(false);
     expect(
       entries(source).map(({ name, text, mark, editable }) => [name, text, mark, editable]),
@@ -248,17 +277,13 @@ Body.`;
         `\\begin{frontmatter}\n\\title{T}\n\\author{Ann}${after}\n\\end{frontmatter}\nBody.`,
         (body) => {
           const source = document(body, "elsarticle");
-          const typed = edit(source, (doc) => {
-            const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
-            const lines = block.attrs!.frontMatter as LatexFrontMatterEntry[];
-            if (lines.length)
-              block.attrs!.frontMatter = lines.map((entry) =>
-                entry.name === "author"
-                  ? { ...entry, pieces: [{ text: "AnnX", editable: true }] }
-                  : entry,
-              );
-            else block.attrs!.author = "AnnX";
-          });
+          const typed = edit(source, (doc) =>
+            typeInTitleField(
+              nodes(doc).find((node) => node.attrs?.kind === "title")!,
+              "author",
+              "AnnX",
+            ),
+          );
           expect(typed).toBe(source.replace("{Ann}", "{AnnX}"));
         },
       );
@@ -270,7 +295,11 @@ Body.`;
       (body) => {
         const source = document(body, "elsarticle");
         const author = (doc: JSONContent, text: string) => {
-          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.author = text;
+          typeInTitleField(
+            nodes(doc).find((node) => node.attrs?.kind === "title")!,
+            "author",
+            text,
+          );
         };
         const projection = projectLatexVisualDocument(source);
         const doc = structuredClone(projection.content);
@@ -306,7 +335,11 @@ Body.`;
       );
       expect(
         edit(source, (doc) => {
-          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += " now";
+          typeInTitleField(
+            nodes(doc).find((node) => node.attrs?.kind === "title")!,
+            "title",
+            (text) => `${text} now`,
+          );
         }),
       ).toBe(document(body.replace("classification}", "classification now}"), "elsarticle"));
     });
@@ -376,17 +409,17 @@ Body.`;
         document(body.replace("\\city{Cape Town}", "\\city{Rondebosch}"), "acmart"),
       );
       expect(
-        edit(source, (doc) => {
-          nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body =
-            "continuous integration, debugging, logs";
-        }),
+        edit(
+          source,
+          typeInLine("keywords", (text) => `${text}, logs`),
+        ),
       ).toBe(document(body.replace("debugging}", "debugging, logs}"), "acmart"));
       // The concept's weight and its separator survive byte for byte.
       expect(
-        edit(source, (doc) => {
-          const concept = nodes(doc).find((node) => node.attrs?.environment === "ccsdesc")!;
-          concept.attrs!.body = `${concept.attrs!.body} control`;
-        }),
+        edit(
+          source,
+          typeInLine("ccsdesc", (text) => `${text} control`),
+        ),
       ).toBe(document(body.replace("evolution}", "evolution control}"), "acmart"));
     });
   });
@@ -549,13 +582,16 @@ describe("author text", () => {
         { text: "\\revtex~", editable: false },
         { text, editable: true },
       ];
-      expect(title(source).attrs?.titlePieces).toEqual(pieces("4.2 Guide"));
+      expect(titleEntries(title(source))[0]!.pieces).toEqual(pieces("4.2 Guide"));
       const typed = (text: string) =>
-        edit(source, (doc) => {
-          const node = nodes(doc).find((item) => item.attrs?.kind === "title")!;
-          node.attrs!.titlePieces = pieces(text);
-          node.attrs!.title = `\\revtex~${text}`;
-        });
+        edit(source, (doc) =>
+          typeInTitleField(
+            nodes(doc).find((item) => item.attrs?.kind === "title")!,
+            "title",
+            text,
+            { piece: 2 },
+          ),
+        );
       expect(typed("4.2 Authors Guide")).toBe(
         document(body.replace("4.2 Guide", "4.2 Authors Guide"), "revtex4-2"),
       );
@@ -584,10 +620,14 @@ describe("author text", () => {
     const preamble =
       "\\title[Coercive functionals]{A note on coercive functionals}\n\\author{E. P.}";
     const source = document("\\maketitle\nBody.", "amsart", preamble);
-    expect(title(source).attrs?.title).toBe("A note on coercive functionals");
+    expect(titleText(source)).toBe("A note on coercive functionals");
     expect(
       edit(source, (doc) => {
-        nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += " again";
+        typeInTitleField(
+          nodes(doc).find((node) => node.attrs?.kind === "title")!,
+          "title",
+          (text) => `${text} again`,
+        );
       }),
     ).toBe(
       document(
@@ -638,10 +678,10 @@ describe("abstract and keyword forms", () => {
       const source = document(body, "IEEEtran");
       expect(keywordsOf(source).attrs?.body).toBe("energy harvesting, duty cycling");
       expect(
-        edit(source, (doc) => {
-          nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body =
-            "energy harvesting, duty cycling, sensors";
-        }),
+        edit(
+          source,
+          typeInLine("keywords", (text) => `${text}, sensors`),
+        ),
       ).toBe(
         document(
           body
@@ -654,11 +694,13 @@ describe("abstract and keyword forms", () => {
   });
 
   it("draws no date unless one is declared, and \\today as written", () => {
-    expect(title(document("\\title{T}\n\\maketitle", "acmart")).attrs?.dateMode).toBe("hidden");
-    expect(title(document("\\title{T}\n\\date{May 2026}\n\\maketitle", "acmart")).attrs?.date).toBe(
-      "May 2026",
-    );
-    expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.dateMode).toBe("hidden");
+    // With no date declared there is no date entry, only the field that adds one.
+    const undated = title(document("\\title{T}\n\\maketitle", "acmart"));
+    expect(titleEntries(undated).map((entry) => entry.name)).toEqual(["title"]);
+    expect(undated.attrs?.date).toBe("");
+    expect(entries(document("\\title{T}\n\\date{May 2026}\n\\maketitle", "acmart"))).toEqual([
+      expect.objectContaining({ name: "date", text: "May 2026" }),
+    ]);
     expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.date).toBe("");
     const today = document("\\maketitle", "article", "\\title{T}\n\\author{A}\n\\date{\\today}");
     expect(entries(today).map(({ name, pieces }) => [name, pieces])).toEqual([
@@ -683,7 +725,7 @@ describe("block-ending commands", () => {
         .map((node) => (node.content ?? []).map((child) => child.text ?? "").join(""));
     const koma = document("\\title{T}\n\\maketitle[3]\nBody.", "scrartcl");
     expect(text(koma)).toEqual(["Body."]);
-    expect(blocks(koma).find((node) => node.attrs?.kind === "title")?.attrs?.title).toBe("T");
+    expect(titleText(koma)).toBe("T");
     expect(
       edit(koma, (doc) => {
         const run = nodes(doc).find((node) => node.text === "Body.")!;
@@ -754,7 +796,11 @@ describe("the document's own commands", () => {
 
 describe("split title declarations", () => {
   const retitle = (doc: JSONContent) => {
-    nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title += "X";
+    typeInTitleField(
+      nodes(doc).find((node) => node.attrs?.kind === "title")!,
+      "title",
+      (text) => `${text}X`,
+    );
   };
 
   it("reads the argument after a line end or a comment, as TeX does, and edits it alone", () => {
@@ -766,7 +812,7 @@ describe("split title declarations", () => {
     ])
       bothEndings(declaration, (split) => {
         const source = document("\\maketitle\nBody.", "amsart", `${split}\n\\author{Jane}`);
-        expect(title(source).attrs?.title, split).toBe("Long");
+        expect(titleText(source), split).toBe("Long");
         expect(edit(source, retitle), split).toBe(source.replace("{Long}", "{LongX}"));
       });
   });
@@ -778,11 +824,19 @@ describe("split title declarations", () => {
       "\\title[Short]\n\n{Long}",
     ]) {
       const source = document("\\maketitle\nBody.", "amsart", `${declaration}\n\\author{Jane}`);
-      expect(title(source).attrs?.sourceMeta?.titleEditable, declaration).toBe(false);
-      expect(edit(source, retitle), declaration).toBeNull();
+      // No field edits it, and none adds a second one.
+      expect(titleText(source), declaration).toBeUndefined();
+      expect(title(source).attrs?.title, declaration).toBeNull();
+      expect(
+        edit(source, (doc) => {
+          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.title = "LongX";
+        }),
+        declaration,
+      ).toBeNull();
     }
-    const date = document("\\maketitle", "article", "\\title{T}\n\\date[x]\n\n{May}");
-    expect(title(date).attrs?.sourceMeta?.dateEditable).toBe(false);
+    const date = title(document("\\maketitle", "article", "\\title{T}\n\\date[x]\n\n{May}"));
+    expect(titleEntries(date).map((entry) => entry.name)).toEqual(["title"]);
+    expect(date.attrs?.date).toBeNull();
   });
 });
 
@@ -843,8 +897,9 @@ describe("front matter by class", () => {
 
   it("shows a declared date and AMS addresses where they are declared", () => {
     const lncs = title(document("\\title{T}\n\\author{A}\n\\date{2021}\n\\maketitle", "llncs"));
-    expect(lncs.attrs?.date).toBe("2021");
-    expect(lncs.attrs?.sourceMeta?.dateEditable).toBe(true);
+    expect(titleEntries(lncs).find((entry) => entry.name === "date")?.pieces).toEqual([
+      { text: "2021", editable: true },
+    ]);
     const body =
       "\\title{T}\n\\author{Ann}\n\\address{Dept}\n\\email{a@b.org}\n\\author{Bo}\n\\subjclass[2020]{11A11}\n\\maketitle";
     bothEndings(body, (body) => {
@@ -938,11 +993,17 @@ describe("front matter by class", () => {
     const body = "\\title{T}\n\\author{Ann}\n\\date{2021}\n\\maketitle\nBody.";
     bothEndings(body, (body) => {
       const source = document(body, "mystery");
-      expect(title(source).attrs?.author).toBe("Ann");
-      expect(title(source).attrs?.date).toBe("2021");
+      expect(entries(source).map(({ name, text }) => [name, text])).toEqual([
+        ["author", "Ann"],
+        ["date", "2021"],
+      ]);
       expect(
         edit(source, (doc) => {
-          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.author = "Ann Lee";
+          typeInTitleField(
+            nodes(doc).find((node) => node.attrs?.kind === "title")!,
+            "author",
+            "Ann Lee",
+          );
         }),
       ).toBe(document(body.replace("{Ann}", "{Ann Lee}"), "mystery"));
     });
@@ -1014,9 +1075,10 @@ describe("keywords and CCS concepts", () => {
     );
     expect(order.indexOf("keywords")).toBeLessThan(order.indexOf("abstract"));
     expect(
-      edit(early, (doc) => {
-        nodes(doc).find((node) => node.attrs?.environment === "keywords")!.attrs!.body = "K, L";
-      }),
+      edit(
+        early,
+        typeInLine("keywords", (text) => `${text}, L`),
+      ),
     ).toBe(early.replace("{K}", "{K, L}"));
   });
 
@@ -1166,7 +1228,11 @@ describe("a hidden author left by an older version", () => {
     const source = document("\\maketitle\nBody.", "article", preamble);
     expect(
       edit(source, (doc) => {
-        nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.author = "Annx";
+        typeInTitleField(
+          nodes(doc).find((node) => node.attrs?.kind === "title")!,
+          "author",
+          "Annx",
+        );
       }),
     ).toBe(document("\\maketitle\nBody.", "article", preamble.replace("{Ann}", "{Annx}")));
   });

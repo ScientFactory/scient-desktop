@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
@@ -484,7 +485,10 @@ interface Entry {
 
 /** The title block's lines, an affiliation mark written ^mark where it prints. */
 const printedAuthors = (block: JSONContent) => {
-  const entries = block.attrs?.frontMatter as Entry[] | undefined;
+  // The title is an entry too; these are the lines under it.
+  const entries = (block.attrs?.frontMatter as Entry[] | undefined)?.filter(
+    (entry) => entry.name !== "title",
+  );
   return entries?.length
     ? entries
         .map(({ pieces, mark, markAfter }) => {
@@ -499,7 +503,8 @@ const printedAuthors = (block: JSONContent) => {
 /** Types into one piece of one declaration, as the title view does. */
 const editEntry = (entry: number, piece: number, text: string) => (block: JSONContent) => {
   const entries = structuredClone(block.attrs!.frontMatter as Entry[]);
-  entries[entry]!.pieces[piece]!.text = text;
+  // Counted under the titles, which are entries too.
+  entries.filter((item) => item.name !== "title")[entry]!.pieces[piece]!.text = text;
   block.attrs!.frontMatter = entries;
 };
 
@@ -538,7 +543,6 @@ describe("front matter", () => {
         ).toBe(false);
         const block = title(source);
         expect(printedAuthors(block)).toBe(author);
-        expect(block.attrs?.sourceMeta?.authorEditable).toBe(false);
         const at = blocks(source).findIndex((node) => node.attrs?.kind === "title");
         expect(edit(source, editEntry(0, piece, `${name}x`), at)).toBe(
           document(body.replace(name, `${name}x`), preamble),
@@ -558,13 +562,7 @@ describe("front matter", () => {
         const source = document(body, "\\usepackage{authblk}");
         const index = blocks(source).findIndex((node) => node.attrs?.kind === "title");
         expect(
-          edit(
-            source,
-            (node) => {
-              node.attrs!.title += " more";
-            },
-            index,
-          ),
+          edit(source, (node) => typeInTitleField(node, "title", (text) => `${text} more`), index),
         ).toBe(document(body.replace("Long~title", "Long~title more"), "\\usepackage{authblk}"));
       },
     );
@@ -573,20 +571,14 @@ describe("front matter", () => {
   it("shows maths and marks in a title as written and edits the words beside them", () => {
     const source = document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle");
     const block = title(source);
-    expect(block.attrs?.titlePieces).toEqual([
+    expect(titleEntries(block)[0]!.pieces).toEqual([
       { text: "Beta ", editable: true },
       { text: "$x$", editable: false },
       { text: " and ", editable: true },
       { text: "\\emph{y}", editable: false },
       { text: "", editable: true },
     ]);
-    expect(block.attrs?.sourceMeta?.titleEditable).toBe(false);
-    const and = (node: JSONContent) => {
-      const pieces = structuredClone(node.attrs!.titlePieces as Entry["pieces"]);
-      pieces[2]!.text = " or ";
-      node.attrs!.titlePieces = pieces;
-      node.attrs!.title = pieces.map((piece) => piece.text).join("");
-    };
+    const and = (node: JSONContent) => typeInTitleField(node, "title", " or ", { piece: 2 });
     expect(edit(source, and)).toBe(document("\\title{Beta $x$ or \\emph{y}}\n\\maketitle"));
   });
 });
@@ -711,7 +703,6 @@ describe("author blocks as printed", () => {
       ),
     );
     expect(printedAuthors(authblk)).toBe("A^1\nA^1\n^1Lab");
-    expect(authblk.attrs?.sourceMeta?.authorEditable).toBe(false);
   });
 
   it("never shows commented text in an author block", () => {
@@ -798,9 +789,7 @@ describe("title beside authors Visual cannot edit", () => {
 
   it("edits the title, the date and each author name in its own declaration", () => {
     const before = source("Soil", "May 2026");
-    const title = (node: JSONContent) => {
-      node.attrs!.title += "x";
-    };
+    const title = (node: JSONContent) => typeInTitleField(node, "title", (text) => `${text}x`);
     expect(change(before, title)).toBe(source("Soilx", "May 2026"));
     expect(change(before, editEntry(1, 0, "May 2026x"))).toBe(source("Soil", "May 2026x"));
     expect(change(before, editEntry(0, 2, "B. Twox"))).toBe(
@@ -1224,7 +1213,11 @@ describe("titles and markers with maths", () => {
         "\\usepackage{hyperref}",
       ),
     ).filter((node) => node.attrs?.kind === "title");
-    expect(title?.attrs?.title).toBe("$\\alpha$ and \\texorpdfstring{TeX}{PDF}");
+    expect(
+      titleEntries(title!)[0]!
+        .pieces.map((piece) => piece.text)
+        .join(""),
+    ).toBe("$\\alpha$ and \\texorpdfstring{TeX}{PDF}");
     const [list] = blocks(
       document("\\begin{enumerate}\n\\item[$\\alpha$] Hi\n\\item Second\n\\end{enumerate}"),
     );

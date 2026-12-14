@@ -1,5 +1,6 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
+import { typeInTitleField } from "./latexTitleBlock.testkit";
 import type { JSONContent } from "@tiptap/core";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
@@ -332,7 +333,7 @@ describe("declarations other files make for a document", () => {
     });
     const content = structuredClone(projection.content);
     const title = content.content!.find((node) => node.attrs?.kind === "title")!;
-    title.attrs!.title = "New title";
+    typeInTitleField(title, "title", "New title");
     const changed = applyLatexVisualDocumentChange(document.source, projection, content, {
       setupSource: context.setupSource,
     });

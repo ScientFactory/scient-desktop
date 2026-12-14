@@ -12,11 +12,19 @@ const kind = (block: Block) =>
       ? "abstract"
       : "";
 
+/** Text the author writes: a run of front matter ends at it. */
+const PROSE = new Set(["paragraph", "heading", "bulletList", "orderedList", "blockquote"]);
+
 /**
- * The title block opens the run of declarations and abstracts that ends at `\maketitle`.
- * Every block keeps its own place and source.
+ * Where the title block stands in the front matter that ends at `\maketitle`: at the start of
+ * the declarations and abstracts right before it, or earlier, at the first declaration of the
+ * run of blocks that are not prose (a teaser, a figure). Every block keeps its own place and
+ * source.
  */
-export function latexFrontMatterRegion(blocks: readonly Block[]): {
+export function latexFrontMatterRegion(
+  blocks: readonly Block[],
+  declaration: (block: Block) => boolean,
+): {
   readonly start: number;
   readonly maketitle: number;
 } {
@@ -24,5 +32,8 @@ export function latexFrontMatterRegion(blocks: readonly Block[]): {
   const maketitle = titles.length === 1 ? titles[0]! : -1;
   let start = maketitle;
   while (start > 0 && ["documentCommand", "abstract"].includes(kind(blocks[start - 1]!))) start--;
-  return { start, maketitle };
+  let run = start;
+  while (run > 0 && !PROSE.has(blocks[run - 1]!.node.type ?? "")) run--;
+  const first = blocks.slice(Math.max(run, 0), start).findIndex(declaration);
+  return { start: first < 0 ? start : run + first, maketitle };
 }

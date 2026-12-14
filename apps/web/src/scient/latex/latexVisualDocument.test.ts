@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import hebrewTemplate from "./fixtures/hebrew-math-and-tables.tex?raw";
 import { describe, expect, it } from "vite-plus/test";
+import { typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { latexDocumentBoundary } from "./latexSourceSyntax";
@@ -374,7 +375,7 @@ A concise introduction.
       projection.content.content?.map((node) => node.attrs?.kind ?? node.attrs?.environment),
     ).toEqual(["title", "abstract", "toc", "pagebreak"]);
     const nodes = structuredClone(projection.content.content!);
-    nodes[0]!.attrs = { ...nodes[0]!.attrs, title: "A Better Guide" };
+    typeInTitleField(nodes[0]!, "title", "A Better Guide");
     const titleChange = applyLatexVisualDocumentChange(source, projection, {
       type: "doc",
       content: nodes,
@@ -840,10 +841,10 @@ describe("owned native source operations", () => {
       "\\documentclass{article}\r\n\\title {Old}\r\n% unrelated declaration trivia 😀\r\n\\author {Author}\r\n\\date{}\r\n\\begin{document}\r\n\\maketitle\r\n\r\nBody.\r\n\\end{document}";
     const projection = projectLatexVisualDocument(source);
     const content = structuredClone(projection.content);
-    Object.assign(content.content![0]!.attrs!, { title: "New" });
+    typeInTitleField(content.content![0]!, "title", "New");
     const titled = applyLatexVisualDocumentChange(source, projection, content)!;
     const next = structuredClone(titled.projection.content);
-    Object.assign(next.content![0]!.attrs!, { author: "Writer" });
+    typeInTitleField(next.content![0]!, "author", "Writer");
     const change = applyLatexVisualDocumentChange(titled.source, titled.projection, next)!;
     expect(change.source).toBe(source.replace("{Old}", "{New}").replace("{Author}", "{Writer}"));
     expect(applyDocumentSourcePatches(titled.source, change.edit.patches)).toBe(change.source);
@@ -861,7 +862,8 @@ describe("owned native source operations", () => {
       "\\documentclass{article}\n\\title{T}\n\\author{Bo}\n\\date{D}\n\\begin{document}\n\\maketitle\n\\end{document}";
     const projection = projectLatexVisualDocument(source);
     const content = structuredClone(projection.content);
-    Object.assign(content.content![0]!.attrs!, { author: "Ann", date: "E" });
+    typeInTitleField(content.content![0]!, "author", "Ann");
+    typeInTitleField(content.content![0]!, "date", "E");
     expect(applyLatexVisualDocumentChange(source, projection, content)).toBeNull();
   });
 

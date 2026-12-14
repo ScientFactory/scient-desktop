@@ -282,6 +282,12 @@ export function latexFieldPieces(value: string, reading: LatexFieldReading): Lat
   return latexFieldPieceRanges(value, reading).map(({ text, editable }) => ({ text, editable }));
 }
 
+/** The range of `value` the text field at `index` stands for, without spaces it removes. */
+export function latexFieldPieceSource(value: string, reading: LatexFieldReading, index: number) {
+  const piece = latexFieldPieceRanges(value, reading)[index];
+  return piece?.editable ? { from: piece.from, to: runEnd(value, piece) } : null;
+}
+
 /** The text a field's pieces show together. */
 export function latexFieldPiecesText(pieces: readonly LatexFieldPiece[]): string {
   return pieces.map((piece) => piece.text).join("");
