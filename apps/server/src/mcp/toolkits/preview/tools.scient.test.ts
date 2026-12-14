@@ -9,5 +9,6 @@ it("explains when to use an already shared Chrome tab at the point of browser se
     expect(guidance).toContain("browser=chrome without asking again");
     expect(guidance).toContain("shared sign-in or tab");
     expect(guidance).toContain("preview_open(tabId)");
+    expect(guidance).toContain("preview_open(url, profileId)");
   }
 });
