@@ -475,6 +475,15 @@ describe("document preparation without a mounted Visual editor", () => {
         { "finish.tex": "Finish.\n\\end{document}\n", "a.tex": "Old.\n" },
         "a.tex",
       ],
+      [
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText.\n\\end{document}",
+        {
+          "notes.sty": "\\def\\dynamic{defs.dtx}\\input{\\dynamic}\\RequirePackage{unused}",
+          "defs.dtx": "\\renewcommand{\\RequirePackage}[1]{}",
+          "unused.sty": "\\relax",
+        },
+        "unused.sty",
+      ],
     ] as const) {
       const h = setup({ "main.tex": root, ...extra });
       const session = await h.open(drafted);

@@ -54,12 +54,49 @@ export interface VisualProjectContext {
 }
 
 const PACKAGE_LIMIT = 64;
-const LOADS = new Set(["usepackage", "RequirePackage", "LoadClass", "documentclass"]);
+const LOADS = new Set([
+  "usepackage",
+  "RequirePackage",
+  "RequirePackageWithOptions",
+  "LoadClass",
+  "LoadClassWithOptions",
+  "documentclass",
+]);
 // Commands that read a file where they stand.
 const INPUTS = new Set(["input", "@input", "@@input", "@iinput", "InputIfFileExists", "include"]);
 // A load or input inside a statement's arguments, such as a definition's body: TeX may run it.
-const INNER_LOAD =
-  /(?<!\\string\s*)\\(usepackage|RequirePackage|LoadClass|input|@input|@@input|@iinput|InputIfFileExists|include)(?![A-Za-z@])\s*(?:\[[^\]]*\]\s*)?(?:\{([^{}]*)\}|(\\jobname(?![A-Za-z@])[^\s{}\\%"]*))?/gu;
+const INNER_LOAD = /(?<!\\string\s*)\\([A-Za-z@]+)/gu;
+
+// Remove comments with the end of their line before folding the remaining spaces.
+function latexFileSpelling(raw: string): string {
+  return latexFileName(raw.replace(/%[^\r\n]*(?:\r\n?|\n)[ \t]*/gu, ""));
+}
+
+/** The same literal file argument at a load site and inside a definition. */
+function loadArgument(text: string, clean: string, after: number, name: string) {
+  const input = INPUTS.has(name);
+  let at = latexSpacesEnd(text, after);
+  if (!input && clean[at] === "[") {
+    const end = groupEnd(clean, at, "[", "]");
+    if (end === null) return null;
+    at = latexSpacesEnd(text, end);
+  }
+  const close = groupEnd(clean, at, "{", "}");
+  if (close !== null) {
+    const raw = latexFileSpelling(text.slice(at + 1, close - 1));
+    const names = raw.replace(/^"([^"]*)"$/u, "$1");
+    const end = input ? close : (groupEnd(clean, latexSpacesEnd(text, close), "[", "]") ?? close);
+    return { names, end };
+  }
+  if (name !== "input" && name !== "@@input") return null;
+  const bare = stickyAt(
+    /(\\jobname(?![A-Za-z@])[^\s{}\\%"]*|"[^"\r\n]+"|[^\s{}\\%"]+)(?=[\s{}]|\\relax(?![A-Za-z@])|$)/uy,
+    text,
+    at,
+  );
+  return bare ? { names: bare[1]!.replace(/^"|"$/gu, ""), end: at + bare[0].length } : null;
+}
+
 // Text registered to run at `\\begin{document}`, after the whole preamble: up to its brace.
 const AT_BEGIN =
   /\\(?:AtBeginDocument|AtEndPreamble|AfterEndPreamble|AddToHook\s*\{\s*begindocument(?:\/(?:before|end))?\s*\}(?:\s*\[[^\]]*\])?)\s*(?=\{)/uy;
@@ -256,24 +293,25 @@ function bodyEnd(name: string, clean: string, after: number): number | null {
   }
   if (!BODY_DEFINERS.has(name)) return null;
   at += stickyAt(/\s*\*?/uy, clean, at)![0].length;
-  let end: number | null = null;
-  for (let groups = 0; groups < 10; groups++) {
-    const space = stickyAt(/\s*/uy, clean, at)![0].length;
-    const open = clean[at + space];
-    const close =
-      open === "{"
-        ? groupEnd(clean, at + space, "{", "}")
-        : open === "["
-          ? groupEnd(clean, at + space, "[", "]")
-          : groups === 0
-            ? (stickyAt(/\\[A-Za-z@]+/uy, clean, at + space)?.[0].length ?? -at - space - 1) +
-              at +
-              space
-            : null;
-    if (close === null || close < at) break;
-    at = end = close;
+  // The name, an xparse argument specification where applicable, and one or two
+  // bodies. Optional argument counts/defaults do not consume a required group.
+  let required = 2 + Number(name.includes("Document")) + Number(/environment$/iu.test(name));
+  let first = true;
+  while (required > 0) {
+    at += stickyAt(/\s*/uy, clean, at)![0].length;
+    const bare = first ? stickyAt(/\\(?:[A-Za-z@]+|[^\r\n])/uy, clean, at) : null;
+    const optional = clean[at] === "[";
+    const close = bare
+      ? at + bare[0].length
+      : optional
+        ? groupEnd(clean, at, "[", "]")
+        : groupEnd(clean, at, "{", "}");
+    if (close === null) return null;
+    if (!optional) required--;
+    first = false;
+    at = close;
   }
-  return end;
+  return at;
 }
 
 /** A statement that leaves a declared name unknown, read the way Visual's readers read it. */
@@ -398,7 +436,8 @@ function readDeclarations(
       if (next) tokens.lastIndex = next.index + next[0].length;
       continue;
     }
-    bodies = Math.max(bodies, bodyEnd(name, clean, after) ?? 0);
+    const definitionEnd = bodyEnd(name, clean, after);
+    bodies = Math.max(bodies, definitionEnd ?? 0);
     const hook = defer && token.index >= bodies ? stickyAt(AT_BEGIN, clean, token.index) : null;
     const hookEnd = hook ? groupEnd(clean, token.index + hook[0].length, "{", "}") : null;
     // Registered at the file's own level, read at `\\begin{document}`; in the document's own
@@ -469,37 +508,32 @@ function readDeclarations(
       }
       continue;
     }
-    if (INPUTS.has(name)) {
-      // A file read here: a literal name is read in place; any other is not known.
-      const braced = stickyAt(/\s*\{([^{}]*)\}/uy, clean, after);
-      const bare = braced
-        ? null
-        : name === "input"
-          ? stickyAt(
-              /[ \t]+([^\s{}\\%"]+)(?=[\s{}]|$)|\s*(\\jobname(?![A-Za-z@])[^\s{}\\%"]*)/uy,
-              clean,
-              after,
-            )
-          : null;
-      const read = braced ?? bare;
-      const end = after + (read?.[0].length ?? 0);
-      tokens.lastIndex = Math.max(tokens.lastIndex, end);
-      const inserted = load(
-        name,
-        read?.[1] ?? read?.[2] ?? null,
-        !maybe && depth === 0 && conditional === 0,
-        token.index < bodies,
+    if (INPUTS.has(name) || LOADS.has(name)) {
+      const argument = loadArgument(text, clean, after, name);
+      const end = argument?.end ?? after;
+      tokens.lastIndex = end;
+      const certain = !maybe && depth === 0 && conditional === 0 && token.index >= bodies;
+      const request = /^\\[A-Za-z]+\s*(?:\[([^\]]*)\]\s*)?\{([^{}]*)\}/u.exec(
+        clean.slice(token.index, end),
       );
+      const options =
+        name === "documentclass" && certain && request && !/[\\{}]/u.test(request[1] ?? "")
+          ? (request[1] ?? "").split(",").map((value) => value.trim())
+          : undefined;
+      const inserted = load(name, argument?.names ?? null, certain, token.index < bodies, options);
       if (own) {
         ownText += text.slice(cursor, end) + inserted;
         cursor = end;
-      } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
+      } else {
+        if (certain && argument && LOADS.has(name) && name !== "documentclass")
+          kept.push(clean.slice(token.index, end));
+        if (inserted) kept.push(inserted.replace(/\n$/u, ""));
+      }
       continue;
     }
     if (
       !PACKAGE_DECLARATIONS.has(name) &&
       !TOUCHES.has(name) &&
-      !LOADS.has(name) &&
       name !== "DeclareOption" &&
       (name !== "AtBeginDocument" || own)
     )
@@ -520,7 +554,7 @@ function readDeclarations(
     if (name === "let")
       end += stickyAt(/\s*=?\s*(?:\\(?:[A-Za-z@]+|[^\r\n])|[^\s\\])?/uy, clean, end)![0].length;
     let groups = 0;
-    for (;;) {
+    while (definitionEnd === null || end < definitionEnd) {
       const space = stickyAt(/\s*/uy, clean, end)![0].length;
       const open = clean[end + space];
       const close =
@@ -533,41 +567,25 @@ function readDeclarations(
       end = close;
       if (++groups === 10) break;
     }
+    end = definitionEnd ?? end;
     tokens.lastIndex = Math.max(tokens.lastIndex, end);
     const statement = clean.slice(token.index, end);
     // An exam setting such as `\printanswers` takes no argument.
     const certain =
       !maybe && depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
     // Loads and inputs in its arguments, such as a definition's body, run only maybe.
-    if (
-      !LOADS.has(name) &&
-      !(name === "DeclareOption" && certain && classOptions && !examItself && !star)
-    )
+    if (!(name === "DeclareOption" && certain && classOptions && !examItself && !star))
       for (const inner of statement.slice(token[0].length).matchAll(INNER_LOAD)) {
-        const raw = inner[2] ?? inner[3];
-        if (raw === undefined) continue;
-        const inserted = load(inner[1]!, raw, false, true);
+        const command = inner[1]!;
+        if (!INPUTS.has(command) && !LOADS.has(command)) continue;
+        const argument = loadArgument(text, clean, after + inner.index + inner[0].length, command);
+        if (!argument || argument.end > end) continue;
+        const inserted = load(command, argument.names, false, definitionEnd !== null);
         if (own) {
           ownText += text.slice(cursor, end) + inserted;
           cursor = end;
         } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
       }
-    if (LOADS.has(name)) {
-      const request = /^\\[A-Za-z]+\s*(?:\[([^\]]*)\]\s*)?\{([^{}]*)\}/u.exec(statement);
-      const options =
-        name === "documentclass" && certain && request && !/[\\{}]/u.test(request[1] ?? "")
-          ? (request[1] ?? "").split(",").map((value) => value.trim())
-          : undefined;
-      const inserted = load(name, request?.[2] ?? null, certain, token.index < bodies, options);
-      if (own) {
-        ownText += text.slice(cursor, end) + inserted;
-        cursor = end;
-      } else {
-        if (certain && name !== "documentclass") kept.push(statement);
-        if (inserted) kept.push(inserted.replace(/\n$/u, ""));
-      }
-      continue;
-    }
     if (
       certain &&
       PACKAGE_DECLARATIONS.has(name) &&
@@ -767,10 +785,9 @@ export function visualProjectContext(
   // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
   // counters. A file that changes one of them later invalidates it.
   const declared = new Set<string>();
-  /** A file TeX reads that Visual cannot know: nothing declared before it is proved. */
   const unknown = () => {
     uncertain = true;
-    return [...declared].map((key) => `${unknownDeclaration(key)}\n`).join("");
+    return "";
   };
   // TeX's `\\jobname` while it reads this document: the root's name.
   const jobname = root
@@ -818,7 +835,7 @@ export function visualProjectContext(
         paths.add(path);
         active.add(path);
         // A package TeX loads for certain may be saved with the document; a file it inputs not.
-        if (owner && certain && !input) owned.add(path);
+        if (!uncertain && owner && certain && !input) owned.add(path);
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
         // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`.
         inserted += readDeclarations(
@@ -873,6 +890,8 @@ export function visualProjectContext(
       ? `${read}\n`
       : read.replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
   }
+  // An unknown file can change even declarations made later, at begin-document.
+  if (uncertain) begin += "\n" + [...declared].map(unknownDeclaration).join("\n") + "\n";
   const own = new Set(document.paths);
   return {
     setupSource: setupPreamble + others + begin + document.source.slice(preambleEnd),

@@ -1948,6 +1948,56 @@ describe("a project's includes, found as Visual asks for them", () => {
     ).not.toBe("Fact");
   });
 
+  it.each([
+    ['\\input{"defs.dtx"}', "defs.dtx"],
+    ["\\newcommand{\\runsetup}{\\input defs.dtx }\\runsetup", "defs.dtx"],
+    ["\\RequirePackageWithOptions{defs}", "defs.sty"],
+    ["\\LoadClassWithOptions{base}", "base.cls"],
+    ["\\input{de% ignored\n  fs.dtx}", "defs.dtx"],
+    ["\\RequirePackage{de% ignored\n  fs}", "defs.sty"],
+  ])("checks the dependency of %s before granting chapter edits (N2)", (load, path) => {
+    const local = path.endsWith(".cls");
+    const all = {
+      "main.tex": article(local ? "" : "\\usepackage{notes}", "\\input{c}").replace(
+        "{article}",
+        local ? "{local}" : "{article}",
+      ),
+      [local ? "local.cls" : "notes.sty"]: load,
+      [path]: "\\renewcommand{\\input}[1]{}",
+      "de fs.dtx": "\\renewcommand{\\input}[1]{}",
+      "de fs.sty": "\\renewcommand{\\input}[1]{}",
+      "c.tex": "Chapter.\n",
+    };
+    const blocked = discover(all);
+    expect(blocked.context.paths).toContain(path);
+    expect(latexProjectOwners("main.tex", blocked)).not.toContain("c.tex");
+    const harmless = { ...all, [path]: "\\relax" };
+    const opened = discover(harmless);
+    expect(followed(opened)).toEqual(["c.tex"]);
+    expect(opened.document.source).toBe(upfront(harmless).document.source);
+    expect(latexProjectOwners("main.tex", opened)).toContain("c.tex");
+  });
+
+  it.each([
+    "\\newcommand{\\tmp}{ok}{\\input{\\dynamic}}",
+    "\\def\\dynamic{defs.dtx}\\input{\\dynamic}",
+  ])("withholds later ownership and setup claims after %s (N2)", (load) => {
+    const project = discover({
+      "main.tex": article("\\usepackage{notes}\\newtheorem{fact}{Bogus}", "\\input{c}"),
+      "notes.sty": load + "\\RequirePackage{unused}",
+      "defs.dtx":
+        "\\renewcommand{\\RequirePackage}[1]{}\\AtBeginDocument{\\renewenvironment{fact}{}{}}",
+      "unused.sty": "\\newtheorem{other}{Bogus}",
+      "c.tex": "Chapter.\n",
+    });
+    expect(project.context.uncertain).toBe(true);
+    expect(project.context.paths).toContain("unused.sty");
+    expect(latexProjectOwners("main.tex", project)).toEqual(new Set(["main.tex", "notes.sty"]));
+    const declarations = latexEnvironmentDeclarations(project.context.setupSource).environments;
+    expect(declarations.has("fact")).toBe(false);
+    expect(declarations.has("other")).toBe(false);
+  });
+
   it("replays each input in order, loads a package once and stops recursive inputs (N5)", () => {
     const read = (load: string, path: string, definitions = "\\def\\claimname{Right}") =>
       discover({
