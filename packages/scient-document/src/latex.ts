@@ -352,6 +352,14 @@ export function latexSpacesEnd(source: string, at: number, to = source.length): 
   }
 }
 
+/**
+ * A file name as TeX reads it from an include's argument: each run of spaces, tabs and line ends
+ * is one space token, and none is left at either end.
+ */
+export function latexFileName(raw: string): string {
+  return raw.replace(/[ \t\r\n]+/gu, " ").trim();
+}
+
 const DEFINERS =
   /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs)\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
 

@@ -12,6 +12,7 @@ import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVi
 import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
   latexDocumentBoundary,
+  latexFileName,
   latexLoopEnd,
   latexUncertainLiterals,
   maskLatexSource,
@@ -494,9 +495,18 @@ export function assembleVisualProject(
       const consumed = star + args[0]!.length;
       // A braced name may be quoted as a whole; any other quote is not a plain path.
       let target = (imported ? args[2]! : args[1]!).trim();
-      const rawDirectory = imported ? args[1]!.trim() : "";
+      const rawDirectory = imported ? latexFileName(args[1]!) : "";
       if (bare === null && /^".*"$/su.test(target)) target = target.slice(1, -1);
-      if (/"/u.test(target)) {
+      // TeX reads a run of spaces as one: a file spelled with the run is another file, and with
+      // both there Visual does not choose.
+      const spelled = target;
+      target = latexFileName(target);
+      const alias = spelled === target ? null : spelled;
+      if (
+        /"/u.test(target) ||
+        ((imported || nextSubfile) && spelled !== target) ||
+        (imported && rawDirectory !== args[1]!.trim())
+      ) {
         result.incomplete = unread = true;
         continue;
       }
@@ -529,15 +539,16 @@ export function assembleVisualProject(
         continue;
       }
       const { found, unknown } = candidates(bases, target, pageBreak);
+      const namesake = alias === null ? null : candidates(bases, alias, pageBreak);
       // Read in batches; the include stays in place until every candidate is known. One that
       // is not there reads nothing.
-      if (unknown) {
+      if (unknown || namesake?.unknown) {
         if (kept) result.incomplete = true;
         continue;
       }
-      // Kept in place, or more than one file TeX may read, depending on where it searches: none
-      // is proved, and each is checked.
-      if (kept || found.length > 1) {
+      // Kept in place, more than one file TeX may read, depending on where it searches, or a
+      // file spelled as written beside the one TeX reads: none is proved, and each is checked.
+      if (kept || found.length > 1 || namesake?.found.length) {
         settle(found, [...stack, path]);
         continue;
       }

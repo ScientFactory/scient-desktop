@@ -17,6 +17,7 @@ export {
   latexUncertainLiterals,
   latexVerbatimArgumentEnd,
   latexSpacesEnd,
+  latexFileName,
   type LatexSourceRange,
   type LatexSourceArgument,
 } from "@scientfactory/scient-document/latex";

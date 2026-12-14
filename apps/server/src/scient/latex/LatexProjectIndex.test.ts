@@ -378,6 +378,25 @@ describe("resolveLatexDocument", () => {
     ]);
   });
 
+  it("reads a run of spaces in a name as one, and proves no parent beside a file spelled so", async () => {
+    // The review's probe (N3): TeX reads `\input{a  name}` as a name.tex.
+    const files = {
+      "main.tex": "\\documentclass{book}\n\\begin{document}\n\\input{a  name}\n\\end{document}\n",
+      "a name.tex": "One space.\n",
+    };
+    const single = await workspace(files);
+    expect(
+      await resolveLatexDocument({ workspaceRoot: single, sourceRelativePath: "a name.tex" }),
+    ).toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex", complete: true });
+    const both = await workspace({ ...files, "a  name.tex": "Two spaces.\n" });
+    for (const sourceRelativePath of ["a name.tex", "a  name.tex"]) {
+      const result = await resolveLatexDocument({ workspaceRoot: both, sourceRelativePath });
+      expect(result.complete).toBe(false);
+      expect(result.incompleteReasons).toContain("dynamic-input");
+      expect(result).not.toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex" });
+    }
+  });
+
   it("does not choose a document whose bare \\input of the file a condition may skip", async () => {
     const root = await workspace({
       "main.tex":

@@ -1010,6 +1010,26 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.source).toContain("\\input a%\nb");
   });
 
+  it("reads a run of spaces in a name as one, and chooses no file spelled with the run", () => {
+    // The review's probe (N3): `\input{a  name}` reads a name.tex; a  name.tex beside it is
+    // another file, and with both there neither is shown or saved.
+    const root = document('\\input{a  name}\n\\input{"b \n  c"}');
+    const both = assemble("main.tex", {
+      "main.tex": root,
+      "a name.tex": "One space.\n",
+      "a  name.tex": "Two spaces.\n",
+      "b c.tex": "Joined.\n",
+    }).assembled;
+    expect(both.source).not.toMatch(/One space\.|Two spaces\./u);
+    expect(both.source).toContain("\\input{a  name}");
+    expect(both.source).toContain("Joined.");
+    expect(both.incomplete).toBe(true);
+    const one = assemble("main.tex", { "main.tex": root, "a name.tex": "One space.\n" }).assembled;
+    expect(one.source).toContain("One space.");
+    const spelled = assemble("main.tex", { "main.tex": root, "a  name.tex": "Two spaces.\n" });
+    expect(spelled.assembled.source).not.toContain("Two spaces.");
+  });
+
   it("tries name.tex before the bare name, as \\input does", () => {
     const first = assembleVisualProject(
       "main.tex",

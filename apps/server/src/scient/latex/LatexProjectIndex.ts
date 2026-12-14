@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 
 import {
+  latexFileName,
   latexOpensConditional,
   latexRedefinesIncludes,
 } from "@scientfactory/scient-document/latex";
@@ -59,6 +60,8 @@ interface LatexDependencyDirective {
   readonly target: string;
   /** A bare `\input name`: TeX's primitive reads it from where TeX runs, never an import's. */
   readonly primitive?: true;
+  /** The name as written, when TeX reads a run of spaces in it as one. */
+  readonly spelled?: string;
 }
 
 interface IndexedLatexSource {
@@ -241,8 +244,9 @@ export function parseLatexDependencyDirectives(source: string): {
     const imported = match[3] as LatexDependencyDirective["command"] | undefined;
     const command = simple ?? imported;
     if (command === undefined) continue;
-    const directory = imported === undefined ? null : (match[4] ?? "").trim();
-    const target = (bare ?? (simple === undefined ? (match[5] ?? "") : (match[2] ?? ""))).trim();
+    const directory = imported === undefined ? null : latexFileName(match[4] ?? "");
+    const written = (bare ?? (simple === undefined ? (match[5] ?? "") : (match[2] ?? ""))).trim();
+    const target = latexFileName(written);
     matchedCommands.push({ from: match.index, to: match.index + match[0].length });
     const end = match.index + match[0].length;
     while (line + 1 < lineStarts.length && lineStarts[line + 1]! <= end) line++;
@@ -263,6 +267,7 @@ export function parseLatexDependencyDirectives(source: string): {
       directory,
       target,
       ...(bare === undefined ? {} : { primitive: true as const }),
+      ...(written === target ? {} : { spelled: written }),
     });
   }
 
@@ -552,6 +557,8 @@ async function traverseLatexDocument(input: {
   readonly load: (
     relativePath: string,
   ) => IndexedLatexSource | undefined | Promise<IndexedLatexSource | undefined>;
+  /** Whether a file is there, read or not. */
+  readonly exists: (relativePath: string) => boolean | Promise<boolean>;
 }): Promise<ReadonlySet<ScientLatexResolutionIncompleteReason>> {
   const { workspaceRoot, budget } = input;
   const rootDirectory = NodePath.dirname(NodePath.resolve(workspaceRoot, input.rootRelativePath));
@@ -589,6 +596,20 @@ async function traverseLatexDocument(input: {
         incompleteReasons.add("unsupported-command");
         continue;
       }
+      // A file spelled with the run of spaces TeX reads as one is beside it: which one is meant
+      // is not proved.
+      const alias =
+        directive.spelled === undefined
+          ? null
+          : dependencyTargets(
+              { workspaceRoot, rootDirectory, importBase },
+              { ...directive, target: directive.spelled },
+            );
+      const aliasRelative = alias && workspaceRelative(workspaceRoot, alias.absolutePath);
+      if (aliasRelative && (await input.exists(aliasRelative))) {
+        incompleteReasons.add("dynamic-input");
+        continue;
+      }
       let ancestor = targetRelative;
       let usesSkippedSymlink = false;
       while (ancestor !== ".") {
@@ -624,6 +645,7 @@ async function rootContainsSource(
     rootRelativePath: root.relativePath,
     skippedSymlinkPaths: index.skippedSymlinkPaths,
     budget,
+    exists: (relativePath) => index.sources.has(relativePath),
     load: (relativePath) => {
       if (relativePath !== sourceRelativePath) return index.sources.get(relativePath);
       contains = true;
@@ -664,6 +686,9 @@ export async function readLatexDocumentSources(input: {
     rootRelativePath,
     skippedSymlinkPaths: new Set(),
     budget: { steps: 0 },
+    exists: async (relativePath) =>
+      reader.sources.has(relativePath) ||
+      (await workspaceFileState(workspaceRoot, relativePath)) === "file",
     load: async (relativePath) => {
       if (!reader.sources.has(relativePath)) {
         // A missing include may be generated later and use anything, so it is unread too.
