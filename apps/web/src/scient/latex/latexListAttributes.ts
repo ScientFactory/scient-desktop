@@ -41,8 +41,15 @@ export const LATEX_LIST_ATTRIBUTES = {
   { authored: readonly string[]; derived: readonly string[]; place: readonly string[] }
 >;
 
-/** Whether `key` on a node of `type` is read from the source around it, never authored. */
-export function isLatexListDerived(type: string | undefined, key: string): boolean {
+/**
+ * Whether the writer compares `key` on a node of `type` as content: on a list or an item, only
+ * what is declared authored or its place, so nothing read from the source vetoes an edit.
+ */
+export function isLatexListCompared(type: string | undefined, key: string): boolean {
   const kinds = LATEX_LIST_ATTRIBUTES[type as keyof typeof LATEX_LIST_ATTRIBUTES];
-  return (kinds?.derived as readonly string[] | undefined)?.includes(key) ?? false;
+  return (
+    !kinds ||
+    (kinds.authored as readonly string[]).includes(key) ||
+    (kinds.place as readonly string[]).includes(key)
+  );
 }

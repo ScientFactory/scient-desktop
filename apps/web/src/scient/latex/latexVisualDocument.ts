@@ -1,4 +1,4 @@
-import { isLatexListDerived } from "./latexListAttributes";
+import { isLatexListCompared } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
 import { latexBlockInsertion, latexParagraphSplice } from "./latexParagraphSplice";
@@ -10642,8 +10642,8 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
       .filter(([key, value]) => {
         if (
           key === "sourceId" ||
-          // What a list's numbers, labels and answers are there is read again from the source.
-          isLatexListDerived(node.type, key) ||
+          // On a list or an item only what the author wrote is content.
+          !isLatexListCompared(node.type, key) ||
           (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
           (node.type === "latexInlineCommand" && key === "raw") ||
           // An empty wrapper's piece is its marks: what it shows is read again from them.
