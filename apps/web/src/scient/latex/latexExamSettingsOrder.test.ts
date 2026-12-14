@@ -345,3 +345,44 @@ describe("a flag's declaration in the files TeX reads", () => {
     expect(marked({ "main.tex": main })).toBe(false);
   });
 });
+
+describe("a class option's begin-document hook, after the whole preamble", () => {
+  // Waits on the project reader running \AtBeginDocument text at \begin{document}, in the order
+  // it was registered, after the main file's preamble (F4). `it.fails` until then.
+  const lists = (preamble: string, cls: string) => {
+    const main = `\\documentclass[labels]{local}\n${preamble}\\begin{document}\n\\begin{questions}\n\\titledquestion{Design} Pick.\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\begin{checkboxes}\n\\choice One\n\\end{checkboxes}\n\\end{questions}\n\\end{document}\n`;
+    const all = new Map<string, VisualProjectFile>(
+      Object.entries({ "main.tex": main, "local.cls": cls }).map(([path, contents]) => [
+        path,
+        { contents, revision: path, truncated: false },
+      ]),
+    );
+    const absent = { has: (path: string) => !all.has(path) };
+    const assembled = assembleVisualProject("main.tex", all, { absent });
+    const context = visualProjectContext("main.tex", assembled, all, { absent });
+    const found: Record<string, unknown> = {};
+    const walk = (node: JSONContent) => {
+      const list = node.attrs?.latexExamList;
+      if (list?.kind) found[list.kind] = list;
+      for (const child of node.content ?? []) walk(child);
+    };
+    walk(projectLatexVisualDocument(assembled.source, 0, context.setupSource).content);
+    return found;
+  };
+  const option = (hook: string) =>
+    `\\DeclareOption{labels}{\\AtBeginDocument{${hook}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n`;
+
+  it.fails("turns answers off after the main file's \\printanswers", () => {
+    const found = lists("\\printanswers\n", option("\\noprintanswers"));
+    expect(found.choices).not.toMatchObject({ answers: true });
+  });
+
+  it.fails("draws the hook's titles and X over the main file's \\noqformat and Y", () => {
+    const found = lists(
+      "\\noqformat\n\\checkboxchar{Y}\n",
+      option("\\qformat{\\thequestiontitle\\hfill}\\checkboxchar{X}"),
+    );
+    expect(found.questions).toMatchObject({ titles: true });
+    expect(found.checkboxes).toMatchObject({ symbol: "X" });
+  });
+});
