@@ -134,6 +134,7 @@ import {
 } from "./latexFieldPieces";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexExamBodySettings } from "./latexExamBody";
+import { latexMarkedItemTextMoved } from "./latexMarkedItemText";
 import {
   latexExamCommandSignature,
   latexExamItemCommand,
@@ -14003,28 +14004,12 @@ function planLatexVisualDocumentChange(
     return null;
   // An item's own marker lives in its list: an `\item[X]` label, or an exam opener with a title,
   // points, bonus or correct mark. An item whose text survives outside a marked item (lifted or
-  // joined) would lose it; a deleted item takes it along.
+  // joined) would lose it; a deleted item takes it along. Items are known by their place and
+  // bytes; a deletion takes one occurrence of its text with it, a lift or join keeps it.
+  const oldNodes = oldChanged.map((block) => block.node);
+  if (latexMarkedItemTextMoved(oldNodes, newChanged)) return null;
   const nodeText = (node: JSONContent): string =>
     node.text ?? (node.content ?? []).map(nodeText).join("");
-  const markedItems = (nodes: readonly JSONContent[]): string[] =>
-    nodes.flatMap((node) => [
-      ...(node.type === "listItem" &&
-      (node.attrs?.sourceMeta?.itemSource !== undefined ||
-        typeof node.attrs?.latexExamItem?.opening === "string")
-        ? [nodeText(node)]
-        : []),
-      ...markedItems(node.content ?? []),
-    ]);
-  const keptMarks = markedItems(newChanged);
-  const previousMarks = markedItems(oldChanged.map((block) => block.node));
-  if (keptMarks.length < previousMarks.length) {
-    const changedText = newChanged.map(nodeText).join("\n");
-    for (const text of previousMarks) {
-      const at = keptMarks.indexOf(text);
-      if (at >= 0) keptMarks.splice(at, 1);
-      else if (text && changedText.includes(text)) return null;
-    }
-  }
   // Retained headings keep their own source (short title, label, separators):
   // each is matched by its source owner, which only one heading may inherit.
   const claimedHeadings = new Set<LatexVisualSourceBlock>();

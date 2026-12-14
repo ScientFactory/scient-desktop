@@ -707,9 +707,12 @@ Each list numbers from 1 on the CSS `list-item` counter, questions included, as
 the class restarts its counters in each environment. An item opening with a
 formula or box gets an empty first line that writes nothing. Item bytes are
 retained like ordinary list items; Enter writes a new `\question`, `\part`, …
-with no points, after any comment the item ends with. Joining an item whose
-opening carries a title, points, a bonus or the correct mark into the one before
-is refused; deleting it whole is not. Tab on an item with nothing below it starts
+with no points, after any comment the item ends with; Enter between words takes
+the spaces at the split, which TeX prints in neither part (`latexEnterSpaces.ts`).
+Joining an item whose opening carries a title, points, a bonus or the correct mark
+into the one before is refused; deleting it whole is not. A deleted item is known
+by its place and bytes, not by equal text (`latexMarkedItemText.ts`), and a list's
+leading counter commands stay on the list that remains when its first item goes. Tab on an item with nothing below it starts
 `parts` under a question and `subparts` under a part. Exam lists are never
 converted to other lists. Points are read past spaces, any run of comment lines
 and one line end, as the class reads them. `\item[…]` and a bracket after a

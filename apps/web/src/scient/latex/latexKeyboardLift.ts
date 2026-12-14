@@ -118,10 +118,12 @@ export function latexContinuedNumbering(
     after.slice(tail + 1).length !== before.slice(index + 1).length
   )
     return next;
-  // Counter commands before the first item stay with the list that keeps that item.
-  const lead = latexHasCounterCommand(String(rest!.attrs?.latexListLead ?? ""))
-    ? { latexListLead: null }
-    : {};
+  // Counter commands before the first item stay with the list that keeps that item, or with
+  // the list that remains when that item is lifted.
+  const lead =
+    head > 0 && latexHasCounterCommand(String(rest!.attrs?.latexListLead ?? ""))
+      ? { latexListLead: null }
+      : {};
   // After a counter command, or with numbers already withheld, the later items' start is not
   // proved: no start is written for them.
   if (

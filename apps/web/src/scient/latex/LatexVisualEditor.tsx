@@ -18,6 +18,7 @@ import {
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
+import { LatexEnterSpaces } from "./latexEnterSpaces";
 import { LatexExamItemEnter } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
@@ -6641,6 +6642,7 @@ const baseExtensions = [
   LatexBeamerMark,
   LatexWrapperTyping,
   LatexExamItemEnter,
+  LatexEnterSpaces,
   LatexSlideCaret,
   LatexRawBlock,
   LatexScientific,

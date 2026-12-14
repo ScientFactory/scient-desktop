@@ -1,5 +1,5 @@
 import { render as _fixtureRender } from "../../../test/render";
-import type { Editor } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -11,6 +11,7 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
@@ -267,6 +268,56 @@ it.each([
   await expectRefused(editor, source, before);
 });
 
+/** The `n`th (from 0) item that shows `text`, as a whole-item node selection. */
+function selectItem(editor: Editor, text: string, n: number) {
+  const found: number[] = [];
+  editor.state.doc.descendants((node, at) => {
+    if (node.type.name === "listItem" && node.textContent.startsWith(text)) found.push(at);
+    return true;
+  });
+  editor.view.dispatch(
+    editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, found[n]!)),
+  );
+  editor.view.focus();
+}
+
+it.each([
+  [
+    "one of two equal scored questions",
+    exam("\\question Alpha\n\\question[5] Beta\n\\question[5] Beta\n\\question Gamma"),
+    "Beta",
+    exam("\\question Alpha\n\\question[5] Beta\n\\question Gamma"),
+  ],
+  [
+    "one of two equal correct choices",
+    choices("\\choice One\n\\CorrectChoice Two\n\\CorrectChoice Two\n\\choice Three"),
+    "Two",
+    choices("\\choice One\n\\CorrectChoice Two\n\\choice Three"),
+  ],
+  [
+    "a scored question beside a longer one with its text",
+    exam("\\question[5] Alpha\n\\question Alphabet\n\\question Gamma"),
+    "Alpha",
+    exam("\\question Alphabet\n\\question Gamma"),
+  ],
+])("deletes %s whole, by its place", async (_case, source, text, deleted) => {
+  for (const n of text === "Alpha" ? [0] : [0, 1])
+    for (const how of ["range", "node"]) {
+      await using stack = new AsyncDisposableStack();
+      const editor = await mount(stack, source);
+      if (how === "node") selectItem(editor, text, n);
+      else {
+        const items = [...editor.view.dom.querySelectorAll("li")];
+        const at = items.filter((item) => item.textContent?.startsWith(text))[n]!;
+        const from = editor.view.posAtDOM(at.querySelector("p")!, 0);
+        const next = items[items.indexOf(at) + 1]!;
+        select(editor, from, editor.view.posAtDOM(next.querySelector("p")!, 0));
+      }
+      await userEvent.keyboard("{Delete}");
+      await vi.waitFor(() => expect(latest, `${how} ${n}`).toBe(deleted));
+    }
+});
+
 it("joins identical plain questions", async () => {
   await using stack = new AsyncDisposableStack();
   const editor = await mount(stack, exam("\\question Alpha\n\\question Beta\n\\question Beta"));
@@ -295,6 +346,77 @@ it("lifts a plain last question out of its list on Backspace", async () => {
   select(editor, position(editor, "Beta", true));
   await userEvent.keyboard("{Backspace}");
   await vi.waitFor(() => expect(latest).toMatch(/\\end\{questions\}\s+Beta\n\\end\{document\}/u));
+});
+
+it.each([
+  ["questions", "\\setcounter{question}{5}", "\\question"],
+  ["questions", "\\addtocounter{question}{3}", "\\question"],
+  ["enumerate", "\\setcounter{enumi}{25}", "\\item"],
+])("keeps %s's leading %s once when Backspace lifts the first item", async (kind, lead, opener) => {
+  await using stack = new AsyncDisposableStack();
+  const document = (body: string) =>
+    `\\documentclass{exam}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  const list = (items: string) => `\\begin{${kind}}\n${lead}\n${items}\\end{${kind}}`;
+  const editor = await mount(
+    stack,
+    document(list(`${opener} Alpha\n${opener} Beta\n${opener} Gamma\n`)),
+  );
+  select(editor, position(editor, "Alpha", true));
+  await userEvent.keyboard("{Backspace}");
+  await vi.waitFor(() =>
+    expect(latest).toBe(document(`Alpha\n\n${list(`${opener} Beta\n${opener} Gamma\n`)}`)),
+  );
+  // Deleting the whole first item leaves them on the list too.
+  select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
+  await userEvent.keyboard("{Backspace}");
+  await vi.waitFor(() => expect(latest).toBe(document(`Alpha\n\n${list(`${opener} Gamma\n`)}`)));
+});
+
+/** Each item's text, as the editor holds it or as a fresh open of the source shows it. */
+function itemTexts(doc: JSONContent): string[] {
+  const texts: string[] = [];
+  const text = (node: JSONContent): string =>
+    node.type === "text" ? (node.text ?? "") : (node.content ?? []).map(text).join("");
+  const walk = (node: JSONContent) => {
+    if (node.type === "listItem") texts.push(text(node.content?.[0] ?? {}));
+    for (const child of node.content ?? []) walk(child);
+  };
+  walk(doc);
+  return texts;
+}
+
+it.each(
+  [" ", "  ", "   "].flatMap((spaces) =>
+    ["% KEEP", "\n% KEEP", ""].map((comment) => [JSON.stringify(spaces), spaces, comment]),
+  ),
+)("Enter before %s splits an item as a fresh open reads it", async (_name, spaces, comment) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    exam(`\\question[4] Alpha${spaces}Beta${comment}\n\\question Gamma`),
+  );
+  select(editor, position(editor, "Alpha"));
+  await userEvent.keyboard("{Enter}");
+  const split = exam(`\\question[4] Alpha\n\\question Beta${comment}\n\\question Gamma`);
+  await vi.waitFor(() => expect(latest).toBe(split));
+  expect(itemTexts(editor.getJSON())).toEqual(itemTexts(projectLatexVisualDocument(split).content));
+  await userEvent.keyboard("z");
+  await vi.waitFor(() =>
+    expect(latest).toBe(exam(`\\question[4] Alpha\n\\question zBeta${comment}\n\\question Gamma`)),
+  );
+});
+
+it("Enter before a space splits a paragraph as a fresh open reads it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const document = (body: string) =>
+    `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  const editor = await mount(stack, document("Alpha  Beta"));
+  select(editor, position(editor, "Alpha"));
+  await userEvent.keyboard("{Enter}z");
+  await vi.waitFor(() => expect(latest).toBe(document("Alpha\n\nzBeta")));
+  const texts = (doc: JSONContent) =>
+    (doc.content ?? []).map((node) => itemTexts({ type: "listItem", content: [node] })[0]);
+  expect(texts(editor.getJSON())).toEqual(texts(projectLatexVisualDocument(latest).content));
 });
 
 it("keeps a list's counter commands with the first list when Backspace lifts a middle item", async () => {
