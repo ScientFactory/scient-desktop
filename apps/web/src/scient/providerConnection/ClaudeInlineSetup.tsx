@@ -8,7 +8,8 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
+import { OnboardingSignInContext } from "./onboardingSignIn";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -95,7 +96,8 @@ export function ClaudeInlineSetup(props: {
   const [localError, setLocalError] = useState<string | null>(null);
   const gt = useGT();
   const messages = useMessages();
-  const [showAuthorizationCode, setShowAuthorizationCode] = useState(false);
+  const inOnboarding = useContext(OnboardingSignInContext) !== null;
+  const [showAuthorizationCode, setShowAuthorizationCode] = useState(inOnboarding);
   const [authorizationCode, setAuthorizationCode] = useState("");
 
   const [previousInstanceId, setPreviousInstanceId] = useState(props.provider.instanceId);
@@ -103,7 +105,7 @@ export function ClaudeInlineSetup(props: {
     setPreviousInstanceId(props.provider.instanceId);
     setPendingAction(null);
     setLocalError(null);
-    setShowAuthorizationCode(false);
+    setShowAuthorizationCode(inOnboarding);
     setAuthorizationCode("");
   }
 
@@ -122,7 +124,7 @@ export function ClaudeInlineSetup(props: {
   );
   if (previousOperationId !== activeConnectionOperation?.operationId) {
     setPreviousOperationId(activeConnectionOperation?.operationId);
-    setShowAuthorizationCode(false);
+    setShowAuthorizationCode(inOnboarding);
     setAuthorizationCode("");
   }
 

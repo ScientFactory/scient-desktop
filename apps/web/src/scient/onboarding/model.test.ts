@@ -7,6 +7,7 @@ import {
   EMPTY_SCIENT_ONBOARDING_STATE,
   hasSavedScientPreferences,
   moveScientOnboarding,
+  profileChoices,
   startScientOnboarding,
   ScientPersonalizationProfileSchema,
 } from "./model";
@@ -68,6 +69,27 @@ describe("hasSavedScientPreferences", () => {
 });
 
 describe("Scient onboarding storage schemas", () => {
+  it("keeps legacy selections and respects clearing a multi-select", () => {
+    const old = decodePersonalizationProfile({
+      schemaVersion: 1,
+      workKinds: [],
+      fieldOrTopic: "",
+      updatedAt: now,
+      field: "medicine",
+      role: "student",
+    });
+    expect(profileChoices(old)).toEqual({ fields: ["medicine"], roles: ["student"] });
+    expect(hasSavedScientPreferences({ ...old, fields: [], roles: [] })).toBe(false);
+    const current = decodePersonalizationProfile({
+      ...old,
+      fields: ["medicine", "biology"],
+      roles: ["student", "industry"],
+    });
+    expect(profileChoices(current)).toEqual({
+      fields: ["medicine", "biology"],
+      roles: ["student", "industry"],
+    });
+  });
   it("still reads a profile saved before field and role were asked", () => {
     expect(
       decodePersonalizationProfile({

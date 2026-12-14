@@ -114,6 +114,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+// SCIENT-FORK: verify Compute admission across physical promotion.
+import { withComputeWorkspaceReservation } from "../scient/compute/ComputeWorkspaceLifetime.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -11654,6 +11656,11 @@ it.layer(layerTest)("snooze queued runs", (it) => {
 const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
+  // SCIENT-FORK:START — terminal owners participate in physical Scratch promotion.
+  Layer.provideMerge(
+    Layer.mock(TerminalManager.TerminalManager)({ listMetadata: Effect.succeed([]) }),
+  ),
+  // SCIENT-FORK:END
   Layer.provide(
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
@@ -11701,6 +11708,121 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     Orchestrator.OrchestratorV2.pipe(
       Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
     );
+
+  // SCIENT-FORK:START — physical conversion, including an archived sibling.
+  it.effect(
+    "relocates a shared Scratch folder, its archived conversations and their schedules",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "scient-promote-" });
+        const root = path.join(base, "Scratch");
+        const source = path.join(root, "notes");
+        const workspaceRoot = path.join(base, "Statistics");
+        yield* fs.makeDirectory(source, { recursive: true });
+        yield* fs.writeFileString(path.join(source, "notes.txt"), "hello");
+        const { createThread } = yield* setup("physical");
+        const threadId = yield* createThread("main", source);
+        const sibling = yield* createThread("sibling", source);
+        const { task } = yield* tasks.upsert({
+          id: ScheduledTaskId.make("physical-bound"),
+          title: "Bound",
+          prompt: "Check in",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: SCRATCH_PROJECT_ID,
+          threadId: sibling,
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("physical-archive"),
+          threadId: sibling,
+        });
+        const newId = ProjectId.make("physical-target");
+        const folders = Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: base,
+          scratchRoot: Effect.succeedSome(root),
+          isScratchProject: (id) => Effect.succeed(id === SCRATCH_PROJECT_ID),
+          createNamedProject: (input, from) =>
+            Effect.gen(function* () {
+              assert.equal(from, source);
+              assert.equal(input.name, "Statistics");
+              yield* fs.makeDirectory(workspaceRoot);
+              yield* fs.link(path.join(source, "notes.txt"), path.join(workspaceRoot, "notes.txt"));
+              yield* projects.create({
+                commandId: CommandId.make("physical-create"),
+                projectId: newId,
+                title: input.name,
+                workspaceRoot,
+              });
+              return { projectId: newId, workspaceRoot };
+            }).pipe(Effect.orDie),
+        });
+        const promote = ThreadWorkspaceService.ThreadWorkspaceService.pipe(
+          Effect.flatMap((service) =>
+            service.promote({ threadId, destination: { name: "Statistics" } }),
+          ),
+          Effect.provide(Layer.fresh(ThreadWorkspaceService.layer.pipe(Layer.provide(folders)))),
+        );
+        const release = yield* withComputeWorkspaceReservation(
+          path.join(yield* fs.realPath(source), "sub"),
+          Effect.succeed,
+        );
+        const blocked = yield* promote.pipe(Effect.flip, Effect.ensuring(release));
+        assert.include(blocked.message, "Compute");
+        assert.isFalse(yield* fs.exists(workspaceRoot));
+        const terminalBlocked = yield* promote.pipe(
+          Effect.provide(
+            Layer.mock(TerminalManager.TerminalManager)({
+              listMetadata: Effect.succeed([
+                {
+                  threadId,
+                  terminalId: "shell",
+                  cwd: source,
+                  worktreePath: null,
+                  status: "running",
+                  pid: 123,
+                  exitCode: null,
+                  exitSignal: null,
+                  hasRunningSubprocess: false,
+                  label: "",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                },
+              ]),
+            }),
+          ),
+          Effect.flip,
+        );
+        assert.include(terminalBlocked.message, "terminal");
+        assert.isFalse(yield* fs.exists(workspaceRoot));
+        const result = yield* promote;
+        assert.equal(result.projectId, newId);
+        assert.isUndefined(result.recoveryPath);
+        assert.equal(yield* fs.realPath(source), yield* fs.realPath(workspaceRoot));
+        assert.equal(yield* fs.readFileString(path.join(source, "notes.txt")), "hello");
+        for (const id of [threadId, sibling]) {
+          const shell = yield* shellOf(id);
+          assert.equal(shell?.projectId, newId);
+          assert.isNull(shell?.worktreePath);
+        }
+        assert.isNotNull((yield* shellOf(sibling))?.archivedAt);
+        assert.equal(
+          (yield* tasks.list()).tasks.find((item) => item.id === task.id)?.projectId,
+          newId,
+        );
+      }).pipe(Effect.scoped),
+  );
+  // SCIENT-FORK:END
 
   it.effect("moves every thread in the folder and its bound tasks into one project", () =>
     Effect.gen(function* () {

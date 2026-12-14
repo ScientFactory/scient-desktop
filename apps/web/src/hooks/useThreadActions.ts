@@ -30,6 +30,8 @@ import { useRouter } from "@tanstack/react-router";
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
+import { openCommandPalette } from "../commandPaletteBus";
+import { isCommandPaletteMounted } from "../commandPaletteStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -1241,10 +1243,28 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
-    turnThreadIntoProject: (target: ScopedThreadRef) =>
-      createProjectFromThread({
+    turnThreadIntoProject: async (target: ScopedThreadRef) => {
+      if (
+        appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
+          ?.scientProjectTransfers
+      ) {
+        if (!isCommandPaletteMounted()) {
+          toastManager.add({
+            type: "info",
+            title: m(msg("Open this conversation in the main window to create a project.")),
+          });
+          return null;
+        }
+        openCommandPalette({
+          open: "add-project",
+          projectAction: { promote: target, name: readThreadShell(target)?.title ?? "" },
+        });
+        return null;
+      }
+      return createProjectFromThread({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
-      }),
+      });
+    },
   };
 }

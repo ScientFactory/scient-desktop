@@ -31,7 +31,23 @@ Use **Supervised** when you want to approve commands and file changes.
 
 ## Open or create a project
 
-Scient can open an existing folder or create a new one from **Add project**.
+Select **New project**, type a name and press Enter. Scient creates a folder
+under **Scient Projects** in your home folder. Use **Change location** to
+save it elsewhere. **General** includes the usual Scient project files.
+**Study** adds a Courses folder. **Research** adds Notes and Writing folders.
+
+Select **Choose a folder** to use files already on your computer. Under
+**More options**, **Google Drive** opens a local synced folder. If Scient
+cannot find it, select the folder yourself. **Import ZIP** makes an independent
+project from a downloaded archive. Scient skips Finder metadata and opens
+a single enclosing folder at the project root.
+
+In a **No project** conversation, **Turn into project** brings its files,
+other conversations sharing the folder and their scheduled tasks into a new
+project. Close terminals and stop Compute sessions in that folder first.
+If Scient shows a recovery location, check it for recent changes. **Move to
+project** moves just the conversation and its scheduled tasks.
+
 You can also add projects from Git URLs, GitHub, GitLab, Bitbucket, and Azure
 DevOps.
 

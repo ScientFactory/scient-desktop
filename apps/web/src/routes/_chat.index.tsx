@@ -1,6 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -93,6 +94,18 @@ function IndexDraftLanding() {
   );
   const mostRecentProject =
     waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+  // SCIENT-FORK:START — the internal Scratch project alone is still an empty workspace.
+  const emptyStart =
+    threads.length === 0 &&
+    recentProjects.length === 1 &&
+    mostRecentProject !== null &&
+    isScratchProject(
+      mostRecentProject,
+      mostRecentProject.environmentId === primary?.environmentId
+        ? primary.serverConfig?.scratchWorkspaceRoot
+        : null,
+    );
+  // SCIENT-FORK:END
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -107,7 +120,11 @@ function IndexDraftLanding() {
     }
     startedAttemptRef.current = attempt;
     // SCIENT-FORK:START — an automatic claim yields to any explicit navigation.
-    void handleNewThread(projectRef, { replace: true, navigationKind: "automatic" })
+    void handleNewThread(projectRef, {
+      replace: true,
+      navigationKind: "automatic",
+      ...(emptyStart ? { showStartCards: true } : {}),
+    })
       // SCIENT-FORK:END
       .then((opened) => {
         // SCIENT-FORK:START — a superseded automatic claim also resolves null; retrying it
@@ -121,7 +138,7 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, emptyStart, handleNewThread, mostRecentProject]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (

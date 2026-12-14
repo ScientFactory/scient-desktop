@@ -13,13 +13,31 @@ export class SignInPageBlocked extends Schema.TaggedError<SignInPageBlocked>()(
   {},
 ) {}
 
+export class ChromeProfileUnavailable extends Schema.TaggedError<ChromeProfileUnavailable>()(
+  "ChromeProfileUnavailable",
+  {},
+) {}
+
+export const isChromeProfileUnavailable = Schema.is(ChromeProfileUnavailable);
 export const isSignInPageBlocked = Schema.is(SignInPageBlocked);
 
-export async function openProviderAuthorizationPage(url: string): Promise<void> {
+export async function openProviderAuthorizationPage(
+  url: string,
+  chromeProfile?: string | null,
+): Promise<void> {
   if (!isSafeProviderAuthorizationUrl(url)) {
     throw new Error("Scient refused an invalid or insecure provider sign-in link.");
   }
   if (window.desktopBridge) {
+    if (chromeProfile !== undefined) {
+      // The desktop may lack the Chrome handler or reject the IPC call.
+      const opened = await window.desktopBridge
+        .openProviderChrome?.(url, chromeProfile)
+        .catch(() => false);
+      if (opened) return;
+      // Do not silently substitute a different account for an explicit profile.
+      if (chromeProfile !== null) throw new ChromeProfileUnavailable();
+    }
     await ensureLocalApi().shell.openExternal(url);
     return;
   }

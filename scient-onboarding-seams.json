@@ -38,6 +38,31 @@
       "path": "apps/web/src/routeTree.gen.ts",
       "anchor": "/_chat/getting-started",
       "purpose": "Register the additive generated route entry."
+    },
+    {
+      "path": "apps/web/src/components/ChatView.tsx",
+      "anchor": "<ProjectStartCards",
+      "purpose": "Show Home actions on a new draft while preserving its selected project."
+    },
+    {
+      "path": "apps/web/src/components/CommandPalette.tsx",
+      "anchor": "<ProjectStartOptions",
+      "purpose": "Route project and folder choices through the existing palette."
+    },
+    {
+      "path": "apps/web/src/components/NoProjectsHero.tsx",
+      "anchor": "<ProjectStartCards",
+      "purpose": "Offer the same Start actions when no project is available."
+    },
+    {
+      "path": "apps/web/src/components/chat/DraftHeroHeadline.tsx",
+      "anchor": "<ProjectStartCards",
+      "purpose": "Show Start actions above the composer for the first projectless draft."
+    },
+    {
+      "path": "apps/web/src/components/settings/ProjectsSettings.tsx",
+      "anchor": "<ScientProjectImportAction",
+      "purpose": "Reopen the previous work importer from Projects after onboarding."
     }
   ]
 }

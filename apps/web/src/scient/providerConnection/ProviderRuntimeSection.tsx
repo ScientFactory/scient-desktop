@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ManagedInstallContext } from "./onboardingSignIn";
 
 import { ProviderAppUpdateButton } from "../desktopUpdate/ProviderAppUpdateButton";
 import { serverEnvironment } from "../../state/server";
@@ -213,6 +214,7 @@ export function ProviderRuntimeSection(props: {
   readonly onActionSucceeded?: (action: ProviderManagedRuntimeAction) => void;
   readonly onPlanOpenChange?: (open: boolean) => void;
 }) {
+  const trackInstall = useContext(ManagedInstallContext);
   const { environmentId, provider, onActionSucceeded, onPlanOpenChange } = props;
   const gt = useGT();
   const messages = useMessages();
@@ -368,6 +370,7 @@ export function ProviderRuntimeSection(props: {
         const nextRuntime = runtimeFromResult(result.value.providers, provider.instanceId);
         const nextOperation = nextRuntime?.operation;
         if (nextOperation?.action === nextPlan.action) {
+          if (nextOperation.action === "install") trackInstall?.(nextOperation.operationId);
           if (isActiveProviderRuntimeOperation(nextOperation)) {
             setStartedOperation({
               action: nextPlan.action,

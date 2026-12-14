@@ -43,6 +43,16 @@ interface WorkspaceInteraction {
 
 /** Scient members of the desktop bridge; ipc.ts's DesktopBridge extends this interface. */
 export interface ScientDesktopBridge {
+  completeProviderReturn?: (url: string, connected: boolean) => Promise<void>;
+  prepareProviderReturn?: () => Promise<string | null>;
+  pickProjectZip?: () => Promise<string | null>;
+  localDriveFolder?: () => Promise<string | null>;
+  providerSignInBrowsers?: () => Promise<{
+    readonly defaultChrome: boolean;
+    readonly profiles: ReadonlyArray<{ readonly directory: string; readonly name: string }>;
+  } | null>;
+  openProviderChrome?: (url: string, directory: string | null) => Promise<boolean>;
+
   /** Local restart measurement; absent when no matching update restart is pending. */
   getRestartReadinessToken?: () => Promise<{
     readonly attemptId: string;

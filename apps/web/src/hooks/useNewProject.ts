@@ -74,13 +74,21 @@ export function useNewProject() {
     input: {
       readonly environmentId: EnvironmentId;
       readonly name: string;
+      readonly zipPath?: string;
+      readonly parentDirectory?: string;
+      readonly startingPoint?: "blank" | "study" | "research";
       readonly publishTo: NewProjectPublishTarget | null;
     },
     openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
   ): Promise<boolean> => {
     const result = await createNew({
       environmentId: input.environmentId,
-      input: { name: input.name },
+      input: {
+        name: input.name,
+        ...(input.zipPath ? { zipPath: input.zipPath } : {}),
+        ...(input.parentDirectory ? { parentDirectory: input.parentDirectory } : {}),
+        ...(input.startingPoint ? { startingPoint: input.startingPoint } : {}),
+      },
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {

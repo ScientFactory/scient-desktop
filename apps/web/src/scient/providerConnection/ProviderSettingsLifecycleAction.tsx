@@ -6,6 +6,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import {
+  ClockIcon,
   DownloadIcon,
   KeyRoundIcon,
   LoaderIcon,
@@ -13,7 +14,9 @@ import {
   RefreshCwIcon,
   Settings2Icon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef, useState, useContext, useEffect } from "react";
+import { OnboardingSetupContext } from "../onboarding/useOnboardingSignInQueue";
+import { OnboardingSignInContext } from "./onboardingSignIn";
 
 import { Button } from "../../components/ui/button";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
@@ -26,6 +29,7 @@ import {
   providerConnectionInputNeeded,
 } from "./providerConnectionPresentation";
 import { useEnvironmentIsOnThisDevice } from "./environmentLocality";
+import { needsFirstModel } from "./modelSetupState";
 import { oneClickSignInMethod } from "./oneClickSignIn";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 import { m } from "~/i18n/messages";
@@ -87,6 +91,15 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
       ? gt({ context: "provider status" })`Updating`
       : null;
   const onThisDevice = useEnvironmentIsOnThisDevice(props.environmentId);
+  const onboarding = useContext(OnboardingSignInContext);
+  const combined =
+    onboarding && onThisDevice && props.provider.auth.required !== false
+      ? oneClickSignInMethod(props.provider)
+      : null;
+  const trackInstallation = useInstallSignIn(props);
+  const queue = useContext(OnboardingSetupContext);
+  const pending = queue?.current.find((job) => job.instanceId === props.provider.instanceId);
+  const launching = queue?.live.some((item) => item.instanceId === props.provider.instanceId);
   const inputNeeded = providerConnectionInputNeeded(
     props.provider.connection?.operation,
     onThisDevice,
@@ -95,9 +108,22 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
     <ProviderSettingsActions
       displayName={props.displayName}
       onManage={props.onManage}
-      labeled={progressLabel === null && inputNeeded === null && action === "manage"}
+      labeled={
+        !pending &&
+        !launching &&
+        progressLabel === null &&
+        inputNeeded === null &&
+        action === "manage"
+      }
     >
-      {inputNeeded !== null ? (
+      {pending && queue ? (
+        <WaitingSetupAction
+          {...props}
+          queue={queue}
+          pending={pending}
+          onThisDevice={onThisDevice}
+        />
+      ) : inputNeeded !== null ? (
         // The sign-in waits for the user: the button says what to do, not that it is busy.
         <Button
           onClick={() => props.onManage()}
@@ -133,8 +159,20 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
             </span>
           </Button>
         </ActionDetail>
+      ) : launching ? (
+        <Button
+          onClick={() => props.onManage()}
+          size="compact"
+          type="button"
+          variant="ghost-primary"
+        >
+          <LoaderIcon aria-hidden className="animate-spin" />
+          {gt`Signing in`}
+        </Button>
       ) : action === "install" ? (
         <InstallRuntimeButton
+          thenSignIn={combined !== null}
+          onInstallStarted={onboarding && onThisDevice ? trackInstallation : undefined}
           displayName={props.displayName}
           environmentId={props.environmentId}
           onManage={props.onManage}
@@ -212,6 +250,65 @@ function ActionDetail(props: { readonly detail: string | null; readonly children
   );
 }
 
+type SetupQueue = NonNullable<React.ContextType<typeof OnboardingSetupContext>>;
+
+function WaitingSetupAction(
+  props: ProviderSettingsLifecycleActionProps & {
+    readonly queue: SetupQueue;
+    readonly pending: SetupQueue["current"][number];
+    readonly onThisDevice: boolean;
+  },
+) {
+  const gt = useGT();
+  const { queue, pending, onThisDevice } = props;
+  const controller = useProviderLifecycleController(props);
+  const startNow = () => {
+    if (!queue.claim(pending)) return;
+    if (!pending.method || !onThisDevice) props.onManage();
+    else void startBrowserSignIn(controller, pending.method, props, onThisDevice);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatch one local sign-in when the previous browser operation settles
+  useEffect(() => {
+    if (pending === queue.next && !props.provider.probePending && onThisDevice) startNow();
+  }, [pending, queue, onThisDevice, props.provider.probePending, startNow]);
+  return (
+    <Button onClick={startNow} size="compact" type="button" variant="ghost-primary">
+      <ClockIcon aria-hidden />
+      {pending.method ? gt`Sign in now` : gt`Set up now`}
+    </Button>
+  );
+}
+
+async function startBrowserSignIn(
+  controller: ReturnType<typeof useProviderLifecycleController>,
+  method: ProviderConnectionMethod,
+  props: Pick<ProviderSettingsLifecycleActionProps, "onManage" | "displayName">,
+  onThisDevice: boolean,
+) {
+  if (!onThisDevice) props.onManage();
+  try {
+    const provider = await controller.startConnection(method);
+    const op = provider.connection?.operation;
+    if (
+      onThisDevice &&
+      isActiveProviderConnectionOperation(op) &&
+      (!(op?.status === "waiting_for_browser" && op.authorizationUrlKind === "primary") ||
+        providerConnectionInputNeeded(op, onThisDevice) !== null)
+    )
+      props.onManage();
+    return provider;
+  } catch (error) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg`Could not sign in to ${{ provider: props.displayName }}`),
+        description: actionErrorMessage(error),
+      }),
+    );
+    return undefined;
+  }
+}
+
 function BrowserSignInButton(props: {
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
@@ -227,42 +324,7 @@ function BrowserSignInButton(props: {
   const onThisDevice = useEnvironmentIsOnThisDevice(props.environmentId);
   const gt = useGT();
 
-  const continueSignIn = (provider: ServerProvider) => {
-    const operation = provider.connection?.operation;
-    // A flow waiting on a code or pairing continues in the setup view; a plain browser
-    // sign-in finishes on its own, unless the provider shows a code to paste back.
-    if (
-      onThisDevice &&
-      isActiveProviderConnectionOperation(operation) &&
-      (!(
-        operation?.status === "waiting_for_browser" && operation.authorizationUrlKind === "primary"
-      ) ||
-        providerConnectionInputNeeded(operation, onThisDevice) !== null)
-    ) {
-      props.onManage();
-    }
-  };
-
-  // From the click the row shows the starting state, like the server's, so this
-  // button is replaced at once; the start continues without it.
-  const signIn = async () => {
-    // On another device the browser cannot reach the provider's 127.0.0.1 return
-    // address, so the setup card is shown for pasting the return URL.
-    if (!onThisDevice) props.onManage();
-    try {
-      // The controller opens the sign-in page for this client once it is ready.
-      const provider = await controller.startConnection(props.method);
-      continueSignIn(provider);
-    } catch (error) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: m(msg`Could not sign in to ${{ provider: props.displayName }}`),
-          description: actionErrorMessage(error),
-        }),
-      );
-    }
-  };
+  const signIn = () => startBrowserSignIn(controller, props.method, props, onThisDevice);
 
   return (
     <Button onClick={() => void signIn()} size="compact" type="button" variant="ghost-primary">
@@ -273,6 +335,8 @@ function BrowserSignInButton(props: {
 }
 
 function InstallRuntimeButton(props: {
+  readonly thenSignIn: boolean;
+  readonly onInstallStarted: ((id: string) => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
   readonly displayName: string;
@@ -298,7 +362,9 @@ function InstallRuntimeButton(props: {
     try {
       try {
         const plan = await controller.planRuntime("install");
-        await controller.startRuntime(plan);
+        const started = await controller.startRuntime(plan);
+        const install = started?.connection?.runtime?.operation;
+        if (install?.action === "install") props.onInstallStarted?.(install.operationId);
       } catch (error) {
         toastManager.add(
           stackedThreadToast({
@@ -318,13 +384,17 @@ function InstallRuntimeButton(props: {
 
   const label = pending
     ? gt({ context: "provider status" })`Installing`
-    : gt({ context: "verb, provider settings button" })`Install`;
+    : props.thenSignIn
+      ? gt`Install & sign in`
+      : gt({ context: "verb, provider settings button" })`Install`;
   return (
     <Button
       aria-label={
         pending
           ? gt`Installing ${{ provider: props.displayName }}`
-          : gt`Install ${{ provider: props.displayName }}`
+          : props.thenSignIn
+            ? label
+            : gt`Install ${{ provider: props.displayName }}`
       }
       onClick={run}
       size="compact"
@@ -335,4 +405,92 @@ function InstallRuntimeButton(props: {
       {label}
     </Button>
   );
+}
+
+// A renderer that only observes a runtime change must never start a new browser login.
+export function useInstallSignIn(props: ProviderSettingsLifecycleActionProps) {
+  const queue = useContext(OnboardingSetupContext);
+  const onboarding = useContext(OnboardingSignInContext);
+  const onThisDevice = useEnvironmentIsOnThisDevice(props.environmentId);
+  const action = resolveProviderSettingsHeaderAction(props.provider);
+  const combined = oneClickSignInMethod(props.provider);
+  const [pendingInstall, setPendingInstall] = useState<{
+    id: string;
+    method: ProviderConnectionMethod | null;
+    instanceId: ServerProvider["instanceId"];
+    environmentId: EnvironmentId;
+  } | null>(null);
+  const consumed = useRef<string | null>(null);
+  const controller = useProviderLifecycleController(props);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continue only this click's acknowledged installation, once its final provider snapshot arrives
+  useEffect(() => {
+    if (!pendingInstall || pendingInstall.id === consumed.current) return;
+    const runtime = props.provider.connection?.runtime?.operation;
+    if (
+      pendingInstall.instanceId !== props.provider.instanceId ||
+      pendingInstall.environmentId !== props.environmentId ||
+      !props.provider.enabled
+    ) {
+      consumed.current = pendingInstall.id;
+      return;
+    }
+    if (
+      runtime?.operationId !== pendingInstall.id ||
+      isActiveProviderRuntimeOperation(runtime) ||
+      props.provider.probePending
+    )
+      return;
+    consumed.current = pendingInstall.id;
+    if (
+      runtime.status !== "succeeded" ||
+      runtime.action !== "install" ||
+      !isProviderRuntimePresentedAsInstalled(props.provider)
+    )
+      return;
+    const schedule = (method: ProviderConnectionMethod | null) => {
+      if (queue && onThisDevice) {
+        queue.enqueue({
+          instanceId: props.provider.instanceId,
+          installId: pendingInstall.id,
+          method,
+        });
+      } else if (method === null) props.onManage();
+      else void startBrowserSignIn(controller, method, props, onThisDevice);
+    };
+    // Scient Agent advertises its model accounts separately, with an empty methods array.
+    const accounts = props.provider.connection?.accounts;
+    if (
+      (accounts?.length || needsFirstModel(props.provider)) &&
+      !accounts?.some((account) => account.connected) &&
+      props.provider.models.length === 0
+    ) {
+      schedule(null);
+      return;
+    }
+    if (props.provider.auth.status === "authenticated" || props.provider.auth.required === false) {
+      onboarding?.installed({
+        environmentId: props.environmentId,
+        instanceId: props.provider.instanceId,
+      });
+      return;
+    }
+    if (!onThisDevice || isActiveProviderConnectionOperation(props.provider.connection?.operation))
+      return;
+    if (
+      combined === null ||
+      (pendingInstall.method !== null && combined !== pendingInstall.method)
+    ) {
+      if ((props.provider.connection?.methods.length ?? 0) > 0) schedule(null);
+      return;
+    }
+    if (action !== "sign-in") return;
+    schedule(combined);
+  }, [queue, pendingInstall, props, controller, onboarding, action, combined, onThisDevice]);
+  return (id: string) =>
+    setPendingInstall({
+      id,
+      method: combined,
+      environmentId: props.environmentId,
+      instanceId: props.provider.instanceId,
+    });
 }

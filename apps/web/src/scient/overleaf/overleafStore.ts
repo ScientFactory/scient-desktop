@@ -900,6 +900,7 @@ const tokenReads = new Map<EnvironmentId, number>();
 export function setOverleafTokenSaved(environmentId: EnvironmentId, saved: boolean): void {
   // A save or removal decides over a read that started before it.
   tokenReads.set(environmentId, ++readCounter);
+  if (tokens.get(environmentId)?.saved === saved) return;
   tokens.set(environmentId, { loaded: true, saved });
   for (const listener of tokenListeners) listener();
 }

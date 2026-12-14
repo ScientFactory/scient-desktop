@@ -1,3 +1,6 @@
+// SCIENT-FORK:START — os.homedir() follows the test HOME on macOS.
+import * as NodeOS from "node:os";
+// SCIENT-FORK:END
 import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +41,22 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
   config: Pick<ClaudeSettings, "homePath">,
   baseEnv?: NodeJS.ProcessEnv,
 ): Effect.fn.Return<NodeJS.ProcessEnv, never, Path.Path> {
-  const resolvedBaseEnv = baseEnv ?? process.env;
+  let resolvedBaseEnv = baseEnv ?? process.env;
+  // SCIENT-FORK:START — the fresh macOS candidate uses a synthetic HOME for discovery.
+  // Only Claude needs the login Keychain. Keep its separate CLAUDE_CONFIG_DIR and
+  // consult the host flags, never a provider's environment overrides.
+  const host = yield* HostProcess.Environment;
+  if (
+    host.SCIENT_DEV_FRESH_USER === "1" &&
+    host.SCIENT_LOCAL_DEV_APP_MANAGED === "1" &&
+    host.SCIENT_NEXT_DEVELOPMENT_STATE === "true" &&
+    host.SCIENT_DEV_IDENTITY === "off" &&
+    resolvedBaseEnv.CLAUDE_CONFIG_DIR?.trim() &&
+    (yield* HostProcess.Platform) === "darwin"
+  ) {
+    resolvedBaseEnv = { ...resolvedBaseEnv, HOME: NodeOS.userInfo().homedir };
+  }
+  // SCIENT-FORK:END
   const homePath = config.homePath.trim();
   if (homePath.length === 0) return resolvedBaseEnv;
   const resolvedHomePath = yield* resolveClaudeHomePath(config);

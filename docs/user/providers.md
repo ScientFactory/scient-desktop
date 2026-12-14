@@ -153,12 +153,15 @@ The exact flow varies:
 - some occasionally show a returned authorization code that you paste into Scient; and
 - some provider tools open the browser themselves without exposing a URL to Scient.
 
-In **Settings > Providers** and in onboarding, **Sign in** on a provider's row starts sign-in
-directly when the provider has one sign-in method that only needs a browser page Scient opens
-(Codex's ChatGPT browser sign-in, Cursor, and Antigravity's Google account). The row shows
-**Starting** and then **Signing in**; select it for the details. A provider that asks you to choose
-a method, or shows a code or a pairing, opens its setup card instead, as does a flow that turns out
-to need something from you, such as Antigravity's code from Google. While a sign-in waits for a code,
+In onboarding, **Install & sign in** starts sign-in when the local installation finishes.
+**Use Scient-managed** also starts sign-in when needed. If the provider is already connected,
+you can keep that account. Connect as many providers as you want, then select **Continue**.
+
+In **Settings > Providers** and in onboarding, **Sign in** starts the browser flow directly for
+Codex, Cursor, Antigravity and Claude subscriptions. For Claude Console, open **Manage** and
+choose the Console option. Claude opens its own browser. If you need to enter a code, Scient
+keeps a card available while you finish in the browser. Scient Agent lets you choose the model
+account to connect. While a sign-in waits for a code,
 the row shows **Enter code** or **Show code** in place of **Signing in**. When the provider may run on
 another computer, which is the case for every environment except the desktop app's own, the card
 opens too, so you can paste the sign-in's return address there.

@@ -1,3 +1,5 @@
+import { ManagedInstallContext } from "./onboardingSignIn";
+import { useInstallSignIn } from "./ProviderSettingsLifecycleAction";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { type ReactNode } from "react";
 
@@ -40,6 +42,11 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.unstubAllGlobals();
 }
 
+const login = vi.hoisted(() => vi.fn());
+vi.mock("./environmentLocality", () => ({ useEnvironmentIsOnThisDevice: () => true }));
+vi.mock("./useProviderLifecycleController", () => ({
+  useProviderLifecycleController: () => ({ startConnection: login }),
+}));
 const atoms = vi.hoisted(() => ({
   plan: Symbol("planProviderRuntime"),
   start: Symbol("startProviderRuntime"),
@@ -427,6 +434,58 @@ describe("ProviderRuntimeSection", () => {
       message: "Private copy installation.",
       systemVersion,
       olderThanSystem,
+    });
+    it("starts browser sign-in once after Use Scient-managed finishes on this device", async () => {
+      await using fixtureState = _createFixture();
+      fixtureState.cleanup.defer(() => _cleanupFixture1(fixtureState));
+      await _setupFixture0(fixtureState);
+      await _setupFixture2(fixtureState);
+      const view = (status: "downloading" | "succeeded" | null): ServerProvider => ({
+        ...systemProvider,
+        auth: { status: "unauthenticated", required: true },
+        connection: {
+          ...systemProvider.connection,
+          methods: ["codex_browser", "codex_device_code"],
+          runtime: {
+            ...systemProvider.connection.runtime,
+            source: status === "succeeded" ? "scient_managed" : "system",
+            operation: status
+              ? {
+                  operationId: "managed-switch",
+                  action: "install",
+                  status,
+                  startedAt: "2026-08-22T12:00:00.000Z",
+                  finishedAt: status === "succeeded" ? "2026-08-22T12:00:02.000Z" : null,
+                  message: "Working",
+                }
+              : null,
+          },
+        },
+      });
+      function Host({ snapshot }: { snapshot: ServerProvider }) {
+        const track = useInstallSignIn({ ...props, provider: snapshot, onManage: () => {} });
+        return (
+          <ManagedInstallContext.Provider value={track}>
+            <ProviderRuntimeSection {...props} provider={snapshot} />
+          </ManagedInstallContext.Provider>
+        );
+      }
+      commands.plan.mockResolvedValue({ _tag: "Success", value: plan("1.0.0", false) });
+      commands.start.mockResolvedValue({
+        _tag: "Success",
+        value: { providers: [view("downloading")] },
+      });
+      login.mockResolvedValue(view("succeeded"));
+      const host = await mount(fixtureState, <Host snapshot={view(null)} />);
+      await act(async () => {
+        findActionButton(host, "Use Scient-managed")!.click();
+      });
+      await vi.waitFor(() => expect(commands.start).toHaveBeenCalledTimes(1));
+      await mount(fixtureState, <Host snapshot={view("downloading")} />);
+      expect(login).not.toHaveBeenCalled();
+      await mount(fixtureState, <Host snapshot={view("succeeded")} />);
+      await mount(fixtureState, <Host snapshot={view("succeeded")} />);
+      expect(login.mock.calls).toEqual([["codex_browser"]]);
     });
     // The web never reads the plan's version comparison. The older and unknown
     // rows are the two cases that used to ask for confirmation.

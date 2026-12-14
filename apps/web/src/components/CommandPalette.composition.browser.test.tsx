@@ -1,3 +1,5 @@
+// SCIENT-FORK: exercise the project dialog with its actual layout and backdrop.
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -33,11 +35,13 @@ const scopes = vi.hoisted(() => ({
   hasRemote: false,
   // SCIENT-FORK: a desktop-local primary offers the file manager when moving a thread's folder.
   localTarget: undefined as unknown,
+  scientProjectsRoot: undefined as string | undefined,
   projects: [] as EnvironmentProject[],
   // SCIENT-FORK: Scient resolves the initial folder from the reply's parentPath.
   browse: vi
     .fn()
     .mockResolvedValue({ _tag: "Success", value: { parentPath: "/workspace/", entries: [] } }),
+  promote: vi.fn(),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
@@ -51,11 +55,13 @@ const scopes = vi.hoisted(() => ({
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
+  scopes.scientProjectsRoot = undefined;
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
   scopes.projects = [];
   scopes.browse.mockClear();
+  scopes.promote.mockReset().mockResolvedValue(createdProject);
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
@@ -121,13 +127,15 @@ vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBoots
 vi.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
   useAtomCommand: (command: unknown) =>
-    command === projectEnvironment.createNew
-      ? scopes.createNewProject
-      : command === projectEnvironment.create
-        ? scopes.addProject
-        : command === projectEnvironment.moveThreadWorkspace
-          ? scopes.moveWorkspace
-          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+    command === projectEnvironment.createFromThread
+      ? scopes.promote
+      : command === projectEnvironment.createNew
+        ? scopes.createNewProject
+        : command === projectEnvironment.create
+          ? scopes.addProject
+          : command === projectEnvironment.moveThreadWorkspace
+            ? scopes.moveWorkspace
+            : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -148,6 +156,8 @@ vi.mock("../state/environments", async (original) => ({
           environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
           settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
+          scientProjectsRoot: scopes.scientProjectsRoot,
+          scientProjectTransfers: true,
         },
       },
       ...(scopes.hasRemote
@@ -242,6 +252,98 @@ const project = (name: string): EnvironmentProject => ({
 });
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — New project and Open folder share the desktop picker.
+it("opens the native folder picker at the detected Google Drive folder", async () => {
+  setup();
+  const driveRoot = "/Users/alex/Library/CloudStorage/GoogleDrive-Work";
+  const pickFolder = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", { getWslState: async () => null, pickFolder });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project", projectAction: { driveRoot } }));
+  await expect.poll(() => pickFolder.mock.calls.length).toBe(1);
+  expect(pickFolder).toHaveBeenCalledWith(
+    expect.objectContaining({ initialPath: expect.stringContaining(driveRoot) }),
+  );
+  expect(scopes.addProject).not.toHaveBeenCalled();
+});
+
+it("shows the local example and opens the existing folder picker without creating a project", async () => {
+  setup();
+  scopes.scientProjectsRoot = "/Users/yaacov/Scient Projects";
+  const pickFolder = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder,
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project", projectAction: "create" }));
+  const title = page.getByRole("textbox", { name: "Name your project" });
+  await expect.element(title).toHaveAttribute("placeholder", "e.g. Yaacov’s Next Big Idea");
+  await title.fill("My work");
+  await page.getByRole("button", { name: "Change location" }).click();
+  await expect.poll(() => pickFolder.mock.calls.length).toBe(1);
+  pickFolder.mockClear();
+  await page.getByRole("button", { name: "Open an existing folder" }).click();
+  await expect.poll(() => pickFolder.mock.calls.length).toBe(1);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.element(title).toHaveValue("My work");
+  expect(scopes.addProject).not.toHaveBeenCalled();
+  expect(scopes.createNewProject).not.toHaveBeenCalled();
+});
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — reuse the private palette harness to verify the transfer destination.
+it("explains a transfer request on an older server without creating a project", async () => {
+  setup();
+  using toast = vi.spyOn(toastManager, "add");
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() =>
+    openCommandPalette({
+      open: "add-project",
+      projectAction: { zipPath: "/tmp/course.zip", name: "Course" },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        title: expect.stringContaining("Update Scient"),
+      }),
+    ),
+  );
+  expect(scopes.createNewProject).not.toHaveBeenCalled();
+});
+
+it("suggests a safe name for a Scratch transfer and keeps the same conversation", async () => {
+  setup();
+  scopes.scientProjectsRoot = "/Users/Alex/Scient Projects";
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() =>
+    openCommandPalette({
+      open: "add-project",
+      projectAction: { promote: threadRef, name: "Exam/notes?" },
+    }),
+  );
+  const title = page.getByRole("textbox", { name: "Name your project" });
+  await expect.element(title).toHaveValue("Exam notes");
+  await expect
+    .element(page.getByRole("button", { name: "Open an existing folder" }))
+    .not.toBeInTheDocument();
+  await page.getByText("Study", { exact: true }).click();
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await expect.poll(() => scopes.promote.mock.calls.length).toBe(1);
+  expect(scopes.promote).toHaveBeenCalledWith({
+    environmentId,
+    input: {
+      threadId: threadRef.threadId,
+      destination: { name: "Exam notes", startingPoint: "study" },
+    },
+  });
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+  expect(scopes.createNewProject).not.toHaveBeenCalled();
+});
+// SCIENT-FORK:END
+
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();
   scopes.projects = [
@@ -256,17 +358,16 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
       updatedAt: "2026-12-13T00:00:00.000Z",
     },
   ];
+  const pickFolder = vi.fn(async () => "/workspace/demo ");
   using _bridge = stubGlobal("desktopBridge", {
     getWslState: async () => null,
-    pickFolder: async () => "/workspace/demo ",
+    pickFolder,
   });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   using toast = vi.spyOn(toastManager, "add");
   await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("Local folder", { exact: true }).click();
-  await act(() =>
-    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
-  );
+  await page.getByText("Open folder", { exact: true }).click();
+  await expect.poll(() => pickFolder.mock.calls.length).toBe(1);
 
   await vi.waitFor(() =>
     expect(toast).toHaveBeenCalledWith(
@@ -302,7 +403,7 @@ it.each([
   });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   const [first, ...rest] = row.submits;
-  await submitProjectAdd("Local folder", `/workspace/${first}`);
+  await submitProjectAdd("Open folder", `/workspace/${first}`);
   for (const name of rest) {
     await page.getByRole("combobox").fill(`/workspace/${name}`);
     await userEvent.keyboard("{Enter}");
@@ -353,7 +454,7 @@ it.each([
   });
   try {
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-    await submitProjectAdd("Local folder", "/workspace/next", draftId);
+    await submitProjectAdd("Open folder", "/workspace/next", draftId);
     for (const name of ["right", "next"]) {
       await page.getByRole("combobox").fill(`/workspace/${name}`);
       await userEvent.keyboard("{Enter}");

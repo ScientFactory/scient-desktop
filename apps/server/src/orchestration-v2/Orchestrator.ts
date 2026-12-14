@@ -6002,7 +6002,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
+      // SCIENT-FORK:START — validated Scratch relocations move the whole folder together.
+      if (
+        !command.scratchPromotion &&
+        (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent")
+      ) {
+        // SCIENT-FORK:END
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
         );
