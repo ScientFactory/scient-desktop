@@ -17,12 +17,13 @@ import {
 import {
   moveScientProjectPins,
   withScientProjectPinsLock,
+  withNestedLibraryFiles,
   detachPromotedLibrary,
 } from "@scientfactory/scient-sources/project-pins";
 import { registerScientLibraryInstance } from "@scientfactory/scient-sources/library-root";
 import type { ScientSourceActor } from "@scientfactory/scient-sources";
 import type { ScientSourcesLibraryStore } from "./SourcesBackend.ts";
-import { listSourceUses } from "./SourceUses.ts";
+import { assertPapersUnused } from "./SourceUses.ts";
 import { syncProjectBibliography } from "./LibraryProjectSources.ts";
 
 export async function transferPapers(
@@ -38,17 +39,7 @@ export async function transferPapers(
     library: store.library,
     actor,
     sourceIds: change.sourceIds,
-    async checkCitations() {
-      for (const id of new Set(change.sourceIds)) {
-        const uses = await listSourceUses({
-          root: store.root,
-          sourceId: id,
-          library: store.library,
-        });
-        if (!uses.complete || uses.occurrences.length)
-          throw new Error("This paper may still be cited. Add it to the destination instead.");
-      }
-    },
+    checkCitations: () => assertPapersUnused(store.root, store.library, change.sourceIds),
     sync: (root) => syncProjectBibliography({ ...store, root }, actor),
   });
 }
@@ -68,7 +59,7 @@ export async function promoteLibrary(store: ScientSourcesLibraryStore, id: strin
     const folder = await linkedLibraryFolder(owner, node);
     const storage = nestedStorage(owner, id);
     await scientProjectRootFor(storage);
-    return withScientProjectPinsLock(storage, async () => {
+    return withNestedLibraryFiles(storage, async () => {
       const directory = NodePath.join(folder, ".scient");
       await assertScientProjectDirectory(folder, directory, { create: true });
       const dest = NodePath.join(directory, "library");

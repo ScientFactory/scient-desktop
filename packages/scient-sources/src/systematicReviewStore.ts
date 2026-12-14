@@ -8,7 +8,11 @@ import * as Schema from "effect/Schema";
 
 import { readScientSourcesOrganization } from "./collections.ts";
 import type { ScientSourceActor } from "./model.ts";
-import { assertScientProjectDirectory } from "./projectFiles.ts";
+import {
+  assertScientProjectDirectory,
+  nestedLocation,
+  scientProjectRootFor,
+} from "./projectFiles.ts";
 import {
   listScientSourceRecords,
   SCIENT_SOURCES_DIRECTORY,
@@ -553,6 +557,7 @@ async function changeReviewIn(
   input: { readonly change: ScientSystematicReviewAction; readonly actor: ScientSourceActor },
 ): Promise<ScientSystematicReviewChangeResult> {
   return withOperationLock(`${folder.root}:reviews-write`, async () => {
+    if (nestedLocation(folder.root)) await scientProjectRootFor(folder.root);
     const { change } = input;
     if (change.action === "create-review") {
       const existing = (await readAllReviews(folder)).reviews.find(

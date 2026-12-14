@@ -41,11 +41,13 @@ type Through = Occurrence["through"];
  */
 async function findSourceUses(
   root: string,
-  sourceId: string,
+  sourceIds: ReadonlySet<string>,
   works: ReadonlyArray<ProjectWork>,
 ): Promise<ScientSourceUses> {
   const citationKeys = [
-    ...new Set(works.filter((work) => work.sourceId === sourceId).map((work) => work.citationKey)),
+    ...new Set(
+      works.filter((work) => sourceIds.has(work.sourceId)).map((work) => work.citationKey),
+    ),
   ].toSorted();
   if (citationKeys.length === 0) {
     return {
@@ -60,7 +62,7 @@ async function findSourceUses(
   }
   const storage = await canonicalizeScientSourceRoot(root);
   const base = (await libraryDocumentsRoot(storage)) ?? storage;
-  const scan = await scanCitationKeyRenameDocuments(storage);
+  const scan = await scanCitationKeyRenameDocuments(storage, "read");
   const project = createProjectCitationContext({
     root: base,
     latexPaths: scan.paths.filter((path) => referenceDocumentKind(path) === "latex"),
@@ -83,8 +85,7 @@ async function findSourceUses(
       continue;
     }
     documents++;
-    const lower = text.toLowerCase();
-    if (![...wanted].some((key) => lower.includes(key))) continue;
+    if (wanted.size === 1 && !text.toLowerCase().includes(citationKeys[0]!.toLowerCase())) continue;
     const cited = citationOccurrences(kind, text).filter((occurrence) =>
       wanted.has(citationKeyComparisonValue(occurrence.key)),
     );
@@ -94,7 +95,7 @@ async function findSourceUses(
     for (const occurrence of cited) {
       const resolution = document.resolve(occurrence.key);
       let through: Through;
-      if (!resolution.sourceIds.includes(sourceId)) {
+      if (!resolution.sourceIds.some((id) => sourceIds.has(id))) {
         // The bibliography gives the key to another work.
         if (resolution.bibliography !== null) {
           const comparable = citationKeyComparisonValue(occurrence.key);
@@ -186,13 +187,36 @@ async function projectWorks(
   );
 }
 
+/** Check a whole move against one consistent set of project keys and documents. */
+export async function assertPapersUnused(
+  root: string,
+  library: ScientLibraryLocation,
+  ids: readonly string[],
+) {
+  const selected = new Set(ids);
+  const works = await libraryWorks(root, library);
+  const uses = await findSourceUses(root, selected, works);
+  if (
+    !uses.complete ||
+    uses.occurrences.length ||
+    uses.listed.length ||
+    new Set(works.filter((w) => selected.has(w.sourceId)).map((w) => w.sourceId)).size !==
+      selected.size
+  )
+    throw new Error("This paper may still be cited. Add it to the destination instead.");
+}
+
 /** Library backend: the source's keys are those of this project's pins resolving to it. */
 export async function listSourceUses(input: {
   readonly root: string;
   readonly library: ScientLibraryLocation | null;
   readonly sourceId: string;
 }): Promise<ScientSourceUses> {
-  return findSourceUses(input.root, input.sourceId, await libraryWorks(input.root, input.library));
+  return findSourceUses(
+    input.root,
+    new Set([input.sourceId]),
+    await libraryWorks(input.root, input.library),
+  );
 }
 
 /** A project that keeps its own sources: the record's own key. */
@@ -200,7 +224,11 @@ export async function listProjectSourceUses(input: {
   readonly root: string;
   readonly sourceId: string;
 }): Promise<ScientSourceUses> {
-  return findSourceUses(input.root, input.sourceId, await projectWorks(input.root, input.sourceId));
+  return findSourceUses(
+    input.root,
+    new Set([input.sourceId]),
+    await projectWorks(input.root, input.sourceId),
+  );
 }
 
 const DOCUMENT_EXTENSIONS = [".md", ".markdown", ".qmd", ".rmd", ".tex", ".ltx"];
@@ -229,7 +257,7 @@ async function resolveCitationKeys(
   }
   const storage = await canonicalizeScientSourceRoot(root);
   const base = (await libraryDocumentsRoot(storage)) ?? storage;
-  const scan = kind === "latex" ? await scanCitationKeyRenameDocuments(storage) : null;
+  const scan = kind === "latex" ? await scanCitationKeyRenameDocuments(storage, "read") : null;
   const project = createProjectCitationContext({
     root: base,
     latexPaths:
@@ -264,7 +292,22 @@ export async function listCitationKeys(input: {
 }): Promise<ScientSourceCitationKeys> {
   let { root, path } = input;
   if (!nestedLocation(root)) {
-    const match = (await readNestedLibraries(root))
+    const nodes = await readNestedLibraries(root).catch(() => null);
+    if (!nodes) {
+      const direct = await resolveCitationKeys(
+        root,
+        path,
+        input.keys,
+        await libraryWorks(root, input.library),
+      );
+      return {
+        ...direct,
+        complete: false,
+        warning:
+          "Cannot read .scient/library/libraries.json. Only direct project keys were checked.",
+      };
+    }
+    const match = nodes
       .filter(
         (n) =>
           n.bibliography &&

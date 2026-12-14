@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { keepScientDisplacedCopies, scientValuesChangedBy } from "./projectDisplacedCopies.ts";
 
+import { listScientLibraryReviewIds } from "./libraryReviews.ts";
 import { assignCitationKey, citationKeyComparisonValue } from "./citationKeys.ts";
 import {
   readScientLibraryAliases,
@@ -631,25 +632,37 @@ export async function moveScientProjectPins(input: {
     const target = await readPinsDocument(to);
     const works = await listScientProjectPinnedWorks({ projectRoot: from, library });
     const resolutions = await resolvePinsRead(library, to, target.pins);
+    const used = takenKeys(target, target.pins);
+    const candidates = new Map<string, StoredPin[]>();
+    for (const [i, stored] of target.pins.entries()) {
+      const r = resolutions[i];
+      for (const id of new Set([
+        stored.pin.sourceId,
+        ...(r?.kind === "resolved" ? [r.sourceId] : []),
+      ])) {
+        const items = candidates.get(id) ?? [];
+        items.push(stored);
+        candidates.set(id, items);
+      }
+    }
+    const byId = Map.groupBy(works, (w) => w.record.sourceId);
+    const byKey = new Map(
+      source.pins.map((stored) => [citationKeyComparisonValue(stored.pin.citationKey), stored]),
+    );
     const remove = new Set<StoredPin>();
     const additions: StoredPin[] = [];
     for (const id of new Set(input.sourceIds)) {
-      const matches = works.filter((w) => w.record.sourceId === id);
+      const matches = byId.get(id) ?? [];
       const work = matches[0];
       if (!work || matches.length !== 1 || work.from !== "library")
         throw new Error(
           "Move one direct membership per paper. Shared keys and snapshots must be resolved first.",
         );
-      const stored = findPin(source.pins, work.citationKey);
+      const stored = byKey.get(citationKeyComparisonValue(work.citationKey));
       if (!stored || stored.pin.sourceId !== work.projectSourceId)
         throw new Error("Source changed while moving.");
       remove.add(stored);
-      const existing = target.pins.filter(({ pin }, i) => {
-        const resolution = resolutions[i];
-        return (
-          pin.sourceId === id || (resolution?.kind === "resolved" && resolution.sourceId === id)
-        );
-      });
+      const existing = candidates.get(id) ?? [];
       if (existing.length) {
         if (existing.length !== 1 || (existing[0]?.pin.note ?? null) !== work.projectNote)
           throw new Error("Resolve different destination notes first.");
@@ -657,22 +670,10 @@ export async function moveScientProjectPins(input: {
       }
       const record = await readScientSourceRecord(library, id);
       if (!record) throw new Error("Source no longer available.");
-      const pin = newPinFor(
-        record,
-        takenKeys(target, [...target.pins, ...additions]),
-        actor,
-        normalizePinNote(work.projectNote),
-      );
+      const pin = newPinFor(record, used, actor, normalizePinNote(work.projectNote));
+      used.add(citationKeyComparisonValue(pin.citationKey));
       additions.push({ pin, extra: {}, workExtra: {} });
     }
-    await input.checkCitations();
-    for (const { pin } of additions)
-      if (pin.note !== undefined)
-        await recordScientProjectNoteChange(to, {
-          ...noteChange(pin, pin.note, actor, undefined),
-          current: null,
-          newPin: true,
-        });
     const next = { ...target, pins: [...target.pins, ...additions], text: null };
     if (additions.length) await writePinsDocument(to, target, next.pins);
     let removed = false;
@@ -703,6 +704,7 @@ export async function moveScientProjectPins(input: {
       throw error;
     }
   }
+  await input.checkCitations();
   await lock(0);
 }
 
@@ -1639,6 +1641,13 @@ export const scientProjectPinsInternals = {
   },
 };
 
+/** The owner lock is held. Take reviews before pins, matching projectSourceLink. */
+export function withNestedLibraryFiles<A>(storage: string, run: () => Promise<A>) {
+  return scientSourceStoreInternals.withOperationLock(`${storage}:reviews-write`, () =>
+    withScientProjectPinsLock(storage, run),
+  );
+}
+
 export async function updateNestedLibrary(
   owner: string,
   change: {
@@ -1673,12 +1682,18 @@ export async function updateNestedLibrary(
         ? { bibliography: change.bibliography ?? existing?.bibliography ?? false }
         : {}),
     };
+    if (change.remove && nodes.some((n) => n.parent === id))
+      throw new Error("Move or delete child libraries first.");
+    if (!change.remove && change.folder === null && node.bibliography)
+      throw new Error("Turn off bibliography management before unlinking this folder.");
     const next = nodes.filter((n) => n.id !== id);
     if (!change.remove) next.push(node);
     validateLibraries(next);
     const storage = nestedStorage(root, id);
     if (change.remove) {
-      return withScientProjectPinsLock(storage, async () => {
+      return withNestedLibraryFiles(storage, async () => {
+        if ((await listScientLibraryReviewIds(storage)).length)
+          throw new Error("This library still contains reviews.");
         if ((await readScientProjectPins(storage)).length)
           throw new Error("Remove the papers before deleting this library.");
         await detachPromotedLibrary(root, id);

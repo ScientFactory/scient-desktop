@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { scientProjectRootFor } from "./projectFiles.ts";
+import { nestedLocation, scientProjectRootFor } from "./projectFiles.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -248,13 +248,14 @@ export async function exportScientProjectPackage(input: {
 }): Promise<ScientProjectPackageExport> {
   const root = await NodeFSP.realpath(input.projectRoot);
   const { projectId } = await scientProjectRootFor(root);
-  const destination = NodePath.resolve(root, input.relativePath);
-  const inside = NodePath.relative(root, destination).split(NodePath.sep).join("/");
+  const owner = nestedLocation(root)?.owner ?? root;
+  const destination = NodePath.resolve(owner, input.relativePath);
+  const inside = NodePath.relative(owner, destination).split(NodePath.sep).join("/");
   const outside = !inside || inside.startsWith("..") || NodePath.isAbsolute(inside);
   if (!outside && (inside === ".scient" || inside.startsWith(".scient/"))) {
     throw new Error("The package folder cannot be inside .scient.");
   }
-  if (outside && destination === root) throw new Error("Choose a new folder for the package.");
+  if (outside && destination === owner) throw new Error("Choose a new folder for the package.");
   const relativePath = outside ? destination : inside;
   if (await NodeFSP.lstat(destination).catch(() => null)) {
     throw new Error(`${relativePath} already exists.`);

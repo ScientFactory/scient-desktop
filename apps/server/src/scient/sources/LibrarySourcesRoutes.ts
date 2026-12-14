@@ -1486,12 +1486,6 @@ export async function organizeLibrarySources(
         promotedFolder: await promoteLibrary(store, change.id),
       };
     case "edit-library": {
-      if (
-        change.remove &&
-        change.id &&
-        (await listScientLibraryReviewIds(nestedStorage(store.root, change.id))).length
-      )
-        throw new Error("This library still contains reviews.");
       const libraryId = await updateNestedLibrary(store.root, change);
       if (change.bibliography && !change.remove)
         await syncProjectBibliography(

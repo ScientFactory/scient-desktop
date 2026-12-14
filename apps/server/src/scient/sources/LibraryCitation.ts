@@ -81,18 +81,34 @@ export interface CitationKeyRenameScan {
  * Markdown and LaTeX documents outside ignored and hidden folders, at any depth.
  * Hidden folders are reported, except .git and .scient; links are never followed.
  */
-export async function scanCitationKeyRenameDocuments(root: string): Promise<CitationKeyRenameScan> {
+export async function scanCitationKeyRenameDocuments(
+  root: string,
+  mode: "rename" | "read" = "rename",
+): Promise<CitationKeyRenameScan> {
   const storage = await canonicalizeScientSourceRoot(root);
   const base = await libraryDocumentsRoot(storage);
   if (!base) return { paths: [], skipped: [] };
   const owner = nestedLocation(storage)?.owner ?? storage;
+  const nodes = await readNestedLibraries(owner).catch((cause: unknown) => {
+    if (mode === "rename" || owner !== storage)
+      throw new Error(
+        "Cannot determine citation ownership. Check .scient/library/libraries.json before renaming keys.",
+        { cause },
+      );
+    return null;
+  });
   const boundaries = new Set(
-    (await readNestedLibraries(owner)).flatMap((n) =>
+    (nodes ?? []).flatMap((n) =>
       n.bibliography && n.folder ? [NodePath.join(owner, n.folder).normalize().toLowerCase()] : [],
     ),
   );
   const paths: string[] = [];
   const skipped: CitationKeyRenameSkip[] = [];
+  if (!nodes)
+    skipped.push({
+      path: ".scient/library/libraries.json",
+      reason: "Cannot read library folders. Only top-level documents were checked.",
+    });
   const queue = [""];
   while (queue.length > 0) {
     const directory = queue.shift()!;
@@ -109,6 +125,7 @@ export async function scanCitationKeyRenameDocuments(root: string): Promise<Cita
       if (entry.name === ".git" || entry.name === ".scient") continue;
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
+        if (!nodes) continue;
         const path = NodePath.join(base, relative);
         if (
           boundaries.has(path.normalize().toLowerCase()) ||

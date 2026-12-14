@@ -36,7 +36,11 @@ import {
   joinScientSavedCopy,
   withUsableCreatorCount,
 } from "./model.ts";
-import { assertScientProjectDirectory, scientProjectRootFor } from "./projectFiles.ts";
+import {
+  assertScientProjectDirectory,
+  nestedLocation,
+  scientProjectRootFor,
+} from "./projectFiles.ts";
 import { listScientSourceRecords, scientSourceStoreInternals } from "./store.ts";
 import {
   assertSafeIdentifier,
@@ -607,7 +611,10 @@ export function scientReviewWorksEqual(left: ScientReviewWork, right: ScientRevi
 }
 
 function withReviewsLock<A>(root: string, run: () => Promise<A>): Promise<A> {
-  return scientSourceStoreInternals.withOperationLock(`${root}:reviews-write`, run);
+  return scientSourceStoreInternals.withOperationLock(`${root}:reviews-write`, async () => {
+    if (nestedLocation(root)) await scientProjectRootFor(root);
+    return run();
+  });
 }
 
 type Mode = "read" | "write";
