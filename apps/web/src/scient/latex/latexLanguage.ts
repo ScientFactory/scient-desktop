@@ -118,7 +118,12 @@ export function latexDocumentLanguage(source: string) {
   const issues: string[] = [];
   if (!["english", "hebrew"].includes(main))
     issues.push(`Visual does not yet support the declared main language “${main}”.`);
-  if (find(/\\(?:input|include|if[a-zA-Z]*)\b/gu).length)
+  // The token after a newif names the flag being declared. Only a later use
+  // can open a conditional. Comments are already blanked by the preamble reader.
+  const uncertain = find(
+    /\\(?:newif\s*\\if[A-Za-z@]+|(input|include|if[A-Za-z@]*)(?![A-Za-z@]))/gu,
+  ).some((match) => match[1] !== undefined);
+  if (uncertain)
     issues.push(
       "Language declarations in included files or conditional TeX cannot be resolved by Visual.",
     );
@@ -148,7 +153,8 @@ export function latexDocumentLanguage(source: string) {
       !babel &&
       latexPreambleEnd(source) < source.length &&
       (main === "english" || main === "hebrew") &&
-      find(/\\(?:babelprovide|babelfont|input|include|if[a-zA-Z]*)\b/gu).length === 0 &&
+      !uncertain &&
+      find(/\\(?:babelprovide|babelfont)\b/gu).length === 0 &&
       !defaults.some((declaration) => declaration[0].includes("[")),
   };
 }

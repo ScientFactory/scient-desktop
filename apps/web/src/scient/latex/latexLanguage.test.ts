@@ -3,6 +3,20 @@ import { latexDocumentLanguage, latexDirectionOpening } from "./latexLanguage";
 import { mathTextFormattingInput } from "./mathTextFormatting";
 
 describe("source language resolution", () => {
+  it("distinguishes a flag declaration from a conditional language choice", () => {
+    const declaration = "\\newif% name follows\n\\ifkey\\keytrue\n";
+    const document = (setup: string) =>
+      "\\documentclass{exam}\n" +
+      declaration +
+      setup +
+      "\\begin{document}\n\\unless\\ifkey\n\\printanswers\n\\fi\n\\end{document}";
+    expect(latexDocumentLanguage(document("")).issues).toEqual([]);
+    expect(latexDocumentLanguage(document("\\ifkey\\setmainlanguage{hebrew}\\fi\n")).resolved).toBe(
+      false,
+    );
+    expect(latexDocumentLanguage(document("\\input{language}\n")).resolved).toBe(false);
+  });
+
   it("reads modern Babel's main language and language-specific fonts", () => {
     const setup =
       latexDocumentLanguage(String.raw`\usepackage[english,bidi=basic,layout=lists.tabular]{babel}

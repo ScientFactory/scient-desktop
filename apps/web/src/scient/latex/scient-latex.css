@@ -2027,6 +2027,30 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   border: 1px solid #8aafda;
   padding: 2px 5px;
 }
+/* A proved exam switch takes no line on paper. Keep its source reachable
+   next to the first line it affects, including from the keyboard. */
+.scient-latex-visual-document [data-latex-answer-setting] {
+  position: relative;
+  height: 0;
+  user-select: none;
+}
+.scient-latex-visual-document [data-latex-answer-setting] button {
+  position: absolute;
+  inset-inline-end: calc(100% + 0.35em);
+  top: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: #64748b;
+  cursor: pointer;
+}
+.scient-latex-visual-document [data-latex-answer-setting] button:is(:hover, :focus-visible) {
+  color: #1e293b;
+  background: #e2e8f0;
+}
 /* Source is shown as written: left to right, one face and size, whatever the surrounding paragraph or title sets. */
 .scient-latex-visual-raw {
   direction: ltr;

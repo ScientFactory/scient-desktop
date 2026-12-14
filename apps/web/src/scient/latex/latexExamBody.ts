@@ -9,7 +9,15 @@ import {
   latexExamListLabels,
 } from "./latexExamLists";
 import type { LatexOwnText } from "./latexOwnText";
-import { maskLatexSource } from "./latexSourceSyntax";
+import { latexWithoutComments, maskLatexSource } from "./latexSourceSyntax";
+
+// A whole nonprinting instruction can sit in the margin. Never fold an
+// unknown branch, a literal example, or anything with printable material.
+const answerSwitch = String.raw`\\(?:noprintanswers|printanswers(?:true|false)?)(?![A-Za-z@])`;
+const answerInstruction = new RegExp(
+  String.raw`^\s*(?:${answerSwitch}|(?:\\unless\s*)?\\if([A-Za-z@]+)\s*${answerSwitch}\s*(?:\\else\s*${answerSwitch}\s*)?\\fi)\s*$`,
+  "u",
+);
 
 /** The source text a block that draws no other block runs: its own and its inline pieces'. */
 function leafSource(node: JSONContent): string {
@@ -131,7 +139,18 @@ export function latexExamBodySettings<
   };
   return blocks.map((block) => {
     own = ownAt(block.from);
-    const node = visit(block.node, null);
+    const before = state;
+    let node = visit(block.node, null);
+    if (
+      node.type === "latexRawBlock" &&
+      state.answers !== null &&
+      !before.openBranches?.length &&
+      !state.openBranches?.length
+    ) {
+      const setting = answerInstruction.exec(latexWithoutComments(String(node.attrs?.raw)));
+      if (setting && (!setting[1] || typeof before.flags?.[setting[1]] === "boolean"))
+        node = withAttribute(node, "examAnswerSetting", true);
+    }
     return node === block.node ? block : { ...block, node };
   });
 }

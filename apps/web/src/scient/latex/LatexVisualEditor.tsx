@@ -191,7 +191,7 @@ import { Button } from "~/components/ui/button";
 import { Switch } from "~/components/ui/switch";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexSourceResizeHandle } from "./LatexSourceResizeHandle";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, CodeXml } from "lucide-react";
 import type { EditorView } from "@tiptap/pm/view";
 import { LatexInsertMenu, LatexInsertMenuContent, type LatexInsertAction } from "./LatexInsertMenu";
 import {
@@ -2757,6 +2757,22 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
   const reason = node.attrs.reason
     ? messages(node.attrs.reason as string | Msg)
     : gt`This block needs LaTeX source editing.`;
+  if (node.attrs.examAnswerSetting && !active)
+    return (
+      <NodeViewWrapper data-latex-answer-setting="" contentEditable={false}>
+        <ScientTooltip content={raw}>
+          <button
+            type="button"
+            aria-label={gt`Edit this block’s LaTeX`}
+            disabled={disabled}
+            onClick={open}
+            onFocus={selectBlock}
+          >
+            <CodeXml size={14} aria-hidden="true" />
+          </button>
+        </ScientTooltip>
+      </NodeViewWrapper>
+    );
   return (
     <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false}>
       <div className="scient-latex-visual-raw-label">
@@ -5594,6 +5610,7 @@ const LatexRawBlock = Node.create({
   selectable: true,
   addAttributes() {
     return {
+      examAnswerSetting: { default: false, rendered: false },
       raw: { default: "" },
       label: { default: "Raw LaTeX" },
       reason: { default: msg("This block needs LaTeX source editing."), rendered: false },

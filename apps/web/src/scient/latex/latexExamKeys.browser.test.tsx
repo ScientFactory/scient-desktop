@@ -66,6 +66,66 @@ async function mount(stack: AsyncDisposableStack, initial: string) {
   return editor;
 }
 
+const conditionalExam = (key: string, branch = "\\printanswers") =>
+  `\\documentclass{exam}
+\\newif\\ifkey
+\\key${key}
+\\begin{document}
+\\unless\\ifkey
+${branch}
+\\fi
+
+\\begin{questions}
+\\question[4] Which number is even?
+\\begin{choices}
+\\choice Three
+\\CorrectChoice Four
+\\choice Five
+\\end{choices}
+\\end{questions}
+\\end{document}
+`;
+
+it.each(["true", "false"])(
+  "keeps the nonprinting answer switch out of the page for key %s",
+  async (key) => {
+    await using stack = new AsyncDisposableStack();
+    const original = conditionalExam(key);
+    const editor = await mount(stack, original);
+    const dom = editor.view.dom;
+    expect(dom.querySelector(".scient-latex-visual-raw")).toBeNull();
+    expect(dom.textContent).not.toContain("\\printanswers");
+    expect(dom.querySelector("[data-latex-exam-correct]")?.textContent).toContain("Four");
+    expect(!!dom.querySelector("[data-latex-exam-answers]")).toBe(key === "false");
+    const edit = dom.querySelector<HTMLButtonElement>("[data-latex-answer-setting] button")!;
+    expect(edit).not.toBeNull();
+    edit.click();
+    await vi.waitFor(() =>
+      expect(dom.querySelector("textarea")?.value).toBe("\\unless\\ifkey\n\\printanswers\n\\fi"),
+    );
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(dom.querySelector(".scient-latex-visual-raw")).toBeNull());
+    expect(latest).toBe(original);
+    const pos = position(editor, "even?");
+    editor.commands.insertContentAt(pos, " More.");
+    await vi.waitFor(() => expect(latest).toBe(original.replace("even?", "even? More.")));
+  },
+);
+
+it("keeps the source card for conditional answer settings with text or an unknown flag", async () => {
+  for (const source of [
+    conditionalExam("true", "\\printanswers Extra"),
+    conditionalExam("true").replace("unless\\ifkey", "unless\\ifmissing"),
+  ]) {
+    await using stack = new AsyncDisposableStack();
+    const editor = await mount(stack, source);
+    expect(editor.view.dom.querySelector(".scient-latex-visual-raw")?.textContent).toContain(
+      "\\printanswers",
+    );
+    expect(editor.view.dom.querySelector("[data-latex-answer-setting]")).toBeNull();
+  }
+});
+
 /** The position just after the first `text` in the document, or before it with `before`. */
 function position(editor: Editor, text: string, before = false): number {
   let target = -1;

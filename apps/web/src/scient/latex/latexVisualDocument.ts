@@ -10725,6 +10725,7 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
       .filter(([key, value]) => {
         if (
           key === "sourceId" ||
+          key === "examAnswerSetting" ||
           // On a list or an item only what the author wrote is content.
           !isLatexListCompared(node.type, key) ||
           (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
