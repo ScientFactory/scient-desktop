@@ -28,7 +28,7 @@ const scope = {
 
 const chromeId = "chrome-0123456789abcdef0123456789abcdef";
 
-function fixture() {
+function fixture(chromeLifetime?: AbortController) {
   const base = { title: "Same", url: "https://example.test/", active: true, windowId: 1 };
   const profiles: Array<{ port: number; profile: ChromeProfile }> = ["first", "second"].map(
     (id) => ({
@@ -86,7 +86,14 @@ function fixture() {
     timeoutMs = 15000,
   ) =>
     (await tabs.invoke(
-      { scope: caller, operation, input, timeoutMs, ...(tabId ? { tabId } : {}) },
+      {
+        ...(operation === "open" && chromeLifetime ? { chromeLifetime } : {}),
+        scope: caller,
+        operation,
+        input,
+        timeoutMs,
+        ...(tabId ? { tabId } : {}),
+      },
       new AbortController().signal,
     )) as PreviewAutomationStatus;
   const choose = async () =>
@@ -192,6 +199,20 @@ it("rejects stale, revoked, ambiguous and borrow-only listings without switching
   await expect(create()).rejects.toThrow("changed");
   expect(created).toEqual([]);
   expect(borrowed).toEqual([]);
+});
+
+it("drops active Chrome handles on Accounts revocation without closing the user's page", async () => {
+  for (const created of [true, false]) {
+    const lifetime = new AbortController();
+    const { profiles, list, create, choose, invoke, loans, releases } = fixture(lifetime);
+    Object.assign(profiles[1]!.profile, { id: chromeId, canCreate: true });
+    await list();
+    const { tabId } = created ? await create() : await invoke("open", await choose());
+    lifetime.abort();
+    expect(loans[0]?.signal.aborted).toBe(true);
+    await expect(invoke("status", tabId!)).rejects.toThrow("unavailable");
+    expect(releases).toEqual([]);
+  }
 });
 
 it("drops created handles on disconnect and idle expiry without closing their pages", async () => {
@@ -446,6 +467,8 @@ it("resolves configured standalone and managed Agent registries on the server on
 
 it("uses one dedicated relay connection per Chrome loan and only closes its created target", async () => {
   const server = new NodeWS.WebSocketServer({ host: "127.0.0.1", port: 0 });
+  let failArm = false;
+  let interrupt: AbortController | undefined;
   const commands: { method: string; params: Record<string, unknown> }[][] = [];
   const url = "https://example.test/";
   const frame = {
@@ -461,6 +484,14 @@ it("uses one dedicated relay connection per Chrome loan and only closes its crea
     socket.on("message", (data) => {
       const { id, method, params } = JSON.parse(String(data));
       calls.push({ method, params });
+      if (interrupt && method === "OMP.armDownloads") {
+        interrupt.abort();
+        return;
+      }
+      if (failArm && method === "OMP.armDownloads") {
+        socket.send(JSON.stringify({ id, error: { message: "failed to arm" } }));
+        return;
+      }
       const result =
         method === "Scient.send"
           ? { value: params.method === "Page.getFrameTree" ? { frameTree: { frame } } : {} }
@@ -515,6 +546,39 @@ it("uses one dedicated relay connection per Chrome loan and only closes its crea
       ],
     ]);
     expect(commands.flat().some((call) => call.params.method === "Page.bringToFront")).toBe(false);
+    failArm = true;
+    for (const target of [{ url }, { targetId: "PAGEtest.2" }]) {
+      const lifetime = new AbortController();
+      await expect(
+        connectChrome(address.port, profileId, target, grant, false, lifetime, () => {}),
+      ).rejects.toThrow("failed to arm");
+      expect(lifetime.signal.aborted).toBe(true);
+      const released = commands.at(-1)?.filter((c) => c.method === "Scient.release");
+      expect(released).toEqual(
+        "url" in target ? [{ method: "Scient.release", params: { close: true } }] : [],
+      );
+    }
+    for (const revoke of [false, true]) {
+      const lifetime = new AbortController();
+      const stop = new AbortController();
+      interrupt = revoke ? lifetime : stop;
+      await expect(
+        connectChrome(
+          address.port,
+          profileId,
+          { url },
+          grant,
+          false,
+          lifetime,
+          () => {},
+          stop.signal,
+        ),
+      ).rejects.toThrow();
+      expect(lifetime.signal.aborted).toBe(true);
+      expect(commands.at(-1)?.filter((c) => c.method === "Scient.release")).toEqual(
+        revoke ? [] : [{ method: "Scient.release", params: { close: true } }],
+      );
+    }
   } finally {
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>((resolve) => server.close(() => resolve()));
