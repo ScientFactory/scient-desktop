@@ -125,6 +125,7 @@ export function podcastEpisode(environmentId: EnvironmentId, target: Target) {
 function release(key: string, episode: Episode) {
   if (!episode.views && !episode.store.getState().requesting && episodes.get(key) === episode) {
     episode.lookup?.abort();
+    episode.lookup = undefined;
     episodes.delete(key);
   }
 }

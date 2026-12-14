@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, type PodcastJobState } from "@t3tools/contrac
 import { expect, it, vi } from "vitest";
 import {
   beginPodcastFileMove,
+  checkPodcastEpisode,
   followPodcastJob,
   isPodcastFileMovePending,
   lookUpPodcastEpisode,
@@ -39,6 +40,22 @@ const start = {
   stem,
   transcript: "Narration.",
 } as const;
+
+it("restarts a cancelled lookup when another episode view mounts before it settles", async () => {
+  const first = Promise.withResolvers<PodcastJobState | null>();
+  const ready = { ...job("ready", 4), audioPath: `Podcasts/${stem}.mp3` };
+  const { client, key, episode } = setup("remount-pending-lookup", () => first.promise);
+  vi.mocked(client.job).mockResolvedValueOnce(ready);
+  const release = retainPodcastEpisode(key, episode);
+  const pending = lookUpPodcastEpisode(episode, { ...client, job: () => first.promise });
+  release();
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  checkPodcastEpisode(episode, client);
+  first.resolve(job("narrating", 0));
+  await pending;
+  await vi.waitFor(() => expect(episode.store.getState().path).toBe(ready.audioPath));
+  expect(client.job).toHaveBeenCalledTimes(1);
+});
 
 it("excludes file moves during desktop rendering and reserves both names during a move", () => {
   const environmentId = EnvironmentId.make("moving");
