@@ -725,7 +725,9 @@ features the way T3's `FeatureUsage` records T3's:
   `outcome` (`ok` or `error`) and `durationMs` through one router middleware keyed on the path.
 - **Agents:** Scient's working tools (`SCIENT_ACTION_TOOLS`: compute, notebooks, LaTeX, PDF,
   export, Overleaf, papers, sources, accounts, projects, skills) record `mcp.tool.invoked` on
-  success too. Read, list and status tools stay failure-only, as in T3.
+  success too. Read, list and status tools stay failure-only, as in T3, except
+  explicit WhatsApp reads, which count successful calls to measure adoption. Background
+  WhatsApp sync and successful status polls are excluded.
 - **Compute language:** `compute-run` operations from interactive Compute carry `language`.
 
 - **Messages people send:** `client.turn.requested` carries the message's length (`messageChars`,
@@ -1361,8 +1363,10 @@ shared-IP/time download candidates never change canonical identity automatically
 With product analytics enabled, opening WhatsApp settings records a
 `feature.viewed` event for `whatsapp.setup`. The server records `feature.used`
 with the prefix `whatsapp.` for link_started, linked, link_failed, connection_failed
-(a stopped sync cycle), enabled (verified messaging setup), request (a new job
-accepted from a chat), reply, reply_unconfirmed and reply_failed (answer retrieval
+(once per connection outage, reset after reconnecting; phone removal and account
+restrictions are excluded), enabled (verified messaging setup), request (a new job
+accepted from a chat, including owner follow-ups), reply, reply_unconfirmed
+(delivery uncertain) and reply_failed (definite send failure or answer retrieval
 exhausted). Chat activity uses direct or group only. Reply duration runs from
 local observation to send confirmation. It includes offline waits. It does not
 measure when someone read a message. Progress updates and scheduled jobs are excluded.

@@ -547,7 +547,8 @@ user-facing setup flow. Implementation notes that go beyond the shared runtime:
   inspect account capabilities. It calls `session/new` without `authenticate` to classify account
   state and read the model inventory. Model-specific reasoning ladders are discovered best-effort
   within a time limit. When Droid requires organization opt-in for a specific model, discovery
-  skips that model and continues. Other failures keep unobserved reasoning levels unknown.
+  skips that model and continues. A later timeout or failure keeps refused models out of that
+  probe's results and leaves unobserved reasoning levels unknown. Refresh checks access again.
   The probe restores the original selection and reuses its session for native skills and MCP.
   The model selected when that session starts is Droid's own default and is the one reported as
   default (`isDefault`), which is all the [automatic model policy](#automatic-conversation-defaults)

@@ -71,7 +71,9 @@ export interface RestartTiming {
   readonly begin: (targetVersion: string) => Effect.Effect<void>;
   readonly shutdownStarted: Effect.Effect<void>;
   readonly nativeHandoff: Effect.Effect<void>;
-  readonly cancel: (reason: "install-failed" | "install-cancelled") => Effect.Effect<void>;
+  readonly cancel: (
+    reason: "install-failed" | "install-cancelled" | "native-unconfirmed",
+  ) => Effect.Effect<void>;
   readonly launch: Effect.Effect<void>;
   readonly backendReady: Effect.Effect<void>;
   readonly readinessToken: Effect.Effect<RestartReadinessToken | null>;
@@ -198,7 +200,8 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
     shutdownStarted: transition("shutdown"),
     nativeHandoff: transition("handoff"),
     cancel: Effect.fn("DesktopRestartTiming.cancel")(
-      (reason: "install-failed" | "install-cancelled") => mutex.withPermits(1)(abandon(reason)),
+      (reason: "install-failed" | "install-cancelled" | "native-unconfirmed") =>
+        mutex.withPermits(1)(abandon(reason)),
     ),
     launch: mutex.withPermits(1)(
       Effect.gen(function* () {

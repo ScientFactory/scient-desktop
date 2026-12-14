@@ -1,9 +1,10 @@
 import type { ProviderConnectionOperation } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useContext, useSyncExternalStore } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
+import { OnboardingSignInContext } from "./onboardingSignIn";
 import { openProviderSignInPageByHand } from "./providerSignInFlow";
 import { type ProviderSignInOpening, useProviderSignInOpening } from "./providerSignInOpenings";
 import {
@@ -26,6 +27,7 @@ export function useProviderSignInBrowser(
   readonly startedHere: boolean;
   readonly reopen: () => Promise<void>;
 } {
+  const onboarding = useContext(OnboardingSignInContext);
   const { environmentId, instanceId } = key;
   const operationId = operation?.operationId ?? null;
   const requestId = operation?.signInRequestId;
@@ -48,6 +50,7 @@ export function useProviderSignInBrowser(
       key: { environmentId, instanceId },
       operationId,
       signInRequestId: requestId,
+      chromeProfile: onboarding?.chromeProfile,
       url,
       providerName,
     });

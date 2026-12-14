@@ -640,6 +640,11 @@ it.effect(
         tabId: pick,
         input: { profileId },
       });
+      const borrowed = operations.at(-1)?.chromeLifetime;
+      expect(borrowed?.signal.aborted).toBe(false);
+      yield* service.setControls({ target: { type: "profile", profileId }, access: "ask" });
+      expect(borrowed?.signal.aborted).toBe(true);
+      yield* service.setControls({ target: { type: "profile", profileId }, access: "allowed" });
       const create = { profileId, url: "https://example.test/", open: false };
       for (const bad of [
         { profileId },
@@ -691,8 +696,27 @@ it.effect(
           });
         }
       }
-      operations.length = 0;
+      const created = operations.at(-1)?.chromeLifetime;
+      expect(created?.signal.aborted).toBe(false);
+      yield* service.setControls({
+        target,
+        scope: { type: "projects", projectIds: [ProjectId.make("another-project")] },
+      });
+      expect(created?.signal.aborted).toBe(true);
+      yield* service.setControls({ target, scope: { type: "all-projects" } });
       yield* service.setControls({ target, access: "allowed" });
+      yield* open;
+      const approved = operations.at(-1)?.chromeLifetime;
+      yield* service.setControls({ target, access: "ask" });
+      // The previous Once approval still covers this conversation.
+      expect(approved?.signal.aborted).toBe(false);
+      yield* service.setControls({ target, access: "off" });
+      expect(approved?.signal.aborted).toBe(true);
+      yield* service.setControls({ target, access: "allowed" });
+      yield* open;
+      const remaining = operations.at(-1)?.chromeLifetime;
+      expect(remaining?.signal.aborted).toBe(false);
+      operations.length = 0;
       const account = yield* service.save(website());
       scheduledTaskId = ScheduledTaskId.make("task:hours");
       yield* service.updateTaskPin(scheduledTaskId, () => ({
@@ -707,6 +731,7 @@ it.effect(
       expect((yield* list()).at(-1)?.result).toMatchObject({ profiles: [], tabs: [] });
       scheduledTaskId = undefined;
       yield* service.setAgentAccess(false);
+      expect(remaining?.signal.aborted).toBe(true);
       expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "denied" });
       const denied = yield* toolkit
         .handle("preview_act", { tabId, action: "click", locator: "button" })

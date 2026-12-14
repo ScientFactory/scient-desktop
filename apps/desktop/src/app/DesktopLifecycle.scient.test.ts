@@ -22,15 +22,16 @@ import { vi } from "vite-plus/test";
 
 const quitGuard = vi.hoisted(() => ({
   prompt: "none" as "none" | "confirmed" | "cancelled",
-  sources: [] as Array<"reported" | "read">,
+  sources: [] as Array<"reported" | "read" | "update" | "unsaved">,
+  second: "cancelled" as "confirmed" | "cancelled",
   /** While set, the check waits on it, as a person deciding in the dialog. */
   gate: undefined as Promise<void> | undefined,
 }));
 vi.mock("../scient/quitGuard/quitGuard.ts", () => ({
-  confirmQuitStopsRunningWork: async (source: "reported" | "read") => {
+  confirmQuitStopsRunningWork: async (source: "reported" | "read" | "update" | "unsaved") => {
     quitGuard.sources.push(source);
     await quitGuard.gate;
-    return quitGuard.prompt;
+    return source === "update" || source === "unsaved" ? quitGuard.second : quitGuard.prompt;
   },
 }));
 
@@ -217,52 +218,93 @@ describe("Scient DesktopLifecycle background running", () => {
     { platform: "win32", keepRunningInBackground: false, source: "reported" },
     { platform: "linux", keepRunningInBackground: true, source: "read" },
     { platform: "darwin", keepRunningInBackground: null, source: "read" },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", confirmed: true },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "confirmed" },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "cancelled" },
+    {
+      platform: "darwin",
+      keepRunningInBackground: false,
+      source: "reported",
+      second: "confirmed",
+      duringSave: "update",
+    },
+    {
+      platform: "darwin",
+      keepRunningInBackground: false,
+      source: "reported",
+      second: "cancelled",
+      duringSave: "unsaved",
+    },
   ] satisfies ReadonlyArray<{
     platform: NodeJS.Platform;
     keepRunningInBackground: boolean | null;
     source: "reported" | "read";
-  }>)(
-    "Quit reads running work only while background running is in effect: %o",
-    ({ platform, keepRunningInBackground, source }) =>
-      Effect.gen(function* () {
-        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-        const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(layerElectronApp(appListeners)),
-          Layer.provideMerge(layerElectronTheme),
-          Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
-          Layer.provideMerge(layerDesktopWindow()),
-          Layer.provideMerge(
-            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-              platform,
-              isDevelopment: false,
-              appImagePath: Option.none(),
-            } as DesktopEnvironment.DesktopEnvironment["Service"]),
-          ),
-          Layer.provideMerge(DesktopShutdown.layer),
-          Layer.provideMerge(DesktopState.layer),
-          Layer.provideMerge(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              keepRunningInBackground,
-            }),
-          ),
-        );
-        quitGuard.prompt = "cancelled";
-        quitGuard.sources.length = 0;
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-            appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
-            const settled = Promise.withResolvers<void>();
-            setImmediate(settled.resolve);
-            yield* Effect.promise(() => settled.promise);
+    confirmed?: boolean;
+    second?: "confirmed" | "cancelled";
+    duringSave?: "update" | "unsaved";
+  }>)("Quit reads running work only while background running is in effect: %o", (scenario) =>
+    Effect.gen(function* () {
+      const { platform, keepRunningInBackground, source } = scenario;
+      const confirmed = "confirmed" in scenario && scenario.confirmed;
+      const hooks: boolean[] = [];
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform,
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            keepRunningInBackground,
           }),
-        ).pipe(
-          Effect.provide(layer),
-          Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
-        );
-        assert.deepEqual(quitGuard.sources, [source]);
-      }),
+        ),
+      );
+      const second = "second" in scenario ? scenario.second : undefined;
+      const duringSave = "duringSave" in scenario ? scenario.duringSave : undefined;
+      quitGuard.second = second ?? "cancelled";
+      quitGuard.prompt = second ? "none" : confirmed ? "confirmed" : "cancelled";
+      quitGuard.sources.length = 0;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          const desktop = yield* DesktopState.DesktopState;
+          if (duringSave) yield* Ref.set(desktop.quitting, true);
+          yield* Ref.set(desktop.updateOnQuit, (choice) =>
+            Effect.sync(() => {
+              hooks.push(choice);
+              if (duringSave === "unsaved") return "unsaved" as const;
+              if (second && !choice) return "confirm" as const;
+              return "cancel" as const;
+            }),
+          );
+          appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+          const settled = Promise.withResolvers<void>();
+          setImmediate(settled.resolve);
+          yield* Effect.promise(() => settled.promise);
+        }),
+      ).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
+      );
+      assert.deepEqual(
+        quitGuard.sources,
+        duringSave ? [duringSave] : second ? [source, "update"] : [source],
+      );
+      assert.deepEqual(
+        hooks,
+        second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],
+      );
+    }),
   );
 
   it.effect.each([

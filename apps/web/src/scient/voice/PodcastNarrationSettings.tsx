@@ -458,6 +458,8 @@ function DownloadableModelCard({
               {gt`Use`}
             </Button>
           )
+        ) : setup.status?.unsupported ? (
+          <Badge size="sm" variant="secondary">{gt`Unavailable`}</Badge>
         ) : (
           <ModelDownloadAction
             name={model.label}
@@ -567,13 +569,13 @@ function useDesktopModels() {
       value: "chatterbox",
       label: DESKTOP_PODCAST_NARRATOR_NAMES.chatterbox,
       size: gt`About 3.5 GB plus runtime`,
-      description: gt`Local multilingual narration including Hebrew, with two preset voices. This model can be slow on a CPU. Requires Python 3.11.`,
+      description: gt`Local multilingual narration including Hebrew, with two preset voices. This model can be slow on a CPU. Requires Python 3.11 or 3.12.`,
     },
     {
       value: "supertonic",
       label: DESKTOP_PODCAST_NARRATOR_NAMES.supertonic,
       size: gt`About 400 MB plus runtime`,
-      description: gt`Local multilingual narration with ten voices. Supports French, German, Italian, Spanish and Portuguese. Requires Python 3.11.`,
+      description: gt`Local multilingual narration with ten voices. Supports French, German, Italian, Spanish and Portuguese. Requires Python 3.11 or 3.12.`,
     },
     {
       value: "pocket",
@@ -585,7 +587,7 @@ function useDesktopModels() {
       value: "kitten",
       label: DESKTOP_PODCAST_NARRATOR_NAMES.kitten,
       size: gt`About 28 MB plus runtime`,
-      description: gt`Lightweight local English narration with eight voices. Requires Python 3.11.`,
+      description: gt`Lightweight local English narration with eight voices. Requires Python 3.11 or 3.12.`,
     },
   ] as const;
 }

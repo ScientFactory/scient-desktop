@@ -1,3 +1,4 @@
+import { ChromeProfileUnavailable } from "./providerSignInPage";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -28,6 +29,18 @@ afterEach(() => {
 });
 
 describe("provider sign-in page opening failures", () => {
+  it("offers an explicit default browser retry after a selected Chrome profile fails", async () => {
+    const open = vi.fn(async (_url: string, _profile?: string | null) => {});
+    open.mockRejectedValueOnce(new ChromeProfileUnavailable());
+    resetProviderSignInOpeningsForTests(open);
+    await openProviderSignInPage({ ...page, chromeProfile: "Profile 2" });
+    expect(open).toHaveBeenCalledTimes(1);
+    const action = toast.add.mock.calls[0]![0].actionProps;
+    expect(action.children).toBe("Open in default browser");
+    action.onClick();
+    await vi.waitFor(() => expect(open).toHaveBeenLastCalledWith(url));
+  });
+
   it("closes the blank window when navigating it fails, and offers the page again", async () => {
     const opened = {
       closed: false,

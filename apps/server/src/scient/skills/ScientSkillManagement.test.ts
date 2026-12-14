@@ -90,7 +90,11 @@ describe("Scient skill management", () => {
           invocationPolicy: "explicit",
         });
         const userSkills = updated.skills.filter((skill) => skill.scope === "user");
-        expect(userSkills).toHaveLength(22);
+        expect(userSkills).toHaveLength(23);
+        expect(userSkills.find((skill) => skill.name === "prepare-workspace")).toMatchObject({
+          active: true,
+          invocationPolicy: "automatic",
+        });
         expect(userSkills.find((skill) => skill.name === "scient-guide")).toMatchObject({
           active: true,
           invocationPolicy: "automatic",

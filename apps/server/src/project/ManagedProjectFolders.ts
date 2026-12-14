@@ -1,5 +1,5 @@
-/** Managed folders use the configured Scratch root or <baseDir>/projects/<slug>.
- * Each Scratch thread gets its own folder; named projects get a new Git repository.
+/** Managed folders use the configured Scratch root or the named project location.
+ * Each Scratch thread gets its own folder; Scient projects use the standard project initializer.
  * @module ManagedProjectFolders
  */
 import {
@@ -11,6 +11,11 @@ import {
 } from "@t3tools/contracts";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 // SCIENT-FORK:START — product admission policy.
+import { stageScratch, publishProject, verifyProjectFiles } from "./ProjectTransfer.ts";
+import { stageProjectZip } from "./ProjectZip.ts";
+import { initializeScientProject } from "@scientfactory/project-init";
+import { isScientProjectName } from "@t3tools/shared/path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 // SCIENT-FORK:END
 import * as Cause from "effect/Cause";
@@ -129,7 +134,16 @@ export class NamedProjectUnavailableError extends Schema.TaggedError<NamedProjec
 
 // SCIENT-FORK:END
 
+export class ScientProjectStartError extends Schema.TaggedError<ScientProjectStartError>()(
+  "ScientProjectStartError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 export type NamedProjectError =
+  | ScientProjectStartError
   | NamedProjectFolderError
   | NamedProjectCreateError
   // SCIENT-FORK:START — expose the product admission refusal.
@@ -150,11 +164,17 @@ export class ManagedProjectFolders extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
-    /** Removes failed/cancelled creations' folders only while no project owns them. */
-    readonly createNamedProject: (input: {
-      readonly name: string;
-      readonly scripts?: readonly ProjectScript[];
-    }) => Effect.Effect<
+    /** Publishes prepared Scient folders before registration. Never removes a published project. */
+    readonly createNamedProject: (
+      input: {
+        readonly name: string;
+        readonly parentDirectory?: string;
+        readonly zipPath?: string;
+        readonly startingPoint?: "blank" | "study" | "research";
+        readonly scripts?: readonly ProjectScript[];
+      },
+      scratchSource?: string,
+    ) => Effect.Effect<
       {
         readonly projectId: ProjectId;
         readonly workspaceRoot: string;
@@ -254,7 +274,11 @@ const settledProbeRetry = Schedule.exponential("1 second").pipe(
   ),
 );
 
-const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabled: boolean }) {
+interface FolderOptions {
+  readonly namedProjectsEnabled: boolean;
+  readonly scientProjects?: boolean;
+}
+const make = Effect.fnUntraced(function* (options: FolderOptions) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -479,7 +503,9 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
     );
   });
 
-  const namedProjectsRoot = path.resolve(config.baseDir, "projects");
+  const namedProjectsRoot = options.scientProjects
+    ? path.resolve(yield* HostProcess.HomeDirectory, "Scient Projects")
+    : path.resolve(config.baseDir, "projects");
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
@@ -559,10 +585,165 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
 
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
-  )(function* (input) {
+  )(function* (
+    input: Parameters<ManagedProjectFolders["Service"]["createNamedProject"]>[0],
+    scratchSource?: string,
+  ) {
     // SCIENT-FORK:START — enforce admission before folder or Git work.
     if (!options.namedProjectsEnabled) return yield* new NamedProjectUnavailableError();
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — desktop and agent share host-side creation.
+    if (options.scientProjects) {
+      const name = input.name.trim();
+      const parent = input.parentDirectory ?? namedProjectsRoot;
+      if (!isScientProjectName(name) || !path.isAbsolute(parent)) {
+        return yield* new ScientProjectStartError({
+          detail: "Choose a valid project name and an absolute location.",
+        });
+      }
+      const root = path.join(parent, name);
+      if (!input.parentDirectory) {
+        yield* fileSystem.makeDirectory(parent, { recursive: true }).pipe(
+          Effect.mapError(
+            () =>
+              new ScientProjectStartError({
+                detail: "Could not create Scient Projects. Choose a different location.",
+              }),
+          ),
+        );
+      }
+      const parentPath = yield* fileSystem
+        .realPath(parent)
+        .pipe(
+          Effect.mapError(
+            () => new ScientProjectStartError({ detail: "Choose an existing location." }),
+          ),
+        );
+      if (scratchSource) {
+        const from = yield* fileSystem
+          .realPath(scratchSource)
+          .pipe(
+            Effect.mapError(
+              () => new ScientProjectStartError({ detail: "The original folder is missing." }),
+            ),
+          );
+        const relative = path.relative(from, parentPath);
+        if (
+          !path.isAbsolute(relative) &&
+          relative !== ".." &&
+          !relative.startsWith(".." + path.sep)
+        )
+          return yield* new ScientProjectStartError({
+            detail: "Choose a location outside the original folder.",
+          });
+      }
+      const collision = () =>
+        new ScientProjectStartError({
+          detail: `This folder already exists. Open it or choose another name.\n${root}`,
+        });
+      if (yield* fileSystem.exists(root).pipe(Effect.orElseSucceed(() => false)))
+        return yield* collision();
+      const workspaceRoot = path.join(parentPath, name);
+      // Keep setup private until the directory can be published in one rename.
+      // Only the scoped staging directory can ever be recursively removed.
+      const staging = yield* fileSystem
+        .makeTempDirectoryScoped({
+          directory: parentPath,
+          prefix: ".scient-start-",
+        })
+        .pipe(
+          Effect.mapError(
+            () =>
+              new ScientProjectStartError({
+                detail: "Could not create this folder. Check the name and location.",
+              }),
+          ),
+        );
+      const pending = path.join(staging, "project");
+      const prepared =
+        input.zipPath && !scratchSource
+          ? yield* stageProjectZip(input.zipPath, pending).pipe(
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.mapError((error) => new ScientProjectStartError({ detail: error.message })),
+            )
+          : pending;
+      if (scratchSource) {
+        yield* Effect.tryPromise({
+          try: () => stageScratch(scratchSource, prepared),
+          catch: () =>
+            new ScientProjectStartError({
+              detail:
+                "Could not move all files. Check for unsupported files or relative links outside the folder. The original is unchanged.",
+            }),
+        });
+      } else if (!input.zipPath) {
+        yield* fileSystem
+          .makeDirectory(prepared)
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ScientProjectStartError({ detail: "Could not prepare the project folder." }),
+            ),
+          );
+      }
+      const setup = yield* Effect.tryPromise({
+        try: () =>
+          initializeScientProject({
+            root: prepared,
+            title: name,
+            ...(input.startingPoint ? { startingPoint: input.startingPoint } : {}),
+          }),
+        catch: () =>
+          new ScientProjectStartError({
+            detail: "Could not finish project setup. Check the location and try again.",
+          }),
+      });
+      if (setup.state !== "initialized")
+        return yield* new ScientProjectStartError({
+          detail:
+            "The original files conflict with Scient project setup. Check the project files and try again.",
+        });
+      if (scratchSource) {
+        yield* Effect.tryPromise({
+          try: () => verifyProjectFiles(scratchSource, prepared),
+          catch: () =>
+            new ScientProjectStartError({
+              detail: "Files changed during setup. The original is unchanged. Try again.",
+            }),
+        });
+      }
+      const platform = yield* HostProcess.Platform;
+      yield* Effect.tryPromise({
+        try: () => publishProject(prepared, workspaceRoot, platform),
+        catch: (error) =>
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error.code === "EEXIST" || error.code === "ENOTEMPTY")
+            ? collision()
+            : new ScientProjectStartError({
+                detail: "Could not create this folder. Check the name and location.",
+              }),
+      });
+      const registrationError = () =>
+        new ScientProjectStartError({
+          detail: `The folder is ready. Use Open folder to add it to Scient.\n${root}`,
+        });
+      const id = yield* random.uuidV4().pipe(Effect.mapError(registrationError));
+      const project = yield* projects
+        .create({
+          commandId: CommandId.make(`named-project:${id}`),
+          projectId: ProjectId.make(id),
+          title: name,
+          workspaceRoot,
+          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        })
+        .pipe(Effect.mapError(registrationError));
+      return { projectId: project.id, workspaceRoot: project.workspaceRoot };
+    }
+    // SCIENT-FORK:END
+    if (scratchSource || input.zipPath) return yield* new NamedProjectUnavailableError();
     const workspaceRoot = yield* claimNamedFolder(input.name);
     const removeFolder = fileSystem
       .remove(workspaceRoot, { recursive: true })
@@ -605,7 +786,7 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
       workspaceRoot,
       ...(commitError === undefined ? {} : { commitError }),
     };
-  });
+  }, Effect.scoped);
 
   return ManagedProjectFolders.of({
     scratchRoot,
@@ -620,10 +801,11 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
 
 // SCIENT-FORK:START — product policy and isolated mechanics-test construction.
 /** Service construction for isolated folder-mechanics tests; the product uses its fixed policy. */
-export const layerWithOptions = (options: { readonly namedProjectsEnabled: boolean }) =>
+export const layerWithOptions = (options: FolderOptions) =>
   Layer.effect(ManagedProjectFolders, make(options));
 
 export const layer = layerWithOptions({
   namedProjectsEnabled: SCIENT_DESKTOP_IDENTITY.createProjectFromNameEnabled,
+  scientProjects: true,
 });
 // SCIENT-FORK:END

@@ -242,6 +242,8 @@ export function getDesktopUpdateButtonTooltip(
         msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
       );
     }
+    // SCIENT-FORK: preserve localized failure guidance above a native handoff notice.
+    if (state.errorContext === null && state.message) return state.message;
     // SCIENT-FORK: the click opens the restart card.
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
@@ -287,7 +289,9 @@ export function getDesktopUpdateCardTitle(
     state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
   ) {
     if (state.status === "available") return resolve(msg("Update ready to download"));
-    if (state.status === "downloaded") return resolve(msg("Update ready to install"));
+    // SCIENT-FORK: show the same native handoff status as About.
+    if (state.status === "downloaded")
+      return state.message ?? resolve(msg("Update ready to install"));
   }
   return getDesktopUpdateButtonTooltip(state, resolve);
 }

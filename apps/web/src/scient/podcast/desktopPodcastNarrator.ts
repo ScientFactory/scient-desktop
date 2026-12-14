@@ -16,9 +16,12 @@ export async function openDesktopPodcastNarrator(
 ) {
   signal.throwIfAborted();
   const endpoint = `/_scient/podcast-assets/narrate/${model}`;
-  const response = await requireSuccess(await fetch(endpoint, { method: "POST", headers }));
-  const { id }: { id: string } = await response.json();
-  const session = `${endpoint}/${encodeURIComponent(id)}`;
+  async function connect() {
+    const response = await requireSuccess(await fetch(endpoint, { method: "POST", headers }));
+    const { id }: { id: string } = await response.json();
+    return endpoint + "/" + encodeURIComponent(id);
+  }
+  let session = await connect();
   let disposed = false;
   const dispose = (keepWarm = false) => {
     if (disposed) return;
@@ -40,15 +43,26 @@ export async function openDesktopPodcastNarrator(
       voice: string,
       renderSignal = signal,
     ) {
-      const response = await requireSuccess(
-        await fetch(session, {
+      const send = () =>
+        fetch(session, {
           method: "POST",
           headers,
           body: JSON.stringify({ text, language, voice }),
           signal: renderSignal,
-        }),
-      );
-      return response.arrayBuffer();
+        });
+      let response = await send();
+      // The prepared worker can expire while the writer is still producing text.
+      // Only a missing session guarantees that no synthesis was attempted.
+      if (response.status === 404 && !disposed) {
+        renderSignal.throwIfAborted();
+        session = await connect();
+        if (disposed || renderSignal.aborted || signal.aborted) {
+          await fetch(session, { method: "DELETE", headers }).catch(() => undefined);
+          throw new DOMException("Narration stopped.", "AbortError");
+        }
+        response = await send();
+      }
+      return (await requireSuccess(response)).arrayBuffer();
     },
   };
 }

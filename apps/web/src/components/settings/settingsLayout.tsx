@@ -45,12 +45,15 @@ const EMPTY_MANAGED_PATHS: readonly string[] = [];
 declare module "@tanstack/react-router" {
   interface HistoryState {
     settingsTargetHighlight?: boolean;
+    // SCIENT-FORK: A setup shortcut can put the section first so the rows below it are visible.
+    settingsTargetBlock?: "start" | "center";
   }
 }
 
 interface SettingsSearchTargetContextValue {
   readonly targetId: string | null;
   readonly highlightTarget: boolean;
+  readonly targetBlock: ScrollLogicalPosition;
   readonly onTargetHandled: () => void;
 }
 
@@ -58,27 +61,34 @@ const noop = () => undefined;
 const SettingsSearchTargetContext = createContext<SettingsSearchTargetContextValue>({
   targetId: null,
   highlightTarget: true,
+  targetBlock: "center",
   onTargetHandled: noop,
 });
 
 function SettingsSearchTargetProvider({
   targetId,
   highlightTarget = true,
+  targetBlock = "center",
   onTargetHandled = noop,
   children,
 }: {
   targetId: string | null;
   highlightTarget?: boolean;
+  targetBlock?: ScrollLogicalPosition;
   onTargetHandled?: () => void;
   children: ReactNode;
 }) {
-  const value = { targetId, highlightTarget, onTargetHandled };
+  const value = { targetId, highlightTarget, targetBlock, onTargetHandled };
   return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;
 }
 
 let pendingTargetScroll: AbortController | undefined;
 
-function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): void {
+function scrollAndFocusSettingsTarget(
+  target: HTMLElement,
+  highlight = true,
+  block: ScrollLogicalPosition = "center",
+): void {
   pendingTargetScroll?.abort();
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const markedScrollTarget =
@@ -94,7 +104,7 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
   const scroll = () =>
     scrollTarget.scrollIntoView({
       behavior: prefersReducedMotion ? "auto" : "smooth",
-      block: "center",
+      block,
     });
   scroll();
   const panel = target.parentElement?.closest<HTMLElement>(
@@ -160,11 +170,13 @@ export function useSettingsSearchTargetId(): string | null {
 }
 
 export function useSettingsSearchTarget<T extends HTMLElement>(id: string | undefined) {
-  const { targetId, highlightTarget, onTargetHandled } = useContext(SettingsSearchTargetContext);
+  const { targetId, highlightTarget, targetBlock, onTargetHandled } = useContext(
+    SettingsSearchTargetContext,
+  );
   const isSearchTarget = id !== undefined && id === targetId;
   const targetRef = (target: T | null) => {
     if (target && isSearchTarget) {
-      scrollAndFocusSettingsTarget(target, highlightTarget);
+      scrollAndFocusSettingsTarget(target, highlightTarget, targetBlock);
       onTargetHandled();
     }
   };
@@ -752,6 +764,9 @@ export function SettingsPageContainer({
   const highlightTarget = useLocation({
     select: (location) => location.state.settingsTargetHighlight !== false,
   });
+  const targetBlock = useLocation({
+    select: (location) => location.state.settingsTargetBlock ?? "center",
+  });
   const targetId = hash.replace(/^#/, "") || null;
   const clearTargetHash = () => {
     void navigate({
@@ -767,6 +782,7 @@ export function SettingsPageContainer({
     <SettingsSearchTargetProvider
       targetId={targetId === null ? null : (searchTargetFallbacks?.[targetId] ?? targetId)}
       highlightTarget={highlightTarget}
+      targetBlock={targetBlock}
       onTargetHandled={clearTargetHash}
     >
       <div

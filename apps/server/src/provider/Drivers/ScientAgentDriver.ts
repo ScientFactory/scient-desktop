@@ -404,32 +404,48 @@ export const ScientAgentDriver: ScientProviderDriver<
         ),
       );
     // One isolated agent process per sign-in or sign-out, in the caller's scope.
-    const openSignIn = makeRpcClient({
-      target: scientAgentTarget,
-      command: launchConfig.binaryPath,
-      env: processEnv,
-      extraArgs: OMP_ISOLATED_ARGS,
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.map((client) => ({
-        events: client.events,
-        command: client.command,
-        extensionUiResponse: client.extensionUiResponse,
-        redact: client.redaction.text,
-      })),
-      Effect.mapError(
-        (cause) =>
-          new ProviderConnectionActionError({
-            message: "Scient could not start Scient Agent to manage the account.",
-            cause,
-          }),
-      ),
-    );
+    const openSignIn = (desktopReturn?: string) =>
+      makeRpcClient({
+        target: scientAgentTarget,
+        command:
+          desktopReturn &&
+          effectiveConfig.binaryPath === "scient-agent" &&
+          hostEnvironment.SCIENT_LOCAL_DEV_APP_MANAGED === "1" &&
+          hostEnvironment.SCIENT_NEXT_DEVELOPMENT_STATE === "true" &&
+          serverConfig.devUrl &&
+          serverConfig.mode === "desktop" &&
+          hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT &&
+          path.isAbsolute(hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT)
+            ? hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT
+            : launchConfig.binaryPath,
+        env: desktopReturn
+          ? { ...processEnv, SCIENT_AGENT_DESKTOP_RETURN: desktopReturn }
+          : processEnv,
+        extraArgs: OMP_ISOLATED_ARGS,
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.map((client) => ({
+          events: client.events,
+          command: client.command,
+          extensionUiResponse: client.extensionUiResponse,
+          redact: client.redaction.text,
+        })),
+        Effect.mapError(
+          (cause) =>
+            new ProviderConnectionActionError({
+              message: "Scient could not start Scient Agent to manage the account.",
+              cause,
+            }),
+        ),
+      );
     // Account removal settles this exact instance's native conversations;
     // other instances own independent account roots and remain live.
-    const connectionActions = makeScientAgentConnectionActions({ open: openSignIn });
+    const connectionActions = makeScientAgentConnectionActions({
+      open: openSignIn(),
+      openWithReturn: openSignIn,
+    });
     // Scient Agent has no updater of its own; Scient replaces the executable.
     const maintenance = makeManualOnlyProviderMaintenanceCapabilities({
       provider: DRIVER_KIND,

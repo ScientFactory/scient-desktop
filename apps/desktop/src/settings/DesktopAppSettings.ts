@@ -381,9 +381,9 @@ function toDesktopSettingsDocument(
     document.wslOnly = settings.wslOnly;
   }
 
-  // SCIENT-FORK:START — Scient background running: a choice is kept even when it matches today's
-  // default, so a later change of default never overrides it.
+  // SCIENT-FORK:START — persist an opt-out so unrelated settings writes cannot re-enable updates.
   if (!settings.automaticUpdates) document.automaticUpdates = false;
+  // Keep an explicit background choice even when it matches today’s default.
   if (settings.keepRunningInBackground !== null) {
     document.keepRunningInBackground = settings.keepRunningInBackground;
   }

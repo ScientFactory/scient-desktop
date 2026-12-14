@@ -777,7 +777,8 @@ const existingChrome = Effect.fn("DesktopAccounts.existingChromeExtension")(func
 ) {
   if (!(yield* appWindowSender(event)) || raw !== undefined) return null;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  return yield* Effect.promise(() => existingChromeExtension(environment));
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.promise(() => existingChromeExtension(environment, env));
 });
 
 const prepareChrome = Effect.fn("DesktopAccounts.prepareChromeExtension")(function* (
@@ -796,8 +797,9 @@ const revealChrome = Effect.fn("DesktopAccounts.revealChromeExtension")(function
 ) {
   if (!(yield* appWindowSender(event)) || raw !== undefined) return false;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = yield* HostProcess.Environment;
   return yield* Effect.promise(() =>
-    revealChromeExtension(environment, (folder) => Electron.shell.showItemInFolder(folder)),
+    revealChromeExtension(environment, (folder) => Electron.shell.showItemInFolder(folder), env),
   );
 });
 

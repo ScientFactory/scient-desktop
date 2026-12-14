@@ -11,6 +11,12 @@ server's filesystem. Use the resolved root it returns for registration and setup
 
 The entry point determines when to initialize.
 
+- **New project**, **Import ZIP** and **Turn into project** prepare a private
+  sibling directory on the destination volume. The server publishes the
+  initialized directory under a fresh name before registration. Setup failure
+  releases the name. Registration failure preserves the finished folder for
+  **Choose a folder**. Conversation rollback leaves the registered project
+  visible and reports its location.
 - **Add project** inspects the folder before registration. The
   [setup hook](../../apps/web/src/hooks/useScientProjectInitialization.ts)
   lets the user skip setup or cancel opening. Inspection failure leaves setup
@@ -23,6 +29,22 @@ The entry point determines when to initialize.
   attempts setup for a newly registered ordinary folder before linking the
   paper subfolder. It uses an already registered project as is.
 
+## Moving Scratch work
+
+The server locks the affected conversations in a stable order. A workspace
+lease and Compute reservation cover the move. Close active terminals first.
+Ordinary files use hard links where supported so open writers keep writing
+to the same files. A failed conversation move can leave these links shared
+with the registered project. Elsewhere the server verifies independent
+copies by SHA-256 and keeps the originals. It preserves symbolic links
+without copying their targets and rejects relative links that would escape
+the original tree.
+
+After moving the conversations and scheduled tasks, the server leaves a
+directory link at the old path. A changed file or an independent copy keeps
+the recovery directory. Storage cleanup excludes `.scient-move-*` from
+orphan reports. Never discard recovery files based only on age.
+
 ## File contract and ordering
 
 The [starters](../../packages/scient-project-init/src/templates.ts) separate
@@ -30,6 +52,11 @@ current project context in `PROJECT.md` from guidance across tasks in
 `AGENTS.md`. Setup creates only missing documents. It never updates existing
 ones when templates change. It leaves project skills and their lock alone.
 [Skills](scient-skills.md) owns activation and trust.
+
+New projects can start with General (no extra folders), Study (`Courses/`)
+or Research (`Notes/` and `Writing/`). Before writing metadata or creating
+any starter folder, setup checks all folders for that choice. Existing
+directories are reused. A file or symlink in the way leaves the folder unchanged.
 
 Inspection checks only known setup paths. It trims surrounding whitespace
 from the supplied path, expands `~` and resolves the root. Setup rejects
@@ -40,12 +67,14 @@ resolved root share one operation within the server process.
 
 - `ordinary` — No identity or pending setup. Write `.scient/project-init.json`
   first with the intended identity and the contents and hashes of missing
-  documents. Create those documents exclusively, write `.scient/project.json`
-  last, then remove the unchanged transaction record.
+  documents. For Study or Research the record also stores `startingPoint`.
+  Create any missing starter folders, create the documents exclusively,
+  write `.scient/project.json` last, then remove the unchanged transaction record.
 - `initialized` — Valid identity and no pending transaction. Leave the folder
-  alone, even if a user removed one or both starter documents.
-- `recoverable` — Replay the recorded contents, even if the templates have
-  changed. Pending files must be absent or match exactly. A matching identity
+  alone, even if a user removed starter documents or folders.
+- `recoverable` — Replay the recorded contents and starter choice, even if
+  the templates or request have changed. A record without `startingPoint`
+  adds no folders. Pending files must be absent or match exactly. A matching identity
   with a pending transaction still needs recovery.
 - `conflicting` — Stop writes on invalid records, mismatches or changed pending
   files. A compatible identity from the previous app is valid, but an unfinished

@@ -89,10 +89,12 @@ const ProjectReadTool = Tool.make("scient_project_read", {
 const ProjectCreateTool = Tool.make("scient_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed.",
+    "Initialize from title in Scient Projects (optional startingPoint, existing absolute parentDirectory) or register workspaceRoot as is (createWorkspaceRootIfMissing to create).",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
+    parentDirectory: Schema.optional(NonBlankString),
+    startingPoint: Schema.optional(Schema.Literals(["blank", "study", "research"])),
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),

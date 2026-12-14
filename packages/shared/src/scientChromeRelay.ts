@@ -74,7 +74,9 @@ export class ChromeConnection {
     this.socket.close();
   };
   async call(method: string, params: Data = {}) {
-    await this.ready;
+    // On interruption Accounts can abort the loan in this same turn. Queue the
+    // release frame before the socket closes, without yielding on a ready link.
+    if (this.socket.readyState !== WebSocket.OPEN) await this.ready;
     this.signal.throwIfAborted();
     if (this.socket.readyState !== WebSocket.OPEN) throw new Error("Chrome control ended.");
     const id = ++this.sequence;
@@ -87,17 +89,19 @@ export class ChromeConnection {
 
 // Match Agent's getBaseConfigRoot and Desktop's per-instance ScientAgentDriver roots.
 // Read only the configured registries and only when Chrome discovery is requested.
+export function standaloneChromeRoot(home: string, environment: NodeJS.ProcessEnv) {
+  const assigned = environment.SCIENT_AGENT_ROOT;
+  return assigned && NodePath.isAbsolute(assigned)
+    ? assigned
+    : NodePath.join(home, environment.SCIENT_AGENT_CONFIG_DIR || ".scient-agent");
+}
+
 export async function chromeRegistries(
   home: string,
   environment: NodeJS.ProcessEnv,
   stateDir?: string,
 ) {
-  const assigned = environment.SCIENT_AGENT_ROOT;
-  const root =
-    assigned && NodePath.isAbsolute(assigned)
-      ? assigned
-      : NodePath.join(home, environment.SCIENT_AGENT_CONFIG_DIR || ".scient-agent");
-  const roots = new Set([root]);
+  const roots = new Set([standaloneChromeRoot(home, environment)]);
   if (stateDir) {
     const instances = NodePath.join(stateDir, "scient-agent", "instances");
     const entries = await NodeFSP.readdir(instances, { withFileTypes: true }).catch(() => []);

@@ -376,6 +376,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ...(position === undefined ? {} : { position }),
       ...(source === undefined ? {} : { source }),
     }),
+  // SCIENT-FORK:START — leave the choice on this device.
+  completeProviderReturn: (url: string, connected: boolean) =>
+    ipcRenderer.invoke(IpcChannels.COMPLETE_PROVIDER_RETURN, { url, connected }),
+  prepareProviderReturn: () => ipcRenderer.invoke(IpcChannels.PREPARE_PROVIDER_RETURN),
+  pickProjectZip: () => ipcRenderer.invoke(IpcChannels.PICK_PROJECT_ZIP),
+  localDriveFolder: () => ipcRenderer.invoke(IpcChannels.LOCAL_DRIVE_FOLDER),
+  providerSignInBrowsers: () => ipcRenderer.invoke(IpcChannels.PROVIDER_SIGN_IN_BROWSERS),
+  openProviderChrome: (url: string, directory: string | null) =>
+    ipcRenderer.invoke(IpcChannels.OPEN_PROVIDER_CHROME, { url, directory }),
+  // SCIENT-FORK:END
   receiveProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>

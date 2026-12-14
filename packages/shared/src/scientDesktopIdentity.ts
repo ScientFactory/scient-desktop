@@ -34,11 +34,11 @@ export const SCIENT_DESKTOP_IDENTITY = {
   mobileAppEnabled: false as boolean,
   autoUpdateEnabled: true,
   // SCIENT-FORK:START — Upstream T3 added two project-creation capabilities in
-  // Scratch retains an owning project and a private plain folder; create-from-name stays disabled.
+  // Scratch retains an owning project and a private plain folder; named projects use visible Scient folders.
   // Advertise capability only through ServerConfig when its server flag is set so clients and RPCs
   // share one gate. See UPSTREAM.md.
   projectlessThreadsEnabled: true,
-  createProjectFromNameEnabled: false,
+  createProjectFromNameEnabled: true,
   // SCIENT-FORK:END
   desktopUpdateChannelPolicy: "user-selectable" as DesktopUpdateChannelPolicy,
   outboundTelemetryEnabled: false,

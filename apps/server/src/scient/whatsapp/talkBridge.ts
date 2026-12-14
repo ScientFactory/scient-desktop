@@ -439,9 +439,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ).body;
       if (!body) return yield* fail("Choose a reply with text.");
       if (
-        !(yield* post(target, body, undefined, {
+        (yield* post(target, body, undefined, {
           chat: row.chat === "self" ? config.self : row.chat,
-        }))
+        })) !== true
       )
         return yield* fail("Couldn’t confirm delivery. Check WhatsApp before sending again.");
       return;
@@ -727,7 +727,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           problem: "WhatsApp didn’t confirm a reply. Check the conversation in Scient.",
         });
         // Never repeat a possibly delivered part. Later parts have their own receipts.
-        if (id !== false) return;
+        if (id !== false) return "failed" as const;
         uncertain = true;
         continue;
       }
@@ -1280,7 +1280,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       // when it has several parts. Exclude progress messages and scheduled updates.
       if (delivered === false) return;
       if (
-        delivered &&
+        delivered === true &&
         job.reviewProvider &&
         state.memory &&
         !asking &&
@@ -1301,9 +1301,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
             ? undefined
             : (yield* Clock.currentTimeMillis) - job.startedAt;
         yield* usage(
-          delivered ? "reply" : "reply_unconfirmed",
+          delivered === true
+            ? "reply"
+            : delivered === "failed"
+              ? "reply_failed"
+              : "reply_unconfirmed",
           chatKind(job.chat),
-          delivered ? latency : undefined,
+          delivered === true ? latency : undefined,
         );
       }
     }

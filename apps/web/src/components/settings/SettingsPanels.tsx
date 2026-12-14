@@ -57,6 +57,7 @@ import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateCardTitle,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateReleaseHistoryUrl,
   isDesktopUpdateButtonDisabled,
@@ -150,6 +151,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { LanguageSelect } from "./LanguageSelect";
 // SCIENT-FORK: fork context size preference.
 import { ForkContextSettings } from "../../scient/fork/ForkContextSettings";
+import { ScientProjectImportAction } from "../../scient/onboarding/ScientProjectImportAction";
 import { ScientGettingStartedSettingsRow } from "../../scient/onboarding/ScientGettingStartedSettingsRow";
 // SCIENT-FORK: Scient's settings rows that Restore defaults covers.
 import {
@@ -363,7 +365,7 @@ function AboutVersionSection() {
     messages(manualUpdateGuidance)
   ) : action === "install" && updateState?.status === "downloaded" ? ( // SCIENT-FORK:START — distinguish a ready download from an offer.
     <>
-      {messages(msg("Update ready to install"))}
+      {getDesktopUpdateCardTitle(updateState, messages)}
       {offeredVersion && (
         <>
           {" "}
@@ -894,6 +896,11 @@ export function GeneralSettingsPanel() {
   return (
     <SettingsPageContainer>
       <ScientGettingStartedSettingsRow />
+      <SettingsRow
+        title={gt`Import projects and conversations`}
+        description={gt`Projects and chats from Codex, Claude Code or Pi`}
+        control={<ScientProjectImportAction settings />}
+      />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow

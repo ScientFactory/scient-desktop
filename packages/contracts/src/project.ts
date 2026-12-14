@@ -752,6 +752,7 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+export const PODCAST_UPLOAD_CHUNK_BYTES = 256 * 1024;
 export const MAX_PODCAST_AUDIO_BYTES = 48 * 1024 * 1024;
 export const MAX_PODCAST_SCRIPT_CHARACTERS = 80_000;
 // Allow for podcast metadata while keeping even UTF-8 Markdown within the workspace read limit.
@@ -816,6 +817,25 @@ export const ProjectPodcastJobInput = Schema.Union([
       ),
     ),
   }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("upload-local"),
+    uploadId: Schema.String.check(Schema.isUUID()),
+    offset: NonNegativeInt.check(Schema.isLessThanOrEqualTo(MAX_PODCAST_AUDIO_BYTES)),
+    chunk: Schema.Uint8ArrayFromBase64.check(
+      Schema.makeFilter(
+        (chunk: Uint8Array) => chunk.length > 0 && chunk.length <= PODCAST_UPLOAD_CHUNK_BYTES,
+      ),
+    ),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("publish-upload"),
+    uploadId: Schema.String.check(Schema.isUUID()),
+    size: PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_PODCAST_AUDIO_BYTES)),
+    transcript: PodcastTranscript,
+    narrator: DesktopPodcastRecording,
+  }),
   Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("status") }),
   Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("cancel") }),
 ]);
@@ -861,6 +881,11 @@ export const ProjectEnsureScratchResult = Schema.Struct({
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
+  // SCIENT-FORK:START
+  parentDirectory: Schema.optionalKey(NonBlankString),
+  zipPath: Schema.optionalKey(NonBlankString),
+  startingPoint: Schema.optionalKey(Schema.Literals(["blank", "study", "research"])),
+  // SCIENT-FORK:END
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
@@ -875,11 +900,19 @@ export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
+  destination: Schema.optionalKey(
+    Schema.Struct({
+      name: ProjectCreateNewInput.fields.name,
+      parentDirectory: ProjectCreateNewInput.fields.parentDirectory,
+      startingPoint: ProjectCreateNewInput.fields.startingPoint,
+    }),
+  ),
 });
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
 
 export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
+  recoveryPath: Schema.optionalKey(NonBlankString),
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
 

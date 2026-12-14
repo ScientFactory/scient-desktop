@@ -27,9 +27,11 @@ it("allows podcast status reads and staged-save retries without the cloud narrat
     AuthFilesystemReadScope,
     AuthFilesystemWriteScope,
   ]);
-  expect(
-    clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "publish-local" }),
-  ).toEqual([AuthFilesystemReadScope, AuthFilesystemWriteScope]);
+  for (const action of ["publish-local", "upload-local", "publish-upload"])
+    expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action })).toEqual([
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+    ]);
   expect(
     clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "start", narrator: {} }),
   ).toEqual([AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthSettingsWriteScope]);

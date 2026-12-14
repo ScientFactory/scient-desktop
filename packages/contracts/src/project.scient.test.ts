@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  ProjectCreateNewInput,
   ProjectReadFileError,
   ProjectFileWatchEvent,
   ProjectListDirectoryInput,
@@ -262,4 +263,12 @@ describe("shared project payloads", () => {
       });
     },
   );
+});
+
+const encodeCreate = Schema.encodeSync(ProjectCreateNewInput);
+const decodeCreate = Schema.decodeUnknownSync(ProjectCreateNewInput);
+it("keeps the selected parent path verbatim when creating a project", () => {
+  const input = { name: "Notes", parentDirectory: "/tmp/course " };
+  const encoded = encodeCreate(input);
+  expect(decodeCreate(encoded)).toEqual(input);
 });

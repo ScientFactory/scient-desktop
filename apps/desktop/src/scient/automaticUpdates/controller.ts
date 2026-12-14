@@ -81,16 +81,24 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
   yield* powerMonitor.onSimpleEvent("unlock-screen", reset);
   const idle = Effect.gen(function* () {
     if (now.currentTimeMillisUnsafe() - awakeSince < IDLE_SECONDS * 1000) return false;
+    const systemIdleState = yield* powerMonitor.getSystemIdleState(IDLE_SECONDS);
     return (
       (yield* powerMonitor.getSystemIdleTime) >= IDLE_SECONDS &&
-      (yield* powerMonitor.getSystemIdleState(IDLE_SECONDS)) === "idle"
+      (systemIdleState === "idle" || systemIdleState === "locked")
     );
   }).pipe(Effect.catchCause(() => Effect.succeed(false)));
 
-  const onQuit = Effect.gen(function* () {
+  const onQuit = Effect.fn("desktop.automaticUpdates.onQuit")(function* (confirmed: boolean) {
     reset();
+    yield* updates.stopPreparationForQuit;
     if (yield* updates.isInstallActive) return "cancel" as const;
     if (yield* Ref.get(state.quitting)) return "proceed" as const;
+    const preparedNativeInstall = yield* updates.finishPreparedNativeInstallOnQuit(
+      confirmed ? Effect.succeed(true) : safe,
+    );
+    if (preparedNativeInstall !== "none") return preparedNativeInstall;
+    // Confirmation permits stopping work, never starting a new update over it.
+    if (confirmed) return "proceed" as const;
     const version = candidate(yield* updates.getState);
     if (
       !version ||
@@ -103,8 +111,10 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
       return (yield* updates.isInstallActive) ? ("cancel" as const) : ("proceed" as const);
     }
     const result = yield* updates.installPrepared(version, { automatic: { reason: "quit", safe } });
-    if (result.failed || (!result.accepted && (yield* updates.isInstallActive)))
-      return "cancel" as const;
+    if (result.quitFallback) return result.quitFallback;
+    if (result.failed || !result.accepted) {
+      return (yield* updates.isInstallActive) ? ("cancel" as const) : ("proceed" as const);
+    }
     // Squirrel installs on ordinary exit. NSIS and AppImage initiate their own quit.
     return result.accepted && platform !== "darwin" ? ("handled" as const) : ("proceed" as const);
   });
@@ -137,6 +147,7 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
           )
             continue;
           if (!(yield* grace(idle, notice)) || !(yield* canContinue)) continue;
+          if (now.currentTimeMillisUnsafe() - awakeSince < IDLE_SECONDS * 1000) continue;
           yield* updates.installPrepared(version, {
             automatic: { reason: "idle", safe: canContinue },
           });

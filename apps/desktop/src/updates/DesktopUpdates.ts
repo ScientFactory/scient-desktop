@@ -14,6 +14,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -101,11 +102,15 @@ function autoDownloadRetryDelay(failures: number): Duration.Duration {
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
+// SCIENT-FORK:START — Quit must not hold the app open while native preparation stalls.
+const QUIT_PREPARE_TIMEOUT = "5 seconds";
+// SCIENT-FORK:END
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
 interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
   readonly failed: boolean;
+  readonly quitFallback?: "confirm" | "unsaved";
 }
 
 // SCIENT-FORK:START — startup recovery installs while no app window has loaded.
@@ -280,9 +285,15 @@ export class DesktopUpdates extends Context.Service<
   {
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
+    readonly stopPreparationForQuit: Effect.Effect<void>;
     readonly isInstallActive: Effect.Effect<boolean>;
     // SCIENT-FORK: avoid warning about a missing archive or a failed prior handoff.
     readonly canAutomaticallyInstall: Effect.Effect<boolean>;
+    // SCIENT-FORK: finish bookkeeping for an already-authorized native install at Quit.
+    /** Completes bookkeeping for a macOS update already armed by native preparation. */
+    readonly finishPreparedNativeInstallOnQuit: (
+      safe: Effect.Effect<boolean>,
+    ) => Effect.Effect<"none" | "proceed" | "cancel" | "confirm" | "unsaved">;
     readonly subscribe: Effect.Effect<
       {
         readonly latest: DesktopUpdateState;
@@ -485,6 +496,8 @@ export const make = Effect.gen(function* () {
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
+  // SCIENT-FORK: Quit may end a wait but must never interrupt a workspace save or handoff.
+  let preparation: { stop: Deferred.Deferred<void>; done: Deferred.Deferred<void> } | undefined;
   const nativePreparingRef = yield* Ref.make(false);
   // The installer handoff reports its own synchronous failure; the event must not race it.
   const handingOffRef = yield* Ref.make(false);
@@ -1383,6 +1396,7 @@ export const make = Effect.gen(function* () {
   const installDownloadedUpdate = (
     expectedVersion?: string,
     options?: DesktopPreparedUpdateInstallOptions,
+    resumeNativeQuit = false,
   ) =>
     // SCIENT-FORK:END
     Effect.scoped(
@@ -1411,6 +1425,7 @@ export const make = Effect.gen(function* () {
             // SCIENT-FORK: an automatic install never retries an error or a failed handoff.
             if (
               options?.automatic &&
+              !resumeNativeQuit &&
               (state.status !== "downloaded" ||
                 !(yield* desktopSettings.get).automaticUpdates ||
                 Option.getOrNull(yield* Ref.get(previousHandoff)) === state.downloadedVersion ||
@@ -1432,28 +1447,54 @@ export const make = Effect.gen(function* () {
         }
 
         yield* Ref.set(installRunningBackendsRef, []);
-
+        const attempt = { stop: yield* Deferred.make<void>(), done: yield* Deferred.make<void>() };
+        if (options?.automatic?.reason !== "quit") preparation = attempt;
         return yield* Effect.gen(function* () {
           const targetVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
           if (targetVersion === null) {
             return yield* Effect.die(new Error("The admitted update is no longer downloaded."));
           }
-          // SCIENT-FORK:START — after either save a returning user or new job can veto.
           const automatic = options?.automatic;
+          // SCIENT-FORK:START — after either save a returning user or new job can veto.
+          let workVeto = false;
           const stillSafe = Effect.gen(function* () {
             if (!automatic) return true;
-            return (yield* automatic.safe) && (yield* desktopSettings.get).automaticUpdates;
+            workVeto = !(yield* automatic.safe);
+            return !workVeto && (resumeNativeQuit || (yield* desktopSettings.get).automaticUpdates);
           });
           const postpone = Effect.gen(function* () {
+            const preparedForQuit = (yield* electronUpdater.readyNativeVersion) === targetVersion;
+            const pending = (yield* electronUpdater.authorizedNativeVersion) === targetVersion;
             yield* Ref.set(nativePreparingRef, false);
             yield* Ref.set(desktopState.quitting, false);
             yield* updateSave.release;
             yield* restartTiming.cancel("install-cancelled");
-            yield* updateState((state) => ({ ...state, status: "downloaded", message: null }));
+            yield* outcomes.installDeferred;
+            yield* logUpdaterInfo("update postponed", {
+              targetVersion,
+              workVeto,
+              pending,
+              preparedForQuit,
+            });
+            yield* updateState((state) => ({
+              ...state,
+              status: "downloaded",
+              message: preparedForQuit
+                ? "This update is prepared and will install the next time you quit Scient, even if automatic updates are turned off."
+                : pending
+                  ? "An update was requested. macOS may install it when you quit Scient."
+                  : null,
+            }));
             yield* finishUpdateAction("install");
-            return { accepted: false, completed: false, failed: false };
+            return {
+              accepted: false,
+              completed: false,
+              failed: false,
+              ...(workVeto ? { quitFallback: "confirm" as const } : {}),
+            };
           });
           // SCIENT-FORK:END
+          const quitting = automatic?.reason === "quit";
           yield* restartTiming.begin(targetVersion);
           // SCIENT-FORK: the attempt starts at consent, so a failed native preparation counts.
           const installAttemptRef = yield* outcomes.installStarted(targetVersion);
@@ -1468,51 +1509,132 @@ export const make = Effect.gen(function* () {
           // SCIENT-FORK: a window that never loaded the app cannot answer, and has nothing to save.
           if (!(yield* noAppLoaded(options)) && !(yield* updateSave.prepare)) {
             yield* Ref.set(nativePreparingRef, false);
+            yield* outcomes.installDeferred;
             yield* recoverFailedInstall(
-              "Scient could not save every open workspace. Save your changes and retry the update.",
+              quitting
+                ? "Scient could not confirm that every workspace was saved."
+                : "Scient could not save every open workspace. Save your changes and retry the update.",
             );
-            return { accepted: true, completed: false, failed: true };
+            return {
+              accepted: true,
+              completed: false,
+              failed: true,
+              quitFallback: "unsaved" as const,
+            };
           }
           // SCIENT-FORK: avoid arming a native install after an automatic veto.
-          if (!(yield* stillSafe)) return yield* postpone;
-          yield* electronUpdater.prepareUpdate(targetVersion).pipe(
-            Effect.timeoutOrElse({
-              duration: "5 minutes",
-              orElse: () =>
-                Effect.fail(
-                  new ElectronUpdater.ElectronUpdaterPrepareUpdateError({
-                    channel: null,
-                    cause: new Error(
-                      "Native preparation timed out. Retry to await the same authorized update.",
-                    ),
+          if ((yield* Deferred.isDone(attempt.stop)) || !(yield* stillSafe)) return yield* postpone;
+          // SCIENT-FORK:START — time out only our wait. Electron can still finish in the background.
+          let checkNativeReadiness = resumeNativeQuit;
+          let nativeFailed = false;
+          if (!resumeNativeQuit) {
+            const prepare = electronUpdater.prepareUpdate(targetVersion);
+            if (quitting) {
+              checkNativeReadiness = Option.isNone(
+                yield* prepare.pipe(
+                  Effect.timeoutOption(QUIT_PREPARE_TIMEOUT),
+                  Effect.tap((result) =>
+                    Option.isNone(result)
+                      ? logUpdaterInfo("Quit reached the native preparation deadline", {
+                          targetVersion,
+                        })
+                      : Effect.void,
+                  ),
+                  Effect.catchTags({
+                    ElectronUpdaterPrepareUpdateError: (error) => {
+                      nativeFailed = true;
+                      return outcomes.installFailed(error.cause).pipe(
+                        Effect.andThen(
+                          logUpdaterWarning(error.message, {
+                            cause: describeUpdateErrorCause(error.cause),
+                          }),
+                        ),
+                        Effect.as(Option.none()),
+                      );
+                    },
                   }),
                 ),
-            }),
-          );
-          yield* logUpdaterInfo("update preparation ready", {
-            version: targetVersion,
-            nativePreparation: environment.platform === "darwin",
-          });
+              );
+            } else {
+              const wait = prepare.pipe(Effect.timeoutOption("5 minutes"));
+              const result = yield* Effect.raceFirst(
+                wait,
+                Deferred.await(attempt.stop).pipe(Effect.as(Option.none())),
+              );
+              if (Option.isNone(result)) {
+                if (yield* Deferred.isDone(attempt.stop)) {
+                  yield* logUpdaterInfo("Quit took over update preparation", {
+                    targetVersion,
+                    trigger: automatic?.reason ?? "manual",
+                  });
+                  return yield* postpone;
+                }
+                if (automatic) return yield* postpone;
+                return yield* new ElectronUpdater.ElectronUpdaterPrepareUpdateError({
+                  channel: null,
+                  cause: new Error(
+                    "Native preparation timed out. Retry to await the same authorized update.",
+                  ),
+                });
+              }
+            }
+          }
+          if (yield* Deferred.isDone(attempt.stop)) return yield* postpone;
+          if (automatic?.reason !== "idle" && preparation === attempt) preparation = undefined;
+          // SCIENT-FORK:END
           yield* updateState((state) => ({
             ...state,
-            message: "Saving your work before restarting…",
+            message: quitting
+              ? "Saving your work before quitting…"
+              : "Saving your work before restarting…",
           }));
           yield* Ref.set(desktopState.quitting, true);
           // SCIENT-FORK: see the save barrier above.
           if (!(yield* noAppLoaded(options)) && !(yield* updateSave.prepareForRestart)) {
             yield* Ref.set(nativePreparingRef, false);
+            yield* outcomes.installDeferred;
             yield* recoverFailedInstall(
-              "The update is prepared, but a workspace could not be saved. Save your changes and retry the update." +
-                (environment.platform === "darwin"
-                  ? " This update is already authorized; quitting Scient can install it."
-                  : ""),
+              quitting
+                ? "Scient could not confirm that every workspace was saved."
+                : "A workspace could not be saved. Save your changes and retry the update." +
+                    (environment.platform === "darwin"
+                      ? " This update is already authorized; quitting Scient can install it."
+                      : ""),
             );
-            return { accepted: true, completed: false, failed: true };
+            return {
+              accepted: true,
+              completed: false,
+              failed: true,
+              quitFallback: "unsaved" as const,
+            };
           }
           // SCIENT-FORK: repeat after native preparation and the final save.
-          if (!(yield* stillSafe)) return yield* postpone;
+          if (!(yield* stillSafe) || (yield* Deferred.isDone(attempt.stop))) return yield* postpone;
+          if (preparation === attempt) preparation = undefined;
           yield* Ref.set(nativePreparingRef, false);
-          if (automatic?.reason !== "quit") yield* writeUpdateRestartMarker;
+          // SCIENT-FORK:START — a normal exit applies a ready Squirrel update without relaunch.
+          // Sample readiness after the final save. A pending operation may have finished during it.
+          if (
+            checkNativeReadiness &&
+            (yield* electronUpdater.readyNativeVersion) !== targetVersion
+          ) {
+            yield* logUpdaterInfo("Quit without a confirmed native handoff", {
+              targetVersion,
+              resumeNativeQuit,
+            });
+            yield* outcomes.installDeferred;
+            yield* restartTiming.cancel(nativeFailed ? "install-failed" : "native-unconfirmed");
+            yield* finishUpdateAction("install");
+            // Keep windows locked until ordinary shutdown. Never record an unconfirmed install.
+            return { accepted: true, completed: false, failed: false };
+          }
+          // SCIENT-FORK:END
+          yield* logUpdaterInfo("update preparation ready", {
+            version: targetVersion,
+            nativePreparation: environment.platform === "darwin",
+            resumeNativeQuit,
+          });
+          if (!quitting) yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
           // SCIENT-FORK: the install attempt starts with its record.
@@ -1598,6 +1720,12 @@ export const make = Effect.gen(function* () {
                 action: error.action,
               });
               return { accepted: true, completed: false, failed: true };
+            }),
+          ),
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (preparation === attempt) preparation = undefined;
+              yield* Deferred.succeed(attempt.done, undefined);
             }),
           ),
         );
@@ -1692,6 +1820,7 @@ export const make = Effect.gen(function* () {
       accepted: result.accepted,
       completed: result.completed,
       failed: result.failed,
+      ...("quitFallback" in result ? { quitFallback: result.quitFallback } : {}),
       state: yield* Ref.get(updateStateRef),
     };
   });
@@ -2010,16 +2139,48 @@ export const make = Effect.gen(function* () {
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
-    isInstallActive: activeUpdateAction.pipe(
-      Effect.map((action) => Option.isSome(action) && action.value === "install"),
-    ),
+    stopPreparationForQuit: Effect.gen(function* () {
+      const attempt = preparation;
+      if (!attempt) return;
+      yield* Deferred.succeed(attempt.stop, undefined);
+      yield* Deferred.await(attempt.done);
+    }),
+    isInstallActive: installerReserved,
     // SCIENT-FORK:START — the installer checks again after the notice.
     canAutomaticallyInstall: Effect.gen(function* () {
       const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
       if (!version || Option.getOrNull(yield* Ref.get(previousHandoff)) === version) return false;
+      if (
+        (yield* electronUpdater.authorizedNativeVersion) === version &&
+        (yield* electronUpdater.readyNativeVersion) !== version
+      )
+        return false;
       return !(yield* downloadedFileMissing);
     }),
     // SCIENT-FORK:END
+    // SCIENT-FORK: finish bookkeeping for an already-authorized native install at Quit.
+    finishPreparedNativeInstallOnQuit: Effect.fn(
+      "DesktopUpdates.finishPreparedNativeInstallOnQuit",
+    )(function* (safe) {
+      const version = yield* electronUpdater.authorizedNativeVersion;
+      if (version === null) return "none" as const;
+      if (!(yield* safe)) return "confirm" as const;
+      // No new authorization, download, or wait. Reuse both saves and the normal handoff.
+      const result = yield* installDownloadedUpdate(
+        version,
+        { automatic: { reason: "quit", safe } },
+        true,
+      );
+      if ("quitFallback" in result && result.quitFallback) return result.quitFallback;
+      if (!result.accepted || result.failed) {
+        if (yield* installerReserved) return "cancel" as const;
+        yield* logUpdaterWarning("Quit continuing without native update bookkeeping", {
+          version,
+          accepted: result.accepted,
+        });
+      }
+      return "proceed" as const;
+    }),
     subscribe: stateMutex.withPermits(1)(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(stateChanges);

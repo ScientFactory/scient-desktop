@@ -15,10 +15,18 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 // SCIENT-FORK:START — the project chip above the composer; the sentence no longer embeds it.
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, FolderIcon, FolderPlusIcon, ListTreeIcon, XIcon } from "lucide-react";
+import {
+  SquareDashedIcon,
+  ChevronDownIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  ListTreeIcon,
+  XIcon,
+} from "lucide-react";
 // SCIENT-FORK:END
 import { type ReactElement, useRef, useState } from "react";
 
+import { ProjectStartCards } from "~/scient/onboarding/ProjectStartCards";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
@@ -77,12 +85,14 @@ function identityKey(value: string) {
 }
 
 interface DraftHeroHeadlineProps {
+  readonly home?: boolean;
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
 }
 
 export function DraftHeroHeadline({
+  home,
   draftId,
   activeProjectRef,
   activeProjectTitle,
@@ -265,7 +275,8 @@ export function DraftHeroHeadline({
           <T>Add a project to start</T>
         )}
       </h1>
-      <div className="mt-6 flex w-full min-w-0 items-center">{projectSelector}</div>
+      {isScratchDraft && !home ? <ProjectStartCards draftId={draftId} mode="start" /> : null}
+      <div className="mt-4 flex w-full min-w-0 items-center">{projectSelector}</div>
       {groupName === null || !sendsToGroup ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
           <ListTreeIcon aria-hidden className="size-4 shrink-0" />
@@ -505,7 +516,7 @@ function DraftHeroProjectPicker({
           >
             {/* SCIENT-FORK:START */}
             {isScratchDraft ? (
-              <XIcon className="shrink-0" />
+              <SquareDashedIcon className="shrink-0" />
             ) : activeProjectGroup ? (
               <ProjectFavicon project={activeProjectGroup} className="size-3.5 shrink-0" />
             ) : (

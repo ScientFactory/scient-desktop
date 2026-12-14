@@ -16,31 +16,33 @@ import {
 } from "@t3tools/shared/desktopPodcastVoices";
 import { podcastPythonNarrationWorker } from "./PodcastPythonNarrationWorker.ts";
 import type { PythonPodcastNarrator as DesktopPodcastNarrator } from "./PodcastPythonModelAssets.ts";
+import requirements from "./podcastRequirements.json" with { type: "json" };
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const windows = HostProcess.Platform.defaultValue() === "win32";
 const runtimeVersion = "1";
-const supertonicPackages = ["supertonic==1.3.1", "onnxruntime==1.24.4"];
-const kittenPackages = [
-  "kittentts @ https://github.com/KittenML/KittenTTS/releases/download/0.8.1/kittentts-0.8.1-py3-none-any.whl",
-  "onnxruntime==1.24.4",
+// Keep the inference packages separate from the upstream demo dependency graph.
+const chatterboxSources = [
+  "chatterbox-tts @ https://codeload.github.com/resemble-ai/chatterbox/tar.gz/ab55923c27757c90cfcc407baa57dc25a7d25217 --hash=sha256:46ee991e5b68f7c8adad6bb68a8f2465b5f8f669e95116e859b34b67ada3a3d6",
+  "resemble-perth @ https://codeload.github.com/resemble-ai/Perth/tar.gz/ff1c8ac55a976971245cdd53c18d6131ca00d993 --hash=sha256:00e89ff833f7efc1a0ae0ca3c5420ae108b9adbed9c0fb7b03750b854d30f149",
 ];
-const chatterboxPackage =
-  "chatterbox-tts @ https://codeload.github.com/resemble-ai/chatterbox/tar.gz/ab55923c27757c90cfcc407baa57dc25a7d25217";
-// The upstream package also declares a Gradio demo dependency.
-const chatterboxInferencePackages = [
-  "numpy==1.26.4",
-  "librosa==0.11.0",
-  "s3tokenizer==0.3.0",
-  "transformers==5.2.0",
-  "diffusers==0.29.0",
-  "resemble-perth @ https://codeload.github.com/resemble-ai/Perth/tar.gz/ff1c8ac55a976971245cdd53c18d6131ca00d993",
-  "conformer==0.3.2",
-  "safetensors==0.5.3",
-  "pykakasi==2.3.0",
-  "pyloudnorm==0.2.0",
-  "omegaconf==2.4.0",
-];
+
+export function supportsPodcastPythonRuntime(model: DesktopPodcastNarrator) {
+  const arch = HostProcess.Architecture.defaultValue();
+  switch (HostProcess.Platform.defaultValue()) {
+    case "darwin":
+      return (
+        arch === "arm64" &&
+        Number(NodeOS.release().split(".")[0]) >= (model === "chatterbox" ? 22 : 23)
+      );
+    case "win32":
+      return arch === "x64" || (model === "supertonic" && arch === "arm64");
+    case "linux":
+      return arch === "x64" || arch === "arm64";
+    default:
+      return false;
+  }
+}
 
 function workerEnvironment() {
   const env: NodeJS.ProcessEnv = {
@@ -101,31 +103,38 @@ export async function hasPodcastPythonNarrator(model: DesktopPodcastNarrator) {
 }
 
 async function findPython(model: DesktopPodcastNarrator) {
-  const minor = model === "chatterbox" ? 11 : 10;
   const candidates = windows
-    ? ([["py", "-3.11"], ["python"], ["python3"]] as const)
-    : ([["python3.11"], ["python3"], ["python"]] as const);
+    ? ([["py", "-3.11"], ["py", "-3.12"], ["python"], ["python3"]] as const)
+    : ([["python3.11"], ["python3.12"], ["python3"], ["python"]] as const);
+  const machines = windows
+    ? model === "supertonic"
+      ? ["AMD64", "ARM64"]
+      : ["AMD64"]
+    : HostProcess.Platform.defaultValue() === "darwin"
+      ? ["arm64"]
+      : ["x86_64", "aarch64"];
+  // Windows ARM64 wheels for the locked PyYAML start at CPython 3.12.
+  const probe = `import platform, sys, venv, ensurepip
+machine = platform.machine()
+minor = 12 if machine == "ARM64" else 11
+sys.exit(0 if (3, minor) <= sys.version_info[:2] <= (3, 12) and machine in ${JSON.stringify(machines)} else 1)`;
   for (const [binary, ...args] of candidates) {
     try {
-      await run(
-        binary,
-        [
-          ...args,
-          "-c",
-          `import sys, venv; assert (3, ${minor}) <= sys.version_info[:2] <= (3, 12)`,
-        ],
-        {
-          windowsHide: true,
-          timeout: 10_000,
-          env: workerEnvironment(),
-        },
-      );
+      await run(binary, [...args, "-c", probe], {
+        windowsHide: true,
+        timeout: 10_000,
+        env: workerEnvironment(),
+      });
       return { binary, args };
     } catch {
       // A platform may provide only one of the standard Python launchers.
     }
   }
-  throw new Error("Install Python 3.11 with pip and restart Scient to download this narrator.");
+  throw new Error(
+    windows && HostProcess.Architecture.defaultValue() === "arm64"
+      ? "Install Python 3.12 with pip and restart Scient to download this narrator."
+      : "Install Python 3.11 or 3.12 with pip and restart Scient to download this narrator.",
+  );
 }
 
 export async function installPodcastPythonNarrator(model: DesktopPodcastNarrator) {
@@ -139,45 +148,52 @@ export async function installPodcastPythonNarrator(model: DesktopPodcastNarrator
       (HostProcess.Environment.defaultValue().PATH ?? ""),
   };
   const options = { env, windowsHide: true, timeout: 25 * 60_000, maxBuffer: 4 * 1024 * 1024 };
+  const { binary, args } = await findPython(model);
   try {
-    const upgradeChatterbox =
-      model === "chatterbox" &&
-      (await NodeFSP.readFile(readyFile(model), "utf8").catch(() => undefined)) === runtimeVersion;
-    if (!upgradeChatterbox) {
-      const { binary, args } = await findPython(model);
-      await run(binary, [...args, "-m", "venv", runtimeFolder(model)], options);
-    }
-    const pip = [
-      "-m",
-      "pip",
-      "--disable-pip-version-check",
-      "install",
-      "--progress-bar",
-      "off",
-      "--index-url",
-      "https://pypi.org/simple",
-    ];
-    if (model === "chatterbox" && !upgradeChatterbox) {
-      const torch =
-        HostProcess.Platform.defaultValue() === "darwin"
-          ? ["torch==2.6.0", "torchaudio==2.6.0"]
-          : [
-              "--extra-index-url",
-              "https://download.pytorch.org/whl/cpu",
-              "torch==2.6.0+cpu",
-              "torchaudio==2.6.0+cpu",
-            ];
-      await run(python, [...pip, ...torch], options);
-      await run(python, [...pip, ...chatterboxInferencePackages], options);
-      await run(python, [...pip, "--no-deps", chatterboxPackage], options);
-    } else if (model !== "chatterbox") {
+    await run(binary, [...args, "-m", "venv", "--clear", runtimeFolder(model)], {
+      ...options,
+      env: workerEnvironment(),
+    });
+    const lock = NodePath.join(runtimeFolder(model), "requirements.txt");
+    const install = async (lines: readonly string[], flags: string[]) => {
+      await NodeFSP.writeFile(lock, lines.join("\n") + "\n");
       await run(
         python,
-        [...pip, ...(model === "supertonic" ? supertonicPackages : kittenPackages)],
+        [
+          "-m",
+          "pip",
+          "--disable-pip-version-check",
+          "install",
+          "--progress-bar",
+          "off",
+          "--index-url",
+          "https://pypi.org/simple",
+          "--require-hashes",
+          "--no-deps",
+          ...flags,
+          "-r",
+          lock,
+        ],
         options,
       );
-    }
-    if (model === "chatterbox") await run(python, [...pip, "dicta-onnx==1.0.9"], options);
+    };
+    // Generated by scripts/lock-podcast-runtimes.py. Build the few source-only
+    // packages with the locked build tools instead of a second pip resolution.
+    const packages = requirements[model];
+    await install(
+      packages.filter((line) => !line.startsWith("docopt==")),
+      [
+        "--only-binary=:all:",
+        ...(model !== "supertonic" && HostProcess.Platform.defaultValue() !== "darwin"
+          ? ["--extra-index-url", "https://download.pytorch.org/whl/cpu"]
+          : []),
+      ],
+    );
+    const sources =
+      model === "chatterbox"
+        ? chatterboxSources
+        : packages.filter((line) => line.startsWith("docopt=="));
+    if (sources.length) await install(sources, ["--no-build-isolation"]);
     const runtimeImports = {
       supertonic: "from supertonic import TTS",
       chatterbox:
@@ -298,6 +314,10 @@ export function makePodcastPythonSessions(modelPath: (model: DesktopPodcastNarra
         const response = await reply();
         if (!response.wav) throw new Error("The local narrator returned no audio.");
         return Uint8Array.from(Buffer.from(response.wav, "base64"));
+      } catch (error) {
+        // A malformed reply leaves the stream out of sync with the next request.
+        close();
+        throw error;
       } finally {
         signal.removeEventListener("abort", close);
         busy = false;

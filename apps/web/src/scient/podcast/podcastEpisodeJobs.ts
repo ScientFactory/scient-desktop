@@ -1,3 +1,5 @@
+import { randomUUID } from "~/lib/utils";
+import { PODCAST_UPLOAD_CHUNK_BYTES, MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   PodcastJobEvent,
@@ -21,7 +23,15 @@ export type PodcastJobClient = {
   readonly refresh: () => void;
 };
 
+type DesktopPublication = Extract<ProjectPodcastJobInput, { action: "publish-local" }>;
+
+// Editing a Markdown file in place can preserve both its stem and version ID.
+export function pendingPodcastAudio(state: EpisodeState, transcript: string) {
+  return state.pendingAudio?.transcript === transcript ? state.pendingAudio : undefined;
+}
+
 export type EpisodeState = {
+  pendingAudio?: DesktopPublication | undefined;
   /** A status lookup or request has settled. */
   checked: boolean;
   /** The saved MP3, relative to the project's main workspace. */
@@ -122,10 +132,22 @@ export function podcastEpisode(environmentId: EnvironmentId, target: Target) {
   return { key, episode };
 }
 
+// Keep the latest failed render across navigation, without accumulating abandoned MP3s.
+let lastFailedKey: string | undefined;
 function release(key: string, episode: Episode) {
   if (!episode.views && !episode.store.getState().requesting && episodes.get(key) === episode) {
     episode.lookup?.abort();
     episode.lookup = undefined;
+    if (episode.store.getState().pendingAudio) {
+      if (lastFailedKey && lastFailedKey !== key) {
+        const previous = episodes.get(lastFailedKey);
+        if (previous && !previous.views && !previous.store.getState().requesting)
+          episodes.delete(lastFailedKey);
+      }
+      lastFailedKey = key;
+      return;
+    }
+    if (lastFailedKey === key) lastFailedKey = undefined;
     episodes.delete(key);
   }
 }
@@ -149,6 +171,7 @@ function applyServerState(episode: Episode, server: PodcastJobState, client: Pod
   episode.store.setState({
     server,
     path,
+    ...(path || server.audioStaged ? { pendingAudio: undefined } : {}),
     checked: true,
     lookupError: undefined,
     // A failed request stays visible until a job it did not start supersedes it.
@@ -174,6 +197,7 @@ export async function lookUpPodcastEpisode(episode: Episode, client: PodcastJobC
     const audio = episodeAudio(names, episode.target.stem);
     episode.store.setState({
       checked: true,
+      ...(audio ? { pendingAudio: undefined } : {}),
       path: audio ? "Podcasts/" + audio : undefined,
       server: undefined,
       lookupError: undefined,
@@ -193,6 +217,38 @@ export function checkPodcastEpisode(episode: Episode, client: PodcastJobClient) 
   void lookUpPodcastEpisode(episode, client);
 }
 
+async function publishDesktopAudio(client: PodcastJobClient, input: DesktopPublication) {
+  const { audio, projectId, stem, versionId, transcript, narrator } = input;
+  if (audio.length <= PODCAST_UPLOAD_CHUNK_BYTES) return client.job(input);
+  if (audio.length > MAX_PODCAST_AUDIO_BYTES)
+    throw new Error("The recording exceeds the podcast file limit.");
+  const target = {
+    projectId,
+    stem,
+    ...(versionId ? { versionId } : {}),
+    uploadId: randomUUID(),
+  };
+  // Keep individual requests shorter than the connection supervisor's silence threshold.
+  const minimum = 32 * 1024;
+  let limit = minimum;
+  for (let offset = 0; offset < audio.length;) {
+    const chunk = audio.subarray(offset, offset + limit);
+    const start = performance.now();
+    await client.job({ ...target, action: "upload-local", offset, chunk });
+    offset += chunk.length;
+    const elapsed = performance.now() - start;
+    if (elapsed < 700) limit = Math.min(limit * 2, PODCAST_UPLOAD_CHUNK_BYTES);
+    else if (elapsed > 1500) limit = Math.max(minimum, limit / 2);
+  }
+  return client.job({
+    ...target,
+    action: "publish-upload",
+    size: audio.length,
+    transcript,
+    narrator,
+  });
+}
+
 export async function sendPodcastJob(
   key: string,
   episode: Episode,
@@ -203,13 +259,17 @@ export async function sendPodcastJob(
   episode.lookup?.abort();
   const events = episode.events;
   episode.store.setState({
+    ...(input.action === "publish-local" ? { pendingAudio: input } : {}),
     requesting: input.action === "cancel" ? "cancel" : "start",
     requestError: undefined,
   });
   let reconcile: boolean;
   let response: PodcastJobState | null = null;
   try {
-    const state = await client.job(input);
+    const state =
+      input.action === "publish-local"
+        ? await publishDesktopAudio(client, input)
+        : await client.job(input);
     response = state;
     episode.store.setState({ requesting: undefined });
     // An event that arrived meanwhile may be older or newer than this reply, so ask again.

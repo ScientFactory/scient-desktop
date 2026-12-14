@@ -23,7 +23,14 @@ export const EMPTY_SCIENT_ONBOARDING_STATE: ScientOnboardingState = {
   updatedAt: null,
 };
 
-export const ScientWorkKindSchema = Schema.Literals(["code", "academic", "scientific"]);
+export const ScientWorkKindSchema = Schema.Literals([
+  "code",
+  "academic",
+  "scientific",
+  "general",
+  "legal",
+  "clinical",
+]);
 export type ScientWorkKind = typeof ScientWorkKindSchema.Type;
 
 export const SCIENT_FIELD_VALUES = [
@@ -79,7 +86,9 @@ export const ScientPersonalizationProfileSchema = Schema.Struct({
   workKinds: Schema.Array(ScientWorkKindSchema),
   fieldOrTopic: Schema.String.check(Schema.isMaxLength(SCIENT_OTHER_WORK_MAX_LENGTH)),
   updatedAt: Schema.String,
-  // Added after the first release; older saved profiles have none of these.
+  fields: Schema.optionalKey(Schema.Array(Schema.Literals(SCIENT_FIELD_VALUES))),
+  roles: Schema.optionalKey(Schema.Array(Schema.Literals(SCIENT_ROLE_VALUES))),
+  // Older profiles saved a single field and role.
   field: Schema.optionalKey(Schema.Literals(SCIENT_FIELD_VALUES)),
   role: Schema.optionalKey(Schema.Literals(SCIENT_ROLE_VALUES)),
   /** When the question was answered or skipped, so it is asked once. */
@@ -94,12 +103,20 @@ export const EMPTY_SCIENT_PERSONALIZATION_PROFILE: ScientPersonalizationProfile 
   updatedAt: "",
 };
 
+export function profileChoices(profile: ScientPersonalizationProfile) {
+  return {
+    fields: profile.fields ?? (profile.field ? [profile.field] : []),
+    roles: profile.roles ?? (profile.role ? [profile.role] : []),
+  };
+}
+
 export function hasSavedScientPreferences(profile: ScientPersonalizationProfile): boolean {
+  const { fields, roles } = profileChoices(profile);
   return (
     profile.workKinds.length > 0 ||
     profile.fieldOrTopic.trim().length > 0 ||
-    profile.field !== undefined ||
-    profile.role !== undefined
+    fields.length > 0 ||
+    roles.length > 0
   );
 }
 

@@ -56,6 +56,41 @@ interface ScientBackendEnvInput {
   readonly isDevelopment: boolean;
 }
 
+// Only the managed macOS development launcher opts in. Keep provider discovery and
+// credential directories local without changing Electron's access to the user's browser.
+export function freshUserBackendEnv(
+  environment: ScientBackendEnvInput,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (
+    !environment.isDevelopment ||
+    env.SCIENT_LOCAL_DEV_APP_MANAGED !== "1" ||
+    env.SCIENT_DEV_FRESH_USER !== "1" ||
+    env.SCIENT_DEV_IDENTITY !== "off"
+  )
+    return null;
+  const home = environment.baseDir + "/fresh-home";
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: home + "/.config",
+    XDG_DATA_HOME: home + "/.local/share",
+    XDG_STATE_HOME: home + "/.local/state",
+    XDG_CACHE_HOME: home + "/.cache",
+    CLAUDE_CONFIG_DIR: home + "/.claude",
+    CODEX_HOME: home + "/.codex",
+    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    LANG: env.LANG,
+    TMPDIR: env.TMPDIR,
+    USER: env.USER,
+    SHELL: "/bin/zsh",
+    SCIENT_DEV_FRESH_USER: "1",
+    SCIENT_DEV_IDENTITY: "off",
+    SCIENT_LOCAL_DEV_APP_MANAGED: "1",
+    SCIENT_DEV_SIGN_IN_AGENT: env.SCIENT_DEV_SIGN_IN_AGENT,
+  };
+}
+
 /** Environment entries the primary backend gets on top of the inherited ones. */
 export function scientPrimaryBackendEnv(environment: ScientBackendEnvInput) {
   return {
