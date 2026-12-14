@@ -194,6 +194,9 @@ export const WsWhatsAppUnlinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappU
 });
 
 /** Only the server knows the linked identity and the outstanding challenge. */
+export const WhatsAppReplySpeed = Schema.Literals(["balanced", "fast", "default"]);
+export type WhatsAppReplySpeed = typeof WhatsAppReplySpeed.Type;
+
 export const WhatsAppTalkCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal("inspect") }),
   Schema.Struct({ action: Schema.Literal("setup") }),
@@ -225,11 +228,13 @@ export const WhatsAppTalkCommand = Schema.Union([
     anywhere: Schema.optionalKey(Schema.Boolean),
     chat: NonEmptyText,
     code: NonEmptyText.check(Schema.isMaxLength(6)),
+    memory: Schema.optionalKey(Schema.Boolean),
     assistant: Schema.optionalKey(
       // Older clients promised approval prompts. Require the mode shown at verification.
       Schema.Struct({
         // Null requests the server-owned WhatsApp project for this linked account.
         projectId: Schema.NullOr(NonEmptyText),
+        speed: Schema.optionalKey(WhatsAppReplySpeed),
         agentId: NonEmptyText,
         model: NonEmptyText,
         runtimeMode: Schema.Literal("full-access"),
@@ -254,6 +259,7 @@ export const WhatsAppTalkStatus = Schema.Struct({
       }),
     ),
   ),
+  memory: Schema.optionalKey(Schema.Boolean),
   suggestedThreadId: Schema.optionalKey(NonEmptyText),
   homeProjectId: Schema.optionalKey(NonEmptyText),
   anywhere: Schema.optionalKey(Schema.Boolean),
@@ -269,7 +275,14 @@ export const WhatsAppTalkStatus = Schema.Struct({
     ),
   ),
   agents: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: NonEmptyText, name: Schema.String, model: NonEmptyText })),
+    Schema.Array(
+      Schema.Struct({
+        id: NonEmptyText,
+        name: Schema.String,
+        model: NonEmptyText,
+        fast: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
   ),
   more: Schema.optionalKey(Schema.Boolean),
   chat: Schema.optional(NonEmptyText),

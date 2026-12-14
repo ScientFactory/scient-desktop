@@ -16,6 +16,8 @@ import { makeBridge, TalkState } from "./talkBridge.ts";
 import { makeTalkHome } from "./talkHome.ts";
 import { makeTalkUpdates } from "./talkUpdates.ts";
 import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
+import * as Clock from "effect/Clock";
+import { makeTalkMemory } from "./talkMemory.ts";
 import { makeTalkThreads } from "./talkThreads.ts";
 
 export class WhatsAppTalk extends Context.Service<
@@ -65,6 +67,7 @@ const make = Effect.gen(function* () {
   const bridge = yield* makeBridge({
     transport,
     home: yield* makeTalkHome,
+    memory: yield* makeTalkMemory,
     ...(yield* makeTalkUpdates),
     outbox: yield* makeOutbox,
     followUp: yield* makeFollowUp,
@@ -79,8 +82,25 @@ const make = Effect.gen(function* () {
         ),
       ),
   });
+  const scope = yield* Effect.scope;
+  let reviewing = false;
+  const tick = Effect.gen(function* () {
+    yield* bridge.tick;
+    if (!reviewing && bridge.reviewDue(yield* Clock.currentTimeMillis)) {
+      reviewing = true;
+      yield* bridge.review.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            reviewing = false;
+          }),
+        ),
+        Effect.forkIn(scope),
+      );
+    }
+    yield* Effect.sleep("3 seconds");
+  });
   yield* startup.awaitCommandReady.pipe(
-    Effect.andThen(bridge.tick.pipe(Effect.andThen(Effect.sleep("3 seconds")), Effect.forever)),
+    Effect.andThen(tick.pipe(Effect.forever)),
     Effect.forkScoped,
   );
   return WhatsAppTalk.of({

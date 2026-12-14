@@ -76,7 +76,7 @@ const options = {
     { id: "paper", name: "Paper" },
   ],
   agents: [
-    { id: "codex", name: "Codex", model: "gpt-6-luna" },
+    { id: "codex", name: "Codex", model: "gpt-6-luna", fast: true },
     { id: "claude", name: "Claude", model: "Opus" },
   ],
 };
@@ -167,6 +167,30 @@ function pasteCode(text: string) {
 }
 
 describe("Talk to Scient", () => {
+  it("offers paid Fast only on capable models and verifies the selected memory preference", async () => {
+    await using _fixture = await setup(off);
+    await button("Set up").click();
+    await page.getByRole("switch", { name: "Chat memory" }).click();
+    await button("Customize").click();
+    const speed = page.getByRole("combobox", { name: "Response speed" });
+    await expect.element(speed).toHaveTextContent("Balanced");
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Claude" }).click();
+    await speed.click();
+    expect(page.getByRole("option", { name: "Fast" }).elements()).toHaveLength(0);
+    await page.getByRole("option", { name: "Use agent defaults" }).click();
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Codex" }).click();
+    await speed.click();
+    await page.getByRole("option", { name: "Fast" }).click();
+    await expect.element(page.getByText("Fast mode may use more credits.")).toBeVisible();
+    await button("Send verification code").click();
+    await expect.element(firstDigit()).toHaveFocus();
+    pasteCode("482913");
+    await expect
+      .poll(() => calls().at(-1))
+      .toMatchObject({ action: "enable", memory: false, assistant: { speed: "fast" } });
+  });
   it("lets you type, correct and paste a six-digit code before confirming", async () => {
     await using _fixture = await setup(off);
     await button("Set up").click();
@@ -406,7 +430,14 @@ describe("Talk to Scient", () => {
         anywhere: true,
         code: "012345",
         notify: true,
-        assistant: { projectId: null, agentId: "scient_01234", model, runtimeMode: "full-access" },
+        memory: true,
+        assistant: {
+          projectId: null,
+          speed: "balanced",
+          agentId: "scient_01234",
+          model,
+          runtimeMode: "full-access",
+        },
         threadIds: [],
         reviews: [],
       },

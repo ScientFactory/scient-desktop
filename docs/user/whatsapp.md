@@ -64,10 +64,51 @@ Turning off Talk or unlinking leaves the project and conversations in Scient.
 - Choose **Send verification code** when ready. Open **How to use Scient on WhatsApp**
   for examples.
 
+### Personalize the WhatsApp assistant
+
+In **Customize**, choose **Response speed** when creating a dedicated assistant.
+**Balanced** uses medium reasoning where available. **Fast** requests faster service
+on supported models and may use more credits. **Use agent defaults** keeps your
+model settings. New chats inherit the assistant's settings. Existing threads keep theirs.
+
+**Chat memory** starts on for a new dedicated assistant. Use **Change** to turn it
+on or off for an existing WhatsApp project. Each conversation has its own timer.
+When Scient delivers an answer to a text request, it waits 15 minutes. Another
+answer to a text request in that conversation restarts the wait. Once the
+conversation is quiet, Scient asks its model to look for lasting preferences,
+corrections and commitments in your new requests. This uses model credits.
+Once those requests are processed, the review stops until you ask something new.
+
+Only short extracts from your own text become notes. Scient skips attachments,
+quoted material and private clarifications. The main assistant doesn't scan other
+chats on a schedule. Some providers cannot review requests. You can still save
+notes directly.
+
+Send a command in the conversation it concerns. Add `@scient` before it outside
+your Scient group. Everyone in that chat can see what you type. Scient sends the
+confirmation or list to **Message Yourself**.
+
+- `/remember Use bullet points` saves a preference right away.
+- `/lesson Check the date on the report` saves a correction.
+- `/followup Send the figures on Friday` records a commitment. Ask separately to schedule a reminder.
+- `/memory` shows this chat's notes and their IDs. Use `/forget ID` or `/forget all` to remove them.
+- `/chats` in your Scient chat lists connected WhatsApp conversations. Add part of a name to search.
+
+Notes stay on the computer with the assistant. Turning memory off stops review and
+recall. Removing a note leaves the conversation history intact. Message Yourself
+can share a Scient thread with the home group. In that case Scient skips automatic
+review of Message Yourself and leaves your private notes out of that thread.
+You can still view notes you saved there with `@scient /memory` when
+**@scient anywhere** is on.
+
+For preferences that apply across chats, edit `MEMORY.md`, `LESSONS.md` or
+`FOLLOWUPS.md` in the WhatsApp project. All its conversations can read those files.
+Review any `.suggested.md` files alongside instructions you customized.
+
 ### Where answers appear
 
 - **Your Scient group** receives answers to your messages, voice notes and files.
-  Everyone you add can see answers, clarification questions and updates. Only your
+  Everyone you add can see answers and updates. Only your
   own messages can start work. If the group disappears from your synced groups,
   continue in **Message Yourself**. Scient keeps the conversation in the app.
 - **Message Yourself** keeps your notes separate. Start with `@scient` or reply
@@ -85,8 +126,7 @@ Turning off Talk or unlinking leaves the project and conversations in Scient.
   choose **Send to WhatsApp**, check the chat and send. Scheduled work requested
   via WhatsApp reports back to its originating chat with Notifications on.
 
-If Scient needs a clarification, reply directly to the question in your Scient
-chat. The result goes back to the original audience. To cancel a task, reply
+If Scient asks a private question, reply directly to it in **Message Yourself**. The result goes back to the original audience. To cancel a task, reply
 `stop` to your request or the acknowledgment.
 
 With **@scient anywhere** on, reply to a document in another WhatsApp chat

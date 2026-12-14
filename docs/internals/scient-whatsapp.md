@@ -178,7 +178,7 @@ and each delivered answer open a three-minute window in that chat. A separate
 text classifier uses the owner's previous request and the answer, if available,
 to decide whether new text addresses Scient. Acknowledgments do not extend
 the window. Messages to other people stay out of the thread.
-A clarification marked `[[ask-owner]]` goes home. A quoted reply carries its
+A clarification marked `[[ask-owner]]` goes to Message Yourself. A quoted reply carries its
 original chat and request forward. Only fresh, regular exports from the
 workspace outbox qualify for file delivery. Scient stages them privately
 and sends them through the running sync. The send ledger and signed header
@@ -197,6 +197,33 @@ Each direct request can receive one acknowledgment after 20 seconds. A
 24-hour input cutoff applies to all setups. Pending results have no age cutoff. Each part is reserved before send.
 A definite disconnect can retry. An uncertain send or crash during dispatch
 can lose a part. Detached launch notices are best effort across server restarts.
+
+### Chat memory and response speed
+
+The per-account home binding identifies the managed project. Upgrade the two
+shipped v1 templates only on an exact match, offer sidecars for edits and leave
+custom projects alone. The project Markdown files are shared guidance. Automatic
+notes live under the server's `whatsapp-assistants/notes` outside the workspace,
+keyed by account, project, thread and chat. This scopes automatic recall. Full
+access still lets a local agent read files and inspect other threads.
+
+The dispatch path marks eligible turns. Only confirmed delivery queues run IDs
+for review. Skip scheduled output, attachments, quotes and private clarifications.
+When Message Yourself shares the home group's thread, skip extraction and recall
+for Message Yourself. A thread becomes eligible 15 minutes after its last queued
+delivery, once its jobs have finished. The sync tick starts one review at a time. Resolve original owner
+requests from thread records in batches of up to 12, one audience at a time.
+Use the thread's provider without provider fallback or Fast overrides. No thread
+or delivery is created. Validate excerpts against the input. Reserve 24 explicit
+and 24 automatically extracted notes per scope. Recall up to 12 notes, prioritizing
+the most recent explicit notes. Recheck pending rows before
+publishing, so disabling Talk or forgetting can't resurrect a note. The queue
+retains the latest 256 candidates and retries failed generation at most twice.
+
+The speed picker applies only to new dedicated threads. Resolve model capabilities
+again during verification. Child conversations copy the actual model selection.
+To qualify, verify the provider receives the selected speed and that a background
+review cannot send a reply or move private notes to another audience.
 
 For live qualification use a linked test account, verify receipt from another
 device, check that a reply quotes the right message, and confirm that a restart

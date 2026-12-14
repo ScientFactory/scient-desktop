@@ -13,6 +13,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   BellIcon,
+  NotebookPenIcon,
   AtSignIcon,
   MessagesSquareIcon,
 } from "lucide-react";
@@ -277,6 +278,8 @@ function TalkSetup({
     },
     ...otherProjects,
   ];
+  const [memory, setMemory] = useState(talk.memory ?? create);
+  const [speed, setSpeed] = useState<"balanced" | "fast" | "default">("balanced");
   const [agentId, setAgentId] = useState("");
   const [groups, setGroups] = useState<readonly Choice[]>([]);
   const [chat, setChat] = useState(talk.chat ?? "new");
@@ -293,6 +296,30 @@ function TalkSetup({
   const agent = agents.find((a) => a.id === preferred) ?? agents[0];
   const model =
     agent?.id === home?.defaultAgent && home?.defaultModel ? home.defaultModel : agent?.model;
+  const managed = create
+    ? !project
+    : !!talk.homeProjectId && selected[0]?.projectId === talk.homeProjectId;
+  const responseSpeed = speed === "fast" && !agent?.fast ? "balanced" : speed;
+  const memoryChoice = managed ? (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
+      <div>
+        <p className="text-sm font-medium">
+          <T>Chat memory</T>
+        </p>
+        <p className={hint}>
+          <T>
+            After 15 minutes of inactivity, review new requests in each chat. Uses model credits.
+          </T>
+        </p>
+      </div>
+      <Switch
+        aria-label={gt`Chat memory`}
+        checked={memory}
+        disabled={busy !== null}
+        onCheckedChange={setMemory}
+      />
+    </div>
+  ) : null;
   const self = chat === "self";
   const newGroup = chat === "new";
 
@@ -324,6 +351,7 @@ function TalkSetup({
         chat,
         code: digits,
         notify,
+        ...(managed ? { memory } : {}),
         ...(anywhere ? { anywhere: true } : {}),
         threadIds: selected.map((t) => t.id),
         reviews: selected.map((t) => t.review),
@@ -331,6 +359,7 @@ function TalkSetup({
           ? {
               assistant: {
                 projectId: project || null,
+                ...(managed ? { speed: responseSpeed } : {}),
                 agentId: agent.id,
                 model,
                 runtimeMode: "full-access",
@@ -439,6 +468,12 @@ function TalkSetup({
                     onCheckedChange={setAnywhere}
                   />
                 </CardRow>
+                {memoryChoice ? (
+                  <CardRow>
+                    <NotebookPenIcon className="size-4 shrink-0 text-muted-foreground" />
+                    {memoryChoice}
+                  </CardRow>
+                ) : null}
               </div>
               <p className={hint}>
                 {suggested ? (
@@ -548,6 +583,28 @@ function TalkSetup({
                       disabled={locked}
                     />
                   </div>
+                  {agent && managed ? (
+                    <div className="grid gap-1.5">
+                      <Picker
+                        label={gt`Response speed`}
+                        items={[
+                          { id: "balanced", name: gt`Balanced` },
+                          ...(agent.fast ? [{ id: "fast", name: gt`Fast` }] : []),
+                          { id: "default", name: gt`Use agent defaults` },
+                        ]}
+                        value={responseSpeed}
+                        onChange={(v) => setSpeed(v === "fast" || v === "default" ? v : "balanced")}
+                        disabled={locked}
+                      />
+                      <p className={hint}>
+                        {responseSpeed === "fast" ? (
+                          <T>Fast mode may use more credits.</T>
+                        ) : responseSpeed === "balanced" ? (
+                          <T>Uses medium reasoning when available.</T>
+                        ) : null}
+                      </p>
+                    </div>
+                  ) : null}
                   {!agent ? (
                     <p className={hint}>
                       <T>
@@ -634,6 +691,7 @@ function TalkSetup({
                   </Button>
                 ) : null}
               </div>
+              {memoryChoice}
               <div className="flex items-center justify-between gap-4 border-t pt-4">
                 <div>
                   <p className="text-sm font-medium">
