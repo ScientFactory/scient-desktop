@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import {
+  adoptLatexVisualContent,
   applyLatexVisualDocumentChange,
   projectLatexSourceEdit,
   projectLatexVisualDocument,
@@ -16,6 +17,23 @@ const paragraph = (text: string): JSONContent => ({
 });
 
 describe("bounded structural source validation", () => {
+  it("splits two spaces separately only when the live paragraph has both caret stops", () => {
+    const source = document("Alpha  Beta");
+    const opened = projectLatexVisualDocument(source);
+    const typed = adoptLatexVisualContent(
+      source,
+      { type: "doc", content: [paragraph("Alpha  Beta")] },
+      opened,
+    );
+    const split = { type: "doc", content: [paragraph("Alpha "), paragraph("Beta")] };
+    expect(applyLatexVisualDocumentChange(source, opened, split)?.source).toBe(
+      document("Alpha  \r\n\r\nBeta"),
+    );
+    expect(applyLatexVisualDocumentChange(source, typed, split)?.source).toBe(
+      document("Alpha \r\n\r\nBeta"),
+    );
+  });
+
   it("keeps authored boundary spaces owned after a split so later edits and undo cannot strand them", () => {
     const source = document("Before.\r\n\r\nMiddle.\r\n\r\nAfter.");
     const projection = projectLatexVisualDocument(source),

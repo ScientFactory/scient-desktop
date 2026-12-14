@@ -12187,7 +12187,7 @@ export function latexVisualNodeSourceRange(
 function splitParagraphSource(
   block: LatexVisualSourceBlock,
   next: readonly JSONContent[],
-  live?: JSONContent,
+  live: JSONContent = block.node,
 ): string[] | null {
   if (
     block.node.type !== "paragraph" ||
@@ -12199,7 +12199,7 @@ function splitParagraphSource(
   if (!units) return null;
   // A typed second space can be a separate caret stop. Use literal offsets only when
   // they match the live paragraph. Authored runs otherwise stay one indivisible space.
-  if (live && block.source.includes("  ")) {
+  if (block.source.includes("  ")) {
     const previous = inlineEditorUnits(live.content ?? []);
     if (previous.length > units.length) {
       const literal = blockInlineSourceUnits(block, block.source, 0, true);
