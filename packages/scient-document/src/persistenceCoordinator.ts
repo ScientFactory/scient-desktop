@@ -234,6 +234,8 @@ export class DocumentPersistenceCoordinator<
   private snapshot: DocumentPersistenceSnapshot;
   private readonly listeners = new Set<() => void>();
   private readonly waiters = new Set<(saved: boolean) => void>();
+  /** Flushes waiting that end on a conflict rather than keep the local text over it. */
+  private conflictStops = 0;
   private writeOperation: { readonly id: number; readonly intent: DocumentSaveIntent } | null =
     null;
   private ambiguousIntent: DocumentSaveIntent | null = null;
@@ -437,8 +439,12 @@ export class DocumentPersistenceCoordinator<
     this.drive();
   }
 
-  /** Flushing never unblocks a verified conflict or a terminal failure. */
-  flushNow(): Promise<boolean> {
+  /**
+   * Flushing never unblocks a verified conflict or a terminal failure. With `stopOnConflict`, a
+   * conflict met while this flush waits ends it unsaved instead of keeping the local text; the
+   * session goes on as before once it has.
+   */
+  flushNow(options: { readonly stopOnConflict?: boolean } = {}): Promise<boolean> {
     if (
       this.disposed ||
       this.externalUpdateHolds.size > 0 ||
@@ -456,8 +462,17 @@ export class DocumentPersistenceCoordinator<
       this.savingAgain = true;
       this.update({ error: null });
     }
+    if (options.stopOnConflict) this.conflictStops += 1;
     return new Promise((resolve) => {
-      this.waiters.add(resolve);
+      this.waiters.add(
+        options.stopOnConflict
+          ? (saved) => {
+              resolve(saved);
+              this.conflictStops -= 1;
+              queueMicrotask(() => this.keepLocalOverConflict());
+            }
+          : resolve,
+      );
       this.keepLocalOverConflict();
       this.drive();
       this.settleWaiters();
@@ -639,6 +654,7 @@ export class DocumentPersistenceCoordinator<
     return (
       this.snapshot.conflict !== null &&
       (!this.options.keepLocalOverConflicts ||
+        this.conflictStops > 0 ||
         this.keepLocalRetry !== null ||
         this.snapshot.restoredDraft)
     );
@@ -669,6 +685,7 @@ export class DocumentPersistenceCoordinator<
     if (
       !this.options.keepLocalOverConflicts ||
       conflict === null ||
+      this.conflictStops > 0 ||
       this.snapshot.restoredDraft ||
       this.keepingLocal ||
       this.keepLocalRetry !== null

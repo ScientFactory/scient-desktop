@@ -278,13 +278,49 @@ describe("document preparation without a mounted Visual editor", () => {
       } as unknown as Promise<void>);
       return prepareLatexDocument(target, h.options);
     };
-    const edited = await during({ "a.tex": "Old" }, (disk) => disk.set("a.tex", "New"));
-    expect(edited.ok && edited.revisions.get("a.tex")).toBe(revision("New"));
-    const deleted = await during({ "a.tex": "Old" }, (disk) => disk.delete("a.tex"));
-    expect(deleted.ok && deleted.revisions.has("a.tex")).toBe(false);
-    expect(deleted.ok).toBe(true);
-    const created = await during({}, (disk) => disk.set("a.tex", "New"));
-    expect(created.ok && created.revisions.get("a.tex")).toBe(revision("New"));
+    // Not prepared: a build reads the files as sampled, or not at all.
+    expect((await during({ "a.tex": "Old" }, (disk) => disk.set("a.tex", "New"))).ok).toBe(false);
+    expect((await during({ "a.tex": "Old" }, (disk) => disk.delete("a.tex"))).ok).toBe(false);
+    expect((await during({}, (disk) => disk.set("a.tex", "New"))).ok).toBe(false);
+  });
+
+  it("stops without writing when a chapter moves on disk under its save", async () => {
+    // The re-check's probe: only the first line is edited; the second changes on disk just
+    // before the save compares revisions. The build writes nothing computed against the old.
+    const h = setup({ "main.tex": "\\input{a}", "a.tex": "Old.\nEnd.\n" });
+    const chapter = await h.open("a.tex");
+    chapter.change("Mine.\nEnd.\n", chapter.getSnapshot().editVersion);
+    h.writeGate.set("a.tex", async () => {
+      h.disk.set("a.tex", "Old.\nOutside.\n");
+    });
+    const result = await prepareLatexDocument(target, h.options);
+    expect(result.ok).toBe(false);
+    expect(h.writes).toEqual([]);
+    expect(h.disk.get("a.tex")).toBe("Old.\nOutside.\n");
+    chapter.release();
+  });
+
+  it("stops when a session's baseline moves after its file was sampled", async () => {
+    const h = setup({
+      "main.tex": "\\input{a}\\input{gate}",
+      "gate.tex": "\\input{last}",
+      "a.tex": "Old",
+      "last.tex": "End.",
+    });
+    const chapter = await h.open("a.tex");
+    let moved = false;
+    h.readGate.set("last.tex", {
+      then: (resolve: () => void) => {
+        if (!moved) {
+          moved = true;
+          h.disk.set("a.tex", "New");
+          void chapter.refresh().then(resolve);
+        } else resolve();
+      },
+    } as unknown as Promise<void>);
+    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
+    expect(h.writes).toEqual([]);
+    chapter.release();
   });
 
   it("ignores unrelated dirty files but refuses a failed included save", async () => {

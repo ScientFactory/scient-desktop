@@ -110,8 +110,8 @@ export async function prepareLatexDocument(
       : registry.getTargetSnapshot(file);
   const blocked = (message: string): LatexDocumentPreparation => ({ ok: false, message });
   /**
-   * Whether disk still holds each file as read, at its session's baseline when it has one, and
-   * nothing at each path looked for and not found. A failed read is an error.
+   * Whether disk still holds each file at the revision recorded, by default the one sampled for
+   * the proof, and nothing at each path looked for and not found. A failed read is an error.
    */
   const onDisk = async (
     paths: ReadonlySet<string>,
@@ -129,9 +129,7 @@ export async function prepareLatexDocument(
           if (latexReadFoundNothing(error, file)) return false;
           throw error;
         }
-        const expected =
-          revisions?.get(path) ?? snapshotOf(file)?.baselineRevision ?? files.get(path)!.revision;
-        return disk.revision === expected;
+        return disk.revision === (revisions?.get(path) ?? files.get(path)!.revision);
       }),
       ...[...absent].map(async (path) => {
         const file = { ...target, relativePath: path };
@@ -146,6 +144,14 @@ export async function prepareLatexDocument(
     ]);
     return checks.every(Boolean);
   };
+  // A build prepares the files as sampled, or not at all: when one moves, it stops.
+  const moved = () =>
+    blocked(
+      m(msg("The document changed while preparing it. Try again after finishing your edit.")),
+    );
+  // The revision each path was first sampled at, null when nothing was there, or the one this
+  // preparation's own save made. A later attempt that finds another stops.
+  const sampled = new Map<string, string | null>();
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const files = new Map<string, VisualProjectFile>();
@@ -207,6 +213,13 @@ export async function prepareLatexDocument(
         project = assemble();
       }
       const { document, context } = project;
+      for (const [path, revision] of [
+        ...[...files].map(([path, file]) => [path, file.revision] as const),
+        ...[...absent].map((path) => [path, null] as const),
+      ]) {
+        if (sampled.has(path) && sampled.get(path) !== revision) return moved();
+        sampled.set(path, revision);
+      }
       // Only the files the document proves it owns, and the open file, are saved here. Others
       // it reads, such as an include kept in place, are dependencies that must already be saved.
       const proved = new Set(latexProjectOwners(target.relativePath, project));
@@ -271,26 +284,31 @@ export async function prepareLatexDocument(
         return current !== null && current.draftSource !== file.contents;
       });
       if (finished) continue;
-      // Before anything is written: every file read is still what disk holds, and every path
+      // Before anything is written: every file sampled is still what disk holds, and every path
       // looked for is still not there. A read refused now stops here, not after a save.
-      if (!(await onDisk(paths, absent, files))) continue;
+      if (!(await onDisk(paths, absent, files))) return moved();
       let saved = true;
       for (const path of proved) {
         const file = { ...target, relativePath: path };
+        // A conflict stops the save: the draft was made against what was sampled.
         if (options.selected?.target.relativePath === path) {
-          if (!(await options.selected.flushNow())) saved = false;
+          if (!(await options.selected.flushNow({ stopOnConflict: true }))) saved = false;
           continue;
         }
         if (!registry.has(file) && !registry.isOpening(file)) continue;
         const lease = await registry.open(file);
         try {
-          if (!(await lease.flushNow())) saved = false;
+          if (!(await lease.flushNow({ stopOnConflict: true }))) saved = false;
         } finally {
           lease.release();
         }
       }
       if (!saved)
         return blocked(m(msg("Resolve the unsaved changes in this document before continuing.")));
+      for (const path of proved) {
+        const current = snapshotOf({ ...target, relativePath: path });
+        if (current) sampled.set(path, current.baselineRevision);
+      }
       if (inputs.pending(target, paths))
         return blocked(
           m(msg("Finish or resolve the pending text in this document before continuing.")),
@@ -314,9 +332,10 @@ export async function prepareLatexDocument(
         return pending === null || pending === files.get(path)!.contents;
       };
       if (![...paths].every((path) => fileMatches(path))) continue;
+      // Only a file this preparation saved moves from the revision sampled.
       const revisions = new Map<string, string>();
       for (const path of paths) {
-        const current = snapshotOf({ ...target, relativePath: path });
+        const current = proved.has(path) ? snapshotOf({ ...target, relativePath: path }) : null;
         revisions.set(path, current?.baselineRevision ?? files.get(path)!.revision);
       }
       const isCurrent = () =>
@@ -327,9 +346,7 @@ export async function prepareLatexDocument(
       if (isCurrent() && (await onDisk(paths, absent, files, revisions)) && isCurrent())
         return { ok: true, revisions, isCurrent };
     }
-    return blocked(
-      m(msg("The document changed while preparing it. Try again after finishing your edit.")),
-    );
+    return moved();
   } catch (error) {
     return blocked(
       error instanceof Error ? error.message : m(msg("Could not save the document's files.")),
