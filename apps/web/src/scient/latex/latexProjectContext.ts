@@ -1,3 +1,5 @@
+import type { ScientLatexIncludeCommands } from "@t3tools/contracts";
+import { latexRedefinesIncludes } from "@scientfactory/scient-document/latex";
 import { latexArgumentTest, latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
   assembleVisualProject,
@@ -517,13 +519,10 @@ export function visualProjectContext(
   const packageInputs = new Set<string>();
   const builtPackageInputs: string[][] = [];
   /**
-   * Read a local package, or a project file one reads, for what it does to inputs: a search
-   * path or a changed include command makes the project not plain. The files it reads itself
-   * are read the same way; a name outside the project is like an installed package's.
+   * Note the project files a local package reads itself, at any depth; a name outside the
+   * project is like an installed package's.
    */
   const inspect = (path: string) => {
-    const scan = assembleVisualProject(path, files, { locked: true });
-    if (scan.changesIncludes || scan.errors.length > 0) changesIncludes = true;
     const text = maskLatexSource(files.get(path)!.contents, { literals: true });
     for (const match of text.matchAll(PACKAGE_INPUT)) {
       // `\jobname` is the name of the file TeX runs.
@@ -615,15 +614,51 @@ export interface VisualProject {
   readonly context: VisualProjectContext;
 }
 
+export interface LatexProjectAssemblyOptions extends VisualProjectAssemblyOptions {
+  /**
+   * The workspace's answer: whether a TeX file of it changes an include command. Left out, the
+   * files given are the whole project.
+   */
+  readonly includeCommands?: ScientLatexIncludeCommands | undefined;
+}
+
+const redefining = new Map<string, boolean>();
+/** Whether `source` changes an include command, remembered for the texts last asked about. */
+function redefinesIncludes(source: string): boolean {
+  let known = redefining.get(source);
+  if (known === undefined) {
+    known = latexRedefinesIncludes(source);
+    if (redefining.size >= 512) redefining.delete(redefining.keys().next().value!);
+    redefining.set(source, known);
+  }
+  return known;
+}
+
+/**
+ * Whether no TeX file of the project changes an include command: none on disk, as the workspace
+ * answers, and none in the text read here, drafts included.
+ */
+function includesPlain(
+  files: ReadonlyMap<string, VisualProjectFile>,
+  includeCommands: ScientLatexIncludeCommands | undefined,
+): boolean {
+  if (includeCommands !== undefined && includeCommands !== "unchanged") return false;
+  for (const file of files.values())
+    if ((includeCommands === undefined && file.truncated) || redefinesIncludes(file.contents))
+      return false;
+  return true;
+}
+
 /**
  * Assemble a document with its project context. Includes are followed only in a plain project,
- * where no file read shows that how TeX finds inputs was changed; otherwise every include stays
- * in place, and the files the plain reading read are still read, so the answer holds.
+ * where no TeX file changes an include command and no file read closes a condition Visual did
+ * not see open; otherwise every include stays in place, and the files the plain reading read are
+ * still read, so the answer holds.
  */
 export function assembleLatexProject(
   root: string,
   files: ReadonlyMap<string, VisualProjectFile>,
-  options: VisualProjectAssemblyOptions = {},
+  options: LatexProjectAssemblyOptions = {},
 ): VisualProject {
   const context = {
     ...(options.absent ? { absent: options.absent } : {}),
@@ -637,6 +672,13 @@ export function assembleLatexProject(
     });
     return { document, context: visualProjectContext(root, document, files, context) };
   };
+  if (!includesPlain(files, options.includeCommands)) {
+    const locked = read(true);
+    return {
+      document: { ...locked.document, incomplete: true, changesIncludes: true },
+      context: locked.context,
+    };
+  }
   let plain = read(false);
   // A file a package also reads has two owners: its include stays in place.
   const named = new Set(plain.context.packageInputs);

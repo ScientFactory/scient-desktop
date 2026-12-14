@@ -9,6 +9,7 @@ import {
   type MarkdownPersistenceTarget,
 } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
+import type { ScientLatexIncludeCommands } from "@t3tools/contracts";
 import { type VisualProjectFile } from "./latexProjectVisual";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import { latexWithoutComments } from "./latexSourceSyntax";
@@ -65,6 +66,8 @@ interface PreparationOptions {
   }>;
   readonly pendingPaths?: (target: MarkdownPersistenceTarget) => readonly string[];
   readonly optimistic?: (target: MarkdownPersistenceTarget) => string | null;
+  /** Whether a TeX file of the workspace changes an include command; see `assembleLatexProject`. */
+  readonly includeCommands?: ScientLatexIncludeCommands;
 }
 
 export type LatexDocumentPreparation =
@@ -191,12 +194,17 @@ export async function prepareLatexDocument(
       };
       // One discovery, as Visual makes it: the document, its packages and its main document.
       await load(target.relativePath);
-      let project = assembleLatexProject(target.relativePath, files, { absent });
+      const assemble = () =>
+        assembleLatexProject(target.relativePath, files, {
+          absent,
+          includeCommands: options.includeCommands,
+        });
+      let project = assemble();
       while (project.document.missing.length > 0 || project.context.missing.length > 0) {
         await Promise.all(
           [...new Set([...project.document.missing, ...project.context.missing])].map(load),
         );
-        project = assembleLatexProject(target.relativePath, files, { absent });
+        project = assemble();
       }
       const { document, context } = project;
       // Only the files the document proves it owns, and the open file, are saved here. Others

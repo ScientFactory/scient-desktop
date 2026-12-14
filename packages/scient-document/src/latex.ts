@@ -480,3 +480,28 @@ export function latexOpensConditional(
   const text = own();
   return latexDocumentOwnNames(text).has(name) || newifNames(text).has(name);
 }
+
+// The include commands and the kernel's steps between them and the file TeX opens, `@` aside.
+const INCLUDE_COMMAND =
+  /^(?:i?input|include|subfile|subfileinclude|(?:sub)?import|(?:sub)?(?:input|include)from|InputIfFileExists|IfFileExists)$/u;
+// Commands that change a command named after them without defining it, a patch or a hook,
+// and the hooks around every file TeX reads.
+const CHANGERS =
+  /\\(?:x?(?:patch|preto|appto)cmd|robustify)\s*\*?\s*\{?\s*\\([A-Za-z@]+)|\\AddToHook\s*\{\s*(?:cmd\/([A-Za-z@]+)|file|include)/gu;
+
+/**
+ * Whether `source` redefines, patches, lets or hooks an include command, or hooks every file
+ * TeX reads, anywhere its text stands: at the top level, in another definition's body, in a
+ * condition. Comments aside; verbatim text counts, since a file may write it out and load it.
+ */
+export function latexRedefinesIncludes(source: string): boolean {
+  const masked = maskLatexSource(source);
+  const include = (name: string) => INCLUDE_COMMAND.test(name.replaceAll("@", ""));
+  return (
+    latexDefinitionSites(masked).some((site) => include(site.name)) ||
+    Array.from(masked.matchAll(CHANGERS)).some((match) => {
+      const name = match[1] ?? match[2];
+      return name === undefined || include(name);
+    })
+  );
+}

@@ -234,7 +234,8 @@ describe("document preparation without a mounted Visual editor", () => {
   });
 
   it("refuses while an input it does not follow has unsaved text", async () => {
-    // The review's probes: a loop body, a package's own input, and a custom search path.
+    // The review's probes: a loop body, a package's own input, and a custom search path where
+    // the literal name is not there.
     for (const [root, extra, pending] of [
       ["\\loop\\input{a}\\iffalse\\repeat", { "a.tex": "Old" }, "a.tex"],
       [

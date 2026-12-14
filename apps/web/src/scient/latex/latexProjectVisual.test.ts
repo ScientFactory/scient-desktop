@@ -17,6 +17,7 @@ import {
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
+import { latexRedefinesIncludes } from "@scientfactory/scient-document/latex";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 
 const nativeFile = (contents: string, documentId: string, editVersion = 0): VisualProjectFile => ({
@@ -1024,11 +1025,16 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("keeps an include in place where its lookup is not the one Visual knows", () => {
-    const opened = (entries: Record<string, string>, unreadable: readonly string[] = []) => {
+    const opened = (
+      entries: Record<string, string>,
+      unreadable: readonly string[] = [],
+      includeCommands?: "unknown",
+    ) => {
       const map = files({ "a.tex": "Start.\n", ...entries });
       return assembleLatexProject("main.tex", map, {
         absent: absentUnless(map),
         unreadable: new Set(unreadable),
+        includeCommands,
       }).document;
     };
     const locked = (assembled: ReturnType<typeof opened>, command: string) => {
@@ -1049,8 +1055,9 @@ describe("include resolution as TeX reads it", () => {
       }),
       '\\input "a" ',
     );
-    // A search path Visual does not apply, set in the document or a package, or possibly set
-    // by a package it may not read.
+    // A search path, set in the document or a package: TeX tries the literal name first, so
+    // the file beside the root is read and its namesake on the path never is. A package the
+    // workspace could not read leaves the include commands unknown.
     const searched = (preamble: string, extra: Record<string, string> = {}, denied = false) =>
       opened(
         {
@@ -1059,6 +1066,7 @@ describe("include resolution as TeX reads it", () => {
           ...extra,
         },
         denied ? ["notes.sty"] : [],
+        denied ? "unknown" : undefined,
       );
     for (const assembled of [
       searched("\\makeatletter\\def\\input@path{{shared/}}\\makeatother"),
@@ -1067,11 +1075,11 @@ describe("include resolution as TeX reads it", () => {
         "notes.sty": "\\RequirePackage{paths}\n",
         "paths.sty": "\\def\\input@path{{shared/}}\n",
       }),
-      searched("\\usepackage{notes}", {}, true),
     ]) {
-      locked(assembled, "\\input{a}");
+      expect(assembled.source).toContain("Start.");
       expect(assembled.source).not.toContain("Shared.");
     }
+    locked(searched("\\usepackage{notes}", {}, true), "\\input{a}");
     // Any `\if…`, a flag a package declares, a macro that may take its branches as arguments
     // or an argument test the document declares: what it covers, up to its `\fi` or else the
     // end of the file, is not proved.
@@ -1124,11 +1132,17 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("locks the includes of a project that may read them otherwise: the re-check's probes", () => {
-    const opened = (root: string, entries: Record<string, string>, unreadable: string[] = []) => {
+    const opened = (
+      root: string,
+      entries: Record<string, string>,
+      unreadable: string[] = [],
+      includeCommands?: "unknown",
+    ) => {
       const map = files({ "a.tex": "Wrong.\n", "shared/a.tex": "Right.\n", ...entries });
       return assembleLatexProject(root, map, {
         absent: absentUnless(map),
         unreadable: new Set(unreadable),
+        includeCommands,
       }).document;
     };
     const article = (preamble: string, body: string) =>
@@ -1139,8 +1153,9 @@ describe("include resolution as TeX reads it", () => {
       expect(assembled.incomplete).toBe(true);
     };
     const imported = { "x/b.tex": "\\input{a}\n" };
-    // 1. A search path set by a package Visual may not read, by a macro, or by the main
-    // document of a subfile opened on its own.
+    // 1. A package the workspace could not read leaves the include commands unknown. A search
+    // path set by a macro, or by the main document of a subfile opened on its own, changes no
+    // literal name TeX finds: the file beside the root is read, never the one on the path.
     locked(
       opened(
         "main.tex",
@@ -1150,9 +1165,10 @@ describe("include resolution as TeX reads it", () => {
           ...imported,
         },
         ["notes.sty"],
+        "unknown",
       ),
     );
-    locked(
+    for (const searched of [
       opened("main.tex", {
         "main.tex": article(
           "\\usepackage{import}\\makeatletter\\newcommand{\\findchapters}{\\def\\input@path{{shared/}}}\\makeatother\\findchapters",
@@ -1160,15 +1176,16 @@ describe("include resolution as TeX reads it", () => {
         ),
         ...imported,
       }),
-    );
-    locked(
       opened("part.tex", {
         "main.tex": article("\\usepackage{subfiles}\\usepackage{notes}", "\\subfile{part}"),
         "notes.sty": "\\def\\input@path{{shared/}}\n",
         "part.tex":
           "\\documentclass[main]{subfiles}\n\\begin{document}\n\\input{a}\n\\end{document}",
       }),
-    );
+    ]) {
+      expect(searched.source).toContain("Wrong.");
+      expect(searched.source).not.toContain("Right.");
+    }
     // 2. A condition is read by what TeX does, not by its name: a flag a package declares, one
     // the root declares, and a name let to one, with a brace group after it or not.
     for (const [preamble, open] of [
@@ -1183,19 +1200,20 @@ describe("include resolution as TeX reads it", () => {
             "flags.sty": "\\newif\\ifblank\n",
           }),
         );
-    // 3. A package that replaces \input or \include, or a class that sets the search path.
+    // 3. A package that replaces \input or \include. A class that sets the search path changes
+    // no literal name TeX finds.
     // (`\includeonly` only chooses what is printed: the file `\include` names is the same.)
     for (const [preamble, body, notes] of [
       ["\\usepackage{notes}", "\\input{a}", "\\renewcommand{\\input}[1]{}\n"],
       ["\\usepackage{notes}", "\\include{a}", "\\renewcommand{\\include}[1]{\\input{shared/#1}}\n"],
     ] as const)
       locked(opened("main.tex", { "main.tex": article(preamble, body), "notes.sty": notes }));
-    locked(
+    expect(
       opened("main.tex", {
         "main.tex": article("", "\\input{a}").replace("{article}", "{thesis}"),
         "thesis.cls": "\\LoadClass{article}\n\\def\\input@path{{shared/}}\n",
-      }),
-    );
+      }).source,
+    ).toContain("Wrong.");
     // An include kept in place whose file may change what later ones read keeps them in place:
     // one with an unknown input of its own, one it may not read, one that changes \input.
     for (const [inner, unreadable] of [
@@ -1713,5 +1731,85 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.incomplete).toBe(false);
     expect(assembled.source).toContain("Part 599.");
     expect(assembled.source).toContain("Part 7.\n\\input{main}\n");
+  });
+});
+
+describe("a project's includes, found as Visual asks for them", () => {
+  const article = (preamble: string, body: string) =>
+    `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  /** The workspace's answer for these files, as the server's scan gives it. */
+  const answer = (all: Record<string, string>) =>
+    Object.values(all).some(latexRedefinesIncludes) ? ("changed" as const) : ("unchanged" as const);
+  /** The request loop Visual runs: the root alone, then each batch it asks for answered. */
+  const discover = (all: Record<string, string>, root = "main.tex") => {
+    const map = new Map<string, VisualProjectFile>([[root, nativeFile(all[root]!, root)]]);
+    const absent = new Set<string>();
+    const includeCommands = answer(all);
+    for (let round = 0; round < 64; round++) {
+      const project = assembleLatexProject(root, map, { absent, includeCommands });
+      const asked = [...project.document.missing, ...project.context.missing];
+      if (asked.length === 0) return project;
+      for (const path of asked)
+        if (all[path] === undefined) absent.add(path);
+        else map.set(path, nativeFile(all[path], path));
+    }
+    throw new Error("Discovery did not settle");
+  };
+
+  it("keeps every include in source when a project file changes an include command", () => {
+    // The re-check's probes: a package loaded from a preamble input that replaces \input, the
+    // same replacement in a package a file read by a package loads, one a setup macro hides,
+    // and a file no document loads.
+    for (const all of [
+      {
+        "main.tex": article("\\iftrue\\input{config}\\fi", "\\input{a}"),
+        "config.tex": "\\usepackage{notes}\n",
+        "notes.sty": "\\renewcommand{\\input}[1]{}\n",
+      },
+      {
+        "main.tex": article("\\usepackage{notes}", "\\input{a}"),
+        "notes.sty": "\\input{auxiliary}\n",
+        "auxiliary.tex": "\\RequirePackage{extra}\n",
+        "extra.sty": "\\renewcommand{\\input}[1]{}\n",
+      },
+      {
+        "main.tex": article("\\usepackage{notes}", "\\input{a}"),
+        "notes.sty": "\\newcommand{\\setup}{\\renewcommand{\\input}[1]{}}\\setup\n",
+      },
+      {
+        "main.tex": article("", "\\input{a}"),
+        "unused/old.tex": "\\renewcommand{\\input}[1]{}\n",
+      },
+    ] as Record<string, string>[]) {
+      const project = discover({ ...all, "a.tex": "Chapter.\n" });
+      expect(project.document.source).toContain("\\input{a}");
+      expect(project.document.source).not.toContain("Chapter.");
+      expect(latexProjectOwners("main.tex", project)).not.toContain("a.tex");
+    }
+  });
+
+  it("reads a redefinition wherever it stands, and nothing else as one", () => {
+    for (const changed of [
+      "\\renewcommand{\\input}[1]{}",
+      "\\newcommand{\\setup}{\\renewcommand*\\include[1]{}}",
+      "\\iffalse\\def\\input#1{}\\fi",
+      "\\let\\input\\relax",
+      "\\makeatletter\\let\\@iinput\\@gobble",
+      "\\expandafter\\def\\csname input\\endcsname#1{}",
+      "\\csdef{subfile}#1{}",
+      "\\patchcmd{\\import}{a}{b}{}{}",
+      "\\RenewDocumentCommand{\\InputIfFileExists}{mmm}{}",
+      "\\AddToHook{file/before}{\\relax}",
+      "\\AddToHook{cmd/include/before}{}",
+    ])
+      expect(latexRedefinesIncludes(changed)).toBe(true);
+    for (const plain of [
+      "\\let\\oldinput\\input",
+      "% \\renewcommand{\\input}[1]{}",
+      "\\def\\input@path{{chapters/}}",
+      "\\newcommand{\\inputfile}[1]{\\input{#1}}",
+      "\\AddToHook{begindocument}{\\relax}",
+    ])
+      expect(latexRedefinesIncludes(plain)).toBe(false);
   });
 });

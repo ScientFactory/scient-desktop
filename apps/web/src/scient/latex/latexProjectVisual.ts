@@ -49,9 +49,8 @@ export interface VisualProjectDocument {
    */
   incomplete: boolean;
   /**
-   * A file read shows a sign that how TeX finds inputs was changed: a search path, a stray
-   * `\fi`, or a command that redefines, patches or aliases an include. No include of the project
-   * is then proved.
+   * A file read closes a condition Visual did not see open: a stray `\fi`, or a name let to
+   * one. No include of the project is then proved.
    */
   changesIncludes: boolean;
   /**
@@ -96,7 +95,7 @@ const DEPTH_LIMIT = 32;
 const READ_LIMIT = 1024;
 const BATCH_LIMIT = 64;
 const INCLUDE_PATTERN =
-  /\\(?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom)(?![A-Za-z])/u;
+  /\\(?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom)(?![A-Za-z@])/u;
 const INCLUDE_COMMANDS = new Set([
   "input",
   "include",
@@ -109,23 +108,6 @@ const INCLUDE_COMMANDS = new Set([
   "includefrom",
   "subincludefrom",
 ]);
-// The include commands and the kernel's steps between them and the file TeX opens.
-const INCLUDE_MACHINERY = [
-  ...INCLUDE_COMMANDS,
-  "InputIfFileExists",
-  "IfFileExists",
-  "@input",
-  "@iinput",
-  "@@input",
-  "@input@",
-  "@include",
-];
-const MACHINERY = new Set(INCLUDE_MACHINERY);
-// Text that changes how includes are read without naming a command a definition changes.
-const REWIRING = new RegExp(
-  String.raw`input@path|\\csname\s*(?:${INCLUDE_MACHINERY.join("|")})\s*\\endcsname|\\AddToHook\s*\{\s*(?:file|include|cmd/(?:${INCLUDE_MACHINERY.join("|")}))`,
-  "u",
-);
 // Inputs Visual does not follow: what they read is not known here.
 const UNFOLLOWED = /\\(?:InputIfFileExists|@@?input|@iinput|@input@)(?![A-Za-z@])/u;
 const DEFINITION_COMMANDS = new Set([
@@ -139,26 +121,8 @@ const DEFINITION_COMMANDS = new Set([
   "xdef",
   "let",
 ]);
-// Commands that change a command named after them: a patch, a copy or a new definition.
-const PATCHES = new Set([
-  "patchcmd",
-  "pretocmd",
-  "apptocmd",
-  "xpatchcmd",
-  "xpretocmd",
-  "xapptocmd",
-  "robustify",
-  "NewCommandCopy",
-  "RenewCommandCopy",
-  "DeclareCommandCopy",
-  "NewDocumentCommand",
-  "RenewDocumentCommand",
-  "ProvideDocumentCommand",
-  "DeclareDocumentCommand",
-]);
 const INSPECTED = new Set([
   ...DEFINITION_COMMANDS,
-  ...PATCHES,
   "newif",
   "loop",
   "fi",
@@ -229,9 +193,8 @@ function groupEnd(source: string, from: number): number | null {
 
 /**
  * Assemble a root and the files it reads, with a source map to each file. An include is
- * followed only when plain reading proves its file: a literal path, a known lookup, no condition
- * around it, no text Visual did not read before it, and one existing candidate. Any other stays
- * in place as its parent's locked source.
+ * followed only when plain reading proves its file: one existing literal candidate, no condition
+ * around it, no unread text before it. Any other stays in place as its parent's locked source.
  */
 export function assembleVisualProject(
   root: string,
@@ -396,7 +359,6 @@ export function assembleVisualProject(
       return;
     }
     const clean = maskLatexSource(source, { literals: true, opaqueEnvironments: ["comment"] });
-    if (REWIRING.test(clean)) result.changesIncludes = true;
     if (UNFOLLOWED.test(clean)) result.incomplete = unread = true;
     let start = 0,
       end = source.length;
@@ -458,11 +420,6 @@ export function assembleVisualProject(
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
-      if (PATCHES.has(name)) {
-        const patched = /^\s*\*?\s*\{?\s*\\([A-Za-z@]+)/u.exec(rest);
-        if (patched && MACHINERY.has(patched[1]!)) result.changesIncludes = true;
-        continue;
-      }
       if (latexOpensConditional(name, source, after, own)) {
         conditions.push(name === "iffalse" ? "skip" : name === "iftrue" ? "read" : "unknown");
         continue;
@@ -500,7 +457,7 @@ export function assembleVisualProject(
         break;
       }
       if (!INCLUDE_COMMANDS.has(name)) continue;
-      // `\input@path`, read with `@` as a letter: a sign found above.
+      // `\input@path`, read with `@` as a letter, is not an include.
       if (name === "input" && rest.startsWith("@")) continue;
       // A branch TeX skips for certain reads nothing.
       if (skipped) continue;
@@ -586,7 +543,11 @@ export function assembleVisualProject(
         settle(found, [...stack, path]);
         continue;
       }
-      if (found.length === 0) continue;
+      if (found.length === 0) {
+        // Not there: TeX looks on the search path a project file may set, which Visual does not.
+        if (/input@path/u.test(own())) result.incomplete = true;
+        continue;
+      }
       const targetPath = found[0]!;
       const included = files.get(targetPath);
       if (!included) {
@@ -637,17 +598,15 @@ export function assembleVisualProject(
   };
   /**
    * Skip a definition starting after its command and return where it ends: its body is not
-   * read where it stands. One that changes an include command, or makes a name close a
-   * condition, changes how includes are read; one that includes files when used reads text
-   * Visual does not know.
+   * read where it stands. One that makes a name close a condition changes how includes are
+   * read; one that includes files when used reads text Visual does not know.
    */
   const definition = (command: string, clean: string, after: number, end: number): number => {
     const rest = clean.slice(after, Math.min(end, after + 65536));
     if (command === "let") {
       const assignment = /^\s*\\([A-Za-z@]+)\s*=?\s*(?:\\([A-Za-z@]+|[^\r\n])|[^\s])/u.exec(rest);
       if (!assignment) return after;
-      if (MACHINERY.has(assignment[1]!) || /^(?:fi|else|or)$/u.test(assignment[2] ?? ""))
-        result.changesIncludes = true;
+      if (/^(?:fi|else|or)$/u.test(assignment[2] ?? "")) result.changesIncludes = true;
       return after + assignment[0].length;
     }
     const latex = !/^[gex]?def$/u.test(command);
@@ -657,7 +616,6 @@ export function assembleVisualProject(
         )
       : /^\s*\\([A-Za-z@]+)([^{]*)/u.exec(rest);
     if (!head) return after;
-    if (MACHINERY.has((head[1] ?? head[2])!)) result.changesIncludes = true;
     const bodyFrom = after + head[0].length;
     const bodyEnd = groupEnd(clean, bodyFrom);
     if (bodyEnd === null) return bodyFrom;

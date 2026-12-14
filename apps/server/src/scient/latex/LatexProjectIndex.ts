@@ -5,6 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type {
+  ScientLatexIncludeCommands,
   ScientLatexResolveRequest,
   ScientLatexResolveResult,
   ScientLatexResolutionIncompleteReason,
@@ -12,7 +13,10 @@ import type {
   ScientLatexRootEvidenceKind,
 } from "@t3tools/contracts";
 
-import { latexOpensConditional } from "@scientfactory/scient-document/latex";
+import {
+  latexOpensConditional,
+  latexRedefinesIncludes,
+} from "@scientfactory/scient-document/latex";
 
 import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
 
@@ -24,6 +28,8 @@ const MAX_DIRECTORY_DEPTH = 32;
 const MAX_CANDIDATES = 64;
 const MAX_DEPENDENCY_DIRECTIVES_PER_SOURCE = 10_000;
 const MAX_GRAPH_STEPS = 100_000;
+// TeX files a document may load besides its sources: packages, classes and their parts.
+const TEX_FILE = /\.(?:sty|cls|def|cfg|clo)$/iu;
 
 const IGNORED_DIRECTORIES = new Set([
   ".git",
@@ -63,6 +69,7 @@ interface IndexedLatexSource {
   readonly incompleteReasons: ReadonlySet<ScientLatexResolutionIncompleteReason>;
   readonly visibleSource: string;
   readonly sha256: string;
+  readonly redefinesIncludes: boolean;
 }
 
 interface ProjectIndex {
@@ -70,6 +77,7 @@ interface ProjectIndex {
   readonly generation: string;
   readonly skippedSymlinkPaths: ReadonlySet<string>;
   readonly incompleteReasons: ReadonlySet<ScientLatexResolutionIncompleteReason>;
+  readonly includeCommands: ScientLatexIncludeCommands;
 }
 
 function toPosix(value: string): string {
@@ -302,37 +310,54 @@ function indexedSource(relativePath: string, contents: string): IndexedLatexSour
     incompleteReasons: parsed.incompleteReasons,
     visibleSource: parsed.visibleSource,
     sha256: NodeCrypto.createHash("sha256").update(contents).digest("hex"),
+    redefinesIncludes: latexRedefinesIncludes(contents),
   };
 }
 
-/** Reads sources under the index's per-file and aggregate byte limits, never through a link. */
+/**
+ * Reads sources under the index's per-file and aggregate byte limits, never through a link. A
+ * package, class or other TeX file is read under limits of its own, only for whether it changes
+ * an include command; one it cannot read whole leaves that unknown.
+ */
 function createLatexSourceReader() {
   const sources = new Map<string, IndexedLatexSource>();
   const incompleteReasons = new Set<ScientLatexResolutionIncompleteReason>();
   const state = { stopped: false };
-  let totalBytes = 0;
+  const includes = { changed: false, unknown: false, files: 0 };
+  const sourceBudget = { bytes: 0 };
+  const packageBudget = { bytes: 0 };
 
-  const add = async (absolutePath: string, relativePath: string): Promise<void> => {
+  const add = async (absolutePath: string, relativePath: string, other = false): Promise<void> => {
     if (sources.has(relativePath)) return;
+    const budget = other ? packageBudget : sourceBudget;
+    const fail = (reason: ScientLatexResolutionIncompleteReason, stop = false) => {
+      includes.unknown = true;
+      if (other) return;
+      incompleteReasons.add(reason);
+      if (stop) state.stopped = true;
+    };
+    if (other && ++includes.files > MAX_INDEX_FILES) {
+      includes.unknown = true;
+      return;
+    }
     let info: Awaited<ReturnType<typeof NodeFSP.lstat>>;
     try {
       info = await NodeFSP.lstat(absolutePath);
     } catch {
-      incompleteReasons.add("unreadable-file");
+      fail("unreadable-file");
       return;
     }
     if (info.isSymbolicLink()) {
-      incompleteReasons.add("unreadable-file");
+      fail("unreadable-file");
       return;
     }
     if (!info.isFile()) return;
     if (info.size > MAX_SOURCE_BYTES) {
-      incompleteReasons.add("file-too-large");
+      fail("file-too-large");
       return;
     }
-    if (info.size > MAX_TOTAL_SOURCE_BYTES - totalBytes) {
-      incompleteReasons.add("scan-limit");
-      state.stopped = true;
+    if (info.size > MAX_TOTAL_SOURCE_BYTES - budget.bytes) {
+      fail("scan-limit", true);
       return;
     }
     let contents: string;
@@ -348,7 +373,7 @@ function createLatexSourceReader() {
           bytesRead += result.bytesRead;
         }
         if (bytesRead > MAX_SOURCE_BYTES) {
-          incompleteReasons.add("file-too-large");
+          fail("file-too-large");
           return;
         }
         const currentInfo = await file.stat();
@@ -360,7 +385,7 @@ function createLatexSourceReader() {
           currentInfo.ctimeMs !== info.ctimeMs ||
           bytesRead !== info.size
         ) {
-          incompleteReasons.add("unreadable-file");
+          fail("unreadable-file");
           return;
         }
         sourceByteLength = bytesRead;
@@ -369,19 +394,24 @@ function createLatexSourceReader() {
         await file.close();
       }
     } catch {
-      incompleteReasons.add("unreadable-file");
+      fail("unreadable-file");
       return;
     }
-    totalBytes += sourceByteLength;
-    if (totalBytes > MAX_TOTAL_SOURCE_BYTES) {
-      incompleteReasons.add("scan-limit");
-      state.stopped = true;
+    budget.bytes += sourceByteLength;
+    if (budget.bytes > MAX_TOTAL_SOURCE_BYTES) {
+      fail("scan-limit", true);
       return;
     }
-    sources.set(relativePath, indexedSource(relativePath, contents));
+    if (other) {
+      if (latexRedefinesIncludes(contents)) includes.changed = true;
+      return;
+    }
+    const source = indexedSource(relativePath, contents);
+    if (source.redefinesIncludes) includes.changed = true;
+    sources.set(relativePath, source);
   };
 
-  return { sources, incompleteReasons, state, add };
+  return { sources, incompleteReasons, state, includes, add };
 }
 
 async function buildProjectIndex(
@@ -436,6 +466,8 @@ async function buildProjectIndex(
         if (entry.isSymbolicLink()) {
           const relativePath = workspaceRelative(workspaceRoot, absolutePath);
           if (relativePath !== null) skippedSymlinkPaths.add(relativePath);
+          if (isLatexSourcePath(entry.name) || TEX_FILE.test(entry.name))
+            reader.includes.unknown = true;
           continue;
         }
         if (entry.isDirectory()) {
@@ -445,6 +477,10 @@ async function buildProjectIndex(
         }
         if (!entry.isFile()) continue;
         const relativePath = workspaceRelative(workspaceRoot, absolutePath);
+        if (relativePath !== null && TEX_FILE.test(relativePath)) {
+          await addSource(absolutePath, relativePath, true);
+          continue;
+        }
         if (relativePath === null || !isLatexSourcePath(relativePath)) continue;
         fileCount += 1;
         await addSource(absolutePath, relativePath);
@@ -461,11 +497,18 @@ async function buildProjectIndex(
   )) {
     generation.update(source.relativePath).update("\0").update(source.sha256).update("\0");
   }
+  const { includes } = reader;
   return {
     sources,
     generation: generation.digest("hex").slice(0, 32),
     skippedSymlinkPaths,
     incompleteReasons,
+    // Whether any TeX file of the workspace changes an include command, wherever it stands.
+    includeCommands: includes.changed
+      ? "changed"
+      : includes.unknown || state.stopped || incompleteReasons.has("unreadable-file")
+        ? "unknown"
+        : "unchanged",
   };
 }
 
@@ -739,6 +782,7 @@ export async function resolveLatexDocument(
     indexGeneration: index.generation,
     complete,
     incompleteReasons: [...incompleteReasons],
+    includeCommands: index.includeCommands,
   });
 
   const contextPath = input.contextRootRelativePath;
