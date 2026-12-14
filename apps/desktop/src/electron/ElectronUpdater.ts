@@ -220,6 +220,8 @@ export class ElectronUpdater extends Context.Service<
     readonly prepareUpdate: (
       expectedVersion: string,
     ) => Effect.Effect<void, ElectronUpdaterPrepareUpdateError>;
+    // SCIENT-FORK: only record a Quit handoff after the matching native event.
+    readonly readyNativeVersion: Effect.Effect<string | null>;
     readonly authorizedNativeVersion: Effect.Effect<string | null>;
     readonly quitAndInstall: (options: {
       readonly expectedVersion: string;
@@ -328,6 +330,11 @@ export const make = ElectronUpdater.of({
         }),
     });
   }),
+  // SCIENT-FORK:START — readiness requires the matching native receipt.
+  readyNativeVersion: Effect.sync(() =>
+    autoUpdater instanceof MacUpdater ? getMacPreparation().readyVersion : null,
+  ),
+  // SCIENT-FORK:END
   authorizedNativeVersion: Effect.sync(() =>
     autoUpdater instanceof MacUpdater ? getMacPreparation().authorizedVersion : null,
   ),

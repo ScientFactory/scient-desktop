@@ -37,6 +37,7 @@ export interface UpdatesHarnessOptions {
   readonly prepareUpdate?: (
     expectedVersion: string,
   ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterPrepareUpdateError>;
+  readonly readyNativeVersion?: Effect.Effect<string | null>;
   readonly authorizedNativeVersion?: Effect.Effect<string | null>;
   readonly saveBeforeInstall?: Effect.Effect<boolean>;
   readonly lockBeforeInstall?: Effect.Effect<boolean>;
@@ -53,6 +54,7 @@ export interface UpdatesHarnessOptions {
   readonly extractedAppImage?: boolean;
   // SCIENT-FORK: synthetic idle activity.
   readonly idleSeconds?: () => number;
+  readonly idleState?: () => ElectronPowerMonitor.ElectronIdleState;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -157,6 +159,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
     prepareUpdate: (version) => options.prepareUpdate?.(version) ?? Effect.void,
+    readyNativeVersion: options.readyNativeVersion ?? Effect.succeed(null),
     authorizedNativeVersion: options.authorizedNativeVersion ?? Effect.succeed(null),
     // SCIENT-FORK:START — verify the native relaunch flag.
     quitAndInstall: ({ isForceRunAfter }) =>
@@ -182,8 +185,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     // SCIENT-FORK:START — synthetic idle activity.
     getSystemIdleTime: Effect.sync(() => options.idleSeconds?.() ?? 0),
     getSystemIdleState: (seconds) =>
-      Effect.sync(() =>
-        (options.idleSeconds?.() ?? 0) >= seconds ? ("idle" as const) : ("active" as const),
+      Effect.sync(
+        () =>
+          options.idleState?.() ??
+          ((options.idleSeconds?.() ?? 0) >= seconds ? ("idle" as const) : ("active" as const)),
       ),
     // SCIENT-FORK:END
     onSimpleEvent: (eventName, listener) =>

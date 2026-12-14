@@ -161,14 +161,29 @@ function quitPrompt(count: number | null): { message: string; detail: string } |
  * the backends; otherwise Quit uses the count the app `reported`, as upstream Scient does.
  */
 export async function confirmQuitStopsRunningWork(
-  source: "reported" | "read",
+  source: "reported" | "read" | "update" | "unsaved",
+  platform?: NodeJS.Platform,
 ): Promise<"none" | "confirmed" | "cancelled"> {
-  const prompt = quitPrompt(source === "read" ? await readAtQuit() : reportedWork);
+  const prompt =
+    source === "unsaved"
+      ? {
+          message: "Quit without confirming all changes were saved?",
+          detail:
+            "A workspace did not confirm its save. Quitting now could lose changes and stop running jobs." +
+            (platform === "darwin" ? " A prepared update may also install." : ""),
+        }
+      : source === "update"
+        ? {
+            message: "Stop any running work and quit?",
+            detail:
+              "Scient could not confirm it was safe to update. Quitting stops running work and may install a prepared update.",
+          }
+        : quitPrompt(source === "read" ? await readAtQuit() : reportedWork);
   if (prompt === null) return "none";
   const { response } = await Electron.dialog.showMessageBox({
     type: "warning",
     ...prompt,
-    buttons: ["Stop and quit", "Keep running"],
+    buttons: [source === "unsaved" ? "Quit anyway" : "Stop and quit", "Keep running"],
     defaultId: 1,
     cancelId: 1,
   });

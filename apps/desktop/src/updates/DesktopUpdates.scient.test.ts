@@ -1024,3 +1024,41 @@ it.effect.each([1, 2])(
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   },
 );
+
+it.effect.each(["pending", "native-error"] as const)(
+  "Quit records no speculative handoff for %s",
+  (scenario) => {
+    const { harness, outcomes, layer } = recordingHarness({
+      prepareUpdate: () =>
+        scenario === "pending"
+          ? Effect.never
+          : Effect.fail(
+              new ElectronUpdater.ElectronUpdaterPrepareUpdateError({
+                channel: null,
+                cause: new Error("native error"),
+              }),
+            ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        const install = yield* updates
+          .installPrepared("1.2.4", {
+            automatic: { reason: "quit", safe: Effect.succeed(true) },
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("6 seconds");
+        assert.isFalse((yield* Fiber.join(install)).failed);
+        assert.deepEqual(
+          outcomes("install").map((event) => event.outcome),
+          scenario === "pending" ? [] : ["failed"],
+        );
+        assert.equal(harness.installRecords.size, 0);
+      }),
+    ).pipe(Effect.provide(layer));
+  },
+);

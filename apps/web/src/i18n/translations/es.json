@@ -22920,7 +22920,7 @@
   "c0e24f83184f1b3d": "date and time",
   "ffc41ddce3cdd9e0": "text",
   "d2daeed56702c46c": "other",
-  "35ef31703efe47c8": "Scient instala las actualizaciones descargadas al salir o se reinicia tras 30 minutos de inactividad, una vez guardado tu trabajo.",
+  "d95a6f2d7e5a1c2b": "Scient instala las actualizaciones descargadas al salir o se reinicia tras 30 minutos de inactividad, una vez guardado tu trabajo. En macOS, una actualización que ya se haya preparado se instalará la próxima vez que salgas, aunque desactives esta opción.",
   "48284f1a2e5c7b8b": "No se pudo guardar la configuración de actualización.",
   "8b5ff6866970281a": "Actualizar Scient",
   "639e05a8b8118e2c": "Hay otras actualizaciones disponibles",
