@@ -29,6 +29,7 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
@@ -295,6 +296,15 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+/**
+ * The thread and request message an agent scheduled a task from. Server-only: clients cannot set
+ * it, and it stays when the user rebinds the task's thread.
+ */
+export interface ScheduledTaskOrigin {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+}
+
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
@@ -307,6 +317,8 @@ export class ScheduledTaskService extends Context.Service<
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
+      /** Recorded only when the task is first created; later saves keep the stored one. */
+      origin?: ScheduledTaskOrigin,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
@@ -758,6 +770,7 @@ export const layer = Layer.effect(
         readonly secret: string | null;
         readonly secretChanged: boolean;
       },
+      origin: ScheduledTaskOrigin | undefined,
     ) =>
       sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
@@ -784,7 +797,9 @@ export const layer = Layer.effect(
           run_count,
           gate_script,
           webhook_token,
-          webhook_secret
+          webhook_secret,
+          origin_thread_id,
+          origin_message_id
         )
         SELECT
           ${task.id},
@@ -810,7 +825,9 @@ export const layer = Layer.effect(
           ${task.runCount},
           ${task.gateScript ?? null},
           ${webhook.token},
-          ${webhook.secret}
+          ${webhook.secret},
+          ${origin?.threadId ?? null},
+          ${origin?.messageId ?? null}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -1200,12 +1217,12 @@ export const layer = Layer.effect(
             : null;
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
-      const shell = (yield* HostProcess.isWindows)
-        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
-        : { command: "/bin/sh", args: ["-c", script] };
+      const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
       const runIn = (folder: string) =>
         processRunner.value.run({
-          ...shell,
+          command: shell,
+          args: [script],
+          shell: true,
           cwd: folder,
           timeout: GATE_TIMEOUT,
           timeoutBehavior: "timedOutResult",
@@ -1640,6 +1657,7 @@ export const layer = Layer.effect(
         WHERE task_id = ${task.id}
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
+          AND updated_at = ${task.updatedAt}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -1651,9 +1669,9 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        const now = yield* localNow;
-        const nowMs = DateTime.toEpochMillis(now);
+        const nowMs = yield* Clock.currentTimeMillis;
         if (yield* dueTasks.isIdle(nowMs)) return;
+        const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const readVersion = yield* dueTasks.version;
         const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
@@ -1736,8 +1754,9 @@ export const layer = Layer.effect(
                 DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
-              // A one-time run, or a still-due fixed-time slot inside its grace period, commits
-              // its dispatch with an accepted receipt; without one, run it again.
+              // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+              // run that was due when it started (not a Run now ahead of it) commits its dispatch
+              // with an accepted receipt; without one, run it again.
               const retryAt =
                 next === null && task.enabled && task.schedule.type === "once"
                   ? DateTime.make(task.schedule.runAt)
@@ -1747,7 +1766,14 @@ export const layer = Layer.effect(
                       Option.isSome(scheduledNext) &&
                       DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
                     ? Option.some(slot)
-                    : Option.none();
+                    : task.enabled &&
+                        task.schedule.type === "interval" &&
+                        Option.isSome(startedAt) &&
+                        Option.isSome(scheduledNext) &&
+                        DateTime.toEpochMillis(scheduledNext.value) <=
+                          DateTime.toEpochMillis(startedAt.value)
+                      ? scheduledNext
+                      : Option.none();
               const retry =
                 Option.isSome(retryAt) &&
                 Option.isSome(startedAt) &&
@@ -1883,7 +1909,7 @@ export const layer = Layer.effect(
 
     const upsertNow: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input) {
+    )(function* (input, origin) {
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -2058,17 +2084,18 @@ export const layer = Layer.effect(
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
+        origin,
       );
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
     // SCIENT-FORK:START — Scient Accounts: a trigger edit and a pin of the same task never cross.
-    const upsert: ScheduledTaskService["Service"]["upsert"] = (input) => {
+    const upsert: ScheduledTaskService["Service"]["upsert"] = (input, origin) => {
       const id =
         input.id ?? (input.commandId ? scheduledTaskIdForCommand(input.commandId) : undefined);
       return id !== undefined && Option.isSome(runGate) && runGate.value.withTaskEdit !== undefined
-        ? runGate.value.withTaskEdit(id, upsertNow(input))
-        : upsertNow(input);
+        ? runGate.value.withTaskEdit(id, upsertNow(input, origin))
+        : upsertNow(input, origin);
     };
     // SCIENT-FORK:END
 
@@ -3034,7 +3061,7 @@ export const layer = Layer.effect(
     const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
       attributes: routineSpan,
     })(function* () {
-      const now = DateTime.toEpochMillis(yield* localNow);
+      const now = yield* Clock.currentTimeMillis;
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;

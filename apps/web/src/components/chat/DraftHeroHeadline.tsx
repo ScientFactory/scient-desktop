@@ -25,6 +25,7 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
@@ -463,9 +464,13 @@ function DraftHeroProjectPicker({
           <ChevronDownIcon className="shrink-0 opacity-60" />
           {/* SCIENT-FORK:END */}
         </TooltipTrigger>
+        {/* SCIENT-FORK:START — the chip's tooltip names the active project or its group. */}
         {activeProjectDisplayName && !isScratchDraft ? (
-          <TooltipPopup side="top">{activeProjectDisplayName}</TooltipPopup>
+          <TooltipPopup side="top" dir={textDirection(activeProjectDisplayName)}>
+            {activeProjectDisplayName}
+          </TooltipPopup>
         ) : null}
+        {/* SCIENT-FORK:END */}
       </Tooltip>
       {/* SCIENT-FORK:START — opens from the chip's left edge. */}
       <ComboboxPopup

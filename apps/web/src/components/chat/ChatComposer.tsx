@@ -98,6 +98,7 @@ import {
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
+  PROVIDER_DISPLAY_NAMES,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -583,6 +584,7 @@ export interface ChatComposerProps {
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
+  questionProvider?: ProviderDriverKind | undefined;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
 
@@ -763,6 +765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingApprovals,
     onHeldRequestIdsChange,
     pendingUserInputs: incomingPendingUserInputs,
+    questionProvider,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
     runtimeMode,
@@ -1231,18 +1234,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const providerRuntimeUpdate = useComposerProviderRuntimeUpdate({
     environmentId,
     selectedProviderEntry,
-    selectedInstanceId,
     selectedModel,
     lockedProvider,
     requestedInstanceId,
-    getModelDisabledReason,
   });
-  const {
-    providerRuntimeUpdateSendDisabledReason,
-    getComposerModelDisabledReason,
-    selectedProviderNeedsConnection,
-    reconnectProviderEntry,
-  } = providerRuntimeUpdate;
+  const { selectedProviderNeedsConnection, reconnectProviderEntry } = providerRuntimeUpdate;
   // SCIENT-FORK:END
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
@@ -1404,7 +1400,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const agentSendDisabledReason =
     externalSendDisabledReason ??
-    providerRuntimeUpdateSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
     (activePendingProgress
       ? attachmentBlockReason
@@ -3390,7 +3385,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   const scientModelPickerProps = {
-    ...providerRuntimeUpdate.modelPickerUpdateStatusProps,
     isProviderSetupAvailable,
     renderProviderSetup,
     renderProviderFooter: renderProviderUpdateFooter,
@@ -3452,7 +3446,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         modelPickerOpen={isComposerModelPickerOpen}
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
-        getModelDisabledReason={getComposerModelDisabledReason}
+        getModelDisabledReason={getModelDisabledReason}
       />
     </RuntimeModeLimitsTargetContext>
   );
@@ -4893,6 +4887,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleOption={onSelectActivePendingUserInputOption}
                     onAdvance={onAdvanceActivePendingUserInput}
                     onDismiss={onDismissActivePendingUserInput}
+                    providerLabel={
+                      questionProvider && questionProvider !== "acpRegistry"
+                        ? (PROVIDER_DISPLAY_NAMES[questionProvider] ?? null)
+                        : null
+                    }
                   />
                 ) : null}
               </ComposerBanner.Root>

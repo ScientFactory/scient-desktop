@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 /** Scripted native SDK frames, actual V2 admission/SQL and live snapshot overlay.
  * No vendor account, credentials or live provider is accessed. */
@@ -222,6 +223,7 @@ it.effect.each(
       subscribeChanges: PubSub.subscribe(changes),
     });
     const liveSnapshots = ProviderRegistryLive.pipe(
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mergeAll(
           instanceLayer,
@@ -249,7 +251,7 @@ it.effect.each(
               .pipe(Effect.tap(() => Deferred.succeed(invalidated, undefined))),
         };
       }),
-    ).pipe(Layer.provide(liveSnapshots));
+    ).pipe(Layer.provide(liveSnapshots), Layer.orDie);
     const replay = makeOrchestratorV2ReplayLayerWithRegistry(
       { name: "native-claude-revoked-auth" },
       ProviderAdapters.layerFromProviderInstanceRegistry.pipe(

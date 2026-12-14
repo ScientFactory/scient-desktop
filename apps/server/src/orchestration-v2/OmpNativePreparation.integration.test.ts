@@ -19,7 +19,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 import { persistChatAttachments } from "../AttachmentPersistence.ts";
@@ -417,25 +416,8 @@ it.live(
             });
             return projection;
           });
-          const waitFor = Effect.fnUntraced(function* (
-            predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
-          ) {
-            const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-            const pull = yield* Stream.toPull(
-              orchestrator.streamStoredEventsFrom({
-                threadId,
-                afterSequence: cursor,
-              }),
-            );
-            const found = yield* Stream.concat(
-              Stream.fromEffect(orchestrator.getThreadProjection(threadId)),
-              Stream.fromPull(Effect.succeed(pull)).pipe(
-                Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-              ),
-            ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("10 seconds"));
-            if (Option.isNone(found)) return yield* Effect.die("Native SQL did not converge");
-            return found.value;
-          });
+          const waitFor = (predicate: (projection: OrchestrationV2ThreadProjection) => boolean) =>
+            waitForThread(threadId, predicate);
           yield* Effect.addFinalizer(() =>
             Deferred.succeed(release, undefined).pipe(
               Effect.andThen(sessions.closeInstance(instanceId)),

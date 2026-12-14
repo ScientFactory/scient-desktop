@@ -4,7 +4,21 @@
 university sign-ins, API keys, databases, command-line logins and browser profiles. Choose the
 computer whose accounts you are editing at the top.
 
+Search by name, website, username, database host, secret identifier or the feature that uses
+a key. Search also finds apps and connected GitHub accounts. Browser profiles are listed
+separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
+or **API keys** to see the matches. Clearing the search in either list shows all its entries.
+
 ## Keys and passwords
+
+For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
+the value in **Secret value**. The optional identifier and note appear in account information,
+so keep sensitive text in the value field. Choose **Agent access** before saving. With the
+default **Allowed**, an agent can request a private file containing the value as `SCIENT_SECRET`.
+Choose **Ask me** for approval or **Off** to prevent agent use. The same store picker lets you
+link an existing value or choose where to save a copy. Each secret has its own file. If you
+load multiple files into one shell, save the first value under another name before loading
+the next one.
 
 **Add account** saves a key or password in Scient's encrypted store, a system keychain or
 1Password (connect it under Password stores first), or in several at once. Password stores also
@@ -123,9 +137,10 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 
 ## Browser profiles and Main
 
-A browser profile is one set of sign-ins, like a profile in Chrome. **Import from a browser** brings
-in a browser's profiles with their sign-ins, passwords and pictures (quit that browser first); the
-refresh button brings in new ones later. Each profile's row says how many sites it is signed in to;
+A browser profile is one set of sign-ins, like a profile in Chrome. **Import from a browser…**
+copies profiles with their sign-ins and, where available, passwords and pictures. Quit the
+browser first unless you’re using Chrome or Edge on Windows. Refresh to bring in later changes.
+Each profile's row says how many sites it is signed in to;
 open it to see them, each with its agent access and status, **Imported** until Scient sees it
 working.
 

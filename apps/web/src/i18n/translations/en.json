@@ -466,6 +466,8 @@
   "3d7f0127e2fee356": "Saving…",
   "5ae707582e400abf": "Sent to this agent only, not kept in Accounts",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a5d0450a81e31cfa": "Paste the secret",
@@ -8286,29 +8288,6 @@
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "fcccda9338704a7e": "No project threads yet",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " request"],
-        "other": [["count"], " requests"]
-      }
-    ],
-    " waiting longer than ",
-    ["thresholdSeconds"],
-    "s."
-  ],
-  "f9bc0acb1ca61d7a": "Hide requests",
-  "6e31427d97fded16": "Show requests",
-  "c53fad41bd81565b": "Some requests are slow",
-  "66a2c5194e53910c": [
-    "Started ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8736,8 +8715,33 @@
     },
     " more in Linked items"
   ],
-  "56f37ff8ca568059": "stack",
-  "6831e9a46cbd8939": "chain",
+  "4d6f7abb7c73b034": "Stack",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+          ]
+        ]
+      }
+    ]
+  ],
   "3326a14ee3ac5341": "Add to chat",
   "54346cbaeca965aa": "Copy",
   "e210444d674a40d1": "Paste",
@@ -8979,7 +8983,6 @@
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "Remove from group",
   "53f81ff92ff07943": "Thread ID",
-  "5d17cc8341b19ee1": "Thread link",
   "f9849d33b5718e2e": "Unpin",
   "1d0c0c1419decff5": "Pin",
   "7e902de2e09b5afc": "Wake",
@@ -10212,6 +10215,9 @@
   "a8175464e9a87042": "More approval options",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "22fd06b218d9da8a": "Submitting...",
   "90fb00d7799dd2a1": "Submit",
@@ -11022,6 +11028,7 @@
   "62f78eb2a68beddf": "Close side chat",
   "8d085c9ed0273724": "Stop entire workflow",
   "e7f34f4a3a1ad8ad": "Stop subagent",
+  "dff03ea9a1e7f90c": "Close right panel",
   "a5e57fdfde50aade": "Add to chat",
   "70821a606b7a7b4f": "Stop entire workflow",
   "3237699bd13dd4bb": "Stop subagent",
@@ -14339,7 +14346,7 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "49c4ec00e1d9271b": "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "df7748381aa2e73b": [
     "Failed to copy ",
@@ -14759,18 +14766,6 @@
   "9864e63ca4ff358a": "Close composer",
   "29fb3b6df867952f": "Comment",
   "3b15f9504d621ef8": "The review could not be submitted",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
   "ea920c951eb5d3d8": "Resolve conflicts",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -16019,6 +16014,7 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
+  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -16049,24 +16045,11 @@
   "4b45e056cfaefaf6": "Dismiss from thread",
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
-  "7079fde621bea037": [
-    [
-      "openCount",
-      "plural",
-      {
-        "one": [["openCount"], " open"],
-        "other": [["openCount"], " open"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " linked"],
-        "other": [["linkCount"], " linked"]
-      }
-    ]
+  "d2645d42c8609ac7": [
+    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+  ],
+  "5b244ccb8a5d771e": [
+    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -16164,6 +16147,7 @@
   "1b604ba15b1939c0": "Open on host",
   "90affb45e8855742": ["Open on ", ["host"]],
   "3e8600bbd366d3b6": "Copy link",
+  "dbffeb94bb6f66bb": "Copy other",
   "6a3ad942ccef649c": "Could not copy the link",
   "aa33f1bf18961089": "Review requested",
   "01ae2533bad86ff9": "Authored",
@@ -16202,6 +16186,12 @@
   "0e5132973ebc16b0": "Some checks were not successful",
   "fde20907b1d6ba44": "Some checks finished with warnings",
   "9aac6b5a4c32e535": "Some checks haven't completed yet",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing",
   "1c995f89461b6918": "Approved earlier changes",
   "359dba03e38fe003": "Changes requested earlier changes",
   "bc9204b56ac17f2f": "Review dismissed earlier changes",
@@ -18462,8 +18452,9 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
-  "450a2adc716f74ab": "Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.",
+  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
+  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
   "4d8fc9313e363b2d": "Open a thread in its own window, from its title or right-click menu.",
@@ -21838,7 +21829,6 @@
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "3945df5ce3096fc9": ["Sign out of ", ["server"]],
   "ca1bdac0c5379462": ["Check ", ["server"], " again"],
-  "4f9386d0bebc066a": ["More for ", ["server"]],
   "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
   "dc58470bd286fa15": ["Turn ", ["server"], " back on for agents in Scient"],
   "ed16b7112186fcee": "Found in your agents",
@@ -21869,13 +21859,10 @@
   "e0f1789c4964d62c": "Address or command",
   "27e7ad8e58037a82": "The MCP gateway is off, so you can't sign in here.",
   "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
-  "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
-  "96a93da2b0cbb58c": "Open Labs",
   "1513719fec2eab1c": "Signed in",
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
   "ce3e67b64d87bb9c": "Signing out…",
-  "ad35e43764feb2bd": "Agents stop getting it from Scient, and Scient signs out of it.",
   "71cc9b919808a205": "Agents stop getting it from Scient.",
   "6e033e6754f40bdd": "Turn on",
   "efd7fbea2c099611": "Servers your agents load from their own configs. Add one to Scient and every agent gets it, with one sign-in kept by Scient. The agent's own config stays as it is.",
@@ -22340,7 +22327,6 @@
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
-  "cb6e8342b756a092": "beta group related threads sidebar machines",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
   "730de06daa1daee2": "Sidebar icon rail",
   "f4a0e6920ab653d4": "beta sidebar rail icons home library scheduled tasks extensions code review",
@@ -22607,7 +22593,6 @@
   "975137f883225ea8": "Only folders can be added as projects",
   "b1334089f58d4000": "Drop files on a thread to attach them.",
   "ba96aa0a018ba351": "Drop folders to add projects",
-  "48fd5559566d388a": "Dismiss notice",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c153f5c952ec25fd": [["count"], " machines need attention"],
   "dbf65348c52b51c2": [["count"], " machines are low on memory"],
@@ -23592,6 +23577,7 @@
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",
+  "df402692553d8fd4": "Other output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
@@ -24098,6 +24084,7 @@
   "a91d4362c01c9c8c": "Account menu",
   "da28aeb8bf27f527": "Available in",
   "9eda62107551fc6d": "All projects",
+  "5df3ff22d75d2d30": "Secret value",
   "a4d040271f1bc6d9": "2FA key",
   "cb5400b97c940500": "Backup codes",
   "2e3a69842fa4d03a": "Key",
@@ -24140,14 +24127,17 @@
   "b7c593dacb677167": "Add an account",
   "203ce539ca3a230f": "Find an account",
   "b48f692ba4774f61": "Search or enter a website address",
+  "ae7c3a6fab6beef3": "Save a value for use in scripts",
   "894fe27d98ce3b01": ["Signed in on ", ["profile"]],
   "d212d0663a8d2326": "In your Keychain",
   "ca790c6ba3af3cb7": "Any website",
   "68975eca31a235bf": "Any API key",
   "32b3507a584fc205": "Open in Scient browser",
   "b714039bd031b40d": ["Search the web for '", ["query"], "'"],
+  "c2f6e98c2983c2c7": "Identifier (optional)",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Remove",
+  "99cd5a3b949b87ee": "Note (optional, not secret)",
   "9de2f5eacdbf5b7f": "Enter a value",
   "b242b18b1e0292fd": "More options",
   "004a3934ccc82611": "University library",
@@ -24170,6 +24160,7 @@
     }
   ],
   "aae00280842c495e": "Password removed",
+  "c056ab1ea7418a18": "With access, agents can read this value in a private file as SCIENT_SECRET.",
   "da010f12da286ee6": "Could not open the password store",
   "f1e64b09ab757f14": "Open in 1Password",
   "5531c24bf16a26e1": "Open Keychain Access",
@@ -24242,6 +24233,7 @@
   "21182646b77ce226": ["Who Main uses on ", ["site"]],
   "f3d39ca50cdc2419": "Open Custom models",
   "a15d1114b9706ec4": ["Open ", ["label"], " settings"],
+  "a8b9ac8ffb919997": "Search API keys",
   "937948f01934a0e1": ["Used by ", ["consumers"]],
   "2faa33a40786d3f1": ["Refused by ", ["uses"]],
   "b2cf7dc7796d2320": ["From ", ["files"]],
@@ -24268,6 +24260,7 @@
   "e3d169c8cba2908c": "Let agents use your accounts",
   "5945595049df77f3": "Renew sign-ins automatically",
   "6db68c8488c4233f": "No accounts",
+  "f554ee7972b35d55": "Search saved accounts, keys and secrets",
   "d2031f79fee07b71": "Show saved passwords",
   "26370267db5dfa6d": [
     "Importing… ",
@@ -24356,6 +24349,7 @@
       "v": "v"
     }
   ],
+  "e082466cc5345dcf": "No matches",
   "7587337f838a5b64": [
     "Stop using in ",
     {
@@ -24370,6 +24364,7 @@
   "98fd71f7d413ae04": "Add an account…",
   "478c08675a0dc830": "Import passwords…",
   "42a2449bcecc69d8": "Add an account",
+  "8a5249b56b3d6eee": "No matching saved accounts, keys or secrets",
   "644edc77b09ac50d": "Manage accounts",
   "b15edf4444d9c255": ["Couldn't load accounts on ", ["computer"]],
   "d28722845b0056e7": "Couldn't load accounts",
@@ -31732,11 +31727,6 @@
   "e208a786a0f92040": "Oh My Pi has no models yet. Add a custom model, or sign in to a model provider in Oh My Pi.",
   "20d7e00212e21868": "Available when this environment reconnects.",
   "623742aa7c2eb4d9": "Another provider update is being prepared.",
-  "110d08cbe7745719": "Updating provider…",
-  "74068c891f69ff47": [["provider"], " is updating."],
-  "38547928dd8642e4": "Provider is updating.",
-  "780e9dc7f83b60a1": [["provider"], " update in progress"],
-  "480ceea3d1c17cc1": "Provider update in progress",
   "1d4ed7b19f389559": "Open the sign-in page to continue.",
   "0107d298c7f7b49e": "Opening the sign-in page in your browser…",
   "1d83cd0ea6c6baf8": "Could not prepare recording context.",
@@ -31761,6 +31751,11 @@
   "dfc6d1d5a1e2b70d": "Back to recordings",
   "6a6779a5057a5907": "In your projects",
   "7396d44bd1e6a2d7": "Clear search",
+  "17465962a6b31078": "No matching archived threads",
+  "bf48d23c0e9359d6": "Try another title, project, or environment.",
+  "a7d49c095609febd": "This copy can’t install updates. Run the AppImage directly.",
+  "c38ec1ad5100c82e": "Manual update required",
+  "bfd4ecb7c3b3287e": "Open downloads",
   "16f70708a09b7f1a": "Could not add the files",
   "9662a05d9de3d804": "Could not look in every project",
   "98e41f32da95fc81": "No matching files",
@@ -36796,5 +36791,136 @@
   "fadae63d02b89470": "Paper downloads",
   "fdeb8debb460d4f9": ["An agent needs access to ", ["site"]],
   "fee8544263caa20a": ["Removed ", ["count"], " of ", ["total"], " copies of ", ["name"]],
-  "ff20ee2f57de4955": [["sites"], " asked Scient to slow down"]
+  "ff20ee2f57de4955": [["sites"], " asked Scient to slow down"],
+  "f398801cdffd7c63": "You approved",
+  "7a05b13179a956f4": "Without write access, your approval is visible but doesn't count toward required reviews.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server needs attention"],
+        "other": [["count"], " MCP servers need attention"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
+  "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
+  "86339a80a4d50672": ["Remove ", ["server"], " from Scient"],
+  "4bdc02176bd7b1f4": "Agents in Scient will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+  "0e455940ce415bdc": "Scient signs out unless another configuration uses this sign-in.",
+  "d168aa43f84324d6": "Check project and base branch",
+  "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+  "6a1d62b29c4562f0": "Labs features are not stable",
+  "d35a2f7b216acf35": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
+  "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
+  "454bb336dd9f898e": "Go back",
+  "0cba1f5dd57f69fe": "I understand",
+  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
+  "a1cf50ddc345b7f3": "Search archived threads",
+  "e6c4131b2426f825": "Send to WhatsApp",
+  "6497ddf52748fa24": ["Sent to ", ["name"], " on WhatsApp"],
+  "aef383d847585266": "WhatsApp chat",
+  "0acd6ee8b3fb042c": ["Send to ", ["name"]],
+  "85784de47122d1ff": "Groups",
+  "06cf764069508464": "Direct",
+  "3e6ff7976c9d6b56": "Other threads",
+  "32eb4273c43a5e00": "Choose…",
+  "f9b51d4ca6b54567": "Search conversations",
+  "f73e32b034c0e0d5": "Recent conversations",
+  "27aeeda1d738efe4": "WhatsApp (dedicated)",
+  "d2aba1476290f043": "Verification code",
+  "b1cc58e7159dd88d": "Dedicated WhatsApp group",
+  "0c42a0b60184e600": "Choose a conversation",
+  "6aa1f3200ddebd18": "Verify WhatsApp",
+  "6d711885f843fb4d": "Talk to Scient",
+  "6a0041ee0ecc9570": "WhatsApp assistant",
+  "ecbff26c0813e7e5": "@scient anywhere",
+  "57e66e2724b519a7": "Solo group",
+  "23010467b6ed0fb1": ["Remove ", ["title"]],
+  "20375d5919c58093": "Use an existing conversation",
+  "103a434a93d4de2c": "Add another conversation",
+  "cff83f587a9f214b": "Customize",
+  "7ad2883152efce48": "Send verification code",
+  "e0612fc4821e8b55": "Create group and turn on",
+  "686dd341c9e96c37": "WhatsApp group",
+  "8e539dacc0fb785b": "Message Yourself",
+  "848e07bb9189d78f": "Change WhatsApp chat",
+  "aa39c8d4b0caedfb": "Previous",
+  "77970bbb6c1a1f71": "No conversations found in this project.",
+  "6b991b7bc6922a8d": [
+    "Type ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " anywhere in your message. Scient answers there from your number. Reply directly or follow up within 3 minutes. Only you can start a task."
+  ],
+  "794efaf063050f87": "Ask about any project, continue a conversation or start a task from WhatsApp.",
+  "7636e9a52c29e8f9": "New Scient group",
+  "d783e040261293dc": "Starts with only you. Ask and get replies here.",
+  "b9781978874cd31f": "WhatsApp project",
+  "5574c20e473ddb5b": "Full access",
+  "ed77c9f964037f57": "Notifications on",
+  "911121e4cddaa0af": "Get scheduled results where you asked and alerts in your Scient chat.",
+  "4803d92ed646a7ba": "@scient anywhere",
+  "0b56776bc1ebb5cc": "This conversation keeps its current permissions.",
+  "26fc4cc1b3ee9ad4": "With Full access, the assistant can edit files and run commands without asking you first.",
+  "bb361070ef3ca139": "Anyone using your WhatsApp can give it instructions.",
+  "84443a2ee446874b": "Where to talk",
+  "853ac44669c20708": "Use an existing solo group",
+  "ebee89af33e3d1ef": "Message Yourself",
+  "b00a0ba1449eac93": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to a Scient message."
+  ],
+  "adabb0a8ceaa160a": "After verification, Scient creates a group with only you in it. Just send a message there to get a reply.",
+  "259c056ca9e0eb12": "Every new message you send in this group goes to Scient.",
+  "7d136f2731118e54": "New WhatsApp assistant",
+  "569f789f544ec1c1": "Choose an agent that supports Full access or use an existing conversation.",
+  "b61962a57c5168d4": "Connected conversations",
+  "03e504c748964ca8": "Unavailable conversations will be removed when you save.",
+  "affaa9baf4210546": "Default",
+  "01a07a3e26c3af43": "Make default",
+  "2a6bcae74800747a": "Create a new assistant",
+  "87ff2a59e13f8485": "Notifications",
+  "e83b562284b70a32": "Only groups with you as the sole member appear here. If one is missing, send a message in it from your phone and try again.",
+  "3c6143718ac541f7": "No solo groups found.",
+  "3724fa96d3098d9a": "Enter the code from Message Yourself within five minutes.",
+  "b613a426309ffc3f": "The last digit creates your group and turns on Scient.",
+  "dacc8614f0577556": "The last digit saves your changes.",
+  "54df561c05239b28": "The last digit turns on Scient.",
+  "96093a1dc13439ef": "Send a new code",
+  "53a7322f23d586c6": "Talk to Scient needs permission to change settings, read conversations and run tasks.",
+  "cf4c6083b9506b72": "Group · Ask and get replies here",
+  "45d50fd0c555d8c8": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to Scient."
+  ],
+  "b268395bb8f4a08c": "Scient answers in that chat from your number. Reply or follow up within 3 minutes to continue.",
+  "88f5d5f5bc073532": "How to use Scient on WhatsApp",
+  "633a880a9e689b07": "Send a request",
+  "ba82e2bef77f3450": "Send a message, voice note, photo or file in your Scient group. If you add people, they see answers and updates. Only you can start a task.",
+  "ade3aeb724cb86a3": [
+    "Start with ",
+    { "t": "code", "i": 1, "c": "@scient" },
+    " or reply to Scient with a message, voice note or file."
+  ],
+  "c77ec8f8b79b3143": "Other chats",
+  "70b24840ba3ee503": "Conversations and updates",
+  "b5ff8dad64cbee87": [
+    "Ask about a project or thread by name. Edit ",
+    { "t": "code", "i": 1, "c": "AGENTS.md" },
+    " in the WhatsApp project to personalize your assistant."
+  ],
+  "247e01eafe3587a8": [
+    "Use ",
+    { "t": "code", "i": 1, "c": "@scient /threads" },
+    " to list conversations and",
+    " ",
+    { "t": "code", "i": 2, "c": "@scient /use 2" },
+    " to switch."
+  ],
+  "7ee78a3f74bf035c": "Each group and direct chat gets its own conversation in the WhatsApp project.",
+  "049c12918ebf4035": "Notifications bring scheduled results back to the chat where you asked. Requests for your attention go to your Scient chat. Desktop replies stay in Scient unless you share them.",
+  "f98a9ed43f13d5f7": "Send messages, voice notes and files to Scient from WhatsApp."
 }

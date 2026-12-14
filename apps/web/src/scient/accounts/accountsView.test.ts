@@ -27,6 +27,8 @@ import {
   signedOutOfGoogle,
   sitesToKeep,
   apiKeyRows,
+  matchesAccount,
+  matchesKey,
   onlyIn,
   keptAgentKeys,
   agentMayUse,
@@ -74,6 +76,34 @@ function website(profileId?: string): AccountSummary {
 }
 
 describe("Accounts decisions", () => {
+  it("finds saved accounts and key uses without searching notes or paths", () => {
+    const secret: AccountSummary = {
+      ...website(),
+      name: "Lab",
+      details: {
+        kind: "cli-login",
+        tool: "other",
+        simpleSecret: { identifier: "Microscope", note: "confidential" },
+        variables: [{ name: "SCIENT_SECRET", secret: true }],
+      },
+    };
+    expect(matchesAccount(secret, " SCOPE ")).toBe(true);
+    expect(matchesAccount(secret, "confidential")).toBe(false);
+    expect(matchesAccount(secret, "SCIENT_SECRET")).toBe(false);
+    expect(matchesAccount(website(), "example.com")).toBe(true);
+    const key = {
+      id: "id",
+      name: "Research",
+      service: "service",
+      stored: "files" as const,
+      file: "/private/lab-data",
+      uses: [{ label: "Voice", href: "/settings/voice" as const, consumerName: "Dictation" }],
+    };
+    expect(matchesKey(key, "Voice")).toBe(true);
+    expect(matchesKey(key, "dictation")).toBe(true);
+    expect(matchesKey(key, "lab-data")).toBe(false);
+  });
+
   it("matches only secure origins and domain boundaries", () => {
     expect(siteMatchesUrl("example.com", "https://login.example.com/sign-in")).toBe(true);
     expect(siteMatchesUrl("example.com", "https://notexample.com")).toBe(false);

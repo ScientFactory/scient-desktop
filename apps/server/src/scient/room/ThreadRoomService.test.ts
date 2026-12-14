@@ -308,7 +308,7 @@ it.effect("extracts the text of a document a guest attaches, for the agent to re
     ]);
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const extracted = (yield* fileSystem.readDirectory(attachmentsDir, { recursive: true })).filter(
-      (entry) => entry.endsWith(".rtf.txt"),
+      (entry) => entry.endsWith(".rtf-v2.txt"),
     );
     assert.lengthOf(extracted, 1);
     assert.equal(

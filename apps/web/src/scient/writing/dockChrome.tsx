@@ -421,7 +421,7 @@ export function DockOverflowRow(props: {
   readonly label: string;
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
-  /** Writing surfaces can keep the row visible and move every group into overflow. */
+  /** Writing surfaces can move every group, pinned ones included, into overflow. */
   readonly fixed?: boolean;
   /** Hide marked button labels before moving groups into More. */
   readonly compactLabels?: boolean;
@@ -432,6 +432,11 @@ export function DockOverflowRow(props: {
   readonly overflowButtonLabel?: string;
   readonly overflowButtonIcon?: ReactNode;
   readonly overflowPosition?: "end" | "after-groups";
+  /**
+   * Where popups the keyboard opens from the row are anchored. They stay mounted while the row
+   * is hidden or a group is in More, so such a popup never shows or holds the row open.
+   */
+  readonly anchors?: ReactNode;
 }) {
   const gt = useGT();
   const dockRef = useRef<HTMLDivElement>(null);
@@ -555,20 +560,23 @@ export function DockOverflowRow(props: {
       data-fixed={props.fixed || undefined}
       className="scient-markdown-editor-dock flex items-center gap-0.5 border-b border-border/80 bg-background/95 px-2 py-1 backdrop-blur-xs"
     >
-      {props.fixed ? null : (
-        <div
-          className="flex shrink-0 items-center gap-0.5"
-          data-dock-reserved
-          data-dock-toggle-cluster
-        >
-          <DockCollapseHandle
-            expanded={props.expanded}
-            onToggle={() => props.onExpandedChange(!props.expanded)}
-          />
-          {props.expanded ? <DockDivider /> : null}
-        </div>
-      )}
-      {props.expanded || props.fixed ? (
+      <div
+        className="relative flex shrink-0 items-center gap-0.5"
+        data-dock-reserved
+        data-dock-toggle-cluster
+      >
+        <DockCollapseHandle
+          expanded={props.expanded}
+          onToggle={() => props.onExpandedChange(!props.expanded)}
+        />
+        {props.expanded ? <DockDivider /> : null}
+        {props.anchors === undefined ? null : (
+          <span className="pointer-events-none absolute inset-y-0 start-0 flex" data-dock-anchors>
+            {props.anchors}
+          </span>
+        )}
+      </div>
+      {props.expanded ? (
         <>
           {visible.map((group) => (
             <span

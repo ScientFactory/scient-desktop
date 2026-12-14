@@ -4,8 +4,10 @@ import {
   render as _fixtureRender,
   type Screen,
 } from "../../../test/render";
+import { waitForTestReceipt } from "../../../test/receipt";
 import { advanceTestClock } from "../../../test/testClock";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { randomUUID } from "~/lib/utils";
 import "../../index.css";
 import { EnvironmentId, MessageId, ProviderInstanceId, RunId } from "@t3tools/contracts";
 import type { LegendListRef } from "@legendapp/list/react";
@@ -1092,16 +1094,18 @@ it("leaves a scroll without reader input where it is while a fresh open settles 
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-  const key = "geometry:open-settling-scroll";
+  const key = `geometry:open-settling-scroll:${randomUUID()}`;
   const onPositioned = vi.fn();
   // The watcher knows an offset only from a scroll event, which the browser fires a frame after
   // scrollTop moves: the reader's move is made once it has seen the opening leave the top.
   await mountHost(_fixture);
-  let nativeScrolledDown = false;
+  const nativeScrolledDown = Promise.withResolvers<void>();
   const onNativeScroll = (event: Event) => {
     const scroller = _fixture.listRef.current?.getScrollableNode();
     if (event.isTrusted && scroller && event.target === scroller && scroller.scrollTop > 0) {
-      nativeScrolledDown = true;
+      // Capture runs before the watcher. Resolving here lets the test resume between listeners
+      // and reset scrollTop before the watcher has seen the downward scroll.
+      scroller.addEventListener("scroll", () => nativeScrolledDown.resolve(), { once: true });
     }
   };
   _fixture.host!.addEventListener("scroll", onNativeScroll, { capture: true });
@@ -1117,8 +1121,10 @@ it("leaves a scroll without reader input where it is while a fresh open settles 
   const node = _fixture.listRef.current!.getScrollableNode()!;
   await vi.waitFor(() => {
     expect(node.scrollTop).toBeGreaterThan(0);
-    expect(nativeScrolledDown).toBe(true);
   });
+  // Not with vi.waitFor, which moves the fake clock 50 ms per poll: a scroll event a busy runner
+  // delivers late would let the opening settle before the reader moves.
+  await waitForTestReceipt(_fixture.signal, nativeScrolledDown.promise);
   expect(onPositioned).not.toHaveBeenCalledWith(key);
   // A screen reader moving to the first heading scrolls with no wheel, touch, press or key.
   node.scrollTop = 0;
@@ -1214,7 +1220,7 @@ it("lets a wheel over a covered opening take over where the reader is", async (c
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-  const key = "geometry:opening-wheel";
+  const key = `geometry:opening-wheel:${randomUUID()}`;
   const onPositioned = vi.fn();
   await render(
     _fixture,

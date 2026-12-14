@@ -130,6 +130,8 @@ function layerExecutorFor(input: {
         isLive: () => Effect.succeed(false),
         close: () => Effect.void,
         closeInstance: () => Effect.void,
+        // SCIENT-FORK: a runtime switch closes only idle sessions.
+        closeIdleInstance: () => Effect.succeed(true),
         release: () => record("release"),
         detach: () => record("detach"),
         otherWorkingThreads: () => Effect.succeed([]),
@@ -670,7 +672,9 @@ it.effect.each([3, 4])(
               attempts: [],
             } as unknown as OrchestrationV2ThreadProjection),
           dispatch: () =>
-            Ref.update(events, (entries) => [...entries, "dispatch"]).pipe(Effect.as({} as never)),
+            Ref.update(events, (entries) => [...entries, "dispatch"]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
           recoverDelegatedTask: () =>
             Ref.update(events, (entries) => [...entries, "recover-child"]),
         },

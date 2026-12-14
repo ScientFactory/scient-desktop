@@ -30,6 +30,9 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../assets/assetUrls", () => ({
+  // Single static render. The retained-image hook handles reconnects across renders.
+  useShownImageAssetUrlState: (_environmentId: unknown, _resource: unknown, state: unknown) =>
+    state,
   useAssetUrlRefresh: () => vi.fn(),
   useAssetUrlState: (_environmentId: unknown, resource: unknown) => {
     testState.resources.push(resource);

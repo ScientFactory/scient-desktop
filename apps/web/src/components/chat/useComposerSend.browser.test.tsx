@@ -320,7 +320,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       onRespondToApproval: never,
       beginLocalDispatch: noop,
       resetLocalDispatch: noop,
-      beginWorktreeSetup: noop,
+      beginWorktreeSetup: () => undefined,
       captureDraftHeroComposerRect: noop,
       setDockedDraftHeroThreadKey: noop,
       setSetupQueueSendThreadKey: noop,

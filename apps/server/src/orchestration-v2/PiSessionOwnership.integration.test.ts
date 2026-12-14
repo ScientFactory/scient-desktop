@@ -88,7 +88,7 @@ const promptTurn = (session: ProviderAdapterV2SessionRuntime, thread: string, te
       runtimePolicy: policy,
     });
     // Subscribe before the prompt so no event of the turn is missed.
-    const subscription = yield* session.subscribeEvents!;
+    const subscription = yield* session.subscribeEvents!();
     yield* session.startTurn({
       appThread: {
         id: threadId,

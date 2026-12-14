@@ -39,6 +39,8 @@ const LINKED_DOCTOR = JSON.stringify({
   },
   error: null,
 });
+const OWN_CHAT = "972500000001@s.whatsapp.net";
+const PRIVATE_GROUP = "120363000000000001@g.us";
 const event = (name: string, data: Record<string, unknown> = {}, ts = 1_000) =>
   JSON.stringify({ event: name, data, ts });
 
@@ -73,11 +75,18 @@ D='${dir}'
 echo "$WACLI_DEVICE_LABEL|$*|$WACLI_STORE_DIR" >> "$D/calls.log"
 case "$*" in
   *"groups refresh"*) K=probe;;
+  *"groups create"*) K=create;;
+  *"messages changes"*) K=changes;;
+  *"messages show"*) K=show;;
+  *"groups participants"*) K=participants;;
+  *"groups list"*) K=groups;;
+  *"media download"*) K=media;;
   *doctor*) K=doctor;;
   *"auth logout"*) K=logout;;
   auth*) K=auth;;
   sync*) K=sync;;
   *"chats list"*) K=chats;;
+  *"chats show"*) K=chatshow;;
   *"messages list"*) K=messages;;
   *) K=other;;
 esac
@@ -85,6 +94,12 @@ esac
 if [ "$K" = sync ]; then [ -f "$D/sync.ran" ] && K=sync2 || touch "$D/sync.ran"; fi
 [ -f "$D/$K.stderr" ] && cat "$D/$K.stderr" >&2
 [ -f "$D/$K.stdout" ] && cat "$D/$K.stdout"
+# A download writes media.bytes where it was told and prints media.json naming that file.
+if [ "$K" = media ]; then
+  for a in "$@"; do case "$a" in --output=*)
+    O="\${a#--output=}"; cp "$D/media.bytes" "$O"; sed "s#__OUT__#$O#" "$D/media.json";;
+  esac; done
+fi
 while [ -f "$D/$K.hold" ]; do sleep 0.1; done
 exit "$(cat "$D/$K.exit" 2>/dev/null || echo 0)"
 `,
@@ -97,10 +112,7 @@ exit "$(cat "$D/$K.exit" 2>/dev/null || echo 0)"
       return NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8").trim().split("\n") : [];
     },
     release: (key: string) => NodeFS.rmSync(NodePath.join(dir, `${key}.hold`), { force: true }),
-    // A released helper can still be exiting and writing calls.log or sync.ran as the folder goes,
-    // which fails the removal with ENOTEMPTY; Node retries that error for us.
-    cleanup: () =>
-      NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    cleanup: () => NodeFS.rmSync(dir, { recursive: true, force: true }),
   };
 }
 
@@ -453,14 +465,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
       ({ fake, storeDir }) =>
         Effect.gen(function* () {
           const service = yield* WhatsAppService;
-          yield* statusWhere((state) => state._tag === "Linked");
+          // Linked precedes the sync process. Let it finish writing its startup files before
+          // testing that a failed unlink leaves that connection running.
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
           const whatsappDir = NodePath.dirname(storeDir);
           NodeFS.chmodSync(whatsappDir, 0o555);
           const error = yield* Effect.flip(service.unlink).pipe(
             Effect.ensuring(Effect.sync(() => NodeFS.chmodSync(whatsappDir, 0o755))),
           );
           expect(error.message).toContain("can't write to its WhatsApp folder");
-          expect((yield* service.status).state._tag).toBe("Linked");
+          expect((yield* service.status).state).toMatchObject({
+            _tag: "Linked",
+            connection: "connected",
+          });
           expect(fake.calls().some((call) => call.includes("auth logout"))).toBe(false);
           expect(NodeFS.existsSync(storeDir)).toBe(true);
         }),
@@ -474,7 +493,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
       ({ storeDir }) =>
         Effect.gen(function* () {
           const service = yield* WhatsAppService;
-          yield* statusWhere((state) => state._tag === "Linked");
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
           // A folder inside the store whose entries can't be removed.
           const locked = NodePath.join(storeDir, "locked");
           NodeFS.mkdirSync(locked);
@@ -630,6 +651,326 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           // The link sits in a folder only this user can open, never loose in a shared /tmp.
           expect(NodeFS.statSync(NodePath.dirname(link)).mode & 0o777).toBe(0o700);
           expect(linkTarget).toBe(NodeFS.realpathSync(storeDir));
+        }),
+    ),
+  );
+  it.effect("leaves sync running when the group name lookup is incomplete", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "groups.stdout": JSON.stringify({ success: true, data: [{ Name: "Scient" }] }),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const { talk } = yield* WhatsAppService;
+          if (!talk) return expect.fail("missing transport");
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          expect((yield* Effect.flip(talk.createGroup)).message).toContain("group names");
+          expect(fake.calls().some((call) => call.includes("groups create"))).toBe(false);
+          expect(fake.calls().filter((call) => call.includes("|sync "))).toHaveLength(1);
+        }),
+    ),
+  );
+  it.effect.each([
+    { names: null, name: "Scient", valid: true },
+    { names: ["Scient"], name: "Scient 2", valid: true },
+    { names: [" SCIENT ", "Scient  2", "Scient 3 research"], name: "Scient 3", valid: true },
+    { names: ["Scient", "Scient 3"], name: "Scient 2", valid: true },
+    { names: ["Scientist"], name: "Scient", valid: false },
+  ])(
+    "creates $name alongside $names and resumes sync, confirmed response $valid",
+    ({ names, name, valid }) =>
+      withService(
+        {
+          "doctor.stdout": LINKED_DOCTOR,
+          "sync.stderr": event("connected", {}, 1_000),
+          "sync.hold": "",
+          "sync2.stderr": event("connected", {}, 2_000),
+          "sync2.hold": "",
+          "groups.stdout": JSON.stringify({
+            success: true,
+            data: names?.map((Name, i) => ({ JID: `${i}@g.us`, Name })) ?? null,
+          }),
+          "create.stdout": valid
+            ? JSON.stringify({ success: true, data: { JID: PRIVATE_GROUP }, error: null })
+            : "",
+        },
+        { linkedStore: true },
+        ({ fake }) =>
+          Effect.gen(function* () {
+            const service = yield* WhatsAppService;
+            const talk = service.talk;
+            if (!talk) return expect.fail("missing transport");
+            const ready = () =>
+              statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+            yield* ready();
+            if (valid) expect(yield* talk.createGroup).toEqual({ chat: PRIVATE_GROUP, name });
+            else expect((yield* Effect.flip(talk.createGroup)).message).toContain("Check WhatsApp");
+            yield* ready();
+            const commands = fake
+              .calls()
+              .map((call) => call.split("|")[1] ?? "")
+              .filter((s) => s.startsWith("sync") || s.includes("groups create"));
+            expect(commands).toEqual([
+              expect.stringMatching(/^sync /u),
+              `--json groups create --name=${name} --join-approval --locked`,
+              expect.stringMatching(/^sync /u),
+            ]);
+          }),
+      ),
+  );
+  it.effect("talks in the user's own chat and a private group on the one running sync", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        // The connection came up at 1 s; the group's members were read live at 2 s.
+        "sync.stderr": event("connected", {}, 1_000),
+        "sync.hold": "",
+        "changes.stdout": JSON.stringify({
+          success: true,
+          data: {
+            store_id: "s1",
+            changes: [{ sequence: 7, operation: "upsert", chat_jid: OWN_CHAT, msg_id: "VOICE1" }],
+            has_more: false,
+            next_checkpoint: "CP7",
+          },
+          error: null,
+        }),
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: {
+            ChatJID: OWN_CHAT,
+            MsgID: "VOICE1",
+            SenderJID: OWN_CHAT,
+            FromMe: true,
+            Timestamp: "2026-12-13T10:00:00Z",
+            Text: "",
+            IsForwarded: false,
+            ForwardingScore: 0,
+            ReactionToID: "",
+            ReactionEmoji: "",
+            MediaType: "audio",
+            MimeType: "audio/ogg; codecs=opus",
+            Filename: "",
+            Edited: false,
+            Revoked: false,
+            DeletedForMe: false,
+          },
+          error: null,
+        }),
+        "groups.stdout": JSON.stringify({
+          success: true,
+          data: [
+            {
+              JID: PRIVATE_GROUP,
+              Name: "Scient",
+              IsParent: false,
+              LinkedParentJID: "",
+              LeftAt: "0001-01-01T00:00:00Z",
+            },
+          ],
+          error: null,
+        }),
+        "participants.stdout": JSON.stringify({
+          success: true,
+          data: [
+            {
+              group_jid: PRIVATE_GROUP,
+              user_jid: OWN_CHAT,
+              role: "superadmin",
+              updated_at: "1970-01-01T00:00:02Z",
+            },
+          ],
+          error: null,
+        }),
+        "media.bytes": "OggS-voice",
+        "media.json": JSON.stringify({
+          success: true,
+          data: {
+            chat: OWN_CHAT,
+            id: "VOICE1",
+            path: "__OUT__",
+            bytes: 10,
+            media_type: "audio",
+            mime_type: "audio/ogg; codecs=opus",
+            downloaded: true,
+            source: "server",
+            read_only: true,
+            recorded: false,
+          },
+          error: null,
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const service = yield* WhatsAppService;
+          const talk = service.talk;
+          if (talk === undefined) return expect.fail("the service offers talk");
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
+          expect(yield* talk.selfChat()).toBe(OWN_CHAT);
+          expect(yield* talk.checkpoint()).toEqual({ storeId: "s1", checkpoint: "CP7" });
+          expect((yield* talk.changes("CP6")).changes).toEqual([{ chat: OWN_CHAT, id: "VOICE1" }]);
+          expect(yield* talk.message(OWN_CHAT, "VOICE1")).toMatchObject({ media: "audio" });
+          expect(yield* talk.privateGroups()).toEqual([{ chat: PRIVATE_GROUP, name: "Scient" }]);
+
+          const file = yield* talk.download(OWN_CHAT, "VOICE1");
+          expect(new TextDecoder().decode(file.bytes)).toBe("OggS-voice");
+          expect(file.mimeType).toBe("audio/ogg");
+          // Fetched into a private folder of its own, gone once read.
+          const mediaDir = NodePath.join(NodePath.dirname(storeDir), "talk-media");
+          expect(NodeFS.statSync(mediaDir).mode & 0o777).toBe(0o700);
+          expect(NodeFS.readdirSync(mediaDir)).toEqual([]);
+
+          let sent = 0;
+          const delegate = yield* serveDelegate(delegateOf(fake), (request) => {
+            sent += 1;
+            return { ok: true, id: `R${sent}`, to: (request as { readonly to: string }).to };
+          });
+          expect(yield* talk.send(OWN_CHAT, "Scient · on it", "VOICE1")).toBe("R1");
+          expect(
+            yield* Effect.flip(talk.send(PRIVATE_GROUP, "Scient · in the group")),
+          ).toMatchObject({ code: "invalid-input" });
+          // Deliberate agent sends are allowed even for the home group and @scient.
+          // Register both IDs so neither can be replayed as an owner's request.
+          yield* service.sendText({ to: "1234@g.us", text: "  @Scient do work" });
+          yield* service.sendText({ to: PRIVATE_GROUP, text: "do work" });
+          expect(delegate.requests[1]).toMatchObject({
+            to: "1234@g.us",
+            message: "  @Scient do work",
+          });
+          expect(delegate.requests[2]).toMatchObject({ to: PRIVATE_GROUP, message: "do work" });
+          // The agent tools' send to the same number never asks wacli to send to the account itself.
+          yield* service.sendText({ to: "+972500000001", text: "hi" });
+          expect(delegate.requests[0]).toMatchObject({
+            kind: "text",
+            to: OWN_CHAT,
+            reply_to: "VOICE1",
+            allow_self: true,
+          });
+          expect(delegate.requests).toHaveLength(4);
+          for (const request of delegate.requests.slice(1))
+            expect(request).not.toHaveProperty("allow_self");
+          // What talk sent stays known across a restart, and goes with the link.
+          const sentFile = NodePath.join(NodePath.dirname(storeDir), "talk-sent.json");
+          expect(JSON.parse(NodeFS.readFileSync(sentFile, "utf8"))).toEqual([
+            "R1",
+            "R2",
+            "R3",
+            "R4",
+          ]);
+
+          // One connection; everything else read the store without taking it, and no text went
+          // into a process's arguments.
+          const commands = fake.calls().map((call) => call.split("|")[1] ?? "");
+          expect(commands.filter((command) => command.startsWith("sync"))).toHaveLength(1);
+          for (const command of commands.filter((command) => !command.startsWith("sync"))) {
+            expect(command.startsWith("--read-only --json "), command).toBe(true);
+          }
+          expect(commands.some((command) => command.includes("Scient ·"))).toBe(false);
+
+          yield* service.unlink;
+          expect(NodeFS.existsSync(sentFile)).toBe(false);
+          expect(NodeFS.existsSync(mediaDir)).toBe(false);
+        }),
+    ),
+  );
+  it.effect("answers and sends files in authorized chats, never taking an echo for the owner", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected", {}, 1_000),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: {
+            ChatJID: "15555550100@s.whatsapp.net",
+            MsgID: "OWN1",
+            SenderJID: OWN_CHAT,
+            FromMe: true,
+            Timestamp: "2026-12-13T10:00:00Z",
+            Text: "lost words",
+            Edited: false,
+            Revoked: false,
+            DeletedForMe: false,
+          },
+          error: null,
+        }),
+        "groups.stdout": JSON.stringify({ success: true, data: null, error: null }),
+        "chatshow.stdout": JSON.stringify({
+          success: true,
+          data: { jid: PRIVATE_GROUP, kind: "group", name: "Old project" },
+          error: null,
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const DM = "15555550100@s.whatsapp.net";
+          const service = yield* WhatsAppService;
+          const talk = service.talk;
+          if (!talk?.sendChat || !talk.sendFile || !talk.chatInfo) {
+            return expect.fail("the service offers authorized answers");
+          }
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          const source = NodePath.join(NodePath.dirname(storeDir), "report.pdf");
+          NodeFS.writeFileSync(source, "%PDF-1.7 report");
+          const outbox = NodePath.join(NodePath.dirname(storeDir), "talk-outbox");
+          const staged: Array<{ readonly path: string; readonly content: string }> = [];
+          const delegate = yield* serveDelegate(delegateOf(fake), (request) => {
+            const body = request as { kind: string; to: string; file?: string; message?: string };
+            if (body.message === "lost words") return undefined;
+            if (body.kind === "file" && body.file) {
+              staged.push({ path: body.file, content: NodeFS.readFileSync(body.file, "utf8") });
+              return { ok: true, id: "F1", to: body.to };
+            }
+            return { ok: true, id: "R1", to: body.to };
+          });
+
+          expect(yield* talk.sendChat(DM, "Scient · the answer", "OWN0")).toBe("R1");
+          expect(yield* talk.sendFile(DM, source, "Scient · the report", "OWN0")).toBe("F1");
+          expect(delegate.requests[0]).toMatchObject({ kind: "text", to: DM, reply_to: "OWN0" });
+          expect(delegate.requests[0]).not.toHaveProperty("allow_self");
+          expect(delegate.requests[1]).toMatchObject({
+            kind: "file",
+            to: DM,
+            filename: "report.pdf",
+            caption: "Scient · the report",
+            reply_to: "OWN0",
+            max_size_bytes: 100 * 1024 * 1024,
+          });
+          // wacli read Scient's private copy, which is gone once the send ended.
+          expect(staged).toHaveLength(1);
+          expect(staged[0]?.content).toBe("%PDF-1.7 report");
+          expect(staged[0]?.path.startsWith(outbox + NodePath.sep)).toBe(true);
+          expect(NodeFS.readdirSync(outbox)).toEqual([]);
+          for (const bad of ["report.pdf", NodePath.dirname(storeDir), source + ".missing"]) {
+            expect(yield* toolError(talk.sendFile(DM, bad, ""))).toBe("invalid-input");
+          }
+          expect(delegate.requests).toHaveLength(2);
+
+          // An unprefixed owner message counts until an unconfirmed send leaves the same text.
+          expect(yield* talk.message(DM, "OWN1", true, true)).toMatchObject({ text: "lost words" });
+          expect(
+            yield* toolError(service.sendText({ to: "15555550111", text: "lost words" })),
+          ).toBe("send-uncertain");
+          expect(yield* talk.message(DM, "OWN1", true, true)).toBeUndefined();
+
+          expect(yield* talk.chatInfo(PRIVATE_GROUP)).toEqual({
+            name: "Old project",
+            unavailable: true,
+          });
+          const sentFile = NodePath.join(NodePath.dirname(storeDir), "talk-sent.json");
+          expect(JSON.parse(NodeFS.readFileSync(sentFile, "utf8"))).toEqual(["R1", "F1"]);
+          const commands = fake.calls().map((call) => call.split("|")[1] ?? "");
+          expect(commands.some((command) => command.includes("Scient ·"))).toBe(false);
+          yield* service.unlink;
+          expect(NodeFS.existsSync(outbox)).toBe(false);
         }),
     ),
   );

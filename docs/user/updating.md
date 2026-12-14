@@ -228,9 +228,9 @@ data directory and pair with the running server.
 
 If the desktop app's server keeps failing at startup, Scient shows a "Scient
 could not start" window instead of the app. If a newer version is available,
-choose **Update** to install it. If not, the window links to the last version
-that started on your computer. Download and install it to go back. Use **Copy
-details** to include the error in a bug report.
+choose **Update** to install it. If the window reports incompatible database
+migrations, use the build that last wrote the database or install a compatible
+update. Choose **Copy details** to include the error in a bug report.
 
 ## Registries and proxies
 

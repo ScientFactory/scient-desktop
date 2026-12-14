@@ -705,5 +705,11 @@
     "rules": ["bare-t3"],
     "kind": "relay-gated",
     "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
+  },
+  {
+    "path": "apps/server/src/orchestration-v2/Adapters/CodexFakeClient.ts",
+    "rules": ["inherited-brand", "bare-t3"],
+    "kind": "fixture",
+    "reason": "T3's fake Codex app server reports a recorded user agent to adapter tests; never a product surface."
   }
 ]

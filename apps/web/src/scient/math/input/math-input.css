@@ -41,6 +41,11 @@
   text-align: start;
   white-space: normal;
 }
+/* At the caret, never wider or taller than the room beside the line, inside the document. */
+.scient-math-palette[data-at-caret] {
+  width: min(420px, 85vw, var(--available-width, 420px));
+  max-height: min(70vh, var(--available-height, 70vh));
+}
 .scient-math-palette-heading,
 .scient-math-palette-actions,
 .scient-math-matrix-picker {
@@ -66,12 +71,19 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
+  /* A scroller in a capped column would shrink to nothing; the palette scrolls instead. */
+  flex: none;
   max-height: 230px;
   overflow: auto;
 }
 .scient-math-symbols button {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The app's disabled controls: faded and not pressable. */
+.scient-math-palette button:disabled {
+  opacity: 0.64;
+  pointer-events: none;
 }
 .scient-math-matrix-picker label {
   display: flex;

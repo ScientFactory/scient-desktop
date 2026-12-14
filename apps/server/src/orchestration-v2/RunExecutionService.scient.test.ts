@@ -53,8 +53,11 @@ import {
   ThreadCommandExecutor,
   layer as threadCommandExecutorLayer,
 } from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+const executionLayer = RunExecutionService.layer.pipe(Layer.provide(ThreadViewers.layer));
 
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
   Layer.mock(EventSink.EventSinkV2)({
@@ -97,7 +100,7 @@ it.effect.each([
     const finalized = yield* Deferred.make<ReadonlyArray<OrchestrationV2DomainEvent>>();
     const childFrames: Array<string> = [];
     const reservedThreads: Array<ThreadId> = [];
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = executionLayer.pipe(
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
       Layer.provide(
@@ -567,7 +570,7 @@ function captureRootRunTermination(input: {
       }
       return [];
     });
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(
         Layer.mock(McpAppModelContext.McpAppModelContext)({
@@ -682,43 +685,51 @@ function captureRootRunTermination(input: {
             ...(input.snapshotSubscription === undefined
               ? {}
               : { subscribeTextSnapshotEvents: input.snapshotSubscription }),
-            subscribeEvents: Effect.sync(() => {
-              input.observeLifecycle?.("subscribed");
-              return {
-                events:
-                  input.events?.(ids) ??
-                  Stream.fromIterable([
-                    ...(input.seedOpenSubagent
-                      ? [
-                          { type: "subagent.updated", driver, subagent: runningSubagent } as const,
-                          {
-                            type: "node.updated",
-                            driver,
-                            node: makeRunOwnedSubagentNodeFixture({ ids, status: "running" }),
-                          } as const,
-                          {
-                            type: "turn_item.updated",
-                            driver,
-                            turnItem: makeRunOwnedSubagentTurnItemFixture({
-                              ids,
-                              providerInstanceId,
-                              childThreadId: ids.childThreadId,
+            providerSession: {
+              capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+            },
+            subscribeEvents: () =>
+              Effect.sync(() => {
+                input.observeLifecycle?.("subscribed");
+                return {
+                  events:
+                    input.events?.(ids) ??
+                    Stream.fromIterable([
+                      ...(input.seedOpenSubagent
+                        ? [
+                            {
+                              type: "subagent.updated",
                               driver,
-                              status: "running",
-                            }),
-                          } as const,
-                        ]
-                      : []),
-                    rootTerminalEvent(ids, "interrupted"),
-                  ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>),
-                close: Effect.sync(() => {
-                  input.observeLifecycle?.("closed");
-                }).pipe(
-                  Effect.andThen(Deferred.succeed(ingestionDone, undefined)),
-                  Effect.andThen(input.onSubscriptionClose ?? Effect.void),
-                ),
-              };
-            }),
+                              subagent: runningSubagent,
+                            } as const,
+                            {
+                              type: "node.updated",
+                              driver,
+                              node: makeRunOwnedSubagentNodeFixture({ ids, status: "running" }),
+                            } as const,
+                            {
+                              type: "turn_item.updated",
+                              driver,
+                              turnItem: makeRunOwnedSubagentTurnItemFixture({
+                                ids,
+                                providerInstanceId,
+                                childThreadId: ids.childThreadId,
+                                driver,
+                                status: "running",
+                              }),
+                            } as const,
+                          ]
+                        : []),
+                      rootTerminalEvent(ids, "interrupted"),
+                    ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>),
+                  close: Effect.sync(() => {
+                    input.observeLifecycle?.("closed");
+                  }).pipe(
+                    Effect.andThen(Deferred.succeed(ingestionDone, undefined)),
+                    Effect.andThen(input.onSubscriptionClose ?? Effect.void),
+                  ),
+                };
+              }),
             hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread,
             startTurn: input.startTurn ?? (() => Effect.void),
             interruptTurn: input.interruptTurn ?? (() => Effect.void),

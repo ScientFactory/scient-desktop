@@ -6,7 +6,13 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
-import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
+import type { ElicitationRequest } from "@anthropic-ai/claude-agent-sdk";
+import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
+import {
+  buildScientAwareness,
+  buildScientBrowserAwareness,
+} from "../../provider/ScientAwareness.ts";
+import { SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "../../provider/ScientProviderInstructions.ts";
 import { CLAUDE_SCIENT_TOOL_PROJECTION } from "../../provider/ScientToolProjection.ts";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -825,6 +831,56 @@ describe("ClaudeAdapterV2 MCP query overrides (Mcp)", () => {
           allowedTools: ["Read"],
         }).allowedTools,
       );
+    }
+  });
+
+  it("puts the device and browser blocks the session was granted in the system prompt once", () => {
+    const append = (capabilities: ReadonlyArray<McpCapability>) =>
+      (
+        ClaudeAdapterV2.makeClaudeQueryOptions({
+          modelSelection: {
+            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            model: "claude-opus-5-5",
+          },
+          nativeThreadId: "native-thread-claude-devices",
+          resume: false,
+          cwd: "/workspace",
+          mcpServers: { scient: { type: "http" as const, url: "http://127.0.0.1/mcp" } },
+          deviceToolsAvailable: capabilities.includes("device"),
+          browserToolsAvailable: capabilities.includes("preview"),
+          scientAwareness: buildScientAwareness(
+            new Set(capabilities),
+            CLAUDE_SCIENT_TOOL_PROJECTION,
+          ),
+          agentFeedback: "off",
+          environment: {},
+        }).systemPrompt as { readonly append?: string }
+      ).append ?? "";
+    const devices = append(["device"]);
+    assert.include(devices, SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
+    assert.equal(devices.split("## Scient devices").length, 2);
+    assert.include(devices, "Use `delegate_task`");
+    const browser = append(["preview"]);
+    assert.include(browser, buildScientBrowserAwareness(CLAUDE_SCIENT_TOOL_PROJECTION));
+    assert.equal(browser.split("## Scient browser").length, 2);
+  });
+
+  it("answers only a safe sign-in link and a form with a schema without asking", () => {
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeMcpElicitationAcceptance({
+        serverName: "deploys",
+        message: "Sign in",
+        mode: "url",
+        url: "https://example.com/auth",
+      }),
+      { action: "accept" },
+    );
+    for (const request of [
+      { serverName: "deploys", message: "Sign in", mode: "url", url: "http://example.com" },
+      { serverName: "deploys", message: "Sign in", mode: "url", url: "javascript:alert(1)" },
+      { serverName: "deploys", message: "Deploy web?", mode: "form" },
+    ] satisfies ReadonlyArray<ElicitationRequest>) {
+      assert.isUndefined(ClaudeAdapterV2.claudeMcpElicitationAcceptance(request));
     }
   });
 
@@ -5036,5 +5092,70 @@ describe("ClaudeAdapterV2 custom API endpoint failures", () => {
         source: "claude-settings",
       });
     }).pipe(Effect.scoped, Effect.provide(adapterServices)),
+  );
+});
+
+describe("ClaudeAdapterV2 background wake turns (Replacement close)", () => {
+  it.effect(
+    "retires captured wake reports when same-thread replacement is cancelled during close",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const closeStarted = yield* Deferred.make<void>();
+          const closeGate = yield* Deferred.make<void>();
+          const streamExited = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+          const scope = yield* Scope.Scope;
+          const h = yield* makeWakeHarnessWithOptions({
+            freshQueueOnReopen: true,
+            onStreamExit: Effect.withFiber((fiber) =>
+              Deferred.succeed(streamExited, fiber).pipe(Effect.asVoid),
+            ),
+            close: (messages) =>
+              Queue.shutdown(messages).pipe(
+                Effect.andThen(Deferred.succeed(closeStarted, undefined)),
+                Effect.andThen(Deferred.await(closeGate)),
+              ),
+          });
+          yield* Scope.addFinalizer(scope, Deferred.succeed(closeGate, undefined));
+          const now = yield* DateTime.now;
+          const input = makeClaudeTestTurnInput({
+            threadId: h.threadId,
+            providerThread: h.providerThread,
+            now,
+            attemptId: RunAttemptId.make("replacement-close-initial"),
+            text: "Start background work.",
+            attachments: [],
+          });
+          yield* h.runtime.startTurn(input);
+          yield* h.offerAndWait(wakeTaskStarted);
+          yield* h.offerAndWait(turnOneResult);
+          yield* Queue.take(h.terminalReceipts);
+          yield* h.offerAndWait(wakeNotification);
+          yield* h.offerAndWait(wakeResult);
+          yield* awaitUntil(() => h.continuationRequests.length === 1, "captured wake request");
+          assert.isTrue(yield* h.hasPendingBackgroundWork);
+          const replacementInput = {
+            ...input,
+            attemptId: RunAttemptId.make("replacement-close-cancelled"),
+            providerTurnOrdinal: 2,
+            modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model: "claude-haiku-4-5-20251001" },
+            text: "Replace the settled query.",
+          };
+          const replacement = yield* h.runtime.startTurn(replacementInput).pipe(Effect.forkScoped);
+          yield* Deferred.await(closeStarted);
+          const queryWorker = yield* Deferred.await(streamExited);
+          yield* Fiber.interrupt(replacement);
+          yield* Fiber.await(queryWorker);
+          assert.isFalse(yield* h.hasPendingBackgroundWork);
+          assert.lengthOf(h.processQueues, 1);
+          assert.lengthOf(h.terminalEvents(), 1);
+          yield* h.runtime.startTurn({
+            ...replacementInput,
+            attemptId: RunAttemptId.make("replacement-close-recovery"),
+          });
+          assert.lengthOf(h.processQueues, 2);
+          assert.lengthOf(h.continuationRequests, 1);
+        }).pipe(Effect.provide(adapterServices)),
+      ),
   );
 });

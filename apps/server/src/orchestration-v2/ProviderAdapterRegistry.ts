@@ -13,6 +13,9 @@ import * as Scope from "effect/Scope";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+// SCIENT-FORK:START — a lookup waits for a runtime switch that is rebuilding the instance.
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+// SCIENT-FORK:END
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -71,9 +74,19 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   Effect.gen(function* () {
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const manifest = yield* ModelManifest.ModelManifest;
+    // SCIENT-FORK:START — a runtime switch removes an instance while it rebuilds it. A lookup
+    // that misses waits for the switch, so a message sent meanwhile finds the replacement.
+    const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const findInstance = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+      const instance = yield* instances.getInstance(instanceId);
+      return (
+        instance ?? (yield* installationGate.execute(instanceId, instances.getInstance(instanceId)))
+      );
+    });
+    // SCIENT-FORK:END
     return ProviderAdapterRegistryV2.of({
       get: Effect.fn("ProviderAdapterRegistryV2.get")(function (instanceId) {
-        return instances.getInstance(instanceId).pipe(
+        return findInstance(instanceId).pipe(
           Effect.flatMap((instance) => {
             if (instance === undefined)
               return new ProviderAdapterRegistryLookupError({ instanceId });
@@ -156,7 +169,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
         );
       }),
       getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
-        const instance = yield* instances.getInstance(instanceId);
+        const instance = yield* findInstance(instanceId);
         if (instance === undefined) {
           return yield* new ProviderAdapterRegistryLookupError({ instanceId });
         }
@@ -176,6 +189,9 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
       }),
     });
   }),
+).pipe(
+  // SCIENT-FORK: the server's one gate; layer memoization shares it with the runtime switch.
+  Layer.provide(ProviderInstallationGate.layer),
 );
 
 function makeRegistry(

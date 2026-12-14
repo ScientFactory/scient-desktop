@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -197,6 +198,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
   });
   const services = yield* Layer.build(
     ProviderRegistry.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
       ),

@@ -1128,6 +1128,7 @@ function WebhookDeliveriesDialog({
   const deliveries = deliveriesQuery.data?.deliveries ?? null;
   const selected = selectedQuery.data?.delivery ?? null;
   const error = selectedId === null ? deliveriesQuery.error : selectedQuery.error;
+  const taskTitle = <bdi dir={textDirection(task.title)}>{task.title}</bdi>;
 
   return (
     <Dialog
@@ -1140,7 +1141,7 @@ function WebhookDeliveriesDialog({
         <DialogHeader>
           <DialogTitle>
             <T>
-              Deliveries · <Var>{task.title}</Var>
+              Deliveries · <Var>{taskTitle}</Var>
             </T>
           </DialogTitle>
           <DialogDescription>
@@ -1554,7 +1555,9 @@ function ScheduledTaskDestination({
             className="w-full justify-between"
           >
             <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-start">{currentLabel}</span>
+            <span className="min-w-0 flex-1 truncate text-start" dir={textDirection(currentLabel)}>
+              {currentLabel}
+            </span>
             <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </ComboboxTrigger>
           <ComboboxPopup align="start" side="bottom" className="w-80">
@@ -1793,16 +1796,18 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
       return;
     }
+    // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
     const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
       draft.workspaceMode === "root"
         ? { type: "root" }
         : draft.workspaceMode === "existing_worktree"
-          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
+          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath }
           : {
               type: "worktree",
               baseRef: worktreeBaseRef,
               startFromOrigin: draft.startFromOrigin,
             };
+    // SCIENT-FORK:END
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -1883,7 +1888,9 @@ function ScheduledTaskEditorForm({
                       kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
                       className="size-4"
                     />
-                    {environment?.label ?? gt`Unavailable environment`}
+                    <span dir={environment ? textDirection(environment.label) : undefined}>
+                      {environment?.label ?? gt`Unavailable environment`}
+                    </span>
                   </span>
                 </SelectValue>
               </SelectTrigger>
@@ -1905,7 +1912,9 @@ function ScheduledTaskEditorForm({
                           className="size-4"
                         />
                         <span className="min-w-0">
-                          <span className="block truncate">{entry.label}</span>
+                          <span className="block truncate" dir={textDirection(entry.label)}>
+                            {entry.label}
+                          </span>
                           {secondary ? (
                             <span className="block max-w-72 truncate text-xs text-muted-foreground">
                               {secondary}
@@ -1932,6 +1941,7 @@ function ScheduledTaskEditorForm({
           <Field label={gt`Name`} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
+              dir={textDirection(draft.title)}
               placeholder={gt`e.g. Check for Sentry issues`}
               value={draft.title}
               onChange={(event) =>

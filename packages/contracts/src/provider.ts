@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { SelectedScientSkillNames } from "./scientSkillSelection.ts";
 import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ThreadId } from "./baseSchemas.ts";
+import { ProjectId, ThreadId } from "./baseSchemas.ts";
 import {
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -148,14 +148,16 @@ export type McpServerIcons = typeof McpServerIcons.Type;
 export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 
-// SCIENT-FORK:START — an edit form signs out only while the server is as the form read it.
 export const McpGatewaySignOutInput = Schema.Struct({
   server: McpServerName,
-  /** The server as the client read it, secrets redacted; any other config refuses the sign-out. */
+  /** When removing a config, keep grants shared with other configs. Null means the environment. */
+  removingFrom: Schema.optionalKey(Schema.NullOr(ProjectId)),
+  // SCIENT-FORK:START
+  /** Sign out only if the server still matches the redacted config the client read. */
   expected: Schema.optionalKey(McpServerConfig),
+  // SCIENT-FORK:END
 });
 export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
-// SCIENT-FORK:END
 
 export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;

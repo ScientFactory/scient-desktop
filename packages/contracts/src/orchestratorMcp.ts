@@ -18,6 +18,9 @@ import {
   ScheduledTaskId,
   SecretRef,
   ThreadId,
+  // SCIENT-FORK:START — literal folder paths.
+  NonBlankString,
+  // SCIENT-FORK:END
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
@@ -515,9 +518,9 @@ export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListRe
 
 export const OrchestratorMcpThreadReadInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  // SCIENT-FORK:START — ID recovery: say which ID kind this takes.
-  threadId: OrchestratorMcpThreadIdInput,
-  // SCIENT-FORK:END
+  threadId: ThreadId.annotate({
+    description: "Thread id (last segment of `t3-thread://v2/<envId>/<threadId>`).",
+  }),
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
   view: Schema.optional(Schema.Literals(["messages", "activity"])),
@@ -745,6 +748,11 @@ export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
       description: "Match model ids and labels. Replaces the short list.",
     }),
   ),
+  refresh: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Re-probe provider model catalogs.",
+    }),
+  ),
 });
 export type OrchestratorMcpCapabilitiesInput = typeof OrchestratorMcpCapabilitiesInput.Type;
 
@@ -802,7 +810,9 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   /** The checkout the thread works in here, already prepared. Omit for the project root. */
-  worktreePath: Schema.optional(TrimmedNonEmptyString),
+  // SCIENT-FORK:START — import into the exact checkout named.
+  worktreePath: Schema.optional(NonBlankString),
+  // SCIENT-FORK:END
   branch: Schema.optional(GitRefName),
   /**
    * The thread's git work, uploaded with t3_attachment_prepare_upload: a

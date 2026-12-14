@@ -139,7 +139,8 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectOpening } from "../hooks/useProjectOpening";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
-import { copyActiveReference } from "../lib/copyThreadReference";
+import { configuredHostedAppUrl } from "../hostedPairing";
+import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -215,6 +216,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
+  isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
@@ -709,6 +711,20 @@ function OpenCommandPaletteDialog(props: {
     if (activeThreadReferenceCopyTarget === null) return;
     await copyActiveReference(activeThreadReferenceCopyTarget, { notifySuccess: true });
   };
+  // The thread menu's Copy link, kept findable when the context-sensitive row copies something else.
+  const activeThreadLinkCopyTarget = activeThread
+    ? resolveActiveReferenceCopyTarget(
+        {
+          activeSurface: null,
+          thread: {
+            threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
+            title: activeThread.title,
+          },
+          hostedAppUrl: configuredHostedAppUrl(),
+        },
+        messages,
+      )
+    : null;
   // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
   const threads = filterSearchableThreads(useVisibleThreadShells());
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -1960,6 +1976,22 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
+    activeThreadLinkCopyTarget !== null &&
+    activeThreadLinkCopyTarget.value !== activeThreadReferenceCopyTarget?.value
+  ) {
+    const target = activeThreadLinkCopyTarget;
+    actionItems.push({
+      kind: "action",
+      value: "action:copy-thread-link",
+      searchTerms: [...target.paletteSearchTerms],
+      title: target.paletteTitle,
+      description: target.description,
+      icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+      run: () => copyActiveReference(target, { notifySuccess: true }),
+    });
+  }
+
+  if (
     activeThread !== null &&
     threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
   ) {
@@ -2470,6 +2502,8 @@ function OpenCommandPaletteDialog(props: {
       readonly currentProjectCwd: string | null;
       readonly prepared: PreparedConnection | null;
       readonly analyticsMethod: "picker" | "drag-drop" | "recent" | "unknown";
+      /** A native or WSL picker returned this physical folder instead of typed text. */
+      readonly pathSource?: "typed" | "picked";
     },
     navigationIntent: NewThreadNavigationIntent,
     handoff: () => void,
@@ -2711,6 +2745,24 @@ function OpenCommandPaletteDialog(props: {
     input: Parameters<typeof performProjectOpening>[0],
     closeProjectView = captureProjectViewClose(),
   ) => {
+    // The trimmed path would name the folder's sibling and open or create the wrong project.
+    if (
+      input.pathSource === "picked" &&
+      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
+    ) {
+      // SCIENT-FORK:START
+      recordScientProjectAddFailed(input.environmentId, "validation");
+      // SCIENT-FORK:END
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to add project`,
+          description: gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`,
+        }),
+      );
+      return;
+    }
+
     await runProjectOpening(
       JSON.stringify([
         input.environmentId,
@@ -2750,15 +2802,27 @@ function OpenCommandPaletteDialog(props: {
     rawCwd: string,
     analyticsMethod: "picker" | "drag-drop" | "recent" | "unknown" = "picker",
     closeProjectView?: () => void,
+    pathSource: "typed" | "picked" = "typed",
   ) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
       if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
-      const path = resolveProjectPathForDispatch(
-        rawCwd,
-        currentProjectCwdForBrowse,
-        browseEnvironmentPlatform,
-      );
+      // SCIENT-FORK:START — a thread's folder keeps its exact name: an absolute `/srv/demo ` is
+      // that folder, not its sibling `/srv/demo`. Project paths still trim (T3 refuses those).
+      const literalFolder =
+        workspaceFolder.mode === "directory" &&
+        /^(?:\/|~\/)/.test(rawCwd) &&
+        isUnrepresentablePickedProjectPath(rawCwd, browseEnvironmentPlatform)
+          ? rawCwd.replace(/(.)\/+$/, "$1")
+          : null;
+      const path =
+        literalFolder ??
+        resolveProjectPathForDispatch(
+          rawCwd,
+          currentProjectCwdForBrowse,
+          browseEnvironmentPlatform,
+        );
+      // SCIENT-FORK:END
       if (path.length === 0) return;
       const close = closeProjectView ?? captureProjectViewClose();
       const isCurrent = captureProjectViewCurrent();
@@ -2809,6 +2873,7 @@ function OpenCommandPaletteDialog(props: {
         currentProjectCwd: currentProjectCwdForBrowse,
         prepared: Option.getOrNull(browsePreparedConnection),
         analyticsMethod,
+        pathSource,
       },
       closeProjectView,
     );
@@ -3143,9 +3208,16 @@ function OpenCommandPaletteDialog(props: {
     );
   };
 
+  // SCIENT-FORK:START — moving a thread keeps a typed folder's trailing whitespace; the move
+  // resolves the exact folder or reports that it does not exist.
+  const typedBrowsePath =
+    workspaceFolder?.mode === "directory"
+      ? browsePath.resolvedQuery.trimStart()
+      : browsePath.resolvedQuery.trim();
   const resolvedAddProjectPath = hasTrailingPathSeparator(browsePath.resolvedQuery)
-    ? (browseResult?.parentPath ?? browsePath.resolvedQuery.trim())
-    : (exactBrowseEntry?.fullPath ?? browsePath.resolvedQuery.trim());
+    ? (browseResult?.parentPath ?? typedBrowsePath)
+    : (exactBrowseEntry?.fullPath ?? typedBrowsePath);
+  // SCIENT-FORK:END
 
   const canBrowseUp = !relativePathNeedsActiveProject && browsePath.canBrowseUp;
 
@@ -3808,6 +3880,7 @@ function OpenCommandPaletteDialog(props: {
               ? Option.getOrNull(browsePreparedConnection)
               : null,
           analyticsMethod: "picker",
+          pathSource: "picked",
         },
         closeProjectView,
       );
@@ -3823,7 +3896,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await handleAddProject(pickedPath, "picker", closeProjectView);
+    await handleAddProject(pickedPath, "picker", closeProjectView, "picked");
   };
 
   const submitButtonId = useId();

@@ -35,6 +35,7 @@ import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { observeResize } from "~/lib/observeResize";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { useTimelineFollow } from "./useTimelineFollow";
@@ -335,6 +336,62 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 });
 
 describe("MessagesTimeline work rows", () => {
+  it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
+    setup();
+    const props = baseProps();
+    const runId = RunId.make("active");
+    const entries = [
+      message("Run the checks.", {}, "earlier-prompt"),
+      message("Previous result.\n\n".repeat(36), { role: "assistant" }, "earlier-reply"),
+      message("Start another run.", { runId }, "prompt"),
+      ...Array.from({ length: 12 }, (_, i) =>
+        message(`Checking ${i}.`, { role: "assistant", runId }, `check-${i}`),
+      ),
+      work("question", {
+        runId,
+        label: "Input requested",
+        itemType: "user_input_request",
+        tone: "tool",
+      }),
+      message("Still working.", { role: "assistant", runId }, "last"),
+    ];
+    const timeline = (inset: number) => (
+      <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={entries}
+          isWorking
+          runningRunId={runId}
+          awaitingUser="input"
+          contentInsetEndAdjustment={inset}
+        />
+      </div>
+    );
+    await using screen = await render(timeline(500));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Still working.");
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(distance()).toBeLessThanOrEqual(1);
+    });
+    const shortfalls: number[] = [];
+    // The initial pin's scroll event can still be queued; it may dispatch after the rerender
+    // grows the content but before Legend's ResizeObserver pins the end, so skip it.
+    const settledScrollTop = viewport.scrollTop;
+    viewport.addEventListener("scroll", () => {
+      if (viewport.scrollTop !== settledScrollTop) shortfalls.push(distance());
+    });
+
+    await screen.rerender(timeline(275));
+    await vi.waitFor(() => {
+      expect(viewport.textContent).toContain("Previous result.");
+      expect(shortfalls.length).toBeGreaterThan(0);
+      expect(distance()).toBeLessThanOrEqual(1);
+    });
+    expect(Math.max(...shortfalls)).toBeLessThanOrEqual(1);
+  });
+
   it.each([
     { targetEnvironment: ENVIRONMENT_ID, href: `/${ENVIRONMENT_ID}/older-thread`, refresh: true },
     {
@@ -453,6 +510,100 @@ describe("MessagesTimeline work rows", () => {
       />,
     );
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+  });
+
+  it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
+    // SCIENT-FORK:START — Scient has no list end pinning (T3's liveFollowEnabled): ChatView's
+    // reading follow moves the view (useBoundedAnswerFollow). A resize mid-turn neither ends the
+    // follow nor leaves the live end behind, and a reader scrolled up stays where they are.
+    const onFinished = vi.fn();
+    let positioned: string | null = null;
+    const props = {
+      ...baseProps(),
+      isWorking: true,
+      // The follow waits for the opening to be positioned.
+      onPositionedThreadKeyChange: (key: string | null) => {
+        positioned = key;
+      },
+      readingFollowPromptId: "prompt",
+      responseFollow: {
+        settled: false,
+        joined: 0,
+        onFinished,
+        onResume: () => {},
+        onReachedEnd: () => {},
+      },
+    };
+    const runId = RunId.make("live-run");
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const wrappedParagraph =
+      "Narrowing the chat column during an active turn rewraps every mounted paragraph onto more lines and pushes the latest output below the viewport. ".repeat(
+        3,
+      );
+    const entries = [
+      ...Array.from({ length: 6 }, (_, index) =>
+        message(`Earlier context ${index}: ${wrappedParagraph}`, {}, `context-${index}`),
+      ),
+      message("Start the run.", {}, "prompt"),
+      message("Progress: starting the checks.", { role: "assistant", runId }, "progress"),
+    ];
+    // Progress that fits on screen: Scient stops a longer answer with its start at the top.
+    const reply = (id: string) =>
+      message(`Progress ${id}: the checks are still running.`, { role: "assistant", runId }, id);
+    // The app shell subscribes to the shared resize observer before any list mounts, so it is
+    // notified before Legend measures the resized viewport and rewrapped rows.
+    const shell = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => shell.remove());
+    onTestFinished(observeResize(shell, () => {}));
+    await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
+      container,
+    });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    // The follow eases back rather than snapping, so give it time to arrive.
+    const atLiveEnd = (step: string) =>
+      vi.waitFor(() => expect(distanceFromEnd(), step).toBeLessThan(2), { timeout: 4_000 });
+    await vi.waitFor(() => expect(positioned).not.toBeNull());
+    await atLiveEnd("opened");
+
+    // Narrow the viewport while the response grows.
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={[...entries, reply("first")]} />,
+    );
+    container.style.width = "380px";
+    await atLiveEnd("narrow");
+
+    // Shrinking height (terminal drawer), with concurrent row growth.
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[...entries, reply("first"), reply("second")]}
+      />,
+    );
+    container.style.height = "300px";
+    await atLiveEnd("shrink");
+
+    // Widening while the follow is still easing back to the end shortens every row above, and
+    // the list moves the view up to keep what is shown in place: not the reader scrolling back.
+    container.style.height = "200px";
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(20));
+    container.style.width = "900px";
+    await atLiveEnd("widen");
+    expect(onFinished).not.toHaveBeenCalled();
+
+    // A reader scrolled up in history is never pulled back to the end on resize.
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+    viewport.scrollTop = 0;
+    expect(onFinished).toHaveBeenCalledOnce();
+    const heightBeforeNarrowing = viewport.scrollHeight;
+    container.style.width = "640px";
+    // Rows rewrap onto more lines once the list has measured the narrower viewport.
+    await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(heightBeforeNarrowing));
+    expect(viewport.scrollTop).toBeLessThan(50);
+    // SCIENT-FORK:END
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -803,6 +954,46 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it("shows empty answers to a question in the row and its details", async () => {
+    setup();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("user_input_request", {
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+            requestId: "question",
+            questions: [
+              {
+                id: "target",
+                header: "Target",
+                question: "Which target?",
+                options: [{ label: "Submit empty value", description: "", value: "" }],
+              },
+              {
+                id: "extras",
+                header: "Extras",
+                question: "Which extras?",
+                options: [],
+                multiSelect: true,
+              },
+            ],
+            questionAnswer: {
+              requestId: "question",
+              answers: { target: "", extras: [] },
+              attachmentsByQuestionId: {},
+              questionTextById: { target: "Which target?", extras: "Which extras?" },
+            },
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    const row = screen.button(/Which target\?/);
+    expect(row.textContent).toContain("Submit empty value · None selected");
+    await click(row);
+    await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
+  });
 });
 
 describe("MessagesTimeline messages", () => {
@@ -899,13 +1090,16 @@ describe("MessagesTimeline messages", () => {
           <MessagesTimeline {...props} timelineEntries={entries} />
         </div>,
       );
-      await vi.waitFor(() =>
-        expect(screen.container.querySelector("[data-minimap-strip]")).not.toBeNull(),
-      );
+      // The marks mount before ResizeObserver measures the lane. Both gutters leave a clickable rail.
+      const rail = await vi.waitFor(() => {
+        expect(screen.container.querySelector("[data-minimap-strip]")).not.toBeNull();
+        const rect = screen.buttons(/^Jump to message/)[0]!.getBoundingClientRect();
+        expect(rect.width).toBeGreaterThan(0);
+        return rect;
+      });
       const viewport = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
       const fromStart = (rect: DOMRect) =>
         dir === "ltr" ? rect.left - viewport.left : viewport.right - rect.right;
-      const rail = screen.buttons(/^Jump to message/)[0]!.getBoundingClientRect();
       const strip = screen.container.querySelector<HTMLElement>("[data-minimap-strip]")!;
       const previous = screen.buttons(/^Previous turn$/)[0]!.getBoundingClientRect();
       return {
@@ -1048,10 +1242,7 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(screen.text()).toContain("Parent turn 29:");
       expect(end() - viewport.scrollTop).toBeLessThanOrEqual(1);
-      // SCIENT-FORK:START — scroll events fire on the next frame, after scrollTop has moved, so
-      // a landing within one frame is seen at the end before any scroll has been recorded.
       expect(shortfalls.length).toBeGreaterThan(0);
-      // SCIENT-FORK:END
     });
 
     expect(shortfalls).toEqual(shortfalls.map(() => 0));

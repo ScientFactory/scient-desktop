@@ -68,6 +68,51 @@ vi.mock("./useAccounts", async (original) => ({
   },
 }));
 
+it("keeps a script secret private and sends its chosen access on the first save", async () => {
+  const dialog = (accountsProtocol: number) => (
+    <AccountDialog
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ ...emptySnapshot, accountsProtocol }}
+      account={null}
+      canWrite
+      onClose={() => undefined}
+    />
+  );
+  await using screen = await render(dialog(6));
+  await expect.element(page.getByText("Secret", { exact: true })).not.toBeInTheDocument();
+  await screen.rerender(dialog(7));
+  await page.getByRole("searchbox").fill("unrelated query");
+  await page.getByText("Secret", { exact: true }).click();
+  const secret = page.getByLabelText("Secret value", { exact: true });
+  await expect.element(secret).toHaveAttribute("type", "password");
+  await secret.fill("synthetic-only");
+  const access = page.getByRole("combobox", { name: "Agent access" });
+  await expect.element(access).toHaveValue("allowed");
+  await access.selectOptions("off");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByText("Secret", { exact: true }).click();
+  await expect.element(secret).toHaveValue("");
+  await expect.element(access).toHaveValue("allowed");
+  const name = page.getByRole("textbox", { name: "Name", exact: true });
+  await expect.element(name).toHaveValue("");
+  await name.fill("Lab script");
+  await secret.fill("synthetic-only");
+  await access.selectOptions("off");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(browser.saved.at(-1)).toMatchObject({
+      name: "Lab script",
+      controls: { access: "off" },
+      details: {
+        kind: "cli-login",
+        simpleSecret: {},
+        variables: [{ name: "SCIENT_SECRET", secret: true }],
+      },
+      secrets: { SCIENT_SECRET: { type: "scient", value: "synthetic-only" } },
+    }),
+  );
+});
+
 it("routes pasted keys out of search and into the matching private field", async () => {
   const snapshot: AccountsSnapshot = {
     agentAccess: true,

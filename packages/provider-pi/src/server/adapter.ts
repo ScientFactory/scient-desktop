@@ -31,7 +31,7 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts";
-import { PiSettings } from "../settings.ts";
+import type { PiSettings } from "../settings.ts";
 import {
   getModelSelectionStringOptionValue,
   modelSelectionsEqual,
@@ -126,6 +126,7 @@ import {
 } from "@t3tools/provider-core/server/turnUsage";
 import {
   PI_FILE_CHANGE_TOOLS,
+  PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -136,7 +137,6 @@ import { piRequestUsage } from "./requestUsage.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
-const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
 const PiToolNameMapJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const encodePiToolNameMapJson = Schema.encodeEffect(PiToolNameMapJson);
 
@@ -3925,8 +3925,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Option.getOrUndefined(decodeSessionLine(lastLine)),
             )?.[0];
             if (end === -1 || leafId === undefined) {
-              return yield* protocolError("Pi's session has nothing to compact");
+              return null;
             }
+            const hook = path.join(dir, "compaction.ts");
+            yield* fileSystem.writeFileString(hook, PI_T3_COMPACTION_EXTENSION_SOURCE);
             const snapshot = path.join(dir, "snapshot.jsonl");
             yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
             const launch = buildPiRpcLaunch({
@@ -3940,7 +3942,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             const copy = yield* makePiRpcConnection({
               command: options.settings.binaryPath || "pi",
-              args: [...launch.args, "--session-dir", dir, "--fork", snapshot],
+              args: [...launch.args, "--extension", hook, "--session-dir", dir, "--fork", snapshot],
               cwd,
               env: launch.env,
             });
@@ -3961,10 +3963,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (thinkingLevel !== undefined) {
               yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
             }
-            const result = yield* copy.request(
-              { type: "compact" },
-              PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
-            );
+            // Pi appends this focus to its own summary prompt, including for split turns.
+            const result = yield* copy
+              .request(
+                {
+                  type: "compact",
+                  customInstructions:
+                    "Use terse bullets. State each fact once. Preserve user corrections, exact observed values and key function names with their conditions.",
+                },
+                PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
+              )
+              .pipe(
+                Effect.catchIf(
+                  (error) =>
+                    error._tag === "PiRpcError" &&
+                    error.operation === "compact" &&
+                    (error.detail === "Nothing to compact (session too small)" ||
+                      error.detail === "Already compacted" ||
+                      error.detail === "Compaction cancelled"),
+                  () => Effect.succeed(null),
+                ),
+              );
+            if (result === null) return null;
             const summary = recordString(result, "summary");
             const firstKeptEntryId = recordString(result, "firstKeptEntryId");
             const tokensBefore = nonNegativeInteger(result, "tokensBefore");
@@ -6294,9 +6314,6 @@ export type PiAdapterV2DriverEnv =
   | ProviderHost.ProviderHost;
 
 export const PiAdapterV2Driver: ProviderAdapterDriver<PiSettings, PiAdapterV2DriverEnv> = {
-  driverKind: PI_DRIVER_KIND,
-  configSchema: PiSettings,
-  defaultConfig: (): PiSettings => DEFAULT_PI_SETTINGS,
   create: Effect.fn("PiAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<PiSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

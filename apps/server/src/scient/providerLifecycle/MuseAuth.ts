@@ -300,7 +300,12 @@ export const makeMuseAuth = Effect.fn("MuseAuth.make")(function* (options: {
         task: Effect.Effect<A, E, R>,
       ) {
         const change = yield* coordinator.currentForProvider(MUSE_DRIVER);
-        if ((yield* Ref.get(blocked)) || (change && !(usesKey && change.kind === "connection")))
+        // A runtime change downloads beside the running runtime and takes the provider through
+        // the installation gate for the switch itself, so sessions keep running until then.
+        if (
+          (yield* Ref.get(blocked)) ||
+          (change && change.kind !== "runtime" && !(usesKey && change.kind === "connection"))
+        )
           return yield* failure(
             "session",
             "Muse account or runtime changes are still running, or require process-shutdown recovery.",

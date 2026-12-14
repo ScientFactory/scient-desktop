@@ -43,6 +43,8 @@ import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 
 const LATEST_VERSION_TIMEOUT_MS = 4_000;
 const PROBE_TIMEOUT_MS = 10_000;
+// Long enough for a slow tap fetch; a stalled one must not hold an update check forever.
+const HOMEBREW_UPDATE_TIMEOUT_MS = 60_000;
 // npm leaves a killed packument download in its cache's tmp dir, so registry probes are
 // bounded by npm's own fetch-timeout instead of being killed.
 const NPM_REGISTRY_PROBE_TIMEOUT = null;
@@ -1216,22 +1218,29 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // GUI servers may lack Homebrew on PATH; use the keg brew with the same prefix check.
+    // PATH's brew comes first: wrappers such as Workbrew make the keg's own brew refuse direct
+    // calls. GUI servers may lack Homebrew on PATH, so the keg's brew is the fallback.
     const kegBrewPath = path.join(homebrew.prefix, "bin", "brew");
-    const brewPath = (yield* fileSystem.exists(kegBrewPath).pipe(Effect.orElseSucceed(() => false)))
-      ? kegBrewPath
-      : yield* resolveCommandPath("brew", { env: context.env });
-    if (!brewPath) {
-      return null;
+    const candidates = new Set([
+      yield* resolveCommandPath("brew", { env: context.env }),
+      (yield* fileSystem.exists(kegBrewPath).pipe(Effect.orElseSucceed(() => false)))
+        ? kegBrewPath
+        : null,
+    ]);
+    let brewPath: string | null = null;
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const brewPrefix = nonEmptyString(yield* runProbe(candidate, ["--prefix"], context.env));
+      if (!brewPrefix) continue;
+      const realBrewPrefix = yield* fileSystem
+        .realPath(brewPrefix)
+        .pipe(Effect.orElseSucceed(() => brewPrefix));
+      if (normalizeCommandPath(realBrewPrefix) === normalizeCommandPath(homebrew.prefix)) {
+        brewPath = candidate;
+        break;
+      }
     }
-    const brewPrefix = nonEmptyString(yield* runProbe(brewPath, ["--prefix"], context.env));
-    const realBrewPrefix = brewPrefix
-      ? yield* fileSystem.realPath(brewPrefix).pipe(Effect.orElseSucceed(() => brewPrefix))
-      : null;
-    if (
-      !realBrewPrefix ||
-      normalizeCommandPath(realBrewPrefix) !== normalizeCommandPath(homebrew.prefix)
-    ) {
+    if (!brewPath) {
       return null;
     }
     const args =
@@ -1243,25 +1252,44 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       ChildProcessSpawner.ChildProcessSpawner,
     )(yield* Effect.context<ProviderMaintenanceResolverServices>());
     // SCIENT-FORK:END
-    return makeProviderMaintenanceCapabilities({
-      provider: input.provider,
-      packageName: input.packageName,
-      updateExecutable: brewPath,
-      updateArgs: args,
-      updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
-      updateCommand: ["brew", ...args].join(" "),
-      // Brew's release can lag npm; only its own channel can say what upgrade installs.
-      latestVersion: null,
-      lookupLatestVersion: Effect.gen(function* () {
-        const info = yield* runProbe(brewPath, ["info", "--json=v2", homebrew.name], context.env);
-        if (info === null) return null;
-        // SCIENT-FORK:START — defer published Homebrew metadata with the installer probe.
-        const apiUrl = homebrewApiUrl(info, homebrew, { ...process.env, ...context.env });
-        const published = apiUrl === undefined ? null : yield* fetchHomebrewApiVersion(apiUrl);
-        return published ?? parseHomebrewLatestVersion(info, homebrew);
-        // SCIENT-FORK:END
-      }).pipe(Effect.provideContext(services)),
-    });
+    return {
+      ...makeProviderMaintenanceCapabilities({
+        provider: input.provider,
+        packageName: input.packageName,
+        updateExecutable: brewPath,
+        updateArgs: args,
+        updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
+        updateCommand: ["brew", ...args].join(" "),
+        // Brew's release can lag npm; only its own channel can say what upgrade installs.
+        latestVersion: null,
+        lookupLatestVersion: Effect.gen(function* () {
+          const info = yield* runProbe(brewPath, ["info", "--json=v2", homebrew.name], context.env);
+          if (info === null) return null;
+          // SCIENT-FORK:START — defer published Homebrew metadata with the installer probe.
+          const apiUrl = homebrewApiUrl(info, homebrew, { ...process.env, ...context.env });
+          const published = apiUrl === undefined ? null : yield* fetchHomebrewApiVersion(apiUrl);
+          return published ?? parseHomebrewLatestVersion(info, homebrew);
+          // SCIENT-FORK:END
+        }).pipe(Effect.provideContext(services)),
+      }),
+      // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
+      // does first. Every keg of this brew shares the one update lock, hence the one key.
+      refreshLatestVersionSource: {
+        key: ["homebrew-update", brewPath].join("\0"),
+        run: Effect.gen(function* () {
+          // Brew reports the opt-out itself, since brew.env can set it too.
+          const config = yield* runProbe(brewPath, ["config"], context.env);
+          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
+          yield* runProbe(
+            brewPath,
+            ["update", "--auto-update"],
+            context.env,
+            [0],
+            HOMEBREW_UPDATE_TIMEOUT_MS,
+          );
+        }).pipe(Effect.provideContext(services)),
+      },
+    };
   },
 );
 

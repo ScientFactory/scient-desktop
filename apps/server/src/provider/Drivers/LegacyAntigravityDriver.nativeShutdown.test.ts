@@ -551,7 +551,7 @@ const turn = Effect.fn("LegacyShutdown.turn")(function* (
   const providerThread = yield* runtime.ensureThread(seeded.input);
   if (!runtime.subscribeEvents)
     return yield* Effect.die("Expected the actual manager event subscription");
-  const subscription = yield* runtime.subscribeEvents;
+  const subscription = yield* runtime.subscribeEvents();
   yield* Effect.addFinalizer(() => subscription.close);
   yield* runtime.startTurn(turnInput(seeded, providerThread, ordinal, attachments));
   const terminal = yield* subscription.events.pipe(

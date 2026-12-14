@@ -72,6 +72,8 @@ import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
+// SCIENT-FORK: Only the main app opens notebooks. Keep chat out of the standalone EPUB bundle.
+const NotebookPreview = lazy(() => import("./NotebookPreview"));
 const OfficeFilePreview = lazy(() =>
   import("./OfficeFilePreview").then((module) => ({ default: module.OfficeFilePreview })),
 );
@@ -107,6 +109,17 @@ function renderedToggleLabel(
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
+}
+
+// Removing a video leaves its download open. React can reattach the ref in the same commit.
+function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return;
+  return () =>
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+      video.removeAttribute("src");
+      video.load();
+    });
 }
 
 export function AttachmentFilePreview(props: {
@@ -483,6 +496,7 @@ export function AttachmentFilePreview(props: {
       {/* SCIENT-FORK: the file the Office reader's quotes name. */}
       <OfficeFileContext value={officeFile}>
         <OfficeFilePreview
+          NotebookPreview={NotebookPreview}
           src={url}
           name={props.name}
           kind={officeKind}
@@ -503,6 +517,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={cancelDetachedVideo}
         controls
         playsInline
         src={url}

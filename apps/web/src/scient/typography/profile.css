@@ -4,14 +4,23 @@
   --scient-font-size-reading-secondary: 0.775rem;
   --scient-font-size-reading-micro: 0.675rem;
   --scient-font-size-reading-compact: 0.725rem;
-  --scient-font-size-markdown-body: 0.905rem;
-  /* Chat reads at the Interface size; the rich editor keeps the markdown body size. */
+  /* Chat and Markdown documents read at the Interface size, with the same leading. One
+     token, so the two cannot drift apart. */
   --scient-font-size-chat-body: 1rem;
-  --scient-font-size-markdown-secondary: 0.78rem;
+  --scient-font-size-markdown-body: var(--scient-font-size-chat-body);
+  --scient-line-height-markdown-body: 1.55;
+  /* Rich composer H4–H6 keep the earlier Markdown body size. */
+  --scient-font-size-composer-minor-heading: 0.905rem;
+  /* Tables, inline code and other secondary Markdown text, in chat and documents. */
+  --scient-font-size-markdown-secondary: 0.875rem;
   --scient-font-size-markdown-marker: 0.7175rem;
   --scient-font-size-markdown-h1: 1.28rem;
   --scient-font-size-markdown-h2: 1.155rem;
   --scient-font-size-markdown-h3: 1.03rem;
+  /* Markdown documents give headings more contrast with the body than chat does. */
+  --scient-font-size-document-h1: 1.6rem;
+  --scient-font-size-document-h2: 1.3rem;
+  --scient-font-size-document-h3: 1.1rem;
   --scient-font-size-markdown-editor-footnote: 0.85rem;
   --scient-font-size-file-tree: 0.85rem;
   /* Remaining fixed-pixel exceptions, including dependency shadow roots. */

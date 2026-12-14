@@ -2,6 +2,7 @@ import { scientAgentCopy } from "../../../provider/ScientAgentCopy.ts";
 import {
   CommandId,
   type EnvironmentId,
+  GitRefName,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -274,6 +275,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
   function* (
     launched: {
       readonly callerId: ThreadId;
+      readonly callerRunId: RunId | null;
       readonly threadId: ThreadId;
       readonly projectId: ProjectId;
       readonly runId: RunId;
@@ -324,12 +326,22 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
     const { caller } = yield* loadCaller();
     if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
     const key = `${environmentId ?? "here"}:${launched.threadId}:${launched.runId}`;
+    // SCIENT-FORK:START — carry the initiating WhatsApp request across local and remote launches.
+    const callerRun = launched.callerRunId;
+    const origin = callerRun
+      ? yield* threads.getThreadRecords(launched.callerId, ["runs"], { runIds: [callerRun] }).pipe(
+          Effect.map(({ runs }) => runs.find((r) => r.id === callerRun)?.userMessageId),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const noticeKey = origin?.startsWith("wa-") ? origin + ":origin:" + key : key;
+    // SCIENT-FORK:END
     const where = environmentId === undefined ? "" : ` environmentId ${environmentId}`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),
       threadId: launched.callerId,
-      messageId: MessageId.make(`message:launch-notice:${key}`),
+      messageId: MessageId.make(`message:launch-notice:${noticeKey}`),
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with ${scientAgentCopy("t3_thread_read")} threadId ${launched.threadId}${where}.`,
       notification: {
         source: { kind: "system" },
@@ -445,16 +457,55 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
-      const workspaceStrategy =
-        project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
-          ? {
-              ...input.workspaceStrategy,
-              worktreePath: yield* projectWorktreePath(
-                project.workspaceRoot,
-                input.workspaceStrategy.worktreePath,
-              ),
-            }
-          : input.workspaceStrategy;
+      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
+        workspaceStrategy = {
+          ...input.workspaceStrategy,
+          worktreePath: yield* projectWorktreePath(
+            project.workspaceRoot,
+            input.workspaceStrategy.worktreePath,
+          ),
+        };
+      } else if (input.workspaceStrategy?.type === "worktree") {
+        if (input.workspaceStrategy.baseRef !== undefined) {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: input.workspaceStrategy.baseRef,
+          };
+        } else if (replaying) {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: GitRefName.make("HEAD"),
+          };
+        } else if (project !== undefined) {
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
+            Effect.flatMap((remoteName) =>
+              git
+                .resolveDefaultBranchName(project.workspaceRoot, remoteName)
+                .pipe(
+                  Effect.map((branch) =>
+                    branch === null ? null : GitRefName.make(`${remoteName}/${branch}`),
+                  ),
+                ),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+          let baseRef: typeof GitRefName.Type;
+          if (remoteDefault !== null) {
+            baseRef = remoteDefault;
+          } else {
+            const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
+            baseRef = fallback?.type === "worktree" ? fallback.baseRef : GitRefName.make("HEAD");
+          }
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef,
+          };
+        }
+      } else {
+        workspaceStrategy = input.workspaceStrategy;
+      }
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
@@ -675,6 +726,7 @@ const launchesThread = McpToolAccess.startsThreads(
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
+          callerRunId: caller.activeRunId,
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
@@ -704,6 +756,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           yield* notifyWhenLaunchEnds(
             {
               callerId: caller.id,
+              callerRunId: caller.activeRunId,
               threadId: launched.threadId,
               projectId: launched.projectId,
               runId: launched.runId,

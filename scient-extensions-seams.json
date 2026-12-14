@@ -355,6 +355,16 @@
       "path": "packages/provider-pi/src/server/adapter.ts",
       "anchor": "writePiSettingsServersBootstrap",
       "purpose": "Write each Pi launch's settings MCP servers to a private one-read file, so their keys stay out of Pi's environment."
+    },
+    {
+      "path": "apps/web/src/components/Sidebar.tsx",
+      "anchor": "useWhatsAppSidebar",
+      "purpose": "While the sidebar is scoped to the WhatsApp project, list Talk to Scient's chats: home first, then groups and direct chats."
+    },
+    {
+      "path": "apps/web/src/components/chat/TimelineAssistantRows.tsx",
+      "anchor": "WhatsAppSendButton",
+      "purpose": "Send a finished assistant answer to a WhatsApp chat Talk to Scient uses, after the user picks and sees the destination."
     }
   ],
   "scientMounts": [
@@ -615,7 +625,7 @@
     },
     {
       "path": "apps/server/src/server.testkit.ts",
-      "anchor": "SCIENT-FORK:START \u2014 the real extensions owners, as the server composes them.",
+      "anchor": "SCIENT-FORK:START — the real extensions owners, as the server composes them.",
       "purpose": "Compose the real extensions owners into the shared server router test harness."
     },
     {
