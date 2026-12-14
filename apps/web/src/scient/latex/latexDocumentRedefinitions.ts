@@ -668,6 +668,42 @@ const SYNTAX_CHANGE =
 // An input still in the text is one the project did not resolve.
 const UNREAD_INPUT =
   /\\(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)(?![A-Za-z@])/gu;
+
+/**
+ * A package or class read directly in the preamble is subject to the same boundary as
+ * `\usepackage` or `\documentclass`. Accept a directory macro only when the text proves
+ * its single, earlier definition is literal. A computed file name may read arbitrary text.
+ */
+function packageInput(reading: Reading, at: number): boolean {
+  const [preamble] = reading.segments;
+  const path = /^\\input\s*\{\s*(?:\\([A-Za-z]+)\/)?[A-Za-z0-9_./-]+\.(?:sty|cls)\s*\}/u.exec(
+    preamble.slice(at),
+  );
+  if (!path) return false;
+  const directory = path[1];
+  if (!directory) return true;
+  const writes = reading.sites.filter((site) =>
+    site.target && "pattern" in site.target
+      ? site.target.pattern.test(directory)
+      : definedNames(site).includes(directory),
+  );
+  const first = writes[0];
+  if (
+    writes.length !== 1 ||
+    !first ||
+    first.segment !== 0 ||
+    first.where !== "standing" ||
+    first.end > at
+  )
+    return false;
+  const definition = latexBodyDefinitionRun(preamble, first.at)?.definitions[0];
+  return (
+    definition?.name === directory &&
+    definition.args === 0 &&
+    /^[A-Za-z0-9_./-]+$/u.test(definition.body)
+  );
+}
+
 // Calls of a name built from text.
 const LOOKUP =
   /\\(?:csname(?![A-Za-z@])((?:(?!\\endcsname)[^{}]){0,200})\\endcsname|(?:UseName|use:c|@nameuse|csuse)(?![A-Za-z@:_])\s*\{([^{}]*)\})/gu;
@@ -739,6 +775,12 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
     for (const effect of effects) {
       const holder = holderOf(segment, effect.at);
       if (holder) carry(holder);
+      else if (
+        segment === 0 &&
+        places.get(effect.at) === "standing" &&
+        packageInput(reading, effect.at)
+      )
+        continue;
       // A syntax change in place inside a group ends with it.
       else if (!(effect.local && places.get(effect.at) === "local"))
         stops.push({ segment, at: effect.at });

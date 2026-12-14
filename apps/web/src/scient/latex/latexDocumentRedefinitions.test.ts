@@ -147,6 +147,47 @@ Middle words.
     ]);
   });
 
+  it("reads a preamble style or class input like a package, including a literal directory", () => {
+    for (const load of [
+      "\\input{style.sty}",
+      "\\input{layout.cls}",
+      "\\newcommand*{\\styles}{../../shared}\n\\input{\\styles/base.sty}",
+    ]) {
+      const source = document("Some words here.", load + "\n");
+      const projection = projectLatexVisualDocument(source);
+      expect(kinds(source), load).toEqual(["paragraph"]);
+      expect(
+        applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))
+          ?.edit.patches,
+      ).toEqual([]);
+      expect(
+        applyLatexVisualDocumentChange(
+          source,
+          projection,
+          replaceText(projection.content, "Some words", "Other words"),
+        )?.source,
+      ).toEqual(source.replace("Some words", "Other words"));
+    }
+  });
+
+  it("still stops at unread text, dynamic paths and carrier inputs", () => {
+    for (const preamble of [
+      "\\input{settings.tex}",
+      "\\input{\\dir/base.sty}",
+      "\\newcommand{\\dir}{here}\\let\\dir\\other\\input{\\dir/base.sty}",
+      "\\newcommand{\\dir}[1]{here}\\input{\\dir/base.sty}",
+      "\\newcommand{\\dir}{\\input{more}}\\input{\\dir/base.sty}",
+      "\\def\\readit{\\input{base.sty}}",
+      "\\input{base.sty.tex}",
+      "\\include{base.sty}",
+    ])
+      expect(kinds(document("Words.", preamble + "\n")), preamble).toEqual(["latexRawBlock"]);
+    expect(kinds(document("\\input{base.sty}\n\nAfter."))).toEqual([
+      "latexRawBlock",
+      "latexRawBlock",
+    ]);
+  });
+
   it("stops drawing at a redefinition whose name has no literal part (Rule U)", () => {
     // Standing in the preamble, it may define any name: the body is source.
     expect(
