@@ -655,6 +655,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // SCIENT-FORK:START — the sidebar's icon rail, on by default.
   sidebarNavRailEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — the Markdown and LaTeX Visual formatting row, hidden until opened.
+  formattingRowVisible: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // SCIENT-FORK:END
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

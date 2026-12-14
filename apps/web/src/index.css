@@ -2154,26 +2154,19 @@ code {
 .scient-markdown-document {
   --text-sm: var(--scient-font-size-markdown-body);
   --text-xs: var(--scient-font-size-markdown-secondary);
-  --text-sm--line-height: calc(1.25 / 0.905);
-  --text-xs--line-height: calc(1 / 0.78);
+  /* Nested `text-sm` keeps its 1.25rem line at the 1rem body size. */
+  --text-sm--line-height: 1.25;
+  --text-xs--line-height: calc(1 / 0.875);
   --scient-font-size-inline-file-chip: calc(14px + 0.03rem);
   --scient-font-size-code-label: var(--scient-font-size-markdown-marker);
   font-size: var(--scient-font-size-markdown-body);
 }
 
-/* Chat reads at the Interface size (scient-font-size-chat-body); the rich editor keeps the
-   markdown body size. H1–H3 and code keep their own sizes; H4–H6 follow the body. Nested
-   `text-sm` keeps its 1.25rem line. */
-.chat-markdown {
-  --scient-font-size-markdown-body: var(--scient-font-size-chat-body);
-  --text-sm--line-height: 1.25;
-}
-
-/* Agent replies read tighter than Tailwind's relaxed leading (1.625). A ratio keeps the
-   spacing proportional to the Interface size; headings keep their own 1.3. `:where()` keeps
-   these at `.chat-markdown` weight so theme CSS can still override them. */
+/* Agent replies read tighter than Tailwind's relaxed leading (1.625), like Markdown documents.
+   A ratio keeps the spacing proportional to the Interface size; headings keep their own 1.3.
+   `:where()` keeps these at `.chat-markdown` weight so theme CSS can still override them. */
 :where(.scient-reply-prose).chat-markdown {
-  line-height: 1.55;
+  line-height: var(--scient-line-height-markdown-body);
 }
 
 /* Inline code and its colour swatches would otherwise push a line taller than its neighbours. */
@@ -2226,10 +2219,12 @@ code {
   font-size: var(--scient-font-size-markdown-h3);
 }
 
-:is(.chat-markdown, .composer-tiptap) h4,
-:is(.chat-markdown, .composer-tiptap) h5,
-:is(.chat-markdown, .composer-tiptap) h6 {
+.chat-markdown :is(h4, h5, h6) {
   font-size: var(--scient-font-size-markdown-body);
+}
+
+.composer-tiptap :is(h4, h5, h6) {
+  font-size: var(--scient-font-size-composer-minor-heading);
 }
 
 /* SCIENT-FORK:END */
