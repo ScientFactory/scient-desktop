@@ -54,6 +54,10 @@ Download the x64 AppImage, make it executable if your file manager did not do
 so, and open it. Keep the AppImage in a permanent location if you want Scient's
 built-in desktop updater to continue finding it.
 
+An extracted copy of the AppImage tells you when a new version is out but can't
+install it. Point your shortcut to the original AppImage to get updates in the
+app again.
+
 ## Use Scient from a terminal
 
 In **Settings → About**, install the **scient command** to put the

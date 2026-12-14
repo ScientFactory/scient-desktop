@@ -1,17 +1,27 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { DownloadIcon, LoaderCircleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
+import {
+  ArrowUpCircleIcon,
+  DownloadIcon,
+  LoaderCircleIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useScientDownloadProgress } from "../../hooks/useScientDownloadProgress";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -25,8 +35,10 @@ import {
   getDesktopUpdateDownloadedVersion,
   getScientDesktopUpdateLabel,
   getDesktopUpdateIdleTooltip,
+  getDesktopUpdateReleaseHistoryUrl,
   isBackgroundDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
@@ -38,9 +50,16 @@ import {
   showScientUpdateReadyNotice,
 } from "../../scient/desktopUpdate/updateReadyNotice";
 // SCIENT-FORK:END
-import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
+import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Button } from "../ui/button";
+import {
+  Popover,
+  PopoverCreateHandle,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -211,6 +230,57 @@ export async function downloadLocalUpdate(
   }
 }
 
+function ManualUpdateNotice({
+  version,
+  channel,
+}: {
+  version: string;
+  channel: DesktopUpdateState["channel"];
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
+  if (dismissed === version) return null;
+  const title = gt`Update ${{ version }} available`;
+  return (
+    <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              variant="warning-outline"
+              size="icon-sm-pill"
+              aria-label={gt`Manual update required`}
+            />
+          }
+        >
+          <ArrowUpCircleIcon />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="end" width="md">
+          <PopoverTitle>{title}</PopoverTitle>
+          <p className="mt-2 text-sm text-muted-foreground">{messages(manualUpdateGuidance)}</p>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => dismiss(version)}>
+              <T>Dismiss</T>
+            </Button>
+            <Button
+              size="sm"
+              onClick={() =>
+                void ensureLocalApi().shell.openExternal(
+                  // SCIENT-FORK: Scient's builds are on its own release pages.
+                  getDesktopUpdateReleaseHistoryUrl(channel),
+                )
+              }
+            >
+              <T>Open downloads</T>
+            </Button>
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </SidebarMenuItem>
+  );
+}
+
 // SCIENT-FORK:START — with the icon rail, the header shows this app's update in the brand's place.
 interface SidebarUpdatePillProps {
   /**
@@ -290,7 +360,7 @@ function SidebarUpdateControl({
     reducedMotion: prefersReducedMotion,
   });
 
-  const updateStatus = state?.status;
+  const updateStatus = state?.enabled ? state.status : undefined;
   const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(
     () => !prefersReducedMotion && updateStatus === "checking",
   );
@@ -325,6 +395,7 @@ function SidebarUpdateControl({
   // SCIENT-FORK:END
   const everything = useUpdateEverything(localUpdateVersion);
   const checkProviderUpdates = useCheckProviderUpdates();
+  const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
   // SCIENT-FORK:START — the icon rail's slot for the other-updates circle.
   const railOtherUpdatesSlot = useRailOtherUpdatesSlot();
   // SCIENT-FORK:END
@@ -366,7 +437,7 @@ function SidebarUpdateControl({
     // its latch.
     isAnimationLatched: !inHeader && isCheckAnimationLatched,
     // SCIENT-FORK:END
-    isChecking: state?.status === "checking" || isCheckingProviders,
+    isChecking: updateStatus === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
@@ -589,7 +660,7 @@ function SidebarUpdateControl({
   const handleCheckAnimationIteration = () => {
     setIsCheckAnimationLatched(
       shouldContinueDesktopUpdateCheckAnimation({
-        isChecking: state?.status === "checking" || isCheckingProviders,
+        isChecking: updateStatus === "checking" || isCheckingProviders,
         prefersReducedMotion,
       }),
     );
@@ -633,14 +704,24 @@ function SidebarUpdateControl({
       </>
     );
   }
-  // A build that cannot update itself shows no idle check button; other updates keep their circle.
-  const canShowIdleDesktopUpdate =
+  const manualVersion =
+    state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
+  const manualNotice =
+    manualVersion && state && !isUpdateRunActive(run) ? (
+      <ManualUpdateNotice version={manualVersion} channel={state.channel} />
+    ) : null;
+  // The idle button only retries a failed check; other updates keep their circle.
+  const canRetryUpdateCheck =
     isElectron &&
-    state !== null &&
+    state?.enabled === true &&
+    (state.status === "error" ||
+      providerCheckFailed ||
+      // SCIENT-FORK: an idle control still says when an update is downloading behind it.
+      backgroundUpdate) &&
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
   if (
     !isElectron ||
-    (!canShowIdleDesktopUpdate &&
+    (!canRetryUpdateCheck &&
       !showUpdateDetails &&
       !showCheckIcon &&
       !isPreparing &&
@@ -648,12 +729,15 @@ function SidebarUpdateControl({
       askingPass === null)
   ) {
     return (
-      <SidebarOtherUpdates
-        placement="footer"
-        servers={everything.otherServers}
-        current={everything.machines}
-        updateAll={updateOthers}
-      />
+      <>
+        {manualNotice}
+        <SidebarOtherUpdates
+          placement="footer"
+          servers={everything.otherServers}
+          current={everything.machines}
+          updateAll={updateOthers}
+        />
+      </>
     );
   }
   // SCIENT-FORK:END
@@ -923,13 +1007,17 @@ function SidebarUpdateControl({
     </>
   ) : (
     // SCIENT-FORK:END
-    <SidebarMenuItem
-      // SCIENT-FORK:START — the circle for other machines and providers sits beside the pill.
-      className="ms-auto flex shrink-0 items-center"
-      // SCIENT-FORK:END
-      data-update-active={showUpdateDetails || undefined}
-    >
-      {controls}
-    </SidebarMenuItem>
+    <>
+      {manualNotice}
+      <SidebarMenuItem
+        data-sidebar-update=""
+        // SCIENT-FORK:START — the circle for other machines and providers sits beside the pill.
+        className="ms-auto flex shrink-0 items-center [[data-sidebar-update]+&]:ms-0"
+        // SCIENT-FORK:END
+        data-update-active={showUpdateDetails || undefined}
+      >
+        {controls}
+      </SidebarMenuItem>
+    </>
   );
 }

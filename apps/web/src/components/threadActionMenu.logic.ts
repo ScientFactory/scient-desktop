@@ -341,12 +341,7 @@ function copyChildren(
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
     { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
-    {
-      id: "copy-thread",
-      label: resolve(msg({ context: "copy a link to the thread" })`Thread link`),
-      icon: "message-square",
-    },
-    COPY_CONVERSATION_MARKDOWN_MENU_ITEM,
+    COPY_CONVERSATION_MARKDOWN_MENU_ITEM, // SCIENT-FORK: copy the conversation as Markdown.
     ...(branch
       ? [
           {
@@ -561,9 +556,10 @@ export function buildSidebarThreadMenuItems(
         },
         handOff,
       ),
+      { id: "copy-thread", label: resolve(msg("Copy link")) },
       {
         id: "copy",
-        label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
+        label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
         children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
       },
     ],
@@ -748,10 +744,15 @@ export function buildThreadActionMenuItems(
     ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
     // SCIENT-FORK:END
     {
-      id: "copy",
-      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
-      icon: "copy",
+      id: "copy-thread",
+      label: resolve(msg("Copy link")),
+      icon: "message-square",
       separatorBefore: true,
+    },
+    {
+      id: "copy",
+      label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
+      icon: "copy",
       children: copyChildren(state.branch, resolve),
     },
     // SCIENT-FORK:START

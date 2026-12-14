@@ -72,6 +72,8 @@ import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
+// SCIENT-FORK: Only the main app opens notebooks. Keep chat out of the standalone EPUB bundle.
+const NotebookPreview = lazy(() => import("./NotebookPreview"));
 const OfficeFilePreview = lazy(() =>
   import("./OfficeFilePreview").then((module) => ({ default: module.OfficeFilePreview })),
 );
@@ -494,6 +496,7 @@ export function AttachmentFilePreview(props: {
       {/* SCIENT-FORK: the file the Office reader's quotes name. */}
       <OfficeFileContext value={officeFile}>
         <OfficeFilePreview
+          NotebookPreview={NotebookPreview}
           src={url}
           name={props.name}
           kind={officeKind}

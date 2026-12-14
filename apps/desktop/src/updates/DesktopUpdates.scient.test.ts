@@ -131,6 +131,31 @@ describe("DesktopUpdates outcomes", () => {
       ).pipe(Effect.provide(layer));
     });
 
+    it.effect("offers a manual update to an extracted AppImage of Scient's own release", () => {
+      const harness = makeHarness({
+        ...realFeeds,
+        platform: "linux",
+        extractedAppImage: true,
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const desktop = yield* DesktopState.DesktopState;
+          assert.isFalse(yield* Ref.get(desktop.canInstallUpdates));
+          assert.isTrue((yield* updates.check("menu")).checked);
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+          const offer = yield* updates.getState;
+          assert.equal(offer.status, "manual");
+          assert.equal(offer.availableVersion, "1.2.4");
+          assert.isFalse(offer.enabled);
+          assert.isFalse((yield* updates.download).accepted);
+          assert.equal(harness.downloadCount(), 0);
+        }),
+      ).pipe(Effect.provide(harness.layer));
+    });
+
     it.effect("updates from GitHub for the rest of the run after a mirror download fails", () => {
       const { harness, layer } = recordingHarness({
         ...realFeeds,

@@ -53,8 +53,11 @@ import {
   ThreadCommandExecutor,
   layer as threadCommandExecutorLayer,
 } from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+const executionLayer = RunExecutionService.layer.pipe(Layer.provide(ThreadViewers.layer));
 
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
   Layer.mock(EventSink.EventSinkV2)({
@@ -97,7 +100,7 @@ it.effect.each([
     const finalized = yield* Deferred.make<ReadonlyArray<OrchestrationV2DomainEvent>>();
     const childFrames: Array<string> = [];
     const reservedThreads: Array<ThreadId> = [];
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = executionLayer.pipe(
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
       Layer.provide(
@@ -567,7 +570,7 @@ function captureRootRunTermination(input: {
       }
       return [];
     });
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(
         Layer.mock(McpAppModelContext.McpAppModelContext)({

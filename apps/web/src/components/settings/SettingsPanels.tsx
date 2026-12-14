@@ -56,7 +56,9 @@ import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
+  getDesktopUpdateReleaseHistoryUrl,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -330,14 +332,39 @@ function AboutVersionSection() {
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   // SCIENT-FORK:START — About names the version on offer before Download or Install.
   const offeredVersion = updateState?.downloadedVersion ?? updateState?.availableVersion ?? null;
-  const description = isPreparingUpdate
-    ? (updateState.message ?? gt`Preparing update…`)
-    : action === "download" || action === "install"
-      ? offeredVersion
-        ? gt`Version ${{ version: offeredVersion }} is available.`
-        : gt`Update available.`
-      : // SCIENT-FORK:END
-        (disabledReason ?? gt`Current version of the application.`);
+  // SCIENT-FORK:END
+  const description = isPreparingUpdate ? ( // SCIENT-FORK: preparing shows its progress.
+    (updateState.message ?? gt`Preparing update…`)
+  ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    <>
+      {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+      {messages(manualUpdateGuidance)}{" "}
+      <Button
+        size="xs"
+        variant="link"
+        onClick={() =>
+          void ensureLocalApi().shell.openExternal(
+            // SCIENT-FORK: Scient's builds are on its own release pages.
+            getDesktopUpdateReleaseHistoryUrl(updateState.channel),
+          )
+        }
+      >
+        <T>Open downloads</T>
+      </Button>
+    </>
+  ) : updateState?.enabled === false && disabledReason === null ? (
+    messages(manualUpdateGuidance)
+  ) : action === "download" || action === "install" ? (
+    // SCIENT-FORK:START
+    offeredVersion ? (
+      gt`Version ${{ version: offeredVersion }} is available.`
+    ) : (
+      gt`Update available.`
+    )
+  ) : (
+    // SCIENT-FORK:END
+    (disabledReason ?? gt`Current version of the application.`)
+  );
 
   return (
     <>
@@ -345,7 +372,14 @@ function AboutVersionSection() {
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
         // The desktop process's update messages are English.
-        description={<span {...ownDirectionProps(description)}>{description}</span>}
+        description={
+          <span
+            // SCIENT-FORK: the manual-update notice is markup, not one direction-sniffable string.
+            {...ownDirectionProps(typeof description === "string" ? description : undefined)}
+          >
+            {description}
+          </span>
+        }
         managed={updatesDenial}
         control={
           <Tooltip>
