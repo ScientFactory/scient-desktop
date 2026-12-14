@@ -32,6 +32,19 @@ function drawnWords(source: string, call: string): string[] {
   return found;
 }
 
+it("keeps prose before an unresolved chapter editable and protects the following text", () => {
+  const source = "Before.\n\n\\input{other}\n\nAfter.";
+  const projection = projectLatexVisualDocument(source);
+  expect(kinds(source)).toEqual(["paragraph", "latexRawBlock", "latexRawBlock"]);
+  const changed = applyLatexVisualDocumentChange(
+    source,
+    projection,
+    replaceText(projection.content, "Before.", "Earlier."),
+  );
+  expect(changed?.source).toBe(source.replace("Before.", "Earlier."));
+  expect(kinds(document("After.", "\\input{settings}\n"))).toEqual(["latexRawBlock"]);
+});
+
 describe("a name the text may define is the document's own everywhere (Rule T)", () => {
   // The re-check's probes: each made \section a copy of \subsection; the heading after
   // them must not be drawn with the built-in meaning.

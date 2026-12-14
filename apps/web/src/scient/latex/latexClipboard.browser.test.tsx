@@ -589,7 +589,8 @@ it("numbers no reference to a key the inventory sees twice, nor while the projec
   }
   // While the project's assembly is incomplete, a reference shows its key, however the
   // document includes what it could not read; and what is not known refuses no paste.
-  const body = "\\section{First}\\label{s}\n\nSee \\ref{s}.\n\n\\subfile{chapter}\n\nNext.";
+  const body =
+    "\\section{First}\\label{s}\n\nSee \\ref{s}.\n\nNext.\n\n\\subfile{chapter}\n\nAfter.";
   const editor = await mount(_fixture, body, false, "subfiles", true);
   await expect
     .poll(
@@ -600,12 +601,16 @@ it("numbers no reference to a key the inventory sees twice, nor while the projec
       { timeout: 10000 },
     )
     .toBe("See [s].");
+  // Only the text before the unexpanded chapter has known command meanings.
+  expect(editor.state.doc.lastChild?.attrs.raw).toBe("After.");
   editor.commands.setTextSelection(after(editor, "Next."));
   const transfer = new DataTransfer();
   transfer.setData("application/x-latex", String.raw`\label{t}`);
   transfer.setData("text/plain", String.raw`\label{t}`);
   clipboard(editor, "paste", transfer);
-  await expect.poll(() => source).toBe(document(`${body}\\label{t}`, "subfiles"));
+  await expect
+    .poll(() => source)
+    .toBe(document(body.replace("Next.", "Next.\\label{t}"), "subfiles"));
 });
 
 it("preserves existing formula and table copy events", async () => {

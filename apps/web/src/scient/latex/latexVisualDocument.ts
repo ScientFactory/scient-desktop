@@ -382,6 +382,8 @@ export function isLatexRetainedPiece(node: JSONContent): boolean {
 }
 
 interface LatexVisualSetup {
+  /** Standalone chapter. Its declaration scan covers the body, including later blocks. */
+  readonly standaloneFragment?: boolean;
   readonly contentCalls: ReturnType<typeof latexContentCallCounts>;
   readonly contentHeadings: ReturnType<typeof latexContentHeadingMacros>;
   readonly language: ReturnType<typeof latexDocumentLanguage>;
@@ -7687,7 +7689,7 @@ function projectWithSettings(
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, typeof root === "string" ? root : null),
-        () => projectWithSetup(source, depth, setup),
+        () => projectWithSetup(source, depth, setup, root === source),
         root === source ? { source, offset: latexPreambleEnd(source) } : undefined,
       ),
     ),
@@ -7709,6 +7711,7 @@ function projectWithSetup(
   source: string,
   depth: number,
   setup: LatexVisualSetup,
+  ownSetup: boolean,
 ): LatexVisualDocument {
   const expansion = depth === 0 ? expandLatexDocumentLoop(source, setup.math.macros) : null;
   if (expansion) {
@@ -7743,7 +7746,11 @@ function projectWithSetup(
   // The meanings of the document's own names by place, when they were read from this body.
   const names = latexDocumentNamesInForce();
   // Effects the text cannot name stop drawing where they are set up or first used (Rule U).
-  const unread = depth === 0 ? latexUnreadEffects(setup.math.packages.preamble, body) : null;
+  // For a standalone chapter, visualSetup scans the entire fragment for declarations.
+  // Its body still runs only once. A later input cannot affect prose before it.
+  if (ownSetup && !boundary) setup = { ...setup, standaloneFragment: true };
+  const preamble = setup.standaloneFragment ? "" : setup.math.packages.preamble;
+  const unread = depth === 0 ? latexUnreadEffects(preamble, body) : null;
   let dynamicSyntax =
     !!unread?.preamble || /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom)));
   // Body definitions extend this copy; the returned setup stays the preamble's.
