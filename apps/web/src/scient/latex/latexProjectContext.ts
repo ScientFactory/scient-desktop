@@ -951,7 +951,12 @@ export function assembleLatexProject(
     return plain;
   const wasRead = (paths: readonly string[]) => paths.filter((path) => files.has(path));
   const locked = read(true, held, wasRead(plain.document.paths));
-  const paths = new Set([...locked.document.paths, ...wasRead(plain.document.paths)]);
+  // What it asked for stays among the paths, so each is read.
+  const paths = new Set([
+    ...locked.document.paths,
+    ...wasRead(plain.document.paths),
+    ...plain.document.missing,
+  ]);
   return {
     document: {
       ...locked.document,

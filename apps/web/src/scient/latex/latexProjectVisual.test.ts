@@ -1772,6 +1772,13 @@ describe("a project's includes, found as Visual asks for them", () => {
     // The package may change \input: the chapter waits for it, and it is asked for.
     expect(asked.document.source).not.toContain("Chapter.");
     expect(asked.context.missing).toContain("notes.sty");
+    // A chapter asked for while a package is too stays among the paths a session reads.
+    const both = assembleLatexProject(
+      "main.tex",
+      new Map([["main.tex", nativeFile(article("\\usepackage{notes}", "\\input{a}"), "main.tex")]]),
+    );
+    expect(both.document.missing).toEqual(["a.tex"]);
+    expect(both.document.paths).toContain("a.tex");
     // Found by asking, the document is the one given all at once.
     const found = discover(all);
     expect(followed(found)).toEqual(["config.tex", "a.tex"]);
