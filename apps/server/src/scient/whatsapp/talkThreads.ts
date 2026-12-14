@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- SHA-256 fingerprint of the reviewed conversation settings.
+import { fastOption, replyOptions } from "./talkSpeed.ts";
 import * as NodeCrypto from "node:crypto";
 import {
   WhatsAppError,
@@ -140,7 +141,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   const sql = yield* SqlClient.SqlClient;
   const registry = yield* ProviderRegistry;
   const settings = yield* ServerSettingsService;
-  const setup = Effect.gen(function* () {
+  const catalog = Effect.gen(function* () {
     const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
     const providers =
       ceiling !== undefined && isRuntimeModeAbove("full-access", ceiling)
@@ -170,12 +171,15 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
               id: provider.instanceId,
               name: provider.displayName || provider.driver,
               model: model.slug,
+              fast: !!fastOption(model.capabilities?.optionDescriptors),
             },
           ]
         : [];
     });
     const rows = (yield* projects.listShells()).filter((p) => !p.archivedAt);
     return {
+      providers,
+      preferred,
       projects: rows.map((p) => ({
         id: p.id,
         name: p.title,
@@ -195,6 +199,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       ),
     };
   });
+  const setup = catalog.pipe(Effect.map(({ projects, agents }) => ({ projects, agents })));
   const list = Effect.fn("WhatsApp.listSelected")(function* (ids: readonly ThreadId[]) {
     if (!ids.length) return [];
     const snapshot = yield* threads.getShellSnapshot({ location: "active", threadIds: ids });
@@ -266,7 +271,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     key: string,
     dedicated?: Effect.Effect<ProjectId, WhatsAppError>,
   ) {
-    const options = yield* setup;
+    const options = yield* catalog;
     const project = options.projects.find((p) => p.id === choice.projectId);
     const agent = options.agents.find(
       (a) =>
@@ -279,13 +284,35 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       return yield* new WhatsAppError({
         message: "The project or agent changed. Reopen setup and choose again.",
       });
+    const descriptors = options.providers
+      .find((p) => p.instanceId === agent.id)
+      ?.models.find((m) => m.slug === choice.model)?.capabilities?.optionDescriptors;
+    if (choice.speed === "fast" && !fastOption(descriptors))
+      return yield* new WhatsAppError({
+        message: "Fast mode is unavailable. Reopen setup and choose a response speed.",
+      });
+    const preferred = options.preferred;
+    const selection =
+      choice.projectId === null
+        ? replyOptions(
+            descriptors,
+            preferred?.instanceId === agent.id && preferred.model === choice.model
+              ? preferred.options
+              : undefined,
+            choice.speed,
+          )
+        : [];
     const projectId = project?.id ?? (dedicated && (yield* dedicated));
     if (!projectId) return yield* new WhatsAppError({ message: "Choose a project in Customize." });
     const { threadId } = yield* launch.launch({
       commandId: CommandId.make(key),
       threadId: ThreadId.make(key),
       projectId,
-      modelSelection: { instanceId: agent.id, model: choice.model },
+      modelSelection: {
+        instanceId: agent.id,
+        model: choice.model,
+        ...(selection.length ? { options: selection } : {}),
+      },
       runtimeMode: choice.runtimeMode,
       interactionMode: "default",
       title: "WhatsApp assistant",
@@ -420,6 +447,53 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       text: answerFor(run, turnItems, nodes) ?? "Finished. Open Scient for details.",
     };
   });
+  // Exclude routing metadata, accumulated notes and third-party quotes.
+  const originalText = (text: string) =>
+    text.split(
+      /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
+      1,
+    )[0];
+  const delegationStatus = Effect.fn("WhatsApp.delegationStatus")(function* (
+    target: Destination,
+    ids: readonly RunId[],
+  ) {
+    const statuses = new Map<string, "failed" | "pending" | "finished">();
+    if (!ids.length) return statuses;
+    const { subagents } = yield* threads.getProjectThreadRecords(target, ["subagents"], {
+      subagentRunIds: ids,
+    });
+    for (const task of subagents) {
+      if (!task.runId || !ids.includes(task.runId)) continue;
+      const previous = statuses.get(task.runId);
+      if (previous === "failed") continue;
+      if (["failed", "cancelled", "interrupted"].includes(task.status))
+        statuses.set(task.runId, "failed");
+      else if (task.status !== "completed") statuses.set(task.runId, "pending");
+      else if (!previous) statuses.set(task.runId, "finished");
+    }
+    return statuses;
+  });
+
+  const memoryRequests = Effect.fn("WhatsApp.memoryRequests")(function* (
+    target: Destination,
+    runIds: readonly RunId[],
+  ) {
+    const { runs, messages } = yield* threads.getProjectThreadRecords(
+      target,
+      ["runs", "messages"],
+      {
+        runIds,
+        messageRunIds: runIds,
+        messageRoles: ["user"],
+      },
+    );
+    const owners = new Map(
+      messages.filter((m) => m.id.startsWith("wa-")).map((m) => [m.id, originalText(m.text)]),
+    );
+    return new Map(
+      runs.map((r) => [r.id, r.userMessageId ? owners.get(r.userMessageId) : undefined]),
+    );
+  });
   const followUpContext = Effect.fn("WhatsApp.followUpContext")(function* (
     target: Destination,
     runId: RunId,
@@ -441,11 +515,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     const owner = messages.find(
       (message) => message.id === run?.userMessageId && message.id.startsWith("wa-"),
     );
-    // Exclude routing metadata and quoted third-party material from classification.
-    const request = owner?.text.split(
-      /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
-      1,
-    )[0];
+    const request = owner && originalText(owner.text);
     return { request, answer: !pending && run ? answerFor(run, turnItems, nodes) : undefined };
   });
   const workspace = Effect.fn("WhatsApp.workspace")(function* (target: Destination) {
@@ -486,6 +556,8 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   });
   return {
     workspace,
+    delegationStatus,
+    memoryRequests,
     followUpContext,
     shareText,
     setup,

@@ -3,7 +3,6 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as CommandReceiptStore from "./orchestration-v2/CommandReceiptStore.ts";
 import * as EventStore from "./orchestration-v2/EventStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -31,6 +30,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -155,6 +155,7 @@ it.effect("parks automatic pull until activation without delaying command readin
           capabilities: { repositoryIdentity: true },
         }),
       }),
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       Layer.mock(ProjectStore.ProjectStoreV2)({
         listShells: () => Effect.succeed(snapshot.projects),
       }),

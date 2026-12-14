@@ -14,6 +14,8 @@ import {
   preferredMicrophoneId,
   rememberMicrophones,
 } from "../../speech/microphoneOrder";
+import { Switch } from "../ui/switch";
+import { useRawAudioChoice } from "../../speech/voiceConsent";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -38,6 +40,7 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
 };
 export function DictationInputSettings() {
   const gt = useGT();
+  const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const settings = useClientSettings();
@@ -132,6 +135,18 @@ export function DictationInputSettings() {
               ))}
             </SelectPopup>
           </Select>
+        }
+      />
+      <SettingsRow
+        {...setting("voice-raw-audio")}
+        devicePreference
+        description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+        control={
+          <Switch
+            aria-label={gt`Raw audio`}
+            checked={rawAudio === true}
+            onCheckedChange={setRawAudio}
+          />
         }
       />
     </SettingsSection>

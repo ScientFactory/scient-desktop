@@ -3,7 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeEvents from "node:events";
-import { chromeRegistries } from "./ChromeRelay.ts";
+import * as NodeWS from "@effect/platform-node/NodeWS";
+import { chromeRegistries, connectChrome, type ChromeProfile } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
@@ -25,20 +26,24 @@ const scope = {
   issuedAt: 1,
 };
 
+const chromeId = "chrome-0123456789abcdef0123456789abcdef";
+
 function fixture() {
   const base = { title: "Same", url: "https://example.test/", active: true, windowId: 1 };
-  const profiles = ["first", "second"].map((id) => ({
-    port: 123,
-    profile: {
-      name: "Lab",
-      id,
-      grant: "initial",
-      tabs: [
-        { ...base, targetId: "PAGEtest.1" },
-        { ...base, targetId: "PAGEtest.2" },
-      ],
-    },
-  }));
+  const profiles: Array<{ port: number; profile: ChromeProfile }> = ["first", "second"].map(
+    (id) => ({
+      port: 123,
+      profile: {
+        name: "Lab",
+        id,
+        grant: "initial",
+        tabs: [
+          { ...base, targetId: "PAGEtest.1" },
+          { ...base, targetId: "PAGEtest.2" },
+        ],
+      },
+    }),
+  );
   const page = Object.assign(new NodeEvents.EventEmitter(), {
     url: () => base.url,
     evaluate: async () => false,
@@ -51,19 +56,24 @@ function fixture() {
     },
   });
   const borrowed: string[] = [];
+  const created: string[] = [];
   const releases: string[] = [];
   const loans: AbortController[] = [];
   const tabs = new ChromeTabs(
     async () => profiles,
     async (port, profile, target, grant, foreground, lifetime) => {
       loans.push(lifetime);
-      borrowed.push([port, profile, target, grant, foreground].join("/"));
+      const targetId = "targetId" in target ? target.targetId : "PAGEtest.created";
+      if ("url" in target) created.push([port, profile, target.url, grant, foreground].join("/"));
+      else borrowed.push([port, profile, targetId, grant, foreground].join("/"));
       return {
+        targetId,
+        title: base.title,
         page: page as unknown as Page,
         cdp: cdp as unknown as CDPSession,
-        release: async () => {
+        release: async (close) => {
           lifetime.abort();
-          releases.push(target);
+          releases.push(close ? "close:" + targetId : targetId);
         },
       };
     },
@@ -81,7 +91,32 @@ function fixture() {
     )) as PreviewAutomationStatus;
   const choose = async () =>
     (await invoke("status", undefined, { browser: "chrome" })).tabs![3]!.tabId;
-  return { invoke, choose, profiles, borrowed, loans, releases, page, cdp, commands };
+  const list = () => invoke("status", undefined, { browser: "chrome" });
+  const preflight = async (caller = scope) => {
+    const { chromeListing } = (await invoke(
+      "status",
+      undefined,
+      { browser: "chrome", profileId: chromeId },
+      caller,
+    )) as PreviewAutomationStatus & { chromeListing: string };
+    return { profileId: chromeId, url: base.url, chromeListing };
+  };
+  const create = async () => invoke("open", undefined, await preflight());
+  return {
+    invoke,
+    choose,
+    list,
+    preflight,
+    create,
+    profiles,
+    borrowed,
+    created,
+    loans,
+    releases,
+    page,
+    cdp,
+    commands,
+  };
 }
 
 it("keeps ordinary status, opens and account checks entirely on the existing broker path", () => {
@@ -90,9 +125,91 @@ it("keeps ordinary status, opens and account checks entirely on the existing bro
     false,
   );
   expect(targetsChrome({ scope, operation: "status", input: { browser: "chrome" } })).toBe(true);
+  for (const profileId of [
+    "chrome-work",
+    chromeId.toUpperCase(),
+    chromeId.slice(0, -1),
+    chromeId + "0",
+  ])
+    expect(targetsChrome({ scope, operation: "open", input: { profileId } })).toBe(false);
+  expect(targetsChrome({ scope, operation: "open", input: { profileId: chromeId } })).toBe(true);
   expect(targetsChrome({ scope, operation: "click", input: {}, tabId: "chrome:tab:test" })).toBe(
     true,
   );
+});
+
+it("creates in the exact listed profile without an existing tab and closes only its own page", async () => {
+  const { invoke, profiles, list, preflight, borrowed, created, releases } = fixture();
+  const profile = profiles[1]!.profile;
+  Object.assign(profile, { id: chromeId, tabs: [], canCreate: true });
+  await expect(preflight()).rejects.toThrow("preview_status");
+  const inventory = await list();
+  expect(inventory.profiles).toContainEqual({ id: chromeId, name: "Lab" });
+  expect(inventory.accountsNote).toContain("preview_open(url, profileId)");
+  expect(JSON.stringify(inventory)).not.toContain("initial");
+  const input = { ...(await preflight()), open: false };
+  const other = { ...scope, providerSessionId: "other" };
+  await expect(invoke("open", undefined, input, other)).rejects.toThrow("preview_status");
+  await expect(invoke("open", undefined, { ...input, url: undefined })).rejects.toThrow("URL");
+  await expect(invoke("open", undefined, { ...input, url: "file:///private" })).rejects.toThrow();
+  const { tabId } = await invoke("open", undefined, input);
+  expect(created).toEqual(["123/" + chromeId + "/https://example.test//initial/false"]);
+  expect(borrowed).toHaveLength(0);
+  expect(tabId).toMatch(/^chrome:tab:/);
+  profile.tabs.push({ ...profiles[0]!.profile.tabs[0]!, targetId: "PAGEtest.created" });
+  expect((await list()).tabs?.filter((tab) => tab.profileId === chromeId)).toMatchObject([
+    { tabId, ownedByCaller: true },
+  ]);
+  await expect(invoke("close", tabId!, {}, other)).rejects.toThrow("unavailable");
+  expect(releases).toEqual([]);
+  await invoke("close", tabId!);
+  expect(releases).toEqual(["close:PAGEtest.created"]);
+});
+
+it("rejects stale, revoked, ambiguous and borrow-only listings without switching profiles", async () => {
+  const { invoke, list, preflight, create, profiles, created, borrowed } = fixture();
+  const relay = profiles[1]!;
+  relay.profile.id = chromeId;
+  expect((await list()).accountsNote).toContain("Update Scient Agent");
+  await expect(create()).rejects.toThrow("Update");
+  relay.profile.canCreate = true;
+  await list();
+  const beforeAsk = await preflight();
+  relay.profile.grant = "new";
+  await expect(create()).rejects.toThrow("changed");
+  await list();
+  await expect(invoke("open", undefined, beforeAsk)).rejects.toThrow("preview_status");
+  relay.port++;
+  await expect(create()).rejects.toThrow("changed");
+  await list();
+  relay.profile.canCreate = false;
+  await expect(create()).rejects.toThrow("changed");
+  relay.profile.canCreate = true;
+  profiles.push(relay);
+  await expect(create()).rejects.toThrow("changed");
+  profiles.pop();
+  profiles.pop();
+  await expect(create()).rejects.toThrow("changed");
+  expect(created).toEqual([]);
+  expect(borrowed).toEqual([]);
+});
+
+it("drops created handles on disconnect and idle expiry without closing their pages", async () => {
+  vi.useFakeTimers();
+  try {
+    const { invoke, list, create, profiles, loans, releases } = fixture();
+    Object.assign(profiles[1]!.profile, { id: chromeId, canCreate: true });
+    await list();
+    const first = await create();
+    loans[0]!.abort();
+    await expect(invoke("close", first.tabId!)).rejects.toThrow("unavailable");
+    const second = await create();
+    await vi.advanceTimersByTimeAsync(600000);
+    await expect(invoke("close", second.tabId!)).rejects.toThrow("unavailable");
+    expect(releases).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("binds the exact selection and handle to one caller and releases without closing the page", async () => {
@@ -324,5 +441,82 @@ it("resolves configured standalone and managed Agent registries on the server on
     ]);
   } finally {
     await NodeFSP.rm(home, { recursive: true, force: true });
+  }
+});
+
+it("uses one dedicated relay connection per Chrome loan and only closes its created target", async () => {
+  const server = new NodeWS.WebSocketServer({ host: "127.0.0.1", port: 0 });
+  const commands: { method: string; params: Record<string, unknown> }[][] = [];
+  const url = "https://example.test/";
+  const frame = {
+    id: "MAIN",
+    loaderId: "loader",
+    url,
+    securityOrigin: "https://example.test",
+    mimeType: "text/html",
+  };
+  server.on("connection", (socket) => {
+    const calls: (typeof commands)[number] = [];
+    commands.push(calls);
+    socket.on("message", (data) => {
+      const { id, method, params } = JSON.parse(String(data));
+      calls.push({ method, params });
+      const result =
+        method === "Scient.send"
+          ? { value: params.method === "Page.getFrameTree" ? { frameTree: { frame } } : {} }
+          : {
+              title: "Example",
+              url,
+              userAgent: "Chrome/140.0.0.0",
+              ...(method === "Scient.create" ? { targetId: "PAGEtest.3" } : {}),
+            };
+      socket.send(JSON.stringify({ id, result }));
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.once("listening", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new Error("No relay address.");
+    const profileId = chromeId,
+      grant = "example";
+    for (const target of [{ url }, { targetId: "PAGEtest.2" }]) {
+      const lifetime = new AbortController();
+      const lease = await connectChrome(
+        address.port,
+        profileId,
+        target,
+        grant,
+        false,
+        lifetime,
+        () => {},
+      );
+      expect(lease.page.url()).toBe(url);
+      await lease.release(true);
+    }
+    expect(commands.map((calls) => calls.filter((call) => call.method !== "Scient.send"))).toEqual([
+      [
+        { method: "Scient.create", params: { profileId, grant, url, active: false } },
+        {
+          method: "OMP.armDownloads",
+          params: { armed: true, targetId: "PAGEtest.3", frames: [url] },
+        },
+        { method: "Scient.release", params: { close: true } },
+      ],
+      [
+        { method: "Scient.borrow", params: { profileId, grant, targetId: "PAGEtest.2" } },
+        {
+          method: "OMP.armDownloads",
+          params: { armed: true, targetId: "PAGEtest.2", frames: [url] },
+        },
+        { method: "Scient.release", params: {} },
+      ],
+    ]);
+    expect(commands.flat().some((call) => call.params.method === "Page.bringToFront")).toBe(false);
+  } finally {
+    for (const socket of server.clients) socket.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

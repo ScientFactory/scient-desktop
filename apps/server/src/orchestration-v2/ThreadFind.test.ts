@@ -23,7 +23,6 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -42,8 +41,6 @@ import {
   frozenHistoryFields,
 } from "./scient-fork/ForkHistory.ts";
 import { freezeShownHistory } from "./scient-fork/ForkHistoryFreeze.ts";
-
-vi.mock("@t3tools/shared/threadFindText", { spy: true });
 
 const layerTest = Layer.mergeAll(
   EventStore.layer,

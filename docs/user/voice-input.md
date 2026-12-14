@@ -10,6 +10,23 @@ On iPhone and Android, voice input transcribes on the device by default. To opt 
 to a named environment on that phone, open **Settings → Voice → Transcribe on**. See
 [Voice input on mobile](./composer.md#voice-input-on-mobile).
 
+## Send a recording
+
+On web and desktop, turn on **Settings → Voice & Transcription → Raw audio**.
+On mobile, look under **Settings → Voice**. The choice applies to this device.
+
+With a model that accepts audio, stop recording to attach the audio to your
+draft. You can remove it or keep typing. The recording may upload to the
+environment as soon as you attach it. The agent receives it with your text
+when you send. It skips transcription and cleanup and stays in the thread
+for playback.
+
+Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
+
+- Codex sends audio to models that advertise audio input.
+- [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
+- [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. Other files remain available by path.
+
 ## Choose where audio goes
 
 On web and desktop, open **Settings → Voice & Transcription → Dictate with**.

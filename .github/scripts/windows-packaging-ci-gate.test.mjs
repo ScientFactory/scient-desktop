@@ -291,6 +291,10 @@ NodeTest.test(
       NodeAssert.equal(needsWindowsPackaging([...testOnly, path]), true, path);
       NodeAssert.equal(needsLinuxPackaging([...testOnly, path]), true, path);
     }
+    const setup = [".github/actions/setup-ci-deps/action.yml"];
+    NodeAssert.equal(needsWindowsPackaging(setup), true);
+    NodeAssert.equal(needsLinuxPackaging(setup), true);
+    NodeAssert.equal(needsRemoteServerPackaging(setup), true);
     // Test files that packaging jobs execute stay exact inputs.
     NodeAssert.equal(needsLinuxPackaging([".github/scripts/linux-packaging-probe.test.mjs"]), true);
     NodeAssert.equal(

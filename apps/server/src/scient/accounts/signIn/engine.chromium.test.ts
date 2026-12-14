@@ -65,7 +65,7 @@ beforeAll(async () => {
 afterAll(() => browser.close());
 
 /** The server browser's operations on one real tab, as `ServerBrowser` runs them; no close works. */
-const tabBroker = (page: Page, cdp: CDPSession) => {
+const tabBroker = (page: Page, cdp: CDPSession, waitForRedraw = false) => {
   const status = (): PreviewAutomationStatus => ({
     available: true,
     visible: true,
@@ -90,7 +90,13 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
       case "accountType":
         return typeAccountValue(page, cdp, input);
       case "accountWaitForLoad":
-        return waitForAccountPage(page, input, timeoutMs);
+        // Our local form exposes its exact redraw boundary. Keep the real navigation wait,
+        // but don't spend the live site's settling delay on each read. A modal dialog
+        // blocks page evaluation, so the stalled-typing case keeps the real wait.
+        if (!waitForRedraw) return waitForAccountPage(page, input, timeoutMs);
+        await waitForAccountPage(page, { ...(input as object), settleMs: 0 }, timeoutMs);
+        await page.evaluate("window.redrawDone");
+        return {};
       case "accountHistory":
         return accountHistory(page, cdp, input);
       case "click":
@@ -165,7 +171,7 @@ const tapKeyIn = (
 ${script}
 document.getElementById("verify").addEventListener("submit", (event) => {
   event.preventDefault();
-  fetch("/verify", { method: "POST" }).then(() => {
+  window.redrawDone = fetch("/verify", { method: "POST" }).then(() => {
     const code = document.getElementById("code");
     ${redraw}
     document.querySelector("#verify p").remove();
@@ -201,7 +207,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
             Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
           ),
     });
-    const { broker, status, operate } = tabBroker(page, cdp);
+    const { broker, status, operate } = tabBroker(page, cdp, !dialogs);
     const invocation = {
       ...scope,
       environmentId: EnvironmentId.make("env-fixture"),

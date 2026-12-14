@@ -25,6 +25,7 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
@@ -33,6 +34,7 @@ import {
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
+  SYSTEM_RESUME_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
@@ -1551,7 +1553,7 @@ export const make = Effect.gen(function* () {
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
-    // Only the main renderer loads the app preload that listens on these channels.
+    // Menu and capture actions target a single app window.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
@@ -1569,6 +1571,25 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* dispatch;
+  });
+
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  yield* powerMonitor.onSimpleEvent("resume", () => {
+    // SCIENT-FORK:START — each app window owns its connection. Wake them without taking focus.
+    runFork(
+      Effect.gen(function* () {
+        if (yield* Ref.get(desktopState.quitting)) return;
+        for (const window of yield* electronWindow.appWindows) {
+          const wake = () => {
+            if (!window.isDestroyed()) window.webContents.send(SYSTEM_RESUME_CHANNEL, undefined);
+          };
+          if (window.webContents.isLoadingMainFrame())
+            window.webContents.once("did-finish-load", wake);
+          else wake();
+        }
+      }),
+    );
+    // SCIENT-FORK:END
   });
 
   return DesktopWindow.of({

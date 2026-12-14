@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { assert, it } from "@effect/vitest";
@@ -68,6 +69,7 @@ const testLayer = Layer.mergeAll(
   mcpLayer,
   IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
+  ThreadViewers.layer,
   ThreadCommandExecutor.layer,
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
   Layer.mock(SecretResolver.SecretResolver)({}),

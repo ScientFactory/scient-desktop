@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
@@ -123,6 +124,7 @@ const providerDependenciesLayer = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(ThreadViewers.layer),
   Layer.provideMerge(Layer.mock(SecretResolver.SecretResolver)({})),
   Layer.provideMerge(ServerSettingsService.layerTest()),
   Layer.provideMerge(

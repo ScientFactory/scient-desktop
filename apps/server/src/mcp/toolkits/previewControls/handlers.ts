@@ -8,11 +8,17 @@ import { PreviewControlsToolkit } from "./tools.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 // SCIENT-FORK:START — Scient Accounts: hide and protect tabs in profiles this session may not see.
 import {
+  authorizePreviewTab,
   profileUnavailable,
   visiblePreviewSessions,
   withPreviewAccounts,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts";
+import type {
+  AccountsError,
+  PreviewAutomationError,
+  PreviewAutomationStatus,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts";
 
 /** The sessions this agent session may see (its profiles, no sign-in under way); all without Accounts. */
 const visibleSessions = (sessions: ReadonlyArray<PreviewSessionSnapshot>) =>
@@ -43,14 +49,32 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
   scient_preview_close: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, manager } = yield* access;
+      // SCIENT-FORK:START — Chrome loans live outside the manager. Check access before closing.
+      if (input.tabId.startsWith("chrome:")) {
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        const request = { scope: scientInvocationForMcp(scope), tabId: input.tabId, input: {} };
+        const denied: Effect.Effect<void, AccountsError | PreviewAutomationError> =
+          Effect.fail(profileUnavailable());
+        yield* withPreviewAccounts(denied, (accountScope) =>
+          Effect.gen(function* () {
+            const status = yield* broker.invoke<PreviewAutomationStatus>({
+              ...request,
+              operation: "status",
+            });
+            yield* authorizePreviewTab(accountScope, status, input.tabId);
+            yield* broker.invoke({ ...request, operation: "close" });
+          }),
+        );
+        return {};
+      }
+      // SCIENT-FORK:END
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       // SCIENT-FORK:START — Scient Accounts: refuse closing a tab in a profile this session may not see.
       const target = sessions.find((session) => session.tabId === input.tabId);
       if (target && (yield* visibleSessions([target])).length === 0)
         return yield* profileUnavailable();
       // SCIENT-FORK:END
-      // SCIENT-FORK: Release borrowed Chrome tabs through their owning broker.
-      if (target?.runtime === "server" || input.tabId.startsWith("chrome:")) {
+      if (target?.runtime === "server") {
         const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
         yield* broker.invoke({
           scope: scientInvocationForMcp(scope),

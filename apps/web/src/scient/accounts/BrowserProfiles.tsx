@@ -1783,7 +1783,11 @@ export function BrowserProfiles({
           }
         />
       ))}
-      <ChromeProfiles environmentId={environmentId} disabled={disabled} />
+      <ChromeProfiles
+        environmentId={environmentId}
+        disabled={disabled}
+        records={snapshot.profiles}
+      />
       {viewingSites && profiles.some((profile) => profile.id === viewingSites) ? (
         <SignedInSitesDialog
           profile={profiles.find((profile) => profile.id === viewingSites)!}

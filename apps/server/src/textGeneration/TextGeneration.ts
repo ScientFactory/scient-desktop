@@ -291,6 +291,8 @@ export const make = Effect.gen(function* () {
         null,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+        // SCIENT-FORK: a background WhatsApp review cannot change providers.
+        input.allowFallback ?? true,
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

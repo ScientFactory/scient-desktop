@@ -3,6 +3,11 @@ import {
   AccountId,
   EnvironmentId,
   ProjectId,
+  MessageId,
+  RunId,
+  ScheduledTaskId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   PreviewAutomationTimeoutError,
   ProviderInstanceId,
   ThreadId,
@@ -15,7 +20,7 @@ import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
-import { makeHarness } from "../../../scient/accounts/Accounts.testkit.ts";
+import { makeHarness, snapshotWhen, website } from "../../../scient/accounts/Accounts.testkit.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -540,7 +545,9 @@ it.effect(
       const threadId = ThreadId.make("chrome-thread");
       const shell = liveThreadShell(threadId);
       const operations: PreviewAutomationInvokeInput[] = [];
-      const profileId = "chrome-university";
+      const profileId = "chrome-0123456789abcdef0123456789abcdef";
+      let scheduledTaskId: ScheduledTaskId | undefined;
+      const messageId = MessageId.make("message");
       const tabId = "chrome:tab:one";
       const base = Layer.mergeAll(
         liveThreadsLayer,
@@ -562,6 +569,9 @@ it.effect(
           invoke: <A>(request: PreviewAutomationInvokeInput) =>
             Effect.sync(() => {
               operations.push(request);
+              const lookup =
+                request.operation === "status" &&
+                (request.input as { profileId?: string }).profileId === profileId;
               const current = request.operation === "open" ? tabId : (request.tabId ?? null);
               return {
                 available: true,
@@ -570,9 +580,16 @@ it.effect(
                 url: current ? "https://example.test/" : null,
                 title: null,
                 loading: false,
-                tabs: [
-                  { tabId: current ?? "chrome:pick:one", url: "https://example.test/", profileId },
-                ],
+                ...(lookup ? { chromeListing: "original" } : {}),
+                tabs: lookup
+                  ? []
+                  : [
+                      {
+                        tabId: current ?? "chrome:pick:one",
+                        url: "https://example.test/",
+                        profileId,
+                      },
+                    ],
                 profiles: [{ id: profileId, name: "University" }],
               } as A;
             }),
@@ -582,7 +599,19 @@ it.effect(
         base,
         Layer.succeed(AccountsService, service),
         Layer.mock(ProjectionStoreV2)({
-          getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+          getThreadRecords: () =>
+            Effect.succeed({
+              ...idleThreadProjection(shell),
+              runs: [
+                {
+                  id: RunId.make("run"),
+                  ordinal: 1,
+                  status: "running",
+                  userMessageId: messageId,
+                } as OrchestrationV2Run,
+              ],
+              messages: [{ id: messageId, scheduledTaskId } as OrchestrationV2ConversationMessage],
+            }),
         }),
       );
       const toolkit = yield* PreviewStandardToolkit.pipe(
@@ -611,7 +640,74 @@ it.effect(
         tabId: pick,
         input: { profileId },
       });
+      const create = { profileId, url: "https://example.test/", open: false };
+      for (const bad of [
+        { profileId },
+        { ...create, tabId: "default-tab" },
+        { ...create, target: { kind: "environment-port", port: 3000 } },
+      ]) {
+        yield* toolkit
+          .handle("preview_open", bad)
+          .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(dependencies));
+      }
+      const legacy = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(base))),
+      );
+      expect(
+        yield* legacy
+          .handle("preview_open", create)
+          .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(base)),
+      ).toMatchObject({ _tag: "AccountsError", reason: "denied" });
+      expect(operations).toHaveLength(3);
+      operations.length = 0;
+
+      const target = { type: "profile" as const, profileId };
+      yield* service.setControls({ target, access: "ask" });
+      const open = toolkit
+        .handle("preview_open", create)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      for (const decision of ["deny", "once"] as const) {
+        const waiting = yield* open.pipe(Effect.forkChild);
+        const approval = (yield* snapshotWhen(service, (snapshot) => snapshot.approvals.length > 0))
+          .approvals[0]!;
+        expect(approval).toMatchObject({ target, action: "open-profile" });
+        expect(operations.at(-1)).toMatchObject({
+          operation: "status",
+          input: { browser: "chrome", profileId },
+        });
+        expect(operations.some((op) => op.operation === "open")).toBe(false);
+        yield* service.respondApproval(approval.approvalId, decision);
+        if (decision === "deny") {
+          expect(yield* Fiber.join(waiting).pipe(Effect.flip)).toMatchObject({ reason: "denied" });
+        } else {
+          expect((yield* Fiber.join(waiting)).at(-1)?.result).toMatchObject({ tabId });
+          expect(operations.at(-1)).toMatchObject({
+            operation: "open",
+            input: {
+              ...create,
+              chromeListing: "original",
+              reuseExistingTab: false,
+            },
+          });
+        }
+      }
+      operations.length = 0;
+      yield* service.setControls({ target, access: "allowed" });
+      const account = yield* service.save(website());
+      scheduledTaskId = ScheduledTaskId.make("task:hours");
+      yield* service.updateTaskPin(scheduledTaskId, () => ({
+        scheduledTaskId: "task:hours",
+        accountId: account.accountId,
+        profileId: "default",
+        environmentId: "accounts-preview-environment",
+        username: "synthetic-user",
+        projectId: shell.projectId,
+      }));
+      expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "denied" });
+      expect((yield* list()).at(-1)?.result).toMatchObject({ profiles: [], tabs: [] });
+      scheduledTaskId = undefined;
       yield* service.setAgentAccess(false);
+      expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "denied" });
       const denied = yield* toolkit
         .handle("preview_act", { tabId, action: "click", locator: "button" })
         .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(dependencies));
@@ -620,7 +716,7 @@ it.effect(
       expect(operations.map((op) => op.operation)).toEqual([
         "status",
         "status",
-        "open",
+        "status",
         "status",
         "status",
       ]);

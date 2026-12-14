@@ -36,6 +36,9 @@ describe("canonical completed-answer sidebar watermark", () => {
       completedAt: "2026-03-09T10:05:00.000Z",
     };
     expect(hasUnseenCompletion({ ...base, latestCompletedAnswer: answer })).toBe(true);
+    const quiet = { ...base, source: { latestRunQuiet: true } };
+    expect(hasUnseenCompletion(quiet)).toBe(false);
+    expect(hasUnseenCompletion({ ...quiet, latestCompletedAnswer: answer })).toBe(true);
     expect(
       hasUnseenCompletion({
         ...base,

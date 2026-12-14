@@ -3278,6 +3278,88 @@ it.effect("does not start a turn whose run settled during the app context read",
   }),
 );
 
+// SCIENT-FORK:START — exercise the private run harness at the pre-acceptance boundary.
+it.effect(
+  "fails a running attempt when the Stop watcher cannot read ownership during context setup",
+  () =>
+    Effect.gen(function* () {
+      const key = "context-watch-failure";
+      const { threadId } = backgroundScenarioIds(key);
+      let preparations = 0;
+      const { observed } = yield* captureRootRunTermination({
+        key,
+        initialProviderTurnId: null,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        prepareBeforeProviderTurn: (read) =>
+          ++preparations === 1
+            ? read
+            : Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({ threadId, cause: "read failed" }),
+              ),
+        events: () => Stream.never,
+        startTurn: () => Effect.die("must not start"),
+      });
+      assert.equal(preparations, 2);
+      assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+    }),
+);
+
+it.effect("keeps a stopped follow-up subscribed until the retained background turn ends", () =>
+  Effect.gen(function* () {
+    const key = "context-stop-retained";
+    const ids = backgroundScenarioIds(key);
+    const terminal = yield* Deferred.make<void>();
+    let eligible = true;
+    const { observed } = yield* captureRootRunTermination({
+      key,
+      initialProviderTurnId: null,
+      shouldFinalizeRun: () => Effect.succeed(true),
+      shouldStartProviderTurn: () => Effect.succeed(eligible),
+      appContext: Effect.sync(() => {
+        eligible = false;
+        return [];
+      }),
+      pendingBackgroundTasks: [{ taskId: "build", kind: "command" }],
+      cancelBeforeProviderTurn: () =>
+        Effect.succeed({
+          threadId: ids.threadId,
+          runId: ids.runId,
+          runOrdinal: 1,
+          rootNodeId: ids.rootNodeId,
+          activeAttemptId: ids.attemptId,
+          checkpointScopeId: CheckpointScopeId.make(`checkpoint-scope:${key}`),
+          interruptRequestId: ids.itemId,
+          interruptResultId: ids.childItemId,
+          providerThread: {
+            id: ids.providerThreadId,
+            driver,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: ProviderSessionId.make(`session:${key}`),
+            nativeThreadRef: null,
+          },
+          retainedTurn: {
+            id: ids.rootProviderTurnId,
+            runId: RunId.make("previous"),
+            runOrdinal: 0,
+            attemptId: RunAttemptId.make("previous"),
+          },
+        }),
+      events: () =>
+        Stream.fromEffect(
+          Deferred.await(terminal).pipe(Effect.as(rootTerminalEvent(ids, "interrupted"))),
+        ),
+      afterStart: (closed) =>
+        Effect.gen(function* () {
+          assert.isFalse(yield* Deferred.isDone(closed));
+          yield* Deferred.succeed(terminal, undefined);
+        }),
+    });
+    assert.isFalse(eligible);
+    assert.deepEqual(observed, ["run:interrupted", "pull-requests-refreshed"]);
+  }),
+);
+// SCIENT-FORK:END
+
 function committedRootReceipt(
   ids: BackgroundScenarioIds,
   now: DateTime.Utc,
@@ -3581,6 +3663,11 @@ function captureRootRunTermination(input: {
     error: RunExecutionService.RunExecutionServiceV2Error,
   ) => Effect.Effect<void>;
   readonly shouldStartProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["shouldStartProviderTurn"];
+  // SCIENT-FORK:START — cross the Stop boundary during the context read.
+  readonly prepareBeforeProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["prepareBeforeProviderTurn"];
+  readonly cancelBeforeProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["cancelBeforeProviderTurn"];
+  readonly pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  // SCIENT-FORK:END
   readonly appContext?: ReturnType<McpAppModelContext.McpAppModelContext["Service"]["forThread"]>;
   /** Changes the stored rows after the provider reported them, as a concurrent Stop does. */
   readonly settleStored?: (
@@ -3822,9 +3909,20 @@ function captureRootRunTermination(input: {
           checkpointScope: {
             id: CheckpointScopeId.make(`checkpoint-scope:${input.key}`),
           } as OrchestrationV2CheckpointScope,
+          // SCIENT-FORK:START — pass through the pending-start controls.
+          ...(input.prepareBeforeProviderTurn && {
+            prepareBeforeProviderTurn: input.prepareBeforeProviderTurn,
+          }),
+          ...(input.cancelBeforeProviderTurn && {
+            cancelBeforeProviderTurn: input.cancelBeforeProviderTurn,
+          }),
+          // SCIENT-FORK:END
           providerThread: {
             id: ids.providerThreadId,
             driver,
+            ...(input.pendingBackgroundTasks && {
+              pendingBackgroundTasks: input.pendingBackgroundTasks,
+            }),
           } as OrchestrationV2ProviderThread,
           attempt: {
             id: ids.attemptId,

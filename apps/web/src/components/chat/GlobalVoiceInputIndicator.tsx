@@ -15,7 +15,7 @@ import { ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
  */
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
   const gt = useGT();
-  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   const { level } = useVoiceInputSessionActivity(
@@ -38,6 +38,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           <span className="truncate">{target.label ?? gt`Untitled thread`}</span>
         </Button>
         <ComposerSpeechRecordingPill
+          rawAudio={Boolean(target.attachRecording)}
           state={state}
           progress={null}
           level={level}
