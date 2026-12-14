@@ -270,6 +270,31 @@ describe("exam questions, parts and choices", () => {
     );
   });
 
+  it("keeps each opener with its own item, however many items have one", () => {
+    const choices = exam(
+      "\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\choice Alpha\n\\CorrectChoice Beta\n\\CorrectChoice Gamma\n\\choice Delta\n\\end{choices}\n\\end{questions}",
+    );
+    const edited = (edit: (items: JSONContent[]) => void) =>
+      apply(choices, (content) => edit(listOf(content, 1).content!));
+    const text = (item: JSONContent) => item.content![0]!.content!;
+    // A drag of "eta" and the break after it to Delta: Gamma joins Beta, and its mark goes to
+    // Delta, where the dragged break opened an item. Two marked items stay two.
+    expect(
+      edited((items) => {
+        const [, beta, gamma, delta] = items;
+        text(beta!).splice(0, 1, { type: "text", text: "BGamma" });
+        items.splice(2, 2, structuredClone(delta!), { ...gamma!, content: delta!.content! });
+        text(items[2]!).splice(0, 1, { type: "text", text: "eta" });
+      }),
+    ).toBeNull();
+    // Typing at the start of a marked item keeps it.
+    expect(
+      edited((items) => {
+        text(items[1]!).unshift({ type: "text", text: "Now " });
+      }),
+    ).toBe(choices.replace("\\CorrectChoice Beta", "\\CorrectChoice Now Beta"));
+  });
+
   it("restores a cut item's opening where it is pasted", () => {
     const pasted = (source: string, at: number, list = 0) =>
       apply(source, (content) => {

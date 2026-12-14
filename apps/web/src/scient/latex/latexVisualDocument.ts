@@ -120,6 +120,7 @@ import {
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
+import { latexItemOpenersKept } from "./latexItemOwners";
 import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexFrontMatterText, latexMathGlyphs } from "./latexFrontMatter";
 import {
@@ -14147,12 +14148,12 @@ function planLatexVisualDocumentChange(
     nextLabels.some((label) => count(nextLabels, label) > Math.max(1, count(previousLabels, label)))
   )
     return null;
-  // An item's own marker lives in its list: an `\item[X]` label, or an exam opener with a title,
-  // points, bonus or correct mark. An item whose text survives outside a marked item (lifted or
-  // joined) would lose it; a deleted item takes it along. Items are known by their place and
-  // bytes; a deletion takes one occurrence of its text with it, a lift or join keeps it.
+  // An item's own opener (an `\item[X]` label, an exam opener with a title, points, bonus or
+  // correct mark) stays with that item, or goes with its text. An item whose text survives
+  // outside a marked item (lifted or joined) would lose it; a deleted item takes it along.
   const oldNodes = oldChanged.map((block) => block.node);
   if (latexMarkedItemTextMoved(oldNodes, newChanged)) return null;
+  if (!latexItemOpenersKept(oldNodes, newChanged)) return null;
   const nodeText = (node: JSONContent): string =>
     node.text ?? (node.content ?? []).map(nodeText).join("");
   // Retained headings keep their own source (short title, label, separators):
