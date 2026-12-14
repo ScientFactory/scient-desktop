@@ -618,7 +618,7 @@ Text.
 
   it("refuses when a declaration exists that it cannot read", () => {
     const source =
-      "\\documentclass{article}\n\\author[1% note\n]{Ann}\n\\begin{document}\nText.\n\\end{document}\n";
+      "\\documentclass{article}\n\\author[1]\n\n{Ann}\n\\begin{document}\nText.\n\\end{document}\n";
     expect(prepareLatexDocumentTitle(source)).toBeNull();
   });
 });

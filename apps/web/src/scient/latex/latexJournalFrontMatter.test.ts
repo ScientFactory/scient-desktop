@@ -952,14 +952,13 @@ describe("split title declarations", () => {
   });
 
   it("locks a declaration it cannot read and never writes a second one", () => {
-    for (const declaration of [
-      "\\title[Sh%\nort]{Long}",
-      "\\title\n\n{Long}",
-      "\\title[Short]\n\n{Long}",
-    ]) {
+    for (const declaration of ["\\title\n\n{Long}", "\\title[Short]\n\n{Long}"]) {
       const source = document("\\maketitle\nBody.", "amsart", `${declaration}\n\\author{Jane}`);
-      // No field edits it, and none adds a second one.
-      expect(titleText(source), declaration).toBeUndefined();
+      // It is drawn as written at its place, locked: no field edits it, and none adds a second one.
+      expect(
+        titleEntries(title(source)).find((entry) => entry.name === "title")?.pieces,
+        declaration,
+      ).toEqual([{ text: declaration.split("\n")[0], editable: false }]);
       expect(title(source).attrs?.title, declaration).toBeNull();
       expect(
         edit(source, (doc) => {
@@ -969,8 +968,92 @@ describe("split title declarations", () => {
       ).toBeNull();
     }
     const date = title(document("\\maketitle", "article", "\\title{T}\n\\date[x]\n\n{May}"));
-    expect(titleEntries(date).map((entry) => entry.name)).toEqual(["title"]);
+    expect(titleEntries(date).map(({ name, pieces }) => [name, pieces])).toEqual([
+      ["title", [{ text: "T", editable: true }]],
+      ["date", [{ text: "\\date[x]", editable: false }]],
+    ]);
     expect(date.attrs?.date).toBeNull();
+  });
+
+  it("reads the long form of a declaration whose short form folds or carries a comment", () => {
+    for (const [documentClass, preamble] of [
+      ["beamer", "\\title[Short% note\n]{Long Title}\n\\author[A% x\n]{Ann}\n\\date[D% y\n]{May}"],
+      ["beamer", "\\title[Short\nnote]{Long Title}\n\\author{Ann}\n\\date{May}"],
+      ["article", "\\title[Short% note\n]{Long Title}\n\\author{Ann}\n\\date{May}"],
+    ] as const)
+      for (const source of [
+        document("\\maketitle\nBody.", documentClass, preamble),
+        crlf(document("\\maketitle\nBody.", documentClass, preamble)),
+      ]) {
+        expect(
+          titleEntries(title(source)).map(({ name, pieces }) => [name, pieces]),
+          preamble,
+        ).toEqual([
+          ["title", [{ text: "Long Title", editable: true }]],
+          ["author", [{ text: "Ann", editable: true }]],
+          ["date", [{ text: "May", editable: true }]],
+        ]);
+        // The short form keeps its bytes: only the long one changes.
+        expect(
+          edit(source, (doc) => {
+            const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
+            block.attrs!.frontMatter = titleEntries(block).map((entry) =>
+              entry.name === "title"
+                ? { ...entry, pieces: [typedPiece(entry.pieces[0]!, "Long Title X")] }
+                : entry,
+            );
+          }),
+          preamble,
+        ).toBe(source.replace("{Long Title}", "{Long Title X}"));
+      }
+    // A blank line ends a short form with TeX's error: the declaration is source.
+    const blank = document("\\maketitle\nBody.", "beamer", "\\title[Short\n\nnote]{Long}");
+    expect(titleEntries(title(blank))[0]?.pieces).toEqual([
+      { text: "\\title[Short\n\nnote]{Long}", editable: false },
+    ]);
+  });
+
+  it("draws a declaration inside a group locked, and reads nothing in a macro body", () => {
+    for (const [preamble, raw] of [
+      ["{\\title{Long Title}}", "\\title{Long Title}"],
+      ["\\title{T}\n{\\author{Hidden}}", "\\author{Hidden}"],
+      ["\\title{T}\n\\begingroup\\author{Hidden}\\endgroup", "\\author{Hidden}"],
+      ["\\title{T}\n\\bgroup\\author{Hidden}\\egroup", "\\author{Hidden}"],
+      ["\\title{T}\n\\begingroup\n  \\author{Hidden}\n\\endgroup", "\\author{Hidden}"],
+    ] as const)
+      for (const source of [
+        document("\\maketitle\nBody.", "article", preamble),
+        crlf(document("\\maketitle\nBody.", "article", preamble)),
+      ]) {
+        const block = title(source);
+        const name = raw.startsWith("\\title") ? "title" : "author";
+        // Its effect ends with the group: shown as written where it stands, never edited.
+        expect(titleEntries(block).find((entry) => entry.name === name)?.pieces, preamble).toEqual([
+          { text: raw, editable: false },
+        ]);
+        // And no field adds a second one.
+        expect(block.attrs?.[name], preamble).toBeNull();
+        expect(
+          edit(source, (doc) => {
+            nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs![name] = "X";
+          }),
+          preamble,
+        ).toBeNull();
+      }
+    for (const preamble of [
+      "\\title{T}\n\\newcommand{\\x}{\\author{A}}",
+      "\\title{T}\n\\newcommand{\\x}\n  {\\author{A}}",
+      "\\title{T}\n\\def\\x{\\author{A}}",
+      "\\title{T}\n\\def\\x#1{\\author{#1}}",
+      "\\title{T}\n\\AtBeginDocument{\\author{A}}",
+    ]) {
+      const block = title(document("\\maketitle\nBody.", "article", preamble));
+      expect(
+        titleEntries(block).map((entry) => entry.name),
+        preamble,
+      ).toEqual(["title"]);
+      expect(block.attrs?.author, preamble).toBe("");
+    }
   });
 });
 

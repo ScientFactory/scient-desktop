@@ -1,5 +1,5 @@
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
-import { latexSourceArgument, latexSpacesEnd } from "./latexSourceSyntax";
+import { latexSourceArgument, latexSpacesEnd, latexWithoutComments } from "./latexSourceSyntax";
 
 /** Literal document controls. Ranges always refer to the original source. */
 export function latexDocumentCommand(source: string, from = 0) {
@@ -19,9 +19,12 @@ export function latexDocumentCommand(source: string, from = 0) {
   let option: string | null = null;
   if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {
     // `\title[Short]{…}`, authblk's `\author[1]{…}` and `\affil[1]{…}`.
+    // A short form may fold or carry comments, read as TeX reads them; a blank line ends it.
     const argument = latexSourceArgument(source, end, "[", "]");
-    if (!argument || /[%\r\n]/u.test(argument.value)) return null;
-    option = argument.value;
+    if (!argument || /\n[\t ]*\r?\n/u.test(argument.value)) return null;
+    option = /[%\r\n]/u.test(argument.value)
+      ? latexWithoutComments(argument.value).replace(/\s+/gu, " ").trim()
+      : argument.value;
     end = latexSpacesEnd(source, argument.end);
   }
   if (source[end] !== "{") return null;
@@ -165,43 +168,130 @@ export function isLatexMaketitle(source: string, documentClass?: string): boolea
 }
 
 /**
- * Every title-block declaration before `\maketitle`, in source order, and the
- * last one of each name. Several authors (authblk) and affiliation, email and
- * ORCID declarations together form the printed author block.
+ * A declaration the title block draws as written and never edits: one Visual cannot read, or
+ * one inside a group, whose effect ends with the group. `from`–`end` is all of it.
+ */
+export interface LatexLockedDeclaration {
+  readonly name: string;
+  readonly from: number;
+  readonly to: number;
+  readonly end: number;
+  readonly value: "";
+  readonly option: null;
+  /** Why it is locked: `unread` or `grouped`. */
+  readonly locked: string;
+  /** The declaration as written. */
+  readonly raw: string;
+}
+
+type LatexDeclaration = NonNullable<ReturnType<typeof latexDocumentCommand>>;
+
+/** Where a declaration Visual cannot read ends: its arguments where they close, else its name. */
+function unreadDeclarationEnd(source: string, from: number, name: string) {
+  let end = from + name.length + 1;
+  let at = latexSpacesEnd(source, end);
+  if (source[at] === "[") {
+    const option = latexSourceArgument(source, at, "[", "]");
+    if (!option) return end;
+    end = option.end;
+    at = latexSpacesEnd(source, end);
+  }
+  if (source[at] === "{") return latexSourceArgument(source, at)?.end ?? end;
+  const token = /^\\(?:[A-Za-z@]+|.)|^[^\s%]/u.exec(source.slice(at));
+  return token ? at + token[0].length : end;
+}
+
+/**
+ * Whether the brace at `at` opens a group of its own, not an argument: no command name or
+ * parameter stands right before it, nor an option or argument on its line. On a new line it
+ * still continues a definition's arguments.
+ */
+function opensGroup(source: string, at: number) {
+  let before = at - 1;
+  while (before >= 0 && /[\t ]/u.test(source[before]!)) before--;
+  const lineStart = before < 0 || source[before] === "\n" || source[before] === "\r";
+  while (before >= 0 && /\s/u.test(source[before]!)) before--;
+  if (before < 0) return true;
+  if (/#\d$/u.test(source.slice(before - 1, before + 1))) return false;
+  if (/\\(?:[A-Za-z@]+\*?|.)$/u.test(source.slice(Math.max(0, before - 63), before + 1)))
+    return false;
+  if (!/[}\]]/u.test(source[before]!)) return true;
+  if (!lineStart) return false;
+  const line = source.slice(source.lastIndexOf("\n", before) + 1, before + 1);
+  return !/\\(?:(?:re)?newcommand|providecommand|(?:New|Renew|Provide|Declare)DocumentCommand|(?:re)?newenvironment|[gex]?def)(?![A-Za-z@])/u.test(
+    line,
+  );
+}
+
+/**
+ * Every title-block declaration before `\maketitle`, in source order, and the last one of each
+ * name. In the preamble one Visual cannot read, or one inside a group, is kept locked at its
+ * place; a macro body is not read.
  */
 export function latexTitleDeclarationList(
   source: string,
   own: ReadonlySet<string> = latexDocumentOwnNames(source),
 ) {
-  const all: NonNullable<ReturnType<typeof latexDocumentCommand>>[] = [];
-  const declarations = new Map<string, NonNullable<ReturnType<typeof latexDocumentCommand>>>();
-  // A title, author or date declaration Visual cannot read: its field is locked, never absent.
+  const all: (LatexDeclaration | LatexLockedDeclaration)[] = [];
+  const declarations = new Map<string, LatexDeclaration>();
+  // A title, author or date in the body Visual cannot read: its block is source, and no field
+  // adds a second one.
   const unread = new Set<string>();
-  let depth = 0;
+  // Open groups: an argument's braces, a brace group, and `\begingroup`'s.
+  const groups: ("argument" | "brace" | "group")[] = [];
+  let body = false;
+  const locked = (name: string, from: number, end: number, reason: string) => {
+    if (body) {
+      if (["title", "author", "date"].includes(name)) unread.add(name);
+    } else {
+      const raw = source.slice(from, end);
+      all.push({ name, from, to: end, end, value: "", option: null, locked: reason, raw });
+    }
+  };
   for (let at = 0; at < source.length; at++) {
-    if (source[at] === "%") {
+    const character = source[at];
+    if (character === "%") {
       const end = source.indexOf("\n", at);
       if (end < 0) break;
       at = end;
-    } else if (source[at] === "{") depth++;
-    else if (source[at] === "}") depth--;
-    else if (source[at] === "\\") {
-      if (depth === 0 && /^\\maketitle\b/u.test(source.slice(at))) break;
-      const command = depth === 0 ? latexClassCommand(latexDocumentCommand(source, at), own) : null;
-      if (command && FRONT_MATTER_DECLARATIONS.has(command.name)) {
-        if (["title", "author", "date"].includes(command.name))
-          declarations.set(command.name, command);
-        // Repeated declarations are the author's: each one is kept.
-        all.push(command);
-        at = command.end - 1;
-      } else {
-        const name =
-          depth === 0 && !command
-            ? /^\\(title|author|date)(?![A-Za-z@])/u.exec(source.slice(at))
-            : null;
-        if (name && !own.has(name[1]!)) unread.add(name[1]!);
-        at++;
+    } else if (character === "{") groups.push(opensGroup(source, at) ? "brace" : "argument");
+    else if (character === "}") {
+      if (groups.at(-1) !== "group") groups.pop();
+    } else if (character === "\\") {
+      const word = /^\\([A-Za-z@]+)/u.exec(source.slice(at, at + 64))?.[1];
+      if (word === "begingroup" || word === "bgroup") {
+        groups.push(word === "bgroup" ? "brace" : "group");
+        at += word.length;
+        continue;
       }
+      if (word === "endgroup" || word === "egroup") {
+        if ((groups.at(-1) === "group") === (word === "endgroup")) groups.pop();
+        at += word.length;
+        continue;
+      }
+      const braces = groups.filter((group) => group !== "group").length;
+      if (braces === 0 && /^\\maketitle(?![A-Za-z@])/u.test(source.slice(at, at + 11))) break;
+      if (groups.length === 0 && source.startsWith("\\begin{document}", at)) body = true;
+      // A macro body is the macro's: nothing in it declares anything yet.
+      if (groups.includes("argument")) {
+        at++;
+        continue;
+      }
+      const command = latexClassCommand(latexDocumentCommand(source, at), own);
+      if (command && FRONT_MATTER_DECLARATIONS.has(command.name)) {
+        if (groups.length) locked(command.name, at, command.end, "grouped");
+        else {
+          if (["title", "author", "date"].includes(command.name))
+            declarations.set(command.name, command);
+          // Repeated declarations are the author's: each one is kept.
+          all.push(command);
+        }
+        at = command.end - 1;
+      } else if (!command && word && FRONT_MATTER_DECLARATIONS.has(word) && !own.has(word)) {
+        const end = unreadDeclarationEnd(source, at, word);
+        locked(word, at, end, groups.length ? "grouped" : "unread");
+        at = end - 1;
+      } else at++;
     }
   }
   return { last: declarations, all, unread };

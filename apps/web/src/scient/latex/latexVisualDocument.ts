@@ -3315,11 +3315,14 @@ function titleMetadata(source: string, setupPreamble = "") {
   const own = frontMatterOwnNames(source, setupPreamble);
   const declared = frontMatterDeclarations(source, setupPreamble, fields);
   const frontMatter = declared.map(({ command, index }): LatexFrontMatterEntry => {
-    // A switch (`\noaffiliation`) has no text: it is shown as written.
+    // A switch (`\noaffiliation`) has no text, and a locked declaration none Visual may edit:
+    // each is shown as written.
     const read =
       "switch" in command
         ? [{ text: `\\${command.name}`, editable: false }]
-        : latexFieldPieces(command.value, fieldReading(own, fields, command.name));
+        : "locked" in command
+          ? [{ text: command.raw, editable: false }]
+          : latexFieldPieces(command.value, fieldReading(own, fields, command.name));
     const label =
       fields.literalLabels && ["author", "affil"].includes(command.name) ? command.option : null;
     return {
@@ -3361,7 +3364,7 @@ export function latexFrontMatterPieceRange(
   const source = documentSource.slice(base, closing < 0 ? undefined : closing);
   const own = frontMatterOwnNames(source, base ? preamble : "");
   const declaration = latexTitleDeclarationList(source, own).all[index];
-  if (!declaration || "switch" in declaration) return null;
+  if (!declaration || "switch" in declaration || "locked" in declaration) return null;
   const range = latexFieldPieceSource(
     declaration.value,
     fieldReading(own, fields, declaration.name),
@@ -11276,7 +11279,9 @@ function updateTitleMetadata(
     const next = after[changedEntries[0]!]!;
     const declaration = declarations.all[entry.index];
     if (
-      declaration?.name !== entry.name ||
+      !declaration ||
+      "locked" in declaration ||
+      declaration.name !== entry.name ||
       JSON.stringify({ ...next, pieces: null }) !== JSON.stringify({ ...entry, pieces: null })
     )
       return null;

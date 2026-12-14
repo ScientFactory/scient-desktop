@@ -1702,6 +1702,44 @@ describe("writing editor source transactions", () => {
     expect(paragraphs()).toEqual(["[4]ody."]);
   });
 
+  it("edits a slide title whose short form carries a comment", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "beamer";
+    await mount(
+      _fixture,
+      "\\maketitle\nBody.",
+      "\\title[Short% note\n]{Long Title}\n\\author{Ann}\n",
+    );
+    const original = current;
+    const field = _fixture.container.querySelector<HTMLTextAreaElement>(
+      ".scient-latex-title-preview [data-front-matter='title'] textarea[aria-label='Document title']",
+    )!;
+    expect(field.value).toBe("Long Title");
+    await fieldInput(field, field.value.length, field.value.length, "X");
+    await advance();
+    expect(current).toBe(original.replace("{Long Title}", "{Long TitleX}"));
+  });
+
+  it("draws a grouped title as written, with no field that adds another", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture, "\\maketitle\nBody.", "{\\title{Long Title}}\n\\author{Ann}\n");
+    const original = current;
+    const block = _fixture.container.querySelector<HTMLElement>(".scient-latex-title-preview")!;
+    expect(block.querySelector("[data-front-matter='title']")?.textContent).toContain(
+      "\\title{Long Title}",
+    );
+    await act(() =>
+      block.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: "title" })),
+    );
+    await advance();
+    expect(block.querySelector("textarea[aria-label='Document title']")).toBeNull();
+    expect(current).toBe(original);
+  });
+
   it("shows the source again when a title field's edit is refused", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
