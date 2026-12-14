@@ -47,6 +47,10 @@ describe("body definitions", () => {
       { name: "pair", args: 2, body: "(#1,#2)" },
       { name: "twice", args: 1, body: "#1#1" },
     ]);
+    expect(latexBodyDefinitionRun(shortauthors + "\n\\def\\next{again}", 0, 1)).toEqual({
+      definitions: [{ name: "shortauthors", args: 0, body: "A et al." }],
+      end: shortauthors.length,
+    });
     for (const source of [
       String.raw`\def\x#1.{#1}`,
       String.raw`\gdef\x{y}`,

@@ -1663,7 +1663,7 @@ function preambleLiteralDefinitions(
   const counts = new Map<string, number>();
   const topLevel = latexTopLevelReader(masked);
   for (const match of masked.matchAll(/\\(?:newcommand|renewcommand|def)(?![A-Za-z])/gu)) {
-    const definition = latexBodyDefinitionRun(masked, match.index)?.definitions[0];
+    const definition = latexBodyDefinitionRun(masked, match.index, 1)?.definitions[0];
     if (!definition) {
       // A definition Visual cannot read still replaces any earlier one: the name is unknown.
       const name = /^\\[A-Za-z]+\*?\s*\{?\s*\\([A-Za-z@]+)/u.exec(masked.slice(match.index))?.[1];
@@ -1768,7 +1768,7 @@ function documentOwnDefinitions(
   const body = maskLatexSource(boundary ? source.slice(boundary.from) : source, { literals: true });
   for (const masked of [setup.math.packages.preamble, body])
     for (const site of latexDefinitionSites(masked))
-      record(site.name, latexBodyDefinitionRun(masked, site.index)?.definitions[0]);
+      record(site.name, latexBodyDefinitionRun(masked, site.index, 1)?.definitions[0]);
   // Rule T: a name the text can redefine anywhere is the document's own everywhere, and one
   // with a definition out of place has no meaning Visual can read.
   for (const [name, statement] of latexDocumentNames(

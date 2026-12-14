@@ -260,11 +260,13 @@ const DEFINITION_SIDE_EFFECTS =
 export function latexBodyDefinitionRun(
   masked: string,
   from = 0,
+  limit = Infinity,
 ): { readonly definitions: LatexBodyDefinition[]; readonly end: number } | null {
   const definitions: LatexBodyDefinition[] = [];
   let at = skipSpace(masked, from);
   let end = from;
-  while (at < masked.length) {
+  // Readers visiting every site need only its own definition, never all later ones again.
+  while (at < masked.length && definitions.length < limit) {
     const head = /^\\(newcommand|renewcommand|def)(?![A-Za-z])/u.exec(masked.slice(at));
     if (!head) break;
     const command = head[1]!;

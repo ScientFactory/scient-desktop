@@ -577,9 +577,9 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
     const definition = declared
       ? head < 0
         ? undefined
-        : latexBodyDefinitionRun(`\\renewcommand${masked.slice(head + last.form.length + 1)}`)
+        : latexBodyDefinitionRun(`\\renewcommand${masked.slice(head + last.form.length + 1)}`, 0, 1)
             ?.definitions[0]
-      : latexBodyDefinitionRun(masked, last.at)?.definitions[0];
+      : latexBodyDefinitionRun(masked, last.at, 1)?.definitions[0];
     if (declared && definition?.name !== name) return { definition: null, created: false };
     // A created name read or not has no built-in meaning; its own reader draws it or keeps it.
     if (definition?.name !== name) return created ? { definition: null, created } : null;
@@ -633,7 +633,7 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
       const sites = local.get(name)?.filter((site) => site.segment === 1) ?? [];
       const places: number[] = [];
       for (
-        let found = text ? body.indexOf(text) : -1;
+        let found = at === null && sites.length && text ? body.indexOf(text) : -1;
         found >= 0;
         found = body.indexOf(text!, found + 1)
       )
@@ -696,7 +696,7 @@ function packageInput(reading: Reading, at: number): boolean {
     first.end > at
   )
     return false;
-  const definition = latexBodyDefinitionRun(preamble, first.at)?.definitions[0];
+  const definition = latexBodyDefinitionRun(preamble, first.at, 1)?.definitions[0];
   return (
     definition?.name === directory &&
     definition.args === 0 &&
@@ -786,6 +786,9 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
         stops.push({ segment, at: effect.at });
     }
   });
+  // Once the entire body is source, no first use or later stop can affect the projection.
+  if (stops.some((stop) => stop.segment === 0))
+    return { preamble: true, stops: [], firstUse: new Set() };
   const anytime = new Set<string>();
   const lookups = segments.flatMap((masked, segment) =>
     Array.from(masked.matchAll(LOOKUP))
@@ -807,12 +810,12 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
       const offsets = Array.from(masked.matchAll(mention), (match) => match.index).filter(
         (at) => !inHead(segment, at),
       );
-      const places = placesOf(reading, segment, offsets);
+      const places = segment === 0 ? null : placesOf(reading, segment, offsets);
       for (const at of offsets) {
         const holder = holderOf(segment, at);
         if (holder) carry(holder);
         // A call standing in the body runs there; anywhere else it may run at any time.
-        else if (segment === 0 || places.get(at) === "stored") anytime.add(name!);
+        else if (!places || places.get(at) === "stored") anytime.add(name!);
       }
     });
     if (
