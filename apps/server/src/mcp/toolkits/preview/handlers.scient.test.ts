@@ -531,3 +531,98 @@ it.effect("the account check before an action spends the action's budget, not it
     expect(statusChecks).toBe(0);
   }).pipe(Effect.scoped),
 );
+
+it.effect(
+  "Chrome needs explicit selection and a current account grant for every preview action",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const threadId = ThreadId.make("chrome-thread");
+      const shell = liveThreadShell(threadId);
+      const operations: PreviewAutomationInvokeInput[] = [];
+      const profileId = "chrome-university";
+      const tabId = "chrome:tab:one";
+      const base = Layer.mergeAll(
+        liveThreadsLayer,
+        yield* previewServer("accounts-preview-test-"),
+        Layer.succeed(McpInvocationContext, {
+          environmentId: EnvironmentId.make("accounts-preview-environment"),
+          requestNamespace: "accounts-preview",
+          issuedAt: 0,
+          client: undefined,
+          capabilities: new Set(["preview"] as const),
+          thread: {
+            threadId,
+            providerSessionId: "accounts-preview",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        }),
+
+        Layer.mock(PreviewAutomationBroker)({
+          invoke: <A>(request: PreviewAutomationInvokeInput) =>
+            Effect.sync(() => {
+              operations.push(request);
+              const current = request.operation === "open" ? tabId : (request.tabId ?? null);
+              return {
+                available: true,
+                visible: false,
+                tabId: current,
+                url: current ? "https://example.test/" : null,
+                title: null,
+                loading: false,
+                tabs: [
+                  { tabId: current ?? "chrome:pick:one", url: "https://example.test/", profileId },
+                ],
+                profiles: [{ id: profileId, name: "University" }],
+              } as A;
+            }),
+        }),
+      );
+      const dependencies = Layer.mergeAll(
+        base,
+        Layer.succeed(AccountsService, service),
+        Layer.mock(ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+        }),
+      );
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+        ),
+      );
+
+      const list = () =>
+        toolkit
+          .handle("preview_status", { browser: "chrome" })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      const pick = "chrome:pick:one";
+      expect((yield* list()).at(-1)?.result).toMatchObject({ tabs: [{ tabId: pick, profileId }] });
+      expect(operations[0]?.input).toEqual({ browser: "chrome" });
+      yield* toolkit
+        .handle("preview_open", { tabId: pick, url: "https://other.test/" })
+        .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(dependencies));
+      expect(operations).toHaveLength(1);
+      const opened = yield* toolkit
+        .handle("preview_open", { tabId: pick })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(opened.at(-1)?.result).toMatchObject({ tabId });
+      expect(operations.at(-1)).toMatchObject({
+        operation: "open",
+        tabId: pick,
+        input: { profileId },
+      });
+      yield* service.setAgentAccess(false);
+      const denied = yield* toolkit
+        .handle("preview_act", { tabId, action: "click", locator: "button" })
+        .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(dependencies));
+      expect(denied).toMatchObject({ _tag: "AccountsError", reason: "denied" });
+      expect((yield* list()).at(-1)?.result).toMatchObject({ tabs: [] });
+      expect(operations.map((op) => op.operation)).toEqual([
+        "status",
+        "status",
+        "open",
+        "status",
+        "status",
+      ]);
+    }),
+);

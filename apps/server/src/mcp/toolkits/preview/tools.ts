@@ -51,7 +51,12 @@ const PreviewToolFailure = Schema.Union([
 
 const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
 
-const PreviewActionResult = Schema.Struct(presentationFields);
+// SCIENT-FORK:START — Let a sequential caller answer a dialog that paused input in Chrome.
+const PreviewActionResult = Schema.Struct({
+  ...presentationFields,
+  dialog: PreviewAutomationStatus.fields.dialog,
+});
+// SCIENT-FORK:END
 
 const browserTool = <T extends Tool.Any>(tool: T): T =>
   tool
@@ -69,9 +74,14 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
 
 const PreviewStatusTool = Tool.make("preview_status", {
+  // SCIENT-FORK:START — Prefer Scient and use shared Chrome tabs when relevant.
   description:
-    "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
-  parameters: PreviewAutomationTabTargetInput,
+    "Scient tabs and profiles by default. Read any Scient tab. Act on yours or unclaimed tabs without human control. Use browser=chrome without asking again when requested or when a shared sign-in or tab helps. Borrow via preview_open(tabId).",
+  parameters: Schema.Struct({
+    ...PreviewAutomationTabTargetInput.fields,
+    browser: Schema.optional(Schema.Literal("chrome")),
+  }),
+  // SCIENT-FORK:END
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
   dependencies,
@@ -88,7 +98,8 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+      // SCIENT-FORK: Keep the built-in browser the default.
+      "Open and show a Scient tab. Dev server: target. Background: open=false. Reuses current tab unless tabId or reuseExistingTab=false. Parallel agents use reuseExistingTab=false then their own tabId.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
@@ -179,7 +190,8 @@ export const PreviewSnapshotTool = safeBrowserTool(
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
+      // SCIENT-FORK: A Chrome input can pause for a dialog.
+      "Act on the chosen tab. Answer a returned `dialog` with `preview_dialog`. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),

@@ -11,6 +11,12 @@ export const SCIENT_PRODUCT_NAME = "Scient";
  * no longer matches upstream text fails the agent-copy test.
  */
 const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = [
+  // Both the built-in browser and shared Chrome tabs use the preview tools.
+  [
+    "When browser work was asked, `preview_*` is the browser you share with the user:",
+    "For browser requests use `preview_*` (Scient by default or shared Chrome).",
+  ],
+  ["Switch browsers only if", "Leave preview only if"],
   // Scient offers no T3 Connect tunnel; a webhook needs the environment's own public URL.
   [
     "only creation returns it, with T3 Connect and run permission.",
