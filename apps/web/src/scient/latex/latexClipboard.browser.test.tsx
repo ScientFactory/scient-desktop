@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/core";
 import { EditorState, NodeSelection } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   scientMarkdownParser,
@@ -261,6 +261,42 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
     await _cleanupFixture0(_fixture);
   }
 });
+
+// Trusted pointer events: the synthetic drops above skip the pointer selection path.
+it.each(
+  [String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`].flatMap((piece) => [
+    { piece, layout: (text: string) => text },
+    { piece, layout: (text: string) => `\\begin{itemize}\n\\item ${text}\n\\end{itemize}` },
+  ]),
+)(
+  "drags a selected $piece with the pointer, in prose and in a list item",
+  async ({ piece, layout }) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const packages = "amsmath,hyperref,natbib,todonotes";
+    const editor = await mount(_fixture, layout(`One ${piece} word Zed.`), false, packages);
+    // Selected first, as a click a moment before would; a click just before reads as a double.
+    selectCommand(editor);
+    const chip = editor.view.nodeDOM(editor.state.selection.from) as HTMLElement;
+    // Just past the sentence's end, once the selected chip's layout has settled.
+    let settled = Number.NaN;
+    await expect
+      .poll(() => {
+        const right = editor.view.coordsAtPos(after(editor, "Zed.")).right;
+        const same = right === settled;
+        settled = right;
+        return same;
+      })
+      .toBe(true);
+    const drop = editor.view.coordsAtPos(after(editor, "Zed."));
+    const box = editor.view.dom.getBoundingClientRect();
+    await userEvent.dragAndDrop(page.elementLocator(chip), page.elementLocator(editor.view.dom), {
+      targetPosition: { x: drop.right - box.left + 6, y: (drop.top + drop.bottom) / 2 - box.top },
+    });
+    await expect.poll(() => source).toBe(document(layout(`One  word Zed.${piece}`), packages));
+  },
+);
 
 // A paste goes back where the cut was only while the caret stays where the cut left it.
 it.each([String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`])(
