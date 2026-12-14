@@ -233,17 +233,17 @@ export async function downloadLocalUpdate(
 function ManualUpdateNotice({
   // SCIENT-FORK: the icon rail puts this control in the draggable sidebar header.
   inHeader,
+  dismiss,
   version,
   channel,
 }: {
   inHeader: boolean;
+  dismiss: (version: string) => void;
   version: string;
   channel: DesktopUpdateState["channel"];
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
-  if (dismissed === version) return null;
   const title = gt`Update ${{ version }} available`;
   // SCIENT-FORK:START — the header is not a list and opens downwards.
   const Container = inHeader ? "div" : SidebarMenuItem;
@@ -688,11 +688,18 @@ function SidebarUpdateControl({
       : null;
   const updateOthers = (admitServer: (target: ServerUpdateTarget) => boolean) =>
     everything.run({ admitServer });
+  // SCIENT-FORK: the header uses the symbol alone while the manual offer is visible.
+  const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   const manualVersion =
     state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
   const manualNotice =
-    manualVersion && state && !isUpdateRunActive(run) ? (
-      <ManualUpdateNotice version={manualVersion} channel={state.channel} inHeader={inHeader} />
+    manualVersion && dismissed !== manualVersion && state && !isUpdateRunActive(run) ? (
+      <ManualUpdateNotice
+        dismiss={dismiss}
+        version={manualVersion}
+        channel={state.channel}
+        inHeader={inHeader}
+      />
     ) : null;
   // In the header (icon rail), this app's update stays up top and the circle for other updates
   // sits in the rail. Every header layout renders the portal first, so the circle and its card
@@ -717,7 +724,7 @@ function SidebarUpdateControl({
     return (
       <>
         {railOtherUpdates}
-        {idleContent}
+        {manualNotice ? activeLeading : idleContent}
         {manualNotice}
       </>
     );
@@ -1007,7 +1014,6 @@ function SidebarUpdateControl({
   return inHeader ? (
     <>
       {railOtherUpdates}
-      {manualNotice}
       <div className="flex shrink-0 items-center gap-2.5">
         {activeLeading}
         <div
@@ -1017,6 +1023,7 @@ function SidebarUpdateControl({
           {controls}
         </div>
       </div>
+      {manualNotice}
     </>
   ) : (
     // SCIENT-FORK:END

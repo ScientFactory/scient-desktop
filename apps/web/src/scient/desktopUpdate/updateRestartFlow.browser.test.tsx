@@ -117,7 +117,15 @@ function tree(showFooterControl: boolean, placement: "header" | "footer" = "foot
   return (
     <ToastProvider>
       <AnchoredToastProvider>
-        <ul>{showFooterControl ? <SidebarUpdatePill placement={placement} /> : null}</ul>
+        <ul>
+          {showFooterControl ? (
+            <SidebarUpdatePill
+              placement={placement}
+              idleContent="Full brand"
+              activeLeading="Symbol"
+            />
+          ) : null}
+        </ul>
       </AnchoredToastProvider>
     </ToastProvider>
   );
@@ -181,12 +189,14 @@ describe("update restart flow", () => {
       const notice = () =>
         fixture.host.querySelector<HTMLButtonElement>('[aria-label="Manual update required"]');
       await vi.waitFor(() => expect(notice()).not.toBeNull());
+      if (placement === "header") expect(fixture.host.textContent).toContain("Symbol");
       notice()!.click();
       const action = (label: string) =>
         [...document.querySelectorAll("button")].find((button) => button.textContent === label);
       await vi.waitFor(() => expect(action("Open downloads")).toBeDefined());
       action("Dismiss")!.click();
       await vi.waitFor(() => expect(notice()).toBeNull());
+      if (placement === "header") expect(fixture.host.textContent).toContain("Full brand");
       updateStore.set(
         updateState({ enabled: false, status: "manual", availableVersion: "0.6.20" }),
       );
