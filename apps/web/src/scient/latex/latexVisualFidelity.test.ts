@@ -1547,7 +1547,8 @@ describe("figures whose caption has maths, references or citations", () => {
 
   it("keeps a caption edit that leaves it without formatting or maths", () => {
     // Deleting the maths, or every letter, turns a rich caption into a plain one; both
-    // readings must still compare equal, or an emptied caption can never be removed.
+    // readings must still compare equal, or an emptied caption can never be removed. The
+    // field's bytes are written as sent: only the maths goes, both spaces stay.
     const source = document(
       "\\begin{figure}\\includegraphics{f}\\caption[short]{Rate $x$ end.}\\label{a}\\end{figure}",
       graphicx,
@@ -1556,7 +1557,7 @@ describe("figures whose caption has maths, references or citations", () => {
       edit(source, (node) => {
         node.attrs!.caption = "Rate  end.";
       }),
-    ).toBe(source.replace("Rate $x$ end.", "Rate end."));
+    ).toBe(source.replace("Rate $x$ end.", "Rate  end."));
     expect(
       edit(source, (node) => {
         node.attrs!.caption = "";

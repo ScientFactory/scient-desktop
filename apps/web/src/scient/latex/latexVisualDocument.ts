@@ -4026,7 +4026,7 @@ function bibliographyEntrySource(
   entry: { source: string; body: string; bodyFrom: number; bodyTo: number },
   body: string,
 ): string | null {
-  const patched = fieldPatch(entry.body, latexTableInlineContent(body), () => body);
+  const patched = fieldPatch(entry.body, latexTableInlineContent(body), () => body, body);
   return patched === null
     ? null
     : entry.source.slice(0, entry.bodyFrom) + patched + entry.source.slice(entry.bodyTo);
@@ -4371,8 +4371,11 @@ function tableCellPatchValue(
   range: { readonly from: number; readonly to: number },
   value: string,
 ): string | null {
-  return fieldPatch(source.slice(range.from, range.to), latexTableInlineContent(value), () =>
-    serializeTableCellValue(value),
+  return fieldPatch(
+    source.slice(range.from, range.to),
+    latexTableInlineContent(value),
+    () => serializeTableCellValue(value),
+    value,
   );
 }
 
@@ -8429,7 +8432,12 @@ export function latexInlineCommandSource(
       ? { ...note.text, source: raw.slice(note.text.from, note.text.to) }
       : requiredArgument(raw, "\\footnote".length);
     const patched =
-      previous && patchedFieldSource(previous.source, latexTableInlineContent(argument));
+      previous &&
+      carriedField(
+        previous.source,
+        argument,
+        patchedFieldSource(previous.source, latexTableInlineContent(argument)),
+      );
     if (previous && patched !== null)
       return raw.slice(0, previous.from) + patched + raw.slice(previous.to);
     if (note?.text) return raw.slice(0, note.text.from) + argument + raw.slice(note.text.to);
@@ -8488,9 +8496,35 @@ function fieldPatch(
   source: string,
   next: readonly JSONContent[] | null,
   write: () => string,
+  sent?: string,
 ): string | null {
   if (next === null) return write();
-  return patchedFieldSource(source, next) ?? (source.trim() ? null : write());
+  return carriedField(
+    source,
+    sent,
+    patchedFieldSource(source, next) ?? (source.trim() ? null : write()),
+  );
+}
+
+/**
+ * A field sends the bytes it proved; read again, they lose their spacing. Of what it sent and a
+ * patch from what it shows, the one changing fewer of the source's bytes is written.
+ */
+function carriedField(source: string, sent: string | undefined, patched: string | null) {
+  if (sent === undefined || patched === null) return patched;
+  const changed = (value: string) => {
+    let start = 0;
+    while (start < source.length && start < value.length && source[start] === value[start]) start++;
+    let end = 0;
+    while (
+      end < source.length - start &&
+      end < value.length - start &&
+      source.at(-1 - end) === value.at(-1 - end)
+    )
+      end++;
+    return source.length + value.length - 2 * (start + end);
+  };
+  return changed(sent) <= changed(patched) ? sent : patched;
 }
 
 /** A plain-text field edit, keeping the source spelling of the text it leaves unchanged. */
@@ -8517,7 +8551,12 @@ export function latexFootnoteSource(raw: string, argument: string): string | nul
     latexTableInlineContent(argument) !== null
   )
     return raw.slice(0, previous.from) + argument + raw.slice(previous.to);
-  const patched = fieldPatch(previous.source, latexTableInlineContent(argument), () => argument);
+  const patched = fieldPatch(
+    previous.source,
+    latexTableInlineContent(argument),
+    () => argument,
+    argument,
+  );
   return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);
 }
 
@@ -9645,7 +9684,7 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
     const written = !text
       ? value
       : meta.captionRich
-        ? fieldPatch(field, latexTableInlineContent(value), () => value)
+        ? fieldPatch(field, latexTableInlineContent(value), () => value, value)
         : patchedPlainFieldSource(field, value);
     if (written === null) return null;
     patches.push({ from: range.from, to: range.to, value: written });
