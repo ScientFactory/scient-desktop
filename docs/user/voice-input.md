@@ -12,20 +12,20 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 
 ## Send a recording
 
-Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Stop the microphone to add the recording to your draft. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
+On web and desktop, turn on **Settings → Voice & Transcription → Raw audio**.
+On mobile, look under **Settings → Voice**. The choice applies to this device.
+
+With a model that accepts audio, stop recording to attach the audio to your
+draft. You can remove it or keep typing. The recording may upload to the
+environment as soon as you attach it. The agent receives it with your text
+when you send. It skips transcription and cleanup and stays in the thread
+for playback.
 
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
 
 - Codex sends audio to models that advertise audio input.
 - [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
 - [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. Other files remain available by path.
-
-## Send a recording
-
-Turn on **Raw audio** in voice settings to attach a recording when the selected model
-accepts audio. Dictation stays available for other models. A recording can upload to
-the thread’s environment as soon as you attach it. The agent receives the audio when
-you send the message.
 
 ## Choose where audio goes
 
