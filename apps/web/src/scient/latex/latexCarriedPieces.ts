@@ -66,18 +66,20 @@ function markerOffset(
 }
 
 /**
- * The carried piece's own bytes, between the offsets typing goes to before and after it
- * (`typed`, one edit each), removed there and put in where typing at the drop goes. Null
- * unless the document then reads as before with the piece taken out and put at that place.
+ * The carried piece's own bytes `raw`, found once between the offsets typing goes to before
+ * and after it (`typed`, one edit each), removed there and put in where typing at the drop
+ * goes. Alone on its line, the whole line goes: the blank line left would start a paragraph.
+ * Null unless the document then reads as before with the piece taken out and put there.
  */
 export function latexCarriedPieceEdit(
   source: string,
+  raw: string,
   typed: readonly (LatexSourceEdit | null)[],
   setupSource: string,
 ): LatexSourceEdit | null {
   const { from, to, at } = LATEX_PIECE_MARKERS;
   const markers = [from, to, at].slice(0, typed.length);
-  if (markers.some((marker) => source.includes(marker))) return null;
+  if (!raw || markers.some((marker) => source.includes(marker))) return null;
   const offsets: number[] = [];
   for (const [index, edit] of typed.entries()) {
     const offset = markerOffset(source, edit, markers[index]!);
@@ -85,19 +87,20 @@ export function latexCarriedPieceEdit(
     offsets.push(offset);
   }
   const [start, end, place] = offsets as [number, number, number | undefined];
-  const bytes = source.slice(start, end);
-  // A piece alone on a line between lines of text takes one line end along: the blank line it
-  // would leave starts a paragraph.
-  const alone = /\S[ \t]*\r?\n[ \t]*$/u.test(source.slice(0, start))
-    ? /^[ \t]*\r?\n(?=[ \t]*\S)/u.exec(source.slice(end))
-    : null;
-  const removed = end + (alone?.[0].length ?? 0);
-  if (!bytes || (place !== undefined && place > start && place < removed)) return null;
+  // Comments and spaces between the typing places stay where they are.
+  const inside = source.slice(start, end).indexOf(raw);
+  if (inside < 0 || source.slice(start, end).indexOf(raw, inside + 1) >= 0) return null;
+  const own = start + inside;
+  const lineStart = source.lastIndexOf("\n", own - 1) + 1;
+  const lineEnd = /^[ \t]*(?:\r?\n|$)/u.exec(source.slice(own + raw.length));
+  const alone = lineEnd && /^[ \t]*$/u.test(source.slice(lineStart, own));
+  const removal = alone
+    ? { start: lineStart, end: own + raw.length + lineEnd[0].length }
+    : { start: own, end: own + raw.length };
+  if (place !== undefined && place > removal.start && place < removal.end) return null;
   const patches: LatexOwnedSourcePatch[] = [
-    { start, end: removed, expected: source.slice(start, removed), replacement: "" },
-    ...(place === undefined
-      ? []
-      : [{ start: place, end: place, expected: "", replacement: bytes }]),
+    { ...removal, expected: source.slice(removal.start, removal.end), replacement: "" },
+    ...(place === undefined ? [] : [{ start: place, end: place, expected: "", replacement: raw }]),
   ].sort((left, right) => left.start - right.start);
   const result = applyDocumentSourcePatches(source, patches);
   // The source with each marker where typing at its position goes: the document as shown.
@@ -122,11 +125,11 @@ export function latexCarriedPieceEdit(
   return { source, patches };
 }
 
-/** Where a cut left its piece: the source just after it, the offset, and a line end it took. */
+/** Where a cut left its piece: the source just after it, the offset, and the bytes it took. */
 export interface LatexCutPlace {
   readonly source: string;
   readonly offset: number;
-  readonly lineEnd: string;
+  readonly removed: string;
 }
 
 /**
@@ -144,13 +147,15 @@ export function latexPasteAtCut(
   const between =
     at === null ? "x" : cut.source.slice(Math.min(at, cut.offset), Math.max(at, cut.offset));
   if (!/^[\s{}]*$/u.test(between.replace(/\\[A-Za-z@]+\*?(?=\{)/gu, ""))) return pasted;
+  // The line the piece stood alone on comes back whole.
+  if (cut.removed.trim() !== pasted.bytes) return pasted;
   return {
-    bytes: pasted.bytes + cut.lineEnd,
+    bytes: cut.removed,
     typed: {
       source: cut.source,
       patches: [{ start: cut.offset, end: cut.offset, expected: "", replacement: marker }],
     },
-    nodes: cut.lineEnd ? [...pasted.nodes, { type: "text", text: " " }] : pasted.nodes,
+    nodes: /\n/u.test(cut.removed) ? [...pasted.nodes, { type: "text", text: " " }] : pasted.nodes,
   };
 }
 

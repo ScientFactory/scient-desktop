@@ -8259,13 +8259,19 @@ function LatexVisualEditorReady(
         content && applyDocumentChange.current(currentSource.current, projection.current, content);
       return change ? change.edit : null;
     });
-    const edit = latexCarriedPieceEdit(currentSource.current, typed, currentSetupSource.current);
+    const raw = String(state.doc.nodeAt(piece.from)!.attrs.raw ?? "");
+    const edit = latexCarriedPieceEdit(
+      currentSource.current,
+      raw,
+      typed,
+      currentSetupSource.current,
+    );
     lastCut.current =
       edit && piece.at === null
         ? {
             source: applyDocumentSourcePatches(edit.source, edit.patches),
             offset: edit.patches[0]!.start,
-            lineEnd: /[\t ]*\r?\n$/u.exec(edit.patches[0]!.expected ?? "")?.[0] ?? "",
+            removed: edit.patches[0]!.expected ?? "",
           }
         : null;
     return edit;

@@ -256,17 +256,19 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
 });
 
 // Text before and after the piece; `P` is an identical piece beside it, and the second is moved.
-// A third value is what a cut leaves after the piece, when that is not the text after it.
+// A third value is the whole text a cut leaves, when that is not the two joined.
 const SURROUNDINGS: [string, string, string?][] = [
   ["One ", " word"],
   ["One   ", "   word"],
   ["One", " word"],
-  // Alone on its line, the piece takes one line end along: left, it would start a paragraph.
-  ["One\n", "\nword", "word"],
+  // Alone on its line, the piece takes its whole line along: left, it would start a paragraph.
+  ["One\n", "\nword", "One\nword"],
+  ["One\n  ", "  \n  word", "One\n  word"],
+  ["One.\n\n\n", "\n\n\nword", "One.\n\n\n\n\nword"],
+  // A comment after the piece stays where it is.
   ["One ", " % note\nword"],
   [String.raw`One \textit{`, " word}"],
   ["One P ", " word"],
-  ["One.\n\n\n", "\n\n\nword"],
 ];
 const LAYOUTS = [
   (text: string) => `${text} Zed.\n\nNext Yon.`,
@@ -274,7 +276,7 @@ const LAYOUTS = [
 ];
 const PIECE_CASES = [String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`].flatMap(
   (piece) =>
-    SURROUNDINGS.flatMap(([pre, post, left = post]) =>
+    SURROUNDINGS.flatMap(([pre, post, left = `${pre}${post}`]) =>
       LAYOUTS.map((layout, at) => ({ piece, pre, post, left, layout, list: at === 1 })),
     ),
 );
@@ -302,7 +304,7 @@ it.each(PIECE_CASES)(
     const index = pre.includes("P") ? 1 : 0;
     const body = layout(`${before}${piece}${post}`);
     const original = document(body, packages);
-    const cutBody = document(layout(`${before}${left}`), packages);
+    const cutBody = document(layout(left.replace("P", piece)), packages);
     const movedTo = (place: string) => cutBody.replace(place, `${place}${piece}`);
     let editor = await mount(_fixture, body, false, packages);
     const undoTo = async (operation: string, expected: string) => {
