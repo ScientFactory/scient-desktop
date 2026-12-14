@@ -1024,6 +1024,18 @@ describe("include resolution as TeX reads it", () => {
     expect(second.source).toContain("Bare file.");
   });
 
+  it("reports a project with an unreadable subfile or import as incomplete", () => {
+    for (const [include, path] of [
+      ["\\subfile{chapter}", "chapter.tex"],
+      ["\\import{dir/}{chapter}", "dir/chapter.tex"],
+    ] as const) {
+      const map = files({ "main.tex": document(include) });
+      const options = { absent: absentUnless(map), unreadable: new Set([path]) };
+      const done = assembleLatexProject("main.tex", map, options).document;
+      expect([include, done.incomplete, done.missing]).toEqual([include, true, []]);
+    }
+  });
+
   it("keeps an include in place where its lookup is not the one Visual knows", () => {
     const opened = (
       entries: Record<string, string>,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { latexLabelInventory, latexRepeatedLabels, latexRepeatsLabel } from "./latexLabelAuthoring";
+import { latexRepeatedLabels, latexRepeatsLabel } from "./latexLabelAuthoring";
 
 const document = (body: string) =>
   `\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -19,12 +19,10 @@ describe("the label inventory", () => {
     expect(latexRepeatsLabel(document(String.raw`\section{A}\label{s}`), source)).toBe(true);
   });
 
-  it("sees a new key as no repeat, and an unfollowed input as incomplete", () => {
+  it("sees a new key as no repeat", () => {
     const before = document(String.raw`\input{chapters/missing}\section{A}\label{s}`);
     expect(
       latexRepeatsLabel(before, before.replace("\\end{document}", "\\label{t}\n\\end{document}")),
     ).toBe(false);
-    expect(latexLabelInventory(before).unfollowed).toBe(true);
-    expect(latexLabelInventory(document(String.raw`\label{s}`)).unfollowed).toBe(false);
   });
 });

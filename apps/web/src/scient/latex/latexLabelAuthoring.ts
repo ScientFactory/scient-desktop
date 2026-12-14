@@ -65,8 +65,6 @@ function readLabelInventory(source: string) {
   const references: { from: number; to: number; keys: string[] }[] = [];
   // Inline code that cannot be bounded may hide or expose references.
   let incomplete = latexUncertainLiterals(source).length > 0;
-  // An input Visual did not follow may define keys and step any counter.
-  let unfollowed = false;
   for (const command of latexSourceCommands(source)) {
     if (command.name === "begin" || command.name === "lstinputlisting") {
       const listing = command.name === "begin" ? latexLiteralBlock(source, command.from) : null;
@@ -89,7 +87,6 @@ function readLabelInventory(source: string) {
       }
     }
     if (["input", "include", "csname", "catcode"].includes(command.name)) incomplete = true;
-    if (command.name === "input" || command.name === "include") unfollowed = true;
     const label = command.name === "label" ? labelKey(source, command.to) : null;
     if (label)
       targets.push({ key: label.value, from: label.from, to: label.to, uses: 0, duplicate: false });
@@ -122,7 +119,6 @@ function readLabelInventory(source: string) {
     targets,
     references,
     incomplete,
-    unfollowed,
     unresolved: [...uses.keys()].filter((key) => !definitions.has(key)),
   };
 }

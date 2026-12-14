@@ -6783,6 +6783,8 @@ export interface LatexVisualEditorProps {
   readonly source: string;
   readonly sourceSnapshot: LatexEditorSourceSnapshot;
   readonly compiledBibliography?: string | null;
+  /** The project's assembly is incomplete: a reference shows its key until it is not. */
+  readonly projectIncomplete?: boolean;
   /** Where the pages of the last build that compiled this exact source begin. */
   readonly pageAnchors?: LatexSourcePageAnchors | null;
   readonly rootRelativePath?: string | null;
@@ -7278,11 +7280,14 @@ function LatexVisualEditorReady(
   } | null>(null);
   const queuedSourceHistory = useRef<LatexSourceHistory[]>([]);
   const compiledBibliographySource = useRef(props.compiledBibliography ?? null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the compiled bibliography for the citation reader to read
+  const projectIncomplete = useRef(props.projectIncomplete === true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the compiled bibliography and the project's completeness for the reference readers to read
   useLayoutEffect(() => {
     compiledBibliographySource.current = props.compiledBibliography ?? null;
+    projectIncomplete.current = props.projectIncomplete === true;
   });
   const readCompiledBibliography = useStableCallback(() => compiledBibliographySource.current);
+  const readProjectIncomplete = useStableCallback(() => projectIncomplete.current);
   const readProjection = useStableCallback(() => projection.current);
   // The file revision that `currentSource` descends from. It moves only when
   // the editor adopts a source, so a draft kept over an older source is never
@@ -8458,7 +8463,12 @@ function LatexVisualEditorReady(
     Extension.create({
       name: "latexEquationReferences",
       addProseMirrorPlugins: () => [
-        latexEquationReferences(readSetupSource, readCompiledBibliography, loadingReferences),
+        latexEquationReferences(
+          readSetupSource,
+          readCompiledBibliography,
+          loadingReferences,
+          readProjectIncomplete,
+        ),
       ],
     }),
     LatexFootnotes,

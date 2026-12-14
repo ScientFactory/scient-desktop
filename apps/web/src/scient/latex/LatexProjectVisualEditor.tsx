@@ -1024,6 +1024,7 @@ export function LatexProjectVisualEditor(props: Props) {
               : null
           }
           compiledBibliography={compiledBibliography}
+          projectIncomplete={document.incomplete}
           key={props.editorInstanceKey ?? files.get(root!)?.owner?.documentId ?? root}
           source={document.source}
           sourceSnapshot={editorSnapshot}

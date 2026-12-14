@@ -35,7 +35,13 @@ async function _cleanupFixture0(_fixture: _Fixture) {
   clearVisualDraft(draftKey);
 }
 
-async function mount(_fixture: _Fixture, body: string, disabled = false, packages?: string) {
+async function mount(
+  _fixture: _Fixture,
+  body: string,
+  disabled = false,
+  packages?: string,
+  projectIncomplete = false,
+) {
   await page.viewport(1300, 900);
   source = document(body, packages);
   edits = 0;
@@ -57,6 +63,7 @@ async function mount(_fixture: _Fixture, body: string, disabled = false, package
         draftKey={draftKey}
         fileRevision="r1"
         disabled={disabled}
+        projectIncomplete={projectIncomplete}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
         onEdit={(request) => {
@@ -513,7 +520,7 @@ it("shows a label key without the comment written inside it, and keeps its bytes
   expect(source).toBe(document("\\section{First}\\label{s% c\n}\n\nNext."));
 });
 
-it("numbers no reference to a key the inventory sees twice, nor after an input Visual did not follow", async () => {
+it("numbers no reference to a key the inventory sees twice, nor while the project is incomplete", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
@@ -531,7 +538,6 @@ it("numbers no reference to a key the inventory sees twice, nor after an input V
       "\\section{First}\\label{s}\n\n\\section{Second}\\label [section]{s}\n\nSee \\ref{s}.",
       "See [s].",
     ],
-    ["\\input{chapters/missing}\n\n\\section{First}\\label{s}\n\nSee \\ref{s}.", "See [s]."],
   ] as const) {
     const editor = await mount(_fixture, body);
     await expect
@@ -545,14 +551,25 @@ it("numbers no reference to a key the inventory sees twice, nor after an input V
       .toBe(shown);
     await _cleanupFixture0(_fixture);
   }
-  // What is not known refuses nothing: a new key pastes after an input Visual did not follow.
-  const editor = await mount(_fixture, "\\input{chapters/missing}\n\nNext.");
+  // While the project's assembly is incomplete, a reference shows its key, however the
+  // document includes what it could not read; and what is not known refuses no paste.
+  const body = "\\section{First}\\label{s}\n\nSee \\ref{s}.\n\n\\subfile{chapter}\n\nNext.";
+  const editor = await mount(_fixture, body, false, "subfiles", true);
+  await expect
+    .poll(
+      () =>
+        Array.from(editor.view.dom.querySelectorAll("p"))
+          .find((paragraph) => paragraph.textContent?.startsWith("See"))
+          ?.textContent?.slice(0, "See [s].".length),
+      { timeout: 10000 },
+    )
+    .toBe("See [s].");
   editor.commands.setTextSelection(after(editor, "Next."));
   const transfer = new DataTransfer();
   transfer.setData("application/x-latex", String.raw`\label{t}`);
   transfer.setData("text/plain", String.raw`\label{t}`);
   clipboard(editor, "paste", transfer);
-  await expect.poll(() => source).toBe(document("\\input{chapters/missing}\n\nNext.\\label{t}"));
+  await expect.poll(() => source).toBe(document(`${body}\\label{t}`, "subfiles"));
 });
 
 it("preserves existing formula and table copy events", async () => {

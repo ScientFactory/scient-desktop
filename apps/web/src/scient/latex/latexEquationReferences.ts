@@ -14,7 +14,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { latexCounterLabel } from "./latexDocumentStructure";
-import { latexLabelInventory, latexRepeatedLabels } from "./latexLabelAuthoring";
+import { latexRepeatedLabels } from "./latexLabelAuthoring";
 import { latexNoteSource } from "./latexNoteSource";
 import { projectMathNumbering } from "./latexMathNumbering";
 import {
@@ -370,6 +370,7 @@ function equationReferences(
   doc: DocumentNode,
   source: string,
   compiled: CompiledBibliographyItem[] | null,
+  incomplete = false,
 ): EquationReferences {
   // Body definitions change numbering where they stand, which the walk below reads; the
   // checks of the whole source skip them so earlier numbers stay known.
@@ -1069,10 +1070,10 @@ function equationReferences(
     }
   }
   result.contents.sort((a, b) => a.position - b.position);
-  // A key defined twice, whatever owns either label, numbers nothing; after an input Visual
-  // did not follow, which may step any counter, a reference shows its key.
+  // A key defined twice, whatever owns either label, numbers nothing; while the project's
+  // assembly is incomplete, text not read may define it or step any counter: keys show.
   for (const key of latexRepeatedLabels(source)) result.labels.delete(key);
-  if (latexLabelInventory(source).unfollowed)
+  if (incomplete)
     for (const [key, target] of result.labels)
       result.labels.set(key, { ...target, number: null, panelNumber: null });
   return result;
@@ -1195,6 +1196,8 @@ export function latexEquationReferences(
   compiledSource: () => string | null = () => null,
   /** While a document loads progressively: the whole document and its opening block. */
   opening: () => { readonly document: JSONContent; readonly start: number } | null = () => null,
+  /** Whether the project's assembly is incomplete. */
+  incomplete: () => boolean = () => false,
 ) {
   let cachedSource: string | null | undefined;
   let compiled: CompiledBibliographyItem[] | null = null;
@@ -1222,16 +1225,19 @@ export function latexEquationReferences(
     }
     return sourceInput;
   };
+  let countedIncomplete = false;
   const count = (doc: DocumentNode) => {
     countedInput = referenceInput(doc);
     countedSource = currentSourceInput();
     countedBibliography = bibliography();
-    return equationReferences(doc, source(), countedBibliography);
+    countedIncomplete = incomplete();
+    return equationReferences(doc, source(), countedBibliography, countedIncomplete);
   };
   const dependenciesUnchanged = (doc: DocumentNode) =>
     referenceInput(doc) === countedInput &&
     currentSourceInput() === countedSource &&
-    bibliography() === countedBibliography;
+    bibliography() === countedBibliography &&
+    incomplete() === countedIncomplete;
   return new Plugin({
     key: latexEquationReferencesKey,
     state: {
