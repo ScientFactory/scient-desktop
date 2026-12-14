@@ -1601,6 +1601,71 @@ describe("writing editor source transactions", () => {
     expect(finish!()).toBe(true);
   });
 
+  // Round 7, decision 4: Shift+Enter in a title or byline writes a line break; a pasted line
+  // end is a space; elsewhere Shift+Enter does nothing.
+  it("writes Shift+Enter in a title as a break and types on in the line after it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    let finish: (() => boolean) | null = null;
+    await mount(
+      _fixture,
+      "\\maketitle\nBody.",
+      "\\title{Long title}\n\\author{Ann}\n\\date{May}\n",
+      null,
+      (value) => {
+        finish = value;
+      },
+    );
+    const original = current;
+    const fields = (name: string) => [
+      ..._fixture.container.querySelectorAll<HTMLTextAreaElement>(
+        `.scient-latex-title-preview textarea[aria-label='Document ${name}']`,
+      ),
+    ];
+    const shiftEnter = (field: HTMLTextAreaElement, at: number) =>
+      act(() => {
+        field.focus();
+        field.setSelectionRange(at, at);
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    await shiftEnter(fields("title")[0]!, 4);
+    await advance();
+    expect(current).toBe(original.replace("{Long title}", "{Long\\\\ title}"));
+    expect(fields("title").map((field) => field.value)).toEqual(["Long", "title"]);
+    expect(document.activeElement).toBe(fields("title")[1]);
+    await fieldInput(fields("title")[1]!, 0, 0, "X");
+    await advance();
+    expect(current).toBe(original.replace("{Long title}", "{Long\\\\ Xtitle}"));
+    // A date takes no break.
+    await shiftEnter(fields("date")[0]!, 1);
+    await advance();
+    expect(fields("date")[0]!.value).toBe("May");
+    // Pasted lines are one line.
+    const author = fields("author")[0]!;
+    await act(() => {
+      author.focus();
+      author.setSelectionRange(3, 3);
+      const data = new DataTransfer();
+      data.setData("text/plain", " and\nBo\r\nLee");
+      author.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await advance();
+    expect(current).toBe(
+      original.replace("{Long title}", "{Long\\\\ Xtitle}").replace("{Ann}", "{Ann and Bo Lee}"),
+    );
+    expect(finish!()).toBe(true);
+  });
+
   // Round 7, decision 3: a refused edit does not stay on screen as a draft.
   it("shows the source again when a title field's edit is refused", async (testContext) => {
     await using _fixture = _createFixture(testContext);

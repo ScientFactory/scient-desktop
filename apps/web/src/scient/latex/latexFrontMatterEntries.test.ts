@@ -211,6 +211,20 @@ describe("typing after a bare command", () => {
   });
 });
 
+// Round 7, decision 4: a typed line break is `\\\\` in a title, an author or an address.
+describe("typing a line break", () => {
+  const SINGLE = CASES.filter(([, name, form]) => form === "single" && name !== "date");
+  it.each(SINGLE)("%s %s", (documentClass, name) => {
+    const { source, declaration } = sample(documentClass, name, "single");
+    const declared = source.replace(declaration, `\\${name}{BobLee}`);
+    const projection = projectLatexVisualDocument(declared);
+    const content = structuredClone(projection.content);
+    typeInTitleField(titleNode(content), name, "Bob\nLee");
+    const change = applyLatexVisualDocumentChange(declared, projection, content);
+    expect(change?.source).toBe(declared.replace("{BobLee}", "{Bob\\\\Lee}"));
+  });
+});
+
 describe("the title block's entries", () => {
   const document = (documentClass: string, preamble: string, body: string) =>
     `\\documentclass{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;

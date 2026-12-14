@@ -437,7 +437,7 @@ const SYNTAX_CHANGES =
  * and nested environments, inline or display formulas, but no alignment `&` or row ending
  * `\\\\`, no script characters or parameters outside a formula, and no syntax changes.
  */
-function ordinaryBody(body: string): boolean {
+function ordinaryBody(body: string, environment = ""): boolean {
   let depth = 0;
   let groups = 0;
   const skipTo = (closing: string, from: number) => {
@@ -479,8 +479,9 @@ function ordinaryBody(body: string): boolean {
         at = end - 1;
         continue;
       }
-      // A row ending: in a wrapper of a grid, the body is cells, not lines of text.
-      if (body[at + 1] === "\\") return false;
+      // A row ending: in a wrapper of a grid, the body is cells, not lines of text. Inside a
+      // declaration's argument in Elsevier's frontmatter (`\title{…\\…}`) it breaks a line.
+      if (body[at + 1] === "\\" && !(environment === "frontmatter" && depth > 0)) return false;
       const command = /^\\([A-Za-z@]+)/u.exec(body.slice(at));
       if (command) {
         const name = command[1]!;
@@ -622,7 +623,7 @@ export function latexEnvironmentContainer(
     : openingEnd(source, opening[0].length, to);
   if (from === null) return null;
   const body = source.slice(from, to);
-  if (!ordinaryBody(body)) return null;
+  if (!ordinaryBody(body, environment)) return null;
   return {
     environment,
     ...(solution

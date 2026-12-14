@@ -1054,8 +1054,10 @@ describe("multiline titles", () => {
         expect(lineEdit(0, (text) => text.replace("one", "onX"))).toBe(
           source.replace("one", "onX"),
         );
-        // A new break is not text typed in a line.
-        expect(lineEdit(1, (text) => `${text}\nThree`)).toBeNull();
+        // Round 7, decision 4: a typed break is written as a new break of its own.
+        expect(lineEdit(1, (text) => `${text}\nThree`)).toBe(
+          source.replace("Two}", "Two\\\\Three}"),
+        );
       }
     }
   });

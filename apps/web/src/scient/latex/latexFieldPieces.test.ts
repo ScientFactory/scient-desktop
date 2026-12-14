@@ -157,8 +157,23 @@ describe("field boundaries", () => {
     },
   );
 
-  it("never writes a line break typed inside a field", () => {
-    expect(type("A\\\\B", "B", "B\nC", "title")).toBeNull();
+  // Round 7, decision 4: a typed line break is `\\` in a title or byline, a space elsewhere.
+  it("writes a line break typed in a title as a break between two fields", () => {
+    expect(type("Long title", "Long title", "Long\ntitle", "title")).toBe("Long\\\\title");
+    expect(latexFieldPieces("Long\\\\title", reading("title"))).toEqual([
+      field("Long"),
+      locked("\n"),
+      field("title"),
+    ]);
+    expect(type("A\\\\B", "B", "B\n[C]", "author")).toBe("A\\\\B\\\\{}[C]");
+    // Elsewhere a typed line end is a space.
+    const read = reading("keywords");
+    const before = latexFieldPieces("x,y", read);
+    expect(latexFieldPiecesEdit("x,y", read, before, [typedPiece(before[0]!, "x,\ny")])).toEqual({
+      from: 2,
+      to: 2,
+      text: " ",
+    });
   });
 
   it("ends a command's name before a letter typed right after it", () => {

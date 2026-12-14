@@ -1,6 +1,12 @@
-import { useState, type ComponentProps, type ComponentPropsWithoutRef } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+} from "react";
 import type { LatexFieldPiece } from "./latexFieldPieces";
-import { LatexTextField } from "./LatexTextField";
+import { LatexTextField, replaceLatexFieldDraft } from "./LatexTextField";
 
 // Two texts a field can show for the same run: they differ only in how many spaces stand.
 const spacing = (text: string) => text.replace(/\s+/gu, " ").trim();
@@ -10,11 +16,14 @@ type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & 
   draftKey?: string | undefined;
   onPiecesChange: (pieces: LatexFieldPiece[]) => void;
   onRemoveEmpty?: ComponentProps<typeof LatexTextField>["onRemoveEmpty"] | undefined;
+  /** Shift+Enter types a line break, which the declaration writes as `\\`. */
+  breaks?: boolean | undefined;
 };
 
 /**
  * A declared field as its pieces: each run of text is a field of its own, and the commands and
- * marks between them are shown as written, never edited.
+ * marks between them are shown as written, never edited. Enter leaves a field; Shift+Enter in a
+ * title or byline types a line break, and a pasted line end is a space.
  */
 export function LatexFieldPiecesView({
   pieces,
@@ -23,6 +32,7 @@ export function LatexFieldPiecesView({
   hidden,
   onPiecesChange,
   onRemoveEmpty,
+  breaks,
   ...field
 }: Props) {
   // The declaration's data attributes also mark the whole line, which carries its type size.
@@ -38,8 +48,28 @@ export function LatexFieldPiecesView({
     const piece = pieces[index]!;
     return text !== undefined && spacing(text) === spacing(piece.text) ? text : piece.text;
   };
+  // A typed line break, once written, splits its field: the text after it is the field after
+  // the break's own piece, and the caret moves there.
+  const line = useRef<HTMLSpanElement>(null);
+  const split = useRef<{ index: number; count: number; tail: number } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the caret into the field a written line break made, once its pieces are drawn
+  useLayoutEffect(() => {
+    const broken = split.current;
+    if (!broken || broken.count === pieces.length) return;
+    split.current = null;
+    const fields = line.current?.querySelectorAll<HTMLTextAreaElement>("textarea");
+    const at = (index: number) =>
+      [...(fields ?? [])].find((item) => item.dataset.frontMatterPiece === String(index));
+    const before = at(broken.index);
+    if (before) replaceLatexFieldDraft(before, pieces[broken.index]?.text ?? "");
+    const target = at(broken.index + pieces.length - broken.count);
+    if (!target) return;
+    const caret = Math.max(0, target.value.length - broken.tail);
+    target.focus({ preventScroll: true });
+    target.setSelectionRange(caret, caret);
+  }, [pieces]);
   return (
-    <span {...data} hidden={hidden} className="scient-latex-field-pieces">
+    <span {...data} ref={line} hidden={hidden} className="scient-latex-field-pieces">
       {pieces.map((piece, index) =>
         piece.editable ? (
           <LatexTextField
@@ -52,12 +82,32 @@ export function LatexFieldPiecesView({
             disabled={disabled}
             draftKey={draftKey ? `${draftKey}:${index}` : undefined}
             value={shown(index)}
-            // A line break is a locked piece of its own, never typed inside a field.
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
-              else field.onKeyDown?.(event);
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) field.onKeyDown?.(event);
+              else {
+                event.preventDefault();
+                if (breaks && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey)
+                  document.execCommand("insertText", false, "\n");
+              }
+            }}
+            // Pasted lines are one line: each line end is a space.
+            onPaste={(event) => {
+              const text = event.clipboardData.getData("text/plain");
+              if (!/[\r\n]/u.test(text)) return field.onPaste?.(event);
+              event.preventDefault();
+              document.execCommand("insertText", false, text.replace(/[\t ]*\r?\n[\t ]*/gu, " "));
             }}
             onValueChange={(text, _fieldId, kept) => {
+              if (text.includes("\n")) {
+                const element = line.current?.querySelector<HTMLTextAreaElement>(
+                  `textarea[data-front-matter-piece="${index}"]`,
+                );
+                split.current = {
+                  index,
+                  count: pieces.length,
+                  tail: text.length - (element?.selectionEnd ?? text.length),
+                };
+              }
               // The text the field showed, and what this input kept of it; without the runs,
               // the field is written whole.
               const edit = { base: shown(index), same: kept ?? [] };

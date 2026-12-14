@@ -10776,7 +10776,9 @@ function shownPieces(value: unknown): unknown {
   if (value.every((item) => typeof item?.text === "string"))
     return latexFieldPrintedText(
       (value as LatexFieldPiece[]).map((piece) =>
-        piece.editable ? { ...piece, text: piece.text.replace(/\s+/gu, " ").trim() } : piece,
+        piece.editable
+          ? { ...piece, text: piece.text.replace(/[\t ]+/gu, " ").replace(/^ | $/gu, "") }
+          : piece,
       ),
     );
   return value.map((item) =>
@@ -11327,6 +11329,33 @@ function updateTitleMetadata(
  * The title block a title, author or date was added to, as the source reads it: the block
  * before with one more entry of that name, printing what was typed. Null for any other change.
  */
+/**
+ * The title block the source reads after a typed line break was written: the entry it broke
+ * now has a field on each side of the break's piece. Null unless that is the only difference.
+ */
+function brokenTitleBlock(
+  typed: JSONContent,
+  projected: JSONContent | undefined,
+): JSONContent | null {
+  const entries = (node: JSONContent | undefined) =>
+    (Array.isArray(node?.attrs?.frontMatter)
+      ? node.attrs.frontMatter
+      : []) as LatexFrontMatterEntry[];
+  const before = entries(typed);
+  const after = entries(projected);
+  return projected?.attrs?.kind === "title" &&
+    after.length === before.length &&
+    after.some((entry, index) => entry.pieces.length > before[index]!.pieces.length) &&
+    after.every(
+      (entry, index) =>
+        entry.name === before[index]!.name &&
+        (entry.pieces.length === before[index]!.pieces.length ||
+          before[index]!.pieces.some((piece) => piece.text.includes("\n") && piece.editable)),
+    )
+    ? projected
+    : null;
+}
+
 function addedTitleBlock(
   previous: JSONContent,
   typed: JSONContent,
@@ -14278,11 +14307,9 @@ function planLatexVisualDocumentChange(
           : setup,
     );
     // An added declaration is an entry from now on: the block is the one the source reads.
-    const added = addedTitleBlock(
-      oldChanged[0]!.node,
-      newChanged[0],
-      projected.content.content?.[prefix],
-    );
+    const added =
+      addedTitleBlock(oldChanged[0]!.node, newChanged[0], projected.content.content?.[prefix]) ??
+      brokenTitleBlock(newChanged[0], projected.content.content?.[prefix]);
     const expected = added
       ? { ...nextContent, content: next.map((node, at) => (at === prefix ? added : node)) }
       : nextContent;

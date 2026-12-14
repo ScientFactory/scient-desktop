@@ -47,6 +47,16 @@ const WRAPPERS = new Set(
 const KEYED_FIELD =
   /^\s*(?:institution|department|streetaddress|city|state|postcode|country|position|organization|addressline)\s*=/u;
 
+/** Whether an affiliation is written as elsarticle's keys, where only values are text. */
+const keyedField = (value: string, reading: LatexFieldReading) =>
+  ["affiliation", "address"].includes(reading.field) && KEYED_FIELD.test(value);
+
+// The declarations whose text takes a typed line break: a title, a byline and an address.
+const BREAKING = new Set(["title", "author", "affiliation", "address", "institute", "affil"]);
+
+/** Whether a line break typed in the field named `name` is written as `\\`. */
+export const latexFieldTakesBreaks = (name: string) => BREAKING.has(name);
+
 const LOGOS: Record<string, string> = {
   LaTeXe: "LaTeX2ε",
   LaTeX: "LaTeX",
@@ -261,7 +271,7 @@ function runText(
  * again where it stood. A field's range is its whole run of source, its spaces included.
  */
 function latexFieldPieceRanges(value: string, reading: LatexFieldReading): LatexFieldPieceRange[] {
-  const keyed = ["affiliation", "address"].includes(reading.field) && KEYED_FIELD.test(value);
+  const keyed = keyedField(value, reading);
   const pieces: LatexFieldPieceRange[] = [];
   let from = 0;
   // Locks with no field between them (elsarticle's keys and braces) are one piece.
@@ -473,8 +483,17 @@ function runPatch(
   reading: LatexFieldReading,
 ): { readonly from: number; readonly to: number; readonly text: string } | null {
   const units = runUnits(value, piece, reading);
-  // A line break is a piece of its own, never text typed in a field.
-  if (!units || /[\r\n]/u.test(next)) return null;
+  if (!units) return null;
+  // A typed line break is written as `\\` where the declaration takes one, and as a space
+  // elsewhere; `{}` keeps text that starts the next line from reading as the break's option.
+  const breaks = latexFieldTakesBreaks(reading.field) && !keyedField(value, reading);
+  const lines = (typed: string) =>
+    typed
+      .split("\n")
+      .map((line, index) =>
+        index && breaks && /^[[*]/u.test(line) ? `{}${reading.escape(line)}` : reading.escape(line),
+      )
+      .join(breaks ? "\\\\" : " ");
   const starts = liveStarts(units, base);
   const found = keptChanges(base, next, same);
   if (!starts || !found) return null;
@@ -555,7 +574,7 @@ function runPatch(
   const patches = changes.map((change) => {
     const from = at(change.first);
     const to = change.first < change.last ? units[change.last - 1]!.to : from;
-    let text = reading.escape(next.slice(change.nextFrom, change.nextTo));
+    let text = lines(next.slice(change.nextFrom, change.nextTo));
     // A command keeps the end of its name: an empty group where the text after it would not.
     const before = value.slice(0, from);
     const after = value.slice(to);
@@ -617,17 +636,29 @@ export function latexFieldPiecesEdit(
     reading,
   );
   if (!patch) return null;
-  // Written, the argument shows the same pieces, and the field what was typed.
+  // Written, the argument shows the same pieces, and the field what was typed: where a line
+  // break was typed, a field on each side of the break's own piece.
   const written = value.slice(0, patch.from) + patch.text + value.slice(patch.to);
   const again = latexFieldPieceRanges(written, reading);
-  const units = again[at]?.editable && runUnits(written, again[at]!, reading);
-  return again.length === read.length &&
-    again.every(
-      (piece, index) =>
-        index === at || (same(piece, read[index]) && piece.text === read[index]!.text),
-    ) &&
-    units &&
-    liveStarts(units, next, true)
+  const typed =
+    latexFieldTakesBreaks(reading.field) && !keyedField(value, reading)
+      ? next.split("\n")
+      : [next.replaceAll("\n", " ")];
+  const added = (typed.length - 1) * 2;
+  return again.length === read.length + added &&
+    again.every((piece, index) => {
+      if (index < at) return same(piece, read[index]) && piece.text === read[index]!.text;
+      if (index > at + added)
+        return same(piece, read[index - added]) && piece.text === read[index - added]!.text;
+      if ((index - at) % 2) return !piece.editable && piece.text === "\n";
+      const units = piece.editable && runUnits(written, piece, reading);
+      // Spaces beside a typed break print nothing.
+      const part = (index - at) / 2;
+      let text = typed[part]!;
+      if (part > 0) text = text.trimStart();
+      if (part < typed.length - 1) text = text.trimEnd();
+      return units && liveStarts(units, text);
+    })
     ? patch
     : null;
 }

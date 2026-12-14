@@ -21,7 +21,7 @@ import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import { isLatexMaketitle } from "./latexDocumentStructure";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
-import type { LatexFieldPiece } from "./latexFieldPieces";
+import { latexFieldTakesBreaks, type LatexFieldPiece } from "./latexFieldPieces";
 import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
 import { LatexLanguageContext } from "./LatexLanguageContext";
 import { latexLanguageLabels } from "./latexLanguage";
@@ -254,6 +254,7 @@ export function LatexTitleView({
             disabled={!editable}
             draftKey={draftKey ? `${draftKey}:front-matter:${entry.index}` : undefined}
             pieces={entry.pieces}
+            breaks={latexFieldTakesBreaks(entry.name)}
             onPiecesChange={(pieces) => updateAttributes(settle(pieces))}
             onRemoveEmpty={
               entry.name === "title" && lone
