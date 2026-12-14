@@ -495,6 +495,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const acceptsAudio =
+    // SCIENT-FORK:START — an audio prompt is for the selected model, never a room post.
+    !toPeople &&
+    // SCIENT-FORK:END
     hasEnvironmentVoiceCapture &&
     maxAudioBytes !== undefined &&
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)

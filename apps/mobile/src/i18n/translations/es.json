@@ -4651,11 +4651,11 @@
   "883d489d2c10e9c0": ["Aceptado para ", ["machine"]],
   "9438f05ee269d191": "Rechazado",
   "d507ee6caf81d7fd": "Cerrado",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Scient.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "Los agentes locales y sus herramientas usan unos ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    ". macOS puede incluirlos en el consumo de memoria de Scient."
   ],
   "cd1f04ec5213bc69": ["cerró esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "cerró esta issue",

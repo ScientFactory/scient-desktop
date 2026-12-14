@@ -14,10 +14,8 @@ import {
   preferredMicrophoneId,
   rememberMicrophones,
 } from "../../speech/microphoneOrder";
-// SCIENT-FORK:START — both settings panels share microphone controls.
 import { Switch } from "../ui/switch";
 import { useRawAudioChoice } from "../../speech/voiceConsent";
-// SCIENT-FORK:END
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -42,7 +40,6 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
 };
 export function DictationInputSettings() {
   const gt = useGT();
-  // SCIENT-FORK: device-local recording preference.
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -140,7 +137,6 @@ export function DictationInputSettings() {
           </Select>
         }
       />
-      {/* SCIENT-FORK:START — share the recording toggle with Scient’s transcription page. */}
       <SettingsRow
         {...setting("voice-raw-audio")}
         devicePreference
@@ -153,7 +149,6 @@ export function DictationInputSettings() {
           />
         }
       />
-      {/* SCIENT-FORK:END */}
     </SettingsSection>
   );
 }

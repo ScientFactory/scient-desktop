@@ -2794,7 +2794,6 @@ function ChatMarkdown({
   }, [isStreaming, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
-  // SCIENT-FORK: the split outlives the stream, so a web image the reader loaded stays loaded.
   const streamingBlocks =
     keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
       ? (splitMarkdownBlocks(text) ?? [text])

@@ -1607,6 +1607,7 @@ export function VoiceSettingsPanel() {
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
+      {/* SCIENT-FORK: both voice pages render Raw audio through DictationInputSettings. */}
       <DictationInputSettings />
 
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>

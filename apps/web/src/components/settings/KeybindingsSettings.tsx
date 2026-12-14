@@ -22,6 +22,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  memo,
   useReducer,
   useRef,
   useState,
@@ -1130,7 +1131,7 @@ function KeybindingHoverRowMenu(props: {
   );
 }
 
-function KeybindingSettingsRow(props: KeybindingRowProps) {
+const KeybindingSettingsRow = memo(function KeybindingSettingsRow(props: KeybindingRowProps) {
   const { row, isSaving, anchorId, allRows, variables, onSave, onReset, onUnassign, onRemove } =
     props;
   const editor = useKeybindingRowEditor({ row, allRows, onSave });
@@ -1167,7 +1168,7 @@ function KeybindingSettingsRow(props: KeybindingRowProps) {
       }
     />
   );
-}
+});
 
 function useNewKeybindingDraft({
   allRows,
@@ -1563,8 +1564,8 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
-  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   const m = useMessages();
+  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
     // SCIENT-FORK: authoring shortcuts check conflicts against the same merged catalog.
     keybindings: merged,

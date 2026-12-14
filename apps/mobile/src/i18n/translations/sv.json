@@ -4536,11 +4536,11 @@
   "883d489d2c10e9c0": ["Godkänd för ", ["machine"]],
   "9438f05ee269d191": "Avböjd",
   "d507ee6caf81d7fd": "Stängd",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Scient.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "Lokala agenter och deras verktyg använder cirka ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    ". macOS kan räkna in detta i minnesanvändningen för Scient."
   ],
   "cd1f04ec5213bc69": ["stängde det här som ", ["reason"]],
   "37e7b53aa3d58048": "stängde det här",

@@ -206,11 +206,11 @@
   "883d489d2c10e9c0": ["Aceptado para ", ["machine"]],
   "9438f05ee269d191": "Rechazado",
   "d507ee6caf81d7fd": "Cerrado",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Scient.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "Los agentes locales y sus herramientas usan unos ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    ". macOS puede incluirlos en el consumo de memoria de Scient."
   ],
   "cd1f04ec5213bc69": ["cerró esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "cerró esta issue",
@@ -19586,7 +19586,7 @@
   "12036a935185b94f": "Conecta un entorno para guardar este ajuste.",
   "a13bf104e9658b64": "Conecta los checkouts seleccionados, o actualiza sus entornos, para restablecer esta anulación.",
   "ccbf9b85953438d9": "Conecta los entornos para restablecer estas anulaciones.",
-  "5ab4ba97721e3bcf": "This setting no longer exists in the Scient version this environment runs.",
+  "5ab4ba97721e3bcf": "Este ajuste ya no existe en la versión de Scient que ejecuta este entorno.",
   "bb07d11abf370eed": "Detalles de la política en segundo plano",
   "0a8e9faa011e7f80": ["Restablecer ", ["title"], " al valor predeterminado"],
   "c0b6755ebd063022": "Restablecer la anulación al valor predeterminado",

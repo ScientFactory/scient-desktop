@@ -171,11 +171,11 @@
   "883d489d2c10e9c0": ["已接受，移至 ", ["machine"]],
   "9438f05ee269d191": "已拒绝",
   "d507ee6caf81d7fd": "已关闭",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS 可能会将本地智能体及其工具占用的内存计入 Scient 的内存总量。",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "本地智能体及其工具约占用 ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    " 内存。macOS 可能会将其计入 Scient 的内存总量。"
   ],
   "cd1f04ec5213bc69": ["以“", ["reason"], "”关闭了此 issue"],
   "37e7b53aa3d58048": "关闭了此 issue",
@@ -15080,7 +15080,7 @@
   "12036a935185b94f": "连接一个环境以保存此设置。",
   "a13bf104e9658b64": "请连接所选工作副本，或更新它们所在的环境，以重置此覆盖设置。",
   "ccbf9b85953438d9": "请连接这些环境以重置覆盖设置。",
-  "5ab4ba97721e3bcf": "This setting no longer exists in the Scient version this environment runs.",
+  "5ab4ba97721e3bcf": "此环境运行的 Scient 版本中已不再有此设置。",
   "bb07d11abf370eed": "后台策略详情",
   "0a8e9faa011e7f80": ["重置 ", ["title"], " 为默认值"],
   "c0b6755ebd063022": "重置覆盖设置为默认值",

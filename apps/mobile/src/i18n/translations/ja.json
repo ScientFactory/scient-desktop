@@ -4264,11 +4264,11 @@
   "883d489d2c10e9c0": [["machine"], " への移動を承認"],
   "9438f05ee269d191": "拒否しました",
   "d507ee6caf81d7fd": "終了",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS では、ローカルエージェントとそのツールのメモリ使用量が Scient の合計に含まれることがあります。",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "ローカルエージェントとそのツールは約 ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    " を使用しています。macOS では、この使用量が Scient の合計に含まれることがあります。"
   ],
   "cd1f04ec5213bc69": [["reason"], " としてクローズしました"],
   "37e7b53aa3d58048": "クローズしました",

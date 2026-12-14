@@ -85,7 +85,7 @@ to override its environment defaults. Worktree directories keep their original n
 If generation fails, or a custom name is invalid or already taken, the temporary
 branch name remains.
 
-### Quiet scheduled runs
+## Quiet scheduled runs
 
 When a scheduled check finishes successfully without a reply, Scient settles the thread
 without sending a completion alert. A thread that still needs attention stays active.

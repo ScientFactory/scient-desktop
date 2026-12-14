@@ -164,9 +164,11 @@ export function useVoiceTranscriptionDestination(offerSetup = false) {
       provider ? "cloudVoiceTranscription" : "voiceTranscription"
     ] === true;
   return {
-    ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
+    // SCIENT-FORK:START — editors without destination setup cannot grant dictation on a press.
+    ...(offerSetup && hydrated && choice === null && primaryIsClientHost && primaryTranscribes
       ? { localDefaultEnvironmentId: primaryEnvironmentId }
       : {}),
+    // SCIENT-FORK:END
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
     environmentId,

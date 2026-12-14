@@ -206,11 +206,11 @@
   "883d489d2c10e9c0": ["Aceito para ", ["machine"]],
   "9438f05ee269d191": "Recusado",
   "d507ee6caf81d7fd": "Fechado",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "O macOS pode incluir os agentes locais e suas ferramentas no uso de memória do Scient.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "Os agentes locais e suas ferramentas usam cerca de ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    ". O macOS pode incluir essa memória no total do Scient."
   ],
   "cd1f04ec5213bc69": ["fechou esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "fechou esta issue",
@@ -19631,7 +19631,7 @@
   "12036a935185b94f": "Conecte um ambiente para salvar esta configuração.",
   "a13bf104e9658b64": "Conecte os checkouts selecionados ou atualize os ambientes deles para redefinir esta substituição.",
   "ccbf9b85953438d9": "Conecte os ambientes para redefinir estas substituições.",
-  "5ab4ba97721e3bcf": "This setting no longer exists in the Scient version this environment runs.",
+  "5ab4ba97721e3bcf": "Esta configuração não existe mais na versão do Scient que este ambiente executa.",
   "bb07d11abf370eed": "Detalhes da política de segundo plano",
   "0a8e9faa011e7f80": ["Redefinir ", ["title"], " para o padrão"],
   "c0b6755ebd063022": "Redefinir a substituição para o padrão",

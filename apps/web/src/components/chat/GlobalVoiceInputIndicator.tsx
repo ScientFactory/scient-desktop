@@ -38,6 +38,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           <span className="truncate">{target.label ?? gt`Untitled thread`}</span>
         </Button>
         <ComposerSpeechRecordingPill
+          rawAudio={Boolean(target.attachRecording)}
           state={state}
           progress={null}
           level={level}

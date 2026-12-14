@@ -215,11 +215,11 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von Scient zählen.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "Lokale Agenten und ihre Tools nutzen etwa ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    ". macOS kann diesen Speicher zu Scient zählen."
   ],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
@@ -19993,7 +19993,7 @@
   "12036a935185b94f": "Verbinde eine Umgebung, um diese Einstellung zu speichern.",
   "a13bf104e9658b64": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "ccbf9b85953438d9": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
-  "5ab4ba97721e3bcf": "This setting no longer exists in the Scient version this environment runs.",
+  "5ab4ba97721e3bcf": "Diese Einstellung gibt es in der Scient-Version dieser Umgebung nicht mehr.",
   "bb07d11abf370eed": "Details zur Hintergrundrichtlinie",
   "0a8e9faa011e7f80": [["title"], " auf Standard zurücksetzen"],
   "c0b6755ebd063022": "Überschreibung auf Standard zurücksetzen",

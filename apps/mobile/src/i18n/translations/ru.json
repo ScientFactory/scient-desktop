@@ -5204,11 +5204,11 @@
   "883d489d2c10e9c0": ["Принято для ", ["machine"]],
   "9438f05ee269d191": "Отклонено",
   "d507ee6caf81d7fd": "Закрыто",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS может учитывать память локальных агентов и их инструментов в общем объёме памяти Scient.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "Локальные агенты и их инструменты используют около ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    ". macOS может включать эту память в общий объём памяти Scient."
   ],
   "cd1f04ec5213bc69": ["закрыл(а) как ", ["reason"]],
   "37e7b53aa3d58048": "закрыл(а)",

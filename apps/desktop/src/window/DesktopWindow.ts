@@ -1553,7 +1553,7 @@ export const make = Effect.gen(function* () {
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
-    // Only the main renderer loads the app preload that listens on these channels.
+    // Menu and capture actions target a single app window.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
@@ -1575,7 +1575,21 @@ export const make = Effect.gen(function* () {
 
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   yield* powerMonitor.onSimpleEvent("resume", () => {
-    runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
+    // SCIENT-FORK:START — each app window owns its connection. Wake them without taking focus.
+    runFork(
+      Effect.gen(function* () {
+        if (yield* Ref.get(desktopState.quitting)) return;
+        for (const window of yield* electronWindow.appWindows) {
+          const wake = () => {
+            if (!window.isDestroyed()) window.webContents.send(SYSTEM_RESUME_CHANNEL, undefined);
+          };
+          if (window.webContents.isLoadingMainFrame())
+            window.webContents.once("did-finish-load", wake);
+          else wake();
+        }
+      }),
+    );
+    // SCIENT-FORK:END
   });
 
   return DesktopWindow.of({

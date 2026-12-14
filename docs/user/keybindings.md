@@ -166,7 +166,7 @@ current checkout, a new worktree, and the previous worktree when available.
 Use `mod+shift+l` to reuse the previous worktree directly.
 
 Press **Ctrl+Shift+,** to decrease effort or **Ctrl+Shift+.** to increase it. Use Control on a Mac too.
-Both are unbound by default. Increase wraps from the highest level to the
+Increase wraps from the highest level to the
 lowest, and decrease wraps from the lowest level to the highest.
 
 In the model picker, press Left in an empty search field or Shift+Tab to reach

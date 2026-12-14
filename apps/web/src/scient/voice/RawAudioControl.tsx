@@ -49,6 +49,7 @@ export function RawAudioControl(props: {
   return (
     <>
       <ComposerSpeechRecordingPill
+        rawAudio
         state={audio.state}
         progress={null}
         level={audio.level}

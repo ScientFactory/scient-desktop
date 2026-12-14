@@ -177,11 +177,11 @@
   "883d489d2c10e9c0": [["machine"], "(으)로 이동 수락됨"],
   "9438f05ee269d191": "거부됨",
   "d507ee6caf81d7fd": "닫힘",
-  "28eff69c9dafe4dc": "macOS can include local agents and their tools in Scient’s memory total.",
+  "28eff69c9dafe4dc": "macOS는 로컬 에이전트와 도구의 메모리 사용량을 Scient의 총 사용량에 포함할 수 있습니다.",
   "1cce8dd7ed012493": [
-    "Local agents and their tools use about ",
+    "로컬 에이전트와 도구가 약 ",
     ["usage"],
-    ". macOS can include this in Scient’s memory total."
+    "의 메모리를 사용합니다. macOS는 이를 Scient의 총 사용량에 포함할 수 있습니다."
   ],
   "cd1f04ec5213bc69": [["reason"], "(으)로 닫음"],
   "37e7b53aa3d58048": "닫음",
@@ -15900,7 +15900,7 @@
   "12036a935185b94f": "이 설정을 저장하려면 환경을 연결하세요.",
   "a13bf104e9658b64": "이 재정의를 재설정하려면 선택한 체크아웃을 연결하거나 해당 환경을 업데이트하세요.",
   "ccbf9b85953438d9": "이 재정의를 재설정하려면 환경을 연결하세요.",
-  "5ab4ba97721e3bcf": "This setting no longer exists in the Scient version this environment runs.",
+  "5ab4ba97721e3bcf": "이 설정은 이 환경에서 실행 중인 Scient 버전에 더 이상 없습니다.",
   "bb07d11abf370eed": "백그라운드 정책 세부 정보",
   "0a8e9faa011e7f80": [["title"], " 기본값으로 재설정"],
   "c0b6755ebd063022": "재정의 기본값으로 재설정",
