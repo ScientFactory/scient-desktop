@@ -11936,6 +11936,7 @@ export function latexVisualNodeSourceRange(
 function splitParagraphSource(
   block: LatexVisualSourceBlock,
   next: readonly JSONContent[],
+  live?: JSONContent,
 ): string[] | null {
   if (
     block.node.type !== "paragraph" ||
@@ -11943,8 +11944,21 @@ function splitParagraphSource(
     next.some((node) => node.type !== "paragraph")
   )
     return null;
-  const units = blockInlineSourceUnits(block);
+  let units = blockInlineSourceUnits(block);
   if (!units) return null;
+  // A typed second space can be a separate caret stop. Use literal offsets only when
+  // they match the live paragraph. Authored runs otherwise stay one indivisible space.
+  if (live && block.source.includes("  ")) {
+    const previous = inlineEditorUnits(live.content ?? []);
+    if (previous.length > units.length) {
+      const literal = blockInlineSourceUnits(block, block.source, 0, true);
+      if (
+        literal?.length === previous.length &&
+        literal.every((unit, i) => unit.key === latexVisualNodeSignature(previous[i]!))
+      )
+        units = literal;
+    }
+  }
   const spliced = latexParagraphSplice(
     block.source,
     units,
@@ -12267,7 +12281,7 @@ function serializeLosslessList(
       .filter((range) => !(node.content ?? []).some((item) => owns(item, range)))
       .flatMap((range) => authoredListParagraphs(range.blocks)),
   );
-  for (const range of meta.items) {
+  for (const [ownerIndex, range] of meta.items.entries()) {
     const descendants = (node.content ?? []).flatMap((item, index) =>
       owns(item, range) ? [{ item, index }] : [],
     );
@@ -12296,6 +12310,7 @@ function serializeLosslessList(
     const split = splitParagraphSource(
       trail ? { ...block, source: block.source.slice(0, -trail.length) } : block,
       descendants.map(({ item }) => item.content![0]!),
+      oldItems[ownerIndex]?.content?.[0],
     );
     if (!split && commented) return null;
     if (split)
@@ -12324,7 +12339,15 @@ function serializeLosslessList(
     const range = meta.items[oldIndex];
     if (range) used.add(oldIndex);
     itemOwners.push(oldIndex);
-    if (range && keptWhole.has(index)) {
+    // After Enter, the live paragraph may end in a single space that was a tab, a run of
+    // spaces or a line break in the accepted source. An unchanged item keeps all its bytes.
+    if (
+      range &&
+      (keptWhole.has(index) ||
+        (index === oldIndex &&
+          oldItems[index] &&
+          latexVisualNodeSignature(oldItems[index]) === latexVisualNodeSignature(item)))
+    ) {
       values.push(meta.raw.slice(range.from, range.to));
       continue;
     }
@@ -12445,7 +12468,14 @@ function serializeLosslessList(
             : display !== undefined
               ? display
               : block && ["bulletList", "orderedList"].includes(child.type ?? "")
-                ? serializeLosslessList(child, block.node, undefined, setup)
+                ? serializeLosslessList(
+                    child,
+                    oldChildren[before]?.attrs?.sourceMeta?.raw === block.source
+                      ? oldChildren[before]
+                      : block.node,
+                    undefined,
+                    setup,
+                  )
                 : // Typed text changes its own paragraph: another item's equal text is
                   // never its source, unless that item was joined into this one.
                   (joinedListParagraphSource(

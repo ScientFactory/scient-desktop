@@ -167,6 +167,25 @@ describe("exam questions, parts and choices", () => {
     expect(after("sum 1/n^2", "None")).toBe(source.replace("1/n^2$\n", "1/n^2$\n\\choice None\n"));
   });
 
+  it.each([
+    ["question", "\\question Alpha\tBeta"],
+    ["part", "\\question Q\n\\begin{parts}\n\\part Alpha\tBeta\n\\end{parts}"],
+  ])("retains the accepted %s bytes while typing in its split sibling", (kind, body) => {
+    const source = exam(`\\begin{questions}\n${body}\n\\end{questions}`);
+    const projection = projectLatexVisualDocument(source);
+    const first = editText(projection.content, "Beta", "");
+    const split = enterAfter(first, "Alpha", "Beta");
+    const saved = applyLatexVisualDocumentChange(source, projection, split)!;
+    expect(saved?.source).toBe(source.replace("Beta", `\n\\${kind} Beta`));
+    const changed = applyLatexVisualDocumentChange(
+      saved.source,
+      saved.projection,
+      editText(saved.projection.content, "Beta", "zBeta"),
+    );
+    expect(changed?.source).toBe(saved.source.replace("Beta", "zBeta"));
+    expect(changed?.edit.patches).toHaveLength(1);
+  });
+
   it("makes a new question on Enter beside a comment, after the line that keeps it", () => {
     for (const first of ["\\question Alpha% KEEP\n", "\\question Alpha\n% KEEP\n"]) {
       const source = exam(`\\begin{questions}\n${first}\\question Beta\n\\end{questions}`);

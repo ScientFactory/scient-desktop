@@ -185,6 +185,8 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
         await vi.waitFor(() => expect(latest).toBe(expected("zyx")));
       } else {
         await userEvent.keyboard("{Enter}");
+        if (typedFirst && split !== "\n\n")
+          await vi.waitFor(() => expect(latest).toBe(expected("")));
         let typed = "";
         for (const char of "zyx") {
           await userEvent.keyboard(char);
@@ -198,6 +200,24 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
     },
   );
 });
+
+it.each(["  ", "\t", "\n", " "])(
+  "keeps the authored gap %j after splitting a question",
+  async (gap) => {
+    await using stack = new AsyncDisposableStack();
+    const editor = await mount(stack, exam(`\\question Alpha${gap}Beta`));
+    caretAt(editor, position(editor, "Beta", true));
+    await userEvent.keyboard("{Enter}");
+    const end = gap.endsWith("\n") ? gap : gap + "\n";
+    await vi.waitFor(() => expect(latest).toBe(exam(`\\question Alpha${end}\\question Beta`)));
+    for (const char of "zy") {
+      const expected = latest.replace("Beta", char + "Beta");
+      await userEvent.keyboard(char);
+      await vi.waitFor(() => expect(latest).toContain(char + "Beta"));
+      expect(latest).toBe(expected);
+    }
+  },
+);
 
 describe("Enter after what only presentation reads", () => {
   it.each([
