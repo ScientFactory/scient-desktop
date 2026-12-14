@@ -13,6 +13,12 @@ export class SignInPageBlocked extends Schema.TaggedError<SignInPageBlocked>()(
   {},
 ) {}
 
+export class ChromeProfileUnavailable extends Schema.TaggedError<ChromeProfileUnavailable>()(
+  "ChromeProfileUnavailable",
+  {},
+) {}
+
+export const isChromeProfileUnavailable = Schema.is(ChromeProfileUnavailable);
 export const isSignInPageBlocked = Schema.is(SignInPageBlocked);
 
 export async function openProviderAuthorizationPage(
@@ -30,7 +36,7 @@ export async function openProviderAuthorizationPage(
         .catch(() => false);
       if (opened) return;
       // Do not silently substitute a different account for an explicit profile.
-      if (chromeProfile !== null) throw new Error("Chrome profile unavailable");
+      if (chromeProfile !== null) throw new ChromeProfileUnavailable();
     }
     await ensureLocalApi().shell.openExternal(url);
     return;

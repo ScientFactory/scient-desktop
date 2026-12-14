@@ -293,6 +293,27 @@ it("shows the local example and opens the existing folder picker without creatin
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — reuse the private palette harness to verify the transfer destination.
+it("explains a transfer request on an older server without creating a project", async () => {
+  setup();
+  using toast = vi.spyOn(toastManager, "add");
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() =>
+    openCommandPalette({
+      open: "add-project",
+      projectAction: { zipPath: "/tmp/course.zip", name: "Course" },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        title: expect.stringContaining("Update Scient"),
+      }),
+    ),
+  );
+  expect(scopes.createNewProject).not.toHaveBeenCalled();
+});
+
 it("suggests a safe name for a Scratch transfer and keeps the same conversation", async () => {
   setup();
   scopes.scientProjectsRoot = "/Users/Alex/Scient Projects";

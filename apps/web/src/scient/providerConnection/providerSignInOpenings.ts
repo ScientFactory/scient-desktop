@@ -10,7 +10,11 @@ import { msg } from "gt-react";
 import { toastManager } from "../../components/ui/toast";
 import { m } from "~/i18n/messages";
 import { onboardingForRequest } from "./onboardingSignIn";
-import { isSignInPageBlocked, openProviderAuthorizationPage } from "./providerSignInPage";
+import {
+  isChromeProfileUnavailable,
+  isSignInPageBlocked,
+  openProviderAuthorizationPage,
+} from "./providerSignInPage";
 import {
   notifyProviderSignIn,
   type ProviderSignInKey,
@@ -74,17 +78,25 @@ export async function openProviderSignInPage(input: {
       ...(blocked ? { blocked } : {}),
     });
     if (hasProviderSignInSurface(input.key)) return;
+    const offerDefaultBrowser =
+      isChromeProfileUnavailable(error) && !onboardingForRequest(input.signInRequestId);
     toastManager.add({
       type: blocked ? "warning" : "error",
       title: blocked
         ? m(msg`${{ provider: input.providerName }} sign-in page blocked`)
         : m(msg`${{ provider: input.providerName }} sign-in didn’t open`),
       actionProps: {
-        children: m(msg({ context: "verb, opens the sign-in page" })`Open`),
+        children: offerDefaultBrowser
+          ? m(msg("Open in default browser"))
+          : m(msg({ context: "verb, opens the sign-in page" })`Open`),
         onClick: () => {
           const current = onboardingForRequest(input.signInRequestId);
           void openProviderSignInPage(
-            current ? { ...input, chromeProfile: current.chromeProfile } : input,
+            offerDefaultBrowser
+              ? { ...input, chromeProfile: undefined }
+              : current
+                ? { ...input, chromeProfile: current.chromeProfile }
+                : input,
           );
         },
       },

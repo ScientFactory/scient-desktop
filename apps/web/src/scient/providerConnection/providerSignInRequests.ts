@@ -222,7 +222,7 @@ export function releaseSignInRequest(key: ProviderSignInKey, requestId: string):
 
 const readHeldKeys = () => heldKeysSnapshot;
 
-/** The provider instances for which this window holds a sign-in request id. */
+/** Keys to observe for claims or final verification. A return alone never blocks a new sign-in. */
 export function usePendingProviderSignInKeys(): ReadonlyArray<ProviderSignInKey> {
   return useSyncExternalStore(subscribeToProviderSignIn, readHeldKeys, readHeldKeys);
 }

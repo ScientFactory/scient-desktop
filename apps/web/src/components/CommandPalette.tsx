@@ -4047,7 +4047,14 @@ function OpenCommandPaletteDialog(props: {
       } else if (action === "open") {
         openExistingFolder(id);
       } else if ("name" in action) {
-        if (!config.scientProjectTransfers || !config.scientProjectsRoot) return;
+        if (!config.scientProjectTransfers || !config.scientProjectsRoot) {
+          setOpen(false);
+          toastManager.add({
+            type: "error",
+            title: gt`Update Scient on the selected machine to move a project or import a ZIP.`,
+          });
+          return;
+        }
         startNewProject(id, id);
         setNewProjectFlow({
           environmentId: id,
