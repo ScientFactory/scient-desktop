@@ -7057,6 +7057,30 @@ const READER_PRIMITIVES = new Set(
 const PRESENTATION_NAMES =
   /^(?:the[A-Za-z]+|p@[A-Za-z]+|[A-Za-z]+name|label(?:enum|item)[iv]+|(?:part|chapter|section|subsection|subsubsection)mark|[A-Za-z]*(?:font|stretch|sep|skip|width|height|default)|ps@[A-Za-z]+|toclevel@[A-Za-z]+|@(?:odd|even)(?:head|foot)|@mkboth|clearpage|cleardoublepage|newpage)$/u;
 
+// Kernel internals the built-in commands readers draw are made of: headings, captions, lists,
+// titles, footnotes, theorems, citations, contents and printed counters.
+const READER_INTERNALS = new Set(
+  (
+    "@startsection @sect @ssect @xsect @seccntformat @svsec @hangfrom @afterheading " +
+    "@makechapterhead @makeschapterhead @chapter @schapter @part @spart @endpart " +
+    "@caption @makecaption @float @dblfloat @xfloat fnum@figure fnum@table " +
+    "@item @itemlabel @mklab @trivlist @listi @listii @listiii @listiv @listv @listvi " +
+    "@maketitle @title @author @date @thanks @footnotetext @makefntext @makefnmark " +
+    "@thefnmark @footnotemark @mpfootnotetext @begintheorem @opargbegintheorem @thm " +
+    "@xthm @ythm @endtheorem @biblabel @cite @bibitem @lbibitem @starttoc @dottedtocline " +
+    "@arabic @roman @Roman @alph @Alph @fnsymbol"
+  ).split(" "),
+);
+
+// Names whose own words say they count, define, measure or read.
+const STATE_WORDS =
+  /counter|def|let|global|code|advance|multiply|divide|length|skip|box|toks|csname|expandafter|input|write|group|after/iu;
+
+/** Whether a copy of `original` changes nothing when called: no reader draws it, nor does it change state. */
+function quietOriginal(original: string, names: LatexDocumentNames): boolean {
+  return !builtInReading(original) && !STATE_WORDS.test(original) && !names.changesState(original);
+}
+
 // TeX registers and primitives the kernel's own commands read: redefining one may change any call.
 const KERNEL_PRIMITIVES = new Set(
   (
@@ -7113,27 +7137,24 @@ function bodyDefinitionSpan(
     if (run.statements.every((statement) => statement.name === null)) return { ...span, setup };
     const commands = new Map(setup.opaque?.commands);
     const leaky = new Set(setup.opaque?.leaky);
-    // Internal names changed by the run: each must be restored by its end.
-    const internal = new Set<string>();
     for (const { name, definition, copies, replacement, created } of run.statements) {
       if (name === null) continue;
       if (place?.names.meaning(name, place.at + span.to).kind === "builtin") {
         commands.delete(name);
         leaky.delete(name);
-        internal.delete(name);
-        if (copies !== undefined) internal.delete(copies);
         continue;
       }
-      // Creating a name a reader knows is an error in TeX: what follows is not read.
+      // Creating a name a reader knows is an error in TeX, and a changed primitive or internal
+      // of the drawn commands changes every later reading: what follows is not read.
       if (
         READER_PRIMITIVES.has(name) ||
         KERNEL_PRIMITIVES.has(name) ||
+        READER_INTERNALS.has(name) ||
         name === "par" ||
         (created && visualInterpretsCommand(name))
       )
         return null;
       const presentation = PRESENTATION_NAMES.test(name);
-      if (name.includes("@") && !presentation) internal.add(name);
       if (copies !== undefined && commands.get(copies) === null) {
         commands.set(name, null);
         if (leaky.has(copies)) leaky.add(name);
@@ -7154,14 +7175,14 @@ function bodyDefinitionSpan(
         definition?.body ?? replacement ?? `\\${copies ?? "relax"}`,
       );
       if (
-        !presentation &&
-        definition?.args === 0 &&
-        (inertReplacement(runs, setup, commands) || boundedReplacement(runs, setup, commands))
+        (!presentation &&
+          definition?.args === 0 &&
+          (inertReplacement(runs, setup, commands) || boundedReplacement(runs, setup, commands))) ||
+        (copies !== undefined && !!place && quietOriginal(copies, place.names))
       )
         leaky.delete(name);
       else leaky.add(name);
     }
-    if (internal.size) return null;
     // A macro reads what its names mean when it is called: one that refers to a changed
     // name, its arguments or delimiters included, is read again.
     for (let changed = true; changed;) {
@@ -7329,7 +7350,7 @@ const MATH_TEXT =
 function namedCalls(
   masked: string,
   drawn: (name: string) => boolean,
-): { readonly name: string; readonly at: number }[] {
+): { readonly name: string; readonly at: number; readonly environment?: true }[] {
   // A command is checked where a reader may draw it; an environment always, its begin and end
   // commands run by every container reader.
   const commands = [
@@ -7346,6 +7367,7 @@ function namedCalls(
     ...Array.from(masked.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/gu), (call) => ({
       name: `${call[1] === "end" ? "end" : ""}${call[2]!.trim()}`,
       at: call.index,
+      environment: true as const,
     })),
   ];
 }
@@ -7433,17 +7455,33 @@ function readsUnprovedName(raw: string, node: JSONContent | null, block: number 
   // A name only ever created by the document has no built-in meaning for a reader to assume.
   // A reader draws a name from its built-in reading or from the document's lasting definition.
   const drawn = (name: string) => readerKnowsCommand(name) || names.names.has(name);
+  // One definition in force is the meaning of a name it creates, or of a command no reader
+  // or kernel reads as its own; every environment has a container reader.
   const unproved = namedCalls(masked, drawn).filter((call) => {
     const found = meaning(call.name, call.at);
     return (
       found.kind === "unknown" ||
-      (found.kind === "defined" && !(found.created && names.count(call.name) === 1))
+      (found.kind === "defined" &&
+        !(
+          (found.created || (!call.environment && !builtInReading(call.name))) &&
+          names.count(call.name) === 1
+        ))
     );
   });
   if (!unproved.length) return false;
   // A definition in the block names what it defines and stores text it does not run there.
   const spans = latexDefinitionSpans(masked);
   return unproved.some((call) => !spans.some(([from, to]) => from <= call.at && call.at < to));
+}
+
+/** Whether a reader or the kernel gives `name` a meaning of its own. */
+function builtInReading(name: string): boolean {
+  return (
+    readerKnowsCommand(name) ||
+    READER_PRIMITIVES.has(name) ||
+    KERNEL_PRIMITIVES.has(name) ||
+    READER_INTERNALS.has(name)
+  );
 }
 
 /** Whether active source (not comments or literal text) mentions an opaque name. */

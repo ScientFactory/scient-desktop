@@ -409,3 +409,69 @@ describe("questions other readers ask of the set", () => {
     ).toEqual(["standing", "local", "stored", "stored"]);
   });
 });
+
+describe("an assignment changes its own name, not the rest of the body", () => {
+  const after = "\\section{Introduction}\n\nText.";
+
+  it("draws the body after a footnote-symbol restore (arXiv 2612.17347)", () => {
+    const preamble = String.raw`\makeatletter
+\let\orig@fnsymbol\@fnsymbol
+\def\@fnsymbol#1{\ifcase#1\or\relax\else\orig@fnsymbol{#1}\fi}
+\makeatother
+`;
+    const restore = "\\makeatletter\n\\let\\@fnsymbol\\orig@fnsymbol\n\\makeatother";
+    expect(kinds(document(`\\maketitle\n\n${restore}\n\n${after}`, preamble)).slice(-2)).toEqual([
+      "heading",
+      "paragraph",
+    ]);
+  });
+
+  it("keeps the rest as source after a change to an internal a drawn command is made of", () => {
+    for (const change of [
+      "\\makeatletter\n\\def\\@fnsymbol#1{}\n\\makeatother",
+      "\\makeatletter\n\\let\\@makecaption\\relax\n\\makeatother",
+    ])
+      expect(kinds(document(`${change}\n\n${after}`)).slice(-2), change).toEqual([
+        "latexRawBlock",
+        "latexRawBlock",
+      ]);
+  });
+
+  it("draws the body after a private helper or a copy of one", () => {
+    for (const change of [
+      "\\makeatletter\n\\def\\@vgap{\\vspace{2pt}}\n\\makeatother",
+      "\\makeatletter\n\\let\\my@space\\orig@space\n\\makeatother",
+      "\\def\\gap{\\vspace{2pt}}",
+    ])
+      expect(kinds(document(`${change}\n\n${after}`)).slice(-2), change).toEqual([
+        "heading",
+        "paragraph",
+      ]);
+    // Its call is the copy's own: kept as written where it stands, and nothing after it.
+    const copy = "\\makeatletter\n\\let\\my@space\\orig@space\n\\makeatother";
+    expect(kinds(document(`${copy}\n\nA \\my@space{} B.\n\n${after}`)).slice(-3)).toEqual([
+      "latexRawBlock",
+      "heading",
+      "paragraph",
+    ]);
+  });
+
+  it("reads a declared robust command by its definition, and a declared reader name as source", () => {
+    const declared =
+      "\\usepackage{xspace}\n\\DeclareRobustCommand{\\method}{{\\sffamily Ours}\\xspace}\n";
+    expect(
+      kinds(
+        document(
+          "\\begin{table}\n\\centering\n\\begin{tabular}{ll}\n\\method{} & 1 \\\\\n\\end{tabular}\n\\caption{\\method{} wins.}\n\\end{table}",
+          declared,
+        ),
+      ),
+    ).toEqual(["latexRichPreview"]);
+    expect(kinds(document("We use \\foo{} here.", "\\DeclareRobustCommand{\\foo}{Bar}\n"))).toEqual(
+      ["paragraph"],
+    );
+    expect(
+      kinds(document("\\section{Secret.}", "\\DeclareRobustCommand{\\section}[1]{#1}\n")),
+    ).toEqual(["latexRawBlock"]);
+  });
+});

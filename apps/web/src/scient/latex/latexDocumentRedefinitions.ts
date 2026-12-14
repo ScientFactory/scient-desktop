@@ -564,10 +564,19 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
       return /^(?:(?:new|renew)environment|(?:New|Renew)DocumentEnvironment)$/u.test(last.form)
         ? { definition: null, created }
         : null;
+    // `\DeclareRobustCommand` always defines, written as `\renewcommand` is.
+    const declared = last.form === "DeclareRobustCommand";
     // Another form that creates the name gives it a meaning of its own, read by its reader.
-    if (!/^(?:newcommand|renewcommand|def)$/u.test(last.form))
+    if (!declared && !/^(?:newcommand|renewcommand|def)$/u.test(last.form))
       return created ? { definition: null, created } : null;
-    const definition = latexBodyDefinitionRun(masked, last.at)?.definitions[0];
+    const head = masked.indexOf(`\\${last.form}`, last.at);
+    const definition = declared
+      ? head < 0
+        ? undefined
+        : latexBodyDefinitionRun(`\\renewcommand${masked.slice(head + last.form.length + 1)}`)
+            ?.definitions[0]
+      : latexBodyDefinitionRun(masked, last.at)?.definitions[0];
+    if (declared && definition?.name !== name) return { definition: null, created: false };
     // A created name read or not has no built-in meaning; its own reader draws it or keeps it.
     if (definition?.name !== name) return created ? { definition: null, created } : null;
     // `\renewcommand{\section}{\clearpage\oldsection}` with `\oldsection` the saved built-in.
