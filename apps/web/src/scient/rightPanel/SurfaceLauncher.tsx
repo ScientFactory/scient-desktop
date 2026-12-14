@@ -15,7 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
-import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -89,6 +89,14 @@ function readDocumentFormat(): NewDocumentFormat {
   return localStorage.getItem(DOCUMENT_FORMAT_STORAGE_KEY) === "latex" ? "latex" : "markdown";
 }
 
+const choiceTriggerProps = { openOnHover: true, delay: 80, closeDelay: 150 } as const;
+const choicePopupProps = {
+  align: "end",
+  side: "bottom",
+  sideOffset: 6,
+  className: "min-w-40",
+} as const;
+
 /** A small button inside a card: names what a click opens, and lists the others. */
 function CardChoice(props: {
   readonly label: string;
@@ -98,9 +106,7 @@ function CardChoice(props: {
   return (
     <Menu>
       <MenuTrigger
-        openOnHover
-        delay={80}
-        closeDelay={150}
+        {...choiceTriggerProps}
         render={
           <button
             type="button"
@@ -112,9 +118,7 @@ function CardChoice(props: {
         <span className="max-w-28 truncate">{props.label}</span>
         <ChevronDown aria-hidden className="size-3 opacity-70" />
       </MenuTrigger>
-      <MenuPopup align="end" side="bottom" sideOffset={6} className="min-w-40">
-        {props.children}
-      </MenuPopup>
+      <MenuPopup {...choicePopupProps}>{props.children}</MenuPopup>
     </Menu>
   );
 }
@@ -160,6 +164,7 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const collectionsTriggerId = useId();
+  const collectionsAnchor = useRef<HTMLSpanElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const pick =
     <Args extends unknown[]>(open: (...args: Args) => void) =>
@@ -359,8 +364,8 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
         {entry.available ? (
           entry.id === "collections" ? (
             <Menu>
-              <MenuTrigger id={collectionsTriggerId} render={cardButton} />
-              <MenuPopup align="start" side="bottom" sideOffset={4} className="min-w-40">
+              <MenuTrigger {...choiceTriggerProps} id={collectionsTriggerId} render={cardButton} />
+              <MenuPopup {...choicePopupProps} anchor={collectionsAnchor}>
                 <CollectionMenuItems
                   onLibrary={props.sourcesAvailable ? pick(props.onAddSources) : undefined}
                   onPodcasts={props.onAddPodcast ? pick(props.onAddPodcast) : undefined}
@@ -398,7 +403,9 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
           )}
         >
           {entry.id === "collections" && (
-            <ChevronDown aria-hidden className="pointer-events-none size-4 text-muted-foreground" />
+            <span ref={collectionsAnchor} className="inline-flex h-6 items-center">
+              <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
+            </span>
           )}
           {entry.available ? entry.choice : null}
           {entry.available && globalShortcut ? (
