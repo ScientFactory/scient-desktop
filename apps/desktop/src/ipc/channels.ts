@@ -2,6 +2,9 @@
 export const KEEP_AWAKE_CHANNEL = "scient:keep-awake";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background (scient/backgroundRunning).
+export const GET_AUTOMATIC_UPDATES = "scient:automatic-updates:get";
+export const SET_AUTOMATIC_UPDATES = "scient:automatic-updates:set";
+export const UPDATE_NOTICE = "scient:automatic-updates:notice";
 export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
 export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
 // SCIENT-FORK:END
@@ -32,6 +35,7 @@ export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
 export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
 export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";
 export const QUIT_SHORTCUT_CHANNEL = "desktop:quit-shortcut";
+export const SYSTEM_RESUME_CHANNEL = "desktop:system-resume";
 export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
 export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";
 export const SYNC_HTML_FULLSCREEN_CHANNEL = "desktop:sync-html-fullscreen";

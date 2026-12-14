@@ -316,10 +316,13 @@ export function ConnectorItem({
   const messages = useMessages();
   const actions = useConnectorActions(connector);
   const target: ExtensionTarget = { kind: "connector", connectorId: connector.connectorId };
+  const service = entry ? entryName(entry) : connector.displayName;
+  const name = connector.accountLabel ? `${service} · ${connector.accountLabel}` : service;
   return (
     <ExtensionRow
       target={target}
-      name={entry ? entryName(entry) : connector.displayName}
+      name={name}
+      iconName={service}
       audience={connectorAudience(connector)}
       iconUrl={entry?.iconUrl ?? connector.iconUrl}
       tagline={
@@ -332,7 +335,7 @@ export function ConnectorItem({
         actions.busy === "sign-in" ? gt`Opening sign-in…` : connectorStatusText(connector, messages)
       }
       trailing={
-        <ItemMenu name={entry ? entryName(entry) : connector.displayName} target={target}>
+        <ItemMenu name={name} target={target}>
           <ConnectorMenuItems connector={connector} actions={actions} />
         </ItemMenu>
       }

@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         host: ${{ fromJSON(inputs.linux_only && '[{"label":"Linux-x64","runner":"ubuntu-24.04"}]' || '[{"label":"macOS-arm64","runner":"macos-26"},{"label":"macOS-x64","runner":"macos-26-intel"},{"label":"Windows-x64","runner":"windows-2025"},{"label":"Linux-x64","runner":"ubuntu-24.04"}]') }}
-        scenario: [upgrade-1, upgrade-2, upgrade-3, ordinary-quit, checksum-recovery]
+        scenario: [upgrade-1, upgrade-2, upgrade-3, ordinary-quit, automatic-quit, checksum-recovery]
         include: ${{ fromJSON(inputs.linux_only && '[]' || '[{"host":{"label":"macOS-arm64","runner":"macos-26"},"scenario":"preparation-recovery"},{"host":{"label":"macOS-x64","runner":"macos-26-intel"},"scenario":"preparation-recovery"}]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

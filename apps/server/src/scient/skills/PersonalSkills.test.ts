@@ -341,13 +341,41 @@ describe("PersonalSkills", () => {
             ".claude/skills/review/SKILL.md": document("review", "Review drafts."),
             ".codex/skills/.system/SKILL.md": document("system", "Codex's own."),
             ".agents/skills/notes/SKILL.md": "rough",
+            ".gemini/config/skills/plan/SKILL.md": document("plan", "Plan a change."),
+            ".gemini/antigravity-cli/skills/ship/SKILL.md": document("ship", "Ship it."),
           }),
         );
         expect(
           (yield* personal.importables).map((skill) => [skill.appLabel, skill.name, skill.added]),
         ).toEqual([
           ["Claude Code", "review", false],
+          ["Antigravity", "plan", false],
+          ["Antigravity", "ship", false],
           ["Other agents", "notes", false],
+        ]);
+        expect((yield* personal.importables).find((skill) => skill.name === "plan")?.folder).toBe(
+          NodePath.join(home, ".gemini", "config", "skills", "plan"),
+        );
+      }),
+    ),
+  );
+  it.live("lists a skill folder linked to another one already read once", () =>
+    inScratch(({ home }) =>
+      Effect.gen(function* () {
+        const personal = yield* PersonalSkills.PersonalSkills;
+        const gemini = NodePath.join(home, ".gemini");
+        const platform = yield* HostProcess.Platform;
+        yield* Effect.promise(async () => {
+          await writeFiles(gemini, { "config/skills/plan/SKILL.md": document("plan", "Plan.") });
+          await NodeFSP.mkdir(NodePath.join(gemini, "antigravity-cli"), { recursive: true });
+          await NodeFSP.symlink(
+            NodePath.join(gemini, "config", "skills"),
+            NodePath.join(gemini, "antigravity-cli", "skills"),
+            platform === "win32" ? "junction" : "dir",
+          );
+        });
+        expect((yield* personal.importables).map((skill) => [skill.appLabel, skill.name])).toEqual([
+          ["Antigravity", "plan"],
         ]);
       }),
     ),

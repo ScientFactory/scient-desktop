@@ -202,6 +202,14 @@ import Migration0140 from "./Migrations/140_ScheduledTaskGateScript.ts";
 // T3 migration 136 follows the shipped scheduled-task gate.
 import Migration0141 from "./Migrations/141_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0142 from "./Migrations/142_ScheduledTaskOrigin.ts";
+// T3's migration 137 is renumbered to 143 because Scient's migration IDs are immutable.
+import Migration0143 from "./Migrations/143_EffectClaimIndex.ts";
+import Migration0144 from "./Migrations/144_ActiveShellIndexDelegatedFrom.ts";
+import Migration0145 from "./Migrations/145_TurnItemFoldPlanningIndexes.ts";
+import Migration0146 from "./Migrations/146_LimitRecoveryWakeIndex.ts";
+import Migration0147 from "./Migrations/147_PendingHandoffIndex.ts";
+import Migration0148 from "./Migrations/148_ThreadWorktreeLookupIndex.ts";
+import Migration0149 from "./Migrations/149_IssueThreadIndex.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
@@ -391,6 +399,13 @@ export const migrationEntries = [
   [140, "ScheduledTaskGateScript", Migration0140],
   [141, "DropUnusedNodeAndTurnItemIndexes", Migration0141],
   [142, "ScheduledTaskOrigin", Migration0142],
+  [143, "EffectClaimIndex", Migration0143],
+  [144, "ActiveShellIndexDelegatedFrom", Migration0144],
+  [145, "TurnItemFoldPlanningIndexes", Migration0145],
+  [146, "LimitRecoveryWakeIndex", Migration0146],
+  [147, "PendingHandoffIndex", Migration0147],
+  [148, "ThreadWorktreeLookupIndex", Migration0148],
+  [149, "IssueThreadIndex", Migration0149],
   // SCIENT-FORK:END
 ] as const;
 

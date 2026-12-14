@@ -122,6 +122,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      /** Opens another draft and preserves the existing draft. */
+      freshDraft?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /** Draft project changes carry typed content and transferable attachments; explicit new-thread actions stay fresh. */
@@ -368,7 +370,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
-    if (emptyStoredDraftThread) {
+    if (!options?.freshDraft && emptyStoredDraftThread) {
       // SCIENT-FORK:START — a reused draft sheds any section remembered by
       // "New thread in section"; that path remembers it again afterward.
       forgetSectionForNewThread(emptyStoredDraftThread.threadId);
@@ -456,6 +458,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !options?.freshDraft &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -495,6 +498,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
+        ...(options?.freshDraft ? { preservePreviousDraft: true } : {}),
         createdAt,
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,

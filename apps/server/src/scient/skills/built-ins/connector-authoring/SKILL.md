@@ -5,11 +5,13 @@ description: Connect a service, or build, fix, sign in to or test a Scient conne
 
 # Connector authoring
 
-Use `scient_connector_list` to find the relevant connector and its status. Match the work to the request.
+Check what this chat can already use. Use `scient_connector_list` to check the account label and `here` flag. A connection with `here: false` is outside this project's access. If several accounts fit and the request doesn't identify one, ask which to use. Pass the exact `connector` value to subsequent calls.
+
+Search the project's Library for papers already there. For a Zotero collection, use the Library's Zotero tools or suggest linking Zotero there if needed. Suggest a connector only when it would help with the task. Wait for a request before installing anything.
 
 - **Diagnosis only.** Inspect the status, available code and evidence of failure. Leave the installation and settings alone. `scient_connector_check` actually runs the connector and any calls you supply. For a diagnosis from existing evidence, stop with findings. For a test, use read-only calls unless a specific write was authorized.
 - **Setup or sign-in.** Use `scient_connector_setup` for missing settings or keys and `scient_connector_control` with `sign-in` for a hosted sign-in. If the user closes or declines a card, leave it closed this turn and report where setup stopped.
-- **Connect a service.** Reuse an installed connector or add one that fits with `scient_connector_add`. Build only the missing access. For broken tools, see Repair below.
+- **Connect a service.** Use `scient_connector_add` for a requested connection. Set `scope` to `project` for this project alone. The default covers all projects. For a second hosted account, set a distinct `accountLabel` and have the user check the account at sign-in. Clarify the scope if missing. Project scope can switch this project to the new account. All projects can expose both accounts side by side. Never broaden access to retry a failed add. Build only the missing access.
 
 To verify that a connector works, compare a real installed read with the source. Use `scient_connector_check` with `connector` and no `folder`, even for a connector just added in this chat. Startup and `ok: true` only prove the transport. Report installed, configured and verified separately, including the exact step that blocked further work.
 

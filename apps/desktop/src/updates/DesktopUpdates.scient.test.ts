@@ -131,6 +131,31 @@ describe("DesktopUpdates outcomes", () => {
       ).pipe(Effect.provide(layer));
     });
 
+    it.effect("offers a manual update to an extracted AppImage of Scient's own release", () => {
+      const harness = makeHarness({
+        ...realFeeds,
+        platform: "linux",
+        extractedAppImage: true,
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const desktop = yield* DesktopState.DesktopState;
+          assert.isFalse(yield* Ref.get(desktop.canInstallUpdates));
+          assert.isTrue((yield* updates.check("menu")).checked);
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+          const offer = yield* updates.getState;
+          assert.equal(offer.status, "manual");
+          assert.equal(offer.availableVersion, "1.2.4");
+          assert.isFalse(offer.enabled);
+          assert.isFalse((yield* updates.download).accepted);
+          assert.equal(harness.downloadCount(), 0);
+        }),
+      ).pipe(Effect.provide(harness.layer));
+    });
+
     it.effect("updates from GitHub for the rest of the run after a mirror download fails", () => {
       const { harness, layer } = recordingHarness({
         ...realFeeds,
@@ -931,3 +956,71 @@ describe("DesktopUpdates under a managed policy (Scient)", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 });
+
+it.effect.each(["quit", "idle"] as const)(
+  "automatic %s saves twice and selects the native relaunch mode",
+  (reason) => {
+    let saves = 0;
+    const harness = makeHarness({
+      saveBeforeInstall: Effect.sync(() => {
+        saves++;
+        return true;
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        const result = yield* updates.installPrepared("1.2.4", {
+          automatic: { reason, safe: Effect.succeed(true) },
+        });
+        assert.isTrue(result.accepted);
+        assert.isFalse(result.failed);
+        assert.equal(saves, 2);
+        assert.deepEqual(harness.relaunches, [reason === "idle"]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  },
+);
+
+it.effect.each([1, 2])(
+  "work arriving at save %s postpones without stopping backends or holding input",
+  (barrier) => {
+    let checks = 0;
+    let releases = 0;
+    let stops = 0;
+    const harness = makeHarness({
+      releaseAfterInstallFailure: Effect.sync(() => {
+        releases++;
+      }),
+      stopBackend: Effect.sync(() => {
+        stops++;
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktop = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        const result = yield* updates.installPrepared("1.2.4", {
+          automatic: { reason: "idle", safe: Effect.sync(() => ++checks !== barrier) },
+        });
+        assert.isFalse(result.accepted);
+        assert.isFalse(result.failed);
+        assert.equal(result.state.status, "downloaded");
+        assert.equal(releases, 1);
+        assert.equal(stops, 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.isFalse(yield* Ref.get(desktop.quitting));
+        assert.isFalse(yield* updates.isActionActive);
+        assert.isTrue((yield* updates.installPrepared("1.2.4")).accepted);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  },
+);

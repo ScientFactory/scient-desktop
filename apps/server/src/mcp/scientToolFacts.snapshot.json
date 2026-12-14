@@ -1034,6 +1034,69 @@
     "openWorld": true,
     "destructive": true
   },
+  "scient_podcast_cancel": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_podcast_create": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_podcast_edit": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_podcast_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_podcast_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_podcast_start": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_podcast_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "scient_preview_close": {
     "effect": "workspace-write",
     "approval": "ask",

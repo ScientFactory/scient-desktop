@@ -41,6 +41,10 @@ import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ServerConfig } from "../config.ts";
+import { chromeRegistries, sharedChrome } from "../scient/browser/ChromeRelay.ts";
+import { ChromeTabs, targetsChrome } from "../scient/browser/ChromeTabs.ts";
 import * as AgentInvocationContext from "../scient/operations/AgentInvocationContext.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK: a page-reported script exception keeps its class for analytics.
@@ -386,6 +390,17 @@ const classifyResponseError = (
 };
 
 export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
+  // SCIENT-FORK:START — Only a Chrome-targeted preview call should contact the relay.
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const home = yield* HostProcess.HomeDirectory;
+  const environment = yield* HostProcess.Environment;
+  const chrome = new ChromeTabs(async (signal) =>
+    sharedChrome(
+      signal,
+      await chromeRegistries(home, environment, Option.getOrUndefined(config)?.stateDir),
+    ),
+  );
+  // SCIENT-FORK:END
   const random = yield* SecureRandom.SecureRandom;
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
@@ -543,6 +558,31 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
+    // SCIENT-FORK:START — Explicit Chrome selections stay outside normal host assignments.
+    if (targetsChrome(input)) {
+      const { operation, scope } = input;
+      const requestId = yield* random.uuidV4();
+      return yield* Effect.tryPromise({
+        try: (signal) => chrome.invoke(input, signal) as Promise<A>,
+        catch: (error) =>
+          new PreviewAutomationExecutionError({
+            operation,
+            environmentId: scope.environmentId,
+            threadId: scope.threadId,
+            providerSessionId: scope.providerSessionId,
+            providerInstanceId: scope.providerInstanceId,
+            clientId: "chrome",
+            connectionId: "chrome",
+            requestId,
+            remoteTag: "ChromeRelayError",
+            remoteMessageLength: error instanceof Error ? error.message.length : 0,
+            cause: error,
+            timeoutMs: input.timeoutMs ?? PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS,
+            reason: truncateReason(error instanceof Error ? error.message : "Chrome disconnected."),
+          }),
+      });
+    }
+    // SCIENT-FORK:END
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
     const route = yield* SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(

@@ -107,6 +107,19 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings (Scient)", () => {
+  it.effect("defaults to automatic updates and persists the opt-out through other writes", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        assert.isTrue((yield* settings.load).automaticUpdates);
+        yield* settings.setAutomaticUpdates(false);
+        yield* settings.setKeepRunningInBackground(false);
+        assert.isFalse((yield* settings.load).automaticUpdates);
+        yield* settings.setAutomaticUpdates(true);
+        assert.isTrue((yield* settings.load).automaticUpdates);
+      }),
+    ),
+  );
   it.effect(
     "keeps the platform's background default until the person chooses, then their choice",
     () =>
@@ -340,6 +353,7 @@ describe("DesktopSettings (Scient)", () => {
           wslDistro: null,
           voiceSelectedModelId: null,
           keepRunningInBackground: null,
+          automaticUpdates: true,
           customFrontend: null,
         } satisfies DesktopAppSettings.DesktopSettings);
 

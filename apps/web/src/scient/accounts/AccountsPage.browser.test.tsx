@@ -178,6 +178,52 @@ it.each([true, false])(
   },
 );
 
+it("uses persistent Chrome permissions independently of identically named Scient profiles", async () => {
+  using _fixture = fixture();
+  const profileId = "chrome-" + "a".repeat(32);
+  const chromeProfiles = vi.fn(async () => [
+    { name: "University", profileId, id: "chrome-" + "b".repeat(32) },
+    { name: null, id: "chrome-" + "c".repeat(32) },
+    { name: "Older installation", id: "chrome-" + "d".repeat(32) },
+  ]);
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: {
+      accounts: { chromeProfiles, openChromeSettings: vi.fn(), signedInSites: async () => [] },
+    },
+  });
+  state.settings = { browserProfiles: [{ id: "lab", name: "University", kind: "persistent" }] };
+  state.calls = [];
+  const snapshot = {
+    profiles: [{ ...defaultBrowserProfileRecord("lab"), access: "off" }],
+    accounts: [],
+  } as unknown as AccountsSnapshot;
+  await using _screen = await render(
+    <BrowserProfiles
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={snapshot}
+      canWrite
+      onImport={() => undefined}
+      renderSignIn={() => null}
+    />,
+  );
+  await expect.element(page.getByText("Shared from Chrome")).toBeVisible();
+  await expect.element(page.getByText("Update Scient Agent to manage access here.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Off", exact: true })).toBeVisible();
+  const allowed = page.getByRole("button", { name: "Allowed", exact: true });
+  expect(allowed.elements()).toHaveLength(2);
+  await allowed.last().click();
+  await page.getByRole("menuitemradio", { name: "Ask me" }).click();
+  expect(state.calls).toContainEqual([
+    "record",
+    { target: { type: "profile", profileId }, access: "ask" },
+  ]);
+  chromeProfiles.mockResolvedValue([]);
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(page.getByText("Shared from Chrome")).not.toBeInTheDocument();
+  expect(allowed.elements()).toHaveLength(1);
+});
+
 it("lists Main beside imported profiles, each showing where it came from", async () => {
   state.settings = {
     browserProfiles: [

@@ -71,8 +71,11 @@ import {
   ThreadCommandExecutor,
   layer as threadCommandExecutorLayer,
 } from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+const executionLayer = RunExecutionService.layer.pipe(Layer.provide(ThreadViewers.layer));
 
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
   Layer.mock(EventSink.EventSinkV2)({
@@ -96,7 +99,7 @@ const layerTurnItemPositionsTest = Layer.mock(TurnItemPositionStore.TurnItemPosi
   allocate: () => Effect.succeed(1),
 });
 
-const layerRunExecutionTest = RunExecutionService.layer.pipe(
+const layerRunExecutionTest = executionLayer.pipe(
   Layer.provide(threadCommandExecutorLayer),
   Layer.provide(McpAppModelContext.layerEmpty),
   Layer.provide(PreviewAgentActivity.layer),
@@ -875,7 +878,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
     ]);
   }).pipe(
     Effect.provide(
-      RunExecutionService.layer.pipe(
+      executionLayer.pipe(
         Layer.provide(threadCommandExecutorLayer),
         Layer.provide(
           Layer.mergeAll(
@@ -1019,7 +1022,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
         effects: ReadonlyArray<PendingOrchestrationEffectV2>;
       }>
     >([]);
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
@@ -1150,7 +1153,7 @@ it.effect("prompts the provider only after a forked baseline capture finishes", 
     } as OrchestrationV2CheckpointScope;
     const run = { id: runId, threadId, ordinal: 1, providerInstanceId } as OrchestrationV2Run;
     const order = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = executionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
@@ -1265,7 +1268,7 @@ it.effect.each(
     const refreshes = yield* Ref.make(0);
     const guardedWrites = yield* Ref.make(0);
     const writes = yield* Ref.make<ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>>>([]);
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
@@ -1488,7 +1491,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
     const order = yield* Ref.make<ReadonlyArray<string>>([]);
     const origins = yield* Ref.make<ReadonlyArray<readonly [string, unknown, unknown]>>([]);
     const requests = yield* Ref.make<ReadonlyArray<string>>([]);
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
@@ -2055,7 +2058,7 @@ it.effect(
       const written = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const ingested = yield* Ref.make<ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>>([]);
       const ingestionDone = yield* Deferred.make<void>();
-      const testLayer = RunExecutionService.layer.pipe(
+      const testLayer = executionLayer.pipe(
         Layer.provide(threadCommandExecutorLayer),
         Layer.provide(McpAppModelContext.layerEmpty),
         Layer.provide(PreviewAgentActivity.layer),
@@ -2496,7 +2499,7 @@ it.effect("settles native subagents when a workspace handoff completes the root 
     const providerInstanceId = ProviderInstanceId.make("codex");
     const written = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
     const ingestionDone = yield* Deferred.make<void>();
-    const layerTest = RunExecutionService.layer.pipe(
+    const layerTest = executionLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           threadCommandExecutorLayer,
@@ -3275,6 +3278,88 @@ it.effect("does not start a turn whose run settled during the app context read",
   }),
 );
 
+// SCIENT-FORK:START — exercise the private run harness at the pre-acceptance boundary.
+it.effect(
+  "fails a running attempt when the Stop watcher cannot read ownership during context setup",
+  () =>
+    Effect.gen(function* () {
+      const key = "context-watch-failure";
+      const { threadId } = backgroundScenarioIds(key);
+      let preparations = 0;
+      const { observed } = yield* captureRootRunTermination({
+        key,
+        initialProviderTurnId: null,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        prepareBeforeProviderTurn: (read) =>
+          ++preparations === 1
+            ? read
+            : Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({ threadId, cause: "read failed" }),
+              ),
+        events: () => Stream.never,
+        startTurn: () => Effect.die("must not start"),
+      });
+      assert.equal(preparations, 2);
+      assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+    }),
+);
+
+it.effect("keeps a stopped follow-up subscribed until the retained background turn ends", () =>
+  Effect.gen(function* () {
+    const key = "context-stop-retained";
+    const ids = backgroundScenarioIds(key);
+    const terminal = yield* Deferred.make<void>();
+    let eligible = true;
+    const { observed } = yield* captureRootRunTermination({
+      key,
+      initialProviderTurnId: null,
+      shouldFinalizeRun: () => Effect.succeed(true),
+      shouldStartProviderTurn: () => Effect.succeed(eligible),
+      appContext: Effect.sync(() => {
+        eligible = false;
+        return [];
+      }),
+      pendingBackgroundTasks: [{ taskId: "build", kind: "command" }],
+      cancelBeforeProviderTurn: () =>
+        Effect.succeed({
+          threadId: ids.threadId,
+          runId: ids.runId,
+          runOrdinal: 1,
+          rootNodeId: ids.rootNodeId,
+          activeAttemptId: ids.attemptId,
+          checkpointScopeId: CheckpointScopeId.make(`checkpoint-scope:${key}`),
+          interruptRequestId: ids.itemId,
+          interruptResultId: ids.childItemId,
+          providerThread: {
+            id: ids.providerThreadId,
+            driver,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: ProviderSessionId.make(`session:${key}`),
+            nativeThreadRef: null,
+          },
+          retainedTurn: {
+            id: ids.rootProviderTurnId,
+            runId: RunId.make("previous"),
+            runOrdinal: 0,
+            attemptId: RunAttemptId.make("previous"),
+          },
+        }),
+      events: () =>
+        Stream.fromEffect(
+          Deferred.await(terminal).pipe(Effect.as(rootTerminalEvent(ids, "interrupted"))),
+        ),
+      afterStart: (closed) =>
+        Effect.gen(function* () {
+          assert.isFalse(yield* Deferred.isDone(closed));
+          yield* Deferred.succeed(terminal, undefined);
+        }),
+    });
+    assert.isFalse(eligible);
+    assert.deepEqual(observed, ["run:interrupted", "pull-requests-refreshed"]);
+  }),
+);
+// SCIENT-FORK:END
+
 function committedRootReceipt(
   ids: BackgroundScenarioIds,
   now: DateTime.Utc,
@@ -3578,6 +3663,11 @@ function captureRootRunTermination(input: {
     error: RunExecutionService.RunExecutionServiceV2Error,
   ) => Effect.Effect<void>;
   readonly shouldStartProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["shouldStartProviderTurn"];
+  // SCIENT-FORK:START — cross the Stop boundary during the context read.
+  readonly prepareBeforeProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["prepareBeforeProviderTurn"];
+  readonly cancelBeforeProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["cancelBeforeProviderTurn"];
+  readonly pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  // SCIENT-FORK:END
   readonly appContext?: ReturnType<McpAppModelContext.McpAppModelContext["Service"]["forThread"]>;
   /** Changes the stored rows after the provider reported them, as a concurrent Stop does. */
   readonly settleStored?: (
@@ -3642,7 +3732,7 @@ function captureRootRunTermination(input: {
       }
       return [];
     });
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(
         Layer.mock(McpAppModelContext.McpAppModelContext)({
@@ -3819,9 +3909,20 @@ function captureRootRunTermination(input: {
           checkpointScope: {
             id: CheckpointScopeId.make(`checkpoint-scope:${input.key}`),
           } as OrchestrationV2CheckpointScope,
+          // SCIENT-FORK:START — pass through the pending-start controls.
+          ...(input.prepareBeforeProviderTurn && {
+            prepareBeforeProviderTurn: input.prepareBeforeProviderTurn,
+          }),
+          ...(input.cancelBeforeProviderTurn && {
+            cancelBeforeProviderTurn: input.cancelBeforeProviderTurn,
+          }),
+          // SCIENT-FORK:END
           providerThread: {
             id: ids.providerThreadId,
             driver,
+            ...(input.pendingBackgroundTasks && {
+              pendingBackgroundTasks: input.pendingBackgroundTasks,
+            }),
           } as OrchestrationV2ProviderThread,
           attempt: {
             id: ids.attemptId,
@@ -4278,7 +4379,7 @@ function runBackgroundItemScenario(
             true,
           )
         : undefined;
-    const testLayer = RunExecutionService.layer.pipe(
+    const testLayer = executionLayer.pipe(
       Layer.provide(threadCommandExecutorLayer),
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(Layer.succeed(PreviewAgentActivity.PreviewAgentActivity, previewActivity)),

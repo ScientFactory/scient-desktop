@@ -6,9 +6,6 @@ importers:
   .:
     configDependencies: {}
     packageManagerDependencies:
-      '@pnpm/exe':
-        specifier: 12.26.0
-        version: 12.26.0
       pnpm:
         specifier: 12.26.0
         version: 12.26.0
@@ -103,11 +100,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@pnpm/exe@12.26.0':
-    resolution: {integrity: sha512-sDQpHj6oNTPfNOpGiYXmNSrHR8cTxgbe/erQW3DvUkuI0ewEJ6rcV/NHo8npMM6WM00aZl3svSlpSgWRFZGtNw==}
-    engines: {node: '>=18'}
-    hasBin: true
-
   pnpm@12.26.0:
     resolution: {integrity: sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ==}
     engines: {node: '>=18'}
@@ -162,25 +154,6 @@ snapshots:
 
   '@pnpm/exe.win32-x64@12.26.0':
     optional: true
-
-  '@pnpm/exe@12.26.0':
-    optionalDependencies:
-      '@pnpm/exe.android-arm64': 12.26.0
-      '@pnpm/exe.android-x64': 12.26.0
-      '@pnpm/exe.darwin-arm64': 12.26.0
-      '@pnpm/exe.darwin-x64': 12.26.0
-      '@pnpm/exe.freebsd-x64': 12.26.0
-      '@pnpm/exe.linux-arm64': 12.26.0
-      '@pnpm/exe.linux-arm64-musl': 12.26.0
-      '@pnpm/exe.linux-loong64': 12.26.0
-      '@pnpm/exe.linux-ppc64': 12.26.0
-      '@pnpm/exe.linux-riscv64': 12.26.0
-      '@pnpm/exe.linux-s390x': 12.26.0
-      '@pnpm/exe.linux-x64': 12.26.0
-      '@pnpm/exe.linux-x64-musl': 12.26.0
-      '@pnpm/exe.netbsd-x64': 12.26.0
-      '@pnpm/exe.win32-arm64': 12.26.0
-      '@pnpm/exe.win32-x64': 12.26.0
 
   pnpm@12.26.0:
     optionalDependencies:
@@ -352,7 +325,7 @@ overrides:
   alchemy: 2.0.0-beta.85
   expo-audio: 58.0.12
   expo-network: 58.0.5
-  '@clerk/expo-native-components': 1.0.0
+  '@clerk/expo-native-components': 1.1.3
   '@cursor/sdk': 1.5.5
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
@@ -380,6 +353,7 @@ overrides:
   '@types/hast': 3.0.4
   unenv: 2.0.0-rc.24
   blume@2.2.7>@astrojs/mdx: 8.1.6
+  '@huggingface/transformers@3.8.1>onnxruntime-node': '-'
   dbus-next>usocket: '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64': '-'
@@ -389,16 +363,16 @@ overrides:
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64': '-'
-  '@clerk/backend': 3.36.0
-  '@clerk/clerk-js': 6.50.1
+  '@clerk/backend': 3.39.0
+  '@clerk/clerk-js': 6.50.4
   '@clerk/clerk-js>@base-org/account': '-'
   '@clerk/clerk-js>@coinbase/wallet-sdk': '-'
   '@clerk/clerk-js>@wallet-standard/core': '-'
-  '@clerk/electron': 0.1.25
+  '@clerk/electron': 0.1.28
   '@clerk/electron-passkeys': 0.0.3
-  '@clerk/expo': 4.18.1
-  '@clerk/react': 6.20.1
-  '@clerk/shared': 4.53.0
+  '@clerk/expo': 4.18.8
+  '@clerk/react': 6.22.1
+  '@clerk/shared': 4.53.3
   '@effect/atom-react': 4.2.0
   '@effect/platform-bun': 4.2.0
   '@effect/platform-node': 4.2.0
@@ -441,7 +415,7 @@ pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 
 patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.85': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
-  '@clerk/expo-native-components@1.0.0': 7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4
+  '@clerk/expo-native-components@1.1.3': a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df
   '@cursor/sdk@1.5.5': 555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9
   '@effect/platform-node-shared@4.2.0': 393050df0c8016bd28dd54bd330bd658ad48bc1a7b0fc25c007d772fc430f987
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
@@ -479,9 +453,9 @@ patchedDependencies:
   micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   nitro-ui-cli@0.4.0: c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2
-  nitro-ui-dev@0.4.0: b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5
-  nitro-ui-navigation@0.4.0: accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1
-  nitro-ui-renderer@0.4.0: f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b
+  nitro-ui-dev@0.4.0: 921373a06c4806ba57b1ef7a11a4d396a7caaacf2e5bdeab30af162aa57d807c
+  nitro-ui-navigation@0.4.0: a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f
+  nitro-ui-renderer@0.4.0: b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676
   node-pty@1.2.0-beta.15: ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30
   pdfjs-dist@6.4.299: 1a0d496598841e92d9de3fa5343ad6e0455804e818ff1ac0fc2699548c745280
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
@@ -523,8 +497,8 @@ importers:
   apps/desktop:
     dependencies:
       '@clerk/electron':
-        specifier: 0.1.25
-        version: 0.1.25(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 0.1.28
+        version: 0.1.28(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/electron-passkeys':
         specifier: 0.0.3
         version: 0.0.3
@@ -663,11 +637,11 @@ importers:
   apps/mobile:
     dependencies:
       '@clerk/expo':
-        specifier: 4.18.1
-        version: 4.18.1(731f11650274cd8f201d3c9cccc07824)
+        specifier: 4.18.8
+        version: 4.18.8(db4f14c0a1a86ace7add475c2f67700a)
       '@clerk/expo-native-components':
-        specifier: 1.0.0
-        version: 1.0.0(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(12503aa6a87574a36af5c410483c6fdb)
+        specifier: 1.1.3
+        version: 1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)
       '@effect/atom-react':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(react@19.3.0)(scheduler@0.28.0)
@@ -1055,10 +1029,10 @@ importers:
         version: 0.4.0(@types/react@19.3.0)
       nitro-ui-navigation:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
       nitro-ui-runtime:
         specifier: 0.4.0
         version: 0.4.0
@@ -1083,7 +1057,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Highlights:
     dependencies:
@@ -1098,7 +1072,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Platform:
     dependencies:
@@ -1113,7 +1087,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Terminal:
     dependencies:
@@ -1122,7 +1096,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3UIKit:
     dependencies:
@@ -1131,7 +1105,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Voice:
     dependencies:
@@ -1487,15 +1461,18 @@ importers:
       '@betteroffice/xlsx':
         specifier: 0.6.1
         version: 0.6.1(@betteroffice/fonts-cjk@0.5.0)
+      '@breezystack/lamejs':
+        specifier: 1.2.7
+        version: 1.2.7
       '@clerk/clerk-js':
-        specifier: 6.50.1
-        version: 6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 6.50.4
+        version: 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/electron':
-        specifier: 0.1.25
-        version: 0.1.25(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 0.1.28
+        version: 0.1.28(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react':
-        specifier: 6.20.1
-        version: 6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 6.22.1
+        version: 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@codemirror/commands':
         specifier: ^6.11.0
         version: 6.11.2
@@ -1510,7 +1487,7 @@ importers:
         version: 6.7.6
       '@codemirror/view':
         specifier: ^6.43.9
-        version: 6.44.2
+        version: 6.44.3
       '@daypicker/react':
         specifier: ^10.0.1
         version: 10.0.1(@types/react@19.3.0)(react@19.3.0)
@@ -1532,6 +1509,9 @@ importers:
       '@fontsource-variable/inter':
         specifier: ^5.3.0
         version: 5.3.0
+      '@huggingface/transformers':
+        specifier: 3.8.1
+        version: 3.8.1
       '@legendapp/list':
         specifier: 3.9.0
         version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -1682,6 +1662,9 @@ importers:
       entities:
         specifier: 8.1.0
         version: 8.1.0
+      espeak-ng:
+        specifier: 1.0.2
+        version: 1.0.2
       fast-xml-parser:
         specifier: 5.7.3
         version: 5.7.3
@@ -1715,6 +1698,9 @@ importers:
       katex:
         specifier: ^0.18.2
         version: 0.18.10
+      kokoro-js:
+        specifier: 1.2.1
+        version: 1.2.1
       lexical:
         specifier: ^0.41.0
         version: 0.41.0
@@ -1730,6 +1716,9 @@ importers:
       mathlive:
         specifier: 0.108.2
         version: 0.108.2(patch_hash=6a400003bb543d1b685dbfc0a8de89db5d1d55ff8cf01e5309c6aaf0d5d54df6)
+      onnxruntime-web:
+        specifier: 1.31.1
+        version: 1.31.1
       parse5:
         specifier: 8.0.1
         version: 8.0.1
@@ -1742,9 +1731,15 @@ importers:
       pele:
         specifier: 'catalog:'
         version: 1.8.0
+      phonon-tts:
+        specifier: 0.8.1
+        version: 0.8.1
       plotly.js-strict-dist-min:
         specifier: 4.2.0
         version: 4.2.0
+      pocket-tts-onnx:
+        specifier: 0.1.0
+        version: 0.1.0
       property-information:
         specifier: ^7.2.0
         version: 7.2.0
@@ -1991,8 +1986,8 @@ importers:
         specifier: 'catalog:'
         version: 2.0.0-beta.85(@effect/sql-pg@4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(alchemy@2.0.0-beta.85(patch_hash=07cc8c7e14b3b9af143ddd40a059f117c27e55139fbf20bd5dde2eb30509cedd)(@effect/platform-bun@4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)))(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1(@opentelemetry/api@1.10.0)))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(react-devtools-core@6.1.5)(ws@8.22.0))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(pg@8.23.1)
       '@clerk/backend':
-        specifier: 3.36.0
-        version: 3.36.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 3.39.0
+        version: 3.39.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@distilled.cloud/cloudflare':
         specifier: 'catalog:'
         version: 1.0.0-rc.18(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -2064,8 +2059,8 @@ importers:
         specifier: 'catalog:'
         version: 2.0.0-beta.85(c51196cf0533e549c6a8c493243791b6)
       '@clerk/backend':
-        specifier: 3.36.0
-        version: 3.36.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: 3.39.0
+        version: 3.39.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@effect/sql-sqlite-do':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
@@ -3725,9 +3720,6 @@ importers:
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
-      yauzl:
-        specifier: ^3.4.0
-        version: 3.4.0
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
@@ -3738,9 +3730,6 @@ importers:
       '@types/pngjs':
         specifier: 6.0.5
         version: 6.0.5
-      '@types/yauzl':
-        specifier: ^3.4.0
-        version: 3.4.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -4683,12 +4672,12 @@ packages:
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
     engines: {node: '>= 20.12.0'}
 
-  '@clerk/backend@3.36.0':
-    resolution: {integrity: sha512-M0hdKNZflm2L6FtZ0aRyZIRypxVtnfuMQV44Y9/m8riyznpFrPCf02gNCOITthHzepChzFx4XuVOG5QHVLmFgw==}
+  '@clerk/backend@3.39.0':
+    resolution: {integrity: sha512-lK8FIY7KqnE+i4QGQzGyDUPUg+Qy9/zvJ2X23L0D8zKG6OzkYmvJtFwaxA9qgIfEdlWulGCE92LrAYJ7GiFN5A==}
     engines: {node: '>=20.9.0'}
 
-  '@clerk/clerk-js@6.50.1':
-    resolution: {integrity: sha512-41pv4HyOTHejA3dGxKJKNJBFny9Va3k3zQcPV6xgItjHMYiNMIpFLvWTXkw7wUl/nTGRxfWrsAuFBPJCM1vn3A==}
+  '@clerk/clerk-js@6.50.4':
+    resolution: {integrity: sha512-/AvD0gnn3YqDYHigzUrZG5Ki8xXVullbqAE4npJEvc9OhRECh+f62XzLX870338llHwmA4ISi41yNi0/7M+MaA==}
     engines: {node: '>=20.9.0'}
 
   '@clerk/electron-passkeys-darwin-arm64@0.0.3':
@@ -4715,8 +4704,8 @@ packages:
     resolution: {integrity: sha512-OHhIe88qDL+FxyBalXdXNHAS5eEramr6Rerp+6iNkfkjqT8rx4hHNmfpmjg5/T1/am8QfknbOBZkqoXZlCrjPg==}
     engines: {node: '>=20.9.0'}
 
-  '@clerk/electron@0.1.25':
-    resolution: {integrity: sha512-o+zkHV9omkYNnF2/ADVDzaGSJLFxPHS5qniXf9F/qaefcD0K193b2fDwEijWkrNfvGTuxEfdZIyCxpgg9/WIkw==}
+  '@clerk/electron@0.1.28':
+    resolution: {integrity: sha512-p2pCkq1drEAv+OnvplD5VE5RLCIPCwCSe1OiDv6zv+vN7cMMbkgboJKE1GzNXAXGkbIXidLqRm9Bdab1200Xsw==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       '@clerk/electron-passkeys': 0.0.3
@@ -4732,21 +4721,21 @@ packages:
       react-dom:
         optional: true
 
-  '@clerk/expo-native-components@1.0.0':
-    resolution: {integrity: sha512-ZbKBGK7Pt6mXgT4C4RjTwaU32/r4M2Iv8PYI7kG57YXPmZVpLlI7lDAlpAh/OtrJv+LLnppje+rBO2b0nC/37w==}
+  '@clerk/expo-native-components@1.1.3':
+    resolution: {integrity: sha512-CrdjRwjwrOWVHlM5MBT+8XHuhNzDrL3+TrjwJu7MdubrA5tHLY8KpBjjNtIjk0rYE8VQLXkMPXaKwH29dkjCUg==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       expo: '>=54 <59'
       react: ^18.0.0 || ^19.0.0
       react-native: '>=0.75'
 
-  '@clerk/expo@4.18.1':
-    resolution: {integrity: sha512-96sxQJZlz6/wM4/onrLDvOqlBF9KvkwWmP10Vw8XGavq/NqWOrwZPzyQadW8OATxPc5+X47JYEftF+LP/60ZKg==}
+  '@clerk/expo@4.18.8':
+    resolution: {integrity: sha512-HttHo4HgCEoSgLJW3o1REr8kkf1+HISbxGQsurUxBrZJfDPrEUzPBw7oAqpPOoZwXOa7HbUcizYlMWWaR+OqBw==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       '@clerk/expo-biometrics': '>=0.1.0'
       '@clerk/expo-google-signin': '>=0.1.0'
-      '@clerk/expo-native-components': 1.0.0
+      '@clerk/expo-native-components': 1.1.3
       '@clerk/expo-passkeys': '>=0.0.6'
       expo: '>=54 <59'
       expo-apple-authentication: '>=7.0.0'
@@ -4794,15 +4783,22 @@ packages:
       react-native-webview:
         optional: true
 
-  '@clerk/react@6.20.1':
-    resolution: {integrity: sha512-++G/32CH21hbFiKUxR3I+HXrWDlpxPWhcSB7bhf3mryLcJSxJHqjf7s6RlEeHKhbi0leEnq8mkWbty3PFK74uA==}
+  '@clerk/mosaic@0.21.0':
+    resolution: {integrity: sha512-MCe8PmhERN5D/yRWULQMuQ0yo2TpfXJt3RIubPG4dzzrvGQYBatX1GNE0IFzQYrOJ5aWUKiI1fGqROKtWxhOqA==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
       react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
 
-  '@clerk/shared@4.53.0':
-    resolution: {integrity: sha512-fbpVahNF7PS3qx6j0YNnQMFrplhty1w0xjcRxI9OVJ4pwPyYT1DwXTYxtxKveHouYrtCC19eOc/zcJy52eCG3w==}
+  '@clerk/react@6.22.1':
+    resolution: {integrity: sha512-GARFEudvHI+90u7gnm4qk9lb8tgEq2+XNOqXnt7AKB+2Zw3q18WPAfQbD/ArXFcq/8zc/zln+Yk9lt4aohO2ow==}
+    engines: {node: '>=20.9.0'}
+    peerDependencies:
+      react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+      react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+
+  '@clerk/shared@4.53.3':
+    resolution: {integrity: sha512-L4g4gKD+PL2IqJX5Oh3ANRVo6MBQuWXT3PW2KJ9Qd5JWxGhRfBBy1v8X4byTTVTlpFsWhgbyQSz6Eg6u0Gcg5w==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
@@ -4879,8 +4875,8 @@ packages:
   '@codemirror/lang-html@6.4.12':
     resolution: {integrity: sha512-pw2ReWKUqSkbvh76RAT4NYxiogRu+PWkR2ukAwO9uOgrm8uipkzjtKKtNpyeAQwHOqxEeSvAXZ6vr3AfyB9y/w==}
 
-  '@codemirror/lang-java@6.0.2':
-    resolution: {integrity: sha512-m5Nt1mQ/cznJY7tMfQTJchmrjdjQ71IDs+55d1GAa8DGaB8JXWsVCkVT284C3RTASaY43YknrK2X3hPO/J3MOQ==}
+  '@codemirror/lang-java@6.0.3':
+    resolution: {integrity: sha512-/+/Y132y1aq2p/u09Ddzq7E4DrJ3XKppEgqoltk5mYxq7YnVEkqDEAC/62tPoWSivoMiUkkbVi7RwdnwvCOwGg==}
 
   '@codemirror/lang-javascript@6.2.5':
     resolution: {integrity: sha512-zD4e5mS+50htS7F+TYjBPsiIFGanfVqg4HyUz6WNFikgOPf2BgKlx+TQedI1w6n/IqRBVBbBWmGFdLB/7uxO4A==}
@@ -4945,8 +4941,8 @@ packages:
   '@codemirror/streamparser@6.0.0':
     resolution: {integrity: sha512-JTFPF6xrfjt0mnfGPgzcLiMwYmvIyNaoizp8BYzv8FE8KrT6GBGDZ190rtt+O7Wke3gG/MFHyiY9YGNeimof4w==}
 
-  '@codemirror/view@6.44.2':
-    resolution: {integrity: sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg==}
+  '@codemirror/view@6.44.3':
+    resolution: {integrity: sha512-mPhbIjcKO7ZM87ewSWnpQzatJgteDP9MQ8SFUtn0rluXiCPPot18Cu1PNlcrg+Ckt0+1uO2L0/2HqTC0eboi+g==}
 
   '@coderabbitai/config@1.2.0':
     resolution: {integrity: sha512-o9CzGIJcXj8JZtJ167xFZ0CQgxXzaWHiO7aP5m4STKTFXHU3l6/RMxjJRmz87ufncu2KMBLY1hOraAnCeXDBHQ==}
@@ -5986,6 +5982,13 @@ packages:
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
+  '@huggingface/jinja@0.5.13':
+    resolution: {integrity: sha512-jM17MqFily1iyT/1LD3r5w8/CZiyapVB0+7vOw48PfVtzyKsXStmHE4jVTyDAD05Tqv3un1xrS9ILUU1ugQAYQ==}
+    engines: {node: '>=18'}
+
+  '@huggingface/transformers@3.8.1':
+    resolution: {integrity: sha512-tsTk4zVjImqdqjS8/AOZg2yNLd1z9S5v+7oUPpXaasDRwEDhB+xnglK1k5cad26lL5/ZIaeREgWWy0bs9y9pPA==}
+
   '@iarna/toml@2.2.5':
     resolution: {integrity: sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg==}
 
@@ -6002,10 +6005,22 @@ packages:
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
     engines: {node: '>=18'}
 
+  '@img/sharp-darwin-arm64@0.34.5':
+    resolution: {integrity: sha512-imtQ3WMJXbMY4fxb/Ndp6HBTNVtWCUI0WdobyheGf5+ad6xX8VIDO8u2xE4qc/fr08CKG/7dDseFtn6M6g/r3w==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [arm64]
+    os: [darwin]
+
   '@img/sharp-darwin-arm64@0.35.5':
     resolution: {integrity: sha512-QRUlFQ0WxvdWyqqG/WtI3iupfD5rBzmCHXSdPsY91sAtVtTo7Q4cb6zOccZ3gqEqkr0f1As1ehLqmEpDsRf+lg==}
     engines: {node: '>=20.9.0'}
     cpu: [arm64]
+    os: [darwin]
+
+  '@img/sharp-darwin-x64@0.34.5':
+    resolution: {integrity: sha512-YNEFAF/4KQ/PeW0N+r+aVVsoIY0/qxxikF2SWdp+NRkmMB7y9LBZAVqQ4yhGCm/H3H270OSykqmQMKLBhBJDEw==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [x64]
     os: [darwin]
 
   '@img/sharp-darwin-x64@0.35.5':
@@ -6019,9 +6034,19 @@ packages:
     engines: {node: '>=20.9.0'}
     os: [freebsd]
 
+  '@img/sharp-libvips-darwin-arm64@1.2.4':
+    resolution: {integrity: sha512-zqjjo7RatFfFoP0MkQ51jfuFZBnVE2pRiaydKJ1G/rHZvnsrHAOcQALIi9sA5co5xenQdTugCvtb1cuf78Vf4g==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@img/sharp-libvips-darwin-arm64@1.3.4':
     resolution: {integrity: sha512-5R89nBYiRdUlSWJxPhO+GVtaXzXSxKnRu/xqMn3KTA3L9EB9Oy/P+Nn2f2vlhPuUdy/Zusb2DarbyTpGCfEDuw==}
     cpu: [arm64]
+    os: [darwin]
+
+  '@img/sharp-libvips-darwin-x64@1.2.4':
+    resolution: {integrity: sha512-1IOd5xfVhlGwX+zXv2N93k0yMONvUlANylbJw1eTah8K/Jtpi15KC+WSiaX/nBmbm2HxRM1gZ0nSdjSsrZbGKg==}
+    cpu: [x64]
     os: [darwin]
 
   '@img/sharp-libvips-darwin-x64@1.3.4':
@@ -6029,9 +6054,21 @@ packages:
     cpu: [x64]
     os: [darwin]
 
+  '@img/sharp-libvips-linux-arm64@1.2.4':
+    resolution: {integrity: sha512-excjX8DfsIcJ10x1Kzr4RcWe1edC9PquDRRPx3YVCvQv+U5p7Yin2s32ftzikXojb1PIFc/9Mt28/y+iRklkrw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
   '@img/sharp-libvips-linux-arm64@1.3.4':
     resolution: {integrity: sha512-Y3dgX/6lE2QhQb+Gxy0WZxfg9MEm/JBjamZpS2IklP7xIQoKN4hzAm7KcMVGtaVDt3neE9OKBC7vAfonA/Lr1A==}
     cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@img/sharp-libvips-linux-arm@1.2.4':
+    resolution: {integrity: sha512-bFI7xcKFELdiNCVov8e44Ia4u2byA+l3XtsAj+Q8tfCwO6BQ8iDojYdvoPMqsKDkuoOo+X6HZA0s0q11ANMQ8A==}
+    cpu: [arm]
     os: [linux]
     libc: [glibc]
 
@@ -6041,9 +6078,21 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@img/sharp-libvips-linux-ppc64@1.2.4':
+    resolution: {integrity: sha512-FMuvGijLDYG6lW+b/UvyilUWu5Ayu+3r2d1S8notiGCIyYU/76eig1UfMmkZ7vwgOrzKzlQbFSuQfgm7GYUPpA==}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
   '@img/sharp-libvips-linux-ppc64@1.3.4':
     resolution: {integrity: sha512-Le6boB8Tai0Nis+gIxIpKx68UDVVIqdR8Tin5Yf1z2LJJQLDJvCDRqRu+jC2qCoD+eIomonmOwB4smBRxfVpYQ==}
     cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
+  '@img/sharp-libvips-linux-riscv64@1.2.4':
+    resolution: {integrity: sha512-oVDbcR4zUC0ce82teubSm+x6ETixtKZBh/qbREIOcI3cULzDyb18Sr/Wcyx7NRQeQzOiHTNbZFF1UwPS2scyGA==}
+    cpu: [riscv64]
     os: [linux]
     libc: [glibc]
 
@@ -6053,9 +6102,21 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@img/sharp-libvips-linux-s390x@1.2.4':
+    resolution: {integrity: sha512-qmp9VrzgPgMoGZyPvrQHqk02uyjA0/QrTO26Tqk6l4ZV0MPWIW6LTkqOIov+J1yEu7MbFQaDpwdwJKhbJvuRxQ==}
+    cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
   '@img/sharp-libvips-linux-s390x@1.3.4':
     resolution: {integrity: sha512-ra/mB6MikESDUO7Yg+Mi95bFBb9GsObURuhnOv3OqknjGe9sZrG8tCe9q0xSIGrtLgvgw0gKnFWcK4blSgQOuQ==}
     cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
+  '@img/sharp-libvips-linux-x64@1.2.4':
+    resolution: {integrity: sha512-tJxiiLsmHc9Ax1bz3oaOYBURTXGIRDODBqhveVHonrHJ9/+k89qbLl0bcJns+e4t4rvaNBxaEZsFtSfAdquPrw==}
+    cpu: [x64]
     os: [linux]
     libc: [glibc]
 
@@ -6065,9 +6126,21 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@img/sharp-libvips-linuxmusl-arm64@1.2.4':
+    resolution: {integrity: sha512-FVQHuwx1IIuNow9QAbYUzJ+En8KcVm9Lk5+uGUQJHaZmMECZmOlix9HnH7n1TRkXMS0pGxIJokIVB9SuqZGGXw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
   '@img/sharp-libvips-linuxmusl-arm64@1.3.4':
     resolution: {integrity: sha512-hvulFwtjUcagsis6BBxHwGFwWoNZjgYmULGVrZcyfNbjA8hKILbRxGg15/7w5HDyXHXUos/j6baAWqnCyQ2DWA==}
     cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@img/sharp-libvips-linuxmusl-x64@1.2.4':
+    resolution: {integrity: sha512-+LpyBk7L44ZIXwz/VYfglaX/okxezESc6UxDSoyo2Ks6Jxc4Y7sGjpgU9s4PMgqgjj1gZCylTieNamqA1MF7Dg==}
+    cpu: [x64]
     os: [linux]
     libc: [musl]
 
@@ -6077,10 +6150,24 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@img/sharp-linux-arm64@0.34.5':
+    resolution: {integrity: sha512-bKQzaJRY/bkPOXyKx5EVup7qkaojECG6NLYswgktOZjaXecSAeCWiZwwiFf3/Y+O1HrauiE3FVsGxFg8c24rZg==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
   '@img/sharp-linux-arm64@0.35.5':
     resolution: {integrity: sha512-LYVx5JTsOM2CBzmxreh+nl64/3H6Xb09iSLknqH47z2T2DFFxDeFLP5y4dJwe6H7uGQlHPyEEtIqyo3DYsRwdQ==}
     engines: {node: '>=20.9.0'}
     cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@img/sharp-linux-arm@0.34.5':
+    resolution: {integrity: sha512-9dLqsvwtg1uuXBGZKsxem9595+ujv0sJ6Vi8wcTANSFpwV/GONat5eCkzQo/1O6zRIkh0m/8+5BjrRr7jDUSZw==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [arm]
     os: [linux]
     libc: [glibc]
 
@@ -6091,10 +6178,24 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@img/sharp-linux-ppc64@0.34.5':
+    resolution: {integrity: sha512-7zznwNaqW6YtsfrGGDA6BRkISKAAE1Jo0QdpNYXNMHu2+0dTrPflTLNkpc8l7MUP5M16ZJcUvysVWWrMefZquA==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
   '@img/sharp-linux-ppc64@0.35.5':
     resolution: {integrity: sha512-QVxAAq8evVRI9ia2vqgwrmWucn5Dfv+JdWzj75pD8omHLPSP7f8p20O8jxzjCcuCEQEOtYOZUmX1hkiZ0kdevA==}
     engines: {node: '>=20.9.0'}
     cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
+  '@img/sharp-linux-riscv64@0.34.5':
+    resolution: {integrity: sha512-51gJuLPTKa7piYPaVs8GmByo7/U7/7TZOq+cnXJIHZKavIRHAP77e3N2HEl3dgiqdD/w0yUfiJnII77PuDDFdw==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [riscv64]
     os: [linux]
     libc: [glibc]
 
@@ -6105,10 +6206,24 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@img/sharp-linux-s390x@0.34.5':
+    resolution: {integrity: sha512-nQtCk0PdKfho3eC5MrbQoigJ2gd1CgddUMkabUj+rBevs8tZ2cULOx46E7oyX+04WGfABgIwmMC0VqieTiR4jg==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
   '@img/sharp-linux-s390x@0.35.5':
     resolution: {integrity: sha512-UZasTOFiYzotTsGOCu42BfUzP6Tu6Do/947iRm1RsLKvlllxwGcn4RN27LibGWceix4Y+Pmw3jsnTcCQIgWjqA==}
     engines: {node: '>=20.9.0'}
     cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
+  '@img/sharp-linux-x64@0.34.5':
+    resolution: {integrity: sha512-MEzd8HPKxVxVenwAa+JRPwEC7QFjoPWuS5NZnBt6B3pu7EG2Ge0id1oLHZpPJdn3OQK+BQDiw9zStiHBTJQQQQ==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [x64]
     os: [linux]
     libc: [glibc]
 
@@ -6119,10 +6234,24 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@img/sharp-linuxmusl-arm64@0.34.5':
+    resolution: {integrity: sha512-fprJR6GtRsMt6Kyfq44IsChVZeGN97gTD331weR1ex1c1rypDEABN6Tm2xa1wE6lYb5DdEnk03NZPqA7Id21yg==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
   '@img/sharp-linuxmusl-arm64@0.35.5':
     resolution: {integrity: sha512-9HbMclmI1zlNkFRs3z9/eBtDjfD0sGlrX1z6b1qwmiFY5ElDLh4BC0LPBdVp7z1DXFiKlIcznf+ZlsuZzLxQqg==}
     engines: {node: '>=20.9.0'}
     cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@img/sharp-linuxmusl-x64@0.34.5':
+    resolution: {integrity: sha512-Jg8wNT1MUzIvhBFxViqrEhWDGzqymo3sV7z7ZsaWbZNDLXRJZoRGrjulp60YYtV4wfY8VIKcWidjojlLcWrd8Q==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [x64]
     os: [linux]
     libc: [musl]
 
@@ -6133,6 +6262,11 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@img/sharp-wasm32@0.34.5':
+    resolution: {integrity: sha512-OdWTEiVkY2PHwqkbBI8frFxQQFekHaSSkUIJkwzclWZe64O1X4UlUjqqqLaPbUpMOQk6FBu/HtlGXNblIs0huw==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [wasm32]
+
   '@img/sharp-wasm32@0.35.5':
     resolution: {integrity: sha512-Ptsga1su4tQx+LLF1ECS9U6nz5kmrXKo6XVbtR48Ke3ZRxxgaWBu7IDtEe1quo8hiupwm6WFqxVlXaSf7IINGQ==}
     engines: {node: '>=20.9.0'}
@@ -6142,16 +6276,34 @@ packages:
     engines: {node: '>=20.9.0'}
     cpu: [wasm32]
 
+  '@img/sharp-win32-arm64@0.34.5':
+    resolution: {integrity: sha512-WQ3AgWCWYSb2yt+IG8mnC6Jdk9Whs7O0gxphblsLvdhSpSTtmu69ZG1Gkb6NuvxsNACwiPV6cNSZNzt0KPsw7g==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [arm64]
+    os: [win32]
+
   '@img/sharp-win32-arm64@0.35.5':
     resolution: {integrity: sha512-X4t7g+7ZA5DKblCBEXGjUqqemj4vczING/5viFwAL8h4N3qYeyjwdCvRLHi4EdOUI+2Z7UFlp1VM+p/AuEtm6Q==}
     engines: {node: '>=20.9.0'}
     cpu: [arm64]
     os: [win32]
 
+  '@img/sharp-win32-ia32@0.34.5':
+    resolution: {integrity: sha512-FV9m/7NmeCmSHDD5j4+4pNI8Cp3aW+JvLoXcTUo0IqyjSfAZJ8dIUmijx1qaJsIiU+Hosw6xM5KijAWRJCSgNg==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [ia32]
+    os: [win32]
+
   '@img/sharp-win32-ia32@0.35.5':
     resolution: {integrity: sha512-5Zm82LoBc43nhwNybZlG7Y1KO//Zhsn306fQl29ZOuStHLGTo3BWL83q3cznX0poxSAMuYL1On/BHBxkBeKr6A==}
     engines: {node: ^20.9.0}
     cpu: [ia32]
+    os: [win32]
+
+  '@img/sharp-win32-x64@0.34.5':
+    resolution: {integrity: sha512-+29YMsqY2/9eFEiW93eqWnuLcWcufowXewwSNIT6UwZdUUCrM3oFjMWH/Z6/TMmb4hlFenmfAVbpWeup2jryCw==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
+    cpu: [x64]
     os: [win32]
 
   '@img/sharp-win32-x64@0.35.5':
@@ -6405,20 +6557,20 @@ packages:
   '@lezer/css@1.3.9':
     resolution: {integrity: sha512-ZmzgvTOBdJWGIsY/ItAfN7UW8DV802oZG+jeG6E508SwEzz5YhuAajptpWPICvIyqYAD2+VjMdOS40GgGkyEOQ==}
 
-  '@lezer/go@1.0.2':
-    resolution: {integrity: sha512-ge18os8SAjs61sjgnB3CFtcE3bzN0WQ04ab7h93ZievrAx2F9M7Uc5UYuAsCddYEIEnVP/59reL/L8GjyDaGyg==}
+  '@lezer/go@1.0.3':
+    resolution: {integrity: sha512-7AyEJnfruE+WE1oqnU7EmQai9i1IjcdjfZpC3dX3pjJ1N5oLG6kqp7wk2phsdt3TRFmLPl97mdYXq+DGYl2IVg==}
 
   '@lezer/highlight@1.2.5':
     resolution: {integrity: sha512-O1GMVKgtf5YspFaRzpmqkVgMtIk2HG9uMAbH6wdAIdNh3TVzCsch/+cRi+6l2//UGDKe6NB9BW3cvuR5ezMQ0w==}
 
-  '@lezer/html@1.3.13':
-    resolution: {integrity: sha512-oI7n6NJml729m7pjm9lvLvmXbdoMoi2f+1pwSDJkl9d68zGr7a9Btz8NdHTGQZtW2DA25ybeuv/SyDb9D5tseg==}
+  '@lezer/html@1.3.14':
+    resolution: {integrity: sha512-eX9cwtLgt4q+C+M0ILnAf83PWkoF4OWijkk7sJmmnHhG/hZNKi4CHS1Fsk2xrvL3LkpaBokNuK7awwyL/Hc6kA==}
 
-  '@lezer/java@1.2.2':
-    resolution: {integrity: sha512-UrFcj7RuvL45tJV8uVCb/neaYoMe7Xc65F1qU9h2H2Gb0QB6fxTjaPOrayCwQXuKJpAgo6ZIQ35P9/g5FHoGow==}
+  '@lezer/java@1.2.4':
+    resolution: {integrity: sha512-fzq1gtpgUQG6s+VxTUexrGPyJqCC2zFF348P6NsvUH2p16IB7VpZAll4zRoYzjQR1Paf+HZQwYxYcs71Pdj3bg==}
 
-  '@lezer/javascript@1.5.7':
-    resolution: {integrity: sha512-o3Rn+TzKuN25sdILOZFXi8hz4K/ed4OK0I+QrAi7Zzn3tXRBZmfsQrZpLX47ZYK/rZU8Vu4jLkz4SOSYRzBfjw==}
+  '@lezer/javascript@1.5.8':
+    resolution: {integrity: sha512-iUlrcmNPQNI4oK+a4dQsuswiLrXcUqXH2lWuVSxaRsLyWkQC/sla2qKwQQeiEL/lMDTwGNinQUQwRCvEjkiO8A==}
 
   '@lezer/json@1.0.3':
     resolution: {integrity: sha512-BP9KzdF9Y35PDpv04r0VeSTKDeox5vVr3efE7eBbx3r4s3oNLfunchejZhjArmeieBH+nVOpgIiBJpEAv8ilqQ==}
@@ -6432,8 +6584,8 @@ packages:
   '@lezer/php@1.0.6':
     resolution: {integrity: sha512-QJ2xNXPmsm/Z3IpThq8fnJrEIVpxhsIoj6GZBW0JYEd/l9zxpJZW216X4fzqQY4vgpdGIumypvI4uQjd4tnYtw==}
 
-  '@lezer/python@1.1.21':
-    resolution: {integrity: sha512-plTUN2ZkLUjY9Eu+JYZzDueCbw+lFzfe99pkS3cg0mXSsPuiQUxFowwUybDJW1vFdsFKkHnWlThaZi0abXkK+g==}
+  '@lezer/python@1.1.22':
+    resolution: {integrity: sha512-GWrnkZE2KAHPIcuMXiWlYsqR8yMj/1Nb2zQCeA4KpdmQWoJLPnXAVHRL2sZlJVCsgEfgAuyQF/n2hVmPyn7zEw==}
 
   '@lezer/rust@1.0.3':
     resolution: {integrity: sha512-XxErOjZzQ7yJt1agUT4fu9qQvESZ3acgoxpPaPTPOiUx+duCjaVAtZGFIgphkHxlN05djdVAIOy/wItShMEjqQ==}
@@ -6441,8 +6593,8 @@ packages:
   '@lezer/sass@1.1.0':
     resolution: {integrity: sha512-3mMGdCTUZ/84ArHOuXWQr37pnf7f+Nw9ycPUeKX+wu19b7pSMcZGLbaXwvD2APMBDOGxPmpK/O6S1v1EvLoqgQ==}
 
-  '@lezer/xml@1.0.6':
-    resolution: {integrity: sha512-CdDwirL0OEaStFue/66ZmFSeppuL6Dwjlk8qk153mSQwiSH/Dlri4GNymrNWnUmPl2Um7QfV1FO9KFUyX3Twww==}
+  '@lezer/xml@1.0.7':
+    resolution: {integrity: sha512-hsbTCF0KaRBCdr51nZckW0LWyuv5tD9gvW1wHYHfesCsp7OCR7Y48Vs+tAKW8E2fKU+LcCBoI9eziZkLwOH72w==}
 
   '@lezer/yaml@1.0.4':
     resolution: {integrity: sha512-2lrrHqxalACEbxIbsjhqGpSW8kWpUKuY6RHgnSAFZa6qK62wvnPxA8hGOwOoDbwHcOFs5M4o27mjGu+P7TvBmw==}
@@ -8309,8 +8461,35 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@preact/signals-core@1.14.5':
-    resolution: {integrity: sha512-vcRv7Ityz5JVmeiVqIluLFzT/PDS/AlhHUpw3/aUWqcVUs6bDGIPXE/6RSC4evBNWYvnniozg5Syfj33al3gkg==}
+  '@preact/signals-core@1.15.0':
+    resolution: {integrity: sha512-iYhZ8rLdxFjzrBhQol4fKeSgYUJzjVEqeYeIJdT6EbcFSOpbMtA6org/SdJ2mBxVqvRJVdRD67SH+kKGpNTlMg==}
+
+  '@protobufjs/aspromise@1.1.2':
+    resolution: {integrity: sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ==}
+
+  '@protobufjs/base64@1.1.2':
+    resolution: {integrity: sha512-AZkcAA5vnN/v4PDqKyMR5lx7hZttPDgClv83E//FMNhR2TMcLUhfRUBHCmSl0oi9zMgDDqRUJkSxO3wm85+XLg==}
+
+  '@protobufjs/codegen@2.0.5':
+    resolution: {integrity: sha512-zgXFLzW3Ap33e6d0Wlj4MGIm6Ce8O89n/apUaGNB/jx+hw+ruWEp7EwGUshdLKVRCxZW12fp9r40E1mQrf/34g==}
+
+  '@protobufjs/eventemitter@1.1.1':
+    resolution: {integrity: sha512-vW1GmwMZNnL+gMRaovlh9yZX74kc+TTU3FObkkurpMaRtBfLP3ldjS9KQWlwZgraRE0+dheEEoAxdzcJQ8eXZg==}
+
+  '@protobufjs/fetch@1.1.1':
+    resolution: {integrity: sha512-GpptLrs57adMSuHi3VNj0mAF8dwh36LMaYF6XyJ6JMWlVsc+t42tm1HSEDmOs3A8fC9yyeisgLhsTVQokOZ0zw==}
+
+  '@protobufjs/float@1.0.2':
+    resolution: {integrity: sha512-Ddb+kVXlXst9d+R9PfTIxh1EdNkgoRe5tOX6t01f1lYWOvJnSPDBlG241QLzcyPdoNTsblLUdujGSE4RzrTZGQ==}
+
+  '@protobufjs/path@1.1.2':
+    resolution: {integrity: sha512-6JOcJ5Tm08dOHAbdR3GrvP+yUUfkjG5ePsHYczMFLq3ZmMkAD98cDgcT2iA1lJ9NVwFd4tH/iSSoe44YWkltEA==}
+
+  '@protobufjs/pool@1.1.0':
+    resolution: {integrity: sha512-0kELaGSIDBKvcgS4zkjz1PeddatrjYcmMWOlAuAPwAeccUrPHdUqo/J6LiymHHEiJT5NrF1UVwxY14f+fy4WQw==}
+
+  '@protobufjs/utf8@1.1.2':
+    resolution: {integrity: sha512-b1UQwcEZ4yCnMCD8DAL1VlbvBJE9/IX4FTIp7BG1xYpf29SLazLSrqUkj4w7Y5y7cCVP6E5tcqqcI0xemPkHug==}
 
   '@puppeteer/browsers@3.2.6':
     resolution: {integrity: sha512-MJP29gVoHznmqmwhH1tlZqzfeQ3aylTpSSa6WKZXtkwYUH02i9imBmWGTyZrbnAou5paX78SE4jMAUqnEPf8ug==}
@@ -11958,6 +12137,9 @@ packages:
     resolution: {integrity: sha512-tD40eHxA35h0PEIZNeIjkHoDR4YjjJp34biM0mDvplBe//mB+IHCqHDGV7pxF+7MklTvighcCPPZC7ynWyjdTA==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
+  espeak-ng@1.0.2:
+    resolution: {integrity: sha512-Xe4YC7d/+O06zYpsqrJ3LpbETdL/IO8JrnAmWcQEMoRFmMLWU+2y2HnpEkOCnqZfb40MBDVyP4ppfusKdWbPcQ==}
+
   esprima@4.0.1:
     resolution: {integrity: sha512-eGuFFw7Upda+g4p+QHvnW0RyTX/SVeJBDM/gCtMARO0cLuT2HcEKnTPvhjV6aGeqrCB/sbNop0Kszm0jsaWU4A==}
     engines: {node: '>=4'}
@@ -12416,8 +12598,8 @@ packages:
     resolution: {integrity: sha512-7MptL8U0cqcFdzIzwOTHoilX9x5BrNqye7Z/LuC7kCMRio1EMSyqRK3BEAUD7sXRq4iT4AzTVuZdhgQ2TCvYLg==}
     engines: {node: '>=8.6.0'}
 
-  fast-json-patch@3.1.2:
-    resolution: {integrity: sha512-Dhr5mVii8hIvjkp0Xdrun9B3GlXe3j+L4Ymv8J0h3Di996xoBi8qSDQ/sqSNKZd1NEqx55ZfcseG1MphW7MkHg==}
+  fast-json-patch@3.1.3:
+    resolution: {integrity: sha512-Z9RYMY9uZEL5cRwwTkYIbavE0fKOnbqptnosQHPMTPr5hZDI4slZr8CRTdDwqwNgvL4e0VVGhKUVSQB7Ip4AKw==}
 
   fast-json-stable-stringify@2.1.0:
     resolution: {integrity: sha512-lhd/wF+Lk98HZoTCtlVraHtfh5XYijIjalXck7saUtuanSDyLMxnHhSXEDJqHxD7msR8D0uCmqlkwjCV8xvwHw==}
@@ -12523,6 +12705,9 @@ packages:
   find-up@3.0.0:
     resolution: {integrity: sha512-1yD6RmLI1XBfxugvORwlck6f75tYL+iR0jqwsOrOxMZyGYqUuDhJ0l4AXdO1iX/FTs9cBAMEk1gWSEx1kSbylg==}
     engines: {node: '>=6'}
+
+  flatbuffers@25.9.23:
+    resolution: {integrity: sha512-MI1qs7Lo4Syw0EOzUl0xjs2lsoeqFku44KpngfIduHBYvzm8h2+7K8YMQh1JtVVVrUvhLpNwqVi4DERegUJhPQ==}
 
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
@@ -12768,6 +12953,9 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  guid-typescript@1.0.9:
+    resolution: {integrity: sha512-Y8T4vYhEfwJOTbouREvG+3XDsjr8E3kIr7uf+JZ0BYloFsttiHU0WfvANVsR7TxNUJa/WpCnw/Ino/p+DeBhBQ==}
 
   h3@1.15.11:
     resolution: {integrity: sha512-L3THSe2MPeBwgIZVSH5zLdBBU90TOxarvhK9d04IDY2AmVS8j2Jz2LIWtwsGOU3lu2I5jCN7FNvVfY2+XyF+mg==}
@@ -13301,6 +13489,9 @@ packages:
   koffi@3.3.6:
     resolution: {integrity: sha512-pPqCZg8o4laLvzxySGEju/T1Fd+eCJTVnJmcH6h1u98HFRoBQ9EokNuBSj3NxIQdzkEPRxPnHKjhBVkLeB+X0g==}
 
+  kokoro-js@1.2.1:
+    resolution: {integrity: sha512-oq0HZJWis3t8lERkMJh84WLU86dpYD0EuBPtqYnLlQzyFP1OkyBRDcweAqCfhNOpltyN9j/azp1H6uuC47gShw==}
+
   lan-network@0.2.1:
     resolution: {integrity: sha512-ONPnazC96VKDntab9j9JKwIWhZ4ZUceB4A9Epu4Ssg0hYFmtHZSeQ+n15nIwTFmcBUKtExOer8WTJ4GF9MO64A==}
     hasBin: true
@@ -13327,8 +13518,8 @@ packages:
   lexical@0.41.0:
     resolution: {integrity: sha512-pNIm5+n+hVnJHB9gYPDYsIO5Y59dNaDU9rJmPPsfqQhP2ojKFnUoPbcRnrI9FJLXB14sSumcY8LUw7Sq70TZqA==}
 
-  lib0@0.2.120:
-    resolution: {integrity: sha512-/a2eRImR8sZbmMVKe2we1/KukDQkuPyPf8yol6epvCu2PH6hurjcRI3mdGFFAi0uGoRJGyns99JquZgxwW1tQg==}
+  lib0@0.2.121:
+    resolution: {integrity: sha512-w86wgI9XTeaTaqkl7SRAKE18in8zsPsYXmAEZZddCNj2LiqPk8x76w8ukr6Y4SroVdPJ35Bq2JqG+rJW3GR+tQ==}
     engines: {node: '>=16'}
     hasBin: true
 
@@ -13451,6 +13642,9 @@ packages:
 
   long@4.0.0:
     resolution: {integrity: sha512-XsP+KhQif4bjX1kbuSiySJFNAehNxgLb6hPRGJ9QsUr8ajHkuXGdrHmFUTUUXhDwVX2R5bY4JNZEwbUiMhV+MA==}
+
+  long@5.3.2:
+    resolution: {integrity: sha512-mNAgZ1GmyNhD7AuqnTG3/VQ26o760+ZYBPKjPvugO8+nLbYfX6TVpJPseBvopbdY+qpZ/lKUnmEc1LeZYS3QAA==}
 
   longest-streak@3.1.0:
     resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
@@ -14279,12 +14473,21 @@ packages:
   oniguruma-to-es@4.3.6:
     resolution: {integrity: sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA==}
 
+  onnxruntime-common@1.22.0-dev.20250409-89f8206ba4:
+    resolution: {integrity: sha512-vDJMkfCfb0b1A836rgHj+ORuZf4B4+cc2bASQtpeoJLueuFc5DuYwjIZUBrSvx/fO5IrLjLz+oTrB3pcGlhovQ==}
+
   onnxruntime-common@1.31.1:
     resolution: {integrity: sha512-F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==}
 
   onnxruntime-node@1.31.1:
     resolution: {integrity: sha512-ijnSghbDHVWaQ2nDPmVccPlCHI8kH1Mx1aJ4a/qzRP16bBcVs4E3EqZQKZCkhWnbqN1tuQWxagimFtDpbPYYQw==}
     os: [win32, darwin, linux]
+
+  onnxruntime-web@1.22.0-dev.20250409-89f8206ba4:
+    resolution: {integrity: sha512-0uS76OPgH0hWCPrFKlL8kYVV7ckM7t/36HfbgoFw6Nd0CZVVbQC4PkrR8mBX8LtNUFZO25IQBqV2Hx2ho3FlbQ==}
+
+  onnxruntime-web@1.31.1:
+    resolution: {integrity: sha512-5GeH+bWQ+HxM10z7erGlsWqryrwMbSvm/1tkIsKTT48g0fI19VXVVC435t4t7VsPdSQeS7NmuZPXrQ73k82URw==}
 
   open@10.2.0:
     resolution: {integrity: sha512-YgBpdJHPyQ2UE5x+hlSXcnejzAvD0b22U2OuAP+8OnlJT+PjWPxtgmGqKKc+RgTM63U9gN0YzrYc71R2WT/hTA==}
@@ -14582,6 +14785,12 @@ packages:
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
 
+  phonemizer@1.2.1:
+    resolution: {integrity: sha512-v0KJ4mi2T4Q7eJQ0W15Xd4G9k4kICSXE8bpDeJ8jisL4RyJhNWsweKTOi88QXFc4r4LZlz5jVL5lCHhkpdT71A==}
+
+  phonon-tts@0.8.1:
+    resolution: {integrity: sha512-3goNcrp2BManLqUPEM+Z+fLrPvS2mMRL09Gf5c+CDi9wEHIf76NAPhSc7dnj1UyOIJsYdQ5WGgtqmHaIExStEg==}
+
   piccolore@0.1.3:
     resolution: {integrity: sha512-o8bTeDWjE086iwKrROaDf31K0qC/BENdm15/uH9usSC/uZjJOKb2YGiVHfLY4GhwsERiPI1jmwI2XrA7ACOxVw==}
 
@@ -14630,6 +14839,9 @@ packages:
     resolution: {integrity: sha512-emEcLuomt2j03vxD54giVB4SxTjnsqkU692xZOZXHDVoYyypEm+b3jpiTcc+Cf+myooc+/Ly0z01jqeNHVgJGw==}
     engines: {node: '>=16.0.0'}
 
+  platform@1.3.6:
+    resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
+
   playwright-core@1.64.1:
     resolution: {integrity: sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==}
     engines: {node: '>=20'}
@@ -14658,6 +14870,10 @@ packages:
   pngjs@7.0.0:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
+
+  pocket-tts-onnx@0.1.0:
+    resolution: {integrity: sha512-54bVi/F5oprVyIP86Jw32PobUVdsrOlywZUf5QNNj2UPWDctMTGq7v6QptGPW/Gn3XmKC0SjBhup/lxlGKNSNQ==}
+    engines: {node: '>=20'}
 
   points-on-curve@0.2.0:
     resolution: {integrity: sha512-0mYKnYYe9ZcqMCWhUjItv/oHjvgEsfKvnUTg8sAtnHr3GVy7rGkXCb6d5cSyqrWqL4k81b9CPg3urd+T7aop3A==}
@@ -14804,6 +15020,10 @@ packages:
   prosemirror-view@1.42.3:
     resolution: {integrity: sha512-oTN7EtH+CpwxU9NrwEYWd0UZ4JUx7l048l5A2Xppm4p/60isZYLnth9QVQmC3VRIvdrIWCxwZSd+Uz791G31/w==}
 
+  protobufjs@7.6.6:
+    resolution: {integrity: sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg==}
+    engines: {node: '>=12.0.0'}
+
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
@@ -14873,8 +15093,8 @@ packages:
     peerDependencies:
       react: ^19.3.0
 
-  react-error-boundary@6.1.6:
-    resolution: {integrity: sha512-CDXPnXDGyFIbkwaaJ6u+xgsRmJhSi6YdgUDW1vnyKHfXp1a9pfAlM+ZET2CDu80/A+8iRcmXN0NSY9BCCoWP5A==}
+  react-error-boundary@6.1.7:
+    resolution: {integrity: sha512-S/Z7kh0Sf728dN4+ZM7lUineLs8eaifIeYCqJBpRPqLfazWPLP97b+/Gi+hDiEuvvAiuxW9Blshh1BZQkLOKfA==}
     peerDependencies:
       '@types/react': ^18.0.0 || ^19.0.0
       react: ^18.0.0 || ^19.0.0
@@ -15373,6 +15593,10 @@ packages:
   sf-symbols-typescript@2.2.0:
     resolution: {integrity: sha512-TPbeg0b7ylrswdGCji8FRGFAKuqbpQlLbL8SOle3j1iHSs5Ob5mhvMAxWN2UItOjgALAB5Zp3fmMfj8mbWvXKw==}
     engines: {node: '>=10'}
+
+  sharp@0.34.5:
+    resolution: {integrity: sha512-Ou9I5Ft9WNcCbXrU9cMgPBcCK8LiwLqcbywW3t4oDV37n1pzpuNLsYiAV8eODnjbtQlSDwZ2cUEeQz4E54Hltg==}
+    engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
 
   sharp@0.35.5:
     resolution: {integrity: sha512-Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==}
@@ -16183,11 +16407,11 @@ packages:
   vega-canvas@2.0.0:
     resolution: {integrity: sha512-9x+4TTw/USYST5nx4yN272sy9WcqSRjAR0tkQYZJ4cQIeon7uVsnohvoPQK1JZu7K1QXGUqzj08z0u/UegBVMA==}
 
-  vega-crossfilter@5.1.3:
-    resolution: {integrity: sha512-goGulwrrbmv9mY4Za8HQiiFk7WV1OTyrSVZzrMR0Keeiyzh9cnkxRGF1W2fAhMNA3HSaRaBoxWHGr7H9fvovuQ==}
+  vega-crossfilter@5.1.4:
+    resolution: {integrity: sha512-pLHIrneUWZ4k94/4CaBQ8Dr1NkrQIKFM3ZamimofIfThBoo364CbVp0MPj2FoN4TKUCjFzuMsRak4Fdl1aZ1nw==}
 
-  vega-dataflow@6.1.3:
-    resolution: {integrity: sha512-ac51FLdYT8XAcDaHt3bQtVAR3UFdKfPMQBhjvBMXp69mdeq2ERfM1u9CUyDQAVZJylkIbWEwDnsp72tIwenPUA==}
+  vega-dataflow@6.1.4:
+    resolution: {integrity: sha512-+gfe5iLdLR18LrBt24MOwW4OHLMwtBuN20NQEJ/IX9WTTILqZCHD2NpBgqgHwIc0AKdNxZl/gVEIjZ2W7hQihg==}
 
   vega-embed@7.1.0:
     resolution: {integrity: sha512-ZmEIn5XJrQt7fSh2lwtSdXG/9uf3yIqZnvXFEwBJRppiBgrEWZcZbj6VK3xn8sNTFQ+sQDXW5sl/6kmbAW3s5A==}
@@ -16216,8 +16440,8 @@ packages:
   vega-functions@6.1.3:
     resolution: {integrity: sha512-WOgWVxGg1T1tuICyylIppxXWXWEtl7P81Xnj0vQtoIn11VvQ0mrsBZr1aia4g8Sw0fEH1mUO7Dtj7v3o8BgBmQ==}
 
-  vega-functions@6.2.1:
-    resolution: {integrity: sha512-iANga1f7WQjAPfl87c1e9eXJ7BC2M6iYUb7n+ZwXQr8qjyM+MpvZVhnTcXacfsm0+7SscbXLDbU10Iye/v8XdQ==}
+  vega-functions@6.2.2:
+    resolution: {integrity: sha512-PaiDvSDhpGm3MkMFJC7dS6piepQsPM7L9PVCpv8tSrFjT/CyOb6IVVJ224jzKB7V+JTlcWVD73BMQ+WRWTFTPw==}
 
   vega-geo@5.1.3:
     resolution: {integrity: sha512-UfTVPV+O+7elFyUsw8FLjiDOJkF0VZanC5tHLaSSue5h+xLzG6SDKQ7xEBIQSaTBE8nLSBtHm45Qve0SFjILVQ==}
@@ -16228,8 +16452,8 @@ packages:
   vega-interpreter@2.3.2:
     resolution: {integrity: sha512-JDAoi3taFcCDLujZG84TNNUXdkAZ5WsSHssx8lWVYaxb9Slsjk7v7PtRIYXpSlUwLaKGRBqoJ9KDs36Z0eMEIw==}
 
-  vega-label@2.1.3:
-    resolution: {integrity: sha512-UcaGgrVr2Gb0sUj4j3L5tZuL6GOn7tyauYsfXsS0hURoIbHCfQI4SnRq89vl5ub5DL1SEWaJTKag4GdAm1hcGw==}
+  vega-label@2.1.4:
+    resolution: {integrity: sha512-YIpZtOuW6cEaIBPo3txTRTf2nzSWrri83Ant7xVcQorEyiWOO6vBrfvXrhtNB8CW3CYbgo3eb9uB5C/ZStThZg==}
 
   vega-lite@6.4.3:
     resolution: {integrity: sha512-d/7hPjfz560UERaQuTmGgIVfXAe3g2hJWeC+igDeaGohUdEoNrHLXgR/yTOBT8vV/lIuuKnw+0/xWWblkDwkMQ==}
@@ -16247,8 +16471,8 @@ packages:
   vega-projection@2.1.3:
     resolution: {integrity: sha512-IYGBnT+8a3ZH2bOM48c2qSZAnuPyyYTua/kMeXjwxFKI1/BjzlchQ9QCKxGeBqJGdG2pp9YMW2oS/F1dw/IQXw==}
 
-  vega-regression@2.1.3:
-    resolution: {integrity: sha512-qssCjc6KEV8pUQEEliZSTRv4cuhl5D2MgyfbKnIYbJM7B/lW/vubCPBr8oGzxVEGJd3D5kxEtXJORPipawdVEA==}
+  vega-regression@2.1.4:
+    resolution: {integrity: sha512-6CmQvWvV2DQghGnKwSfmVQPu8s0TVXbz9aO6uOlsRlLdniIrsPm0iMMAhfsQ+Q8FCgBAoLNewzf7/9ib+9Q7cg==}
 
   vega-runtime@7.1.3:
     resolution: {integrity: sha512-27id9NGfnGh0u/NpQMagAmS5wDa7ELKDv1SYysiJp05HOYPuLD9XT3NSblPjZhDhyk1eApzWJAoegUoosJJtkA==}
@@ -16259,8 +16483,8 @@ packages:
   vega-scenegraph@5.2.1:
     resolution: {integrity: sha512-tWolI3s/cjU5g8evEjpxJqgqKQ2IJv1FoPXqvNuviLNdylP1I/h5iF5RY08Cz4jkuP9zircSskFEBsHylD1dgQ==}
 
-  vega-scenegraph@5.3.0:
-    resolution: {integrity: sha512-sJbrDxGhyw8KFgC8NIEPBsZBZaOHAO4YtFcjw71bqIwVy6kIHlzc5I+buvJkEcBKkSTbsIdKRT1jUOHPDbBEKw==}
+  vega-scenegraph@5.3.1:
+    resolution: {integrity: sha512-grmYTpBAM8LKP/Zhspp9atnQ+Uhou03zqn3tnuTnw3rOedCcCEJ/+XC/yr+HjXnOhQA0ikLRv6QukmZXI9M/Ig==}
 
   vega-schema-url-parser@3.0.2:
     resolution: {integrity: sha512-xAnR7KAvNPYewI3O0l5QGdT8Tv0+GCZQjqfP39cW/hbe/b3aYMAQ39vm8O2wfXUHzm04xTe7nolcsx8WQNVLRQ==}
@@ -16268,8 +16492,8 @@ packages:
   vega-selections@6.1.5:
     resolution: {integrity: sha512-evYoCV1wuE0kuiDrKH2dVVweMUuz0pNN7rYTYKBSNDqa7TBjDU4+tbWFm/CgowoaAqjC6Omd+jEZz9lwpgeE3w==}
 
-  vega-statistics@2.0.0:
-    resolution: {integrity: sha512-dGPfDXnBlgXbZF3oxtkb8JfeRXd5TYHx25Z/tIoaa9jWua4Vf/AoW2wwh8J1qmMy8J03/29aowkp1yk4DOPazQ==}
+  vega-statistics@2.0.1:
+    resolution: {integrity: sha512-IMekdTziGYHVwSMb8YAp0bjtBAxe5LhVvOPh0ph+sdLLLrriMXhQHXk8lHg1jsTInmgRZnHFInjdm7XpdYag/Q==}
 
   vega-themes@3.0.0:
     resolution: {integrity: sha512-1iFiI3BNmW9FrsLnDLx0ZKEddsCitRY3XmUAwp6qmp+p+IXyJYc9pfjlVj9E6KXBPfm4cQyU++s0smKNiWzO4g==}
@@ -16280,20 +16504,20 @@ packages:
   vega-time@3.2.1:
     resolution: {integrity: sha512-SXo1klLYPsmBdSj9itYSuFMmCpwnnIvQS8jWFxsCTnyWcPaBQKz0kf2M7DqTysi34KTk+6ws4kqZg11XMWnIYA==}
 
-  vega-time@3.3.0:
-    resolution: {integrity: sha512-bm9uMPrGIPQ52jD3Ltr6gUspogDtO0G8pEzLKvLySX84reeShHTH6jOd9YXwISNfuS4LT+cmPr9Ct6TMgvPMOA==}
+  vega-time@3.3.1:
+    resolution: {integrity: sha512-A7ykrUlPN3LMiBrmA2N05MeM86b++a179t50ScKt+X/9saDf1LKI+Bi3ATOOda0fVEHEunXQ42alNvcXkW/rhw==}
 
   vega-tooltip@1.0.0:
     resolution: {integrity: sha512-P1R0JP29v0qnTuwzCQ0SPJlkjAzr6qeyj+H4VgUFSykHmHc1OBxda//XBaFDl/bZgIscEMvjKSjZpXd84x3aZQ==}
 
-  vega-transforms@5.2.2:
-    resolution: {integrity: sha512-0vlu/36sBbHKw4dN/7BKCUPOzXc2oYObRxGMcROFLk+BwfjE/cqtfuXbLHzOinXtfLOhblmT0Agx+BSYXN8k/Q==}
+  vega-transforms@5.2.3:
+    resolution: {integrity: sha512-FGhuqjcL8gL7ubzfIZk75j7xhHVB3znrj3RTqBtVsS55BDCn9uHDi+9I5z0AZoojpH6GVIjrN/fRnImMZu7AcA==}
 
   vega-typings@2.2.0:
     resolution: {integrity: sha512-pX7LsqgMpzMPOyydg/drYbIjh+mmvLfKtuKr75OpCu/ZYKJ2i8UjSmNlpARYeYGLaXfuNUAM3hMN8NPZPDYiBQ==}
 
-  vega-util@2.1.3:
-    resolution: {integrity: sha512-Znj01Gj5XVUw/U7QvwjMhl+XCGs09UF5KDyMXZz9NtjhoKP04anWjcbA7hqoVH+eEigO92KlTi+Yai6Roo1n0A==}
+  vega-util@2.1.4:
+    resolution: {integrity: sha512-1sbbKeM1gq1o12VbHSLzgQ9VubQgYoWHX5RfhLop2d7vkqhLI3ddVNofK6vudmZHKGM3fMjpjw21URNg93VNvw==}
 
   vega-view-transforms@5.2.2:
     resolution: {integrity: sha512-Zsfqy0AzCStVSEoS2lf416heWQp0lQpg9LxJhqLJVZLpTh9UzcTdxP5hMwN1StrB2gWCk7TEfBgJC9FBBzxiZA==}
@@ -17875,17 +18099,17 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.0
 
-  '@clerk/backend@3.36.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/backend@3.39.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       standardwebhooks: 1.0.0
     transitivePeerDependencies:
       - react
       - react-dom
 
-  '@clerk/clerk-js@6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/clerk-js@6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@stripe/stripe-js': 5.6.0
       '@swc/helpers': 0.5.21
       '@tanstack/query-core': 5.102.8
@@ -17918,11 +18142,11 @@ snapshots:
       '@clerk/electron-passkeys-win32-arm64-msvc': 0.0.3
       '@clerk/electron-passkeys-win32-x64-msvc': 0.0.3
 
-  '@clerk/electron@0.1.25(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/electron@0.1.28(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/clerk-js': 6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/react': 6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/clerk-js': 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/react': 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       electron: 44.10.1(supports-color@8.1.1)
       react: 19.3.0
     optionalDependencies:
@@ -17930,7 +18154,7 @@ snapshots:
       electron-store: 8.2.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@clerk/expo-native-components@1.0.0(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(12503aa6a87574a36af5c410483c6fdb)':
+  '@clerk/expo-native-components@1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)':
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       react: 19.3.0
@@ -17944,18 +18168,18 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  '@clerk/expo@4.18.1(731f11650274cd8f201d3c9cccc07824)':
+  '@clerk/expo@4.18.8(db4f14c0a1a86ace7add475c2f67700a)':
     dependencies:
-      '@clerk/clerk-js': 6.50.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/react': 6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/clerk-js': 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/react': 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       base-64: 1.0.0
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
       react-native-url-polyfill: 4.0.0(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))
     optionalDependencies:
-      '@clerk/expo-native-components': 1.0.0(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(12503aa6a87574a36af5c410483c6fdb)
+      '@clerk/expo-native-components': 1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)
       expo-apple-authentication: 58.0.2(12503aa6a87574a36af5c410483c6fdb)
       expo-application: 58.1.2(861052346dfdd1a6f487b21362f64eab)
       expo-auth-session: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
@@ -17973,13 +18197,21 @@ snapshots:
       - expo-widgets
       - react-native-worklets
 
-  '@clerk/react@6.20.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/mosaic@0.21.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@clerk/shared': 4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@floating-ui/react': 0.27.20(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@clerk/shared@4.53.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@clerk/react@6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      '@clerk/mosaic': 0.21.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@clerk/shared': 4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react: 19.3.0
+      react-dom: 19.3.0(react@19.3.0)
+
+  '@clerk/shared@4.53.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@tanstack/query-core': 5.102.8
       dequal: 2.0.3
@@ -18018,14 +18250,14 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
 
   '@codemirror/commands@6.11.2':
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
 
   '@codemirror/lang-angular@0.1.4':
@@ -18056,7 +18288,7 @@ snapshots:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
       '@lezer/common': 1.5.7
-      '@lezer/go': 1.0.2
+      '@lezer/go': 1.0.3
 
   '@codemirror/lang-html@6.4.12':
     dependencies:
@@ -18065,15 +18297,15 @@ snapshots:
       '@codemirror/lang-javascript': 6.2.5
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
       '@lezer/css': 1.3.9
-      '@lezer/html': 1.3.13
+      '@lezer/html': 1.3.14
 
-  '@codemirror/lang-java@6.0.2':
+  '@codemirror/lang-java@6.0.3':
     dependencies:
       '@codemirror/language': 6.13.1
-      '@lezer/java': 1.2.2
+      '@lezer/java': 1.2.4
 
   '@codemirror/lang-javascript@6.2.5':
     dependencies:
@@ -18081,9 +18313,9 @@ snapshots:
       '@codemirror/language': 6.13.1
       '@codemirror/lint': 6.9.8
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
-      '@lezer/javascript': 1.5.7
+      '@lezer/javascript': 1.5.8
 
   '@codemirror/lang-jinja@6.0.1':
     dependencies:
@@ -18091,7 +18323,7 @@ snapshots:
       '@codemirror/lang-html': 6.4.12
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
@@ -18115,7 +18347,7 @@ snapshots:
       '@codemirror/lang-html': 6.4.12
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
@@ -18126,7 +18358,7 @@ snapshots:
       '@codemirror/lang-html': 6.4.12
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
       '@lezer/markdown': 1.8.3
 
@@ -18144,7 +18376,7 @@ snapshots:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
       '@lezer/common': 1.5.7
-      '@lezer/python': 1.1.21
+      '@lezer/python': 1.1.22
 
   '@codemirror/lang-rust@6.0.2':
     dependencies:
@@ -18189,9 +18421,9 @@ snapshots:
       '@codemirror/autocomplete': 6.20.4
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
-      '@lezer/xml': 1.0.6
+      '@lezer/xml': 1.0.7
 
   '@codemirror/lang-yaml@6.1.3':
     dependencies:
@@ -18210,7 +18442,7 @@ snapshots:
       '@codemirror/lang-css': 6.3.1
       '@codemirror/lang-go': 6.0.1
       '@codemirror/lang-html': 6.4.12
-      '@codemirror/lang-java': 6.0.2
+      '@codemirror/lang-java': 6.0.3
       '@codemirror/lang-javascript': 6.2.5
       '@codemirror/lang-jinja': 6.0.1
       '@codemirror/lang-json': 6.0.2
@@ -18233,7 +18465,7 @@ snapshots:
     dependencies:
       '@codemirror/state': 6.7.6
       '@codemirror/streamparser': 6.0.0
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
@@ -18246,7 +18478,7 @@ snapshots:
   '@codemirror/lint@6.9.8':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.2
+      '@codemirror/view': 6.44.3
       crelt: 1.0.7
 
   '@codemirror/state@6.7.6':
@@ -18255,7 +18487,7 @@ snapshots:
 
   '@codemirror/streamparser@6.0.0': {}
 
-  '@codemirror/view@6.44.2':
+  '@codemirror/view@6.44.3':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -19595,6 +19827,14 @@ snapshots:
     dependencies:
       hono: 4.13.17
 
+  '@huggingface/jinja@0.5.13': {}
+
+  '@huggingface/transformers@3.8.1':
+    dependencies:
+      '@huggingface/jinja': 0.5.13
+      onnxruntime-web: 1.22.0-dev.20250409-89f8206ba4
+      sharp: 0.34.5
+
   '@iarna/toml@2.2.5': {}
 
   '@iconify-json/lucide@1.2.163':
@@ -19611,9 +19851,19 @@ snapshots:
 
   '@img/colour@1.1.0': {}
 
+  '@img/sharp-darwin-arm64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-darwin-arm64': 1.2.4
+    optional: true
+
   '@img/sharp-darwin-arm64@0.35.5':
     optionalDependencies:
       '@img/sharp-libvips-darwin-arm64': 1.3.4
+    optional: true
+
+  '@img/sharp-darwin-x64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-darwin-x64': 1.2.4
     optional: true
 
   '@img/sharp-darwin-x64@0.35.5':
@@ -19626,34 +19876,69 @@ snapshots:
       '@img/sharp-wasm32': 0.35.5
     optional: true
 
+  '@img/sharp-libvips-darwin-arm64@1.2.4':
+    optional: true
+
   '@img/sharp-libvips-darwin-arm64@1.3.4':
+    optional: true
+
+  '@img/sharp-libvips-darwin-x64@1.2.4':
     optional: true
 
   '@img/sharp-libvips-darwin-x64@1.3.4':
     optional: true
 
+  '@img/sharp-libvips-linux-arm64@1.2.4':
+    optional: true
+
   '@img/sharp-libvips-linux-arm64@1.3.4':
+    optional: true
+
+  '@img/sharp-libvips-linux-arm@1.2.4':
     optional: true
 
   '@img/sharp-libvips-linux-arm@1.3.4':
     optional: true
 
+  '@img/sharp-libvips-linux-ppc64@1.2.4':
+    optional: true
+
   '@img/sharp-libvips-linux-ppc64@1.3.4':
+    optional: true
+
+  '@img/sharp-libvips-linux-riscv64@1.2.4':
     optional: true
 
   '@img/sharp-libvips-linux-riscv64@1.3.4':
     optional: true
 
+  '@img/sharp-libvips-linux-s390x@1.2.4':
+    optional: true
+
   '@img/sharp-libvips-linux-s390x@1.3.4':
+    optional: true
+
+  '@img/sharp-libvips-linux-x64@1.2.4':
     optional: true
 
   '@img/sharp-libvips-linux-x64@1.3.4':
     optional: true
 
+  '@img/sharp-libvips-linuxmusl-arm64@1.2.4':
+    optional: true
+
   '@img/sharp-libvips-linuxmusl-arm64@1.3.4':
     optional: true
 
+  '@img/sharp-libvips-linuxmusl-x64@1.2.4':
+    optional: true
+
   '@img/sharp-libvips-linuxmusl-x64@1.3.4':
+    optional: true
+
+  '@img/sharp-linux-arm64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linux-arm64': 1.2.4
     optional: true
 
   '@img/sharp-linux-arm64@0.35.5':
@@ -19661,9 +19946,19 @@ snapshots:
       '@img/sharp-libvips-linux-arm64': 1.3.4
     optional: true
 
+  '@img/sharp-linux-arm@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linux-arm': 1.2.4
+    optional: true
+
   '@img/sharp-linux-arm@0.35.5':
     optionalDependencies:
       '@img/sharp-libvips-linux-arm': 1.3.4
+    optional: true
+
+  '@img/sharp-linux-ppc64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linux-ppc64': 1.2.4
     optional: true
 
   '@img/sharp-linux-ppc64@0.35.5':
@@ -19671,9 +19966,19 @@ snapshots:
       '@img/sharp-libvips-linux-ppc64': 1.3.4
     optional: true
 
+  '@img/sharp-linux-riscv64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linux-riscv64': 1.2.4
+    optional: true
+
   '@img/sharp-linux-riscv64@0.35.5':
     optionalDependencies:
       '@img/sharp-libvips-linux-riscv64': 1.3.4
+    optional: true
+
+  '@img/sharp-linux-s390x@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linux-s390x': 1.2.4
     optional: true
 
   '@img/sharp-linux-s390x@0.35.5':
@@ -19681,9 +19986,19 @@ snapshots:
       '@img/sharp-libvips-linux-s390x': 1.3.4
     optional: true
 
+  '@img/sharp-linux-x64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linux-x64': 1.2.4
+    optional: true
+
   '@img/sharp-linux-x64@0.35.5':
     optionalDependencies:
       '@img/sharp-libvips-linux-x64': 1.3.4
+    optional: true
+
+  '@img/sharp-linuxmusl-arm64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linuxmusl-arm64': 1.2.4
     optional: true
 
   '@img/sharp-linuxmusl-arm64@0.35.5':
@@ -19691,9 +20006,19 @@ snapshots:
       '@img/sharp-libvips-linuxmusl-arm64': 1.3.4
     optional: true
 
+  '@img/sharp-linuxmusl-x64@0.34.5':
+    optionalDependencies:
+      '@img/sharp-libvips-linuxmusl-x64': 1.2.4
+    optional: true
+
   '@img/sharp-linuxmusl-x64@0.35.5':
     optionalDependencies:
       '@img/sharp-libvips-linuxmusl-x64': 1.3.4
+    optional: true
+
+  '@img/sharp-wasm32@0.34.5':
+    dependencies:
+      '@emnapi/runtime': 1.11.3
     optional: true
 
   '@img/sharp-wasm32@0.35.5':
@@ -19706,10 +20031,19 @@ snapshots:
       '@img/sharp-wasm32': 0.35.5
     optional: true
 
+  '@img/sharp-win32-arm64@0.34.5':
+    optional: true
+
   '@img/sharp-win32-arm64@0.35.5':
     optional: true
 
+  '@img/sharp-win32-ia32@0.34.5':
+    optional: true
+
   '@img/sharp-win32-ia32@0.35.5':
+    optional: true
+
+  '@img/sharp-win32-x64@0.34.5':
     optional: true
 
   '@img/sharp-win32-x64@0.35.5':
@@ -19869,7 +20203,7 @@ snapshots:
   '@lexical/extension@0.41.0':
     dependencies:
       '@lexical/utils': 0.41.0
-      '@preact/signals-core': 1.14.5
+      '@preact/signals-core': 1.15.0
       lexical: 0.41.0
 
   '@lexical/hashtag@0.41.0':
@@ -19956,7 +20290,7 @@ snapshots:
       lexical: 0.41.0
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
-      react-error-boundary: 6.1.6(@types/react@19.3.0)(react@19.3.0)
+      react-error-boundary: 6.1.7(@types/react@19.3.0)(react@19.3.0)
     transitivePeerDependencies:
       - '@types/react'
       - yjs
@@ -20010,7 +20344,7 @@ snapshots:
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
 
-  '@lezer/go@1.0.2':
+  '@lezer/go@1.0.3':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
@@ -20020,19 +20354,19 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.7
 
-  '@lezer/html@1.3.13':
+  '@lezer/html@1.3.14':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
 
-  '@lezer/java@1.2.2':
+  '@lezer/java@1.2.4':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
 
-  '@lezer/javascript@1.5.7':
+  '@lezer/javascript@1.5.8':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
@@ -20059,7 +20393,7 @@ snapshots:
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
 
-  '@lezer/python@1.1.21':
+  '@lezer/python@1.1.22':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
@@ -20077,7 +20411,7 @@ snapshots:
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.13
 
-  '@lezer/xml@1.0.6':
+  '@lezer/xml@1.0.7':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
@@ -21263,7 +21597,27 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@preact/signals-core@1.14.5': {}
+  '@preact/signals-core@1.15.0': {}
+
+  '@protobufjs/aspromise@1.1.2': {}
+
+  '@protobufjs/base64@1.1.2': {}
+
+  '@protobufjs/codegen@2.0.5': {}
+
+  '@protobufjs/eventemitter@1.1.1': {}
+
+  '@protobufjs/fetch@1.1.1':
+    dependencies:
+      '@protobufjs/aspromise': 1.1.2
+
+  '@protobufjs/float@1.0.2': {}
+
+  '@protobufjs/path@1.1.2': {}
+
+  '@protobufjs/pool@1.1.0': {}
+
+  '@protobufjs/utf8@1.1.2': {}
 
   '@puppeteer/browsers@3.2.6(yauzl@3.4.0)':
     dependencies:
@@ -25019,6 +25373,8 @@ snapshots:
 
   eslint-visitor-keys@5.0.1: {}
 
+  espeak-ng@1.0.2: {}
+
   esprima@4.0.1: {}
 
   estree-util-is-identifier-name@3.0.0: {}
@@ -25944,7 +26300,7 @@ snapshots:
       merge2: 1.4.1
       micromatch: 4.0.8
 
-  fast-json-patch@3.1.2: {}
+  fast-json-patch@3.1.3: {}
 
   fast-json-stable-stringify@2.1.0: {}
 
@@ -26078,6 +26434,8 @@ snapshots:
   find-up@3.0.0:
     dependencies:
       locate-path: 3.0.0
+
+  flatbuffers@25.9.23: {}
 
   flatted@3.4.4: {}
 
@@ -26440,6 +26798,8 @@ snapshots:
       - '@babel/core'
       - supports-color
       - svelte
+
+  guid-typescript@1.0.9: {}
 
   h3@1.15.11:
     dependencies:
@@ -27028,6 +27388,11 @@ snapshots:
       '@koromix/koffi-win32-ia32': 3.3.6
       '@koromix/koffi-win32-x64': 3.3.6
 
+  kokoro-js@1.2.1:
+    dependencies:
+      '@huggingface/transformers': 3.8.1
+      phonemizer: 1.2.1
+
   lan-network@0.2.1: {}
 
   launch-editor@2.14.2:
@@ -27047,7 +27412,7 @@ snapshots:
 
   lexical@0.41.0: {}
 
-  lib0@0.2.120:
+  lib0@0.2.121:
     dependencies:
       isomorphic.js: 0.2.5
 
@@ -27139,6 +27504,8 @@ snapshots:
       yoctocolors: 2.1.2
 
   long@4.0.0: {}
+
+  long@5.3.2: {}
 
   longest-streak@3.1.0: {}
 
@@ -28133,8 +28500,8 @@ snapshots:
       nitro-hermes: 0.4.0
       nitro-networking: 0.4.0
       nitro-ui-core: 0.4.0
-      nitro-ui-dev: 0.4.0(patch_hash=b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5)
-      nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+      nitro-ui-dev: 0.4.0(patch_hash=921373a06c4806ba57b1ef7a11a4d396a7caaacf2e5bdeab30af162aa57d807c)
+      nitro-ui-renderer: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
       nitro-ui-runtime: 0.4.0
       oxc-transform-react: 0.156.0
       oxc-walker: 1.1.1(@oxc-project/types@0.160.0)(oxc-parser@0.159.0)(rolldown@1.3.4)
@@ -28178,12 +28545,12 @@ snapshots:
       nitro-networking: 0.4.0
       nitro-ui-bundler: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-core: 0.4.0
-      nitro-ui-dev: 0.4.0(patch_hash=b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5)
+      nitro-ui-dev: 0.4.0(patch_hash=921373a06c4806ba57b1ef7a11a4d396a7caaacf2e5bdeab30af162aa57d807c)
       nitro-ui-harness: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-layout: 0.4.0
       nitro-ui-layout-starlight: 0.4.0
-      nitro-ui-navigation: 0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0)
-      nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+      nitro-ui-navigation: 0.4.0(patch_hash=a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
       nitro-ui-runtime: 0.4.0
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       zod: 4.6.7
@@ -28220,14 +28587,14 @@ snapshots:
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
 
-  nitro-ui-dev@0.4.0(patch_hash=b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5):
+  nitro-ui-dev@0.4.0(patch_hash=921373a06c4806ba57b1ef7a11a4d396a7caaacf2e5bdeab30af162aa57d807c):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
 
   nitro-ui-glass@0.4.0(@types/react@19.3.0):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'
@@ -28237,8 +28604,8 @@ snapshots:
       nitro-networking: 0.4.0
       nitro-ui-bundler: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-core: 0.4.0
-      nitro-ui-dev: 0.4.0(patch_hash=b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5)
-      nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+      nitro-ui-dev: 0.4.0(patch_hash=921373a06c4806ba57b1ef7a11a4d396a7caaacf2e5bdeab30af162aa57d807c)
+      nitro-ui-renderer: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
       nitro-ui-runtime: 0.4.0
       react: 19.3.0
       rolldown: 1.3.4
@@ -28278,18 +28645,18 @@ snapshots:
 
   nitro-ui-layout@0.4.0: {}
 
-  nitro-ui-navigation@0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0):
+  nitro-ui-navigation@0.4.0(patch_hash=a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
       react: 19.3.0
       sf-symbols-typescript: 2.2.0
     transitivePeerDependencies:
       - '@types/react'
 
-  nitro-ui-renderer@0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0):
+  nitro-ui-renderer@0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0):
     dependencies:
       '@types/react-reconciler': 0.34.1(@types/react@19.3.0)
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -28532,6 +28899,8 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
+  onnxruntime-common@1.22.0-dev.20250409-89f8206ba4: {}
+
   onnxruntime-common@1.31.1: {}
 
   onnxruntime-node@1.31.1:
@@ -28539,6 +28908,24 @@ snapshots:
       adm-zip: 0.6.1
       global-agent: 4.1.8
       onnxruntime-common: 1.31.1
+
+  onnxruntime-web@1.22.0-dev.20250409-89f8206ba4:
+    dependencies:
+      flatbuffers: 25.9.23
+      guid-typescript: 1.0.9
+      long: 5.3.2
+      onnxruntime-common: 1.22.0-dev.20250409-89f8206ba4
+      platform: 1.3.6
+      protobufjs: 7.6.6
+
+  onnxruntime-web@1.31.1:
+    dependencies:
+      flatbuffers: 25.9.23
+      guid-typescript: 1.0.9
+      long: 5.3.2
+      onnxruntime-common: 1.31.1
+      platform: 1.3.6
+      protobufjs: 7.6.6
 
   open@10.2.0:
     dependencies:
@@ -28991,6 +29378,10 @@ snapshots:
     dependencies:
       split2: 4.2.0
 
+  phonemizer@1.2.1: {}
+
+  phonon-tts@0.8.1: {}
+
   piccolore@0.1.3: {}
 
   picocolors@1.1.1: {}
@@ -29056,6 +29447,8 @@ snapshots:
       pvutils: 1.1.5
       tslib: 2.8.1
 
+  platform@1.3.6: {}
+
   playwright-core@1.64.1: {}
 
   playwright@1.64.1:
@@ -29079,6 +29472,13 @@ snapshots:
   pngjs@3.4.0: {}
 
   pngjs@7.0.0: {}
+
+  pocket-tts-onnx@0.1.0:
+    dependencies:
+      espeak-ng: 1.0.2
+      onnxruntime-web: 1.31.1
+    optionalDependencies:
+      onnxruntime-node: 1.31.1
 
   points-on-curve@0.2.0: {}
 
@@ -29252,6 +29652,20 @@ snapshots:
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.1
 
+  protobufjs@7.6.6:
+    dependencies:
+      '@protobufjs/aspromise': 1.1.2
+      '@protobufjs/base64': 1.1.2
+      '@protobufjs/codegen': 2.0.5
+      '@protobufjs/eventemitter': 1.1.1
+      '@protobufjs/fetch': 1.1.1
+      '@protobufjs/float': 1.0.2
+      '@protobufjs/path': 1.1.2
+      '@protobufjs/pool': 1.1.0
+      '@protobufjs/utf8': 1.1.2
+      '@types/node': 24.12.4
+      long: 5.3.2
+
   proxy-addr@2.0.8:
     dependencies:
       forwarded: 0.2.0
@@ -29317,7 +29731,7 @@ snapshots:
       react: 19.3.0
       scheduler: 0.28.0
 
-  react-error-boundary@6.1.6(@types/react@19.3.0)(react@19.3.0):
+  react-error-boundary@6.1.7(@types/react@19.3.0)(react@19.3.0):
     dependencies:
       react: 19.3.0
     optionalDependencies:
@@ -29996,6 +30410,37 @@ snapshots:
   setprototypeof@1.2.0: {}
 
   sf-symbols-typescript@2.2.0: {}
+
+  sharp@0.34.5:
+    dependencies:
+      '@img/colour': 1.1.0
+      detect-libc: 2.1.2
+      semver: 7.8.5
+    optionalDependencies:
+      '@img/sharp-darwin-arm64': 0.34.5
+      '@img/sharp-darwin-x64': 0.34.5
+      '@img/sharp-libvips-darwin-arm64': 1.2.4
+      '@img/sharp-libvips-darwin-x64': 1.2.4
+      '@img/sharp-libvips-linux-arm': 1.2.4
+      '@img/sharp-libvips-linux-arm64': 1.2.4
+      '@img/sharp-libvips-linux-ppc64': 1.2.4
+      '@img/sharp-libvips-linux-riscv64': 1.2.4
+      '@img/sharp-libvips-linux-s390x': 1.2.4
+      '@img/sharp-libvips-linux-x64': 1.2.4
+      '@img/sharp-libvips-linuxmusl-arm64': 1.2.4
+      '@img/sharp-libvips-linuxmusl-x64': 1.2.4
+      '@img/sharp-linux-arm': 0.34.5
+      '@img/sharp-linux-arm64': 0.34.5
+      '@img/sharp-linux-ppc64': 0.34.5
+      '@img/sharp-linux-riscv64': 0.34.5
+      '@img/sharp-linux-s390x': 0.34.5
+      '@img/sharp-linux-x64': 0.34.5
+      '@img/sharp-linuxmusl-arm64': 0.34.5
+      '@img/sharp-linuxmusl-x64': 0.34.5
+      '@img/sharp-wasm32': 0.34.5
+      '@img/sharp-win32-arm64': 0.34.5
+      '@img/sharp-win32-ia32': 0.34.5
+      '@img/sharp-win32-x64': 0.34.5
 
   sharp@0.35.5(@types/node@24.12.4):
     dependencies:
@@ -30803,21 +31248,21 @@ snapshots:
 
   vega-canvas@2.0.0: {}
 
-  vega-crossfilter@5.1.3:
+  vega-crossfilter@5.1.4:
     dependencies:
       d3-array: 3.2.5
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-util: 2.1.4
 
-  vega-dataflow@6.1.3:
+  vega-dataflow@6.1.4:
     dependencies:
       vega-format: 2.1.3
       vega-loader: 5.1.3
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-embed@7.1.0(vega-lite@6.4.3(vega@6.3.1))(vega@6.3.1):
     dependencies:
-      fast-json-patch: 3.1.2
+      fast-json-patch: 3.1.3
       json-stringify-pretty-compact: 4.0.0
       semver: 7.8.5
       tslib: 2.8.1
@@ -30832,64 +31277,64 @@ snapshots:
     dependencies:
       d3-array: 3.2.5
       d3-interpolate: 3.0.2
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-event-selector@4.0.0: {}
 
   vega-expression@6.1.0:
     dependencies:
       '@types/estree': 1.0.9
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-expression@6.2.2:
     dependencies:
       '@types/estree': 1.0.9
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-force@5.1.3:
     dependencies:
       d3-force: 3.0.1
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-util: 2.1.4
 
   vega-format@2.1.3:
     dependencies:
       d3-array: 3.2.5
       d3-format: 3.1.3
       d3-time-format: 4.1.1
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-time: 3.3.1
+      vega-util: 2.1.4
 
   vega-functions@6.1.3:
     dependencies:
       d3-array: 3.2.5
       d3-color: 3.1.1
       d3-geo: 3.1.2
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-expression: 6.2.2
       vega-scale: 8.1.3
       vega-scenegraph: 5.2.1
       vega-selections: 6.1.5
-      vega-statistics: 2.0.0
+      vega-statistics: 2.0.1
       vega-time: 3.2.1
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-functions@6.2.1:
+  vega-functions@6.2.2:
     dependencies:
       d3-array: 3.2.5
       d3-color: 3.1.1
       d3-ease: 3.0.2
       d3-geo: 3.1.2
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-expression: 6.2.2
       vega-scale: 8.1.3
-      vega-scenegraph: 5.3.0
+      vega-scenegraph: 5.3.1
       vega-selections: 6.1.5
-      vega-statistics: 2.0.0
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-statistics: 2.0.1
+      vega-time: 3.3.1
+      vega-util: 2.1.4
 
   vega-geo@5.1.3:
     dependencies:
@@ -30897,27 +31342,27 @@ snapshots:
       d3-color: 3.1.1
       d3-geo: 3.1.2
       vega-canvas: 2.0.0
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-projection: 2.1.3
-      vega-statistics: 2.0.0
-      vega-util: 2.1.3
+      vega-statistics: 2.0.1
+      vega-util: 2.1.4
 
   vega-hierarchy@5.1.3:
     dependencies:
       d3-hierarchy: 3.1.3
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-util: 2.1.4
 
   vega-interpreter@2.3.2:
     dependencies:
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-label@2.1.3:
+  vega-label@2.1.4:
     dependencies:
       vega-canvas: 2.0.0
-      vega-dataflow: 6.1.3
-      vega-scenegraph: 5.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-scenegraph: 5.3.1
+      vega-util: 2.1.4
 
   vega-lite@6.4.3(vega@6.3.1):
     dependencies:
@@ -30926,7 +31371,7 @@ snapshots:
       vega: 6.3.1
       vega-event-selector: 4.0.0
       vega-expression: 6.1.0
-      vega-util: 2.1.3
+      vega-util: 2.1.4
       yargs: 18.0.0
 
   vega-loader@5.1.3:
@@ -30934,15 +31379,15 @@ snapshots:
       d3-dsv: 3.0.2
       topojson-client: 3.1.0
       vega-format: 2.1.3
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-parser@7.1.3:
     dependencies:
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-event-selector: 4.0.0
-      vega-functions: 6.2.1
+      vega-functions: 6.2.2
       vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-projection@2.1.3:
     dependencies:
@@ -30950,17 +31395,17 @@ snapshots:
       d3-geo-projection: 4.0.1
       vega-scale: 8.1.3
 
-  vega-regression@2.1.3:
+  vega-regression@2.1.4:
     dependencies:
       d3-array: 3.2.5
-      vega-dataflow: 6.1.3
-      vega-statistics: 2.0.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-statistics: 2.0.1
+      vega-util: 2.1.4
 
   vega-runtime@7.1.3:
     dependencies:
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-util: 2.1.4
 
   vega-scale@8.1.3:
     dependencies:
@@ -30968,8 +31413,8 @@ snapshots:
       d3-interpolate: 3.0.2
       d3-scale: 4.0.3
       d3-scale-chromatic: 3.1.1
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-time: 3.3.1
+      vega-util: 2.1.4
 
   vega-scenegraph@5.2.1:
     dependencies:
@@ -30978,16 +31423,16 @@ snapshots:
       vega-canvas: 2.0.0
       vega-loader: 5.1.3
       vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-scenegraph@5.3.0:
+  vega-scenegraph@5.3.1:
     dependencies:
       d3-path: 3.1.1
       d3-shape: 3.2.1
       vega-canvas: 2.0.0
       vega-loader: 5.1.3
       vega-scale: 8.1.3
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-schema-url-parser@3.0.2: {}
 
@@ -30995,9 +31440,9 @@ snapshots:
     dependencies:
       d3-array: 3.2.4
       vega-expression: 6.2.2
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-statistics@2.0.0:
+  vega-statistics@2.0.1:
     dependencies:
       d3-array: 3.2.5
 
@@ -31010,70 +31455,70 @@ snapshots:
     dependencies:
       d3-array: 3.2.5
       d3-time: 3.1.1
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-time@3.3.0:
+  vega-time@3.3.1:
     dependencies:
       d3-array: 3.2.5
       d3-time: 3.1.1
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-tooltip@1.0.0:
     dependencies:
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-transforms@5.2.2:
+  vega-transforms@5.2.3:
     dependencies:
       d3-array: 3.2.5
-      vega-dataflow: 6.1.3
-      vega-statistics: 2.0.0
-      vega-time: 3.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-statistics: 2.0.1
+      vega-time: 3.3.1
+      vega-util: 2.1.4
 
   vega-typings@2.2.0:
     dependencies:
       '@types/geojson': 7946.0.16
       vega-event-selector: 4.0.0
       vega-expression: 6.2.2
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
-  vega-util@2.1.3: {}
+  vega-util@2.1.4: {}
 
   vega-view-transforms@5.2.2:
     dependencies:
-      vega-dataflow: 6.1.3
-      vega-scenegraph: 5.3.0
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-scenegraph: 5.3.1
+      vega-util: 2.1.4
 
   vega-view@6.1.2:
     dependencies:
       d3-array: 3.2.5
       d3-timer: 3.0.2
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-format: 2.1.3
       vega-functions: 6.1.3
       vega-runtime: 7.1.3
       vega-scenegraph: 5.2.1
-      vega-util: 2.1.3
+      vega-util: 2.1.4
 
   vega-voronoi@5.1.3:
     dependencies:
       d3-delaunay: 6.0.6
-      vega-dataflow: 6.1.3
-      vega-util: 2.1.3
+      vega-dataflow: 6.1.4
+      vega-util: 2.1.4
 
   vega-wordcloud@5.1.3:
     dependencies:
       vega-canvas: 2.0.0
-      vega-dataflow: 6.1.3
+      vega-dataflow: 6.1.4
       vega-scale: 8.1.3
-      vega-statistics: 2.0.0
-      vega-util: 2.1.3
+      vega-statistics: 2.0.1
+      vega-util: 2.1.4
 
   vega@6.3.1:
     dependencies:
-      vega-crossfilter: 5.1.3
-      vega-dataflow: 6.1.3
+      vega-crossfilter: 5.1.4
+      vega-dataflow: 6.1.4
       vega-encode: 5.2.2
       vega-event-selector: 4.0.0
       vega-expression: 6.2.2
@@ -31082,19 +31527,19 @@ snapshots:
       vega-functions: 6.1.3
       vega-geo: 5.1.3
       vega-hierarchy: 5.1.3
-      vega-label: 2.1.3
+      vega-label: 2.1.4
       vega-loader: 5.1.3
       vega-parser: 7.1.3
       vega-projection: 2.1.3
-      vega-regression: 2.1.3
+      vega-regression: 2.1.4
       vega-runtime: 7.1.3
       vega-scale: 8.1.3
       vega-scenegraph: 5.2.1
-      vega-statistics: 2.0.0
+      vega-statistics: 2.0.1
       vega-time: 3.2.1
-      vega-transforms: 5.2.2
+      vega-transforms: 5.2.3
       vega-typings: 2.2.0
-      vega-util: 2.1.3
+      vega-util: 2.1.4
       vega-view: 6.1.2
       vega-view-transforms: 5.2.2
       vega-voronoi: 5.1.3
@@ -31556,7 +32001,7 @@ snapshots:
 
   yjs@13.6.33:
     dependencies:
-      lib0: 0.2.120
+      lib0: 0.2.121
 
   yocto-queue@0.1.0: {}
 

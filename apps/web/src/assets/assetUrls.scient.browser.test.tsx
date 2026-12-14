@@ -12,6 +12,9 @@ vi.mock("~/state/session", () => ({
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
+vi.mock("~/state/presentation", () => ({
+  environmentPresentations: { connectionPhaseAtom: vi.fn() },
+}));
 vi.mock("~/state/assets", () => ({
   assetEnvironment: { createUrl: vi.fn(() => ({})) },
 }));

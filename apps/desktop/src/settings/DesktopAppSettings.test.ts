@@ -274,6 +274,7 @@ describe("DesktopSettings", () => {
           // SCIENT-FORK:START scient-desktop-settings
           voiceSelectedModelId: null,
           keepRunningInBackground: null,
+          automaticUpdates: true,
           // SCIENT-FORK:END scient-desktop-settings
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -312,6 +313,7 @@ describe("DesktopSettings", () => {
           // SCIENT-FORK:START scient-desktop-settings
           voiceSelectedModelId: null,
           keepRunningInBackground: null,
+          automaticUpdates: true,
           // SCIENT-FORK:END scient-desktop-settings
         } satisfies DesktopAppSettings.DesktopSettings);
       }),

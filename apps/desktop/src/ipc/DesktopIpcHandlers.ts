@@ -31,6 +31,11 @@ import {
 } from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Quit reads this computer's running work when the person quits.
+import {
+  installAutomaticUpdates,
+  getAutomaticUpdates,
+  setAutomaticUpdates,
+} from "../scient/automaticUpdates/controller.ts";
 import { installRunningWorkReader, setRunningWork } from "../scient/quitGuard/quitGuard.ts";
 // SCIENT-FORK:END
 
@@ -156,6 +161,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:START — replaces upstream's installNotificationBadge(): one owner for the app icon.
   yield* installUnreadAnswerBadge();
   yield* installRunningWorkReader;
+  yield* ipc.handleSync(getAutomaticUpdates);
+  yield* ipc.handle(setAutomaticUpdates);
+  yield* installAutomaticUpdates;
   yield* ipc.handle(setRunningWork);
   // SCIENT-FORK:END
   yield* PreviewIpc.installPreviewEventForwarding();

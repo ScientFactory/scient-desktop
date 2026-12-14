@@ -750,7 +750,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread groups"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta group related threads sidebar machines")],
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
   },
   {
     id: "boring-sidebar-multiline",
@@ -870,8 +874,23 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
   {
+    id: "podcast-narration-model",
+    title: msg("Narrate with"),
+    to: "/settings/transcription",
+    searchTerms: [msg("podcast narration text to speech TTS voice Phonon Grok audio")],
+  },
+  {
+    id: "recording-transcription-engine",
+    title: msg("Recording engine"),
+    to: "/settings/transcription",
+    environmentOnly: true,
+    searchTerms: [
+      msg("recordings default engine language lecture meeting audio transcript speech to text"),
+    ],
+  },
+  {
     id: "voice-transcription-destination",
-    title: msg("Transcribe with"),
+    title: msg("Dictate with"),
     to: "/settings/transcription",
     searchTerms: [
       msg(
@@ -948,6 +967,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Cleanup"),
       msg("speech transcription polish clean provider prompt post-processing"),
+    ],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/transcription",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
   },
   {
@@ -1330,6 +1357,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("about check for updates download install upgrade release")],
   },
   {
+    // SCIENT-FORK:START — local automatic installation.
+    id: "automatic-updates",
+    title: msg("Automatically install updates"),
+    to: "/settings/about",
+    desktopOnly: true,
+  },
+  // SCIENT-FORK:END
+  {
     id: "update-track",
     title: msg("Update track"),
     to: "/settings/about",
@@ -1500,8 +1535,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "voice-models",
-    title: msg("Voice models"),
+    title: msg("Speech models"),
     to: "/settings/transcription",
+    searchTerms: [msg("voice models download install dictation podcast narration voices Phonon")],
     desktopOnly: true,
   },
   {
@@ -1668,8 +1704,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     // SCIENT-FORK:START — Scient Accounts: browser profile search follows its owner.
     to: "/settings/accounts",
     targetId: "accounts-browser-profiles",
+    searchTerms: [msg("Browsing"), msg("Chrome tabs sharing")],
     // SCIENT-FORK:END
-    searchTerms: [msg("Browsing")],
   },
   {
     id: "browser-default-profile",
@@ -2247,6 +2283,8 @@ export function settingsForThisPlatform(
   const transcriptionTargets = new Set([
     "voice-models",
     "voice-transcription-destination",
+    "podcast-narration-model",
+    "recording-transcription-engine",
     "voice-microphone",
     "dictation-shortcut-mode",
     "speech-models",

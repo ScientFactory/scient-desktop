@@ -8,6 +8,7 @@ import {
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
 } from "./components/chat/composerDraftHistoryCache";
+import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
   ResponseContextRecord,
@@ -149,15 +150,15 @@ const composerCrossWindowSync =
   });
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   composerCrossWindowSync.storage,
-  (value) =>
+  ({ state, version }) =>
     JSON.stringify({
       state:
-        "capturedState" in value.state
-          ? composerCrossWindowSync.mergeForWrite(
-              partializeComposerDraftStoreState(value.state.capturedState),
+        "capturedState" in state
+          ? composerCrossWindowSync.mergeForWrite((baseline, stored) =>
+              partializeComposerDraftStoreState(state.capturedState, baseline, stored),
             )
-          : value.state,
-      version: value.version,
+          : state,
+      version,
     }),
   COMPOSER_PERSIST_DEBOUNCE_MS,
 );
@@ -402,6 +403,7 @@ export interface ComposerThreadDraftState {
   files: ComposerFileAttachment[];
   nonPersistedImageIds: string[];
   persistedAttachments: PersistedComposerImageAttachment[];
+  movedFromDraftKey?: string;
   terminalContexts: TerminalContextDraft[];
   previewAnnotations: PreviewAnnotationPayload[];
   reviewComments: ReviewCommentContext[];
@@ -535,6 +537,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      preservePreviousDraft?: boolean;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -1261,9 +1264,27 @@ export function deriveEffectiveComposerModelState(input: {
   settings: UnifiedSettings;
 }): EffectiveComposerModelState {
   const draft = draftModelSelectionApplies(input.draft, input.threadStarted) ? input.draft : null;
+  const { requestedInstanceId, selectedInstanceId } = input;
+  const instanceSelection = selectedInstanceId
+    ? draft?.modelSelectionByProvider?.[selectedInstanceId]
+    : undefined;
+  const fallbackSource =
+    requestedInstanceId &&
+    selectedInstanceId &&
+    requestedInstanceId !== selectedInstanceId &&
+    !instanceSelection &&
+    input.providers.find((provider) => provider.instanceId === requestedInstanceId)?.driver ===
+      input.selectedProvider
+      ? requestedInstanceId
+      : null;
+  const requestedDraft =
+    fallbackSource && draft?.activeProvider === fallbackSource
+      ? draft.modelSelectionByProvider[fallbackSource]
+      : undefined;
   const baseSelection = input.threadModelSelection ?? input.projectModelSelection;
-  const baseModelCandidate = baseSelection?.model ?? null;
+  const baseModelCandidate = requestedDraft?.model ?? baseSelection?.model ?? null;
   const preserveThreadModel =
+    !requestedDraft &&
     input.selectedInstanceId !== null &&
     input.selectedInstanceId !== undefined &&
     input.threadModelSelection?.instanceId === input.selectedInstanceId;
@@ -1292,9 +1313,6 @@ export function deriveEffectiveComposerModelState(input: {
     ) ??
     normalizeModelSlug(baseModelCandidate, input.selectedProvider) ??
     getDefaultServerModel(input.providers, input.selectedProvider);
-  const instanceSelection = input.selectedInstanceId
-    ? draft?.modelSelectionByProvider?.[input.selectedInstanceId]
-    : undefined;
   // Legacy driver-keyed drafts belong to the default instance.
   const legacySelection =
     input.selectedInstanceId &&
@@ -1322,24 +1340,24 @@ export function deriveEffectiveComposerModelState(input: {
       ))
     : baseModel;
   // Base options belong to the base model, so a draft pick of another model gets none of them.
+  const draftPick = activeSelection ?? requestedDraft;
   const draftPicksOtherModel =
-    !!activeSelection?.model &&
-    composerModelIdentity(input, activeSelectionInstanceId, activeSelection.model) !==
-      composerModelIdentity(
-        input,
-        baseSelection?.instanceId ?? activeSelectionInstanceId,
-        baseSelection?.model,
-      );
+    !!draftPick?.model && !!baseSelection && !isSameModel(input, draftPick, baseSelection);
   // An existing thread's options, even none, outrank the project's. Next to draft options, they
   // fill in only for the model they were stored with. Each source keeps its selections so a
   // fallback instance can check which model its options belong to.
-  const optionsFrom = (optionSelections: Partial<Record<string, ModelSelection>> | null) =>
-    withFallbackInstanceOptions({
-      ...input,
-      modelOptions: modelSelectionByProviderToOptions(optionSelections),
-      optionSelections,
-      selectedModel,
-    });
+  const optionsFrom = (selections: Partial<Record<string, ModelSelection>> | null) => {
+    const options = modelSelectionByProviderToOptions(selections);
+    const source = fallbackSource && selections?.[fallbackSource];
+    if (
+      selectedInstanceId &&
+      source?.options?.length &&
+      isSameModel(input, source, { instanceId: selectedInstanceId, model: selectedModel })
+    ) {
+      return { ...options, [selectedInstanceId]: source.options };
+    }
+    return options;
+  };
   const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null);
   const storedIsShownModel =
     baseSelection != null &&
@@ -1357,49 +1375,6 @@ export function deriveEffectiveComposerModelState(input: {
     selectedModel,
     modelOptions: draftOptions || storedOptions ? { ...storedOptions, ...draftOptions } : null,
   };
-}
-
-/**
- * When the requested instance is disabled or unavailable, the composer shows another instance of
- * the same driver. When that instance has no options of its own and shows the model the requested
- * instance's options were picked with, it takes those options instead of the model's defaults.
- */
-function withFallbackInstanceOptions(input: {
-  readonly modelOptions: ProviderOptionSelectionsByProvider | null;
-  readonly optionSelections: Partial<Record<string, ModelSelection>> | null;
-  readonly selectedModel: string;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly selectedProvider: ProviderDriverKind;
-  readonly selectedInstanceId?: ProviderInstanceId | null | undefined;
-  readonly requestedInstanceId?: ProviderInstanceId | null | undefined;
-  readonly settings: UnifiedSettings;
-}): ProviderOptionSelectionsByProvider | null {
-  const { modelOptions, selectedInstanceId, requestedInstanceId } = input;
-  if (
-    !modelOptions ||
-    !selectedInstanceId ||
-    !requestedInstanceId ||
-    selectedInstanceId === requestedInstanceId ||
-    modelOptions[selectedInstanceId] !== undefined
-  ) {
-    return modelOptions;
-  }
-  const requestedOptions = modelOptions[requestedInstanceId];
-  const requestedProvider = input.providers.find(
-    (provider) => provider.instanceId === requestedInstanceId,
-  );
-  const sameModel = isSameModel(
-    input,
-    {
-      instanceId: requestedInstanceId,
-      model: input.optionSelections?.[requestedInstanceId]?.model,
-    },
-    { instanceId: selectedInstanceId, model: input.selectedModel },
-  );
-  if (!requestedOptions || requestedProvider?.driver !== input.selectedProvider || !sameModel) {
-    return modelOptions;
-  }
-  return { ...modelOptions, [selectedInstanceId]: requestedOptions };
 }
 
 interface InstanceModel {
@@ -2422,6 +2397,8 @@ function migratePersistedComposerDraftStoreState(
 
 export function partializeComposerDraftStoreState(
   state: ComposerDraftStoreState,
+  baseline?: PersistedComposerDraftStoreState | null,
+  stored = baseline,
 ): PersistedComposerDraftStoreState {
   const mappedDraftKeys = new Set(
     Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
@@ -2450,11 +2427,30 @@ export function partializeComposerDraftStoreState(
     if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
       continue;
     }
+    // Keep the last save while an edit is encoding or failed. Only the write may
+    // use these bytes: the live cache reuses data URLs by id on the next attempt.
+    let attachments = draft.persistedAttachments;
+    if (baseline && stored && attachments.length < draft.images.length) {
+      let previous = baseline.draftsByThreadKey[threadKey]?.attachments;
+      // Until the move is saved, the queued edit owns the last copy, possibly updated in another tab.
+      if (draft.movedFromDraftKey && baseline.draftsByThreadKey[draft.movedFromDraftKey]) {
+        previous = stored.draftsByThreadKey[draft.movedFromDraftKey]?.attachments;
+      } else if (!previous) {
+        const promoted = Object.entries(state.promotedDraftRedirects).find(
+          ([, ref]) => scopedThreadKey(ref) === threadKey,
+        );
+        if (promoted) previous = baseline.draftsByThreadKey[promoted[0]]?.attachments;
+      }
+      if (previous?.length) {
+        const byId = new Map([...previous, ...attachments].map((item) => [item.id, item]));
+        attachments = draft.images.flatMap(({ id }) => byId.get(id) ?? []);
+      }
+    }
     const hasModelData =
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
     if (
       draft.prompt.length === 0 &&
-      draft.persistedAttachments.length === 0 &&
+      attachments.length === 0 &&
       draft.files.length === 0 &&
       draft.terminalContexts.length === 0 &&
       draft.previewAnnotations.length === 0 &&
@@ -2470,7 +2466,7 @@ export function partializeComposerDraftStoreState(
     }
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
-      attachments: draft.persistedAttachments,
+      attachments,
       ...(draft.files.length > 0
         ? {
             files: draft.files.map((file) => ({
@@ -2652,7 +2648,9 @@ function normalizeCurrentPersistedComposerDraftStoreState(
   };
 }
 
-function readPersistedAttachmentIdsFromStorage(threadKey: string): string[] {
+function readPersistedAttachmentsFromStorage(
+  threadKey: string,
+): ReadonlyArray<PersistedComposerImageAttachment> {
   if (threadKey.length === 0) {
     return [];
   }
@@ -2664,9 +2662,7 @@ function readPersistedAttachmentIdsFromStorage(threadKey: string): string[] {
     if (!persisted || persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
       return [];
     }
-    return (persisted.state.draftsByThreadKey[threadKey]?.attachments ?? []).map(
-      (attachment) => attachment.id,
-    );
+    return persisted.state.draftsByThreadKey[threadKey]?.attachments ?? [];
   } catch {
     return [];
   }
@@ -2684,12 +2680,12 @@ function verifyPersistedAttachments(
     replace?: false,
   ) => void,
 ): void {
-  let persistedIdSet = new Set<string>();
+  let saved: ReadonlyArray<PersistedComposerImageAttachment>;
   try {
     composerDebouncedStorage.flush();
-    persistedIdSet = new Set(readPersistedAttachmentIdsFromStorage(threadKey));
+    saved = readPersistedAttachmentsFromStorage(threadKey);
   } catch {
-    persistedIdSet = new Set();
+    saved = [];
   }
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
@@ -2697,9 +2693,11 @@ function verifyPersistedAttachments(
       return state;
     }
     const imageIdSet = new Set(current.images.map((image) => image.id));
+    const savedUrls = new Map(saved.map(({ id, dataUrl }) => [id, dataUrl]));
     const persistedAttachments = current.persistedAttachments.filter(
-      (attachment) => imageIdSet.has(attachment.id) && persistedIdSet.has(attachment.id),
+      ({ id, dataUrl }) => imageIdSet.has(id) && savedUrls.get(id) === dataUrl,
     );
+    const persistedIdSet = new Set(persistedAttachments.map(({ id }) => id));
     const nonPersistedImageIds: string[] = [];
     for (const image of current.images) {
       if (!persistedIdSet.has(image.id)) {
@@ -2745,11 +2743,7 @@ function hydratePersistedComposerImageAttachment(
       rememberComposerImageBytes(textFile, textBytes);
       return textFile;
     }
-    const binary = atob(payload);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
+    const bytes = base64Bytes(payload);
     const file = new File([bytes], attachment.name, { type: attachment.mimeType });
     rememberComposerImageBytes(file, bytes);
     return file;
@@ -3058,6 +3052,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
             // Keep populated drafts unmapped: sidebar rows still expose them when a new draft is opened.
             if (
+              !options?.preservePreviousDraft &&
               previousThreadKeyForLogicalProject &&
               previousThreadKeyForLogicalProject !== draftId &&
               !isComposerThreadKeyInUse(
@@ -4731,7 +4726,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   null)
                 : to.environmentId;
             const nextDestination = clearStaleFileUploadMetadata(
-              { ...destination, ...composerDraftContent(source) },
+              { ...destination, ...composerDraftContent(source), movedFromDraftKey: fromKey },
               destinationEnvironmentId,
             );
             // Moved images still use these blob URLs at the destination; do not revoke them.

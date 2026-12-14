@@ -69,6 +69,7 @@ export interface DesktopSettings {
   readonly wslOnly: boolean;
   // SCIENT-FORK:START — per machine; agents have no path to change it. The person's choice, or
   // null before they make one: `keepsRunningInBackground` then applies the platform's default.
+  readonly automaticUpdates: boolean;
   readonly keepRunningInBackground: boolean | null;
   // SCIENT-FORK:END
 }
@@ -117,6 +118,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   wslOnly: false,
   // SCIENT-FORK: no choice yet, so the platform's default applies.
   keepRunningInBackground: null,
+  automaticUpdates: true,
 };
 
 const DesktopWindowBoundsDocument = Schema.Struct({
@@ -150,6 +152,7 @@ const DesktopSettingsDocument = Schema.Struct({
   voiceSelectedModelId: optionalReadableKey(Schema.NullOr(Schema.String)),
   wslOnly: optionalReadableKey(Schema.Boolean),
   // SCIENT-FORK: Scient background running.
+  automaticUpdates: optionalReadableKey(Schema.Boolean),
   keepRunningInBackground: optionalReadableKey(Schema.Boolean),
 });
 
@@ -235,6 +238,9 @@ export class DesktopAppSettings extends Context.Service<
       DesktopSettingsWriteError
     >;
     // SCIENT-FORK:START — Scient background running.
+    readonly setAutomaticUpdates: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setKeepRunningInBackground: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -312,6 +318,7 @@ function normalizeDesktopSettingsDocument(
     // SCIENT-FORK:END
     wslOnly: parsed.wslOnly === true,
     // SCIENT-FORK: Scient background running.
+    automaticUpdates: parsed.automaticUpdates !== false,
     keepRunningInBackground:
       typeof parsed.keepRunningInBackground === "boolean" ? parsed.keepRunningInBackground : null,
   };
@@ -376,6 +383,7 @@ function toDesktopSettingsDocument(
 
   // SCIENT-FORK:START — Scient background running: a choice is kept even when it matches today's
   // default, so a later change of default never overrides it.
+  if (!settings.automaticUpdates) document.automaticUpdates = false;
   if (settings.keepRunningInBackground !== null) {
     document.keepRunningInBackground = settings.keepRunningInBackground;
   }
@@ -482,6 +490,15 @@ function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean)
 }
 
 // SCIENT-FORK:START — Scient background running.
+function setAutomaticUpdates(
+  settings: DesktopSettings,
+  automaticUpdates: boolean,
+): DesktopSettings {
+  return settings.automaticUpdates === automaticUpdates
+    ? settings
+    : { ...settings, automaticUpdates };
+}
+
 function setKeepRunningInBackground(settings: DesktopSettings, enabled: boolean): DesktopSettings {
   return settings.keepRunningInBackground === enabled
     ? settings
@@ -761,6 +778,9 @@ export const make = Effect.gen(function* () {
       },
     ),
     // SCIENT-FORK:START — Scient background running.
+    setAutomaticUpdates: Effect.fn("DesktopAppSettings.setAutomaticUpdates")((enabled) =>
+      persist((settings) => setAutomaticUpdates(settings, enabled)),
+    ),
     setKeepRunningInBackground: Effect.fn("desktop.settings.setKeepRunningInBackground")(
       function* (enabled) {
         yield* Effect.annotateCurrentSpan({ enabled });
@@ -847,6 +867,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
           },
         ),
         // SCIENT-FORK:START — Scient background running.
+        setAutomaticUpdates: Effect.fn("DesktopAppSettings.setAutomaticUpdates")((enabled) =>
+          update((settings) => setAutomaticUpdates(settings, enabled)),
+        ),
         setKeepRunningInBackground: Effect.fn("DesktopAppSettings.setKeepRunningInBackground")(
           function (enabled) {
             return update((settings) => setKeepRunningInBackground(settings, enabled));

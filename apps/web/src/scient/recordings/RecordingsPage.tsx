@@ -1167,7 +1167,9 @@ export function RecordingsPage({
           )}
           {list.data?.some((result) => result.status === "rejected") && (
             <p role="status" className="text-sm text-muted-foreground">
-              {gt`Could not load recordings from every project`}
+              {lockedProject
+                ? gt`Could not open recordings.`
+                : gt`Could not load recordings from every project`}
             </p>
           )}
           {available &&

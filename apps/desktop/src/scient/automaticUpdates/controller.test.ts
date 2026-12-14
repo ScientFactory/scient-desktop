@@ -1,0 +1,134 @@
+// SCIENT-OWNED: use the production coordinator, clock and update pipeline with a fake installer.
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { DesktopEnvironment } from "../../app/DesktopEnvironment.ts";
+import { DesktopState } from "../../app/DesktopState.ts";
+import { DesktopAppSettings } from "../../settings/DesktopAppSettings.ts";
+import { DesktopUpdates } from "../../updates/DesktopUpdates.ts";
+import { makeHarness } from "../../updates/updatesTestHarness.ts";
+import { startAutomaticUpdates } from "./controller.ts";
+
+it.effect("only a downloaded version starts the idle countdown, and returning cancels it", () => {
+  let idle = 3600;
+  let checks = 0;
+  const harness = makeHarness({ idleSeconds: () => idle });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(
+        Effect.sync(() => {
+          checks++;
+          return true;
+        }),
+      );
+      yield* TestClock.adjust("5 minutes");
+      assert.equal(checks, 0);
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+      yield* TestClock.adjust("24 minutes");
+      assert.equal(checks, 0);
+      yield* TestClock.adjust("89 seconds");
+      assert.equal(checks, 1);
+      assert.equal(harness.quitAndInstalls(), 0);
+      idle = 0;
+      yield* TestClock.adjust("1 second");
+      assert.equal(harness.quitAndInstalls(), 0);
+      idle = 1800;
+      yield* TestClock.adjust("90 seconds");
+      assert.deepEqual(harness.relaunches, [true]);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
+
+it.effect.each(["ready", "busy", "off", "failed", "previous"] as const)(
+  "normal Quit with a %s update",
+  (scenario) => {
+    const harness = makeHarness({
+      installRecord:
+        scenario === "previous"
+          ? JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4", startedAt: 0 })
+          : undefined,
+      saveBeforeInstall: Effect.succeed(scenario !== "failed"),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates;
+        const state = yield* DesktopState;
+        yield* updates.configure;
+        yield* startAutomaticUpdates(Effect.succeed(scenario !== "busy"));
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        if (scenario === "off") yield* (yield* DesktopAppSettings).setAutomaticUpdates(false);
+        const onQuit = yield* Ref.get(state.updateOnQuit);
+        const outcome = yield* onQuit;
+        if (scenario === "failed") assert.equal(outcome, "cancel");
+        else if (scenario === "ready")
+          assert.equal(
+            outcome,
+            (yield* DesktopEnvironment).platform === "darwin" ? "proceed" : "handled",
+          );
+        else assert.equal(outcome, "proceed");
+        assert.deepEqual(harness.relaunches, scenario === "ready" ? [false] : []);
+        assert.equal(harness.updateRestartMarkers.size, 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  },
+);
+
+it.effect("an ordinary Quit cannot tear down a manual install during the final save", () => {
+  let finalSave = false;
+  let readQuit: Effect.Effect<string> = Effect.die("missing quit hook");
+  const harness = makeHarness({
+    lockBeforeInstall: Effect.gen(function* () {
+      assert.equal(yield* readQuit, "cancel");
+      finalSave = true;
+      return true;
+    }),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(Effect.succeed(true));
+      const state = yield* DesktopState;
+      readQuit = yield* Ref.get(state.updateOnQuit);
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+      yield* updates.installPrepared("1.2.4");
+      assert.isTrue(finalSave);
+      assert.deepEqual(harness.relaunches, [true]);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
+
+it.effect("a removed archive never starts the idle warning or makes Quit download it again", () => {
+  const harness = makeHarness({
+    idleSeconds: () => 3600,
+    downloadUpdate: Effect.die("unexpected download"),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(Effect.die("unexpected preflight"));
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: "/cache/update.zip" });
+      yield* Stream.runHead(changes);
+      assert.isTrue(yield* updates.canAutomaticallyInstall);
+      harness.deletedFiles.add("/cache/update.zip");
+      assert.isFalse(yield* updates.canAutomaticallyInstall);
+      yield* TestClock.adjust("32 minutes");
+      const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+      assert.equal(yield* onQuit, "proceed");
+      assert.deepEqual(harness.relaunches, []);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});

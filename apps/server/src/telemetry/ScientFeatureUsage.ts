@@ -231,6 +231,12 @@ export const scientFeatureUsageLayer = HttpRouter.middleware(
  * list and status tools are recorded only when they fail, because agents call them in loops.
  */
 export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
+  // Explicit agent calls only. The background sync and status loop never pass here.
+  "whatsapp_send",
+  "whatsapp_search",
+  "whatsapp_messages",
+  "whatsapp_chats",
+  "whatsapp_contacts",
   "scient_compute_run",
   "scient_compute_setup",
   "scient_compute_control",

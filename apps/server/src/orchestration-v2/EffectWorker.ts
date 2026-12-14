@@ -7,6 +7,7 @@ import {
 import { CommandId, type RunAttemptId, type RunId } from "@t3tools/contracts";
 // SCIENT-FORK: a replacement start names the refused owner it supersedes.
 import type { ProviderSessionId } from "@t3tools/contracts";
+import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1302,15 +1303,28 @@ export const layerWithOptions = (
           // SCIENT-FORK:END task-folder-rewind
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          yield* deferredDroidSteer
-            ? Effect.void
-            : Effect.logWarning("Orchestration effect execution failed", {
-                effectId: effect.id,
-                effectType: effect.request.type,
-                attemptCount: effect.attemptCount,
-                nonRetryable,
-                error,
-              });
+          if (deferredDroidSteer) {
+            // SCIENT-FORK: a deferred Droid steer is expected, not a failure to report.
+          } else if (effect.request.type !== "provider-runtime.continue") {
+            yield* Effect.logWarning("Orchestration effect execution failed", {
+              effectId: effect.id,
+              effectType: effect.request.type,
+              attemptCount: effect.attemptCount,
+              nonRetryable,
+              error,
+            });
+          } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+            const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+            yield* Effect.logWarning("orchestration-v2.restart-continuation.failed", {
+              effectId: effect.id,
+              threadId: effect.threadId,
+              sourceRunId: effect.request.sourceRunId,
+              errorTag:
+                failure?.cause == null ? causeErrorTag(exit.cause) : errorTag(failure.cause),
+              attemptCount: effect.attemptCount,
+              willRetry: effect.attemptCount < maxAttempts,
+            });
+          }
           const updated = nonRetryable
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })

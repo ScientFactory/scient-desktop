@@ -378,3 +378,32 @@ describe("TextGeneration.make", () => {
     }),
   );
 });
+
+// SCIENT-FORK:START — private background extracts use the originating provider only.
+it.effect("does not forward private excerpts when another provider is available", () =>
+  Effect.gen(function* () {
+    const owner = ProviderInstanceId.make("scient_owner");
+    const other = ProviderInstanceId.make("codex");
+    const make = (id: ProviderInstanceId, enabled: boolean) =>
+      makeStubInstance(
+        id,
+        makeStubTextGeneration({
+          generateTranscriptionPostProcessing: () => Effect.succeed({ transcription: id }),
+        }),
+        { driver: "scient", snapshot: Effect.succeed(nativeSnapshot(id, "scient", { enabled })) },
+      );
+    const service = yield* makeGeneration([make(owner, false), make(other, true)]);
+    const input = {
+      cwd: "/test",
+      prompt: "synthetic sample",
+      modelSelection: { instanceId: owner, model: "openai/hosted" },
+    };
+    const error = yield* Effect.flip(
+      service.generateTranscriptionPostProcessing({ ...input, allowFallback: false }),
+    );
+    expect(error.operation).toBe("generateTranscriptionPostProcessing");
+    const normal = yield* service.generateTranscriptionPostProcessing(input);
+    expect(normal.transcription).toBe(other);
+  }),
+);
+// SCIENT-FORK:END

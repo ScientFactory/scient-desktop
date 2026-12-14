@@ -63,6 +63,7 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../ProviderSessionManager.ts";
+import type * as CommandOutputHub from "../CommandOutputHub.ts"; // SCIENT-FORK
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import * as ProviderSwitchService from "../ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "../ProviderTurnControlService.ts";
@@ -329,11 +330,13 @@ export function layerWithRegistry<Error>(
   >,
   options: ProviderReplayLayerOptions & ScientReplay.ScientReplayOptions = {},
 ): Layer.Layer<
+  | RuntimePolicy.RuntimePolicyV2 // SCIENT-FORK: use the same policy for checkpoint restores.
   | Orchestrator.OrchestratorV2
   | EffectOutbox.EffectOutboxV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
   | ProviderSessionManager.ProviderSessionManagerV2
+  | CommandOutputHub.CommandOutputHub // SCIENT-FORK: expose the recorder’s hub to test consumers.
   | CommandOutputRecorder.CommandOutputRecorder
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService
@@ -446,8 +449,10 @@ export function layerWithRegistry<Error>(
     layerEffectOutboxProvided,
     TurnItemPositionStore.layer,
   ).pipe(Layer.provide(Layer.merge(layerDatabase, NodeCrypto.layer)));
+  // One viewer registry for the writer and the run, as in the server.
+  const layerThreadViewers = ThreadViewers.layer;
   const layerEventSinkProvided = EventSink.layerFromStores.pipe(
-    Layer.provide(Layer.mergeAll(layerStores, layerDatabase, ThreadViewers.layer)),
+    Layer.provide(Layer.mergeAll(layerStores, layerDatabase, layerThreadViewers)),
     // SCIENT-FORK: observe or gate the real canonical writer.
     ScientReplay.decorateEventSink(options.decorateEventSink),
   );
@@ -526,6 +531,7 @@ export function layerWithRegistry<Error>(
         layerEventSinkProvided,
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         // SCIENT-FORK:START — the shared store, and a test's session registry.
+        layerThreadViewers,
         layerMcpProviderSessions,
         options.mcpSessionRegistryLayer ?? McpSessionRegistryTestkit.layer,
         // SCIENT-FORK:END
@@ -552,6 +558,7 @@ export function layerWithRegistry<Error>(
         layerServerSettings,
         layerStores,
         ThreadCommandExecutor.layer,
+        layerThreadViewers,
       ),
     ),
   );
@@ -705,6 +712,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
   const layerReplayRuntime = Layer.mergeAll(
+    layerRuntime, // SCIENT-FORK: the policy used by the replay session.
     ProviderRuntimeRecoveryService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

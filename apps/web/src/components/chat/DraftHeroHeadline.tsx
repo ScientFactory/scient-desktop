@@ -17,7 +17,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, FolderIcon, FolderPlusIcon, ListTreeIcon, XIcon } from "lucide-react";
 // SCIENT-FORK:END
-import { useRef, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -277,6 +277,51 @@ export function DraftHeroHeadline({
   // SCIENT-FORK:END
 }
 
+// SCIENT-FORK:START — the same picker behind an action button elsewhere, e.g. New podcast.
+/** Picks one of the person's projects (or adds one) from `trigger`, for an action in that project. */
+export function ProjectPickerButton({
+  trigger,
+  onSelectProject,
+}: {
+  readonly trigger: ReactElement;
+  readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
+}) {
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { scratchWorkspaceRootFor } = useScratchProject();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const projectGroups = useSortedProjectGroups(
+    new Map(environments.map((environment) => [environment.environmentId, environment.label])),
+  );
+  return (
+    <DraftHeroProjectPicker
+      pickableGroups={pickableProjectGroups(projectGroups)}
+      activeProjectRef={null}
+      activeProjectKey=""
+      activeProjectGroup={null}
+      activeProjectDisplayName={null}
+      isScratchDraft={false}
+      canStartScratch={false}
+      showProjectEnvironments={projectGroupsSpanEnvironments(projectGroups)}
+      primaryEnvironmentId={primaryEnvironmentId}
+      environmentMachineById={
+        new Map(
+          environments.map((environment) => [
+            environment.environmentId,
+            resolveEnvironmentMachineKind(environment.serverConfig),
+          ]),
+        )
+      }
+      keybindings={keybindings}
+      scratchWorkspaceRootFor={scratchWorkspaceRootFor}
+      onSelectProject={onSelectProject}
+      onOpenAddProject={() => openCommandPalette({ open: "add-project", draftId: null })}
+      trigger={trigger}
+    />
+  );
+}
+// SCIENT-FORK:END
+
 function DraftHeroProjectPicker({
   pickableGroups,
   activeProjectRef,
@@ -293,6 +338,7 @@ function DraftHeroProjectPicker({
   onSelectProject,
   onOpenAddProject,
   onStartScratch,
+  trigger,
 }: {
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
@@ -311,7 +357,8 @@ function DraftHeroProjectPicker({
   readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
   readonly onOpenAddProject: () => void;
   // SCIENT-FORK:START
-  readonly onStartScratch: () => void;
+  readonly onStartScratch?: () => void;
+  readonly trigger?: ReactElement;
   // SCIENT-FORK:END
 }) {
   const gt = useGT();
@@ -394,7 +441,7 @@ function DraftHeroProjectPicker({
     if (key === ADD_PROJECT_VALUE || key === NO_PROJECT_VALUE) {
       if (reason !== "item-press") return;
       if (key === ADD_PROJECT_VALUE) onOpenAddProject();
-      else onStartScratch();
+      else onStartScratch?.();
       return;
     }
     // SCIENT-FORK:END
@@ -439,39 +486,45 @@ function DraftHeroProjectPicker({
         commitSelection(key, details.reason);
       }}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComboboxTrigger
-              // SCIENT-FORK:START — a chip above the composer, as the strip below it uses.
-              render={<Button variant="ghost-muted" size="compact" />}
-              aria-label={triggerLabel}
-              data-draft-project-trigger=""
-              className="pointer-events-auto min-w-0 max-w-full"
-              // SCIENT-FORK:END
-            />
-          }
-        >
-          {/* SCIENT-FORK:START */}
-          {isScratchDraft ? (
-            <XIcon className="shrink-0" />
-          ) : activeProjectGroup ? (
-            <ProjectFavicon project={activeProjectGroup} className="size-3.5 shrink-0" />
-          ) : (
-            <FolderIcon className="shrink-0" />
-          )}
-          <DraftProjectName value={triggerLabel} singleLine />
-          <ChevronDownIcon className="shrink-0 opacity-60" />
+      {/* SCIENT-FORK:START — the shared picker can open from a podcast action. */}
+      {trigger ? (
+        <ComboboxTrigger render={trigger} />
+      ) : (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ComboboxTrigger
+                // SCIENT-FORK:START — a chip above the composer, as the strip below it uses.
+                render={<Button variant="ghost-muted" size="compact" />}
+                aria-label={triggerLabel}
+                data-draft-project-trigger=""
+                className="pointer-events-auto min-w-0 max-w-full"
+                // SCIENT-FORK:END
+              />
+            }
+          >
+            {/* SCIENT-FORK:START */}
+            {isScratchDraft ? (
+              <XIcon className="shrink-0" />
+            ) : activeProjectGroup ? (
+              <ProjectFavicon project={activeProjectGroup} className="size-3.5 shrink-0" />
+            ) : (
+              <FolderIcon className="shrink-0" />
+            )}
+            <DraftProjectName value={triggerLabel} singleLine />
+            <ChevronDownIcon className="shrink-0 opacity-60" />
+            {/* SCIENT-FORK:END */}
+          </TooltipTrigger>
+          {/* SCIENT-FORK:START — the chip's tooltip names the active project or its group. */}
+          {activeProjectDisplayName && !isScratchDraft ? (
+            <TooltipPopup side="top" dir={textDirection(activeProjectDisplayName)}>
+              {activeProjectDisplayName}
+            </TooltipPopup>
+          ) : null}
           {/* SCIENT-FORK:END */}
-        </TooltipTrigger>
-        {/* SCIENT-FORK:START — the chip's tooltip names the active project or its group. */}
-        {activeProjectDisplayName && !isScratchDraft ? (
-          <TooltipPopup side="top" dir={textDirection(activeProjectDisplayName)}>
-            {activeProjectDisplayName}
-          </TooltipPopup>
-        ) : null}
-        {/* SCIENT-FORK:END */}
-      </Tooltip>
+        </Tooltip>
+      )}
+      {/* SCIENT-FORK:END */}
       {/* SCIENT-FORK:START — opens from the chip's left edge. */}
       <ComboboxPopup
         align="start"

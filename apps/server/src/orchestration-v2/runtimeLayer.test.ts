@@ -6770,7 +6770,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         dispatchMode: { type: "start_immediately" },
       });
       const wakeMessageId = MessageId.make(`${threadId}-wake`);
-      const recordedWatch = { ...watch, headSha: "abc123", wakes: 1 };
+      // SCIENT-FORK: this wake follows a completed check read, not a newly pushed head.
+      const recordedWatch = { ...watch, headSha: "abc123", wakes: 1, checksPending: false };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make(`${threadId}-wake`),

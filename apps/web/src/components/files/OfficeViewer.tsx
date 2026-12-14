@@ -37,17 +37,22 @@ import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
 const EpubViewer = lazy(() => import("./EpubViewer"));
 const DocumentPages = lazy(() => import("./DocumentPages"));
-const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
 
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
-export default function OfficeViewer(
-  props: OfficeFileSource & {
-    readonly kind: OfficePreviewKind;
-  },
-) {
+// SCIENT-FORK:START — only the main app supplies the notebook renderer.
+export type NotebookRenderer = React.LazyExoticComponent<
+  typeof import("./NotebookPreview").default
+>;
+type OfficeViewerProps = OfficeFileSource & {
+  readonly kind: OfficePreviewKind;
+  readonly NotebookPreview?: NotebookRenderer;
+};
+
+export default function OfficeViewer(props: OfficeViewerProps) {
+  // SCIENT-FORK:END
   if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
@@ -57,7 +62,9 @@ export default function OfficeViewer(
   return <ExtendedOfficeViewer {...props} />;
 }
 
-function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
+// SCIENT-FORK: the standalone EPUB entry has no notebook renderer.
+function ExtendedOfficeViewer(props: OfficeViewerProps) {
+  const { NotebookPreview } = props;
   const gt = useGT();
   const positionKey = useContext(PreviewPositionKey);
   const messages = useMessages();
@@ -225,7 +232,8 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
         }}
       />
     );
-  if (notebook)
+  // SCIENT-FORK: the standalone EPUB entry has no notebook renderer.
+  if (notebook && NotebookPreview)
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
         <NotebookPreview key={positionKey} notebook={notebook} sizeBytes={fileSize} />

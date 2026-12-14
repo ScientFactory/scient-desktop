@@ -1,4 +1,7 @@
-import type { ManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
+import type {
+  ManagedRuntimeArtifact,
+  ManagedRuntimeArtifactPolicy,
+} from "./managedRuntimeArtifact.ts";
 import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 const VERSION = "1.1.20";
@@ -6,6 +9,17 @@ const RELEASE_BASE =
   "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.1.20-5830032204103680";
 const ALLOWED_HOSTS = ["storage.googleapis.com"] as const;
 const ALLOWED_URL_PATH_PREFIXES = ["/antigravity-public/antigravity-cli/"] as const;
+
+const CLI_POLICY = {
+  provider: "antigravity",
+  allowedHosts: ALLOWED_HOSTS,
+  allowedUrlPathPrefixes: ALLOWED_URL_PATH_PREFIXES,
+  smokeArgs: ["--version"],
+  smokeEnvironment: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+  supportTier: "fully_assisted",
+  supportMessage:
+    "Scient can install this qualified official Google Antigravity CLI runtime privately.",
+} as const;
 
 interface ArtifactRecord {
   readonly releaseDirectory: string;
@@ -80,22 +94,31 @@ export function resolveReviewedAntigravityArtifact(
   if (!key) return undefined;
   const artifact = ARTIFACTS[key];
   return {
-    provider: "antigravity",
+    ...CLI_POLICY,
     version: VERSION,
     target,
     artifactName: artifact.artifactName,
     url: `${RELEASE_BASE}/${artifact.releaseDirectory}/${artifact.artifactName}`,
-    allowedHosts: ALLOWED_HOSTS,
-    allowedUrlPathPrefixes: ALLOWED_URL_PATH_PREFIXES,
     checksum: { algorithm: "sha512", digest: artifact.sha512 },
     size: artifact.size,
     archiveFormat: artifact.archiveFormat,
     executablePath: artifact.executablePath,
-    smokeArgs: ["--version"],
-    smokeEnvironment: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
     catalogRevision: `google-antigravity-cli:${VERSION}:${key}:${artifact.sha512}`,
-    supportTier: "fully_assisted",
-    supportMessage:
-      "Scient can install this qualified official Google Antigravity CLI runtime privately.",
+  };
+}
+
+/** Musl builds have no embedded release. Only the qualified feed supplies their hashes. */
+export function resolveAntigravityCliPolicy(
+  target: ManagedRuntimeTarget,
+): ManagedRuntimeArtifactPolicy | undefined {
+  if (target.platform !== "linux" || target.libc !== "musl")
+    return resolveReviewedAntigravityArtifact(target);
+  return {
+    ...CLI_POLICY,
+    target,
+    artifactName: `cli_linux_${target.arch}_musl.tar.gz`,
+    checksum: { algorithm: "sha512" },
+    archiveFormat: "tar.gz",
+    executablePath: "antigravity",
   };
 }

@@ -470,6 +470,26 @@ export type ModelPreferences = {
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
+const PodcastSpeechModel = Schema.Literals(["q8", "q4", "fp32"]);
+const PodcastNarrationEngine = Schema.Literals([
+  "auto",
+  "chatgpt",
+  "grok",
+  "cloud",
+  "off",
+  "local",
+  "phonon",
+  "pocket",
+  "supertonic",
+  "chatterbox",
+  "kitten",
+]);
+const PodcastCloudSelection = Schema.Struct({
+  environmentId: EnvironmentId,
+  engineId: Schema.String,
+  provider: Schema.Literals(["openai", "xai", "openrouter"]),
+});
+
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
@@ -655,6 +675,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // SCIENT-FORK:START — the sidebar's icon rail, on by default.
   sidebarNavRailEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — the Markdown and LaTeX Visual formatting row, hidden until opened.
+  formattingRowVisible: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // SCIENT-FORK:END
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -722,6 +745,12 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceCatalogModelId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  podcastSpeechModel: PodcastSpeechModel.pipe(
+    Schema.withDecodingDefault(Effect.succeed("q8" as const)),
+  ),
+  podcastPhononEnabled: Schema.optionalKey(Schema.Boolean),
+  podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
+  podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
   voiceDictationEngine: VoiceDictationEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
   ),

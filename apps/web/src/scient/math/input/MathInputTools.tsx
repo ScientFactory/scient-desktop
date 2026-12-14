@@ -1,6 +1,14 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ComponentProps,
+  type Ref,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
+import { observeResize } from "~/lib/observeResize";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import { matchingMathCommands, MATH_GROUP_LABELS } from "./catalog";
 import type { MathInputController } from "./controller";
@@ -13,10 +21,6 @@ import {
 import { labelKeys } from "../../keyboard/keys";
 import "./math-input.css";
 
-/**
- * The math palette. With `anchor`, it has no button of its own and opens next
- * to that element (a Math menu in the bar, for example).
- */
 const MATRIX_ACTION_LABELS = {
   addRow: msg("add Row"),
   deleteRow: msg("delete Row"),
@@ -24,12 +28,42 @@ const MATRIX_ACTION_LABELS = {
   deleteColumn: msg("delete Column"),
 } as const;
 
+/** Scrolls the palette so its focused control shows, also as the palette shrinks with its panel. */
+function revealFocused(palette: HTMLElement) {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || !palette.contains(focused)) return;
+  const box = palette.getBoundingClientRect();
+  const control = focused.getBoundingClientRect();
+  if (control.bottom > box.bottom) palette.scrollTop += control.bottom - box.bottom;
+  else if (control.top < box.top) palette.scrollTop -= box.top - control.top;
+}
+
+function keepFocusedInView(palette: HTMLElement | null) {
+  return palette ? observeResize(palette, () => revealFocused(palette)) : undefined;
+}
+
+/**
+ * The math palette. With `anchor`, it has no button of its own and opens next
+ * to that element (a Math menu in the bar, for example) or at the caret.
+ */
 export function MathInputTools({
   controller,
   anchor,
+  atCaret = false,
+  boundary,
+  popupRef,
+  targetLost = false,
 }: {
   readonly controller: MathInputController;
-  readonly anchor?: React.RefObject<HTMLElement | null>;
+  readonly anchor?: ComponentProps<typeof PopoverPopup>["anchor"];
+  /** `anchor` is the caret: open centred on it, above or below its line, never beside it. */
+  readonly atCaret?: boolean;
+  /** The area the palette stays inside, such as the document under the caret. */
+  readonly boundary?: Element | undefined;
+  /** The palette's popup element, for an anchor that keeps room for it. */
+  readonly popupRef?: Ref<HTMLDivElement>;
+  /** An edit changed the text the palette works on: it stays open but inserts nothing. */
+  readonly targetLost?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -57,6 +91,7 @@ export function MathInputTools({
   const symbols = useRef<HTMLSpanElement>(null);
   const matches = matchingMathCommands(panel.query, messages);
   const run = (id: string) => {
+    if (targetLost) return;
     if (controller.execute(id)) controller.close();
     else setError(gt`This command is unavailable at the current selection.`);
   };
@@ -67,7 +102,8 @@ export function MathInputTools({
           {panel.sequenceHint}
         </span>
       ) : null}
-      {anchor ? null : (
+      {/* At the caret the keyboard opens it; a button of its own would move the text below. */}
+      {anchor || atCaret ? null : (
         <ScientTooltip
           content={
             gt`Math and symbols` +
@@ -101,8 +137,11 @@ export function MathInputTools({
       >
         {panel.open ? (
           <PopoverPopup
+            ref={popupRef}
             anchor={anchor ?? trigger}
-            align="start"
+            collisionBoundary={boundary}
+            align={atCaret ? "center" : "start"}
+            collisionAvoidance={atCaret ? { fallbackAxisSide: "none" } : undefined}
             padding="none"
             initialFocus={searchInput}
             finalFocus={false}
@@ -111,8 +150,11 @@ export function MathInputTools({
             aria-label={gt`Math and symbols`}
           >
             <span
+              ref={keepFocusedInView}
               id={panelId}
               className="scient-math-palette"
+              onFocus={(event) => revealFocused(event.currentTarget)}
+              data-at-caret={atCaret || undefined}
               onKeyDown={(event) => {
                 event.stopPropagation();
                 if (event.key === "Escape") {
@@ -134,16 +176,16 @@ export function MathInputTools({
                 </button>
               </span>
               <span className="scient-math-palette-actions">
-                <button type="button" onClick={() => run("math.inline")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.inline")}>
                   <T>Inline equation</T>
                 </button>
-                <button type="button" onClick={() => run("math.display")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.display")}>
                   <T>Display equation</T>
                 </button>
-                <button type="button" onClick={() => run("math.fraction")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.fraction")}>
                   <T>Fraction</T>
                 </button>
-                <button type="button" onClick={() => run("math.sqrt")}>
+                <button type="button" disabled={targetLost} onClick={() => run("math.sqrt")}>
                   √
                 </button>
               </span>
@@ -198,7 +240,7 @@ export function MathInputTools({
                       key={command.id}
                       content={`${group}: ${label}${shortcut ? " · " + shortcut : ""}`}
                     >
-                      <button type="button" onClick={() => run(command.id)}>
+                      <button type="button" disabled={targetLost} onClick={() => run(command.id)}>
                         {label}
                       </button>
                     </ScientTooltip>
@@ -245,6 +287,7 @@ export function MathInputTools({
                 </label>
                 <button
                   type="button"
+                  disabled={targetLost}
                   onClick={() => {
                     if (
                       controller.matrix(
@@ -268,6 +311,7 @@ export function MathInputTools({
                   <button
                     type="button"
                     key={action}
+                    disabled={targetLost}
                     onClick={() => {
                       if (controller.execute(`math.matrix.${action}`)) controller.close();
                       else setError(gt`Place the caret inside a supported matrix cell first.`);

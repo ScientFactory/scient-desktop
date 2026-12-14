@@ -1,5 +1,11 @@
 # Upstream maintenance
 
+T3's `apps/desktop/src/preview/CdpRelay.ts` now re-exports the implementation in
+`packages/shared/src/scientCdpRelay.ts`. Apply upstream transport changes there
+so Electron and the installed Chrome adapter keep one implementation. Run both
+Desktop's CdpRelay tests and the server's ChromeTabs tests. Keep external tab
+selection explicit and outside the broker's default thread assignment.
+
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,
 mounted in `ChatView.tsx`.
@@ -242,14 +248,17 @@ call live in `apps/web/src/scient/desktopUpdate/updateReadyNotice.tsx`; callers 
 `SCIENT-FORK` markers. Upstream's `showDesktopUpdateDownloadedToast` and
 `getDesktopUpdateInstallConfirmationMessage` stay in place but unused by these
 callers; do not reintroduce the confirmation during alignment. A managed policy's feed stays the
-update source on every channel. Install-on-quit and early native (Squirrel.Mac) preparation stay
-off. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+update source on every channel. Keep electron-updater's own install-on-quit off.
+Scient owns automatic installs in `apps/desktop/src/scient/automaticUpdates`. The per-machine
+preference defaults on. After the quit guard or a 30-minute idle period and cancellable
+notice, require a fresh backend preflight and use the same version-bound save barriers.
+Quit must stay closed. Only idle and requested restarts ask the installer to reopen. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.
-Keep native preparation behind explicit consent unless a qualified native adapter separates
-staging from commit. Outer `update-downloaded` proves only the archive download.
-After explicit consent, `MacUpdatePreparation.ts` uses Electron's public updater API and
+Only begin native preparation after a manual request or an eligible automatic
+install has saved work and rechecked the preference and activity. Outer `update-downloaded` proves only the archive download.
+After authorization, `MacUpdatePreparation.ts` uses Electron's public updater API and
 matches native `update-downloaded.updateURL` to the exact random loopback ZIP URL emitted
 by the pinned electron-updater patch (`nativeUpdateUrl`). Never replace this receipt with
 MacUpdater's unversioned `squirrelDownloadedUpdate` boolean. Preparation waits five minutes;
@@ -746,6 +755,21 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`cf49ef199fad16c35ae0d4db3b05311ba616f1fe` is recorded in
+[the 2026-12-14 cf49ef199fa receipt](docs/internals/t3-upstream-sync-20261214-cf49ef199fa.md), Scient PR #1385.
+Literal merge `a3a25677d7e43e23f072deff87b4ce03cd0e6757` retains the 163 official commits after
+`226bcfcacca` from owned base `668798a3d7b4694bf68ee11b4f524da3a348611f`.
+It adds recording attachments, per-account usage and quiet scheduled checks while preserving
+Scient's voice choices, background tasks and sidebar sections.
+
+The previous committed alignment through
+`226bcfcacca7668105054ccbc19e3124372cb097` is recorded in
+[the 2026-12-14 receipt](docs/internals/t3-upstream-sync-20261214-226bcfcacca.md), Scient PR #1384.
+Literal merge `1c85c642c6c86e396f27580899217aeeee4c0d87` retains the 199 official commits after
+`807bfad2907` from owned base `61f80428bee79185da9365d20a94948f9f5f1579`.
+It adds archive search, groups usage by provider and batches progress writes while preserving fork history.
+
+The previous committed alignment through
 `807bfad2907755452ed62589abd4fc84b98593b0` is recorded in
 [the 2026-12-13 807bfad2907 receipt](docs/internals/t3-upstream-sync-20261213-807bfad2907.md), Scient PR #1360.
 Literal merge `21c52f8804ffc807dc4e58ce6ceb0df735c8ea2e` retains the 98 official commits after
@@ -1955,6 +1979,11 @@ support this operation; Claude workflow stopping remains separate. The native ad
 the owning session and sends Oh My Pi's `cancel_subagent` with the task's protocol ID, leaving
 the parent turn intact. Native lifecycle events own the resulting child state.
 
+Scient also reads the Antigravity CLI's MCP configuration in
+`apps/server/src/mcp/AgentMcpServers.ts` for explicit server import. Project
+lookup failure in `ProviderSessionManager` skips connector delivery because a
+project can exclude an otherwise shared account.
+
 Scient Extensions owns `apps/server/src/scient/extensions` and
 `apps/web/src/scient/extensions`. Connected services stay on the Scient server:
 agents reach them only through the per-connector proxy route
@@ -2072,13 +2101,13 @@ identity and controller. Keep the bounded authorization-link handoff, safe failu
 presentation/diagnostics, process teardown and publication guards. Scient plugin
 projection lives under `scient/skills`; voice correction shares the existing guarded
 generation runner. Retain these narrow mounts without forking the native engine.
-Legacy CLI owners are named explicitly and remain active for explicit `agy` paths
-and targets outside the qualified native set; removing a fallback requires native
-replacement qualification, not merely an available Google archive. T3 now installs Google's
-native CLI and dropped its pinned ACP release. Scient installs the CLI too, but from its own
-catalog's `antigravity` key (1.5.12 and later, through T3's CLI install path), and keeps the
-paired release as the floor where no qualified CLI is listed
-(`scient/providerLifecycle/antigravityAcpCatalog.ts`); T3's own CLI channel runs only where no
+Keep stream-json for explicit `agy` paths, unsupported targets and Intel Mac instances with
+pre-migration sessions. Their continuation cursors cannot be used as ACP session IDs.
+New instances follow T3's CLI targets. Preserve the profile link to `~/.gemini/config/rules`.
+Scient qualifies the `antigravity` CLI through both installers, including native musl builds.
+The old `antigravityAcp` entry is read-only for older clients. Prefer the verified feed CLI,
+then the bundled CLI, then the bundled pair where no qualified CLI is listed
+(`scient/providerLifecycle/antigravityAcpCatalog.ts`). T3's own CLI channel runs only where no
 catalog is supplied. `startRelease` treats the CLI as newer than any paired release, and
 `prepareAntigravityProfile` takes `nativePlugins` so a CLI launch skips Scient's projection.
 T3 also removed harness support and rates Antigravity below 1.5 broken; Scient's manifest keeps

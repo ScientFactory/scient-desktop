@@ -80,6 +80,8 @@ import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as TranscriptionCompletion from "./transcription/TranscriptionCompletion.ts";
 import * as TranscriptionJobs from "./transcription/TranscriptionJobs.ts";
 import * as TranscriptionCloudEngines from "./transcription/CloudEngines.ts";
+import * as PodcastJobs from "./scient/podcast/PodcastJobs.ts";
+import * as PodcastMedia from "./scient/podcast/PodcastMedia.ts";
 import * as TranscriptionHttp from "./transcription/http.ts";
 import * as ChatGptTranscription from "./transcription/chatgpt.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
@@ -301,6 +303,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -815,7 +818,11 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
@@ -1269,6 +1276,7 @@ export const layerMakeRoutes = Layer.mergeAll(
     WhatsAppTalk.layer.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
+          PodcastJobs.layer.pipe(Layer.provide(PodcastMedia.layer)),
           TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
           SpeechSynthesisStreams.layer.pipe(
             Layer.provideMerge(

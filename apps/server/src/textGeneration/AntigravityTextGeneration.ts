@@ -1,4 +1,3 @@
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { type ModelSelection, ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -171,6 +170,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
       // SCIENT-FORK:END
       readonly prompt: string;
       readonly outputSchema: S;
+      readonly plainTextReply?: true;
       readonly modelSelection: ModelSelection;
     }) {
       const { operation } = input;
@@ -323,7 +323,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
                   type: "text",
                   text: [
                     "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
-                    "Return only the requested JSON object.",
+                    ...(input.plainTextReply ? [] : ["Return only the requested JSON object."]),
                     "",
                     input.prompt,
                   ].join("\n"),
@@ -361,7 +361,9 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
           });
         }
         const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(input.outputSchema));
-        return yield* decodeOutput(extractJsonObject(rawResult)).pipe(
+        return yield* decodeOutput(
+          TextGenerationOperations.jsonForTextGenerationReply(rawResult, input.plainTextReply),
+        ).pipe(
           Effect.mapError(
             (cause) =>
               new TextGenerationError({

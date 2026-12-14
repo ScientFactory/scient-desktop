@@ -469,8 +469,14 @@ The final open preserves the caller's show flags, rechecks the grant without pro
 closes the failed tab. Explicit profiles and existing tabs, including `preview_navigate`, receive
 an `accountsNote` directing the agent to profile discovery instead. No matching profile yields
 sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
-page text is never included in the note. The discovery tool still checks every eligible profile
-up to its limit and returns its existing access labels, first match and skipped names.
+page text is never included in the note.
+
+Without a selection, discovery checks the site's identities first, then the remaining profiles
+in browser order. With `profileIds`, it checks only those IDs, once each in the order supplied.
+Get IDs and access from `scient_accounts_list`. If Desktop misses a temporary tab, the result
+marks that profile with `desktopMissed` and returns `profileWarning` once for the search.
+The check can still succeed in the separate server browser. A result of `opens` describes page access only. Verify the signed-in identity.
+To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false.
 
 ### Browser password import
 
@@ -775,6 +781,25 @@ consumer's project. Activity names the plugin, variable and agent.
   existing account, and plain-file keys by name that no account's `envName` matches.
 - Server sign-in and session-signing material is never moved.
 
+## Shared Chrome profiles
+
+Settings → Accounts & secrets → Browser profiles reads local extension connections
+when the section opens and on focus. A session handle opens the matching Chrome
+options page. Only the extension grants or revokes sharing. After sharing, the
+relay also returns a label and a stable profile ID for the same access and project
+controls as Scient profiles. Older connections without that ID can still open
+options. Settings never matches profiles by name, enumerates tabs or copies sign-ins.
+
+Connect Chrome verifies the managed Scient Agent executable and runs its relay
+installer with `--no-chrome`. The user loads the prepared extension in Chrome.
+
+Ordinary preview calls stay in Scient. For a shared sign-in or live tab, use
+`preview_status(browser=chrome)`. With an up-to-date relay, `preview_open(url, profileId)`
+creates a tab in the selected profile. `preview_open(tabId)` borrows an existing
+tab. Both require current sharing, account authorization and exclusive ownership.
+`scient_preview_close` closes only a tab created on that connection and releases
+a borrowed tab in place.
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by
@@ -787,7 +812,7 @@ Family `accounts`, capability `accounts`, granted to every provider session by
 | `scient_account_fill`            | Types one saved field into the agent's own tab on a page of the account's sites; the agent handles the page, in any language. One password fill per account every 15 minutes                                                                                                                           |
 | `scient_account_credentials`     | Readable accounts only: writes owner-only files for this session and returns their paths and how to use them                                                                                                                                                                                           |
 | `scient_account_request`         | Brokered HTTP with a hidden API key, only to the account's sites; read-only allows `GET`/`HEAD`                                                                                                                                                                                                        |
-| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles in temporary background tabs; returns access labels and the first that opens, plus skipped names; never prompts                                                                                                                            |
+| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles without prompting. Returns access labels and the first that opens. With optional `profileIds`, reports `uncheckedProfileIds` for skipped selections. Otherwise reports skipped names.                                                      |
 | `scient_account_browser_session` | A profile's cookies for one site as a cookie-jar file, for scripts; needs `scriptSignIn`                                                                                                                                                                                                               |
 | `scient_account_add`             | The private Accounts card: `api-key` saves a key; `website`/`university` with `secret` save a password or 2FA key on that login (replace by `accountId`); without `secret`, the person signs in in the conversation's card. Returns the id and usage                                                   |
 | `scient_account_check`           | Read-only, as the agent, only what it may use now without asking (its profile included): a website in a hidden tab, never signing in, or a key against its service (`checkKey`: one read-only request where one is known, else the saved value); returns state, reason, last worked, profile, hold     |

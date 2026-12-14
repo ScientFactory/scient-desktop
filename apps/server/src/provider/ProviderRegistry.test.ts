@@ -464,6 +464,7 @@ function makeMutableServerSettingsService(
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       withThreadSectionCatalog: () => Effect.die("unused in this fixture"), // SCIENT-FORK
+      hasLegacyAntigravityHistory: () => Effect.succeed(false), // SCIENT-FORK
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);

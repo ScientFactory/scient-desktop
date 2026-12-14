@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
+import { makeWhatsAppUsage } from "./usage.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -138,6 +139,7 @@ const notConnected = new WhatsAppToolError({
 });
 
 const make = Effect.gen(function* () {
+  const usage = yield* makeWhatsAppUsage;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const install = yield* WacliInstall;
@@ -483,6 +485,8 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      // Count a failed sync cycle once, not every disconnection callback.
+      yield* usage("connection_failed");
       let removed = result?.removed === true;
       let restricted = result?.restricted === true;
       let restrictedUntil = result?.restrictedUntil;
@@ -544,7 +548,7 @@ const make = Effect.gen(function* () {
           ),
       }),
     );
-    if (exe === undefined) return;
+    if (exe === undefined) return yield* usage("link_failed");
     yield* ensureStoreDir;
     yield* ensureStoreLink;
     let paired = false;
@@ -598,6 +602,7 @@ const make = Effect.gen(function* () {
         ) {
           yield* setLinked(account);
           yield* startConnection;
+          yield* usage("linked");
           return;
         }
         if (failure !== undefined) {
@@ -624,6 +629,7 @@ const make = Effect.gen(function* () {
   const endLink = Effect.fn("WhatsApp.endLink")(function* (
     outcome: "cancelled" | ReturnType<typeof classifyLinkFailure>,
   ) {
+    if (outcome !== "cancelled") yield* usage("link_failed");
     const { loggedOut, deleted } = yield* forgetPairing;
     if (!deleted) return;
     if (outcome === "cancelled" && loggedOut) {
@@ -671,6 +677,7 @@ const make = Effect.gen(function* () {
           message: `Scient couldn't log the old link out. ${stillOnPhone} Then link again.`,
         });
       }
+      yield* usage("link_started");
       yield* setState({ _tag: "Installing" });
       yield* Ref.set(linkFiber, yield* fork(linkOnce));
       return yield* currentStatus;

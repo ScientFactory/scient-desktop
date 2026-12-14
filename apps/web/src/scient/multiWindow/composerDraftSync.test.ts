@@ -197,6 +197,58 @@ describe("composer drafts across app windows", () => {
     expect(storedPrompts(storage)).toEqual({ [threadKey("shared")]: "first draft, revised" });
   });
 
+  it.each(["removed", "replaced"])(
+    "does not restore an image %s in another window on a prompt edit",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const ref = threadRef("shared");
+      const image = { id: "photo", name: "photo.png", mimeType: "image/png", sizeBytes: 1 };
+      const saved = { ...image, dataUrl: "data:image/png;base64,AA==" };
+      const changed = { ...image, dataUrl: "data:image/png;base64,AQ==" };
+      first.setPrompt("shared", "initial");
+      first.store.getState().addImages(ref, [
+        {
+          ...image,
+          type: "image",
+          file: new File(["x"], image.name, { type: image.mimeType }),
+          previewUrl: "blob:photo",
+        },
+      ]);
+      await first.store.getState().syncPersistedAttachments(ref, [saved]);
+      first.flush();
+      using second = await openDraftWindow(storage);
+      first.setPrompt("shared", "revised");
+      if (action === "removed") {
+        second.store.getState().removeImage(ref, image.id);
+      } else {
+        second.store
+          .getState()
+          .replaceImageFile(ref, image.id, new File(["y"], image.name, { type: image.mimeType }));
+        second.flush();
+        using pending = await openDraftWindow(storage);
+        expect(pending.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual([
+          saved,
+        ]);
+        await second.store.getState().syncPersistedAttachments(ref, [changed]);
+      }
+      second.flush();
+      first.receiveStorageEvent();
+      first.flush();
+      using reopened = await openDraftWindow(storage);
+      const draft = reopened.store.getState().getComposerDraft(ref);
+      expect(draft?.prompt).toBe("revised");
+      expect(draft?.persistedAttachments).toEqual(action === "removed" ? [] : [changed]);
+
+      expect(
+        first.store
+          .getState()
+          .getComposerDraft(ref)
+          ?.images.map((image) => image.previewUrl),
+      ).toEqual(action === "removed" ? [] : [changed.dataUrl]);
+    },
+  );
+
   it("keeps this window's file bytes when another window edits the same draft", async () => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);

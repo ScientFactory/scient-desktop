@@ -143,7 +143,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.provider == 'antigravityAcp' && '["macos-26","ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm"]' || '["macos-26","macos-15-intel","ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm"]') }}
+        runner: [macos-26, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
     steps:
       - name: Checkout immutable discovery source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -190,7 +190,6 @@ jobs:
         run: vp install --frozen-lockfile --ignore-scripts --filter=t3...
 
       - name: Exercise download, verification, smoke, activation, and removal
-        if: inputs.provider != 'antigravityAcp'
         shell: bash
         env:
           PROVIDER: ${{ inputs.provider }}
@@ -209,13 +208,13 @@ jobs:
           done
 
       - name: Install official ACP qualification dependencies
-        if: inputs.provider == 'antigravityAcp'
+        if: inputs.provider == 'antigravity'
         # ACP initializes the downloaded native executables over stdio; repository
         # native addons are unrelated to this installer/protocol qualification.
         run: vp install --frozen-lockfile --ignore-scripts --filter=t3...
 
-      - name: Qualify the official ACP executable and harness through the app installer
-        if: inputs.provider == 'antigravityAcp'
+      - name: Qualify the CLI through the ACP installer
+        if: inputs.provider == 'antigravity'
         shell: bash
         env:
           QUALIFICATION_RUNS: ${{ !inputs.publish && runner.os == 'Windows' && '5' || '1' }}
@@ -226,6 +225,20 @@ jobs:
             node apps/server/scripts/qualify-antigravity-acp-catalog.ts \
               --catalog "$RUNNER_TEMP/managed-runtime-catalog-candidate/managed-runtime-catalog.json"
           done
+
+      - name: Qualify the musl CLI on the matching Linux architecture
+        if: inputs.provider == 'antigravity' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --init --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" --workdir /workspace \
+            --volume "$RUNNER_TEMP/managed-runtime-catalog-candidate:/candidate:ro" \
+            node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 \
+            sh -ec '
+              node scripts/qualify-managed-runtime-catalog.ts --provider antigravity --repair --catalog /candidate/managed-runtime-catalog.json
+              node apps/server/scripts/qualify-antigravity-acp-catalog.ts --catalog /candidate/managed-runtime-catalog.json
+            '
 
       - name: Summarize native qualification
         if: always()
@@ -319,14 +332,13 @@ jobs:
             pnpm-lock.yaml \
             scripts/package.json \
             scripts/lib/managed-runtime-catalog.ts \
-            scripts/lib/antigravity-acp-artifact.ts \
             scripts/promote-managed-runtime-catalog.ts \
             scripts/qualify-managed-runtime-catalog.ts \
             scripts/update-managed-runtime-catalog.ts; then
             echo "Managed-runtime policy or qualification changed during this run; retry from current main." >&2
             exit 1
           fi
-          if [[ "$PROVIDER" == antigravityAcp ]] && ! git diff --quiet "$SOURCE_SHA" refs/remotes/origin/main -- \
+          if [[ "$PROVIDER" == antigravity ]] && ! git diff --quiet "$SOURCE_SHA" refs/remotes/origin/main -- \
             apps/server/src/policy \
             packages/tailscale \
             packages/provider-fx \
@@ -350,6 +362,7 @@ jobs:
             apps/server/src/scient/providerLifecycle/antigravityBrowserHelperPreflight.ts \
             apps/server/scripts/qualify-antigravity-acp-catalog.ts \
             apps/server/src/scient/providerLifecycle/antigravityAcpCatalog.ts \
+            apps/server/src/scient/providerLifecycle/ScientAntigravityInstallation.ts \
             apps/server/src/scient/providerLifecycle/antigravityRuntimeRelease.ts \
             apps/server/package.json \
             ':(glob)apps/server/src/*.ts' \

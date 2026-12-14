@@ -101,6 +101,11 @@ Use **Run now** to try the prompt. It runs the task immediately, including
 any actions you requested. It skips the [gate script](#skip-a-scheduled-run-when-there-is-nothing-to-do).
 For work with several stages or an approval step, see [Workflows](workflows.md).
 
+## Quiet scheduled runs
+
+When a scheduled check finishes successfully without a reply, Scient settles the thread
+without sending a completion alert. A thread that still needs attention stays active.
+
 ## Scheduled tasks on mobile
 
 Open **Settings → Scheduled tasks** to create scheduled tasks or manage existing

@@ -152,7 +152,7 @@ function DiscoverResultsPage({
           <MutedLine>{page.data.message}</MutedLine>
         </li>
       ) : null}
-      {!shown.length && !nextCursor ? (
+      {!hide && !shown.length && !nextCursor && !page.data.message ? (
         <li className="col-span-full px-2">
           <MutedLine>
             <T>No more matches.</T>
@@ -377,6 +377,7 @@ function DiscoverSearchResults({
     (connector) =>
       matchesQuery(query, [
         connector.displayName,
+        connector.accountLabel,
         connector.serverName,
         connector.description,
         connector.url,
@@ -468,8 +469,18 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
       </SettingsSearchTarget>
       {query ? (
         <>
-          {kind === "skills" ? null : <DiscoverSearchResults query={query} kind={kind} />}
-          {showsKind(kind, "plugins") ? <ProviderStoreShelves query={query} /> : null}
+          {showsKind(kind, "plugins") ? (
+            <div className="grid min-w-0 gap-10 [&>ul:empty]:hidden">
+              <DiscoverSearchResults query={query} kind={kind} />
+              <ProviderStoreShelves query={query} />
+              {/* The grid includes pending and failed reads. An empty store renders nothing. */}
+              <div className="hidden [ul:empty:first-child+&]:block">
+                <MutedLine>
+                  <T>No matching plugins.</T>
+                </MutedLine>
+              </div>
+            </div>
+          ) : null}
           {showsKind(kind, "skills") ? <SkillSections query={query} /> : null}
           <AddYourOwn variant="link" kind={kind} />
         </>

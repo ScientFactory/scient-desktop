@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
@@ -49,6 +50,9 @@ export interface UpdatesHarnessOptions {
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string | undefined;
   readonly appUpdateYml?: string;
+  readonly extractedAppImage?: boolean;
+  // SCIENT-FORK: synthetic idle activity.
+  readonly idleSeconds?: () => number;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -65,6 +69,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     | DesktopEnvironment.DesktopEnvironment
     | DesktopState.DesktopState
     | DesktopUpdates.DesktopUpdates
+    // SCIENT-FORK: idle activity.
+    | ElectronPowerMonitor.ElectronPowerMonitor
     | ElectronUpdater.ElectronUpdater
     | ElectronWindow.ElectronWindow
     | NodeServices.NodeServices,
@@ -72,6 +78,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     never
   >;
   readonly checkCount: () => number;
+  // SCIENT-FORK: verify the native relaunch flag.
+  readonly relaunches: boolean[];
   readonly quitAndInstalls: () => number;
   readonly installSteps: string[];
   readonly updateRestartMarkers: Set<string>;
@@ -89,6 +97,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   readonly emit: (eventName: string, payload?: unknown) => void;
 } {
   let checkCount = 0;
+  // SCIENT-FORK: verify the native relaunch flag.
+  const relaunches: boolean[] = [];
   let quitAndInstallCount = 0;
   let downloadCount = 0;
   let allowDowngrade = false;
@@ -138,17 +148,21 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
         fullChangelog = value;
       }),
     setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
-    checkForUpdates: Effect.sync(() => {
-      checkCount += 1;
-      checkAllowedDowngrade.push(allowDowngrade);
-    }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
+    checkForUpdates: () =>
+      Effect.sync(() => {
+        checkCount += 1;
+        checkAllowedDowngrade.push(allowDowngrade);
+      }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
     downloadUpdate: Effect.sync(() => {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
     prepareUpdate: (version) => options.prepareUpdate?.(version) ?? Effect.void,
     authorizedNativeVersion: options.authorizedNativeVersion ?? Effect.succeed(null),
-    quitAndInstall: () =>
+    // SCIENT-FORK:START — verify the native relaunch flag.
+    quitAndInstall: ({ isForceRunAfter }) =>
       Effect.sync(() => {
+        relaunches.push(isForceRunAfter);
+        // SCIENT-FORK:END
         quitAndInstallCount += 1;
         installSteps.push("quitAndInstall");
       }).pipe(Effect.andThen(options.quitAndInstall ?? Effect.void)),
@@ -165,6 +179,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   } satisfies ElectronUpdater.ElectronUpdater["Service"]);
 
   const layerPowerMonitor = Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
+    // SCIENT-FORK:START — synthetic idle activity.
+    getSystemIdleTime: Effect.sync(() => options.idleSeconds?.() ?? 0),
+    getSystemIdleState: (seconds) =>
+      Effect.sync(() =>
+        (options.idleSeconds?.() ?? 0) >= seconds ? ("idle" as const) : ("active" as const),
+      ),
+    // SCIENT-FORK:END
     onSimpleEvent: (eventName, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => addListener(eventName, listener)),
@@ -299,6 +320,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
           setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
           setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
           // SCIENT-FORK: Scient background running.
+          setAutomaticUpdates: () => Effect.die("unexpected automatic updates toggle"),
           setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),
           setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
           applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
@@ -314,6 +336,20 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   const isInstallRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
   const layerFileSystem = FileSystem.layerNoop({
+    stat: (path) =>
+      path === "/missing/AppRun"
+        ? Effect.succeed({
+            type: "File",
+            uid: Option.some(options.extractedAppImage ? 1000 : 0),
+          } as FileSystem.File.Info)
+        : Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "stat",
+              _tag: "NotFound",
+              pathOrDescriptor: path,
+            }),
+          ),
     readFileString: (path) => {
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
@@ -367,6 +403,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
         release: options.releaseAfterInstallFailure ?? Effect.void,
       }),
     ),
+    Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(layerUpdater),
@@ -391,6 +428,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   return {
     layer,
     checkCount: () => checkCount,
+    // SCIENT-FORK: verify the native relaunch flag.
+    relaunches,
     quitAndInstalls: () => quitAndInstallCount,
     installSteps,
     updateRestartMarkers,

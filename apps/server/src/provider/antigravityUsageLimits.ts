@@ -322,6 +322,7 @@ function modelWindows(models: typeof Models.Type) {
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly readKeyringSecret?: Effect.Effect<string | undefined, AntigravityKeyringError>;
   // SCIENT-FORK:START — opt-in: Scient never reads the agy CLI's shared keyring item. On macOS the
@@ -337,11 +338,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "acp_token.json");
-  const cliTokenPath = path.join(
-    input.profileDirectory,
-    "antigravity-acp",
-    "antigravity-oauth-token",
+  const profile = path.join(input.profileDirectory, "antigravity-acp");
+  const legacy = path.join(profile, "antigravity-oauth-token");
+  const unified = legacy + "-unified";
+  const allowUnified = ["", "1", "true", "on"].includes(
+    (input.environment?.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
   );
+  // The session marker selects the account even if its credential is missing.
+  const activeToken = Effect.gen(function* () {
+    if (allowUnified && (yield* fs.exists(unified + "-session"))) return unified;
+    return (yield* fs.exists(tokenPath)) ? tokenPath : legacy;
+  });
   const readKeyringSecret = input.readKeyringSecret ?? readCliKeyringSecret(platform, architecture);
   let cached:
     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
@@ -365,15 +372,18 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     let accessToken: string;
     let account: string;
     let projectId: string | undefined;
-    if (!(yield* fs.exists(tokenPath))) {
+    const source = yield* activeToken;
+    const original = (yield* fs.exists(source)) ? yield* fs.readFileString(source) : undefined;
+    if (source !== tokenPath) {
       cached = undefined;
       // Google account instances bypass the keyring, whose one entry every profile shares.
-      const stored = (yield* fs.exists(cliTokenPath))
-        ? yield* fs.readFileString(cliTokenPath)
-        : // SCIENT-FORK: see readsSystemKeyring.
-          input.authMethod === "oauth-business" && (input.readsSystemKeyring ?? false)
+      const stored =
+        original ??
+        (source === legacy &&
+        input.authMethod === "oauth-business" &&
+        (input.readsSystemKeyring ?? false)
           ? yield* readKeyringSecret
-          : undefined;
+          : undefined);
       if (stored === undefined) {
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -400,7 +410,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         Effect.catch(() => sha256(`antigravity-cli\0${token.refresh_token || accessToken}`)),
       );
     } else {
-      const token = yield* fs.readFileString(tokenPath).pipe(Effect.flatMap(decodeTokenFile));
+      const token = yield* decodeTokenFile(original ?? "");
       projectId = token.project_id;
       const fingerprint = yield* sha256(
         `${token.client_id}\0${token.refresh_token}\0${token.project_id ?? ""}`,
@@ -489,7 +499,33 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: "Antigravity did not return usable quota information.",
       });
     }
-    return { ...makeUsageLimits({ checkedAt, windows }), credentialFingerprint: account };
+    // A session may replace the selected account during the HTTP calls.
+    if (
+      generation !== startedGeneration ||
+      (yield* activeToken) !== source ||
+      ((yield* fs.exists(source)) ? yield* fs.readFileString(source) : undefined) !== original
+    ) {
+      cached = undefined;
+      return {
+        ...makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: "Antigravity sign-in changed. Refresh limits to see the current account.",
+        }),
+        cliEmail: undefined,
+      };
+    }
+    return {
+      ...makeUsageLimits({ checkedAt, windows }),
+      credentialFingerprint: account,
+      ...(source !== tokenPath && original !== undefined
+        ? {
+            cliEmail:
+              Option.getOrUndefined(decodeTokenEmail(original))?.id_token_email?.trim() ||
+              undefined,
+          }
+        : {}),
+    };
   });
   const probe = read.pipe(
     Effect.provideService(Digest.Digest, crypto),
@@ -513,7 +549,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // Only the address is decoded, so the same account merges across machines and instances.
     accountEmail:
       input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
-        ? fs.readFileString(cliTokenPath).pipe(
+        ? activeToken.pipe(
+            Effect.flatMap((file) => fs.readFileString(file)),
             Effect.map(
               (text) =>
                 Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,

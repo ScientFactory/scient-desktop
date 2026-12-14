@@ -197,7 +197,8 @@ function handleBeforeQuit(
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
-      if (yield* Ref.get(state.quitting)) return true;
+      const onQuit = yield* Ref.get(state.updateOnQuit);
+      if (yield* Ref.get(state.quitting)) return yield* onQuit;
       // Only running with no window needs the count read at Quit; otherwise the app reports it.
       const source = (yield* backgroundRunningInEffect) ? "read" : "reported";
       // The windowless period as Quit began: a window shown during the check must not hide it.
@@ -205,11 +206,15 @@ function handleBeforeQuit(
       const snapshot = Option.isSome(facts) ? yield* facts.value.quitStarted : undefined;
       const prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
       if (Option.isSome(facts) && snapshot) yield* facts.value.quitDecided(snapshot, prompt);
-      return prompt !== "cancelled";
+      if (prompt === "cancelled") return "cancel" as const;
+      if (prompt === "confirmed") return "proceed" as const;
+      return yield* onQuit;
     }),
   ).then(
     (proceed) => {
-      if (proceed) {
+      // A native installer owns the next quit. Never undo its synchronous "allowed" transition.
+      if (proceed === "handled" || quit.phase === "allowed") return;
+      if (proceed === "proceed") {
         shutDownForQuit(runEffect, quit);
         return;
       }

@@ -208,12 +208,20 @@ function selectOpenCodeRuntimeAdapter(input: {
   };
 }
 
-function selectOpenCodeRuntimeTextGeneration(
+type OpenCodeTextGeneration = ProviderTextGeneration &
+  Required<Pick<ProviderTextGeneration, "generatePodcastText">>;
+
+export function selectOpenCodeRuntimeTextGeneration(
   resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>,
-  v1: ProviderTextGeneration,
-  v2: ProviderTextGeneration,
-): ProviderTextGeneration {
+  v1: OpenCodeTextGeneration,
+  v2: OpenCodeTextGeneration,
+): OpenCodeTextGeneration {
   return {
+    generatePodcastText: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generatePodcastText(input),
+        v2: v2.generatePodcastText(input),
+      }),
     generateCommitMessage: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateCommitMessage(input),
@@ -418,6 +426,15 @@ export const makeOpenCodeDriver = (
       serverPassword: effectiveConfig.serverPassword,
       directory: host.paths.cwd,
       environment: processEnv,
+      // Read at spawn, including after idle expiry. A shared server keeps its
+      // setting until it exits so a toggle cannot interrupt another thread.
+      disableBackgroundCompaction: Effect.gen(function* () {
+        const runtime = yield* runtimeProbe.lastSuccess;
+        if (Option.isNone(runtime) || compareSemverVersions(runtime.value.version, "2.3.1") < 0) {
+          return false;
+        }
+        return !(yield* host.settings.get).backgroundCompactionEnabled;
+      }).pipe(Effect.orElseSucceed(() => true)),
     }).pipe(
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
       Effect.provideService(

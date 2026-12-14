@@ -70,6 +70,8 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     userId?: string;
     userInfoAt?: number;
     missingToken?: boolean;
+    onUserInfo?: Effect.Effect<void>;
+    unifiedLogin?: string;
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
     keyringSecret?: string;
     /** Reads the OS keyring instead of `keyringSecret`. */
@@ -133,6 +135,9 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
       );
     }).pipe(
       Effect.tap(() =>
+        request.url.endsWith("/userinfo") && options.onUserInfo ? options.onUserInfo : Effect.void,
+      ),
+      Effect.tap(() =>
         request.url.endsWith("/userinfo") && options.userInfoAt !== undefined
           ? TestClock.setTime(options.userInfoAt)
           : Effect.void,
@@ -141,6 +146,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   );
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
+    environment: { AGY_UNIFIED_LOGIN: options.unifiedLogin },
     authMethod: options.authMethod ?? "oauth-personal",
     ...(options.nativeKeyring
       ? {}
@@ -615,6 +621,56 @@ describe("Antigravity subscription limits", () => {
         "Sign in with Google to see Antigravity limits.",
       );
       expect(limits.unavailable?.reason).not.toBe("unsupported");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("follows the unified session marker without falling back to another login", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const h = yield* fixture({ missingToken: true });
+      const unified = path.join(path.dirname(h.tokenPath), "antigravity-oauth-token-unified");
+      yield* fs.writeFileString(unified + "-session", "");
+      yield* h.writeToken("legacy");
+      expect((yield* h.probe).unavailable?.reason).toBe("unsupported");
+      expect(h.requests).toEqual([]);
+      yield* fs.remove(h.tokenPath);
+      yield* fs.writeFileString(
+        unified,
+        JSON.stringify({
+          id_token_email: "active@example.test",
+          token: { access_token: "access-token", expiry: "2099-01-01T00:00:00Z" },
+        }),
+      );
+      expect(yield* h.accountEmail).toBe("active@example.test");
+      expect(yield* h.probe).toMatchObject({
+        cliEmail: "active@example.test",
+        windows: expect.any(Array),
+      });
+      expect(h.requests.some((r) => r.url.endsWith("/token"))).toBe(false);
+      const legacy = yield* fixture({ unifiedLogin: "false" });
+      yield* fs.writeFileString(
+        path.join(path.dirname(legacy.tokenPath), "antigravity-oauth-token-unified-session"),
+        "",
+      );
+      expect((yield* legacy.probe).windows).toHaveLength(4);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("discards quota if the account changes while a request is in flight", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      let marker = "";
+      const h = yield* fixture({
+        onUserInfo: Effect.suspend(() => fs.writeFileString(marker, "")).pipe(Effect.orDie),
+      });
+      marker = path.join(path.dirname(h.tokenPath), "antigravity-oauth-token-unified-session");
+      expect(yield* h.probe).toMatchObject({
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+        cliEmail: undefined,
+      });
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

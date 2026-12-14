@@ -130,7 +130,8 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-const targetLocator = (
+// SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
+export const targetLocator = (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
 ): Locator | null => {
@@ -1211,7 +1212,8 @@ export const press = async (page: Page, input: PreviewAutomationPressInput) => {
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
 
-export const scroll = async (page: Page, input: PreviewAutomationScrollInput) => {
+// SCIENT-FORK: Chrome's locator wait must fit the remaining action budget.
+export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout?: number) => {
   const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
   const locator = targetLocator(page, input);
   if (locator === null) {
@@ -1219,7 +1221,13 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
     await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
+  // SCIENT-FORK:START — Keep the built-in browser's default when no budget is supplied.
+  await locator.evaluate(
+    (element, [x, y]) => element.scrollBy(x, y),
+    delta,
+    timeout === undefined ? undefined : { timeout },
+  );
+  // SCIENT-FORK:END
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;

@@ -20,7 +20,10 @@ function focusMathSource(
 
 /** Prose insertion uses schema nodes and the document's own history/serializer.
  * Existing equation fields register their own (inner) adapter. */
-export function markdownMathController(getView: () => EditorView | null): MathInputController {
+export function markdownMathController(
+  getView: () => EditorView | null,
+  retarget?: () => "selected" | "lost" | null,
+): MathInputController {
   const read = (): MathInputSnapshot | null => {
     const view = getView();
     if (!view?.editable || view.composing) return null;
@@ -53,6 +56,7 @@ export function markdownMathController(getView: () => EditorView | null): MathIn
   };
   return new MathInputController({
     read,
+    ...(retarget ? { retarget } : {}),
     apply(expected, edit, display) {
       const view = getView();
       const current = read();

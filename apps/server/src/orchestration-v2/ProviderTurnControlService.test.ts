@@ -136,6 +136,9 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
+      applyStoredEvents: () => Effect.void,
+      getPendingHandoffSnapshot: () => Effect.die("unexpected handoff"),
+      findWelcomeThreadId: () => Effect.die("unexpected bootstrap"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),
       getOpenRemoteDelegatedTasks: Effect.die("unused getOpenRemoteDelegatedTasks"),

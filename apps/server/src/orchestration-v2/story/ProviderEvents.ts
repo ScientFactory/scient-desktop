@@ -59,6 +59,7 @@ const providerTurn = (
   turn: StubTurn,
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
+  usedTokens?: number,
 ): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
@@ -76,6 +77,9 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(usedTokens === undefined
+      ? {}
+      : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
   },
 });
 
@@ -173,10 +177,10 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId) =>
+  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
     builder(threadId, "turn running", (turn) =>
       Effect.succeed({
-        events: [providerTurn(turn, "running", null)],
+        events: [providerTurn(turn, "running", null, usedTokens)],
         ingested: providerTurnIs(turn, "running"),
       }),
     ),
@@ -595,6 +599,7 @@ export const ProviderEvents = {
     input: {
       readonly child: ThreadId;
       readonly status: "running" | "completed" | "failed" | "interrupted";
+      readonly nativeTaskId?: string;
       readonly members?: ReadonlyArray<ThreadId>;
       readonly result?: string;
       /** The model the provider reports the child running on, once it knows. */
@@ -648,7 +653,10 @@ export const ProviderEvents = {
                 providerInstanceId: turn.instanceId,
                 providerThreadId: childProviderThreadId(input.child),
                 childThreadId: input.child,
-                nativeTaskRef: null,
+                nativeTaskRef:
+                  input.nativeTaskId === undefined
+                    ? null
+                    : { driver: turn.driver, nativeId: input.nativeTaskId, strength: "strong" },
                 prompt: `work for ${input.child}`,
                 title: input.child,
                 model: input.model ?? null,
@@ -675,6 +683,69 @@ export const ProviderEvents = {
                     }),
               },
             },
+            // SCIENT-FORK:START — native Stop resolves the task through the owning parent node.
+            ...(input.nativeTaskId === undefined
+              ? []
+              : [
+                  {
+                    type: "node.updated" as const,
+                    driver: turn.driver,
+                    node: {
+                      id: subagentId,
+                      threadId: turn.threadId,
+                      runId: turn.runId,
+                      parentNodeId: turn.rootNodeId,
+                      rootNodeId: turn.rootNodeId,
+                      kind: "subagent" as const,
+                      status: input.status,
+                      countsForRun: false,
+                      providerThreadId: turn.providerThreadId,
+                      providerTurnId: turn.providerTurnId,
+                      nativeItemRef: {
+                        driver: turn.driver,
+                        nativeId: input.nativeTaskId,
+                        strength: "strong" as const,
+                      },
+                      runtimeRequestId: null,
+                      checkpointScopeId: null,
+                      startedAt: now,
+                      completedAt: settled ? now : null,
+                    },
+                  },
+                  {
+                    type: "turn_item.updated" as const,
+                    driver: turn.driver,
+                    turnItem: {
+                      id: TurnItemId.make(`item:native:${input.child}`),
+                      threadId: turn.threadId,
+                      runId: turn.runId,
+                      nodeId: subagentId,
+                      providerThreadId: turn.providerThreadId,
+                      providerTurnId: turn.providerTurnId,
+                      nativeItemRef: {
+                        driver: turn.driver,
+                        nativeId: input.nativeTaskId,
+                        strength: "strong" as const,
+                      },
+                      parentItemId: null,
+                      ordinal: 101,
+                      status: input.status,
+                      title: `native ${input.child}`,
+                      startedAt: now,
+                      completedAt: settled ? now : null,
+                      updatedAt: now,
+                      type: "subagent" as const,
+                      subagentId,
+                      origin: "provider_native" as const,
+                      driver: turn.driver,
+                      providerInstanceId: turn.instanceId,
+                      childThreadId: input.child,
+                      prompt: `work for ${input.child}`,
+                      result: input.result ?? null,
+                    },
+                  },
+                ]),
+            // SCIENT-FORK:END
             // Like the Claude adapter: the child's runless root turn follows the task.
             {
               type: "node.updated",

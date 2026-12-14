@@ -1,3 +1,4 @@
+import { composerPromptTypographyClassName } from "~/components/chat/ComposerSurface";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -108,6 +109,7 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
+  renumberFollowingItems,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -153,7 +155,11 @@ import {
 } from "./chat/composerDraftHistory";
 import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
-import { getTimelinePageScrollKey } from "./chat/pageScrollController";
+import {
+  getTimelinePageScrollKey,
+  isTimelineScrollKey,
+  type TimelineScrollKey,
+} from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
 import {
   ComposerContextActionsContext,
@@ -170,6 +176,7 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
+import { nextOrderedMarkerText } from "~/composer-list-continuation";
 import { didComposerSelectionChangeVisibly } from "./composerSelection";
 import {
   captureComposerAttachmentInsertion,
@@ -242,7 +249,7 @@ export interface ComposerPromptEditorProps {
   ) => void;
   onVisibleSelectionChange?: () => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
-  onPageScrollKeyDown?: (key: "PageUp" | "PageDown") => void;
+  onPageScrollKeyDown?: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
   onCitationSubmitAndSend?: () => boolean;
@@ -671,7 +678,7 @@ const ComposerContextReferenceExtension = Node.create({
   },
 });
 
-function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProps) {
+function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
   return (
     <NodeViewWrapper
       as="span"
@@ -693,6 +700,7 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
       }}
     >
       <ComposerContextReferenceChip
+        onRemove={deleteNode}
         kind={(node.attrs.kind as string) ?? ""}
         contextId={(node.attrs.contextId as string) ?? ""}
         label={(node.attrs.label as string) ?? ""}
@@ -1203,6 +1211,8 @@ function ComposerPromptEditorTiptapInner(
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onPageScrollKeyDown,
+    onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
   }));
@@ -1422,6 +1432,18 @@ function ComposerPromptEditorTiptapInner(
       const nested = ["listItem", "taskItem", "blockquote"].some((name) =>
         hasAncestor($paste, name),
       );
+      const options = { styling: richText, literalText, literalLength, isKnownModel };
+      const pastedList =
+        !onNewLine &&
+        $paste.parentOffset === 0 &&
+        $paste.depth >= 3 &&
+        ["listItem", "taskItem"].includes($paste.node(-1).type.name)
+          ? listToPaste(
+              buildTiptapContent(text, skillLabelFor, options) as JSONContent[],
+              $paste.node(-2),
+              $paste.node(-1),
+            )
+          : undefined;
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
@@ -1440,6 +1462,19 @@ function ComposerPromptEditorTiptapInner(
             // Pasted chips and lines would split shown Markdown, so parse it first.
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
+              if (pastedList) {
+                // Open edges join the first item to the caret's item and the last to the rest of it.
+                const $at = tr.selection.$from;
+                const listPos = $at.before(-2);
+                const list = tr.doc.type.schema.nodeFromJSON(pastedList);
+                tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
+                if (list.type.name === "orderedList") {
+                  const last = list.lastChild!;
+                  const lastIndex = $at.index(-2) + list.childCount - 1;
+                  renumberFollowingItems(tr, listPos, lastIndex, String(last.attrs.marker));
+                }
+                return true;
+              }
               const nodes = Array.isArray(content)
                 ? content.map((json) => tr.doc.type.schema.nodeFromJSON(json))
                 : [];
@@ -1497,6 +1532,34 @@ function ComposerPromptEditorTiptapInner(
           },
         },
         handleKeyDown: (view, event) => {
+          if (isTimelineScrollKey(event.key)) {
+            const { onPageScrollKeyDown, onPageScrollRelease } = readCallbacks();
+            const { selection, doc } = view.state;
+            const key = getTimelinePageScrollKey({
+              caretAtBoundary:
+                selection.empty &&
+                (event.key === "Home"
+                  ? selection.from === Selection.findFrom(doc.resolve(0), 1, true)?.from
+                  : event.key === "End" &&
+                    selection.to ===
+                      Selection.findFrom(doc.resolve(doc.content.size), -1, true)?.to),
+              altKey: event.altKey,
+              clientHeight: view.dom.clientHeight,
+              ctrlKey: event.ctrlKey,
+              defaultPrevented: event.defaultPrevented,
+              isComposing: event.isComposing,
+              key: event.key,
+              keyCode: event.keyCode,
+              metaKey: event.metaKey,
+              scrollHeight: view.dom.scrollHeight,
+              scrollTop: view.dom.scrollTop,
+              shiftKey: event.shiftKey,
+            });
+            if (key && !hasCommandForKeyDown(event) && onPageScrollKeyDown?.(key, event.repeat)) {
+              return true;
+            }
+            onPageScrollRelease?.();
+          }
           // In a right-to-left line the start is on the right.
           const backArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
           const boundary = event.metaKey
@@ -2418,7 +2481,8 @@ function ComposerPromptEditorTiptapInner(
             }
             // SCIENT-FORK:END
             className={cn(
-              "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
+              "relative grid grid-cols-[minmax(0,1fr)]",
+              composerPromptTypographyClassName,
               containerClassName,
             )}
           >
@@ -2434,31 +2498,6 @@ function ComposerPromptEditorTiptapInner(
                 ) {
                   onPageScrollRelease?.();
                 }
-                if (event.key !== "PageUp" && event.key !== "PageDown") return;
-                const target = event.currentTarget.querySelector(
-                  '[data-testid="composer-editor"]',
-                ) as HTMLElement | null;
-                if (!target) return;
-                const pageScrollKey = getTimelinePageScrollKey({
-                  altKey: event.altKey,
-                  clientHeight: target.clientHeight,
-                  ctrlKey: event.ctrlKey,
-                  defaultPrevented: event.defaultPrevented,
-                  isComposing: event.nativeEvent.isComposing,
-                  key: event.key,
-                  keyCode: event.keyCode,
-                  metaKey: event.metaKey,
-                  scrollHeight: target.scrollHeight,
-                  scrollTop: target.scrollTop,
-                  shiftKey: event.shiftKey,
-                });
-                if (!pageScrollKey) {
-                  onPageScrollRelease?.();
-                  return;
-                }
-                if (!onPageScrollKeyDown) return;
-                event.preventDefault();
-                onPageScrollKeyDown(pageScrollKey);
               }}
               onKeyUp={(event) => onPageScrollKeyUp?.(event.key)}
               onBlur={onPageScrollRelease}
@@ -2507,6 +2546,57 @@ function insertMarkdownParagraphs(
     return;
   }
   insertContent(blocks as JSONContent[]);
+}
+
+/**
+ * Several lines pasted at the start of a list item continue its list: a pasted list of the same
+ * kind gives its items, and plain lines become one item each. Single lines stay inline edits.
+ */
+function listToPaste(
+  blocks: JSONContent[],
+  list: ProseMirrorNode,
+  item: ProseMirrorNode,
+): JSONContent | undefined {
+  const pasted =
+    blocks.length === 1 && blocks[0]?.type === list.type.name
+      ? indentListItems(blocks[0], String(item.attrs.indent ?? ""))
+      : blocks.every((block) => block.type === "paragraph")
+        ? {
+            type: list.type.name,
+            content: blocks.map((paragraph, index) => ({
+              type: item.type.name,
+              attrs:
+                index > 0 && item.type.name === "taskItem"
+                  ? { ...item.attrs, checked: false }
+                  : item.attrs,
+              content: [paragraph],
+            })),
+          }
+        : undefined;
+  if (!pasted?.content || pasted.content.length < 2) return undefined;
+  if (list.type.name !== "orderedList") return pasted;
+  // Number pasted items here so only the existing items after them need renumbering.
+  let marker = String(item.attrs.marker);
+  return {
+    ...pasted,
+    content: pasted.content.map((child, index) => {
+      if (index > 0) marker = nextOrderedMarkerText(marker);
+      return { ...child, attrs: { ...child.attrs, marker } };
+    }),
+  };
+}
+
+/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
+function indentListItems(node: JSONContent, indent: string): JSONContent {
+  if (!indent) return node;
+  const isItem = node.type === "listItem" || node.type === "taskItem";
+  return {
+    ...node,
+    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
+    ...(node.content
+      ? { content: node.content.map((child) => indentListItems(child, indent)) }
+      : {}),
+  };
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */

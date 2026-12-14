@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off globalTimers:off - The recognizer uses the streaming pipeline’s Promise and AbortSignal boundary.
 import * as Schema from "effect/Schema";
-import { wave } from "../speech/CloudSpeech.ts";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { RateLimited, type Engine } from "./job.ts";
 import { sampleRate } from "./windows.ts";
 
@@ -83,7 +83,7 @@ export function openCloudEngine(
         throw new Error("Transcription window exceeds the configured WAV size limit.");
       }
 
-      const audio = wave(pcm);
+      const audio = encodeSpeechWav(pcm).buffer;
       let retriedServerError = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         signal.throwIfAborted();

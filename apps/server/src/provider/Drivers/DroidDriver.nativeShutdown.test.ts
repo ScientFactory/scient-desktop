@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
@@ -108,6 +109,7 @@ const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "droid-native-
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(ThreadViewers.layer),
   Layer.provideMerge(ServerSettingsService.layerTest()),
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({

@@ -19,7 +19,7 @@ Open a file from **Files** or a link in chat. To start a document, choose
 
 - The side panel's **Documents** menu, or the Markdown format button on the
   **Document** card in a new **+** tab, creates it at the project root.
-- The Files bar's **New document** button (file-plus icon) opens a menu using the selected folder, or the folder
+- The Files bar's **New** button (file-plus icon) opens a menu using the selected folder, or the folder
   of the selected file. With no selection it uses the project root.
 - A folder's context menu offers **New document here → Markdown**.
 
@@ -31,9 +31,10 @@ file. Use the file header's rename action when you want another name or path.
 Creation and naming can stop at a file or permission problem; existing files
 are not overwritten.
 
-Click the rendered document to place a caret and type. Expand its formatting
-tools when you need them; they also open after an accepted edit. Collapsing the
-tools does not make the document read-only.
+Click the rendered document to place a caret and type. The formatting row starts
+hidden: click **Formatting** to show it. Scient remembers whether it is shown,
+for every Markdown and LaTeX Visual document. Hiding it does not make the
+document read-only, and keyboard shortcuts still work.
 
 The file-header button switches between **Show markdown source** and **Show
 rendered markdown**. Scient remembers that presentation preference. A link to a

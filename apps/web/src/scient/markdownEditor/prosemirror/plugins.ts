@@ -20,6 +20,7 @@ import { keymap, keydownHandler } from "prosemirror-keymap";
 import { getKeyboardPreferences } from "../../keyboard/preferences";
 import { liftListItem, sinkListItem, splitListItem } from "prosemirror-schema-list";
 import { Plugin, PluginKey, type Command } from "prosemirror-state";
+import { popupTargetPlugin } from "./popupTarget";
 import { goToNextCell, tableEditing } from "prosemirror-tables";
 
 import { scientMarkdownDirectionPresentationPlugin } from "./directionPresentation";
@@ -230,6 +231,7 @@ function boundaryWhitespacePlugin(): Plugin {
 export function buildScientMarkdownPlugins(): ReadonlyArray<Plugin> {
   return [
     sourceIdentityPlugin(),
+    popupTargetPlugin(),
     boundaryWhitespacePlugin(),
     scientMarkdownDirectionPresentationPlugin(),
     scientMarkdownDocumentFontPlugin(),

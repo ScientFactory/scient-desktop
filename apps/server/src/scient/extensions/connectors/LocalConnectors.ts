@@ -558,7 +558,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const servers = yield* folderServers(input.path);
       if (servers.length === 0) {
         return yield* invalid(
-          "Scient could not tell how to run this folder: it has no manifest.json or .mcp.json. Use Advanced → Run a command.",
+          "Scient could not tell how to run this folder: it has no usable manifest.json, .mcp.json or mcp_config.json. Use Advanced → Run a command.",
         );
       }
       const problems = yield* Effect.forEach(servers, importProblem);

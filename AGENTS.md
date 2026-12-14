@@ -1,7 +1,8 @@
 # Scient Desktop
 
-ScientFactory owns Scient Desktop. Yaacov decides policy. Upstream policy edits are
-proposals. If a linked guide conflicts with this file, follow this file and report the conflict.
+ScientFactory owns Scient Desktop. The project owner decides policy.
+Treat upstream policy edits as proposals. If a linked guide conflicts with this file,
+follow this file and report the conflict.
 Choose an approach that fits the intended behavior and risk. Keep explicit product
 decisions and technical constraints intact. Honor approval already given.
 
@@ -93,12 +94,12 @@ and reload.
 - If the PID in `.t3/setup-running` is active, wait for setup. Otherwise install with
   `vp i` as needed. `vp run dev` starts server and web. See
   [Scient setup](docs/operations/00_development.md#scient).
-- Run focused checks as you work (e.g. `vp test run <files>`). Before pushing, run
-  `vp run check:changed`. Run `pnpm brand:check` for branding changes. For upstream merges,
-  follow the [alignment protocol](docs/internals/upstream-alignment-protocol.md).
-- Rely on CI for equivalent coverage. Run broader checks locally when the risk or
-  gaps in CI warrant them. Verify platform-specific behavior on the affected platform
-  and report any gaps.
+- Run focused checks as needed (e.g. `vp test run <files>`). Rely on CI for equivalent
+  coverage. Run broader local checks such as `vp run check:changed` only when risk or
+  gaps in CI warrant them. Verify platform-specific behavior on the affected platform.
+- Run `pnpm brand:check` for branding changes. For upstream merges, follow the
+  [alignment protocol](docs/internals/upstream-alignment-protocol.md).
+- Prefer independent review for higher-risk changes. Required GitHub approvals still apply.
 - For fixes, show how the check detects the bug and why the fix prevents it. Prefer the same
   reproduction before and after. For intermittent failures, control the trigger or
   compare traces of the failed and corrected behavior. Report any uncertainty.
@@ -126,8 +127,10 @@ and reload.
 - `origin`: `ScientFactory/scient-desktop`. `upstream`: official `pingdotgg/t3code`,
   fetch-only with push URL `DISABLED`. No direct product commits to `main`.
 - Commit, push, open, merge or release only as the task authorizes. Check a PR's relationship
-  to current main before opening it. Don't rebase shared history automatically; report
-  conflicts rather than resolving them without authorization.
+  to current main before opening it.
+- Resolve routine conflicts and clean up the task branch's history as needed without asking.
+  Preserve both sides' intent and check the affected behavior. Ask only when the task leaves
+  a product decision open or a rewrite would put someone else's work at risk.
 - Use GitHub's merge queue. Leave auto-merge off until merge is authorized and any
   required UI review is complete. Pin it to the reviewed, conflict-free head, for example with
   `gh pr merge <number> --merge --auto --match-head-commit <sha>`.
@@ -151,7 +154,7 @@ When authorized, open the PR with a conventional-commit title and fill in the
 [PR template](.github/pull_request_template.md). Without PR authorization, give the same
 evidence in the handback with branch, head and outstanding work.
 
-- Focused checks and `vp run check:changed` pass on the final head. Report review tier and result.
+- Report checks and review on the final change, including results and gaps.
   Attach the [required UI evidence](#ui-changes). Verify each new reader-facing link.
 - Complete every platform row. Lead with differences, explain “unaffected” and distinguish
   mocks from proof on OS authenticators, installed browsers, live sites or installed builds.

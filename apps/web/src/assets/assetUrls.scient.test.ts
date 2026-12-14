@@ -54,6 +54,10 @@ vi.mock("~/state/filesystem", async () => {
       }),
   };
 });
+// The connection phase only serves T3's retained-image hook, which these cases do not render.
+vi.mock("~/state/presentation", () => ({
+  environmentPresentations: { connectionPhaseAtom: () => state.assetAtom },
+}));
 vi.mock("~/state/assets", () => ({
   assetEnvironment: { createUrl: state.assetQuery },
 }));

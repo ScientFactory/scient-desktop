@@ -29,6 +29,25 @@ describe("managed provider runtime update workflow", () => {
     expect(publishStep).toContain('gh api "/users/${APP_SLUG}[bot]"');
   });
 
+  it("qualifies one Antigravity channel through the native CLI and ACP installers", () => {
+    const caller = workflow("managed-provider-runtime-updates.yml");
+    const qualify = workflow("managed-provider-runtime-update-provider.yml").jobs.qualify;
+    const options = caller.on.workflow_dispatch.inputs.provider.options;
+    expect(options).toContain("antigravity");
+    expect(options).not.toContain("antigravityAcp");
+    expect(caller.jobs.provider.strategy.matrix.provider).not.toContain("antigravityAcp");
+    expect(qualify.strategy.matrix.runner).toContain("macos-15-intel");
+    const steps = qualify.steps.filter((step: { run?: string }) =>
+      step.run?.includes("qualify-antigravity-acp-catalog.ts"),
+    );
+    expect(steps.map((step: { if: string }) => step.if)).toEqual([
+      "inputs.provider == 'antigravity'",
+      "inputs.provider == 'antigravity' && runner.os == 'Linux'",
+    ]);
+    expect(steps[1].run).toContain("alpine@sha256:");
+    expect(steps[1].run).toContain("qualify-managed-runtime-catalog.ts --provider antigravity");
+  });
+
   it("keeps feature-branch qualification read-only and pins the caller's exact source", () => {
     const caller = workflow("managed-provider-runtime-updates.yml");
     const reusable = workflow("managed-provider-runtime-update-provider.yml");

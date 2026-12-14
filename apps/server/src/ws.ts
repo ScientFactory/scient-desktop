@@ -294,6 +294,9 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import { PodcastJobs } from "./scient/podcast/PodcastJobs.ts";
+import { generatePodcastText } from "./scient/podcast/generatePodcastText.ts";
+import { TextGeneration } from "./textGeneration/TextGeneration.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -320,7 +323,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
+import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
@@ -1369,7 +1372,7 @@ function projectFileFailureContext(
 }
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1781,6 +1784,24 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
+// Subscribers receive the same committed object. Share the compact identity, so
+// neither slow consumers nor reads waiting on SQLite keep transcript bodies alive.
+const liveShellEvents = new WeakMap<ApplicationStoredEvent, ShellApplicationEvent>();
+const projectLiveShellEvent = (stored: ApplicationStoredEvent) => {
+  const existing = liveShellEvents.get(stored);
+  if (existing) return existing;
+  const compact = toShellApplicationEvent(stored);
+  liveShellEvents.set(stored, compact);
+  return compact;
+};
+type ShellRead = ReturnType<
+  ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
+>;
+const shellReads = new WeakMap<
+  Extract<ShellApplicationEvent, { event: unknown }>["event"],
+  ShellRead
+>();
+
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
     readonly afterSequence?: number;
@@ -1874,30 +1895,48 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
-      const threadIds = coalesced.flatMap((stored) =>
-        "aggregateKind" in stored ? [] : [stored.event.threadId],
+      const missing = coalesced.flatMap((stored) =>
+        "event" in stored && !shellReads.has(stored.event) ? [stored.event] : [],
       );
-      // A failed batch can't name its thread, so the scalar reads below report which one is bad.
-      const batch =
-        threadIds.length > 1
-          ? yield* threadManagement
-              .getShellSnapshot({ threadIds })
-              .pipe(Effect.orElseSucceed(() => null))
-          : null;
-      const batchedShells =
-        batch === null
-          ? null
-          : new Map(
-              [...batch.threads, ...batch.archivedThreads].map(
-                (shell) => [shell.id, shell] as const,
+      // Share work only for this exact commit. Each socket still filters and
+      // coalesces independently, and a new commit gets its own read immediately.
+      if (missing.length > 0) {
+        const threadIds = missing.map(({ threadId }) => threadId);
+        const readBatch = yield* Effect.cached(
+          threadIds.length > 1
+            ? threadManagement.getShellSnapshot({ threadIds }).pipe(
+                Effect.map(
+                  (batch) =>
+                    new Map(
+                      [...batch.threads, ...batch.archivedThreads].map(
+                        (shell) => [shell.id, shell] as const,
+                      ),
+                    ),
+                ),
+                Effect.orElseSucceed(() => null),
+              )
+            : Effect.succeed(null),
+        );
+        for (const key of missing) {
+          if (shellReads.has(key)) continue;
+          const read = yield* Effect.cached(
+            readBatch.pipe(
+              Effect.flatMap((batch) =>
+                batch === null
+                  ? // SCIENT-FORK: retry transient scalar shell reads.
+                    threadManagement.getThreadShell(key.threadId).pipe(
+                      Effect.retry({
+                        times: 2,
+                        schedule: Schedule.exponential(Duration.millis(25)),
+                      }),
+                    )
+                  : Effect.succeed(batch.get(key.threadId) ?? null),
               ),
-            );
-      // SCIENT-FORK:START — retry transient scalar shell reads.
-      const readThreadShell = (threadId: ThreadId) =>
-        threadManagement
-          .getThreadShell(threadId)
-          .pipe(Effect.retry({ times: 2, schedule: Schedule.exponential(Duration.millis(25)) }));
-      // SCIENT-FORK:END
+            ),
+          );
+          shellReads.set(key, read);
+        }
+      }
       return yield* Effect.forEach(
         coalesced,
         (stored) =>
@@ -1909,11 +1948,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               );
               // SCIENT-FORK:END
             }
-            const threadId = stored.event.threadId;
-            const shell =
-              batchedShells === null
-                ? yield* readThreadShell(threadId)
-                : (batchedShells.get(threadId) ?? null);
+            const shell = yield* shellReads.get(stored.event)!;
             return shellStreamItemFromThreadShell({ stored, shell });
           }),
         { concurrency: 8 },
@@ -1932,7 +1967,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         toShellStream(
           applicationEvents.streamProjectedApplicationEvents({
             afterSequence,
-            project: toShellApplicationEvent,
+            project: projectLiveShellEvent,
             filter: filterSubagentTranscript,
           }),
         ),
@@ -2394,6 +2429,7 @@ export const layerWsRpc = (
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const textGeneration = yield* Effect.serviceOption(TextGeneration);
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
@@ -2707,6 +2743,7 @@ export const layerWsRpc = (
       const scientAgentBackground = yield* ScientAgentBackgroundRuntime;
       const scientSettings = yield* ScientServerSettings;
       const transcriptionJobs = yield* TranscriptionJobs;
+      const podcastJobs = yield* PodcastJobs;
       const voiceTranscriptCorrection = makeVoiceTranscriptCorrection({
         registry: providerRegistry,
         serverSettings,
@@ -3016,7 +3053,7 @@ export const layerWsRpc = (
         }),
         // SCIENT-FORK:END
         // SCIENT-FORK:START — the Files panel's moves, copies, new folders and Trash.
-        ...makeWorkspaceEntryRpcHandlers({ observeRpcEffect, workspaceFileSystem }),
+        ...makeWorkspaceEntryRpcHandlers({ observeRpcEffect, workspaceFileSystem, podcastJobs }),
         // SCIENT-FORK:END
         // SCIENT-FORK:START — voice calls with a thread's Scient Agent, and dictation with its ChatGPT sign-in.
         ...makeLiveVoiceRpcHandlers({
@@ -4821,6 +4858,22 @@ export const layerWsRpc = (
             }),
             { "rpc.aggregate": "workspace" },
           ),
+        [WS_METHODS.projectsSubscribePodcastJobs]: (input) =>
+          observeRpcStream(
+            WS_METHODS.projectsSubscribePodcastJobs,
+            Stream.unwrap(podcastJobs.subscribe(input)),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsPodcastText]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsPodcastText,
+            generatePodcastText(Option.getOrUndefined(textGeneration), input),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsPodcastJob]: (input) =>
+          observeRpcEffect(WS_METHODS.projectsPodcastJob, podcastJobs.execute(input), {
+            "rpc.aggregate": "workspace",
+          }),
         [WS_METHODS.projectsListDirectory]: (input) =>
           observeRpcEffect(
             WS_METHODS.projectsListDirectory,
@@ -5754,7 +5807,10 @@ export const layer = Layer.unwrap(
                         })
                         .pipe(Effect.ignore);
                 }),
-                rpcInstrumentationLayer,
+                RpcInstrumentation.makeRpcInstrumentationLayer({
+                  userAgent: request.headers["user-agent"],
+                  surface: clientAnalyticsProps.surface,
+                }),
               ),
             ),
             Effect.forkScoped,

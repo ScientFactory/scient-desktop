@@ -30,7 +30,7 @@ const modelCatalog = [
 // mapping without accounts or inference requests.
 const catalogRuntime = (
   catalog = modelCatalog,
-  failSelection = false,
+  failSelection: boolean | AcpRequestError = false,
   current = "native-model",
 ) => {
   let currentValue = current;
@@ -59,7 +59,9 @@ const catalogRuntime = (
       Effect.gen(function* () {
         selections.push(slug);
         if (failSelection && slug === "custom:personal-model")
-          return yield* new AcpRequestError({ code: -32602, errorMessage: "Ladder unavailable" });
+          return yield* failSelection === true
+            ? new AcpRequestError({ code: -32602, errorMessage: "Ladder unavailable" })
+            : failSelection;
         currentValue = slug;
       }),
   } as unknown as DroidAcpRuntime;
@@ -122,6 +124,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Droid catalog ow
       expect(snapshot.models[1]?.capabilities).toBeNull();
       expect(fixture.selections.at(-1)).toBe("native-model");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "an opt-in refusal excludes only the named model and keeps later reasoning options",
+    () =>
+      Effect.gen(function* () {
+        const binaryPath = yield* versionOnlyDroid;
+        for (const value of ["custom:personal-model", "another-model"]) {
+          const fixture = catalogRuntime(
+            modelCatalog,
+            new AcpRequestError({
+              code: -32602,
+              errorMessage: "Invalid params: Requires explicit organization opt-in",
+              data: { configId: "model", value },
+            }),
+          );
+          const { snapshot } = yield* checkDroidProviderStatusWithCapabilities(
+            decodeDroidSettings({ enabled: true, binaryPath }),
+            {},
+            fixture.makeRuntime,
+          );
+          const exact = value === "custom:personal-model";
+          expect(snapshot.models.map((model) => model.slug)).toEqual(
+            exact
+              ? ["native-model", "custom:scient-fixture"]
+              : modelCatalog.map((entry) => entry.value),
+          );
+          expect(snapshot.models.at(-1)?.capabilities !== null).toBe(exact);
+          expect(fixture.selections.includes("custom:scient-fixture")).toBe(exact);
+          expect(fixture.selections.at(-1)).toBe("native-model");
+        }
+      }).pipe(Effect.scoped),
   );
 
   it.effect(

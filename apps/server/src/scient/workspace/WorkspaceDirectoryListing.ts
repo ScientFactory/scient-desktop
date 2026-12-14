@@ -15,6 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { workspaceEntryDisposition, workspaceEntryVisibleInView } from "./WorkspaceEntryPolicy.ts";
@@ -181,7 +182,7 @@ export const makeListDirectory = (deps: {
         }),
     });
 
-    const entries: ProjectListDirectoryResult["entries"][number][] = [];
+    const entries: Array<Types.Mutable<ProjectListDirectoryResult["entries"][number]>> = [];
     for (const dirent of dirents) {
       const kind = dirent.isDirectory()
         ? ("directory" as const)
@@ -204,7 +205,6 @@ export const makeListDirectory = (deps: {
       ) {
         continue;
       }
-
       entries.push({
         name: dirent.name,
         relativePath,
@@ -214,6 +214,22 @@ export const makeListDirectory = (deps: {
           disposition.mutation === "owner" ||
           canonicalChildDisposition.mutation === "owner",
       });
+    }
+    if (input.includeFileDates) {
+      yield* Effect.forEach(
+        entries.filter((entry) => entry.kind === "file"),
+        (entry) =>
+          Effect.promise(() =>
+            NodeFSP.lstat(path.join(realTargetPath, entry.name)).then(
+              (stat) => {
+                if (stat.isFile() && stat.birthtimeMs > 0) entry.createdAtMs = stat.birthtimeMs;
+              },
+              () => undefined,
+            ),
+          ),
+        // Bounds open file operations on large folders.
+        { concurrency: 32, discard: true },
+      );
     }
 
     const kindRank = { directory: 0, file: 1, symlink: 2 } as const;

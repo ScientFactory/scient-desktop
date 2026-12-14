@@ -88,6 +88,8 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     getState: Effect.die("unexpected getState"),
     isActionActive: Effect.succeed(false),
     isInstallActive: Effect.succeed(false),
+    // SCIENT-FORK: no automatic installation in this test.
+    canAutomaticallyInstall: Effect.succeed(false),
     subscribe: Effect.die("unexpected subscribe"),
     emitState: Effect.void,
     disabledReason: Effect.succeedNone,

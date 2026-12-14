@@ -297,27 +297,31 @@ const probeAndDiscoverDroidViaAcp = (
       }
 
       const walkedBySlug = new Map(walkedModels.value.map((model) => [model.slug, model] as const));
+      const models = baseModels.flatMap((model) => {
+        const walked = walkedBySlug.get(model.slug);
+        if (!walked) return [];
+        const metadata = acp.getReasoningMetadata?.(model.slug);
+        return [
+          {
+            ...model,
+            capabilities:
+              !walked.capabilitiesObserved && metadata === undefined
+                ? null
+                : buildDroidCapabilitiesFromEfforts(
+                    walked.efforts,
+                    metadata,
+                    acp.getDefaultReasoningLevel?.(model.slug),
+                    walked.replacedDefault,
+                  ),
+          },
+        ];
+      });
       return {
         authentication: "authenticated",
         sessionId: started.sessionId,
         accountCapabilities,
-        modelConnections: acp.assessModelConnections?.(baseModels),
-        models: baseModels.map((model) => {
-          const walked = walkedBySlug.get(model.slug);
-          const metadata = acp.getReasoningMetadata?.(model.slug);
-          return {
-            ...model,
-            capabilities:
-              (walked === undefined || !walked.capabilitiesObserved) && metadata === undefined
-                ? null
-                : buildDroidCapabilitiesFromEfforts(
-                    walked?.efforts ?? [],
-                    metadata,
-                    acp.getDefaultReasoningLevel?.(model.slug),
-                    walked?.replacedDefault,
-                  ),
-          };
-        }),
+        modelConnections: acp.assessModelConnections?.(models),
+        models,
       } satisfies DroidAcpProbeOutcome;
     }),
   );

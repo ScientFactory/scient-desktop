@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -28,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -40,6 +42,7 @@ import * as DesktopUpdateSave from "../app/DesktopUpdateSave.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 // SCIENT-FORK:START — update outcomes and summaries for product analytics.
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
@@ -115,6 +118,10 @@ interface DesktopPreparedUpdateInstallOptions {
    * work or can answer a save request. Asked again later, since the app can load meanwhile.
    */
   readonly noAppLoaded?: Effect.Effect<boolean>;
+  readonly automatic?: {
+    readonly reason: "idle" | "quit";
+    readonly safe: Effect.Effect<boolean>;
+  };
 }
 // SCIENT-FORK:END
 
@@ -274,6 +281,8 @@ export class DesktopUpdates extends Context.Service<
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
+    // SCIENT-FORK: avoid warning about a missing archive or a failed prior handoff.
+    readonly canAutomaticallyInstall: Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       {
         readonly latest: DesktopUpdateState;
@@ -388,13 +397,14 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
 function createBaseUpdateState(
   channel: DesktopUpdateChannel,
   disabledReason: Option.Option<string>,
+  manualInstall: boolean,
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
 ): DesktopUpdateState {
-  const enabled = Option.isNone(disabledReason);
+  const canCheck = Option.isNone(disabledReason);
   return {
     ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, channel),
-    enabled,
-    status: enabled ? "idle" : "disabled",
+    enabled: canCheck && !manualInstall,
+    status: canCheck ? "idle" : "disabled",
     message: Option.getOrNull(disabledReason),
   };
 }
@@ -404,7 +414,7 @@ function getCanRetryFromState(state: DesktopUpdateState): boolean {
 }
 
 function isOffered(state: DesktopUpdateState): boolean {
-  return state.status === "available" || state.status === "downloaded";
+  return state.status === "available" || state.status === "manual" || state.status === "downloaded";
 }
 
 function getAutoUpdateDisabledReason(args: {
@@ -414,6 +424,7 @@ function getAutoUpdateDisabledReason(args: {
   platform: NodeJS.Platform;
   appImage?: string | undefined;
   isDebPackage: boolean;
+  manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
   safetyEnvelopeEnabled: boolean;
@@ -433,8 +444,14 @@ function getAutoUpdateDisabledReason(args: {
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
+  if (args.manualInstall) return null;
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    return "Automatic updates on Linux require the AppImage or the .deb package.";
+    // SCIENT-FORK: Scient ships no .deb.
+    return m(
+      msg(
+        "If you extracted an AppImage, point your shortcut to the original AppImage. If you used a package manager, update through it.",
+      ),
+    );
   }
   return null;
 }
@@ -461,7 +478,6 @@ export const make = Effect.gen(function* () {
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
-  const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -473,6 +489,8 @@ export const make = Effect.gen(function* () {
   // The installer handoff reports its own synchronous failure; the event must not race it.
   const handingOffRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
+  // SCIENT-FORK: also exclude a previous handoff during the installer's apply grace.
+  const previousHandoff = yield* Ref.make(Option.none<string>());
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   // SCIENT-FORK:START — the background download loop runs in configure's scope, one at a time.
@@ -506,21 +524,8 @@ export const make = Effect.gen(function* () {
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
   const releaseFloorRef = yield* Ref.make(Option.none<string>());
-  // SCIENT-FORK:START — channels include Beta. Without a floor, a build newer than this app is
-  // still offered across tracks, as before the floor: Stable → Beta offers the newer Beta right
-  // away, and Beta → Stable waits for a Stable at least as new as the installed Beta.
+  // SCIENT-FORK:START — channels include Beta; `offerable` (below) compares against this build's.
   const runningChannel = resolveDefaultDesktopUpdateChannel(environment.appVersion);
-  const offerable = (version: string, state: DesktopUpdateState) =>
-    Ref.get(releaseFloorRef).pipe(
-      Effect.map(
-        (floor) =>
-          resolveDefaultDesktopUpdateChannel(version) === state.channel &&
-          (Option.isSome(floor)
-            ? compareSemverVersions(version, floor.value) >= 0
-            : runningChannel === state.channel ||
-              compareSemverVersions(version, environment.appVersion) > 0),
-      ),
-    );
   // SCIENT-FORK:END
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(
@@ -555,15 +560,17 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
-    Effect.option,
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
-        onSome: parseAppUpdateYml,
-      }),
-    ),
-  );
+  const appUpdateYmlConfig = yield* fileSystem
+    .readFileString(environment.appUpdateYmlPath, "utf-8")
+    .pipe(
+      Effect.option,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
+          onSome: parseAppUpdateYml,
+        }),
+      ),
+    );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
@@ -624,10 +631,10 @@ export const make = Effect.gen(function* () {
   // One check: the mirror first, then GitHub when the mirror fails or was skipped.
   const checkWithGitHubFallback = Effect.gen(function* () {
     const channel = yield* mirrorChannel;
-    if (Option.isNone(channel)) return yield* electronUpdater.checkForUpdates;
+    if (Option.isNone(channel)) return yield* electronUpdater.checkForUpdates(manualInstall);
     if (!(yield* Ref.get(mirrorSkippedRef))) {
       yield* useScientFeed(channel.value, "mirror");
-      const answered = yield* electronUpdater.checkForUpdates.pipe(
+      const answered = yield* electronUpdater.checkForUpdates(manualInstall).pipe(
         Effect.as(true),
         Effect.catchTags({
           ElectronUpdaterCheckForUpdatesError: (error) =>
@@ -639,7 +646,7 @@ export const make = Effect.gen(function* () {
       if (answered) return;
     }
     yield* useScientFeed(channel.value, "github");
-    const result = yield* electronUpdater.checkForUpdates;
+    const result = yield* electronUpdater.checkForUpdates(manualInstall);
     yield* Ref.set(gitHubCheckOwedRef, false);
     return result;
   });
@@ -657,15 +664,36 @@ export const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
-  const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map(
-      (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
-    ),
+  // SCIENT-FORK:START — Scient's official builds read its Stable or Beta release repository.
+  const officialFeed = Option.exists(appUpdateYmlConfig, (feed) =>
+    (["latest", "beta"] as const).some((channel) => {
+      const official = scientDesktopUpdateFeed(channel);
+      return (
+        feed.provider === official.provider &&
+        feed.owner === official.owner &&
+        feed.repo === official.repo
+      );
+    }),
   );
+  // SCIENT-FORK:END
+  // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
+  const userId = yield* HostProcess.UserId;
+  const manualInstall =
+    (mockUpdates || officialFeed) &&
+    environment.platform === "linux" &&
+    environment.isPackaged &&
+    !isDebPackage &&
+    Option.isNone(config.appImagePath) &&
+    policy.message === null &&
+    policy.feedUrl === undefined &&
+    userId !== undefined &&
+    userId !== 0 &&
+    (yield* fileSystem.stat(environment.path.join(environment.resourcesPath, "..", "AppRun")).pipe(
+      Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
+      Effect.orElseSucceed(() => false),
+    ));
 
-  const resolveDisabledReason = Effect.gen(function* () {
-    const hasFeedConfig = yield* hasUpdateFeedConfig;
+  const resolveDisabledReason = Effect.sync(() => {
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
@@ -674,8 +702,10 @@ export const make = Effect.gen(function* () {
         platform: environment.platform,
         appImage: Option.getOrUndefined(config.appImagePath),
         isDebPackage,
+        manualInstall,
         disabledByEnv: config.disableAutoUpdate,
-        hasUpdateFeedConfig: hasFeedConfig,
+        hasUpdateFeedConfig:
+          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
         safetyEnvelopeEnabled: environment.safetyEnvelopeEnabled,
       }),
     );
@@ -689,6 +719,25 @@ export const make = Effect.gen(function* () {
           `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
         )
       : Option.none();
+
+  // SCIENT-FORK:START — channels include Beta. Without a floor, a build newer than this app is
+  // still offered across tracks, as before the floor: Stable → Beta offers the newer Beta right
+  // away, and Beta → Stable waits for a Stable at least as new as the installed Beta.
+  const offerable = (version: string, state: DesktopUpdateState) =>
+    Ref.get(releaseFloorRef).pipe(
+      Effect.map((floor) => {
+        if (resolveDefaultDesktopUpdateChannel(version) !== state.channel) return false;
+        if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
+        // Manual checks follow the saved track without a reinstall or a downgrade.
+        if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
+        return (
+          Option.isSome(floor) ||
+          runningChannel === state.channel ||
+          compareSemverVersions(version, environment.appVersion) > 0
+        );
+      }),
+    );
+  // SCIENT-FORK:END
 
   // SCIENT-FORK:START — no off-track notice. Without a floor, Scient still offers a newer build of
   // the saved track to a build from another one (see `offerable`), so no offer means up to date.
@@ -779,7 +828,7 @@ export const make = Effect.gen(function* () {
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
-    if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
+    if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     // SCIENT-FORK: a mirror that cannot answer leaves the check to GitHub.
     return yield* checkWithGitHubFallback.pipe(
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
@@ -845,7 +894,7 @@ export const make = Effect.gen(function* () {
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
               // A failed check does not withdraw the offer an earlier check found.
-              current.status === "available"
+              current.status === "available" || current.status === "manual"
                 ? { ...current, checkedAt: failedAt }
                 : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
             );
@@ -884,7 +933,11 @@ export const make = Effect.gen(function* () {
       admitAfterCheck(
         Effect.gen(function* () {
           const state = yield* Ref.get(updateStateRef);
-          if (!(yield* Ref.get(updaterConfiguredRef)) || state.status !== "available") {
+          if (
+            !state.enabled ||
+            !(yield* Ref.get(updaterConfiguredRef)) ||
+            state.status !== "available"
+          ) {
             return "refused" as const;
           }
           const activeAction = yield* Ref.get(activeUpdateActionRef);
@@ -1241,7 +1294,7 @@ export const make = Effect.gen(function* () {
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
     Ref.get(notAppliedVersionRef).pipe(
       Effect.map((notAppliedVersion) => ({
-        ...createBaseUpdateState(channel, disabledReason, environment),
+        ...createBaseUpdateState(channel, disabledReason, manualInstall, environment),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
@@ -1344,15 +1397,26 @@ export const make = Effect.gen(function* () {
             if (
               (yield* Ref.get(desktopState.quitting)) ||
               !(yield* Ref.get(updaterConfiguredRef)) ||
+              !state.enabled ||
               !hasExpectedDownload
             ) {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              // SCIENT-FORK: never hold a normal Quit behind a network check.
+              return activeAction.value === "check" && !options?.automatic
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
+            // SCIENT-FORK: an automatic install never retries an error or a failed handoff.
+            if (
+              options?.automatic &&
+              (state.status !== "downloaded" ||
+                !(yield* desktopSettings.get).automaticUpdates ||
+                Option.getOrNull(yield* Ref.get(previousHandoff)) === state.downloadedVersion ||
+                state.notAppliedVersion === state.downloadedVersion)
+            )
+              return "refused" as const;
             const hasInstallableDownload =
               state.status === "downloaded" ||
               (state.status === "error" &&
@@ -1374,6 +1438,22 @@ export const make = Effect.gen(function* () {
           if (targetVersion === null) {
             return yield* Effect.die(new Error("The admitted update is no longer downloaded."));
           }
+          // SCIENT-FORK:START — after either save a returning user or new job can veto.
+          const automatic = options?.automatic;
+          const stillSafe = Effect.gen(function* () {
+            if (!automatic) return true;
+            return (yield* automatic.safe) && (yield* desktopSettings.get).automaticUpdates;
+          });
+          const postpone = Effect.gen(function* () {
+            yield* Ref.set(nativePreparingRef, false);
+            yield* Ref.set(desktopState.quitting, false);
+            yield* updateSave.release;
+            yield* restartTiming.cancel("install-cancelled");
+            yield* updateState((state) => ({ ...state, status: "downloaded", message: null }));
+            yield* finishUpdateAction("install");
+            return { accepted: false, completed: false, failed: false };
+          });
+          // SCIENT-FORK:END
           yield* restartTiming.begin(targetVersion);
           // SCIENT-FORK: the attempt starts at consent, so a failed native preparation counts.
           const installAttemptRef = yield* outcomes.installStarted(targetVersion);
@@ -1393,6 +1473,8 @@ export const make = Effect.gen(function* () {
             );
             return { accepted: true, completed: false, failed: true };
           }
+          // SCIENT-FORK: avoid arming a native install after an automatic veto.
+          if (!(yield* stillSafe)) return yield* postpone;
           yield* electronUpdater.prepareUpdate(targetVersion).pipe(
             Effect.timeoutOrElse({
               duration: "5 minutes",
@@ -1427,8 +1509,10 @@ export const make = Effect.gen(function* () {
             );
             return { accepted: true, completed: false, failed: true };
           }
+          // SCIENT-FORK: repeat after native preparation and the final save.
+          if (!(yield* stillSafe)) return yield* postpone;
           yield* Ref.set(nativePreparingRef, false);
-          yield* writeUpdateRestartMarker;
+          if (automatic?.reason !== "quit") yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
           // SCIENT-FORK: the install attempt starts with its record.
@@ -1463,7 +1547,8 @@ export const make = Effect.gen(function* () {
             .quitAndInstall({
               expectedVersion: targetVersion,
               isSilent: true,
-              isForceRunAfter: true,
+              // SCIENT-FORK: ordinary Quit must leave the app closed.
+              isForceRunAfter: automatic?.reason !== "quit",
             })
             .pipe(Effect.ensuring(Ref.set(handingOffRef, false)));
           return { accepted: true, completed: false, failed: false };
@@ -1552,6 +1637,9 @@ export const make = Effect.gen(function* () {
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
+      // SCIENT-FORK: never make Quit wait for a replacement download.
+      if (options?.automatic)
+        return { accepted: false, completed: false, failed: false, state: retained };
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
@@ -1706,6 +1794,13 @@ export const make = Effect.gen(function* () {
           if (isOffered(state) && state.availableVersion === info.version) return;
 
           const checkedAt = yield* currentIsoTimestamp;
+          if (manualInstall) {
+            yield* setState({
+              ...reduceDesktopUpdateStateOnUpdateAvailable(state, info.version, checkedAt),
+              status: "manual",
+            });
+            return;
+          }
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
             // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
             policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
@@ -1918,6 +2013,13 @@ export const make = Effect.gen(function* () {
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
     ),
+    // SCIENT-FORK:START — the installer checks again after the notice.
+    canAutomaticallyInstall: Effect.gen(function* () {
+      const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
+      if (!version || Option.getOrNull(yield* Ref.get(previousHandoff)) === version) return false;
+      return !(yield* downloadedFileMissing);
+    }),
+    // SCIENT-FORK:END
     subscribe: stateMutex.withPermits(1)(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(stateChanges);
@@ -1937,9 +2039,7 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const appUpdateYmlConfig = yield* readAppUpdateYml;
-      yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
-      // SCIENT-FORK: before runtime selection, the packaged feed is the active default.
+      // SCIENT-FORK:START — before runtime selection, the packaged feed is the active default.
       const packagedProvider = Option.isSome(appUpdateYmlConfig)
         ? appUpdateYmlConfig.value.provider
         : undefined;
@@ -1952,8 +2052,11 @@ export const make = Effect.gen(function* () {
           }),
         );
       }
+      // SCIENT-FORK:END
 
       const notAppliedInstall = yield* readNotAppliedInstall;
+      // SCIENT-FORK: don't loop if the old binary was reopened.
+      yield* Ref.set(previousHandoff, notAppliedInstall.version);
       if (Option.isSome(notAppliedInstall.version)) {
         if (notAppliedInstall.pendingMs === 0) {
           yield* flagNotAppliedInstall(notAppliedInstall.version.value);
@@ -1994,7 +2097,10 @@ export const make = Effect.gen(function* () {
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-      yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
+      yield* Ref.set(
+        desktopState.canInstallUpdates,
+        !manualInstall && Option.isNone(disabledReason),
+      );
       yield* setState(
         yield* baseUpdateState(
           settings.updateChannel,
@@ -2008,6 +2114,16 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.forkScoped);
       // SCIENT-FORK:END
       if (Option.isSome(disabledReason)) {
+        // The menu loads the saved language after the updater publishes its initial state.
+        const refreshMessage = Effect.gen(function* () {
+          const message = Option.getOrNull(yield* resolveDisabledReason);
+          const state = yield* Ref.get(updateStateRef);
+          if (state.status === "disabled" && state.message !== message) {
+            yield* setState({ ...state, message });
+          }
+        });
+        const unsubscribe = onLocaleChange(() => runEffect(refreshMessage));
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
@@ -2043,6 +2159,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.on("error", (error: unknown) => {
         runEffect(handleUpdaterError(error));
       });
+      if (manualInstall) return yield* startUpdatePollers;
       yield* electronUpdater.on("download-progress", (progress: unknown) => {
         runEffect(handleDownloadProgress(progress));
       });

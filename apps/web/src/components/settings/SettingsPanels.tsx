@@ -50,13 +50,17 @@ import { AboutVersionTitle as CopyableVersionTitle } from "./AboutVersionTitle";
 // SCIENT-FORK:END
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+// SCIENT-FORK: local automatic installation.
+import { AutomaticUpdatesSetting } from "../../scient/desktopUpdate/AutomaticUpdatesSetting";
 // SCIENT-FORK: Scient keeps running in the background.
 import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
+  getDesktopUpdateReleaseHistoryUrl,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -320,7 +324,12 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  // SCIENT-FORK:START — describe the immediate restart.
+  const actionLabel: Record<string, string> = {
+    download: gt`Download`,
+    install: gt`Restart to update`,
+  };
+  // SCIENT-FORK:END
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -330,14 +339,48 @@ function AboutVersionSection() {
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   // SCIENT-FORK:START — About names the version on offer before Download or Install.
   const offeredVersion = updateState?.downloadedVersion ?? updateState?.availableVersion ?? null;
-  const description = isPreparingUpdate
-    ? (updateState.message ?? gt`Preparing update…`)
-    : action === "download" || action === "install"
-      ? offeredVersion
-        ? gt`Version ${{ version: offeredVersion }} is available.`
-        : gt`Update available.`
-      : // SCIENT-FORK:END
-        (disabledReason ?? gt`Current version of the application.`);
+  // SCIENT-FORK:END
+  const description = isPreparingUpdate ? ( // SCIENT-FORK: preparing shows its progress.
+    (updateState.message ?? gt`Preparing update…`)
+  ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    <>
+      {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+      {messages(manualUpdateGuidance)}{" "}
+      <Button
+        size="xs"
+        variant="link"
+        onClick={() =>
+          void ensureLocalApi().shell.openExternal(
+            // SCIENT-FORK: Scient's builds are on its own release pages.
+            getDesktopUpdateReleaseHistoryUrl(updateState.channel),
+          )
+        }
+      >
+        <T>Open downloads</T>
+      </Button>
+    </>
+  ) : updateState?.enabled === false && disabledReason === null ? (
+    messages(manualUpdateGuidance)
+  ) : action === "install" && updateState?.status === "downloaded" ? ( // SCIENT-FORK:START — distinguish a ready download from an offer.
+    <>
+      {messages(msg("Update ready to install"))}
+      {offeredVersion && (
+        <>
+          {" "}
+          · <bdi>{offeredVersion}</bdi>
+        </>
+      )}
+    </>
+  ) : action === "download" || action === "install" ? (
+    offeredVersion ? (
+      gt`Version ${{ version: offeredVersion }} is available.`
+    ) : (
+      gt`Update available.`
+    )
+  ) : (
+    // SCIENT-FORK:END
+    (disabledReason ?? gt`Current version of the application.`)
+  );
 
   return (
     <>
@@ -345,7 +388,14 @@ function AboutVersionSection() {
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
         // The desktop process's update messages are English.
-        description={<span {...ownDirectionProps(description)}>{description}</span>}
+        description={
+          <span
+            // SCIENT-FORK: the manual-update notice is markup, not one direction-sniffable string.
+            {...ownDirectionProps(typeof description === "string" ? description : undefined)}
+          >
+            {description}
+          </span>
+        }
         managed={updatesDenial}
         control={
           <Tooltip>
@@ -1853,7 +1903,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...setting("prompt-suggestions")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude, Codex or Scient Agent turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      description={gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`}
       resetAction={
         mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
@@ -2584,6 +2634,9 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        {/* SCIENT-FORK:START — local automatic installation. */}
+        {isElectron && <AutomaticUpdatesSetting />}
+        {/* SCIENT-FORK:END */}
         <MobileAppSettingsRow />
         {/* SCIENT-FORK:START — opens the version list of the What's new window. */}
         <SettingsRow
