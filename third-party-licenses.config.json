@@ -49,24 +49,6 @@
       }
     },
     {
-      "name": "onnxruntime-common",
-      "version": "1.21.0",
-      "sourceUrl": "https://github.com/Microsoft/onnxruntime/blob/main/LICENSE",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) Microsoft Corporation"]
-      }
-    },
-    {
-      "name": "onnxruntime-node",
-      "version": "1.21.0",
-      "sourceUrl": "https://github.com/Microsoft/onnxruntime/blob/main/LICENSE",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) Microsoft Corporation"]
-      }
-    },
-    {
       "name": "guid-typescript",
       "version": "1.0.9",
       "sourceUrl": "https://registry.npmjs.org/guid-typescript/1.0.9",
