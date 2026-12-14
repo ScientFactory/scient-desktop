@@ -1,3 +1,4 @@
+import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
 import { latexBodyDefinitionRun, type LatexBodyDefinition } from "./latexDocumentMacros";
 import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
 
@@ -346,6 +347,7 @@ function readDocument(preamble: string, body: string): Reading {
       Array.from(masked.matchAll(OWN_ENVIRONMENT), (match) => match[1]!.trim()),
     ),
   );
+  const aliases = latexDefinerAliases(segments);
   const sites: Site[] = [];
   segments.forEach((masked, index) => {
     const segment = index as 0 | 1;
@@ -379,6 +381,8 @@ function readDocument(preamble: string, body: string): Reading {
         : null;
       add(match.index, head, match[1]!, { name: match[2]! }, false, copied);
     }
+    for (const site of latexAliasedDefinitions(masked, aliases))
+      add(site.index, site.end, "alias", { name: site.name });
     for (const match of masked.matchAll(TEXT_TARGET)) {
       const form = match[1]!;
       let text = match[2]!;

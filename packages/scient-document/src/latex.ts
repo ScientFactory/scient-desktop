@@ -360,13 +360,57 @@ export function latexFileName(raw: string): string {
   return raw.replace(/[ \t\r\n]+/gu, " ").trim();
 }
 
+const COPIED_COMMAND = /\\let(?![A-Za-z@])\s*\\([A-Za-z@]+)\s*=?\s*\\([A-Za-z@]+)/gu;
+const DEFINER_NAME =
+  /^(?:[egx]?def|let|(?:new|renew|provide)command|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|x?(?:patch|preto|appto)cmd|robustify)$/u;
+
+/** A copy of a definer also accepts a command to change. Follow chains once, including
+ * aliases declared in a different part of the project. A cycle alone defines nothing. */
+export function latexDefinerAliases(masked: readonly string[]): ReadonlySet<string> {
+  const copies = new Map<string, string[]>();
+  const aliases = new Set<string>();
+  for (const text of masked) {
+    if (!text.includes("\\let")) continue;
+    for (const match of text.matchAll(COPIED_COMMAND)) {
+      const [, alias, original] = match;
+      if (DEFINER_NAME.test(original!)) aliases.add(alias!);
+      else {
+        const list = copies.get(original!) ?? [];
+        list.push(alias!);
+        copies.set(original!, list);
+      }
+    }
+  }
+  for (const alias of aliases) for (const copy of copies.get(alias) ?? []) aliases.add(copy);
+  return aliases;
+}
+
+/** Locate calls without treating the two names in a copy as calls themselves. */
+export function* latexAliasedDefinitions(masked: string, aliases: ReadonlySet<string>) {
+  if (aliases.size === 0) return;
+  const tokens = /\\([A-Za-z@]+|[^\r\n])/gu;
+  const target = /\*?\s*\{?\s*\\([A-Za-z@]+)/uy;
+  const copy = new RegExp(COPIED_COMMAND.source, "uy");
+  let token: RegExpExecArray | null;
+  while ((token = tokens.exec(masked))) {
+    if (token[1] === "let") {
+      copy.lastIndex = token.index;
+      if (copy.test(masked)) tokens.lastIndex = copy.lastIndex;
+    } else if (aliases.has(token[1]!)) {
+      target.lastIndex = tokens.lastIndex;
+      const match = target.exec(masked);
+      if (match) yield { index: token.index, end: target.lastIndex, name: match[1]! };
+    }
+  }
+}
+
 const DEFINERS =
-  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs)\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs|x?(?:patch|preto|appto)cmd|robustify|cs_(?:(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)|generate_variant:Nn))\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
 
 // etoolbox and the kernel also name the command as letters: `\csdef{name}`, `\cslet{name}`,
 // `\@namedef{name}`, and `\expandafter\def\csname name\endcsname`.
 const LITERAL_DEFINERS =
-  /\\(?:cs[egx]?def|cslet|csletcs|csundef|@namedef)\s*\{\s*([A-Za-z@]+)\s*\}|\\expandafter\s*(?:\\(?:global|long|protected)\s*)*\\(?:[egx]?def|let|newcommand|renewcommand|providecommand)\*?\s*\{?\s*\\csname\s*([A-Za-z@]+)\s*\\endcsname/gu;
+  /\\(?:cs[egx]?def|cslet|csletcs|csundef|@namedef|cs_(?:new|set|gset)(?:_protected)?(?:_nopar)?:c[A-Za-z]*)\s*\{\s*([A-Za-z@]+)\s*\}|\\expandafter\s*(?:\\(?:global|long|protected)\s*)*\\(?:[egx]?def|let|newcommand|renewcommand|providecommand)\*?\s*\{?\s*\\csname\s*([A-Za-z@]+)\s*\\endcsname/gu;
 
 // Forms that error on, or keep, a name already defined never change a built-in command.
 const FRESH_DEFINER =
@@ -385,6 +429,19 @@ export function latexDefinitionSites(
   masked: string,
 ): { name: string; index: number; overrides: boolean }[] {
   return [
+    ...Array.from(latexAliasedDefinitions(masked, latexDefinerAliases([masked])), (site) => ({
+      name: site.name,
+      index: site.index,
+      overrides: true,
+    })),
+    ...Array.from(
+      masked.matchAll(/\\AddToHook(?:Next)?\s*\{\s*cmd\/([A-Za-z@]+)\//gu),
+      (match) => ({
+        name: match[1]!,
+        index: match.index,
+        overrides: true,
+      }),
+    ),
     ...Array.from(masked.matchAll(DEFINERS), (match) => ({
       name: match[1]!,
       index: match.index,
@@ -408,7 +465,7 @@ const ownNames = new Map<string, ReadonlySet<string>>();
 export function latexDocumentOwnNames(source: string): ReadonlySet<string> {
   const known = ownNames.get(source);
   if (known) return known;
-  const names = latexPreambleDefinedNames(maskLatexSource(source));
+  const names = latexPreambleDefinedNames(maskLatexSource(source, { literals: true }));
   if (ownNames.size >= 8) ownNames.delete(ownNames.keys().next().value!);
   ownNames.set(source, names);
   return names;

@@ -148,9 +148,8 @@ files it follows. A file TeX reads for certain counts for everything. A file it 
 read (a load in a condition, a group or a definition's body, or an include kept in
 place) counts only for what removes proof: its definitions make names the
 document's own and its changes invalidate earlier declarations. The project is
-plain when nothing in that reading changes an include command (the shared
-own-names reader, plus a list of patches and command hooks until that reader
-reads them), hooks every file TeX reads, or closes a condition Visual did not see
+plain when nothing in that reading changes an include command (including
+command patches, command hooks and copies of definers), hooks every file TeX reads, or closes a condition Visual did not see
 open, and when every load in it is known. A file hook or a file substitution that
 names a file (`\AddToHook{include/before/a}`, `\declare@file@substitution`) keeps
 an include of that file in place (option `held`). A project that is not plain is

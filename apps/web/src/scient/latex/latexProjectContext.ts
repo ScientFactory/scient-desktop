@@ -1,3 +1,4 @@
+import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
 import {
   latexArgumentTest,
   latexDocumentOwnNames,
@@ -883,10 +884,6 @@ export interface VisualProject {
 // The include commands and the kernel's steps between them and the file TeX opens, `@` aside.
 const INCLUDE_COMMAND =
   /^(?:i?input|include|subfile|subfileinclude|(?:sub)?import|(?:sub)?(?:input|include)from|InputIfFileExists|IfFileExists)$/u;
-// Patches and command hooks change a command without defining it. Read here until the shared
-// own-names reader reads them; delete with that change.
-const PATCHES =
-  /\\(?:x?(?:patch|preto|appto)cmd|robustify)\s*\*?\s*\{?\s*\\([A-Za-z@]+)|\\AddToHook(?:Next)?\s*\{\s*cmd\/([A-Za-z@]+)/gu;
 // Hooks on the files TeX reads and the kernel's file substitutions, with the file they name.
 const FILE_CHANGES =
   /\\AddToHook(?:Next)?\s*\{\s*(?:file|include)\/[A-Za-z]+(?:\/([^{}]*))?\}|\\(?:un)?declare@file@substitution\s*\{([^{}]*)\}/gu;
@@ -898,19 +895,18 @@ interface IncludeFacts {
   readonly named: ReadonlySet<string>;
 }
 
-const facts = new Map<string, IncludeFacts>();
+const facts = new Map<string, IncludeFacts & { readonly masked: string }>();
+const isInclude = (name: string) => INCLUDE_COMMAND.test(name.replaceAll("@", ""));
 let factsSize = 0;
 // The texts remembered, in characters: past this the oldest are forgotten.
 const FACTS_SIZE = 8_000_000;
 
 /** What one file's text does to TeX's includes, wherever it stands, comments aside. */
-function includeFacts(text: string): IncludeFacts {
+function includeFacts(text: string) {
   const known = facts.get(text);
   if (known) return known;
-  const include = (name: string) => INCLUDE_COMMAND.test(name.replaceAll("@", ""));
-  const masked = maskLatexSource(text);
-  let changes = [...latexDocumentOwnNames(text)].some(include);
-  for (const patch of masked.matchAll(PATCHES)) changes ||= include((patch[1] ?? patch[2])!);
+  const masked = maskLatexSource(text, { literals: true });
+  let changes = [...latexDocumentOwnNames(text)].some(isInclude);
   const named = new Set<string>();
   for (const change of masked.matchAll(FILE_CHANGES)) {
     const name = latexFileName(change[1] ?? change[2] ?? "");
@@ -920,7 +916,7 @@ function includeFacts(text: string): IncludeFacts {
       if (!TEXT_EXTENSION.test(name)) named.add(`${name.split("/").at(-1)!}.tex`);
     }
   }
-  const result = { changes, named };
+  const result = { changes, named, masked };
   facts.set(text, result);
   factsSize += text.length;
   for (const old of facts.keys()) {
@@ -938,13 +934,24 @@ function readingFacts(
   files: ReadonlyMap<string, VisualProjectFile>,
 ): IncludeFacts {
   let changes = false;
+  const sources: string[] = [];
   const named = new Set<string>();
   for (const path of new Set([root, ...project.document.paths, ...project.context.paths])) {
     const file = files.get(path);
     if (!file) continue;
     const read = includeFacts(file.contents);
     changes ||= read.changes;
+    sources.push(read.masked);
     for (const name of read.named) named.add(name);
+  }
+  // A package may copy a definer that another uses. Keep this check project-local,
+  // outside the per-file cache, so a different root cannot inherit that meaning.
+  if (!changes && sources.length > 1) {
+    const aliases = latexDefinerAliases(sources);
+    if (aliases.size)
+      for (const source of sources)
+        for (const site of latexAliasedDefinitions(source, aliases))
+          if (isInclude(site.name)) return { changes: true, named };
   }
   return { changes, named };
 }

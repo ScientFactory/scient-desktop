@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
+import { latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { algorithmBlockPairs, algorithmKeywords } from "./latexAlgorithm";
 import { LATEX_FRONT_MATTER_FIELD_NAMES } from "./latexFrontMatterFields";
 import { LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
@@ -36,6 +37,29 @@ describe("a name the text may define is the document's own everywhere (Rule T)",
   // them must not be drawn with the built-in meaning.
   const secret = (body: string, preamble = "") =>
     kinds(document(`${body}\n\n\\section{Secret.}`, preamble)).at(-1);
+
+  it("recognizes indirect definitions for project loads and for drawn commands alike", () => {
+    for (const name of ["section", "input"]) {
+      const target = `\\${name}`;
+      for (const change of [
+        `\\cs_set:Npn ${target} #1{}`,
+        `\\cs_gset_eq:NN ${target} \\use_none:n`,
+        `\\cs_set:cpn {${name}} #1{}`,
+        `\\let\\replace\\renewcommand\\replace{${target}}[1]{}`,
+        `\\let\\replace=\\def\\let\\again\\replace\\again${target}#1{}`,
+        `\\xpatchcmd{${target}}{a}{b}{}{}`,
+        `\\apptocmd{${target}}{a}{}{}`,
+        `\\robustify${target}`,
+        `\\AddToHook{cmd/${name}/before}{}`,
+      ]) {
+        expect(latexDocumentOwnNames(change).has(name), change).toBe(true);
+        expect(latexDocumentNames(change, "").names.has(name), change).toBe(true);
+      }
+    }
+    expect(secret("\\replace{\\section}[1]{}", "\\let\\replace\\renewcommand\n")).not.toBe(
+      "heading",
+    );
+  });
 
   it("keeps a heading as source after a copy made inside a definition (R1–R6)", () => {
     const demote = "\\newcommand{\\demote}{\\global\\let\\section\\subsection}\n";

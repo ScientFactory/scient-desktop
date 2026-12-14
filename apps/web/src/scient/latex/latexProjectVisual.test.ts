@@ -1867,7 +1867,14 @@ describe("a project's includes, found as Visual asks for them", () => {
       "\\csdef{subfile}#1{}",
       "\\RenewDocumentCommand{\\InputIfFileExists}{mmm}{}",
       "\\expandafter\\def\\csname input\\endcsname#1{}",
-      // Read until the shared own-names reader reads patches and hooks.
+      "\\ExplSyntaxOn\\cs_set:Npn \\input #1 { }\\ExplSyntaxOff",
+      "\\cs_gset_eq:NN \\input \\use_none:n",
+      "\\cs_set_protected:Npn \\input #1{}",
+      "\\cs_set:cpn {input} #1{}",
+      "\\let\\replace\\renewcommand\\replace{\\input}[1]{}",
+      "\\let\\replace=\\def\\let\\again\\replace\\again\\input#1{}",
+      "\\robustify\\input",
+      "\\xpretocmd{\\input}{a}{}{}",
       "\\patchcmd{\\import}{a}{b}{}{}",
       "\\AddToHook{cmd/include/before}{}",
       "\\AddToHook{file/before}{\\relax}",
@@ -1875,11 +1882,24 @@ describe("a project's includes, found as Visual asks for them", () => {
       expect(opens(`${changed}\n`), changed).toBe(false);
     for (const plain of [
       "\\let\\oldinput\\input",
+      "\\let\\replace\\renewcommand\\replace{\\inputfile}[1]{}",
+      "\\verb|\\renewcommand{\\input}[1]{}|",
       "% \\renewcommand{\\input}[1]{}",
       "\\newcommand{\\inputfile}[1]{\\input{#1}}",
       "\\AddToHook{begindocument}{\\relax}",
     ])
       expect(opens(`${plain}\n`), plain).toBe(true);
+  });
+
+  it("follows a copied definer across just the files a project reads", () => {
+    const notes = "\\RequirePackage{tools}\n\\replace{\\import}[1]{}\n";
+    const alias = "\\let\\replace\\renewcommand\n";
+    expect(opens(notes, { "tools.sty": alias })).toBe(false);
+    expect(opens(notes, { "unrelated.sty": alias })).toBe(true);
+    expect(opens(notes, { "tools.sty": "%" + alias })).toBe(true);
+    expect(
+      opens("\\RequirePackage{tools}\n\\verb|\\replace{\\import}[1]{}|", { "tools.sty": alias }),
+    ).toBe(true);
   });
 
   it("reads a package's inputs, whatever their names, in TeX's order (N2, N5)", () => {
