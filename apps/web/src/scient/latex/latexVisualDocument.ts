@@ -3233,7 +3233,13 @@ export function metadataText(value: string): string | null {
 
 /** The names a document defines itself, read the same way by a fragment's view and writer. */
 function frontMatterOwnNames(source: string, setup = ""): ReadonlySet<string> {
-  return new Set([...latexDocumentOwnNames(setup), ...latexDocumentOwnNames(source)]);
+  const begin = findDelimiter(source, "\\begin{document}", 0);
+  // A name the text may define anywhere is the document's own in a field too (Rule T).
+  const names = latexDocumentNames(
+    setup || (begin < 0 ? source : source.slice(0, begin)),
+    documentBody(source),
+  ).names.keys();
+  return new Set([...latexDocumentOwnNames(setup), ...latexDocumentOwnNames(source), ...names]);
 }
 
 /**

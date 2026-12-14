@@ -222,7 +222,23 @@ describe("a built-in reader draws a name only where its meaning is the built-in 
       "\\renewcommand{\\today}{March 2025}\n\\title{Study}\n\\author{Ada}\n\\date{\\today}\n",
     );
     const title = projectLatexVisualDocument(source).blocks[0]!.node.attrs!;
-    expect([title.date, title.sourceMeta.dateEditable]).toEqual(["\\today", false]);
+    const date = (title.frontMatter as { name: string; pieces: unknown[] }[]).find(
+      (entry) => entry.name === "date",
+    );
+    expect([date?.pieces, title.sourceMeta.dateEditable]).toEqual([
+      [{ text: "\\today", editable: false }],
+      false,
+    ]);
+    // A fixed print a hook or patch changes: the set names it where no definition scan does.
+    for (const change of ["\\AddToHook{cmd/LaTeX/after}{2e}", "\\apptocmd{\\LaTeX}{2e}{}{}"]) {
+      const hooked = projectLatexVisualDocument(
+        document("\\maketitle", `${change}\n\\title{About \\LaTeX}\n`),
+      ).blocks[0]!.node.attrs!;
+      expect(hooked.titlePieces, change).toEqual([
+        { text: "About", editable: true },
+        { text: " \\LaTeX", editable: false },
+      ]);
+    }
   });
 
   it("drops an earlier reading when a later definition of any form changes the name (R4)", () => {
