@@ -858,7 +858,7 @@ Two.
 describe("an exam flag declared past a long comment", () => {
   it("opens no condition where its name is declared", () => {
     const source = `\\newif%${"x".repeat(300)}\n\\ifdraft\n\\printanswers\n`;
-    const nested = latexExamNested(maskLatexSource(source), 0, source);
+    const nested = latexExamNested(maskLatexSource(source));
     expect(nested(source.indexOf("\\printanswers"))).toBe(false);
   });
 });
