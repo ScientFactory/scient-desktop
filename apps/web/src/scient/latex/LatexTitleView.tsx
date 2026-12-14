@@ -16,7 +16,7 @@ import {
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection } from "@tiptap/pm/state";
-import { focusNextFrame } from "../writing/heldKeys";
+import { openFieldNow } from "../writing/menuCommand";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
@@ -61,11 +61,6 @@ export function LatexTitleView({
     authorEditable?: boolean;
     dateEditable?: boolean;
   } | null;
-  const focusField = (field: "title" | "author" | "date") =>
-    focusNextFrame(
-      () => root.current?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`),
-      { preventScroll: true },
-    );
   const exit = (direction: -1 | 1) => {
     const position = getPos();
     if (typeof position !== "number") return;
@@ -163,16 +158,22 @@ export function LatexTitleView({
   useEffect(() => {
     const element = root.current;
     if (!element) return;
+    // The field opens and takes focus in the command's task, so the next keys reach it.
     const edit = (event: Event) => {
       const field = (event as CustomEvent<"title" | "author" | "date">).detail;
-      if (field === "author") setAddingAuthor(true);
-      if (field === "date") setAddingDate(true);
-      activateLatest();
-      focusField(field);
+      openFieldNow(
+        () => {
+          if (field === "author") setAddingAuthor(true);
+          if (field === "date") setAddingDate(true);
+          activateLatest();
+        },
+        () => root.current?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`),
+        { preventScroll: true },
+      );
     };
     element.addEventListener("scient-latex-edit-title", edit);
     return () => element.removeEventListener("scient-latex-edit-title", edit);
-  }, [focusField]);
+  }, []);
   return (
     <NodeViewWrapper
       ref={root}

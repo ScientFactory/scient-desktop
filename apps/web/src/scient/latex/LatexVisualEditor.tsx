@@ -22,7 +22,7 @@ import { LatexExamItemEnter } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
 import { latexCaretBlockPlugin } from "./latexCaretBlock";
-import { focusNextFrame, holdKeysForField } from "../writing/heldKeys";
+import { isTextTarget, openFieldNow, WRITING_COMMAND_RAN } from "../writing/menuCommand";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
 import {
   latexFontAvailable,
@@ -153,7 +153,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
@@ -284,6 +284,7 @@ import {
 import { hasLatexGuidance, latexGuidancePlaceholders } from "./latexGuidance";
 import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
 import {
+  LATEX_OPEN_MATH,
   mathReadingNodeView,
   refreshMathReadingContext,
   type MathReadingNodeOptions,
@@ -887,6 +888,7 @@ function LatexMathView({
     return () => scope.removeEventListener("scient-latex-context-activate", deactivate);
   }, [editor, activationId, dismiss]);
 
+  const focusOnOpen = useRef(false);
   const activate = (focus = true) => {
     if (!editable) return;
     const position = getPos();
@@ -906,7 +908,9 @@ function LatexMathView({
     sourceDraftEdited.current = false;
     setEditing(true);
     if (controls.current) activeMath.activate(controls.current);
-    if (focus) requestAnimationFrame(() => mathField.current?.focus());
+    if (!focus) return;
+    if (editing) mathField.current?.focus();
+    else focusOnOpen.current = true;
   };
 
   const activateRef = useRef(activate);
@@ -914,6 +918,22 @@ function LatexMathView({
   useLayoutEffect(() => {
     activateRef.current = activate;
   });
+  // The field takes focus as the open state commits, not a frame later, when a key
+  // or an Escape may already have moved on.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the math field in the commit that opened it
+  useLayoutEffect(() => {
+    if (!focusOnOpen.current || !editing) return;
+    focusOnOpen.current = false;
+    mathField.current?.focus();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for a math insert asking the new formula to open its field
+  useLayoutEffect(() => {
+    const element = mathRoot.current;
+    if (!element) return;
+    const open = () => flushSync(() => activateRef.current());
+    element.addEventListener(LATEX_OPEN_MATH, open);
+    return () => element.removeEventListener(LATEX_OPEN_MATH, open);
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates the math field when the node becomes selected and editable
   useEffect(() => {
     if (suppressSelectedActivation.current) {
@@ -1504,8 +1524,9 @@ function LatexMathView({
                     ),
                   );
                 }
-                setSourceOpen(true);
-                requestAnimationFrame(() => sourceEditor.current?.focus());
+                // The source field opens and takes focus in this task, so the next keys edit it.
+                flushSync(() => setSourceOpen(true));
+                sourceEditor.current?.focus();
               }
             }}
           >
@@ -1852,27 +1873,40 @@ function LatexMathView({
 /** Sent by Insert › Footnote to the new note's view, which opens its text field. */
 const LATEX_EDIT_FOOTNOTE_TEXT = "scient-latex-edit-footnote-text";
 
+/** A formula's reading view, or its editor view where it has no reading view. */
+const MATH_VIEW =
+  "[data-math-reading-view], .scient-latex-visual-inline-math, .scient-latex-visual-display-math";
+
 /**
- * Keys typed before the field inside a just-inserted object takes focus go
- * into that field, or after the object if it never opens. Returns `giveUp`.
+ * Runs `then` with the node view at the selection of `editor`, once the views this
+ * task's transactions made have rendered. Tiptap renders them a microtask after the
+ * transaction, so this still runs before the next input event.
  */
-function holdKeysForNestedField(editor: Editor, position: number) {
-  const type = editor.state.doc.nodeAt(position)?.type;
-  return holdKeysForField(
-    (element) => {
-      const dom = editor.isDestroyed ? null : editor.view.nodeDOM(position);
-      return element !== editor.view.dom && dom instanceof HTMLElement && dom.contains(element);
-    },
-    (text) => {
-      const inserted = editor.isDestroyed ? null : editor.state.doc.nodeAt(position);
-      if (!inserted || inserted.type !== type) return;
-      editor
-        .chain()
-        .focus()
-        .insertContentAt(position + inserted.nodeSize, text)
-        .run();
-    },
-  );
+function withSelectedNodeView(editor: Editor, selector: string, then: (view: HTMLElement) => void) {
+  queueMicrotask(() => {
+    if (editor.isDestroyed) return;
+    flushSync(() => {});
+    const dom = editor.view.nodeDOM(editor.state.selection.from);
+    const view =
+      dom instanceof HTMLElement
+        ? dom.matches(selector)
+          ? dom
+          : dom.querySelector<HTMLElement>(selector)
+        : null;
+    if (view) then(view);
+  });
+}
+
+/** Focuses a table cell or note field now, caret at `at`; Tiptap's own focus waits a frame. */
+function focusInlineField(field: HTMLElement | null | undefined, at: "start" | "end") {
+  const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
+  if (inner && !inner.isDestroyed) {
+    const { doc } = inner.state;
+    inner.view.dispatch(
+      inner.state.tr.setSelection(at === "start" ? Selection.atStart(doc) : Selection.atEnd(doc)),
+    );
+    inner.view.focus();
+  } else field?.focus({ preventScroll: true });
 }
 
 function inlineReferenceTarget(state: EditorState, name: string, argument: string) {
@@ -2048,8 +2082,8 @@ function LatexInlineCommandView({
   const editFootnoteText = () => {
     const position = getPos();
     if (typeof position === "number") navigateToFootnote(editor.view, position, false);
-    setTextEditing(true);
-    focusNextFrame(
+    openFieldNow(
+      () => setTextEditing(true),
       () =>
         root.current?.querySelector<HTMLElement>(
           `[aria-label=${JSON.stringify(gt`Footnote text`)}]`,
@@ -2058,8 +2092,9 @@ function LatexInlineCommandView({
     );
   };
   const openFootnoteText = useEffectEvent(editFootnoteText);
+  // Listening from layout, the note hears Insert › Footnote in the task that mounted it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Insert › Footnote asking the new note to open its text field
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = root.current;
     if (name !== "footnote" || !element) return;
     const open = () => openFootnoteText();
@@ -2364,15 +2399,19 @@ function LatexInlineCommandView({
                 event.clientY,
               );
               preserveLatexCaret(editor.view);
-              setEditingText(null);
-              setTextEditing(true);
-              requestAnimationFrame(() => {
-                const field = root.current?.querySelector<HTMLTextAreaElement>(
+              const field = () =>
+                root.current?.querySelector<HTMLTextAreaElement>(
                   `[aria-label=${JSON.stringify(gt`Link text`)}]`,
                 );
-                field?.focus({ preventScroll: true });
-                field?.setSelectionRange(offset, offset);
-              });
+              openFieldNow(
+                () => {
+                  setEditingText(null);
+                  setTextEditing(true);
+                },
+                field,
+                { preventScroll: true },
+              );
+              field()?.setSelectionRange(offset, offset);
               return;
             }
             const position = getPos();
@@ -2386,16 +2425,15 @@ function LatexInlineCommandView({
               if (liveTarget) navigateToEquation(referenceEditor.view, liveTarget);
               return;
             }
-            if (hasLinkText && linkPlain !== null && editable) {
-              setTextEditing(true);
-              requestAnimationFrame(() =>
-                root.current
-                  ?.querySelector<HTMLTextAreaElement>(
+            if (hasLinkText && linkPlain !== null && editable)
+              openFieldNow(
+                () => setTextEditing(true),
+                () =>
+                  root.current?.querySelector<HTMLTextAreaElement>(
                     `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                  )
-                  ?.focus({ preventScroll: true }),
+                  ),
+                { preventScroll: true },
               );
-            }
           }}
         >
           {name === "footnote" ? (
@@ -2491,13 +2529,13 @@ function LatexInlineCommandView({
             className={dockButtonClass()}
             disabled={!editable || linkPlain === null}
             onClick={() => {
-              setTextEditing(true);
-              requestAnimationFrame(() =>
-                root.current
-                  ?.querySelector<HTMLTextAreaElement>(
+              openFieldNow(
+                () => setTextEditing(true),
+                () =>
+                  root.current?.querySelector<HTMLTextAreaElement>(
                     `[aria-label=${JSON.stringify(gt`Link text`)}]`,
-                  )
-                  ?.focus({ preventScroll: true }),
+                  ),
+                { preventScroll: true },
               );
             }}
           >
@@ -3080,6 +3118,8 @@ function LatexRichPreviewView({
   const editorEditable = useEditorEditable(editor);
   const generatedId = useRef(0);
   const tableRoot = useRef<HTMLElement | null>(null);
+  /** Where a source-level table edit put its replacement, for the cell it focuses next. */
+  const replacedTableAt = useRef<number | undefined>(undefined);
   const objectRoot = useRef<HTMLElement | null>(null);
   const [descriptionItem, setDescriptionItem] = useState(0);
   const [captionEditing, setCaptionEditing] = useState(false);
@@ -3467,15 +3507,15 @@ function LatexRichPreviewView({
     if (!editorEditable || !descriptionEditable) return;
     event.preventDefault();
     event.stopPropagation();
-    const focusField = (item: number, name: "label" | "body") => {
-      requestAnimationFrame(() => {
-        objectRoot.current
-          ?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    // An item the edit just made renders now, so the next key reaches its field.
+    const focusField = (item: number, name: "label" | "body") =>
+      openFieldNow(
+        () => {},
+        () =>
+          objectRoot.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
             `[aria-label="Description item ${item + 1} ${name}"]`,
-          )
-          ?.focus();
-      });
-    };
+          ),
+      );
     if (field === "label") {
       focusField(index, "body");
       return;
@@ -3564,13 +3604,28 @@ function LatexRichPreviewView({
       row = owner.row;
       column = owner.column;
     }
-    requestAnimationFrame(() => {
-      const field = tableRoot.current?.querySelector<HTMLElement>(
-        `[data-table-cell="${row}-${column}"]`,
-      );
-      const inner = (field as (HTMLElement & { editor?: Editor }) | null)?.editor;
-      if (inner) inner.commands.focus("end");
-      else field?.focus();
+    // A source-level edit replaces this table, and the cell is in the replacement's view.
+    const at = replacedTableAt.current;
+    replacedTableAt.current = undefined;
+    const find = () => {
+      const view = tableRoot.current?.isConnected
+        ? tableRoot.current
+        : at === undefined
+          ? null
+          : editor.view.nodeDOM(at);
+      return view instanceof HTMLElement
+        ? view.querySelector<HTMLElement>(`[data-table-cell="${row}-${column}"]`)
+        : null;
+    };
+    const field = find();
+    if (field) {
+      focusInlineField(field, "end");
+      return;
+    }
+    // A row or table the edit just made renders a microtask later, still before the next key.
+    queueMicrotask(() => {
+      flushSync(() => {});
+      focusInlineField(find(), "end");
     });
   };
   const focusCellWhitespace = (event: MouseEvent<HTMLTableCellElement>) => {
@@ -3580,13 +3635,11 @@ function LatexRichPreviewView({
     if (!field || (event.target instanceof globalThis.Node && field.contains(event.target))) return;
     event.preventDefault();
     event.stopPropagation();
-    const inner = (field as HTMLElement & { editor?: Editor }).editor;
-    if (inner) {
-      const bounds = field.getBoundingClientRect();
-      inner.commands.focus(
-        event.clientX < bounds.left || event.clientY < bounds.top ? "start" : "end",
-      );
-    } else field.focus({ preventScroll: true });
+    const bounds = field.getBoundingClientRect();
+    focusInlineField(
+      field,
+      event.clientX < bounds.left || event.clientY < bounds.top ? "start" : "end",
+    );
   };
   // Structural and formatting edits count the document's defined columns and
   // never rewrite a cell the table shows as source.
@@ -3608,6 +3661,7 @@ function LatexRichPreviewView({
     if (tableRebuildable) return null;
     if (!editorEditable || !tableEditable) return false;
     if (!authoring.prepare()) return false;
+    replacedTableAt.current = getPos();
     const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
     const error = editLatexObjectSource(editor, getPos(), authoring.source, (value) =>
       editLatexTable(value, bounds, { kind, operation }, tableEditOptions),
@@ -4028,8 +4082,8 @@ function LatexRichPreviewView({
                 editable={editorEditable && structureEditable}
                 draftKey={fieldDraft("label")}
                 onCaption={() => {
-                  setCaptionEditing(true);
-                  focusNextFrame(
+                  openFieldNow(
+                    () => setCaptionEditing(true),
                     () =>
                       objectRoot.current?.querySelector<HTMLTextAreaElement>(
                         `[aria-label=${JSON.stringify(gt`Listing caption`)}]`,
@@ -4410,15 +4464,17 @@ function LatexRichPreviewView({
     const activePanel = Math.min(descriptionItem, panels.length - 1);
     const panel = panels[activePanel];
     const item = figureItems[activePanel];
+    // A caption the command just added renders now and takes focus in its task.
     const focusCaption = (index?: number) =>
-      requestAnimationFrame(() =>
-        objectRoot.current
-          ?.querySelector<HTMLTextAreaElement>(
+      openFieldNow(
+        () => {},
+        () =>
+          objectRoot.current?.querySelector<HTMLTextAreaElement>(
             index === undefined
               ? `[aria-label=${JSON.stringify(gt`Figure caption`)}]`
               : `[aria-label=${JSON.stringify(gt`Panel ${{ number: index + 1 }} caption`)}]`,
-          )
-          ?.focus({ preventScroll: true }),
+          ),
+        { preventScroll: true },
       );
     return (
       <NodeViewWrapper
@@ -4707,11 +4763,12 @@ function LatexRichPreviewView({
           onAppearance={(attrs) => updateAttributes(attrs)}
           onLabel={(label) => updateAttributes({ label })}
           onCaption={() => {
-            setCaptionEditing(true);
-            focusNextFrame(() =>
-              objectRoot.current?.querySelector<HTMLTextAreaElement>(
-                `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-              ),
+            openFieldNow(
+              () => setCaptionEditing(true),
+              () =>
+                objectRoot.current?.querySelector<HTMLTextAreaElement>(
+                  `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
+                ),
             );
           }}
           onDelete={deleteNode}
@@ -4776,14 +4833,12 @@ function LatexRichPreviewView({
           ]}
           onType={(environment) => updateAttributes({ environment })}
           onTitle={() => {
-            setStatementTitleEditing(true);
-            requestAnimationFrame(() => {
-              const field = objectRoot.current?.querySelector<HTMLTextAreaElement>(
+            const field = () =>
+              objectRoot.current?.querySelector<HTMLTextAreaElement>(
                 ".scient-latex-statement-title textarea",
               );
-              field?.focus({ preventScroll: true });
-              field?.setSelectionRange(0, 0);
-            });
+            if (openFieldNow(() => setStatementTitleEditing(true), field, { preventScroll: true }))
+              field()?.setSelectionRange(0, 0);
           }}
           onLabel={(_id, label) => updateAttributes({ label })}
         />
@@ -5018,13 +5073,12 @@ function LatexRichPreviewView({
             onWidth={(tableKind) => updateTableStructure({ tableKind })}
             onHeader={() => updateTableStructure({ hasHeader: node.attrs.hasHeader !== true })}
             onEditCaption={() => {
-              setCaptionEditing(true);
-              requestAnimationFrame(() =>
-                tableRoot.current
-                  ?.querySelector<HTMLTextAreaElement>(
+              openFieldNow(
+                () => setCaptionEditing(true),
+                () =>
+                  tableRoot.current?.querySelector<HTMLTextAreaElement>(
                     `[aria-label=${JSON.stringify(gt`Table caption`)}]`,
-                  )
-                  ?.focus(),
+                  ),
               );
             }}
             onLabel={(label) => {
@@ -6141,14 +6195,12 @@ function LatexScientificStatementView({
       )}
       onType={(environment) => updateAttributes({ environment })}
       onTitle={() => {
-        setTitleEditing(true);
-        requestAnimationFrame(() => {
-          const field = root.current?.querySelector<HTMLTextAreaElement>(
+        const field = () =>
+          root.current?.querySelector<HTMLTextAreaElement>(
             ".scient-latex-statement-title textarea",
           );
-          field?.focus({ preventScroll: true });
-          field?.setSelectionRange(0, 0);
-        });
+        if (openFieldNow(() => setTitleEditing(true), field, { preventScroll: true }))
+          field()?.setSelectionRange(0, 0);
       }}
       onLabel={setLabel}
     />
@@ -9341,6 +9393,24 @@ function LatexVisualEditorReady(
       composingFields.current.clear();
     };
   }, [editor, installProjection]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the editor focus a menu command left with nobody, in the command's task
+  useLayoutEffect(() => {
+    if (!editor) return;
+    const scope = editor.view.dom.closest(".scient-latex-visual-workspace") ?? editor.view.dom;
+    // Tiptap's focus command waits a frame; a key typed in between would reach nothing.
+    const ran = () => {
+      if (editor.isDestroyed || !editor.isEditable) return;
+      const active = document.activeElement;
+      if (
+        isTextTarget(active) ||
+        (active && active !== document.body && !active.closest("[role=menu]"))
+      )
+        return;
+      editor.view.focus();
+    };
+    scope.addEventListener(WRITING_COMMAND_RAN, ran);
+    return () => scope.removeEventListener(WRITING_COMMAND_RAN, ran);
+  }, [editor]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the finish-editing callback with the parent registry until unmount
   useLayoutEffect(() => {
     registerFinishEditing?.(() => {
@@ -9415,7 +9485,11 @@ function LatexVisualEditorReady(
         setNotice(gt`Use inline math inside a table cell.`);
         return;
       }
-      insertVisualMath(target, display && target === editor, tex);
+      if (!insertVisualMath(target, display && target === editor, tex)) return;
+      // The new formula's field opens in this task, so the next keys type into it.
+      withSelectedNodeView(target, MATH_VIEW, (math) =>
+        math.dispatchEvent(new Event(LATEX_OPEN_MATH)),
+      );
     }
   };
   const openMathPicker = (kind: "matrix" | "symbols") => {
@@ -9817,13 +9891,18 @@ function LatexVisualEditorReady(
             ? null
             : unwrapBlock(["bulletList", "orderedList"])
           : null) ?? changeLatexList(editor, target);
-    if (changed && target === "description") {
-      requestAnimationFrame(() => {
-        if (!(editor.state.selection instanceof NodeSelection)) return;
-        const element = editor.view.nodeDOM(editor.state.selection.from);
-        if (element instanceof HTMLElement)
-          element.querySelector<HTMLInputElement>("input[data-description-item-label]")?.focus();
-      });
+    // The new list's first label takes focus in this task, so the next keys reach it.
+    if (changed && target === "description" && editor.state.selection instanceof NodeSelection) {
+      const position = editor.state.selection.from;
+      openFieldNow(
+        () => {},
+        () => {
+          const element = editor.view.nodeDOM(position);
+          return element instanceof HTMLElement
+            ? element.querySelector<HTMLInputElement>("input[data-description-item-label]")
+            : null;
+        },
+      );
     }
     if (!changed)
       setNotice(
@@ -9919,37 +9998,17 @@ function LatexVisualEditorReady(
     const source = latexVisualTableSource(rows, columns, "grid");
     const table = projectLatexVisualDocument(source).content.content?.[0];
     if (!table) return;
-    if (!editor || textReadOnly || !insertLatexBlock(editor, table)) return;
+    if (!editor || textReadOnly) return;
+    // Focused now, the insert's own focus has no frame-late focus to take from the cell.
+    editor.view.focus();
+    if (!insertLatexBlock(editor, table)) return;
     const inserted = editor.state.selection;
     if (!(inserted instanceof NodeSelection)) return;
-    const position = inserted.from;
-    // The atom remains the source-edit anchor. Move actual focus into its first
-    // cell once React has mounted the inline editor, clearing whole-table paint.
-    // Keys typed before then wait for the cell instead of replacing the table.
-    const giveUp = holdKeysForNestedField(editor, position);
-    let attempts = 0;
-    const focusFirstCell = () => {
-      if (
-        editor.isDestroyed ||
-        editor.state.selection.from !== position ||
-        editor.state.doc.nodeAt(position)?.attrs.kind !== "table"
-      )
-        return giveUp();
-      const dom = editor.view.nodeDOM(position);
-      const field =
-        dom instanceof HTMLElement
-          ? dom.querySelector<HTMLElement>('[data-table-cell="0-0"]')
-          : null;
-      const inner = (field as (HTMLElement & { editor?: Editor }) | null)?.editor;
-      if (inner) inner.commands.focus("start");
-      else if (field) field.focus({ preventScroll: true });
-      else {
-        attempts += 1;
-        if (attempts < 10) requestAnimationFrame(focusFirstCell);
-        else giveUp();
-      }
-    };
-    requestAnimationFrame(focusFirstCell);
+    // The atom remains the source-edit anchor. Its first cell takes focus in this task,
+    // so the next keys type into it instead of replacing the table.
+    withSelectedNodeView(editor, '[data-table-cell="0-0"]', (cell) =>
+      focusInlineField(cell, "start"),
+    );
   };
   useDocumentQuoteTarget(
     props.environmentId && props.cwd && props.relativePath && editor
@@ -10171,6 +10230,8 @@ function LatexVisualEditorReady(
           return;
         }
         const argument = source === "\\par" ? "" : source;
+        // Focused now, Tiptap's focus below has no frame-late focus to take from the note.
+        editor.view.focus();
         const inserted = editor
           .chain()
           .focus()
@@ -10188,27 +10249,11 @@ function LatexVisualEditorReady(
           })
           .run();
         if (!inserted) return;
-        // The note's text field opens, so typing goes into the note; keys
-        // typed before it has focus wait for it instead of replacing the note.
-        const position = editor.state.selection.from;
-        const giveUp = holdKeysForNestedField(editor, position);
-        let attempts = 0;
-        const openText = () => {
-          if (editor.isDestroyed || editor.state.selection.from !== position) return giveUp();
-          const dom = editor.view.nodeDOM(position);
-          const note =
-            dom instanceof HTMLElement
-              ? dom.matches("[data-prose-command]")
-                ? dom
-                : dom.querySelector("[data-prose-command]")
-              : null;
-          note?.dispatchEvent(new Event(LATEX_EDIT_FOOTNOTE_TEXT));
-          if (note?.hasAttribute("data-footnote-editor")) return;
-          attempts += 1;
-          if (attempts < 10) requestAnimationFrame(openText);
-          else giveUp();
-        };
-        requestAnimationFrame(openText);
+        // The note's text field opens and takes focus in this task, so the next keys
+        // type into the note instead of replacing it.
+        withSelectedNodeView(editor, "[data-prose-command]", (note) =>
+          note.dispatchEvent(new Event(LATEX_EDIT_FOOTNOTE_TEXT)),
+        );
       },
     },
     ...(
@@ -10490,17 +10535,17 @@ function LatexVisualEditorReady(
       );
       return;
     }
-    requestAnimationFrame(() => {
-      const root = editor?.view.dom.querySelector<HTMLElement>(".scient-latex-title-preview");
-      const target = root?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`);
-      if (target?.disabled) {
-        setTitleHelp(
-          `This ${field} contains custom formatting. Edit its LaTeX to preserve that formatting.`,
-        );
-        return;
-      }
-      root?.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: field }));
-    });
+    // A title block just added renders now; its field opens and takes focus in this task.
+    flushSync(() => {});
+    const root = editor?.view.dom.querySelector<HTMLElement>(".scient-latex-title-preview");
+    const target = root?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`);
+    if (target?.disabled) {
+      setTitleHelp(
+        `This ${field} contains custom formatting. Edit its LaTeX to preserve that formatting.`,
+      );
+      return;
+    }
+    root?.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: field }));
   };
   const openReferenceManager = useStableCallback((key?: string) => {
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
@@ -11339,20 +11384,21 @@ function LatexVisualEditorReady(
     rawInputPersistedRecovery.current = null;
     rawInputAccepted.current = false;
     setRawCheckpointPending(false);
-    setBlockSource({
-      id: block.id,
-      position,
-      baseSource: currentSource.current,
-      snapshotId: currentSnapshot.current.id,
-      original: block.source,
-      draft: block.source,
-    });
+    // The source field opens and takes focus in this task, so the next keys reach it.
+    flushSync(() =>
+      setBlockSource({
+        id: block.id,
+        position,
+        baseSource: currentSource.current,
+        snapshotId: currentSnapshot.current.id,
+        original: block.source,
+        draft: block.source,
+      }),
+    );
     editor.commands.setNodeSelection(position);
-    requestAnimationFrame(() => {
-      editor.view.dom
-        .querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`)
-        ?.focus();
-    });
+    editor.view.dom
+      .querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`)
+      ?.focus();
   };
   const retireRawInput = () => {
     rawInputAccepted.current = false;

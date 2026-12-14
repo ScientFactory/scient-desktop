@@ -28,6 +28,7 @@ import {
   libraryLatexCitationChoices,
 } from "../sources/libraryCitations";
 import { useLibraryCitations } from "../sources/useLibraryCitations";
+import { useFocusOnOpen } from "../writing/menuCommand";
 
 export const LatexReferenceDialog = memo(
   function LatexReferenceDialog(props: {
@@ -83,7 +84,8 @@ export const LatexReferenceDialog = memo(
     const [pending, setPending] = useState(false);
     const [unavailable, setUnavailable] = useState<string[]>([]);
     const [key, setKey] = useState("");
-    const input = useRef<HTMLInputElement>(null);
+    // In the opening command's task, so the next keys type into the search.
+    const [, inputRef] = useFocusOnOpen<HTMLInputElement>(props.open);
     const readFile = useAtomQueryRunner(projectEnvironment.readFile, {
       reportFailure: false,
       refresh: true,
@@ -239,7 +241,7 @@ export const LatexReferenceDialog = memo(
           className="w-[min(560px,calc(100vw-32px))]"
           padding="none"
           gap="none"
-          initialFocus={input}
+          initialFocus={false}
           finalFocus={false}
           data-dock-command-scope="latex"
         >
@@ -256,7 +258,7 @@ export const LatexReferenceDialog = memo(
           <DialogPanel>
             <div className="scient-writing-dialog">
               <input
-                ref={input}
+                ref={inputRef}
                 className="scient-writing-search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}

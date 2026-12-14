@@ -2,6 +2,7 @@ import "./mathReadingAdmission.css";
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { NodeView } from "@tiptap/pm/view";
 import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
+import { flushSync } from "react-dom";
 import type { MathfieldElement } from "mathlive";
 import type { LatexCompletionContext } from "./latexCommandCompletion";
 import {
@@ -21,6 +22,9 @@ import { positionEquationNumbers } from "./mathEquationNumbers";
 import { focusAdmittedMathField } from "./mathFieldAdmissionFocus";
 import { msg } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
+
+/** Sent to a formula's view by a command that made it: its field opens in that task. */
+export const LATEX_OPEN_MATH = "scient-latex-open-math";
 
 export interface MathReadingNodeOptions {
   readingContext: (() => LatexCompletionContext) | null;
@@ -67,6 +71,7 @@ export function mathReadingNodeView(
   let cancelAdmission: (() => void) | undefined;
   let cancelFocus: (() => void) | undefined;
   let cancelPointer: (() => void) | undefined;
+  let openNow: (() => void) | undefined;
   const display = props.node.type.name === "latexDisplayMath";
   const dom = document.createElement(display ? "div" : "span");
   dom.className = `react-renderer node-${props.node.type.name}`;
@@ -364,7 +369,7 @@ export function mathReadingNodeView(
       rollback(true);
       return;
     }
-    const publish = () => {
+    const publish = (now = false) => {
       if (disposed || !staged || !full || props.editor.isDestroyed) return;
       const configuration = context();
       const selection = props.editor.state.selection;
@@ -386,7 +391,7 @@ export function mathReadingNodeView(
         return;
       }
       const math = full.dom.querySelector<MathfieldElement>("math-field");
-      if (math?.dataset.scientMathReady === "true") {
+      if (math && (now || math.dataset.scientMathReady === "true")) {
         stopIntent();
         releaseReading();
         staged = false;
@@ -418,9 +423,20 @@ export function mathReadingNodeView(
         rollback(true);
         return;
       }
-      previewFrame = requestAnimationFrame(publish);
+      previewFrame = requestAnimationFrame(() => publish());
     };
-    previewFrame = requestAnimationFrame(publish);
+    previewFrame = requestAnimationFrame(() => publish());
+    // A command's new formula has no reading ink to hand over: its editor renders,
+    // opens and takes focus in the command's task, before the next key arrives.
+    openNow = () => {
+      if (disposed || !staged || !full) return;
+      flushSync(() => {});
+      full.dom
+        .querySelector(".scient-latex-visual-inline-math, .scient-latex-visual-display-math")
+        ?.dispatchEvent(new Event(LATEX_OPEN_MATH));
+      cancelAnimationFrame(previewFrame);
+      publish(true);
+    };
     if (
       !(props.editor.state.selection instanceof NodeSelection) ||
       props.editor.state.selection.from !== position
@@ -514,6 +530,12 @@ export function mathReadingNodeView(
   const reader: Reader = { dom, refresh, enter };
   owner.add(reader);
   refresh();
+  const open = (event: Event) => {
+    if (event.target !== dom) return;
+    enter();
+    openNow?.();
+  };
+  dom.addEventListener(LATEX_OPEN_MATH, open);
   return {
     dom,
     contentDOM: null,
@@ -548,6 +570,7 @@ export function mathReadingNodeView(
     },
     destroy() {
       disposed = true;
+      dom.removeEventListener(LATEX_OPEN_MATH, open);
       cancelFocus?.();
       cancelAdmission?.();
       cancelAnimationFrame(previewFrame);
