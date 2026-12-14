@@ -813,6 +813,30 @@ it.each([
 
 it.each([
   [
+    "a skipped negated true flag",
+    "\\newif\\ifkey\\keytrue\n",
+    "\\unless\\ifkey\\printanswers\\fi",
+    "400",
+  ],
+  [
+    "a skipped negated true flag across paragraphs",
+    "\\newif\\ifkey\\keytrue\n",
+    "\\unless\\ifkey\n\n\\printanswers\n\n\\fi",
+    "400",
+  ],
+  [
+    "the skipped else of a negated false flag",
+    "\\newif\\ifkey\n",
+    "\\unless\\ifkey\\else\\printanswers\\fi",
+    "400",
+  ],
+  [
+    "the active else of a negated true flag across paragraphs",
+    "\\newif\\ifkey\\keytrue\n",
+    "\\unless\\ifkey\n\n\\else\n\n\\printanswers\n\n\\fi",
+    "700",
+  ],
+  [
     "a false flag's branch across paragraphs",
     "\\newif\\ifblank\n",
     "\\ifblank{}\n\n\\printanswers\n\n\\fi",

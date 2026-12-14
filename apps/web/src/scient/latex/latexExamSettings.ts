@@ -108,10 +108,14 @@ function nestedRanges(
       spans.push({ from: level.from, to, place: "conditional" });
     else if (!level.runs) spans.push({ from: level.from, to, place: "skipped" });
   };
+  let unlessEnd: number | undefined;
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(masked))) {
     const name = token[1] ?? "";
     const after = token.index + token[0].length;
+    // Only the immediately following test is negated. Comments are already masked.
+    const negated = unlessEnd !== undefined && !masked.slice(unlessEnd, token.index).trim();
+    unlessEnd = name === "unless" ? after : undefined;
     const flag = /^if([A-Za-z@]+)$/u.exec(name)?.[1];
     const set = /^([A-Za-z@]+)(true|false)$/u.exec(name);
     if (token[0] === "{" || ["begin", "begingroup", "bgroup"].includes(name))
@@ -141,7 +145,11 @@ function nestedRanges(
         values[set[1]!] = everywhere(levels) && !global ? set[2] === "true" : null;
       }
     } else if (flag !== undefined && typeof values[flag] === "boolean" && before.has(flag))
-      levels.push({ kind: "flag", from: token.index, runs: values[flag] });
+      levels.push({
+        kind: "flag",
+        from: token.index,
+        runs: negated ? !values[flag] : values[flag],
+      });
     else if (latexConditionalHere(name, masked, after, own) !== false)
       levels.push({ kind: "conditional", from: token.index });
   }

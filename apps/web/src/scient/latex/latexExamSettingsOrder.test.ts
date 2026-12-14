@@ -238,6 +238,16 @@ describe("a flag the document declares", () => {
     },
   );
 
+  it.each(["", "\n\n"])("negates only the prefixed flag across %j", (gap) => {
+    for (const value of [true, false]) {
+      const preamble = `\\newif\\ifkey\\key${value}\n`;
+      const toggle = `${gap}\\printanswers${gap}`;
+      const test = "\\unless \\ifkey";
+      expect(answers(exam(preamble, `${test}${toggle}\\fi\n`))).toEqual([!value]);
+      expect(answers(exam(preamble, `${test}\\else${toggle}\\fi\n`))).toEqual([value]);
+    }
+  });
+
   it("reads a flag a local class declares", () => {
     const cls = "\\LoadClass{exam}\n\\newif\\ifblank\n";
     expect(answers(exam("", "\\ifblank{}\\printanswers\\fi\n", cls))).toEqual([false]);
