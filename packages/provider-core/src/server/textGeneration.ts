@@ -112,6 +112,8 @@ export type ReviewGuideGenerationResult = Omit<
 >;
 
 export interface TranscriptionPostProcessingInput {
+  // SCIENT-FORK: private extracts must stay with their originating provider.
+  allowFallback?: boolean;
   structuredCorrection?: "initial" | "repair";
   cwd: string;
   prompt: string;
