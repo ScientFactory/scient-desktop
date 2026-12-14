@@ -103,6 +103,22 @@ function surviving(range: Range, mapping: Mapping): Range[] {
   return ranges;
 }
 
+/** A lift moves a nested item's tokens with that item's opener. Its parent
+ * still owns the surrounding prose and boundaries, including both list edges. */
+function ownIntervals(item: Position, mapping: Mapping) {
+  const result: Range[] = [];
+  let from = item.from;
+  item.node.descendants((node, offset) => {
+    if (node.type.name !== "listItem") return;
+    const to = item.from + 1 + offset;
+    result.push(...surviving({ from, to }, mapping));
+    from = to + node.nodeSize;
+    return false;
+  });
+  result.push(...surviving({ from, to: item.to }, mapping));
+  return result;
+}
+
 interface Position extends Range {
   readonly node: DocumentNode;
   readonly list: number;
@@ -222,7 +238,8 @@ export function latexItemOpenersKept(edit: LiveEdit | Carry): boolean | LatexIte
     const successor = start.deleted ? undefined : next.get(start.pos);
     const marked = latexItemOpener(item.node) !== null;
     if (!successor && marked) return false;
-    for (const part of remaining) {
+    const intervals = lifted && successor ? ownIntervals(item, tr.mapping) : remaining;
+    for (const part of intervals) {
       if (successor && part.from >= successor.from && part.to <= successor.to) continue;
       // The right part of an Enter split belongs to a new plain sibling.
       const other = owner(tr.doc, next, part.from) ?? next.get(part.from);
