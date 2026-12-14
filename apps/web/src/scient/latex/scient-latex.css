@@ -4054,7 +4054,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
    search gets shorter; Split's PDF/Visual switch moves into More; search keeps
    its icon; the separators; the percentage; the page number. When even that
    is too wide, the row wraps onto a second line so every control stays in
-   reach. Nothing is hidden while there is room for it. */
+   reach. Nothing is hidden while there is room for it. The sidebar button is
+   absent, whatever the room, while the reader is too narrow for a sidebar. */
 .scient-latex-toolbar[data-fit~="zoom"] .scient-pdf-action-zoom-step,
 .scient-latex-toolbar[data-fit~="page"] .scient-pdf-action-page-step,
 .scient-latex-toolbar[data-fit~="sidebar"] .scient-pdf-action-sidebar,

@@ -746,6 +746,7 @@ function LoadedScientPdfReader(props: {
         pageCount={state.pageCount}
         scale={state.scale}
         sidebarOpen={sidebar !== "closed"}
+        sidebarPane={rootRef}
         searchOpen={searchOpen}
         onPage={reader.goToPage}
         focusDocument={() => {
