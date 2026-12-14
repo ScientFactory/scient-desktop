@@ -36,11 +36,11 @@ meantime; choose it to download right away. When that download finishes, a
 notice appears next to the control for about five seconds with **Restart
 now**; afterwards the control shows **Update**.
 
-**Install** in **Settings** also restarts Scient right away for the version
-shown there, with no extra confirmation. The **Read more** link in the card
-opens that version's Scient release notes; reading them does not install the
-update. On Windows, Scient can stay closed for a few minutes while the update
-installs, then reopens.
+In **Settings → About**, choose **Restart to update** to install the version
+shown there. Scient restarts immediately without another confirmation.
+The **Read more** link in the card opens that version's Scient release notes.
+Reading them does not install the update. On Windows, Scient can stay closed
+for a few minutes while the update installs, then reopens.
 
 Without the icon rail, on a narrow sidebar, **Import conversation** and
 **Usage** move into the three-dot **More sidebar actions** menu while the update
@@ -48,7 +48,7 @@ control or the update circle is showing. Widening the sidebar brings their
 icons back into the footer row.
 
 Scient installs an update only after you choose **Restart now** or
-**Install**, or run an update of everything that includes this app (below).
+**Restart to update**, or run an update of everything that includes this app (below).
 Quitting Scient before that consent does not install a downloaded archive.
 Restarting interrupts running agent turns and terminal commands, so let them finish first.
 Threads, settings, and project files remain in their existing locations.
