@@ -164,6 +164,7 @@ export const ownNativeSessionLifetimes = (
 ): ProviderInstance => {
   const adapter = instance.orchestrationAdapter;
   const generation = instance.textGeneration;
+  const podcastText = generation?.generatePodcastText;
   const ownGeneration = <A>(task: Effect.Effect<A, TextGenerationError>) =>
     Effect.scoped(
       Effect.uninterruptibleMask((restore) =>
@@ -200,6 +201,8 @@ export const ownNativeSessionLifetimes = (
       generateBranchName: (input) => ownGeneration(generation.generateBranchName(input)),
       generateThreadTitle: (input) => ownGeneration(generation.generateThreadTitle(input)),
       generateReviewGuide: (input) => ownGeneration(generation.generateReviewGuide(input)),
+      // Some instances have no text generation; the methods above only read it when called.
+      ...(podcastText ? { generatePodcastText: (input) => ownGeneration(podcastText(input)) } : {}),
       generateTranscriptionPostProcessing: (input) =>
         ownGeneration(generation.generateTranscriptionPostProcessing(input)),
     },

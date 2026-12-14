@@ -229,3 +229,17 @@ it("defaults expiring resets on, preserves opt-out on reload and requires provid
     decodeServerSettings(encodeServerSettings(decodeServerSettings(patch))).autoUseExpiringResets,
   ).toBe(false);
 });
+
+describe("ClientSettings podcast narration", () => {
+  it("keeps saved local and Phonon narrator choices", () => {
+    const settings = decodeClientSettings({
+      podcastNarrationEngine: "local",
+      podcastSpeechModel: "fp32",
+    });
+    expect(settings.podcastNarrationEngine).toBe("local");
+    expect(settings.podcastSpeechModel).toBe("fp32");
+    expect(decodeClientSettings({ podcastNarrationEngine: "phonon" }).podcastNarrationEngine).toBe(
+      "phonon",
+    );
+  });
+});

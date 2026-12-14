@@ -73,7 +73,7 @@ const blockedCredentialKeys = new Set([
   "GOOGLE_GENAI_USE_VERTEXAI",
 ]);
 
-it("selects legacy agy when explicitly configured or the host has no approved ACP target", () => {
+it("keeps explicit paths, existing Intel sessions and unsupported hosts on their original transports", () => {
   expect(
     usesLegacyAntigravityBackend({
       binaryPath: "/opt/legacy/agy",
@@ -96,8 +96,16 @@ it("selects legacy agy when explicitly configured or the host has no approved AC
     }),
   ).toBe(false);
   expect(usesLegacyAntigravityBackend({ binaryPath: "", platform: "darwin", arch: "x64" })).toBe(
-    true,
+    false,
   );
+  expect(
+    usesLegacyAntigravityBackend({
+      binaryPath: "",
+      platform: "darwin",
+      arch: "x64",
+      legacyIntelInstance: true,
+    }),
+  ).toBe(true);
   expect(usesLegacyAntigravityBackend({ binaryPath: "", platform: "linux", arch: "x64" })).toBe(
     false,
   );

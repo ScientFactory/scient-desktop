@@ -316,6 +316,47 @@ function installSource(source, directory, platform) {
   return executable;
 }
 
+function installedTarget(executable, platform, target) {
+  try {
+    if (platform === "linux") {
+      return digestFile(executable, "sha512", "base64") === target.file.sha512;
+    }
+    if (platform === "darwin") {
+      return (
+        NodeChildProcess.execFileSync(
+          "plutil",
+          [
+            "-extract",
+            "CFBundleShortVersionString",
+            "raw",
+            "-o",
+            "-",
+            NodePath.resolve(executable, "../../Info.plist"),
+          ],
+          { encoding: "utf8", timeout: STEP_TIMEOUT },
+        ).trim() === target.manifest.version
+      );
+    }
+    const installed = NodeChildProcess.execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        "(Get-Item -LiteralPath $env:SCIENT_CANDIDATE).VersionInfo.ProductVersion",
+      ],
+      {
+        encoding: "utf8",
+        timeout: STEP_TIMEOUT,
+        env: { ...process.env, SCIENT_CANDIDATE: executable },
+      },
+    ).trim();
+    return installed.split("+")[0] === target.manifest.version;
+  } catch {
+    // The bundle or executable can briefly disappear during replacement.
+    return false;
+  }
+}
+
 function invalidSignatureFixture(target, root) {
   const unpacked = NodePath.join(root, "invalid-signature");
   NodeFS.mkdirSync(unpacked);
@@ -1316,7 +1357,38 @@ async function qualify(options) {
           state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
       );
     }
-    if (options.scenario === "ordinary-quit") {
+    if (options.scenario === "automatic-quit") {
+      NodeAssert.equal(await page.evaluate(() => window.desktopBridge.getAutomaticUpdates()), true);
+      await app.quit();
+      // Check the installed files before opening the app again. NSIS and ShipIt can outlive it.
+      const deadline = Date.now() + TIMEOUT;
+      while (!installedTarget(executable, platform, target)) {
+        NodeAssert.ok(Date.now() < deadline, "The downloaded update did not apply on quit");
+        await delay(1000);
+      }
+      // A force-relaunched single-instance app would own the profile and prevent this launch.
+      await delay(5000);
+      relaunched = await launch("relaunched-app");
+      requireSingleMain(relaunched.pid, executable, platform);
+      NodeAssert.equal(await appVersion(relaunched.page), target.manifest.version);
+      await requireRestoredWorkspace(relaunched.page, NodePath.basename(project));
+      await relaunched.page.screenshot({ path: NodePath.join(evidence, "restored-workspace.png") });
+      await relaunched.quit();
+      receipt = {
+        scenario: options.scenario,
+        platform,
+        arch: HostProcess.Architecture.defaultValue(),
+        sourceVersion: source.manifest.version,
+        targetVersion: target.manifest.version,
+        quitGracefully: true,
+        passed: true,
+      };
+    } else if (options.scenario === "ordinary-quit") {
+      // Keep the negative control for users who decline automatic installation.
+      await page.evaluate(async () => {
+        await window.desktopBridge.setAutomaticUpdates(false);
+        if (window.desktopBridge.getAutomaticUpdates()) throw new Error("Opt-out was not saved");
+      });
       let shipItState;
       let bundleInfo;
       if (platform === "darwin") {
@@ -1608,14 +1680,18 @@ if (
   });
   NodeAssert.ok(
     values.source && values.target && values.output && values["source-sha"] && values["target-sha"],
-    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|ordinary-quit|checksum-recovery|preparation-recovery]",
+    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|ordinary-quit|automatic-quit|checksum-recovery|preparation-recovery]",
   );
   verifyHandoff(NodePath.resolve(values.source), values["source-sha"]);
   verifyHandoff(NodePath.resolve(values.target), values["target-sha"]);
   NodeAssert.ok(
-    ["upgrade", "ordinary-quit", "checksum-recovery", "preparation-recovery"].includes(
-      values.scenario,
-    ),
+    [
+      "upgrade",
+      "ordinary-quit",
+      "automatic-quit",
+      "checksum-recovery",
+      "preparation-recovery",
+    ].includes(values.scenario),
   );
   NodeAssert.ok(values["tls-dir"], "Pass --tls-dir with the runner's loopback feed certificate");
   NodeAssert.ok(["required", "optional"].includes(values["windows-signature"]));

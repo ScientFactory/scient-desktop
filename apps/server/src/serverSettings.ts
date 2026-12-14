@@ -462,6 +462,10 @@ export class ServerSettingsService extends Context.Service<
       ServerSettingsError
     >;
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+    // SCIENT-FORK: Intel Antigravity instances must resume with their original transport.
+    readonly hasLegacyAntigravityHistory: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<boolean, ServerSettingsError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
@@ -645,6 +649,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         ),
       ),
     getSettings,
+    hasLegacyAntigravityHistory: () => Effect.succeed(false),
     // SCIENT-FORK:START — catalog settings and membership use the same gate.
     withThreadSectionCatalog: sectionSettings.withCatalog(getSettings, updateSettings),
     updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
@@ -2424,6 +2429,41 @@ const make = Effect.gen(function* () {
     ),
     // SCIENT-FORK:END
     getSettings: getMaterializedSettings,
+    // SCIENT-FORK:START — derive the transport independently of settings.json, even during repair.
+    // V2 ACP creates threads with itemIdentityVersion 2. The native stream-json adapter
+    // writes a metadata object without that field and binds a strong ID on the first reply.
+    // Use the old V1 cursor only when there is no current native binding.
+    hasLegacyAntigravityHistory: (instanceId) =>
+      sql<{ readonly legacy: number }>`
+      SELECT COALESCE((
+        SELECT CASE WHEN json_type(payload_json, '$.nativeMetadata') = 'object'
+                       AND json_type(payload_json, '$.nativeMetadata.itemIdentityVersion') IS NULL
+                    THEN 1 ELSE 0 END
+        FROM orchestration_v2_projection_provider_threads
+        WHERE provider_instance_id = ${instanceId} AND driver = 'antigravity'
+          AND json_valid(payload_json)
+          AND json_extract(payload_json, '$.nativeThreadRef.strength') = 'strong'
+          AND json_extract(payload_json, '$.nativeThreadRef.driver') = 'antigravity'
+          AND length(trim(json_extract(payload_json, '$.nativeThreadRef.nativeId'))) > 0
+        ORDER BY updated_at DESC, provider_thread_id DESC LIMIT 1
+      ), EXISTS (
+        SELECT 1 FROM provider_session_runtime
+        WHERE provider_name = 'antigravity'
+          AND COALESCE(provider_instance_id, provider_name) = ${instanceId}
+          AND json_valid(resume_cursor_json)
+          AND json_extract(resume_cursor_json, '$.schemaVersion') = 2
+          AND json_type(resume_cursor_json, '$.conversationId') = 'text'
+          AND length(trim(json_extract(resume_cursor_json, '$.conversationId'))) > 0
+      )) AS legacy
+    `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows[0]?.legacy === 1),
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({ settingsPath, operation: "read-provider-history", cause }),
+        ),
+      ),
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — catalog settings and membership use the same gate.
     withThreadSectionCatalog: sectionSettings.withCatalog(
       getSettingsFromCache.pipe(Effect.map(managed.applyLocks)),

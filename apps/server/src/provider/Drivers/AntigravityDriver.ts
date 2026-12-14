@@ -384,8 +384,27 @@ export const AntigravityDriver: ScientProviderDriver<
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const platform = yield* HostProcess.Platform;
     const arch = yield* HostProcess.Architecture;
+    // SCIENT-FORK:START — Intel instances with pre-ACP conversations keep their transport.
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const legacyIntelInstance =
+      platform === "darwin" &&
+      arch === "x64" &&
+      !settings.binaryPath.trim() &&
+      (yield* serverSettings.hasLegacyAntigravityHistory(instanceId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER,
+              instanceId,
+              detail: "Could not read Antigravity conversation history.",
+              cause,
+            }),
+        ),
+      ));
+    // SCIENT-FORK:END
     if (
       usesLegacyAntigravityBackend({
+        legacyIntelInstance,
         binaryPath: settings.binaryPath,
         platform,
         arch,
@@ -409,7 +428,6 @@ export const AntigravityDriver: ScientProviderDriver<
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
       // The instance registry has already read a referenced key from its secret provider.

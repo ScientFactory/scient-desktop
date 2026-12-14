@@ -12,6 +12,7 @@ export type ScientMcpToolSummaryAction =
   | "scient-custom-models"
   | "scient-compute"
   | "scient-transcription"
+  | "scient-podcasts"
   | "scient-whatsapp";
 
 function tool(
@@ -286,6 +287,13 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["List", "Listing", "Listed", "transcriptions"],
     "scient-transcription",
   ),
+  t3_podcast_create: tool(["Create", "Creating", "Created", "a podcast"], "scient-podcasts"),
+  t3_podcast_list: tool(["List", "Listing", "Listed", "podcasts"], "scient-podcasts"),
+  t3_podcast_read: tool(["Read", "Reading", "Read", "a podcast"], "scient-podcasts"),
+  t3_podcast_edit: tool(["Edit", "Editing", "Edited", "a podcast script"], "scient-podcasts"),
+  t3_podcast_start: tool(["Start", "Starting", "Started", "podcast narration"], "scient-podcasts"),
+  t3_podcast_cancel: tool(["Stop", "Stopping", "Stopped", "podcast narration"], "scient-podcasts"),
+  t3_podcast_status: tool(["Check", "Checking", "Checked", "podcast narration"], "scient-podcasts"),
   t3_compute_variables: tool(["Read", "Reading", "Read", "session variables"], "scient-compute"),
   t3_compute_control: tool(["Control", "Controlling", "Controlled", "a session"], "scient-compute"),
   t3_compute_setup: tool(["Set up", "Setting up", "Set up", "Scientific Python"], "scient-compute"),

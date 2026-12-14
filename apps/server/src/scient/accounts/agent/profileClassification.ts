@@ -2,6 +2,7 @@ import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import * as Schema from "effect/Schema";
 import type { ProfileDetection } from "./profileDetection.ts";
 
+export const MAX_PROFILE_CHECKS = 8;
 export const ProfileResult = Schema.Literals(["opens", "sign-in", "denied", "error"]);
 
 /**

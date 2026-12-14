@@ -152,3 +152,38 @@ describe("product insight contract", () => {
     expect(fileType()).toBeUndefined();
   });
 });
+
+it("allows only the WhatsApp reply category and bounded elapsed time", () => {
+  const fields = normalizeInheritedEvent(
+    "feature.used",
+    {
+      feature: "whatsapp.reply",
+      variant: "group",
+      durationMs: 2100,
+      chat: "identifier",
+      phone: "1234",
+      text: "secret",
+      site: "example.org",
+    },
+    context,
+  )?.properties;
+  expect(fields).toEqual({
+    feature: "whatsapp.reply",
+    variant: "group",
+    durationMs: 2100,
+    appVersion: context.appVersion,
+    buildChannel: context.buildChannel,
+    contractRevision: expect.any(String),
+  });
+  const invalid = normalizeInheritedEvent(
+    "feature.used",
+    {
+      feature: "whatsapp.reply",
+      variant: "recipient",
+      durationMs: -1,
+    },
+    context,
+  )?.properties;
+  expect(invalid).not.toHaveProperty("variant");
+  expect(invalid).not.toHaveProperty("durationMs");
+});

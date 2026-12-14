@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- synchronous SHA-256 command keys and unbiased randomInt for a six-digit challenge.
+import { chatKind, makeWhatsAppUsage } from "./usage.ts";
 import * as NodeCrypto from "node:crypto";
 import {
   RunId,
@@ -246,6 +247,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   persist: (value: TalkState | undefined) => Effect.Effect<void, WhatsAppError>;
 }) {
   const { transport, threads } = options;
+  const usage = yield* makeWhatsAppUsage;
   const lock = (yield* Semaphore.make(1)).withPermits(1);
   let state = options.initial;
   const failedJobs = new Map<RunId, number>();
@@ -580,6 +582,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     warning = undefined;
     cancel = yield* Deferred.make<void>();
     paused = false;
+    if (!previous) yield* usage("enabled", chatKind(resolved.chat));
   });
   const command = Effect.fn("WhatsAppTalk.command")(
     function* (input: WhatsAppTalkCommand) {
@@ -970,6 +973,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         },
       ],
     });
+    yield* usage("request", chatKind(chat));
   });
 
   const check = Effect.fn("WhatsApp.checkAnswers")(function* (stored: Route) {
@@ -1042,6 +1046,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         return;
       }
       failedJobs.delete(job.runId);
+      if (!job.background && job.chat) yield* usage("reply_failed", chatKind(job.chat));
       yield* save({
         ...state,
         jobs: state.jobs.filter((j) => j.runId !== job.runId),
@@ -1104,17 +1109,28 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ]
         .filter(Boolean)
         .join("\n");
-      if (
-        (yield* post(
-          target,
-          body || (!files.length ? "Open Scient to check the result." : ""),
-          asking ? undefined : job.replyTo,
-          delivery,
-          files,
-          job,
-        )) === false
-      )
-        return;
+      const delivered = yield* post(
+        target,
+        body || (!files.length ? "Open Scient to check the result." : ""),
+        asking ? undefined : job.replyTo,
+        delivery,
+        files,
+        job,
+      );
+      // Offline jobs stay queued. Count the final outcome once per reply, even
+      // when it has several parts. Exclude progress messages and scheduled updates.
+      if (delivered === false) return;
+      if (!job.background && job.chat && !paused) {
+        const latency =
+          job.startedAt === undefined
+            ? undefined
+            : (yield* Clock.currentTimeMillis) - job.startedAt;
+        yield* usage(
+          delivered ? "reply" : "reply_unconfirmed",
+          chatKind(job.chat),
+          delivered ? latency : undefined,
+        );
+      }
     }
     yield* save({
       ...state,
@@ -1336,6 +1352,16 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   return {
     command,
     tick,
+    // Wait behind in-flight reads, delivery and setup. Keep the conversation open for follow-ups.
+    canRestart: lock(
+      Effect.gen(function* () {
+        if (!state) return true;
+        const now = yield* Clock.currentTimeMillis;
+        return (
+          !state.jobs.length && !state.sent.some((receipt) => now - (receipt.at ?? 0) < 30 * 60_000)
+        );
+      }),
+    ),
     disable: pause.pipe(Effect.andThen(lock(clear))),
   };
 });

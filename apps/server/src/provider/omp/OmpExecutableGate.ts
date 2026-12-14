@@ -77,6 +77,11 @@ export interface OmpExecutableGateShape {
     options: { readonly target: OmpTarget },
   ) => Effect.Effect<OmpExecutableActivation, OmpExecutableBusyError, Scope.Scope>;
   /**
+   * Completes once an activation holds the identity, so a lease holder that can
+   * pause between units of work can release its lease and let the activation drain.
+   */
+  readonly activationRequested: (identity: string) => Effect.Effect<void>;
+  /**
    * Reuse a successful identity probe for an unchanged executable. The key
    * names the product too, so one key always holds one kind of result.
    */
@@ -99,6 +104,13 @@ interface Activation {
 interface IdentityState {
   readonly leases: ReadonlyMap<number, OmpProcessKind>;
   readonly activation: Activation | undefined;
+  readonly requested: ActivationRequest | undefined;
+}
+
+/** A signal the next activation resolves, kept while anyone still waits for it. */
+interface ActivationRequest {
+  readonly signal: Deferred.Deferred<void>;
+  readonly waiters: number;
 }
 
 interface GateState {
@@ -106,7 +118,7 @@ interface GateState {
   readonly identities: ReadonlyMap<string, IdentityState>;
 }
 
-const EMPTY: IdentityState = { leases: new Map(), activation: undefined };
+const EMPTY: IdentityState = { leases: new Map(), activation: undefined, requested: undefined };
 
 const withIdentity = (
   state: GateState,
@@ -114,7 +126,8 @@ const withIdentity = (
   next: IdentityState,
 ): ReadonlyMap<string, IdentityState> => {
   const identities = new Map(state.identities);
-  if (next.leases.size === 0 && next.activation === undefined) identities.delete(identity);
+  if (next.leases.size === 0 && next.activation === undefined && next.requested === undefined)
+    identities.delete(identity);
   else identities.set(identity, next);
   return identities;
 };
@@ -125,10 +138,13 @@ const busy = (identity: string, reason: OmpExecutableBusyError["reason"], detail
 export const makeOmpExecutableGate = Effect.fn("makeOmpExecutableGate")(function* (options?: {
   readonly processWaitTimeout?: Duration.Input;
   readonly activationDrainTimeout?: Duration.Input;
+  /** The gate's bookkeeping, for tests that check nothing outlives its holder. */
+  readonly state?: Ref.Ref<GateState>;
 }) {
   const processWaitTimeout = options?.processWaitTimeout ?? OMP_PROCESS_WAIT_TIMEOUT;
   const drainTimeout = options?.activationDrainTimeout ?? OMP_ACTIVATION_DRAIN_TIMEOUT;
-  const state = yield* Ref.make<GateState>({ nextId: 1, identities: new Map() });
+  const state =
+    options?.state ?? (yield* Ref.make<GateState>({ nextId: 1, identities: new Map() }));
   const versions = yield* Ref.make<ReadonlyMap<string, { verified: unknown; expiresAt: number }>>(
     new Map(),
   );
@@ -219,7 +235,12 @@ export const makeOmpExecutableGate = Effect.fn("makeOmpExecutableGate")(function
   });
 
   type ActivationDecision =
-    | { readonly _tag: "Held"; readonly activation: Activation; readonly draining: boolean }
+    | {
+        readonly _tag: "Held";
+        readonly activation: Activation;
+        readonly draining: boolean;
+        readonly requested: Deferred.Deferred<void> | undefined;
+      }
     | { readonly _tag: "Refused"; readonly error: OmpExecutableBusyError };
 
   const acquireActivation: OmpExecutableGateShape["acquireActivation"] = Effect.fn(
@@ -265,16 +286,26 @@ export const makeOmpExecutableGate = Effect.fn("makeOmpExecutableGate")(function
             }
             const activation: Activation = { token: current.nextId, released, drained };
             return [
-              { _tag: "Held", activation, draining: entry.leases.size > 0 },
+              {
+                _tag: "Held",
+                activation,
+                draining: entry.leases.size > 0,
+                requested: entry.requested?.signal,
+              },
               {
                 nextId: current.nextId + 1,
-                identities: withIdentity(current, identity, { ...entry, activation }),
+                identities: withIdentity(current, identity, {
+                  ...entry,
+                  activation,
+                  requested: undefined,
+                }),
               },
             ];
           },
         );
         if (result._tag === "Held") {
           yield* Scope.addFinalizer(scope, releaseActivation(identity, result.activation));
+          if (result.requested) yield* Deferred.succeed(result.requested, undefined);
         }
         return result;
       }),
@@ -302,6 +333,54 @@ export const makeOmpExecutableGate = Effect.fn("makeOmpExecutableGate")(function
     return { identity, token: activation.token };
   });
 
+  const leaveActivationRequest = (identity: string, signal: Deferred.Deferred<void>) =>
+    Ref.update(state, (current) => {
+      const entry = current.identities.get(identity);
+      // An activation that resolved this signal has already cleared it.
+      if (!entry || entry.requested?.signal !== signal) return current;
+      const waiters = entry.requested.waiters - 1;
+      return {
+        ...current,
+        identities: withIdentity(current, identity, {
+          ...entry,
+          requested: waiters > 0 ? { signal, waiters } : undefined,
+        }),
+      };
+    });
+
+  const activationRequested = Effect.fn("OmpExecutableGate.activationRequested")(function* (
+    identity: string,
+  ) {
+    const fresh = yield* Deferred.make<void>();
+    // Joining and leaving the request are paired, so an interrupted waiter cannot retain it.
+    yield* Effect.uninterruptibleMask((restore) =>
+      Ref.modify(state, (current): readonly [Deferred.Deferred<void> | undefined, GateState] => {
+        const entry = current.identities.get(identity) ?? EMPTY;
+        if (entry.activation) return [undefined, current];
+        const signal = entry.requested?.signal ?? fresh;
+        const waiters = (entry.requested?.waiters ?? 0) + 1;
+        return [
+          signal,
+          {
+            ...current,
+            identities: withIdentity(current, identity, {
+              ...entry,
+              requested: { signal, waiters },
+            }),
+          },
+        ];
+      }).pipe(
+        Effect.flatMap((signal) =>
+          signal
+            ? restore(Deferred.await(signal)).pipe(
+                Effect.ensuring(leaveActivationRequest(identity, signal)),
+              )
+            : Effect.void,
+        ),
+      ),
+    );
+  });
+
   const verifiedVersion = Effect.fn("OmpExecutableGate.verifiedVersion")(function* <A, E, R>(
     key: string,
     verify: Effect.Effect<A, E, R>,
@@ -323,7 +402,12 @@ export const makeOmpExecutableGate = Effect.fn("makeOmpExecutableGate")(function
     return verified;
   });
 
-  return OmpExecutableGate.of({ acquireProcess, acquireActivation, verifiedVersion });
+  return OmpExecutableGate.of({
+    acquireProcess,
+    acquireActivation,
+    activationRequested,
+    verifiedVersion,
+  });
 });
 
 export const layer = Layer.effect(OmpExecutableGate, makeOmpExecutableGate());

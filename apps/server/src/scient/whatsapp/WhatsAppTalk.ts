@@ -24,6 +24,7 @@ export class WhatsAppTalk extends Context.Service<
     readonly command: (
       input: WhatsAppTalkCommand,
     ) => Effect.Effect<WhatsAppTalkStatus, WhatsAppError>;
+    readonly canRestart: Effect.Effect<boolean>;
     readonly disable: Effect.Effect<void, WhatsAppError>;
   }
 >()("t3/scient/whatsapp/WhatsAppTalk") {}
@@ -41,6 +42,7 @@ const make = Effect.gen(function* () {
     return WhatsAppTalk.of({
       command: Effect.fn("WhatsAppTalk.command")(() => unavailable),
       disable: Effect.void,
+      canRestart: Effect.succeed(true),
     });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -83,6 +85,7 @@ const make = Effect.gen(function* () {
   );
   return WhatsAppTalk.of({
     command: bridge.command,
+    canRestart: bridge.canRestart,
     disable: bridge.disable.pipe(
       Effect.mapError(
         () => new WhatsAppError({ message: "Couldn’t turn off messaging. Try again." }),

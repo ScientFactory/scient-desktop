@@ -3,6 +3,22 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./podcastDocument": {
+      "types": "./src/podcastDocument.ts",
+      "import": "./src/podcastDocument.ts"
+    },
+    "./podcastDialogue": {
+      "types": "./src/podcastDialogue.ts",
+      "import": "./src/podcastDialogue.ts"
+    },
+    "./podcastRecording": {
+      "types": "./src/podcastRecording.ts",
+      "import": "./src/podcastRecording.ts"
+    },
+    "./podcastFiles": {
+      "types": "./src/podcastFiles.ts",
+      "import": "./src/podcastFiles.ts"
+    },
     "./threadSectionCatalog": {
       "types": "./src/threadSectionCatalog.ts",
       "import": "./src/threadSectionCatalog.ts"
@@ -102,6 +118,14 @@
     "./scientGoogleSignIn": {
       "types": "./src/scientGoogleSignIn.ts",
       "import": "./src/scientGoogleSignIn.ts"
+    },
+    "./scientChromeRelay": {
+      "types": "./src/scientChromeRelay.ts",
+      "import": "./src/scientChromeRelay.ts"
+    },
+    "./scientCdpRelay": {
+      "types": "./src/scientCdpRelay.ts",
+      "import": "./src/scientCdpRelay.ts"
     },
     "./scientBrowserProfileChoice": {
       "types": "./src/scientBrowserProfileChoice.ts",
@@ -967,6 +991,14 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./desktopPodcastVoices": {
+      "types": "./src/desktopPodcastVoices.ts",
+      "import": "./src/desktopPodcastVoices.ts"
+    },
+    "./kokoroAssets": {
+      "types": "./src/kokoroAssets.ts",
+      "import": "./src/kokoroAssets.ts"
     }
   },
   "scripts": {

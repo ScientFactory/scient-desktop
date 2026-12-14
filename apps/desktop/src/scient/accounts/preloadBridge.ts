@@ -12,6 +12,8 @@ export function makeDesktopAccountsBridge(
   return {
     originBoundFill: true,
     importBrowserPasswords: (input) => ipc.invoke(Channels.IMPORT_BROWSER_PASSWORDS, input),
+    chromeProfiles: () => ipc.invoke(Channels.CHROME_PROFILES),
+    openChromeSettings: (id) => ipc.invoke(Channels.OPEN_CHROME_SETTINGS, id),
     sourceProfiles: () => ipc.invoke(Channels.SOURCE_PROFILES),
     siteIcon: (site) => ipc.invoke(Channels.SITE_ICON, site),
     signedInSites: (profileId, environmentId) =>

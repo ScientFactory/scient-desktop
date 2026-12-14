@@ -86,6 +86,7 @@ import { useProfileOperations } from "./profileOperations";
 import { recordImportedSessions } from "./importedSessions";
 import { protectedNotice } from "./importSummary";
 import { copySignInIntoMain } from "./mainFill";
+import { ChromeProfiles } from "./ChromeProfiles";
 import { useChromeSignIn } from "./ChromeSignIn";
 import {
   BrowserConnectStep,
@@ -1782,6 +1783,7 @@ export function BrowserProfiles({
           }
         />
       ))}
+      <ChromeProfiles environmentId={environmentId} disabled={disabled} />
       {viewingSites && profiles.some((profile) => profile.id === viewingSites) ? (
         <SignedInSitesDialog
           profile={profiles.find((profile) => profile.id === viewingSites)!}

@@ -24,7 +24,7 @@ import {
   hydrateManagedRuntimeArtifact,
   managedRuntimeTargetKey,
   runtimeFilesystem,
-  resolveReviewedAntigravityArtifact,
+  resolveAntigravityCliPolicy,
   resolveReviewedClaudeArtifact,
   resolveReviewedCodexArtifact,
   resolveReviewedCursorArtifact,
@@ -359,7 +359,7 @@ const providerFactories: Readonly<
     runtime: (baseDir) => new ManagedClaudeRuntime(baseDir),
   },
   antigravity: {
-    policy: resolveReviewedAntigravityArtifact,
+    policy: resolveAntigravityCliPolicy,
     runtime: (baseDir) => new ManagedAntigravityRuntime(baseDir),
   },
   cursor: {

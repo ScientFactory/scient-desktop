@@ -3,7 +3,12 @@ import {
   ScientPdfEditSaveResult,
   ScientPdfEditError,
 } from "../scientPdfEdits.ts";
-import { KEEP_AWAKE_WORK_PATH, KeepAwakeWork } from "../scientKeepAwake.ts";
+import {
+  AUTOMATIC_UPDATE_PATH,
+  AutomaticUpdateReadiness,
+  KEEP_AWAKE_WORK_PATH,
+  KeepAwakeWork,
+} from "../scientKeepAwake.ts";
 import { COMPUTE_ACTIVE_WORK_PATH, ComputeActiveWork } from "../scientCompute.ts";
 import {
   ACCOUNTS_DESKTOP_PASSWORDS_PATH,
@@ -1103,6 +1108,13 @@ export function makeScientEnvironmentHttpGroups({
       HttpApiEndpoint.get("work", KEEP_AWAKE_WORK_PATH, {
         headers: OptionalBearerHeaders,
         success: KeepAwakeWork,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.get("automaticUpdate", AUTOMATIC_UPDATE_PATH, {
+        headers: OptionalBearerHeaders,
+        success: AutomaticUpdateReadiness,
         error: EnvironmentHttpCommonError,
       }).middleware(EnvironmentAuthenticatedAuth),
     )

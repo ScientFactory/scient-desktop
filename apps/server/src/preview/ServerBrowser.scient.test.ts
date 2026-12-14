@@ -36,6 +36,9 @@ import {
   minimalPdf,
 } from "../scient/documentExport/DocumentExportTestUtils.ts";
 import * as ServerConfig from "../config.ts";
+import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import { makeHarness } from "../scient/accounts/Accounts.testkit.ts";
+import { findProfiles } from "../scient/accounts/agent/findProfiles.ts";
 import { personRunSession } from "../scient/accounts/agent/browserOperations.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
@@ -77,6 +80,11 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       this.onClose = options.onContextClose;
     }
     async contextFor(profileId: string, isolationKey?: string) {
+      if (serverProfiles) {
+        const context = serverProfiles.get(profileId);
+        if (!context) throw new Error("Unexpected browser profile");
+        return context;
+      }
       if (realContextOverride) return realContextOverride;
       contextRequests.push({ profileId, isolated: isolationKey !== undefined });
       if (contextFailure) throw contextFailure;
@@ -461,6 +469,7 @@ function makeEncoderPage() {
 const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
+let serverProfiles: Map<string, BrowserContext> | undefined;
 const encoderStreams: Array<{ frameRate: number | undefined; bitsPerSecond: number }> = [];
 let decodeGate: PromiseWithResolvers<void> | null = null;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
@@ -610,7 +619,9 @@ const dependencies = Layer.mergeAll(
     installed: Effect.die("mock Chromium does not need an executable"),
   }),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
-    available: true,
+    get available() {
+      return serverProfiles === undefined;
+    },
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
@@ -708,6 +719,7 @@ beforeEach(() => {
   closeWait = null;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
+  serverProfiles = undefined;
   encoderStreams.length = 0;
   decodeGate = null;
   contextRequests.length = 0;
@@ -1273,4 +1285,80 @@ it.live(
         expect(yield* agent(owned, "close")).toEqual({ answer: {} });
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("checks the same URL in isolated server profiles and keeps the original tab current", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const url = "https://journal.example/article";
+      const visits: string[] = [];
+      const home = yield* Effect.promise(() => launched.newContext());
+      const lab = yield* Effect.promise(() => launched.newContext());
+      serverProfiles = new Map([
+        ["home", home],
+        ["lab", lab],
+      ]);
+      for (const [id, context] of serverProfiles) {
+        yield* Effect.promise(() =>
+          context.route("**/*", (route) => {
+            if (route.request().url() !== url) return route.abort();
+            visits.push(id);
+            return route.fulfill({
+              contentType: "text/html",
+              body: id === "home" ? '<input type="password">' : "<h1>Article</h1>",
+            });
+          }),
+        );
+      }
+      const browser = yield* ServerBrowser.ServerBrowser;
+      yield* browserHostReady;
+      const report = yield* browser.profileReporter;
+      yield* report({
+        profiles: [
+          { id: "lab", name: "Lab", kind: "persistent" },
+          { id: "home", name: "Home", kind: "persistent" },
+        ],
+        defaultProfileId: "lab",
+      });
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const original = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { profileId: "lab", reuseExistingTab: false, open: false },
+      });
+      expect(original.tabId).toBeTruthy();
+      const originalPage = lab.pages()[0]!;
+      const { service } = yield* makeHarness();
+      const checked = yield* findProfiles(
+        { threadId: scope.threadId, projectId: undefined, unattended: true },
+        scope,
+        url,
+        { profileIds: ["home", "lab"] },
+      ).pipe(Effect.provideService(AccountsService, service));
+      expect(checked.profiles.map(({ profileId, result }) => [profileId, result])).toEqual([
+        ["home", "sign-in"],
+        ["lab", "opens"],
+      ]);
+      expect(checked.best).toBe("lab");
+      expect(visits).toEqual(["home", "lab"]);
+      const current = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(current.tabId).toBe(original.tabId);
+      expect(current.tabs?.map((tab) => tab.tabId)).toEqual([original.tabId]);
+      // The server removes tabs synchronously and lets Chromium finish unloading them.
+      yield* Effect.promise(async () => {
+        await expect.poll(() => [home.pages().length, lab.pages().length]).toEqual([0, 1]);
+      });
+      expect(lab.pages()[0]).toBe(originalPage);
+      expect(originalPage.url()).toBe("about:blank");
+      yield* broker.invoke({ scope, operation: "close", tabId: original.tabId!, input: {} });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
