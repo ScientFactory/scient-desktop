@@ -1,10 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type {
+  BrowserProfile,
+  EnvironmentId,
+  KeybindingCommand,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import {
   ChevronDown,
   FileDiff,
   FileText,
   Globe,
+  HatGlasses,
   Ellipsis,
   LayoutGrid,
   Plus,
@@ -33,11 +39,14 @@ import {
 } from "~/scient/documents/NewDocumentMenuItems";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import { ProfilePicture } from "../accounts/ProfilePicture";
+import { useAccounts } from "../accounts/useAccounts";
 import { CollectionMenuItems } from "../sidebar/CollectionMenuItems";
 import { ScientFilesIcon } from "./ScientRightPanelSurfaceIcon";
 
 /** What the side panel can open, and whether each is possible in this thread. */
 export interface ScientSurfaceLauncherProps {
+  readonly environmentId: EnvironmentId | null;
   /** Called after a choice opens something; the New tab closes itself here. */
   readonly onPicked?: () => void;
   readonly onAddFiles: () => void;
@@ -81,6 +90,47 @@ interface LauncherEntry {
   readonly command?: KeybindingCommand;
   /** What a click opens, and a menu to pick another for this time. */
   readonly choice?: ReactNode;
+}
+
+/** Read the active environment's pictures only while the menu is mounted. */
+function BrowserChoices({
+  profiles,
+  environmentId,
+  onChoose,
+}: {
+  readonly profiles: readonly BrowserProfile[];
+  readonly environmentId: EnvironmentId | null;
+  readonly onChoose: (id: string) => void;
+}) {
+  const { data } = useAccounts(environmentId);
+  const records = new Map(data?.profiles.map((record) => [record.profileId, record]));
+  return profiles.map((profile) => {
+    const record = records.get(profile.id);
+    return (
+      <MenuItem key={profile.id} onClick={() => onChoose(profile.id)} className="max-w-56">
+        <span
+          className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-full"
+          aria-hidden
+        >
+          {profile.kind === "incognito" ? (
+            <HatGlasses className="size-4 text-muted-foreground" />
+          ) : (
+            <ProfilePicture
+              size="sm"
+              id={profile.id}
+              name={profile.name}
+              picture={record?.picture}
+              color={record?.color}
+              browser={record?.source?.browser}
+            />
+          )}
+        </span>
+        <span className="min-w-0 truncate" dir="auto">
+          {profile.name}
+        </span>
+      </MenuItem>
+    );
+  });
 }
 
 const DOCUMENT_FORMAT_STORAGE_KEY = "scient.launcher.documentFormat";
@@ -226,14 +276,11 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
             label={defaultProfile?.name ?? gt({ context: "the default browser profile" })`Default`}
             ariaLabel={gt`Open browser in a profile`}
           >
-            {browserDefaults.profiles.map((profile) => (
-              <MenuItem
-                key={profile.id}
-                onClick={() => pick(props.onAddBrowserInProfile)(profile.id)}
-              >
-                <span className="min-w-0 truncate">{profile.name}</span>
-              </MenuItem>
-            ))}
+            <BrowserChoices
+              profiles={browserDefaults.profiles}
+              environmentId={props.environmentId}
+              onChoose={pick(props.onAddBrowserInProfile)}
+            />
           </CardChoice>
         ) : undefined,
     },
