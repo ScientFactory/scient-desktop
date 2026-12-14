@@ -3782,7 +3782,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   display: none;
 }
 
-/* Visual's editing row is permanent; every group has a menu equivalent. */
+/* Every group of Visual's editing row has a menu equivalent. */
 .scient-latex-writing-toolbar > .scient-markdown-editor-dock[data-fixed] {
   overflow: hidden;
   flex-wrap: nowrap;

@@ -96,6 +96,8 @@ export function InsertMenu(props: {
   readonly onReturnFocus?: (() => void) | undefined;
   /** Attributes an editor needs on the popup, for example to scope its shortcuts. */
   readonly popupAttributes?: Readonly<Record<`data-${string}`, string>> | undefined;
+  /** No button: only the place a keyboard-opened menu opens from. */
+  readonly anchorOnly?: boolean | undefined;
 }) {
   const m = useMessages();
   const ownerId = useId();
@@ -136,24 +138,39 @@ export function InsertMenu(props: {
         command?.();
       }}
     >
-      <ScientTooltip content={m(WRITING_COMMAND_LABELS.insert)}>
+      {props.anchorOnly ? (
         <MenuTrigger
           id={ownerId}
-          disabled={props.disabled}
+          nativeButton={false}
           render={
-            <button
+            <span
               id={ownerId}
-              type="button"
-              aria-label={m(WRITING_COMMAND_LABELS.insert)}
-              className={dockButtonClass()}
-            >
-              {/* A word, not a plus: what the button does is read at a glance. */}
-              <span className="text-[13px]">{m(WRITING_COMMAND_LABELS.insert)}</span>
-              <ChevronDown className="size-3 shrink-0 opacity-60" aria-hidden="true" />
-            </button>
+              className="pointer-events-none inline-block h-7 w-0 overflow-hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+            />
           }
         />
-      </ScientTooltip>
+      ) : (
+        <ScientTooltip content={m(WRITING_COMMAND_LABELS.insert)}>
+          <MenuTrigger
+            id={ownerId}
+            disabled={props.disabled}
+            render={
+              <button
+                id={ownerId}
+                type="button"
+                aria-label={m(WRITING_COMMAND_LABELS.insert)}
+                className={dockButtonClass()}
+              >
+                {/* A word, not a plus: what the button does is read at a glance. */}
+                <span className="text-[13px]">{m(WRITING_COMMAND_LABELS.insert)}</span>
+                <ChevronDown className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+              </button>
+            }
+          />
+        </ScientTooltip>
+      )}
       <MenuPopup
         align="start"
         // As wide as its longest item.

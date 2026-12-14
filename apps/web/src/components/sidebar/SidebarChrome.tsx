@@ -342,7 +342,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   return (
     // Container width follows the sidebar resize, rather than the app window.
     <div className="@container/sidebar-utilities ps-1">
-      <SidebarMenu className="flex-row items-center @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=secondary]]:hidden @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=overflow]]:block">
+      {/* Keep room for undo and updates at the minimum sidebar width. */}
+      <SidebarMenu className="flex-row items-center @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=secondary]]:hidden @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=overflow]]:block @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
         {isOnUtilityPage ? (
           <SidebarMenuItem className="min-w-0 flex-1">
             <SidebarMenuButton onClick={handleBackClick}>
@@ -448,40 +449,47 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         )}
         <SidebarThreadUndoNotice />
         <SidebarUpdatePill />
+        <SidebarHostPressureWarning />
       </SidebarMenu>
     </div>
   );
 });
 
-// SCIENT-FORK:START — with the icon rail on, the rail holds the utility buttons and the footer
-// keeps only notices.
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  isElectron,
+  // SCIENT-FORK:START — with the icon rail on, the rail holds the utility buttons and the footer
+  // keeps only notices.
   utilities = true,
 }: {
+  isElectron: boolean;
   utilities?: boolean;
-}) {
   // SCIENT-FORK:END
+}) {
   return (
-    <SidebarFooter>
+    <SidebarFooter className="@container">
+      {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+      {/* SCIENT-FORK: hidden in the collapsed icon sidebar. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden group-data-[collapsible=icon]:hidden">
-        <SidebarHostPressureWarning />
         {/* SCIENT-FORK:START — What's new card. */}
         <ScientReleaseCard />
         {/* SCIENT-FORK:END */}
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      {/* SCIENT-FORK:START */}
-      {utilities ? (
-        <SidebarUtilityMenu />
-      ) : (
-        <div className="ps-1">
-          <SidebarMenu className="flex-row items-center">
-            <SidebarThreadUndoNotice />
-          </SidebarMenu>
-        </div>
-      )}
-      {/* SCIENT-FORK:END */}
+      <div className={cn(isElectron && "drag-region")}>
+        {/* SCIENT-FORK:START */}
+        {utilities ? (
+          <SidebarUtilityMenu />
+        ) : (
+          <div className="ps-1">
+            <SidebarMenu className="flex-row items-center">
+              <SidebarThreadUndoNotice />
+              <SidebarHostPressureWarning />
+            </SidebarMenu>
+          </div>
+        )}
+        {/* SCIENT-FORK:END */}
+      </div>
     </SidebarFooter>
   );
 });

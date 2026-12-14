@@ -30,6 +30,12 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  defaultAcpInitializeResult,
+  makeFakeAcpRuntime,
+  type FakeAcpRuntimeController,
+} from "@t3tools/provider-acp/testing";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
@@ -423,4 +429,85 @@ describe("AntigravityAdapterV2 harness recovery", () => {
       Effect.tap(Effect.sync(() => assert.equal(terminationCount, 1))),
     );
   });
+});
+
+describe("AntigravityAdapterV2 client file reads", () => {
+  it.effect("keeps reads inside the session workspace however the path is spelled", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-ag-ws-" });
+      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-ag-out-" });
+      const sessionId = "mock-session-1";
+      const instanceId = ProviderInstanceId.make("antigravity-scient-file-reads");
+      const controllers: Array<FakeAcpRuntimeController> = [];
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        makeRuntime: (runtimeInput) =>
+          Effect.gen(function* () {
+            const fake = yield* makeFakeAcpRuntime({
+              sessionId,
+              initializeResult: defaultAcpInitializeResult({
+                agentInfo: { name: "Antigravity ACP Server", version: "1.5.11" },
+                agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+              }),
+              configOptions: [
+                {
+                  id: "model",
+                  name: "Model",
+                  category: "model",
+                  type: "select",
+                  currentValue: "gemini-test-low",
+                  options: [{ value: "gemini-test-low", name: "Gemini Test Low" }],
+                },
+              ],
+              models: {
+                currentModelId: "gemini-test-low",
+                availableModels: [{ modelId: "gemini-test-low", name: "Gemini Test Low" }],
+              },
+              onPrompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+            });
+            controllers.push(fake.controller);
+            yield* Effect.addFinalizer(() => fake.controller.close());
+            return fake.attach(runtimeInput);
+          }),
+      });
+      const harness = yield* AdapterHarness.open(adapter, {
+        threadId: ThreadId.make("thread-antigravity-scient-file-reads"),
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-scient-reads"),
+        modelSelection: { instanceId, model: "gemini-test-low" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      yield* harness.ensureThread();
+      const read = (filePath: string) =>
+        controllers.at(-1)!.readTextFile({ sessionId, path: filePath });
+
+      // A name that only starts with `..` is still inside the workspace, as a file or a folder.
+      const dotNotes = path.join(workspace, "..notes");
+      yield* fileSystem.writeFileString(dotNotes, "file notes");
+      assert.equal((yield* read(dotNotes)).content, "file notes");
+      yield* fileSystem.remove(dotNotes);
+      const nestedNotes = path.join(dotNotes, "nested", "entry.txt");
+      yield* fileSystem.makeDirectory(path.dirname(nestedNotes), { recursive: true });
+      yield* fileSystem.writeFileString(nestedNotes, "nested notes");
+      assert.equal((yield* read(nestedNotes)).content, "nested notes");
+
+      const parentRead = yield* read(path.join(workspace, "..")).pipe(Effect.flip);
+      assert.include(parentRead.message, "outside the session workspace");
+      const sibling = path.join(outside, "sibling");
+      yield* fileSystem.makeDirectory(sibling);
+      const siblingFile = path.join(sibling, "secret.txt");
+      yield* fileSystem.writeFileString(siblingFile, "sibling secret");
+      const siblingTraversal = `${workspace}${path.sep}${path.relative(workspace, siblingFile)}`;
+      assert.isTrue(
+        Exit.isFailure(yield* read(siblingTraversal).pipe(Effect.exit)),
+        "parent traversal cannot read a sibling",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
 });

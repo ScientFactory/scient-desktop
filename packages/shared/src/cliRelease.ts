@@ -63,6 +63,16 @@ export function desktopUpdateChannelOf(version: string): "latest" | "beta" | "ni
   return channel === "nightly" || channel === "beta" ? channel : "latest";
 }
 
+// SCIENT-FORK:START — Scient's builds are downloaded from its release repositories.
+export function desktopDownloadPage(channel: "latest" | "beta" | "nightly"): string {
+  const repository =
+    channel === "latest"
+      ? SCIENT_DESKTOP_RELEASE_REPOSITORY
+      : SCIENT_DESKTOP_BETA_RELEASE_REPOSITORY;
+  return `https://github.com/${repository}/releases`;
+}
+// SCIENT-FORK:END
+
 /**
  * The update feed file a desktop app on this platform reads, which an update mirror publishes at
  * its root beside the release's server packages.

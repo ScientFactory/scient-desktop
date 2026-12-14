@@ -173,8 +173,11 @@ The dedicated group accepts all owner messages even if membership changes.
 If it disappears from the active list, pending home replies move to Message
 Yourself. A failed lookup leaves the route alone. Each other group and direct
 chat gets a persistent thread in the default assistant's project. An owner
-mention or reply to a known answer activates that thread. During the following
-three minutes, a separate text classifier can recognize an untagged follow-up.
+mention or reply to a known answer activates that thread. A pending request
+and each delivered answer open a three-minute window in that chat. A separate
+text classifier uses the owner's previous request and the answer, if available,
+to decide whether new text addresses Scient. Acknowledgments do not extend
+the window. Messages to other people stay out of the thread.
 A clarification marked `[[ask-owner]]` goes home. A quoted reply carries its
 original chat and request forward. Only fresh, regular exports from the
 workspace outbox qualify for file delivery. Scient stages them privately

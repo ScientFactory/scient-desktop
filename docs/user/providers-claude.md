@@ -185,8 +185,11 @@ custom endpoint names the server it went to under the error.
 
 ## Steering
 
-A steer waits until Claude finishes the tool calls it is running, then Claude reads it
-in the same turn. The message shows as unread until then. If Claude drops it before
+Claude reads a steer in the same turn once its running tool calls finish. If a shell
+command or subagent has been running for three seconds and Claude still hasn't read the
+steer, Scient asks Claude to move that work to the background, so Claude can read your
+message while the work continues. Other tool calls may need to finish first. The message
+shows as unread until Claude reads it. If Claude drops it before
 reading it, the message is sent as the next turn, after any messages queued before it.
 If Claude exits or the server restarts first, the message waits in the queue in that
 same place until you resume it. If you press Stop, Scient shows a notice with the text

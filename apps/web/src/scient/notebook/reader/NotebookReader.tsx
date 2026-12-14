@@ -31,6 +31,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { NotebookCodeHeader, NotebookCodeSource, notebookCodeCardSurface } from "../NotebookCode";
 import { NotebookParameterControls } from "../NotebookParameters";
 import { NOTEBOOK_MARKDOWN } from "../NotebookOutputs";
+import "../../markdownEditor/scient-markdown-editor.css";
 import {
   alternativeAt,
   parameterValues,
@@ -343,6 +344,7 @@ export function NotebookReader(props: {
                   cwd={props.cwd}
                   parseRawHtml={false}
                   extensions={NOTEBOOK_MARKDOWN}
+                  className="scient-document-prose"
                 />
               ) : cell.source === "" ? null : cell.cellType === "code" ? (
                 <ReaderCode key={cell.id} source={cell.source} language={source.language} />

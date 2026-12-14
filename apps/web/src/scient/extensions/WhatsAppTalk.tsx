@@ -225,8 +225,8 @@ function ThreadPicker({
 function AnswersWhereYouAsk() {
   return (
     <T>
-      Start with <code>@scient</code> in any chat. Scient answers there from your number. Reply
-      directly or follow up within 3 minutes. Only you can start a task.
+      Type <code>@scient</code> anywhere in your message. Scient answers there from your number.
+      Reply directly or follow up within 3 minutes. Only you can start a task.
     </T>
   );
 }
@@ -287,7 +287,6 @@ function TalkSetup({
   const [code, setCode] = useState("");
   const [codeEntry, setCodeEntry] = useState(0);
   const codeId = useId();
-  const lastDigit = useRef<HTMLInputElement>(null);
   const codeLabel = gt`Verification code`;
   const home = projects.find((p) => p.id === project);
   const preferred = agentId || home?.defaultAgent;
@@ -741,10 +740,6 @@ function TalkSetup({
                     event.preventDefault();
                     if (locked || digits.length !== 6) return;
                     enterCode(digits);
-                    const target = event.target;
-                    requestAnimationFrame(() => {
-                      if (document.activeElement === target) lastDigit.current?.focus();
-                    });
                   }}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -756,10 +751,9 @@ function TalkSetup({
                   {[1, 2, 3, 4, 5, 6].map((position) => (
                     <OTPField.Input
                       key={position}
-                      ref={position === 6 ? lastDigit : undefined}
                       aria-label={position === 1 ? undefined : `${codeLabel} ${position}/6`}
                       autoFocus={position === 1}
-                      className="h-13 w-0 min-w-0 flex-1 rounded-lg border border-input bg-background text-center text-2xl font-semibold text-foreground tabular-nums shadow-xs/5 outline-none transition-shadow nth-of-type-4:ms-2 focus:border-ring focus:ring-3 focus:ring-inset focus:ring-ring/20 disabled:opacity-60 dark:bg-input/32"
+                      className="h-13 w-0 min-w-0 flex-1 rounded-lg border border-input bg-background text-center text-2xl font-semibold text-foreground tabular-nums shadow-xs/5 outline-none transition-shadow nth-of-type-4:ms-2 focus:border-ring focus:ring-3 focus:ring-inset focus:ring-ring/20 disabled:opacity-60 disabled:selection:bg-transparent dark:bg-input/32"
                     />
                   ))}
                 </OTPField.Root>

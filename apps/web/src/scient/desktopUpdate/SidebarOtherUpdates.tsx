@@ -460,7 +460,9 @@ export function SidebarOtherUpdates({
   );
 
   return placement === "footer" ? (
-    <SidebarMenuItem className="ms-auto shrink-0">{control}</SidebarMenuItem>
+    <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
+      {control}
+    </SidebarMenuItem>
   ) : (
     control
   );

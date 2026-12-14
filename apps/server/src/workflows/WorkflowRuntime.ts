@@ -94,7 +94,7 @@ const isDefinition = (value: unknown): value is WorkflowDefinition =>
   (value as WorkflowDefinition).asks !== null;
 
 // The API is handed to a file as globals, which the whole process shares, so files load one at
-// a time. A load that was given up on still runs, so `T3.workflow` registers with the load whose
+// a time. A load that was given up on still runs, so `Scient.workflow` registers with the load whose
 // code calls it, and with none once that load is over.
 const loading = Semaphore.makeUnsafe(1);
 // A file whose top-level code never settles would otherwise hold every later load. Real time,
@@ -171,15 +171,19 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     const current = evaluating.getStore();
     if (current === undefined || !current.open) {
       throw new Error(
-        "T3.workflow was called after its file finished loading. Call it at the top of the file.",
+        "Scient.workflow was called after its file finished loading. Call it at the top of the file.",
       );
     }
     const definition = api.workflow(...input);
     current.registered.push(definition);
     return definition;
   }) as typeof api.workflow;
+  // SCIENT-FORK:START — both names must register definitions with this file's evaluation.
+  const workflowApi = { ...t3, workflow };
   Object.assign(globalThis, {
-    T3: { ...t3, workflow },
+    Scient: workflowApi,
+    T3: workflowApi,
+    // SCIENT-FORK:END
     Effect: effect,
     Schema: schema,
     Option: option,
@@ -212,14 +216,14 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
           : undefined;
   if (listed === undefined) {
     throw new Error(
-      "The default export is not a workflow or a list of them. Call T3.workflow(…), or export what it returned.",
+      "The default export is not a workflow or a list of them. Call Scient.workflow(…), or export what it returned.",
     );
   }
   return [...new Set([...evaluation.registered, ...listed])];
 };
 
 /**
- * The workflows a file defines: every `T3.workflow(…)` it calls, and any list it exports.
+ * The workflows a file defines: every `Scient.workflow(…)` it calls, and any list it exports.
  * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
  * same address would give back the file as it was the first time. `imports` collects the local
  * files it imported, including ones it could not find.
@@ -256,7 +260,7 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   if (!definitions.every(isDefinition)) {
     return yield* new WorkflowDefinitionsLoadError({
       module,
-      cause: "Something it exports is not a workflow. Export only what `T3.workflow` returned.",
+      cause: "Something it exports is not a workflow. Export only what `Scient.workflow` returned.",
     });
   }
   return definitions;
@@ -919,7 +923,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
           const gone = [...held]
             .filter(([name]) => !files.some((file) => file.name === name))
             .flatMap(([, problems]) => problems);
-          return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
+          return {
+            // SCIENT-FORK: Only offer Scient in new files on servers that provide it.
+            scientApi: true,
+            directory,
+            single,
+            files,
+            problems: [...misnamed, ...between, ...gone],
+            ...at,
+          };
         }),
         save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
           return yield* lock.withPermits(1)(save(name, source));
@@ -953,6 +965,8 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const off = { message: Workflows.OFF };
   const offDefinitions = WorkflowDefinitions.of({
     read: Effect.succeed({
+      // SCIENT-FORK: The server supports the same API when workflows are turned back on.
+      scientApi: true,
       directory: single ? path.dirname(target) : target,
       single,
       files: [],

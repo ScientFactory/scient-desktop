@@ -62,12 +62,14 @@ describe("Scient Markdown shortcut catalog", () => {
       const mac = platform === "MacIntel";
       const collisions: string[] = [];
       for (const rule of DEFAULT_KEYBINDINGS) {
-        // The document editor is editable, but is neither the chat composer nor a browser page.
+        // The document editor is editable, but is neither the chat composer nor a browser page or the usage page.
         if (
           rule.when?.includes("!editableFocus") ||
           rule.when
             ?.split("&&")
-            .some((condition) => ["composerFocus", "previewFocus"].includes(condition.trim()))
+            .some((condition) =>
+              ["composerFocus", "previewFocus", "usagePageOpen"].includes(condition.trim()),
+            )
         )
           continue;
         const binding = parseKeybindingShortcut(rule.key);

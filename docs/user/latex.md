@@ -154,9 +154,11 @@ project file.
 
 ## Write and format text
 
-The writing toolbar contains Undo/Redo, **Text**, **Insert**, **Math**, **Lists**
-and **Document**. It stays on one row; less-used groups move into **More** when
-space is tight. **Math** keeps its word label. Type `/` on an empty paragraph or
+The writing toolbar starts hidden: click **Formatting** to show it. Scient
+remembers whether it is shown, for every LaTeX Visual and Markdown document.
+Keyboard shortcuts work either way. The toolbar contains Undo/Redo, **Text**,
+**Insert**, **Math**, **Lists** and **Document**. It stays on one row; less-used
+groups move into **More** when space is tight. **Math** keeps its word label. Type `/` on an empty paragraph or
 press Ctrl/Cmd+/ to open Insert, then use the arrow keys and Enter to choose an
 item.
 

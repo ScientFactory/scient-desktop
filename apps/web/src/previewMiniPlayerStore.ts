@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { DevicePlatform, ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { DevicePlatform, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "./previewStaticImageSurface";
@@ -27,7 +27,12 @@ export interface PreviewMiniPlayerRect {
 }
 
 export type PreviewMiniPlayerSource =
-  | { readonly kind: "browser"; readonly tabId: string }
+  | {
+      readonly kind: "browser";
+      readonly tabId: string;
+      /** A side chat's tab floating over the chat whose panel hosts that side chat. */
+      readonly threadId?: ThreadId;
+    }
   | {
       readonly kind: "device";
       readonly hostId: string;
@@ -38,7 +43,13 @@ export type PreviewMiniPlayerSource =
 
 /** What the floating player actually shows, including a static artifact image. */
 export type PreviewMiniPlayerContent =
-  | { readonly kind: "browser"; readonly id: string; readonly tabId: string }
+  | {
+      readonly kind: "browser";
+      readonly id: string;
+      readonly tabId: string;
+      /** A side chat's tab floating over the chat whose panel hosts that side chat. */
+      readonly threadId?: ThreadId;
+    }
   | {
       readonly kind: "device";
       readonly id: string;
@@ -94,13 +105,27 @@ export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): str
     : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
 }
 
-export const browserMiniPlayerSource = (tabId: string): PreviewMiniPlayerSource => ({
+export const browserMiniPlayerSource = (
+  tabId: string,
+  threadId?: ThreadId,
+): PreviewMiniPlayerSource => ({
   kind: "browser",
   tabId,
+  ...(threadId === undefined ? {} : { threadId }),
 });
 
 function sourceContent(source: PreviewMiniPlayerSource): PreviewMiniPlayerContent {
   return { ...source, id: previewMiniPlayerSourceKey(source) };
+}
+
+/** The thread whose preview state backs a floating source shown over `ref`'s chat. */
+export function previewMiniPlayerSourceThreadRef(
+  ref: ScopedThreadRef,
+  source: PreviewMiniPlayerSource | PreviewMiniPlayerContent, // SCIENT-FORK: Scient's player holds content.
+): ScopedThreadRef {
+  return source.kind === "browser" && source.threadId !== undefined
+    ? scopeThreadRef(ref.environmentId, source.threadId)
+    : ref;
 }
 
 export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((set) => ({
