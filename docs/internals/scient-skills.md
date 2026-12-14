@@ -436,8 +436,8 @@ The built-in shipping policy is:
 - `statistics-review`, `check-reported-numbers`, `reviewer-response`,
   `ml-evaluation-audit`, `reporting-guideline-check` and `diagnose-analysis`
   (category Analysis): active, with automatic selection;
-- `grill-me` and `to-questionnaire` (category Planning and learning): active,
-  with automatic selection; `teach`: active, with explicit `$name` selection.
+- In Planning and learning, `grill-me`, `to-questionnaire` and `scient-guide` are
+  active with automatic selection. `teach` is active with explicit `$name` selection.
 
 `pdf-authoring` covers HTML-to-PDF through its `references/html-print.md`; the
 former `html-pdf-authoring` skill is retired. `grill-me`, `to-questionnaire`,
