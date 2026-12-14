@@ -11,6 +11,8 @@ import {
 type Section = { text: string; speaker: PodcastSpeaker };
 type Synthesize = (text: string, speaker: PodcastSpeaker) => Promise<ArrayBuffer>;
 
+const ENCODE_SLICE_MS = 8;
+
 async function narrationEncoder() {
   const Mp3Encoder = await loadMp3Encoder();
   const encoder = new Mp3Encoder(1, 24000, PODCAST_MP3_KBPS);
@@ -23,8 +25,10 @@ async function narrationEncoder() {
       throw new Error("Narration exceeds the project's audio size limit.");
     if (chunk.length) chunks.push(Uint8Array.from(chunk));
   };
-  const encode = async (data: ArrayBuffer) => {
+  const encode = async (data: ArrayBuffer, signal: AbortSignal) => {
     const decoded = await ctx.decodeAudioData(data);
+    signal.throwIfAborted();
+    let sliceStart = performance.now();
     const channel = decoded.getChannelData(0);
     // Live calls can deliver several seconds of silence on either side of a passage.
     const audible = (sample: number) => Math.abs(sample) > 0.003;
@@ -42,6 +46,12 @@ async function narrationEncoder() {
           ),
         ),
       );
+      // LAME is synchronous. Give the desktop renderer time for input and paint between frames.
+      if (performance.now() - sliceStart >= ENCODE_SLICE_MS) {
+        await scheduler.yield();
+        signal.throwIfAborted();
+        sliceStart = performance.now();
+      }
     }
   };
   return {
@@ -97,7 +107,7 @@ export async function createNarrationTrack(maxPassageLength?: number) {
         signal.throwIfAborted();
         const audio = await synthesize(section.text, section.speaker);
         signal.throwIfAborted();
-        await encoder.encode(audio);
+        await encoder.encode(audio, signal);
         spoken.push(section);
         progress(spoken.length, sections.length);
       }
@@ -131,7 +141,7 @@ export async function renderNarration(
       continuation.onOpeningProgress,
       async (text, speaker) => {
         const audio = await synthesize(text, speaker);
-        if (preview) await preview.encode(audio.slice(0));
+        if (preview) await preview.encode(audio.slice(0), signal);
         return audio;
       },
     );

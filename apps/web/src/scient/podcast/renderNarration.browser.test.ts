@@ -32,6 +32,45 @@ it("narrates finished turns once and waits for the trailing turn", async () => {
   expect((await track.finish(final)).mp3.length).toBeGreaterThan(0);
 });
 
+it.each(["episode", "opening preview"])("honors Stop during %s MP3 encoding", async (stage) => {
+  const controller = new AbortController();
+  const progress = vi.fn();
+  const onPreview = vi.fn();
+  // Cross a time slice between frames even on a fast machine.
+  let now = 0;
+  using _clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 20));
+  using _stop = vi.spyOn(scheduler, "yield").mockImplementationOnce(async () => {
+    controller.abort();
+  });
+  await expect(
+    renderNarration(
+      "Welcome.",
+      false,
+      controller.signal,
+      progress,
+      speech(),
+      stage === "opening preview"
+        ? { remainder: Promise.resolve("Next."), onOpeningProgress: progress, onPreview }
+        : undefined,
+    ).then((result) => result.stage),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(progress.mock.calls).toEqual([[0, 1]]);
+  expect(onPreview).not.toHaveBeenCalled();
+});
+
+it("keeps MP3 bytes identical when yielding between frames", async () => {
+  const { signal } = new AbortController();
+  const render = () => renderNarration("Welcome.", false, signal, vi.fn(), speech());
+  let now = 0;
+  using clock = vi.spyOn(performance, "now").mockReturnValue(now);
+  const uninterrupted = await render();
+  clock.mockImplementation(() => (now += 20));
+  using yielded = vi.spyOn(scheduler, "yield");
+  const sliced = await render();
+  expect(yielded).toHaveBeenCalled();
+  expect(sliced.mp3).toEqual(uninterrupted.mp3);
+});
+
 it("discards audio for a paragraph replaced by the writer", async () => {
   const track = await createNarrationTrack();
   const say = speech();
