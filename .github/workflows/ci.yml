@@ -1031,11 +1031,6 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      # Keep real browser profiles and SQLite fixtures on the runner's faster workspace
-      # drive, as in Windows packaging. Set both variables for Node and native processes.
-      - name: Use the runner temporary drive
-        shell: bash
-        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1079,8 +1074,13 @@ jobs:
         timeout-minutes: 15
         working-directory: apps/server
         run: vp test bench --run --fileParallelism=false --maxWorkers=1 --testTimeout=600000 src/scient/overleaf/OverleafSync.bench.ts -t "(incoming|outgoing) (10|50)$"
+      # Scope the workspace drive to browser fixtures. The file publication helper
+      # requires the user's private temp directory for its Windows permission checks.
       - name: Accounts, browser and browser import tests on Windows
         working-directory: apps/desktop
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: vp test run src/scient/accounts src/scient/browser src/preview/BrowserImport
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
@@ -1103,6 +1103,8 @@ jobs:
       - name: Sign in in a Chrome and an Edge window on Windows
         working-directory: apps/desktop
         env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
           SCIENT_CHROME_WINDOW_TEST: "1"
           SCIENT_CHROME_WINDOW_CAPTURE: ${{ runner.temp }}\browser-window
         run: vp test run --testTimeout=120000 src/scient/accounts/chromeWindow.real.test.ts
