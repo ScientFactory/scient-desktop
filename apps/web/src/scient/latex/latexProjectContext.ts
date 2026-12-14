@@ -59,6 +59,9 @@ const INPUTS = new Set(["input", "@input", "@@input", "@iinput", "InputIfFileExi
 // A load or input inside a statement's arguments, such as a definition's body: TeX may run it.
 const INNER_LOAD =
   /(?<!\\string\s*)\\(usepackage|RequirePackage|LoadClass|input|@input|@@input|@iinput|InputIfFileExists|include)(?![A-Za-z@])\s*(?:\[[^\]]*\]\s*)?(?:\{([^{}]*)\}|(\\jobname(?![A-Za-z@])[^\s{}\\%"]*))?/gu;
+// Text registered to run at `\\begin{document}`, after the whole preamble: up to its brace.
+const AT_BEGIN =
+  /\\(?:AtBeginDocument|AtEndPreamble|AfterEndPreamble|AddToHook\s*\{\s*begindocument(?:\/(?:before|end))?\s*\}(?:\s*\[[^\]]*\])?)\s*(?=\{)/uy;
 // Commands that copy one command to another name: the command copied is not run.
 const COPIES = new Set(["NewCommandCopy", "RenewCommandCopy", "DeclareCommandCopy", "LetLtxMacro"]);
 // Commands whose arguments are a definition's body: text TeX runs only when it is called.
@@ -326,6 +329,9 @@ function optionDeclaration(statement: string, certain: boolean): string {
  */
 type LoadAt = (command: string, names: string | null, certain: boolean, body?: boolean) => string;
 
+/** Keep `text` registered for `\\begin{document}` to read there; `maybe` when it may not run. */
+type DeferAt = (text: string, maybe: boolean) => void;
+
 /**
  * The declarations of a package or class Visual can read, as preamble text: each made at the
  * top level and unconditionally, in order; the rest is package code Visual never runs.
@@ -351,6 +357,7 @@ function readDeclarations(
   project: () => string,
   load: LoadAt = () => "",
   maybe = false,
+  defer?: DeferAt,
 ): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
@@ -383,6 +390,19 @@ function readDeclarations(
       continue;
     }
     bodies = Math.max(bodies, bodyEnd(name, clean, after) ?? 0);
+    const hook = defer && token.index >= bodies ? stickyAt(AT_BEGIN, clean, token.index) : null;
+    const hookEnd = hook ? groupEnd(clean, token.index + hook[0].length, "{", "}") : null;
+    // Registered at the file's own level, read at `\\begin{document}`; in the document's own
+    // text a hook that may not run stays where it is.
+    if (hook && hookEnd !== null && !(own && (maybe || depth > 0 || conditional > 0))) {
+      defer!(text.slice(token.index + hook[0].length + 1, hookEnd - 1), maybe || conditional > 0);
+      if (own) {
+        ownText += text.slice(cursor, token.index);
+        cursor = hookEnd;
+      }
+      tokens.lastIndex = hookEnd;
+      continue;
+    }
     if (COPIES.has(name)) {
       const copy = stickyAt(/(?:\s*\{?\s*\\(?:[A-Za-z@]+|[^\r\n])\s*\}?){2}/uy, clean, after);
       if (copy) tokens.lastIndex = copy.index + copy[0].length;
@@ -522,6 +542,20 @@ function readDeclarations(
     // An exam label or setting the class may change, or changes in a way Visual cannot read,
     // stays unknown rather than leaving the class's default in place.
     if (name === "DeclareOption") {
+      // An option's hooks run at `\\begin{document}` when the option is given.
+      for (const at of statement.matchAll(
+        /\\(?=AtBeginDocument|AtEndPreamble|AfterEndPreamble|AddToHook)/gu,
+      )) {
+        const optionHook = defer ? stickyAt(AT_BEGIN, statement, at.index) : null;
+        const optionEnd = optionHook
+          ? groupEnd(statement, at.index + optionHook[0].length, "{", "}")
+          : null;
+        if (optionEnd !== null)
+          defer!(
+            text.slice(token.index).slice(at.index + optionHook![0].length + 1, optionEnd - 1),
+            true,
+          );
+      }
       // Which of the document's class options reach exam: an option the class declares does
       // what its code says, read like any other source (the exam setup applies it only when
       // the document passes it); the others go to exam only when the class passes them on.
@@ -741,14 +775,23 @@ export function visualProjectContext(
           project,
           loadIn(owner && certain && !input),
           !certain,
+          deferIn(false),
         ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
         if (!inserted.endsWith("\n")) inserted += "\n";
       }
       return inserted;
     };
+  // Text registered for `\\begin{document}`, in registration order, with whose text it is.
+  const atBegin: { text: string; maybe: boolean; own: boolean }[] = [];
+  const deferIn =
+    (own: boolean): DeferAt =>
+    (text, maybe) =>
+      atBegin.push({ text, maybe, own });
   const setupPreamble =
-    (prefix ? `${readDeclarations(prefix, declared, true, project, loadIn(false))}\n` : "") +
-    readDeclarations(ownPreamble, declared, true, project, loadIn(true));
+    (prefix
+      ? `${readDeclarations(prefix, declared, true, project, loadIn(false), false, deferIn(true))}\n`
+      : "") +
+    readDeclarations(ownPreamble, declared, true, project, loadIn(true), false, deferIn(true));
   // The document's files TeX may read but Visual does not show change what they change.
   const shown = new Set(document.spans.flatMap((span) => (span.path === null ? [] : [span.path])));
   let others = "";
@@ -758,9 +801,26 @@ export function visualProjectContext(
     packages.add(path);
     others += readDeclarations(file.contents, declared, false, project, loadIn(false), true);
   }
+  // What runs at `\\begin{document}`, after the whole preamble, as TeX runs it.
+  let begin = "";
+  for (let index = 0; index < atBegin.length; index++) {
+    const hook = atBegin[index]!;
+    const read = readDeclarations(
+      hook.text,
+      declared,
+      hook.own,
+      project,
+      loadIn(false),
+      hook.maybe,
+      deferIn(hook.own),
+    );
+    begin += hook.own
+      ? `${read}\n`
+      : read.replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
+  }
   const own = new Set(document.paths);
   return {
-    setupSource: setupPreamble + others + document.source.slice(preambleEnd),
+    setupSource: setupPreamble + others + begin + document.source.slice(preambleEnd),
     paths: [...paths, ...packages].filter((path) => !own.has(path)),
     missing: [...missing].filter((path) => !own.has(path)),
     absent: [...absent].filter((path) => !own.has(path)),

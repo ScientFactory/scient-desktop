@@ -10,6 +10,7 @@ import {
 } from "./latexProjectVisual";
 import { readablePackageDeclarations, visualProjectContext } from "./latexProjectContext";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
+import { latexExamSetup } from "./latexExamLists";
 
 const file = (contents: string, id: string): VisualProjectFile => ({
   contents,
@@ -339,5 +340,44 @@ describe("declarations other files make for a document", () => {
     });
     expect(changed?.source).toBe(document.source.replace("Old title", "New title"));
     expect(changed?.edit.patches).toHaveLength(1);
+  });
+});
+
+describe("text registered for the start of the document", () => {
+  const exam = (local: string, preamble: string) => {
+    const { context } = open("main.tex", {
+      "main.tex": `\\documentclass[labels]{local}\n${preamble}\n\\begin{document}\nText.\n\\end{document}\n`,
+      "local.cls": local,
+    });
+    return context.setupSource;
+  };
+
+  it("runs a class's begin-document hooks after the whole preamble (F4)", () => {
+    // The re-check's probes: a hook in the class, and one in the main file before the setting
+    // it overrides. TeX runs each at \\begin{document}.
+    // One in an option runs only when the option is given: answers are not drawn either way.
+    expect(
+      latexExamSetup(
+        exam(
+          "\\DeclareOption{labels}{\\AtBeginDocument{\\noprintanswers}}\\ProcessOptions\\relax\\LoadClass{exam}\n",
+          "\\printanswers",
+        ),
+      )?.answers,
+    ).toBeNull();
+    for (const [local, preamble] of [
+      ["\\AtBeginDocument{\\noprintanswers}\\LoadClass{exam}\n", "\\printanswers"],
+      ["\\LoadClass{exam}\\AddToHook{begindocument/before}{\\noprintanswers}\n", "\\printanswers"],
+      ["\\LoadClass{exam}\n", "\\AtBeginDocument{\\noprintanswers}\\printanswers"],
+    ] as const)
+      expect(latexExamSetup(exam(local, preamble))?.answers, local + preamble).toBe(false);
+    // Settings a hook makes come after the main file's own, in the order they were registered.
+    const setup = exam(
+      "\\LoadClass{exam}\\AddToHook{begindocument}{\\qformat{Q}\\checkboxchar{X}}\n",
+      "\\noqformat\\checkboxchar{Y}\\AtBeginDocument{\\checkboxchar{Z}}",
+    );
+    const at = (text: string) => setup.indexOf(text);
+    expect(at("\\checkboxchar{Y}")).toBeLessThan(at("\\checkboxchar{X}"));
+    expect(at("\\checkboxchar{X}")).toBeLessThan(at("\\checkboxchar{Z}"));
+    expect(at("\\checkboxchar{Z}")).toBeLessThan(at("\\begin{document}"));
   });
 });

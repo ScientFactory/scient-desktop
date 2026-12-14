@@ -275,7 +275,11 @@ resolved after the preamble. Packages are read in one walk, each at the place it
 loaded: its kept text is inserted after the loading command in a virtual preamble,
 so a nested package's declarations come before the rest of the package that loads
 it. A package loaded only under a condition, or a file TeX may read, declares
-nothing; a change it makes to an earlier declaration still withholds it. The result becomes
+nothing; a change it makes to an earlier declaration still withholds it. Text
+registered for `\begin{document}` (`\AtBeginDocument`, `\AddToHook{begindocument}`
+and its `/before` and `/end` forms, `\AtEndPreamble`, `\AfterEndPreamble`) is
+read there, after the whole preamble, in registration order, wherever it was
+registered; one in a class option, or in a condition, may not run. The result becomes
 `setupSource`. These files are mounted as declaration-only sessions; they are
 never written and never part of the routed edit graph. A title edit validates with
 the same `setupSource`.
