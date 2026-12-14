@@ -175,14 +175,12 @@ describe("a new empty paragraph is written only once it has content", () => {
       const { editor } = await mount(stack, original);
       caretAfter(editor, "First.");
       await userEvent.keyboard("{Enter}");
-      for (const [key, saved] of [
-        ["M", "M"],
-        ["i", "Mi"],
-      ] as const) {
-        await userEvent.keyboard(key);
-        await vi.waitFor(() => expect(latest).toContain(saved));
+      // Each letter comes 10 ms after the last however long its save takes: one undo step.
+      const start = editor.state.tr.time;
+      for (const [index, key] of ["M", "i", "d"].entries()) {
+        editor.view.dispatch(editor.state.tr.insertText(key).setTime(start + index * 10));
+        await vi.waitFor(() => expect(latest).toContain("Mid".slice(0, index + 1)));
       }
-      await userEvent.keyboard("d");
       await vi.waitFor(() => expect(latest).toBe(doc(typed)));
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       await vi.waitFor(() => expect(latest).toBe(original));
