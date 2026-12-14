@@ -2076,10 +2076,10 @@ function parseInline(
       : latexInlineWrapper(source, at, runs);
     if (colored && !colored.body.value) {
       nodes.push(
-        latexEmptyWrapperNode([
+        latexEmptyWrapperNode(
           { type: latexInlineWrapperMark(colored.attrs), attrs: colored.attrs },
-          ...currentMarks.map(latexMarkNode),
-        ]),
+          currentMarks.map(latexMarkNode),
+        ),
       );
       at = colored.body.end;
       continue;
@@ -10595,6 +10595,8 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
           key === "latexListLeadPieces" ||
           (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
           (node.type === "latexInlineCommand" && key === "raw") ||
+          // An empty wrapper's piece is its marks: what it shows is read again from them.
+          (key === "argument" && isLatexEmptyWrapper(node)) ||
           (node.type === "latexScientific" && (key === "raw" || key === "titleSource")) ||
           (node.type === "latexDisplayMath" && key === "numberingSource") ||
           key === "latexCommand" ||
@@ -10733,7 +10735,12 @@ function roundTripSignature(node: JSONContent): string {
       .replace(/--/gu, "\u2013")
       .replace(/[\t\r\n ]+/gu, " ");
   const normalize = (value: JSONContent): JSONContent => {
-    const children = value.content?.map(normalize);
+    // An empty paragraph in a container has no source of its own: reading again drops it.
+    const children = value.content
+      ?.filter(
+        (child) => value.type === "doc" || child.type !== "paragraph" || !!child.content?.length,
+      )
+      .map(normalize);
     if (children) {
       for (const [index, child] of children.entries()) {
         if (child.type !== "text") continue;
@@ -11388,10 +11395,10 @@ function inlineSourceUnits(
     if (color && !color.body.value) {
       // An empty wrapper's piece stands where its text would go.
       const type = latexInlineWrapperMark(color.attrs);
-      const node = latexEmptyWrapperNode([
+      const node = latexEmptyWrapperNode(
         { type, attrs: color.attrs },
-        ...currentMarks.map(latexMarkNode),
-      ]);
+        currentMarks.map(latexMarkNode),
+      );
       const place = offset + color.body.from;
       units.push({
         key: latexVisualNodeSignature(node),

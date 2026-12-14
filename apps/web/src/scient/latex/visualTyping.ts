@@ -5,6 +5,7 @@ import { ReplaceStep, type Step } from "@tiptap/pm/transform";
 import { LatexSourceStep } from "./LatexSourceStep";
 import { serializedVisualDocument } from "./visualDocumentJson";
 import { latexVisualNodeSignature, projectLatexVisualDocument } from "./latexVisualDocument";
+import { LATEX_WRAPPER_EDIT } from "./latexWrapperTyping";
 
 /** Source history annotations have no content or positional effect. */
 export function isSourceHistoryAnnotation(step: Step): boolean {
@@ -13,6 +14,8 @@ export function isSourceHistoryAnnotation(step: Step): boolean {
 
 /** Classify editor operations only. No source parsing, serialization or TeX checks. */
 export function isOrdinaryTyping(transaction: Transaction): boolean {
+  // An edit across a wrapper's edge is checked before it shows: it may be refused.
+  if (transaction.getMeta(LATEX_WRAPPER_EDIT)) return false;
   let textChanged = false;
   const ordinary = transaction.steps.every((step, index) => {
     if (isSourceHistoryAnnotation(step)) return true;

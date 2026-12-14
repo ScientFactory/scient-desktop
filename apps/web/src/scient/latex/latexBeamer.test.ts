@@ -1107,7 +1107,11 @@ describe("locked overlays survive every edit", () => {
       const emptied = editSlide(source, (nodes) => {
         const paragraph = firstParagraph(nodes).content!;
         const at = paragraph.findIndex((node) => node.text === "W");
-        paragraph.splice(at, 1, latexEmptyWrapperNode(paragraph[at]!.marks!));
+        paragraph.splice(
+          at,
+          1,
+          latexEmptyWrapperNode(paragraph[at]!.marks![0]!, paragraph[at]!.marks!.slice(1)),
+        );
       });
       expect(emptied, wrapper).toBe(inFrame(`A ${wrapper}{}tail`));
       expect(

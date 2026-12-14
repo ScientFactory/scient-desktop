@@ -1702,18 +1702,43 @@ export function latexInlineWrapper(source: string, at: number, runs: LatexWrappe
 type WrapperMark = NonNullable<JSONContent["marks"]>[number];
 
 /**
- * A wrapper with no text: a locked piece that writes nothing itself and carries the wrapper's
- * marks, so it keeps the wrapper's place, and shows the wrapper's source.
+ * A wrapper with no text: a locked piece that writes nothing itself. It shows the source of the
+ * empty wrapper, `inner`, and carries its mark with the marks around it, `outer`.
  */
-export function latexEmptyWrapperNode(marks: readonly WrapperMark[]): JSONContent {
-  let shown = "";
-  for (const mark of marks.toReversed())
-    if (WRAPPER_MARKS.has(mark.type)) shown = latexInlineWrapperSource(mark, shown) ?? shown;
+export function latexEmptyWrapperNode(
+  inner: WrapperMark,
+  outer: readonly WrapperMark[],
+): JSONContent {
   return {
     type: "latexInlineCommand",
-    attrs: { name: LATEX_SOURCE_PIECE, argument: shown, linkText: "", raw: "" },
-    marks: [...marks],
+    attrs: {
+      name: LATEX_SOURCE_PIECE,
+      argument: latexInlineWrapperSource(inner, "") ?? "",
+      linkText: "",
+      raw: "",
+    },
+    // From the outside in, as the reader nests them: two overlays stay in their order.
+    marks: [...outer.filter((mark) => mark !== inner), inner],
   };
+}
+
+/**
+ * Of wrappers emptied together, the one a writer puts innermost. Their nesting in the source
+ * is not in the marks; the source's own piece replaces this one once the edit is read again.
+ */
+export function latexInnermostWrapper<Mark extends { readonly type: string }>(
+  marks: readonly Mark[],
+): Mark | null {
+  const order = [LATEX_BEAMER_MARK, "latexColor", "latexBackground"];
+  let inner: Mark | null = null;
+  // Of equal kinds, the later mark is the inner one: marks are read from the outside in.
+  for (const mark of marks)
+    if (
+      WRAPPER_MARKS.has(mark.type) &&
+      (!inner || order.indexOf(mark.type) >= order.indexOf(inner.type))
+    )
+      inner = mark;
+  return inner;
 }
 
 /** Whether `node` is a wrapper's empty piece. */
