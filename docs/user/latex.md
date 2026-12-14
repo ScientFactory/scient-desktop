@@ -343,15 +343,21 @@ Title blocks appear in the order they are declared. Every `\title`, `\author`,
 equal and empty ones; authblk labels (`\author[1]`, `\affil[1]`) show as
 superscripts and commented text is not shown. In a line or a title, the text is
 editable and everything else is shown as written and locked: commands such as
-`\thanks{…}`, maths, formatting and optional arguments. A few commands show as
+`\thanks{…}`, maths, formatting, and the options of commands inside the text. A few commands show as
 they print instead: the LaTeX logos by name, `\\` and `\and` between authors as
 line breaks, `\sep` in Elsevier keywords as a comma, and LNCS `\inst{1}` as a
 superscript. So the names in `\author{Ann\inst{1} \and Bo\inst{2}}`, an acmart
 `\institution{…}` or an Elsevier city can be edited, and typing changes only the
 text typed in. A command with no text, such as `\noaffiliation`, is
 shown as written. A value declared before an Elsevier `frontmatter` environment
-is shown locked. A title with a short version (`\title[Short]{Long}`) edits its
-long title.
+is shown locked. A declaration's own short form, such as the short title in
+`\title[Short]{Long}` or Beamer's `\author[Short]{…}`, is not shown: you edit the
+long form, and the short form stays in the source as written, comments and line
+breaks included. Shift+Enter in a title, author, affiliation or address starts a
+new line (`\\`). A declaration Visual cannot read, or one inside a group such as
+`{\title{…}}`, is shown as written and locked, and no field adds a second one.
+A star or option after `\maketitle` that the class does not read is shown as
+source.
 
 REVTeX, Elsevier (`frontmatter`), acmart and LNCS title blocks appear where they
 are declared, with `\subtitle` and acmart's address parts. Beamer's `\maketitle`

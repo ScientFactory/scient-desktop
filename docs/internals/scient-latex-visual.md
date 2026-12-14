@@ -1737,7 +1737,16 @@ environment, also while its body is written (`withFrontmatterBody`). Running hea
 `\preprint`, `\received` and `CCSXML` are small locked pieces; Beamer's `\subject`
 prints nowhere. Keyword lines in their own place are patched by their pieces
 (`latexKeywordPiecesSource`). `\title[Short]{Long}` patches only the long title,
-and `\abstract{…}` is read like the `abstract` environment.
+and `\abstract{…}` is read like the `abstract` environment. A short form may fold
+or carry comments; a blank line in it, or any declaration `latexDocumentCommand`
+cannot read, is a `LatexLockedDeclaration` in the list: drawn as written at its
+place in the preamble, never patched, and it suppresses the add field. So does a
+declaration in a brace group or `\begingroup`; a brace after a command, option,
+argument or parameter is a macro body and is not read (`opensGroup`).
+`latexMaketitleCommand` reads `\maketitle`'s star and option past spaces, one line
+end and comments; a suffix the class does not read makes the command source.
+`endedMaketitles` writes `{}` where an edit after `\maketitle` or a contents list
+would put a `*` or `[` that TeX attaches to it.
 
 In the letter class, `visualSetup` reads `\address`, `\signature` and `\date`
 from the preamble (`LatexLetterSetup`). `letter` is no longer an owned
