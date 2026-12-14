@@ -240,7 +240,16 @@ const fixture = Effect.gen(function* () {
       memory: {
         read: () => Effect.succeed([]),
         context: () => Effect.succeed("Scoped notes"),
-        command: () => Effect.succeed("Private notes"),
+        command: (_id, cmd) =>
+          Effect.succeed({
+            message: "Private notes",
+            change:
+              cmd.action === "memory" || cmd.value === "missing"
+                ? undefined
+                : cmd.action === "forget"
+                  ? ("forgotten" as const)
+                  : ("saved" as const),
+          }),
         review: (_id, requests) =>
           Effect.gen(function* () {
             reviews.push(requests.map((r) => r.request));
@@ -1819,5 +1828,51 @@ it.effect("backs off a failed daily review through restart, with no WhatsApp ale
     yield* again.review;
     expect(f.data.dailyWrites).toBe(1);
     expect(f.sent).toHaveLength(count);
+  }),
+);
+
+it.effect(
+  "explains manual-only recall in Message Yourself without exposing private notes to the group",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupMemory;
+      for (const action of ["remember", "lesson", "followup"]) {
+        f.add("@scient /" + action + " Private text");
+        yield* f.bridge.tick;
+        expect(f.sent.at(-1)).toMatchObject({
+          chat: self,
+          text: expect.stringContaining("Saved privately"),
+        });
+        expect(f.sent.at(-1)?.text).toContain("automatic recall is off");
+        expect(f.sent.at(-1)?.text).toContain("@scient /memory");
+      }
+      for (const command of ["/memory", "/forget all"]) {
+        f.add("@scient " + command);
+        yield* f.bridge.tick;
+        expect(f.sent.at(-1)).toMatchObject({
+          chat: self,
+          text: expect.stringContaining("Private notes"),
+        });
+      }
+      f.add("/remember Shared text", { chat: group });
+      yield* f.bridge.tick;
+      expect(f.sent.at(-1)?.text).not.toContain("automatic recall is off");
+      expect(f.calls).toHaveLength(0);
+      expect(f.data.saved?.pendingReviews).toEqual([]);
+    }),
+);
+
+it.effect("an unmatched forget command leaves queued reviews intact", () =>
+  Effect.gen(function* () {
+    const f = yield* setupWithMemory(true);
+    f.add("Remember this request", { chat: group });
+    yield* f.bridge.tick;
+    const pending = f.data.saved?.pendingReviews;
+    const daily = f.data.saved?.maintenance;
+    expect(pending).toHaveLength(1);
+    f.add("/forget missing", { chat: group });
+    yield* f.bridge.tick;
+    expect(f.data.saved?.pendingReviews).toBe(pending);
+    expect(f.data.saved?.maintenance).toBe(daily);
   }),
 );

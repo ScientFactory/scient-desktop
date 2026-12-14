@@ -898,6 +898,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         return yield* save(next);
     }
     const managed = config.routes[0]?.projectId === route.projectId && !route.worktree;
+    // Message Yourself may share a thread with the home group. Private
+    // notes stay available by command, never in that thread's prompt.
+    const sharedSelf = chat === config.self && config.chat !== config.self;
     const notesKey = memoryKey(config.self, route.projectId, route.threadId, chat);
     if (noteCommand && managed && options.memory) {
       yield* threads.current(route);
@@ -905,18 +908,20 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       if (binding?.projectId === route.projectId) {
         const result =
           !config.memory && !["memory", "forget"].includes(noteCommand.action)
-            ? "Turn on Chat memory in Talk to Scient settings first."
-            : yield* options.memory
-                .command(notesKey, noteCommand, key, observedAt)
-                .pipe(
-                  Effect.orElseSucceed(
-                    () => "Couldn’t update notes. Check the WhatsApp project in Scient.",
-                  ),
-                );
+            ? {
+                message: "Turn on Chat memory in Talk to Scient settings first.",
+                change: undefined,
+              }
+            : yield* options.memory.command(notesKey, noteCommand, key, observedAt).pipe(
+                Effect.orElseSucceed(() => ({
+                  message: "Couldn’t update notes. Check the WhatsApp project in Scient.",
+                  change: undefined,
+                })),
+              );
         // Cancel older candidates on forget. For other edits invalidate only
         // the running snapshot so unrelated candidates survive and are retried.
-        if (noteCommand.action !== "memory") {
-          const forget = noteCommand.action === "forget";
+        if (result.change) {
+          const forget = result.change === "forgotten";
           next = {
             ...next,
             maintenance: next.maintenance ? { ...next.maintenance } : undefined,
@@ -933,9 +938,18 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           };
         }
         yield* save(next);
-        return yield* post(peerChat ? (config.routes[0] ?? route) : route, result, undefined, {
-          chat: config.self,
-        });
+        const confirmation =
+          sharedSelf && result.change === "saved"
+            ? "Saved privately. Message Yourself shares a thread with your Scient group, so automatic recall is off. Reply with /memory or send @scient /memory to read your notes."
+            : result.message;
+        return yield* post(
+          peerChat ? (config.routes[0] ?? route) : route,
+          confirmation,
+          undefined,
+          {
+            chat: config.self,
+          },
+        );
       }
     }
     if (!message.media && peerChat && body.startsWith("/")) return yield* save(next);
@@ -1014,15 +1028,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     }
     const withQuote =
       message.chat !== config.self && !input.reply && !!message.quotedId && !message.media;
-    // Message Yourself can share a Scient thread with the home group. Never
-    // extract or inject private notes for that shared history.
     const chatMemory =
-      managed &&
-      config.memory &&
-      !input.reply?.origin &&
-      (chat !== config.self || config.chat === config.self)
-        ? options.memory
-        : undefined;
+      managed && config.memory && !input.reply?.origin && !sharedSelf ? options.memory : undefined;
     const dispatch = Effect.gen(function* () {
       const quote = withQuote
         ? yield* transport.quote(message, true).pipe(Effect.orElseSucceed(() => null))

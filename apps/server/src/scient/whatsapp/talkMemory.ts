@@ -153,6 +153,7 @@ export const makeTalkMemory = Effect.gen(function* () {
       (yield* data(recalled.map(display)))
     );
   });
+  const response = (message: string, change?: "saved" | "forgotten") => ({ message, change });
   const command = Effect.fn("WhatsApp.memory.command")(function* (
     id: string,
     cmd: MemoryCommand,
@@ -161,22 +162,25 @@ export const makeTalkMemory = Effect.gen(function* () {
   ) {
     const notes = yield* read(id);
     if (cmd.action === "memory")
-      return (
+      return response(
         (notes.map((n) => n.id + " · " + display(n)).join("\n") || "No notes for this chat.") +
-        "\n/remember text · /lesson text · /followup text · /forget ID or /forget all"
+          "\n/remember text · /lesson text · /followup text · /forget ID or /forget all",
       );
     if (cmd.action === "forget") {
       const remaining = cmd.value === "all" ? [] : notes.filter((n) => n.id !== cmd.value);
       if (remaining.length === notes.length && cmd.value !== "all")
-        return "No matching note. Use /memory to see IDs.";
+        return response("No matching note. Use /memory to see IDs.");
       yield* write(id, remaining);
-      return "Removed the requested notes. Conversation history is unchanged.";
+      return response(
+        "Removed the requested notes. Conversation history is unchanged.",
+        "forgotten",
+      );
     }
-    if (!safeNote(cmd.value)) return invalidNote;
+    if (!safeNote(cmd.value)) return response(invalidNote);
     const noteId = key(source, cmd.value).slice(0, 12);
-    if (notes.some((n) => n.id === noteId)) return "Already saved for this chat.";
+    if (notes.some((n) => n.id === noteId)) return response("Already saved for this chat.");
     if (notes.filter((n) => n.pinned).length >= 24)
-      return "Your saved notes are full. Use /memory to review them.";
+      return response("Your saved notes are full. Use /memory to review them.");
     yield* write(id, [
       ...notes.filter((n) => n.text !== cmd.value),
       {
@@ -193,7 +197,7 @@ export const makeTalkMemory = Effect.gen(function* () {
         pinned: true,
       },
     ]);
-    return "Saved for this chat. Use /memory to review.";
+    return response("Saved for this chat. Use /memory to review.", "saved");
   });
   // Read and classify away from the delivery lock. The caller revalidates the batch
   // under that lock before publishing, including after a forget or settings change.

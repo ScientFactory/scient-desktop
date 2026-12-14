@@ -98,8 +98,9 @@ Notes stay on the computer with the assistant. Turning memory off stops review a
 recall. Removing a note leaves the conversation history intact. Message Yourself
 can share a Scient thread with the home group. In that case Scient skips automatic
 review of Message Yourself and leaves your private notes out of that thread.
-You can still view notes you saved there with `@scient /memory` when
-**@scient anywhere** is on.
+With **@scient anywhere** on, you can still save notes there explicitly.
+Use `@scient /memory` to read them and `@scient /forget ID` to remove one.
+Scient won't recall them automatically while the thread is shared.
 
 For preferences that apply across chats, edit `MEMORY.md`, `LESSONS.md` or
 `FOLLOWUPS.md` in the WhatsApp project. All its conversations can read those files.

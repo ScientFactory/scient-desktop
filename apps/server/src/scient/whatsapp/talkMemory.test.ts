@@ -66,7 +66,8 @@ it.effect(
           root,
         );
         yield* m.write(id, review);
-        yield* m.command(id, memoryCommand("/remember אני אוהב קפה")!, "msg", 1);
+        const saved = yield* m.command(id, memoryCommand("/remember אני אוהב קפה")!, "msg", 1);
+        assert.equal(saved.change, "saved");
         yield* m.command(id, memoryCommand("/lesson Check dates")!, "msg2", 2);
         yield* m.command(id, memoryCommand("/followup Call back")!, "msg3", 3);
         const again = yield* makeTalkMemory;
@@ -81,9 +82,18 @@ it.effect(
           memoryKey("a", "p", "t", "group"),
         ])
           assert.isUndefined(yield* again.context(other));
-        yield* again.command(id, memoryCommand("/remember password: 123456")!, "msg4", 5);
+        const rejected = yield* again.command(
+          id,
+          memoryCommand("/remember password: 123456")!,
+          "msg4",
+          5,
+        );
+        assert.isUndefined(rejected.change);
+        assert.isUndefined(
+          (yield* again.command(id, memoryCommand("/forget missing")!, "bad-id", 5)).change,
+        );
         yield* again.command(id, memoryCommand("/forget " + review[0]!.id)!, "forget", 6);
-        const list = yield* again.command(id, memoryCommand("/memory")!, "show", 7);
+        const { message: list } = yield* again.command(id, memoryCommand("/memory")!, "show", 7);
         assert.notInclude(list, "123456");
         assert.notInclude(list, "short answers");
         assert.include(list, "Check dates");
