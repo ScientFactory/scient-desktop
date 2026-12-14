@@ -7,6 +7,7 @@ import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/m
 import { latexSourceLineEnding } from "./latexBlockConversion";
 import { activeLatexSource } from "./latexLiteral";
 import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
+import { latexReadsAsMarked } from "./latexCarriedPieces";
 import { latexPastedLink } from "./latexPastedLinks";
 import {
   isLatexBodyDefinition,
@@ -89,7 +90,7 @@ export function latexClipboardContent(
   if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
   const blocks = latexClipboardBlocks(source, setupSource);
   if (!Array.isArray(blocks)) return blocks;
-  // A locked piece goes in as the bytes that were copied.
+  // A locked piece or a command goes in as the bytes that were copied.
   if (blocks.some(holdsPiece)) return "source";
   const written = blocks.map((node) =>
     node.type === "heading" ? latexAuthoredHeadingSource(node) : serializeLatexVisualBlock(node),
@@ -120,13 +121,13 @@ export const LATEX_PASTE_MARKER = "\uE000";
 /**
  * Pasted LaTeX as its own bytes, in place of the marker `typed` puts at the caret, with the
  * packages they need in the preamble or in the writable `root`. Null unless the document then
- * reads as `expected`, the document with the pasted content inserted.
+ * reads as the marked one with `nodes`, the pasted content, where the marker stands.
  */
 export function latexExactPasteEdit(
   bytes: string,
   setupSource: string,
   typed: LatexSourceEdit | null,
-  expected: JSONContent,
+  nodes: readonly JSONContent[],
   root: string | null = null,
 ): LatexSourceEdit | null {
   if (!typed || typed.root?.patches.length) return null;
@@ -155,12 +156,18 @@ export function latexExactPasteEdit(
         patches,
         ...(declarations.length ? { root: { source: root!, patches: declarations } } : {}),
       };
-  const read = projectLatexVisualDocument(
+  // Both sides are fresh reads of the source: the live document's spaces do not count.
+  const markedSource = applyDocumentSourcePatches(edit.source, [
+    ...(own ? declarations : []),
+    ...typed.patches,
+  ]);
+  return latexReadsAsMarked(
+    markedSource,
     applyDocumentSourcePatches(edit.source, edit.patches),
-    0,
     setupSource,
-  );
-  return latexVisualNodeSignature(read.content) === latexVisualNodeSignature(expected)
+    [LATEX_PASTE_MARKER],
+    nodes,
+  )
     ? edit
     : null;
 }
@@ -214,7 +221,9 @@ export function latexPastedSliceWithSpaces(slice: Slice, lead: string, trail: st
 }
 
 const holdsPiece = (node: JSONContent): boolean =>
-  isLatexMovablePiece(node) || (node.content ?? []).some(holdsPiece);
+  isLatexMovablePiece(node) ||
+  node.type === "latexInlineCommand" ||
+  (node.content ?? []).some(holdsPiece);
 
 function holdsProtectedSource(node: JSONContent): boolean {
   return (
@@ -305,6 +314,10 @@ function holdsWholeProtectedNode(fragment: Fragment, openStart: number, openEnd:
 }
 
 export function latexSelectionClipboard(content: Slice): string {
+  // A command selected alone copies as its own bytes, not the formatting around it.
+  const only = content.openStart ? null : content.content.firstChild;
+  if (content.content.childCount === 1 && only?.type.name === "latexInlineCommand")
+    if (typeof only.attrs.raw === "string" && only.attrs.raw) return only.attrs.raw;
   const fallback = () => content.content.textBetween(0, content.content.size, "\n\n");
   let containsStructuredContent = false;
   content.content.forEach((node, _offset, index) => {

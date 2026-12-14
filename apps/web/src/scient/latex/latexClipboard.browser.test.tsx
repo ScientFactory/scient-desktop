@@ -91,10 +91,12 @@ function clipboard(editor: Editor, type: "copy" | "cut" | "paste", data = new Da
   return data;
 }
 
-function selectCommand(editor: Editor) {
+function selectCommand(editor: Editor, index = 0) {
   let found: number | null = null;
+  let seen = 0;
   editor.state.doc.descendants((node, position) => {
-    if (found === null && node.type.name === "latexInlineCommand") found = position;
+    if (found === null && node.type.name === "latexInlineCommand" && seen++ === index)
+      found = position;
   });
   expect(found).not.toBeNull();
   editor.view.dispatch(
@@ -157,9 +159,9 @@ function after(editor: Editor, text: string) {
   return at;
 }
 
-/** Drags the first command chip to a position. */
-function drag(editor: Editor, to: number) {
-  selectCommand(editor);
+/** Drags a command chip, the first unless told, to a position. */
+function drag(editor: Editor, to: number, index = 0) {
+  selectCommand(editor, index);
   const { view } = editor;
   const transfer = new DataTransfer();
   const event = (type: string, position: number, offset: number) => {
@@ -176,6 +178,7 @@ function drag(editor: Editor, to: number) {
   };
   event("dragstart", view.state.selection.from, 2);
   event("drop", to, -1);
+  event("dragend", to, -1);
 }
 
 it("moves a locked note across words by cut and paste and by drag, both ways", async () => {
@@ -245,6 +248,143 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
     await expect.poll(() => source).toBe(document(`See \\${command}{Word}\\mbox{X} here.`));
     await _cleanupFixture0(_fixture);
   }
+});
+
+// Text before and after the piece; `P` is an identical piece beside it, and the second is moved.
+// A third value is what a cut leaves after the piece, when that is not the text after it.
+const SURROUNDINGS: [string, string, string?][] = [
+  ["One ", " word"],
+  ["One   ", "   word"],
+  ["One", " word"],
+  // Alone on its line, the piece takes one line end along: left, it would start a paragraph.
+  ["One\n", "\nword", "word"],
+  ["One ", " % note\nword"],
+  [String.raw`One \textit{`, " word}"],
+  ["One P ", " word"],
+  ["One.\n\n\n", "\n\n\nword"],
+];
+const LAYOUTS = [
+  (text: string) => `${text} Zed.\n\nNext Yon.`,
+  (text: string) => `\\begin{itemize}\n\\item ${text} Zed.\n\\item Next Yon.\n\\end{itemize}`,
+];
+const PIECE_CASES = [String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`].flatMap(
+  (piece) =>
+    SURROUNDINGS.flatMap(([pre, post, left = post]) =>
+      LAYOUTS.map((layout, at) => ({ piece, pre, post, left, layout, list: at === 1 })),
+    ),
+);
+
+it.each(PIECE_CASES)(
+  "carries $piece by its own bytes before $post (list: $list): cut, paste back or elsewhere, drag",
+  async ({ piece, pre, post, left, layout }) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const packages = "amsmath,hyperref,natbib,todonotes";
+    const failures: string[] = [];
+    const settle = async (cell: string, expected: string) => {
+      await expect
+        .poll(() => source, { timeout: 2000 })
+        .toBe(expected)
+        .catch(() =>
+          failures.push(
+            `${cell}\n  expected ${JSON.stringify(expected)}\n  saved    ${JSON.stringify(source)}`,
+          ),
+        );
+      return source === expected;
+    };
+    const before = pre.replace("P", piece);
+    const index = pre.includes("P") ? 1 : 0;
+    const body = layout(`${before}${piece}${post}`);
+    const original = document(body, packages);
+    const cutBody = document(layout(`${before}${left}`), packages);
+    const movedTo = (place: string) => cutBody.replace(place, `${place}${piece}`);
+    let editor = await mount(_fixture, body, false, packages);
+    const undoTo = async (operation: string, expected: string) => {
+      editor.commands.undo();
+      return settle(`${operation}, undo`, expected);
+    };
+    const cutAndPaste = async (operation: string, place: string | null) => {
+      selectCommand(editor, index);
+      const transfer = clipboard(editor, "cut");
+      if (!(await settle(`cut to ${operation}`, cutBody))) return;
+      if (place) editor.commands.setTextSelection(after(editor, place));
+      clipboard(editor, "paste", transfer);
+      if (await settle(operation, place ? movedTo(place) : original))
+        await undoTo(operation, cutBody);
+      await undoTo(`${operation}, cut`, original);
+    };
+    const operations = [
+      async () => {
+        selectCommand(editor, index);
+        clipboard(editor, "cut");
+        if (await settle("cut", cutBody)) await undoTo("cut", original);
+      },
+      () => cutAndPaste("paste back", null),
+      () => cutAndPaste("paste elsewhere", "Zed"),
+      // Within its paragraph or item, then into the next one, each on a fresh mount: a
+      // synthetic second drag after an undo can miss its drop point.
+      ...["Zed", "Yon"].map((place) => async () => {
+        await _cleanupFixture0(_fixture);
+        editor = await mount(_fixture, body, false, packages);
+        drag(editor, after(editor, place), index);
+        if (await settle(`drag to ${place}`, movedTo(place)))
+          await undoTo(`drag to ${place}`, original);
+      }),
+    ];
+    for (const operation of operations) {
+      if (source !== original) break;
+      await operation();
+    }
+    expect(failures.join("\n")).toBe("");
+  },
+);
+
+it("refuses, for cut and drag alike, a removal that would join a command to the letters after it", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const body = String.raw`One \LaTeX\todo{x}word Zed.`;
+  // A later edit saves on top of the unchanged source: nothing of the refused one reached it.
+  const expectRefused = async (editor: Editor) => {
+    editor.commands.insertContentAt(after(editor, "One"), "!");
+    await expect.poll(() => source).toBe(document(body.replace("One", "One!"), "todonotes"));
+  };
+  const select = (editor: Editor) => {
+    let found = -1;
+    editor.state.doc.descendants((node, position) => {
+      if (found < 0 && node.attrs.raw === String.raw`\todo{x}`) found = position;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, found)),
+    );
+  };
+  let editor = await mount(_fixture, body, false, "todonotes");
+  select(editor);
+  clipboard(editor, "cut");
+  await expectRefused(editor);
+  expect(edits).toBe(1);
+  await _cleanupFixture0(_fixture);
+  editor = await mount(_fixture, body, false, "todonotes");
+  select(editor);
+  const { view } = editor;
+  const transfer = new DataTransfer();
+  const event = (type: string, position: number, offset: number) => {
+    const box = view.coordsAtPos(position);
+    view.dom.dispatchEvent(
+      new DragEvent(type, {
+        dataTransfer: transfer,
+        bubbles: true,
+        cancelable: true,
+        clientX: box.left + offset,
+        clientY: (box.top + box.bottom) / 2,
+      }),
+    );
+  };
+  event("dragstart", view.state.selection.from, 2);
+  event("drop", after(editor, " Zed"), -1);
+  await expectRefused(editor);
+  expect(edits).toBe(1);
 });
 
 it("never writes a label key twice, and numbers no reference to a repeated key", async () => {

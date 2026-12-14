@@ -1,10 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
-import {
-  latexPatchesBesidePieces,
-  latexPieceMovePatches,
-  latexPieceOnlySource,
-} from "./latexPieceMoves";
 import { latexBlockInsertion, latexParagraphSplice } from "./latexParagraphSplice";
 import {
   introducesLatexParagraphDirection,
@@ -12456,26 +12451,6 @@ function minimallyPatchedBlock(
   if (!oldUnits) return null;
   const nextUnits = inlineEditorUnits(next.content ?? []);
   const keys = nextUnits.map(latexVisualNodeSignature);
-  // A piece cut, pasted or dragged changes only its own bytes, or nothing is written.
-  const pieceOnly = latexPieceOnlySource(
-    block.source,
-    { from, to },
-    oldUnits,
-    nextUnits,
-    keys,
-    isLatexMovablePiece,
-    (candidate) =>
-      [false, true].some((literal) => {
-        const units = blockInlineSourceUnits(
-          block,
-          candidate.slice(from, to + candidate.length - block.source.length),
-          from,
-          literal,
-        );
-        return units?.length === keys.length && units.every((unit, i) => unit.key === keys[i]);
-      }),
-  );
-  if (pieceOnly !== undefined) return pieceOnly;
   let prefix = 0;
   while (prefix < oldUnits.length && prefix < keys.length && oldUnits[prefix]!.key === keys[prefix])
     prefix++;
@@ -13706,17 +13681,14 @@ export function applyLatexVisualDocumentChange(
         () => {
           const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
           if (!change) return null;
-          const spans = lockedSourceSpans(projection);
-          // A patch's edges never fall inside a locked piece.
           const patches =
             change.edit.source === projection.source
-              ? latexPatchesBesidePieces(
-                  source,
-                  splitAroundLockedCaptions(projection, change.edit.patches),
-                  spans.filter((span) => span.atom),
-                )
+              ? splitAroundLockedCaptions(projection, change.edit.patches)
               : change.edit.patches;
-          if (!keepsLockedSpans(spans, patches, source, change.source, true)) return null;
+          if (
+            !keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source, true)
+          )
+            return null;
           // A referenced label that stays keeps what numbers it, and no key is defined twice.
           if (
             change.edit.source === source &&
@@ -14531,9 +14503,7 @@ function planLatexVisualDocumentChange(
           const patch = latexOwnedSourcePatch(source, block.from, block.to, value);
           return patch ? [patch] : [];
         })
-      : (latexPieceMovePatches(source, from, to, replacement, movablePieces(previousNodes)) ??
-        latexWrappingPatches(source, from, to, replacement) ??
-        (bodyPatch ? [bodyPatch] : []));
+      : (latexWrappingPatches(source, from, to, replacement) ?? (bodyPatch ? [bodyPatch] : []));
   const edit: LatexSourceEdit = {
     source,
     patches: [...preamblePatches, ...bodyPatches],

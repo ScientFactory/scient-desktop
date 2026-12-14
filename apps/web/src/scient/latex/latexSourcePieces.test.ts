@@ -112,8 +112,8 @@ describe("source pieces", () => {
     expect(native.rawBlocks).toBe(0);
   });
 
-  it("moves a piece whole even when every character stays in order", () => {
-    // The review's probe: A \foo. B. -> A . B\foo., the piece's bytes intact.
+  it("leaves a move it is not carried to the editor, which knows the piece's range", () => {
+    // Read from the paragraph alone, A \foo. B. -> A . B\foo. is a guess: nothing is written.
     for (const atom of [String.raw`\foo`, String.raw`\todo{x}`]) {
       const original = document(`A ${atom}. B.`);
       const projection = projectLatexVisualDocument(original);
@@ -123,9 +123,9 @@ describe("source pieces", () => {
         applyLatexVisualDocumentChange(original, projection, {
           type: "doc",
           content: [paragraph(text("A . B"), piece, text("."))],
-        })?.source,
+        }),
         atom,
-      ).toBe(document(`A . B${atom}.`));
+      ).toBeNull();
     }
   });
 

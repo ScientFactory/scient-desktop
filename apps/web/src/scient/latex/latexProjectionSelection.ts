@@ -1,4 +1,4 @@
-import type { Node } from "@tiptap/pm/model";
+import { Mark, type Fragment, type Node } from "@tiptap/pm/model";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import { Mapping, StepMap } from "@tiptap/pm/transform";
 import { latexVisualNodeSignature } from "./latexVisualDocument";
@@ -9,6 +9,66 @@ function blocks(doc: Node) {
     result.push({ node, from, signature: latexVisualNodeSignature(node.toJSON()) }),
   );
   return result;
+}
+
+const differ = (a: Node, b: Node) =>
+  a.type !== b.type || !Mark.sameSet(a.marks, b.marks) || (a.isLeaf && !a.sameMarkup(b));
+
+/** Where two fragments first differ in text or structure: new source ranges alone do not count. */
+function shapeDiffStart(a: Fragment, b: Fragment, at = 0): number | null {
+  let position = at;
+  for (let index = 0; ; index++) {
+    if (index === a.childCount || index === b.childCount)
+      return a.childCount === b.childCount ? null : position;
+    const x = a.child(index);
+    const y = b.child(index);
+    if (x !== y) {
+      if (differ(x, y)) return position;
+      if (x.isText && x.text !== y.text) {
+        let same = 0;
+        while (x.text![same] === y.text![same]) same++;
+        return position + same;
+      }
+      const inner = x.isText ? null : shapeDiffStart(x.content, y.content, position + 1);
+      if (inner !== null) return inner;
+    }
+    position += x.nodeSize;
+  }
+}
+
+/** Where two fragments last differ, counted from their ends, as `shapeDiffStart` reads them. */
+function shapeDiffEnd(
+  a: Fragment,
+  b: Fragment,
+  endA = a.size,
+  endB = b.size,
+): { a: number; b: number } | null {
+  let [positionA, positionB] = [endA, endB];
+  for (let indexA = a.childCount, indexB = b.childCount; ;) {
+    if (indexA === 0 || indexB === 0)
+      return indexA === indexB ? null : { a: positionA, b: positionB };
+    const x = a.child(--indexA);
+    const y = b.child(--indexB);
+    if (x !== y) {
+      if (differ(x, y)) return { a: positionA, b: positionB };
+      if (x.isText && x.text !== y.text) {
+        const [left, right] = [x.text!, y.text!];
+        let same = 0;
+        while (
+          same < Math.min(left.length, right.length) &&
+          left[left.length - same - 1] === right[right.length - same - 1]
+        )
+          same++;
+        return { a: positionA - same, b: positionB - same };
+      }
+      const inner = x.isText
+        ? null
+        : shapeDiffEnd(x.content, y.content, positionA - 1, positionB - 1);
+      if (inner) return inner;
+    }
+    positionA -= x.nodeSize;
+    positionB -= y.nodeSize;
+  }
 }
 
 /** Reprojection changes source IDs too; anchor selection to actual content. */
@@ -39,8 +99,8 @@ export function latexProjectionSelection(
       if (oldNode.type === newNode.type && oldNode.isLeaf && oldNode.nodeSize === newNode.nodeSize)
         return;
       if (oldNode.type === newNode.type && !oldNode.isLeaf) {
-        const start = oldNode.content.findDiffStart(newNode.content);
-        const end = oldNode.content.findDiffEnd(newNode.content);
+        const start = shapeDiffStart(oldNode.content, newNode.content);
+        const end = shapeDiffEnd(oldNode.content, newNode.content);
         if (start !== null && end) {
           const overlap = start - Math.min(end.a, end.b);
           patch(

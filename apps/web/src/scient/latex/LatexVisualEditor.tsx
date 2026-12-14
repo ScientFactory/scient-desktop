@@ -458,6 +458,13 @@ import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { latexRepeatsLabel } from "./latexLabelKeys";
+import {
+  LATEX_PIECE_MARKERS,
+  latexCarriedPiece,
+  latexCarriedPieceEdit,
+  latexPasteAtCut,
+  type LatexCutPlace,
+} from "./latexCarriedPieces";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -8144,7 +8151,41 @@ function LatexVisualEditorReady(
       return math ? nextState.tr.replaceWith(from, to, math) : null;
     },
   );
-  const guardSourceFilter = useStableCallback((transaction: Transaction) => {
+  // A piece cut, deleted or dragged whole moves its own source bytes and nothing else. Typing
+  // at its two ends, and at the drop, tells where those are in the source.
+  const lastCut = useRef<LatexCutPlace | null>(null);
+  const carryPiece = useStableCallback((transaction: Transaction, state: EditorState) => {
+    const piece = latexCarriedPiece(transaction);
+    if (!piece) return undefined;
+    const { from, to, at } = LATEX_PIECE_MARKERS;
+    const places = [
+      { position: piece.from, marker: from },
+      { position: piece.to, marker: to },
+      ...(piece.at === null ? [] : [{ position: piece.at, marker: at }]),
+    ];
+    // The piece's two ends are typed inside its own marks; the drop takes the marks there.
+    const { marks } = state.doc.nodeAt(piece.from)!;
+    const typed = places.map(({ position, marker }) => {
+      const tr = state.tr;
+      if (marker === at) tr.insertText(marker, position);
+      else tr.insert(position, state.schema.text(marker, marks));
+      const content = pendingVisualContent(tr.doc, state.doc);
+      const change =
+        content && applyDocumentChange.current(currentSource.current, projection.current, content);
+      return change ? change.edit : null;
+    });
+    const edit = latexCarriedPieceEdit(currentSource.current, typed, currentSetupSource.current);
+    lastCut.current =
+      edit && piece.at === null
+        ? {
+            source: applyDocumentSourcePatches(edit.source, edit.patches),
+            offset: edit.patches[0]!.start,
+            lineEnd: /[\t ]*\r?\n$/u.exec(edit.patches[0]!.expected ?? "")?.[0] ?? "",
+          }
+        : null;
+    return edit;
+  });
+  const guardSourceFilter = useStableCallback((transaction: Transaction, state: EditorState) => {
     latexPendingMarksAfter(transaction);
     if (isLatexVisualLoading(transaction)) return true;
     if (transaction.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id)
@@ -8202,7 +8243,11 @@ function LatexVisualEditorReady(
     const snapshot = currentSnapshot.current;
     const edits = sourceSteps.flatMap((step) => (step.edit ? [step.edit] : []));
     const nativeEdit = edits.length ? composeLatexSourceEdits(expected, edits) : null;
-    const content = edits.length ? null : pendingVisualContent(transaction.doc, transaction.before);
+    const carried = edits.length ? undefined : carryPiece(transaction, state);
+    const content =
+      edits.length || carried !== undefined
+        ? null
+        : pendingVisualContent(transaction.doc, transaction.before);
     let change =
       sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
@@ -8223,7 +8268,7 @@ function LatexVisualEditorReady(
               { pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")) },
             )
           : null;
-    const edit = nativeEdit ?? change?.edit;
+    const edit = nativeEdit ?? carried ?? change?.edit;
     if (
       edit &&
       !edit.patches.length &&
@@ -10329,11 +10374,16 @@ function LatexVisualEditorReady(
     const content = pendingVisualContent(state.tr.insertText(LATEX_PASTE_MARKER).doc, state.doc);
     const typed =
       content && applyDocumentChange.current(currentSource.current, projection.current, content);
+    const pasted = latexPasteAtCut(
+      { bytes, typed: typed?.edit ?? null, nodes },
+      lastCut.current,
+      LATEX_PASTE_MARKER,
+    );
     const edit = latexExactPasteEdit(
-      bytes,
+      pasted.bytes,
       currentSetupSource.current,
-      typed?.edit ?? null,
-      visualDocumentJson(expected.doc),
+      pasted.typed,
+      pasted.nodes,
       props.canEditRoot === true ? (currentSnapshot.current.rootSource ?? null) : null,
     );
     return !!edit && commitDocumentSource(edit, undefined, expected.selection.from);

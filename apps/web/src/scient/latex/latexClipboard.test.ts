@@ -268,20 +268,7 @@ describe("pasted LaTeX written as its own bytes", () => {
       bytes,
       setup,
       typed?.edit ?? null,
-      // As the editor holds it: neighbouring text with the same marks is one node.
-      at((y) =>
-        [...(blocks[0]!.content ?? []), ...y].reduce<JSONContent[]>((nodes, node) => {
-          const last = nodes.at(-1);
-          if (
-            last?.type === "text" &&
-            node.type === "text" &&
-            JSON.stringify(last.marks) === JSON.stringify(node.marks)
-          )
-            nodes[nodes.length - 1] = { ...last, text: `${last.text}${node.text}` };
-          else nodes.push(node);
-          return nodes;
-        }, []),
-      ),
+      blocks[0]!.content ?? [],
       root,
     );
     return edit && read(edit);
