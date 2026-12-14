@@ -11,7 +11,7 @@ import {
 } from "./scient-fork/NativeModelContextWindow.ts";
 import { writeForkHistory, type ForkHistoryEntry } from "./scient-fork/ForkHistory.ts";
 import { writeConversationFork } from "./scient-fork/ConversationForkRecords.ts";
-import { freezeShownHistory } from "./scient-fork/ForkHistoryFreeze.ts";
+import { freezeShownHistory, prepareHistoryFreeze } from "./scient-fork/ForkHistoryFreeze.ts";
 import {
   pendingStartOwnerIsCurrent,
   type PendingStartOwner,
@@ -768,6 +768,9 @@ const layerBase: Layer.Layer<
                 const statements: Statement.Statement<unknown>[] = [];
                 const rows: number[] = [];
                 for (const write of writes) {
+                  // SCIENT-FORK: freeze the prior version in the same atomic batch as its rewrite.
+                  const freeze = prepareHistoryFreeze(sql, write.event);
+                  if (freeze) statements.push(freeze);
                   statements.push(...write.prefix);
                   rows.push(statements.length);
                   statements.push(write.insert);
@@ -888,8 +891,6 @@ const layerBase: Layer.Layer<
           event.type === "plan.updated" ||
           (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
         ) {
-          // SCIENT-FORK: forks showing what this event rewrites keep the stored version.
-          yield* freezeShownHistory(sql, event);
           const insert = yield* prepareInsert(event, position?.ordinal, input.skipUnchangedNode);
           const projections = yield* projectionStore.prepareProgress(
             event,

@@ -27,6 +27,7 @@ import { runMigrations } from "../../persistence/Migrations.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import * as ContextHandoffService from "../ContextHandoffService.ts";
 import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
+import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
@@ -375,6 +376,65 @@ const sameAcrossModes = <A, E>(run: (mode: Mode) => Effect.Effect<A, E, never>) 
     assert.deepStrictEqual(results.get("converted"), results.get("rows"));
     return results;
   });
+
+it.effect("freezes a fork created while a progress update is being prepared", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const item = {
+      ...base(sourceId, "tool", 0),
+      type: "dynamic_tool" as const,
+      toolName: "example",
+      input: { revision: 1 },
+    };
+    for (const id of [sourceId, forkId]) {
+      yield* commit({
+        id: EventId.make("create:" + id),
+        type: "thread.created",
+        threadId: id,
+        occurredAt: now,
+        payload: thread(id, id === forkId ? sourceId : null),
+      });
+    }
+    yield* commit(itemEvent(sourceId, item, "before"));
+    const events = yield* EventStore.EventStoreV2;
+    const update = itemEvent(sourceId, { ...item, input: { revision: 2 } }, "after");
+    // Publish the fork reference after preparation starts, before the atomic batch.
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({ events: [update] });
+    }).pipe(
+      Effect.provide(EventSink.layer),
+      Effect.provideService(EventStore.EventStoreV2, {
+        ...events,
+        prepareProgressInsert: (...args) =>
+          events.prepareProgressInsert!(...args).pipe(
+            Effect.tap(() =>
+              writeForkHistory(sql, forkId, [forkHistoryEntry(sourceId, item.id, item)]).pipe(
+                sql.withTransaction,
+                Effect.orDie,
+              ),
+            ),
+          ),
+      }),
+    );
+    const frozen = yield* sql<{
+      revision: number;
+    }>`SELECT json_extract(item_json, '$.input.revision') AS revision
+      FROM scient_fork_frozen_items WHERE thread_id = ${forkId}`;
+    assert.deepEqual(
+      frozen.map((row) => row.revision),
+      [1],
+    );
+    const live = yield* sql<{
+      revision: number;
+    }>`SELECT json_extract(payload_json, '$.input.revision') AS revision
+      FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
+    assert.deepEqual(
+      live.map((row) => row.revision),
+      [2],
+    );
+  }).pipe(Effect.provide(TestLayer)),
+);
 
 it.effect("splits only inherited, unfrozen, consecutive fork positions into ranges", () =>
   Effect.sync(() => {

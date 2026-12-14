@@ -6,20 +6,10 @@ import type * as SqlClient from "effect/sql/SqlClient";
  * Freeze the stored version in the same transaction before rewriting referenced history. First
  * rewrite wins; preserve identities so loaded clients and recorded references remain valid.
  */
-export const freezeShownHistory = Effect.fn("ForkHistory.freezeShown")(function* (
-  sql: SqlClient.SqlClient,
-  event: OrchestrationV2DomainEvent,
-) {
+export function prepareHistoryFreeze(sql: SqlClient.SqlClient, event: OrchestrationV2DomainEvent) {
   if (event.type !== "turn-item.updated" && event.type !== "message.updated") return;
   const source = event.threadId;
-  // Most conversations are shown by no fork: one indexed probe.
-  const shown = yield* sql<{ readonly present: number }>`
-    SELECT 1 AS present FROM scient_fork_history
-    WHERE source_thread_id = ${source} AND thread_id <> ${source}
-    LIMIT 1
-  `;
-  if (shown.length === 0) return;
-  yield* sql`
+  return sql`
     INSERT OR IGNORE INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
     SELECT history.thread_id, history.position, item.payload_json, message.payload_json
     FROM scient_fork_history AS history
@@ -35,4 +25,12 @@ export const freezeShownHistory = Effect.fn("ForkHistory.freezeShown")(function*
           : sql`history.message_id = ${event.payload.id}`
       }
   `;
+}
+
+export const freezeShownHistory = Effect.fn("ForkHistory.freezeShown")(function* (
+  sql: SqlClient.SqlClient,
+  event: OrchestrationV2DomainEvent,
+) {
+  const freeze = prepareHistoryFreeze(sql, event);
+  if (freeze) yield* freeze;
 });
