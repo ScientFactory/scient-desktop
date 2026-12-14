@@ -198,7 +198,7 @@ function handleBeforeQuit(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
       const onQuit = yield* Ref.get(state.updateOnQuit);
-      if (yield* Ref.get(state.quitting)) return yield* onQuit;
+      if (yield* Ref.get(state.quitting)) return yield* onQuit(false);
       // Only running with no window needs the count read at Quit; otherwise the app reports it.
       const source = (yield* backgroundRunningInEffect) ? "read" : "reported";
       // The windowless period as Quit began: a window shown during the check must not hide it.
@@ -207,8 +207,11 @@ function handleBeforeQuit(
       const prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
       if (Option.isSome(facts) && snapshot) yield* facts.value.quitDecided(snapshot, prompt);
       if (prompt === "cancelled") return "cancel" as const;
-      if (prompt === "confirmed") return "proceed" as const;
-      return yield* onQuit;
+      const decision = yield* onQuit(prompt === "confirmed");
+      if (decision !== "confirm") return decision;
+      // A terminal or remote session can veto unattended restarts even with zero reported runs.
+      const choice = yield* Effect.promise(() => confirmQuitStopsRunningWork("unknown"));
+      return choice === "confirmed" ? yield* onQuit(true) : ("cancel" as const);
     }),
   ).then(
     (proceed) => {

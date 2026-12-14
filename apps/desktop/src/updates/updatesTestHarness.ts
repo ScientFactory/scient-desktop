@@ -37,6 +37,7 @@ export interface UpdatesHarnessOptions {
   readonly prepareUpdate?: (
     expectedVersion: string,
   ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterPrepareUpdateError>;
+  readonly readyNativeVersion?: Effect.Effect<string | null>;
   readonly authorizedNativeVersion?: Effect.Effect<string | null>;
   readonly saveBeforeInstall?: Effect.Effect<boolean>;
   readonly lockBeforeInstall?: Effect.Effect<boolean>;
@@ -158,6 +159,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
     prepareUpdate: (version) => options.prepareUpdate?.(version) ?? Effect.void,
+    readyNativeVersion: options.readyNativeVersion ?? Effect.succeed(null),
     authorizedNativeVersion: options.authorizedNativeVersion ?? Effect.succeed(null),
     // SCIENT-FORK:START — verify the native relaunch flag.
     quitAndInstall: ({ isForceRunAfter }) =>

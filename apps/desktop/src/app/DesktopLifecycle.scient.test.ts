@@ -217,52 +217,62 @@ describe("Scient DesktopLifecycle background running", () => {
     { platform: "win32", keepRunningInBackground: false, source: "reported" },
     { platform: "linux", keepRunningInBackground: true, source: "read" },
     { platform: "darwin", keepRunningInBackground: null, source: "read" },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", confirmed: true },
   ] satisfies ReadonlyArray<{
     platform: NodeJS.Platform;
     keepRunningInBackground: boolean | null;
     source: "reported" | "read";
-  }>)(
-    "Quit reads running work only while background running is in effect: %o",
-    ({ platform, keepRunningInBackground, source }) =>
-      Effect.gen(function* () {
-        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-        const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(layerElectronApp(appListeners)),
-          Layer.provideMerge(layerElectronTheme),
-          Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
-          Layer.provideMerge(layerDesktopWindow()),
-          Layer.provideMerge(
-            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-              platform,
-              isDevelopment: false,
-              appImagePath: Option.none(),
-            } as DesktopEnvironment.DesktopEnvironment["Service"]),
-          ),
-          Layer.provideMerge(DesktopShutdown.layer),
-          Layer.provideMerge(DesktopState.layer),
-          Layer.provideMerge(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              keepRunningInBackground,
-            }),
-          ),
-        );
-        quitGuard.prompt = "cancelled";
-        quitGuard.sources.length = 0;
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-            appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
-            const settled = Promise.withResolvers<void>();
-            setImmediate(settled.resolve);
-            yield* Effect.promise(() => settled.promise);
+    confirmed?: boolean;
+  }>)("Quit reads running work only while background running is in effect: %o", (scenario) =>
+    Effect.gen(function* () {
+      const { platform, keepRunningInBackground, source } = scenario;
+      const confirmed = "confirmed" in scenario && scenario.confirmed;
+      const hooks: boolean[] = [];
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform,
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            keepRunningInBackground,
           }),
-        ).pipe(
-          Effect.provide(layer),
-          Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
-        );
-        assert.deepEqual(quitGuard.sources, [source]);
-      }),
+        ),
+      );
+      quitGuard.prompt = confirmed ? "confirmed" : "cancelled";
+      quitGuard.sources.length = 0;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          yield* Ref.set((yield* DesktopState.DesktopState).updateOnQuit, (choice) =>
+            Effect.sync(() => {
+              hooks.push(choice);
+              return "cancel" as const;
+            }),
+          );
+          appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+          const settled = Promise.withResolvers<void>();
+          setImmediate(settled.resolve);
+          yield* Effect.promise(() => settled.promise);
+        }),
+      ).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
+      );
+      assert.deepEqual(quitGuard.sources, [source]);
+      assert.deepEqual(hooks, confirmed ? [true] : []);
+    }),
   );
 
   it.effect.each([

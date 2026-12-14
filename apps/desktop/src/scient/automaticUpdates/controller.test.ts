@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { DesktopEnvironment } from "../../app/DesktopEnvironment.ts";
+import { ElectronUpdaterPrepareUpdateError } from "../../electron/ElectronUpdater.ts";
 import { DesktopState } from "../../app/DesktopState.ts";
 import { DesktopAppSettings } from "../../settings/DesktopAppSettings.ts";
 import { DesktopUpdates } from "../../updates/DesktopUpdates.ts";
@@ -87,7 +88,7 @@ it.effect.each(["ready", "busy", "off", "failed", "previous"] as const)(
         yield* Stream.runHead(changes);
         if (scenario === "off") yield* (yield* DesktopAppSettings).setAutomaticUpdates(false);
         const onQuit = yield* Ref.get(state.updateOnQuit);
-        const outcome = yield* onQuit;
+        const outcome = yield* onQuit(false);
         if (scenario === "failed") assert.equal(outcome, "cancel");
         else if (scenario === "ready")
           assert.equal(
@@ -112,9 +113,10 @@ it.effect("keeps a prepared macOS update for the next confirmed Quit", () => {
       Effect.sync(() => {
         preparations++;
         nativeVersion = "1.2.4";
-        if (preparations <= 2) safe = false;
+        safe = false;
       }),
     authorizedNativeVersion: Effect.sync(() => nativeVersion),
+    readyNativeVersion: Effect.sync(() => nativeVersion),
   });
   return Effect.scoped(
     Effect.gen(function* () {
@@ -127,54 +129,82 @@ it.effect("keeps a prepared macOS update for the next confirmed Quit", () => {
       yield* Stream.runHead(changes);
 
       const onQuit = yield* Ref.get(state.updateOnQuit);
-      assert.equal(yield* onQuit, "cancel");
+      assert.equal(yield* onQuit(false), "cancel");
       assert.isTrue(yield* updates.canAutomaticallyInstall);
       assert.match((yield* updates.getState).message ?? "", /prepared/);
 
       yield* (yield* DesktopAppSettings).setAutomaticUpdates(false);
-      safe = true;
-      assert.equal(yield* onQuit, "cancel");
+      assert.equal(yield* onQuit(false), "confirm");
       assert.equal(harness.installRecords.size, 0);
       assert.isUndefined(harness.updateInProgressMarker());
       assert.isFalse(yield* Ref.get(state.quitting));
 
-      safe = true;
-      assert.equal(yield* onQuit, "proceed");
+      assert.equal(yield* onQuit(true), "proceed");
+      assert.equal(preparations, 1);
       assert.equal(harness.installRecords.size, 1);
       assert.isDefined(harness.updateInProgressMarker());
       assert.isTrue(yield* Ref.get(state.quitting));
-      assert.equal(harness.quitAndInstalls(), 0);
+      assert.deepEqual(harness.relaunches, [false]);
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
 
-it.effect("releases a normal Quit when macOS preparation exceeds 45 seconds", () => {
-  let nativeVersion: string | null = null;
-  const harness = makeHarness({
-    platform: "darwin",
-    prepareUpdate: () =>
-      Effect.sync(() => {
-        nativeVersion = "1.2.4";
-      }).pipe(Effect.andThen(Effect.never)),
-    authorizedNativeVersion: Effect.sync(() => nativeVersion),
-  });
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const updates = yield* DesktopUpdates;
-      yield* updates.configure;
-      yield* startAutomaticUpdates(Effect.succeed(true));
-      const { changes } = yield* updates.subscribe;
-      harness.emit("update-downloaded", { version: "1.2.4" });
-      yield* Stream.runHead(changes);
+it.effect.each(["pending", "late-ready", "busy", "save-failed", "native-error"] as const)(
+  "bounded macOS Quit with %s preparation",
+  (scenario) => {
+    let safe = true;
+    let ready = false;
+    let preparations = 0;
+    let nativeVersion: string | null = null;
+    const harness = makeHarness({
+      platform: "darwin",
+      prepareUpdate: () =>
+        scenario === "native-error"
+          ? Effect.fail(
+              new ElectronUpdaterPrepareUpdateError({
+                channel: null,
+                cause: new Error("unavailable"),
+              }),
+            )
+          : Effect.sync(() => {
+              preparations++;
+              nativeVersion = "1.2.4";
+            }).pipe(Effect.andThen(Effect.never)),
+      lockBeforeInstall: Effect.sync(() => {
+        ready = scenario === "late-ready";
+        if (scenario === "busy" && preparations === 1) safe = false;
+        return scenario !== "save-failed";
+      }),
+      readyNativeVersion: Effect.sync(() => (ready ? nativeVersion : null)),
+      authorizedNativeVersion: Effect.sync(() => nativeVersion),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates;
+        yield* updates.configure;
+        yield* startAutomaticUpdates(Effect.sync(() => safe));
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
 
-      const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
-      const fiber = yield* onQuit.pipe(Effect.forkScoped);
-      yield* TestClock.adjust("46 seconds");
-      assert.equal(yield* Fiber.join(fiber), "cancel");
-      assert.match((yield* updates.getState).message ?? "", /still being prepared/);
-    }),
-  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-});
+        const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+        const fiber = yield* onQuit(false).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("6 seconds");
+        const blocked = scenario === "busy" || scenario === "save-failed";
+        assert.equal(yield* Fiber.join(fiber), blocked ? "cancel" : "proceed");
+        assert.equal(harness.installRecords.size, ready ? 1 : 0);
+        assert.equal(Boolean(harness.updateInProgressMarker()), ready);
+        assert.deepEqual(harness.relaunches, ready ? [false] : []);
+        if (scenario === "busy") {
+          assert.match((yield* updates.getState).message ?? "", /macOS/);
+          assert.equal(yield* onQuit(true), "proceed");
+          assert.equal(preparations, 1);
+          assert.equal(harness.installRecords.size, 0);
+        }
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  },
+);
 
 it.effect("keeps the longer preparation window for automatic idle installs", () => {
   let nativeVersion: string | null = null;
@@ -197,6 +227,10 @@ it.effect("keeps the longer preparation window for automatic idle installs", () 
       yield* TestClock.adjust("32 minutes");
       yield* TestClock.adjust("46 seconds");
       assert.equal((yield* updates.getState).status, "preparing");
+      const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+      assert.equal(yield* onQuit(false), "proceed");
+      assert.equal(harness.installRecords.size, 0);
+      assert.deepEqual(harness.relaunches, []);
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
@@ -217,7 +251,7 @@ it.effect("an ordinary Quit cannot tear down a manual install during the final s
       yield* updates.configure;
       yield* startAutomaticUpdates(Effect.succeed(true));
       const state = yield* DesktopState;
-      readQuit = yield* Ref.get(state.updateOnQuit);
+      readQuit = (yield* Ref.get(state.updateOnQuit))(false);
       const { changes } = yield* updates.subscribe;
       harness.emit("update-downloaded", { version: "1.2.4" });
       yield* Stream.runHead(changes);
@@ -246,7 +280,7 @@ it.effect("a removed archive never starts the idle warning or makes Quit downloa
       assert.isFalse(yield* updates.canAutomaticallyInstall);
       yield* TestClock.adjust("32 minutes");
       const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
-      assert.equal(yield* onQuit, "proceed");
+      assert.equal(yield* onQuit(false), "proceed");
       assert.deepEqual(harness.relaunches, []);
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));

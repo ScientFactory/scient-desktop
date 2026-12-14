@@ -1,6 +1,7 @@
 // SCIENT-OWNED: one desktop owner for automatic updates, including tray-only sessions.
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -88,13 +89,23 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
     );
   }).pipe(Effect.catchCause(() => Effect.succeed(false)));
 
-  const onQuit = Effect.gen(function* () {
+  // Quit can take over an idle preparation without interrupting either save barrier.
+  let idleAttempt: { stop: Deferred.Deferred<void>; done: Deferred.Deferred<void> } | undefined;
+  const onQuit = Effect.fn("desktop.automaticUpdates.onQuit")(function* (confirmed: boolean) {
     reset();
+    const attempt = idleAttempt;
+    if (attempt) {
+      yield* Deferred.succeed(attempt.stop, undefined);
+      yield* Deferred.await(attempt.done);
+    }
     if (yield* updates.isInstallActive) return "cancel" as const;
     if (yield* Ref.get(state.quitting)) return "proceed" as const;
-    const preparedNativeInstall = yield* updates.finishPreparedNativeInstallOnQuit(safe);
-    if (preparedNativeInstall === "proceed") return "proceed" as const;
-    if (preparedNativeInstall === "cancel") return "cancel" as const;
+    const preparedNativeInstall = yield* updates.finishPreparedNativeInstallOnQuit(
+      confirmed ? Effect.succeed(true) : safe,
+    );
+    if (preparedNativeInstall !== "none") return preparedNativeInstall;
+    // Confirmation permits stopping work, never starting a new update over it.
+    if (confirmed) return "proceed" as const;
     const version = candidate(yield* updates.getState);
     if (
       !version ||
@@ -140,9 +151,27 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
           )
             continue;
           if (!(yield* grace(idle, notice)) || !(yield* canContinue)) continue;
-          yield* updates.installPrepared(version, {
-            automatic: { reason: "idle", safe: canContinue },
-          });
+          const attempt = {
+            stop: yield* Deferred.make<void>(),
+            done: yield* Deferred.make<void>(),
+          };
+          idleAttempt = attempt;
+          yield* updates
+            .installPrepared(version, {
+              automatic: {
+                reason: "idle",
+                safe: canContinue,
+                stopWaiting: Deferred.await(attempt.stop),
+              },
+            })
+            .pipe(
+              Effect.ensuring(
+                Effect.gen(function* () {
+                  idleAttempt = undefined;
+                  yield* Deferred.succeed(attempt.done, undefined);
+                }),
+              ),
+            );
         }
       }),
     ),

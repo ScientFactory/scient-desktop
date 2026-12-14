@@ -161,9 +161,11 @@ function quitPrompt(count: number | null): { message: string; detail: string } |
  * the backends; otherwise Quit uses the count the app `reported`, as upstream Scient does.
  */
 export async function confirmQuitStopsRunningWork(
-  source: "reported" | "read",
+  source: "reported" | "read" | "unknown",
 ): Promise<"none" | "confirmed" | "cancelled"> {
-  const prompt = quitPrompt(source === "read" ? await readAtQuit() : reportedWork);
+  const prompt = quitPrompt(
+    source === "unknown" ? null : source === "read" ? await readAtQuit() : reportedWork,
+  );
   if (prompt === null) return "none";
   const { response } = await Electron.dialog.showMessageBox({
     type: "warning",

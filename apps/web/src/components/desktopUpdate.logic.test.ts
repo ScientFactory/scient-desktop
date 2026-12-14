@@ -3,6 +3,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateCardTitle,
   getDesktopUpdateActionError,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
@@ -28,6 +29,18 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  // SCIENT-FORK:START — keep the native status visible when the archive is already downloaded.
+  it("shows the pending handoff instead of a generic ready label", () => {
+    const state = {
+      ...baseState,
+      status: "downloaded",
+      downloadedVersion: "1.1.0",
+      message: "macOS may finish installing this update when you quit Scient.",
+    } as const;
+    expect(getDesktopUpdateButtonTooltip(state)).toBe(state.message);
+    expect(getDesktopUpdateCardTitle(state)).toBe(state.message);
+  });
+  // SCIENT-FORK:END
   it("keeps retry action available after a download error", () => {
     const state: DesktopUpdateState = {
       ...baseState,
