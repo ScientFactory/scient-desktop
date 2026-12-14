@@ -25,8 +25,8 @@ export interface LatexCarriedPiece {
  */
 export function latexCarriedPiece(transaction: Transaction): LatexCarriedPiece | null {
   const [removal, insertion, ...rest] = transaction.steps;
-  // Only what a person cuts or drags is carried; a field removing its own command is no move.
-  if (!["cut", "drop"].includes(transaction.getMeta("uiEvent"))) return null;
+  // Only what a person cuts, deletes or drags is carried; a field removing its own command is no move.
+  if (!["cut", "drop", "delete"].includes(transaction.getMeta("uiEvent"))) return null;
   if (rest.length || !(removal instanceof ReplaceStep) || removal.slice.size) return null;
   const node = transaction.docs[0]!.nodeAt(removal.from);
   if (node?.type.name !== "latexInlineCommand" || removal.to !== removal.from + node.nodeSize)
@@ -125,12 +125,11 @@ export function latexCarriedPieceEdit(
   return { source, patches };
 }
 
-/** Where a cut left its piece: the source after it, the offset, the bytes it took, the caret. */
+/** Where a cut left its piece: the source after it, the offset, the bytes it took. */
 export interface LatexCutPlace {
   readonly source: string;
   readonly offset: number;
   readonly removed: string;
-  readonly caret: number;
 }
 
 /**
@@ -141,10 +140,9 @@ export function latexPasteAtCut(
   pasted: { bytes: string; typed: LatexSourceEdit | null; nodes: readonly JSONContent[] },
   cut: LatexCutPlace | null,
   marker: string,
-  caret: number | null,
 ) {
   const { typed } = pasted;
-  if (!typed || !cut || typed.source !== cut.source || caret !== cut.caret) return pasted;
+  if (!typed || !cut || typed.source !== cut.source) return pasted;
   if (cut.removed.trim() !== pasted.bytes) return pasted;
   return {
     bytes: cut.removed,

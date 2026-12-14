@@ -1470,3 +1470,55 @@ function _createFixture() {
   };
 }
 type _Fixture = ReturnType<typeof _createFixture>;
+
+const inlinePieces = [String.raw`\cite{a}`, String.raw`\marginpar{A}`, String.raw`\todo{x}`];
+const piecePackages = "amsmath,hyperref,natbib,todonotes";
+it.each(inlinePieces.flatMap((piece) => ["Delete", "Backspace"].map((key) => ({ piece, key }))))(
+  "removes only the selected $piece with $key and refuses a control word join",
+  async ({ piece, key }) => {
+    for (const [before, afterText] of [
+      ["One\n  " + piece + " \nword end.", "One\nword end."],
+      ["One " + piece + " % KEEP\nword end.", "One  % KEEP\nword end."],
+      ["One \\LaTeX" + piece + "word end.", null],
+    ] as const) {
+      await using fixture = _createFixture();
+      fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+      const editor = await mount(fixture, before, false, piecePackages);
+      selectCommand(editor, afterText === null ? 1 : 0);
+      const old = editor.state.doc;
+      editor.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+      if (afterText === null) {
+        await expect
+          .poll(() => fixture.host.querySelector(".scient-latex-visual-notice"))
+          .toBeTruthy();
+        expect(editor.state.doc.eq(old)).toBe(true);
+        expect(edits).toBe(0);
+      } else expect(source).toBe(document(afterText, piecePackages));
+    }
+  },
+);
+it.each(inlinePieces)("forgets the cut line of %s after moving away and back", async (piece) => {
+  await using fixture = _createFixture();
+  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  const editor = await mount(fixture, `One\n${piece}\nword end.`, false, piecePackages);
+  selectCommand(editor);
+  const transfer = clipboard(editor, "cut");
+  await expect.poll(() => source).toBe(document("One\nword end.", piecePackages));
+  const at = editor.state.selection.from;
+  editor.commands.setTextSelection(at + 1);
+  editor.commands.setTextSelection(at);
+  clipboard(editor, "paste", transfer);
+  await expect.poll(() => source).toBe(document(`One\n${piece}word end.`, piecePackages));
+});
+it("resolves links beside and inside a table against the clipboard page", async () => {
+  await using fixture = _createFixture();
+  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  const html =
+    '<base href="https://x.org/doc/"><p><a href="../p">Report</a></p><table><tr><td><a href="a">1</a></td><td>2</td></tr></table>';
+  expect(await pastedBlocks(fixture, "Alpha.", "Report\n1\t2", html)).toEqual([
+    String.raw`Alpha.\href{https://x.org/p}{Report}`,
+    { rows: [[String.raw`\href{https://x.org/doc/a}{1}`, "2"]] },
+  ]);
+});

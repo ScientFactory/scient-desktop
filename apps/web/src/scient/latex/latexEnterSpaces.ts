@@ -1,5 +1,6 @@
 import { Extension } from "@tiptap/core";
 import type { ResolvedPos } from "@tiptap/pm/model";
+import { latexSplitItemPlain } from "./latexExamItemKeys";
 
 /**
  * The spaces after the caret when Enter splits a paragraph between printed text, as a range of
@@ -42,7 +43,9 @@ export const LatexEnterSpaces = Extension.create({
           tr.delete(spaces.from, spaces.to);
           return true;
         });
-        return (inItem ? chain.splitListItem("listItem") : chain.splitBlock()).run();
+        return (
+          inItem ? chain.splitListItem("listItem").command(latexSplitItemPlain) : chain.splitBlock()
+        ).run();
       },
     };
   },

@@ -132,7 +132,7 @@ import {
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
-import { latexItemOpenersKept } from "./latexItemOwners";
+import { latexItemOpener, type LatexItemProof } from "./latexItemOwners";
 import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexFrontMatterText, latexMathGlyphs } from "./latexFrontMatter";
 import {
@@ -147,8 +147,6 @@ import {
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexConditionalEnd, latexLeadConditionals } from "./latexConditionalSpans";
 import { latexExamBodySettings } from "./latexExamBody";
-import { latexMarkedItemTextMoved } from "./latexMarkedItemText";
-import { latexCanvasItemIndex, latexListItemsBound } from "./latexListBinding";
 import { type LatexOwnText, latexConditionalHere, latexOwnTextOf } from "./latexOwnText";
 import {
   latexExamCommandSignature,
@@ -11089,25 +11087,24 @@ function roundTripSignature(node: JSONContent): string {
 }
 
 /**
- * The live node with the saved projection's retained source, and its list ranges unless the
- * projection read the block alone (`ranges` false), whose offsets are its own.
+ * The live node with the saved projection's retained source and list ranges, and its list
+ * presentation unless the projection read the block alone.
  */
 function adoptLatexNode(
   value: JSONContent,
   native: JSONContent | undefined,
-  ranges = true,
+  withPresentation = true,
 ): JSONContent {
   if (value === native) return value;
   if (!native) return value;
   let children: JSONContent[] | undefined;
   value.content?.forEach((child, index) => {
-    const adopted = adoptLatexNode(child, native.content?.[index], ranges);
+    const adopted = adoptLatexNode(child, native.content?.[index], withPresentation);
     if (adopted === child) return;
     children ??= value.content!.slice();
     children[index] = adopted;
   });
   const ownsListRanges =
-    ranges &&
     ["bulletList", "orderedList", "listItem"].includes(value.type ?? "") &&
     value.attrs?.sourceMeta !== native.attrs?.sourceMeta;
   // A declaration's or a container's retained source is the saved bytes: the next edit is
@@ -11122,7 +11119,7 @@ function adoptLatexNode(
   // What a list shows is read from the source with its ranges: an exam kind, counter steps,
   // number visibility and an item's opening, never the value from before the edit. A block read
   // alone does not know the lists around it.
-  const presentation = ranges ? latexListPresentation(value, native) : null;
+  const presentation = withPresentation ? latexListPresentation(value, native) : null;
   if (!children && !ownsListRanges && !ownsSource && !presentation) return value;
   return {
     ...value,
@@ -12242,6 +12239,7 @@ function serializeLosslessList(
   original?: JSONContent,
   onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
   setup?: LatexVisualSetup,
+  proof?: LatexItemProof,
 ): string | null {
   const meta = (original?.attrs?.sourceMeta ?? node.attrs?.sourceMeta) as
     | LatexListSource
@@ -12288,15 +12286,9 @@ function serializeLosslessList(
   const splitEarlier = new Set<number>();
   // An item belongs to a range by its offset and authored bytes: offsets count
   // from each list's start, so an item moved in from another list can share one.
-  // After an accepted edit inside an item, an item still holding its bytes from before is the
-  // accepted item at its place.
-  const canvas = node.attrs?.sourceMeta as LatexListSource | undefined;
-  const bound = latexListItemsBound(canvas, meta);
   const owns = (item: JSONContent, range: LatexListItemSource) =>
-    (item.attrs?.sourceMeta?.from === range.from &&
-      (typeof item.attrs.sourceMeta.source !== "string" ||
-        item.attrs.sourceMeta.source === meta.raw.slice(range.from, range.to))) ||
-    (bound && latexCanvasItemIndex(canvas!, item.attrs?.sourceMeta) === meta.items.indexOf(range));
+    item.attrs?.sourceMeta?.from === range.from &&
+    item.attrs.sourceMeta.source === meta.raw.slice(range.from, range.to);
   const sameOrigin = (item: JSONContent, other: JSONContent) =>
     other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from &&
     other.attrs?.sourceMeta?.source === item.attrs?.sourceMeta?.source;
@@ -12346,21 +12338,8 @@ function serializeLosslessList(
       });
   }
   for (const [index, item] of (node.content ?? []).entries()) {
-    let oldIndex = meta.items.findIndex((range, at) => !used.has(at) && owns(item, range));
-    // Only an item with no authored source of its own is matched by its text or place.
+    const oldIndex = meta.items.findIndex((range, at) => !used.has(at) && owns(item, range));
     const authored: unknown = item.attrs?.sourceMeta?.source;
-    if (oldIndex < 0 && typeof authored !== "string")
-      oldIndex = oldItems.findIndex(
-        (old, at) =>
-          !used.has(at) && latexVisualNodeSignature(old) === latexVisualNodeSignature(item),
-      );
-    if (
-      oldIndex < 0 &&
-      typeof authored !== "string" &&
-      oldItems.length === node.content?.length &&
-      !used.has(index)
-    )
-      oldIndex = index;
     const range = meta.items[oldIndex];
     if (range) used.add(oldIndex);
     itemOwners.push(oldIndex);
@@ -12500,6 +12479,7 @@ function serializeLosslessList(
                       : block.node,
                     undefined,
                     setup,
+                    proof,
                   )
                 : // Typed text changes its own paragraph: another item's equal text is
                   // never its source, unless that item was joined into this one.
@@ -12522,9 +12502,12 @@ function serializeLosslessList(
             : "";
       children.push(gap + value);
     }
-    const prefix = range
-      ? meta.raw.slice(range.from, range.bodyFrom)
-      : authoredItemPrefix(copied ? {} : item, meta.environment);
+    const prefix =
+      range && proof?.edited.has(range) && exam
+        ? authoredItemPrefix(item, meta.environment)
+        : range
+          ? meta.raw.slice(range.from, range.bodyFrom)
+          : authoredItemPrefix(copied ? {} : item, meta.environment);
     if (prefix === null) return null;
     // The spaces after an item's text are its suffix's; live text that ends with them writes
     // them itself, and the suffix keeps only what follows.
@@ -12546,34 +12529,50 @@ function serializeLosslessList(
     if (leading === null || trailing === null) return null;
     values.push(prefix + leading + written + trailing + suffix);
   }
-  // A join takes the joined item's text into the one before it, never its title, points, bonus
-  // or correct mark: such a join is refused. Deleting the whole item leaves that one as it was.
-  // An item is known by its place in this list's source and its bytes, never by equal text: an
-  // identical item elsewhere is not the one that moved.
-  const movedItems = new Set<string>();
-  const collectMoved = (child: JSONContent) => {
-    if (child.type === "listItem")
-      movedItems.add(`${child.attrs?.sourceMeta?.from}:${child.attrs?.sourceMeta?.source}`);
-    child.content?.forEach(collectMoved);
-  };
-  if (exam) collectMoved(node);
-  for (const [at, range] of exam ? meta.items.entries() : []) {
-    if (
-      used.has(at) ||
-      latexExamItemMovesPlainly(meta.raw.slice(range.from, range.bodyFrom)) ||
-      // An item moved a level down, into the item before it, is not joined to it.
-      movedItems.has(`${range.from}:${meta.raw.slice(range.from, range.to)}`)
-    )
-      continue;
-    let previous = at - 1;
-    while (previous >= 0 && !used.has(previous)) previous--;
-    const index = itemOwners.indexOf(previous);
-    if (
-      index >= 0 &&
-      latexVisualNodeSignature(node.content![index]!) !==
-        latexVisualNodeSignature(oldItems[previous]!)
-    )
-      return null;
+  if (!proof) {
+    // Detached writer inputs may reorder whole items. A changed marked item out of
+    // order has no transaction proving which part of it is still its own.
+    let lastOwner = -1;
+    for (const [index, owner] of itemOwners.entries()) {
+      if (owner < 0) continue;
+      const item = node.content![index]!;
+      if (
+        owner < lastOwner &&
+        latexItemOpener(item) !== null &&
+        latexVisualNodeSignature(item) !== latexVisualNodeSignature(oldItems[owner]!)
+      )
+        return null;
+      lastOwner = owner;
+    }
+    // A join takes the joined item's text into the one before it, never its title, points, bonus
+    // or correct mark: such a join is refused. Deleting the whole item leaves that one as it was.
+    // An item is known by its place in this list's source and its bytes, never by equal text: an
+    // identical item elsewhere is not the one that moved.
+    const movedItems = new Set<string>();
+    const collectMoved = (child: JSONContent) => {
+      if (child.type === "listItem")
+        movedItems.add(`${child.attrs?.sourceMeta?.from}:${child.attrs?.sourceMeta?.source}`);
+      child.content?.forEach(collectMoved);
+    };
+    if (exam) collectMoved(node);
+    for (const [at, range] of exam ? meta.items.entries() : []) {
+      if (
+        used.has(at) ||
+        latexExamItemMovesPlainly(meta.raw.slice(range.from, range.bodyFrom)) ||
+        // An item moved a level down, into the item before it, is not joined to it.
+        movedItems.has(`${range.from}:${meta.raw.slice(range.from, range.to)}`)
+      )
+        continue;
+      let previous = at - 1;
+      while (previous >= 0 && !used.has(previous)) previous--;
+      const index = itemOwners.indexOf(previous);
+      if (
+        index >= 0 &&
+        latexVisualNodeSignature(node.content![index]!) !==
+          latexVisualNodeSignature(oldItems[previous]!)
+      )
+        return null;
+    }
   }
   const optionRange = optionalArgumentRange(meta.raw, `\\begin{${meta.environment}}`.length);
   const originalOptions = parseLatexListOptions(optionRange?.source ?? "");
@@ -14327,6 +14326,7 @@ function planLatexVisualDocumentChange(
     onMissingRequirement?: (message: string) => void;
     /** A paste or drop: the locked pieces it brings may be new here. */
     pasted?: boolean;
+    items?: LatexItemProof;
   },
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
@@ -14561,12 +14561,19 @@ function planLatexVisualDocumentChange(
     nextLabels.some((label) => count(nextLabels, label) > Math.max(1, count(previousLabels, label)))
   )
     return null;
-  // An item's own opener (an `\item[X]` label, an exam opener with a title, points, bonus or
-  // correct mark) stays with that item, or goes with its text. An item whose text survives
-  // outside a marked item (lifted or joined) would lose it; a deleted item takes it along.
-  const oldNodes = oldChanged.map((block) => block.node);
-  if (latexMarkedItemTextMoved(oldNodes, newChanged)) return null;
-  if (!latexItemOpenersKept(oldNodes, newChanged)) return null;
+  if (
+    !context?.items &&
+    newChanged.some((node) => node.type === "paragraph") &&
+    oldChanged.some(
+      ({ node }) =>
+        ["orderedList", "bulletList"].includes(node.type ?? "") &&
+        node.content?.some((item) => latexItemOpener(item) !== null) &&
+        !newChanged.some(
+          (next) => next.attrs?.sourceId === node.attrs?.sourceId && next.type === node.type,
+        ),
+    )
+  )
+    return null;
   const nodeText = (node: JSONContent): string =>
     node.text ?? (node.content ?? []).map(nodeText).join("");
   // Retained headings keep their own source (short title, label, separators):
@@ -14664,6 +14671,7 @@ function planLatexVisualDocumentChange(
               }
             : undefined,
           setup,
+          context?.items,
         );
       if (
         node.type === "latexRichPreview" &&
@@ -14904,8 +14912,18 @@ function planLatexVisualDocumentChange(
       };
     }
   }
+  // Each whole item proved removed by the maps takes its own comments. The
+  // block patches and the read-back check use exactly the same source intervals.
+  const retainedSource = (start: number, end: number) => {
+    let original = source.slice(start, end);
+    for (const range of context?.items?.removed.toReversed() ?? []) {
+      if (range.from >= start && range.to <= end)
+        original = original.slice(0, range.from - start) + original.slice(range.to - start);
+    }
+    return original;
+  };
   const withComments = preserveSourceComments(
-    source.slice(from, to),
+    retainedSource(from, to),
     replacement,
     eol,
     source.slice(to),
@@ -15103,7 +15121,7 @@ function planLatexVisualDocumentChange(
     : oldChanged.length > 1 && oldChanged.length === newChanged.length
       ? oldChanged.flatMap((block, index) => {
           const value = preserveSourceComments(
-            block.source,
+            retainedSource(block.from, block.to),
             serialized[index]!,
             eol,
             source.slice(block.to),

@@ -468,6 +468,7 @@ import {
   latexKeyboardLiftChange,
   latexNestedLiftContent,
 } from "./latexKeyboardLift";
+import { latexItemOpenersKept } from "./latexItemOwners";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { latexKeyWithoutComments, latexRepeatsLabel } from "./latexLabelAuthoring";
 import {
@@ -7480,6 +7481,7 @@ function LatexVisualEditorReady(
           allowRootUpdates: canEditRoot,
           onMissingRequirement: (message) => setNotice(message),
           ...(hint?.pasted ? { pasted: true } : {}),
+          ...(hint?.items ? { items: hint.items } : {}),
         },
       );
     }, projectAccepted);
@@ -8316,12 +8318,11 @@ function LatexVisualEditorReady(
       currentSetupSource.current,
     );
     lastCut.current =
-      edit && piece.at === null
+      edit && transaction.getMeta("uiEvent") === "cut"
         ? {
             source: applyDocumentSourcePatches(edit.source, edit.patches),
             offset: edit.patches[0]!.start,
             removed: edit.patches[0]!.expected ?? "",
-            caret: transaction.selection.from,
           }
         : null;
     return edit;
@@ -8384,6 +8385,20 @@ function LatexVisualEditorReady(
     const snapshot = currentSnapshot.current;
     const edits = sourceSteps.flatMap((step) => (step.edit ? [step.edit] : []));
     const nativeEdit = edits.length ? composeLatexSourceEdits(expected, edits) : null;
+    // History and whole-source edits already carry checked source patches.
+    const items = edits.length
+      ? undefined
+      : latexItemOpenersKept({
+          projection: projection.current,
+          transaction,
+          pendingRepair: acceptedProjectionRepair.current?.document === transaction.before,
+        });
+    if (items === false) {
+      refusedChanges.current++;
+      if (!quietAdmission.current)
+        setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
     const carried = edits.length ? undefined : carryPiece(transaction, state);
     const content =
       edits.length || carried !== undefined
@@ -8406,7 +8421,10 @@ function LatexVisualEditorReady(
                 transaction.doc,
                 content,
               ),
-              { pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")) },
+              {
+                pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")),
+                ...(items ? { items } : {}),
+              },
             )
           : null;
     const edit = nativeEdit ?? carried ?? change?.edit;
@@ -8864,6 +8882,22 @@ function LatexVisualEditorReady(
           !event.altKey &&
           !event.ctrlKey &&
           !event.metaKey &&
+          !selection.empty &&
+          selection.$from.nodeAfter?.type.name === "latexInlineCommand" &&
+          selection.to === selection.from + selection.$from.nodeAfter.nodeSize
+        ) {
+          event.preventDefault();
+          if (!event.repeat)
+            view.dispatch(
+              view.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "delete"),
+            );
+          return true;
+        }
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
           selection instanceof NodeSelection &&
           (selection.node.type.name === "latexRawBlock" || isLatexSmallPiece(selection.node))
         ) {
@@ -8915,6 +8949,9 @@ function LatexVisualEditorReady(
       const doc = updated.state.doc;
       if (ordinaryDocuments.current.has(doc)) queueTyping(doc);
       else handleUpdateRef.current(doc);
+    },
+    onSelectionUpdate: ({ transaction }) => {
+      if (transaction.getMeta("uiEvent") !== "cut") lastCut.current = null;
     },
     onTransaction: ({ transaction, appendedTransactions, editor: updated }) => {
       // Loading builds the accepted projection.
@@ -10576,7 +10613,6 @@ function LatexVisualEditorReady(
       { bytes, typed: typed?.edit ?? null, nodes },
       lastCut.current,
       LATEX_PASTE_MARKER,
-      state.selection.empty ? state.selection.from : null,
     );
     const edit = latexExactPasteEdit(
       pasted.bytes,

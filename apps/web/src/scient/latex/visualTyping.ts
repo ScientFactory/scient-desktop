@@ -321,9 +321,23 @@ export function rebindVisualTypingContent(
       if (owner && blockLevel(owner.type) !== blockLevel(node.type)) originalIndex = -1;
     }
     if (originalIndex < 0 && sameOwner) originalIndex = baseline.content?.indexOf(node) ?? -1;
+    let owner = sameOwner ? (baseline.content?.[originalIndex] ?? {}) : {};
+    // Only a second live fragment of the very same range is a new plain item.
+    // A draft omits all labels, including the first fragment's.
+    if (
+      before &&
+      splitOrigins &&
+      originalIndex >= 0 &&
+      splitOrigins.indexOf(originalIndex) < index &&
+      owner.attrs?.sourceMeta?.itemSource !== undefined &&
+      node.attrs?.sourceMeta?.itemSource === undefined
+    ) {
+      const { itemSource: _source, itemLabel: _label, ...meta } = owner.attrs.sourceMeta;
+      owner = { ...owner, attrs: { ...owner.attrs, sourceMeta: meta } };
+    }
     const rebound = rebindVisualTypingContent(
       node,
-      sameOwner ? (baseline.content?.[originalIndex] ?? {}) : {},
+      owner,
       before ? (before.content?.[originalIndex] ?? {}) : undefined,
     );
     if (!rebound) return null;

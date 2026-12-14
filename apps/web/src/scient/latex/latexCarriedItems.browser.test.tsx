@@ -3,15 +3,16 @@ import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
+import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
 
@@ -20,6 +21,7 @@ let latest = "";
 let surface: HTMLElement | null = null;
 
 async function mount(stack: AsyncDisposableStack, initial: string) {
+  let ready = false;
   latest = initial;
   clearVisualDraft(draftKey);
   function Harness() {
@@ -32,6 +34,9 @@ async function mount(stack: AsyncDisposableStack, initial: string) {
         fileRevision="r1"
         source={source}
         disabled={false}
+        onOpenResult={() => {
+          ready = true;
+        }}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
         onEdit={(request) => {
@@ -55,15 +60,11 @@ async function mount(stack: AsyncDisposableStack, initial: string) {
     clearVisualDraft(draftKey);
   });
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
-  const host = () =>
-    container.querySelector(".scient-latex-visual-document") as
-      | (HTMLElement & { editor?: Editor })
-      | null;
-  await expect.poll(() => host()?.editor).toBeTruthy();
-  const editor = host()!.editor!;
-  await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
+  // The DOM appears before the owner has installed its source edit callbacks.
+  const mounted = () => ready && readMountedLatexVisualTestEditor(container);
+  await expect.poll(mounted, { timeout: 15000 }).toBeTruthy();
+  const editor = readMountedLatexVisualTestEditor(container)!;
+  expect(editor.view.dom.hasAttribute("data-latex-loading")).toBe(false);
   return editor;
 }
 
@@ -302,69 +303,23 @@ it("carries an item selected as a node, and deletes whole items with their opene
   await vi.waitFor(() => expect(latest).toBe(exam(questions(""))));
 });
 
-/** Each item in `source`'s body: its opener, and its text up to the next opener or list end. */
-function itemsIn(source: string) {
-  const body = source.slice(Math.max(source.indexOf("\\begin{document}"), 0));
-  const openers = [
-    ...body.matchAll(
-      /\\(?:item|choice|CorrectChoice|question|part)(?:\[[^\]\n]*\])?(?![A-Za-z])/gu,
+/** Independent byte ranges in these fixtures, in source order. Each item is one line. */
+function itemLines(source: string) {
+  return [
+    ...source.matchAll(
+      /^\\(?:item|choice|CorrectChoice|question|part)(?:\[[^\]\n]*\])? [^\n]*\n/gmu,
     ),
-  ];
-  return openers.map((opener, index) => {
-    const start = opener.index + opener[0].length;
-    const next = openers[index + 1]?.index ?? body.length;
-    const end = Math.min(next, body.indexOf("\\end{", start));
-    return { opener: opener[0], text: body.slice(start, end).trim() };
-  });
-}
-
-const PLAIN = new Set(["\\item", "\\choice", "\\question", "\\part"]);
-
-/**
- * What broke the opener invariant: an item not moved lost its opener or text, or an item holds
- * an opener of its own that no item it continues, receives text in, or was carried whole had.
- */
-function openerProblems(
-  original: string,
-  result: string,
-  touched: readonly string[],
-  carried: readonly string[],
-): string[] {
-  const after = itemsIn(result);
-  const left = [...after];
-  const pool = carried.flatMap(itemsIn);
-  const problems: string[] = [];
-  for (const item of itemsIn(original)) {
-    if (touched.includes(item.text)) {
-      pool.push(item);
-      continue;
-    }
-    const at = left.findIndex((other) => other.opener === item.opener && other.text === item.text);
-    if (at >= 0) left.splice(at, 1);
-    // Two plain items of one list join as text does.
-    else if (
-      !PLAIN.has(item.opener) ||
-      !after.some((other) => PLAIN.has(other.opener) && other.text.includes(item.text))
-    )
-      problems.push(`lost ${item.opener} ${item.text}`);
-  }
-  for (const item of left.filter((other) => !PLAIN.has(other.opener))) {
-    const at = pool.findIndex(
-      (other) =>
-        other.opener === item.opener &&
-        (item.text.includes(other.text) ||
-          other.text.endsWith(item.text) ||
-          item.text.startsWith(other.text.slice(0, 1))),
-    );
-    if (at < 0) problems.push(`gained ${item.opener} ${item.text}`);
-    else pool.splice(at, 1);
-  }
-  return problems;
+  ].map((match) => ({
+    from: match.index,
+    body: match.index + match[0].indexOf(" ") + 1,
+    to: match.index + match[0].length,
+  }));
 }
 
 const OPENER_LAYOUTS = [
   {
     kind: "correct choices",
+    indices: [1, 2, 3, 4, 6, 8] as const,
     source: exam(
       "Prose above.\n\n\\begin{questions}\n\\question Pick\n\\begin{choices}\n\\choice Alpha\n" +
         "\\CorrectChoice Beta words\n\\CorrectChoice Gamma words\n\\choice Delta\n\\end{choices}\n" +
@@ -374,6 +329,7 @@ const OPENER_LAYOUTS = [
   },
   {
     kind: "scored questions",
+    indices: [0, 1, 2, 3, 4, 5] as const,
     source: exam(
       "Prose above.\n\n\\begin{questions}\n\\question Alpha\n\\question[5] Beta words\n" +
         "\\question[6] Gamma words\n\\question Delta\n\\end{questions}\n\n" +
@@ -383,6 +339,7 @@ const OPENER_LAYOUTS = [
   },
   {
     kind: "labelled items",
+    indices: [0, 1, 2, 3, 4, 5] as const,
     source: exam(
       "Prose above.\n\n\\begin{itemize}\n\\item Alpha\n\\item[x] Beta words\n\\item Gamma words\n" +
         "\\item Delta\n\\end{itemize}\n\n\\begin{itemize}\n\\item[y] Other\n\\end{itemize}\n\n" +
@@ -406,11 +363,11 @@ const ENDS = [
   },
 ];
 const DESTINATIONS = [
-  { name: "before the first", caret: (e: Editor) => at(e, "Alpha"), item: "Alpha" },
-  { name: "between", caret: (e: Editor) => at(e, "Delta"), item: "Delta" },
-  { name: "after the last", caret: (e: Editor) => at(e, "Delta", 0, true), item: "Delta" },
-  { name: "a list of its kind", caret: (e: Editor) => at(e, "Other"), item: "Other" },
-  { name: "a list of another kind", caret: (e: Editor) => at(e, "Foreign"), item: "Foreign" },
+  { name: "before the first", caret: (e: Editor) => at(e, "Alpha"), item: 0 },
+  { name: "between", caret: (e: Editor) => at(e, "Delta"), item: 3 },
+  { name: "after the last", caret: (e: Editor) => at(e, "Delta", 0, true), item: 3 },
+  { name: "a list of its kind", caret: (e: Editor) => at(e, "Other"), item: 4 },
+  { name: "a list of another kind", caret: (e: Editor) => at(e, "Foreign"), item: 5 },
   { name: "prose above", caret: (e: Editor) => at(e, "Prose above", 0, true), item: null },
   { name: "prose below", caret: (e: Editor) => at(e, "Prose below"), item: null },
 ];
@@ -419,13 +376,14 @@ const OPENER_ROWS = OPENER_LAYOUTS.flatMap((layout) =>
   STARTS.flatMap((start) => ENDS.map((end) => ({ ...layout, ...start, ...end }))),
 );
 
-/** Waits until an edit saved or a notice refused it, then dismisses the notice. */
-async function settled(before: string) {
+async function refused(editor: Editor, source: string) {
   const notice = () => surface?.querySelector(".scient-latex-visual-notice");
-  await vi
-    .waitFor(() => expect(latest !== before || !!notice()).toBe(true), { timeout: 1500 })
-    .catch(() => {});
-  const dismiss = [...(notice()?.querySelectorAll("button") ?? [])].find(
+  await expect.poll(notice).toBeTruthy();
+  expect(latest).toBe(source);
+  expect(
+    editor.state.doc.eq(editor.schema.nodeFromJSON(projectLatexVisualDocument(source).content)),
+  ).toBe(true);
+  const dismiss = [...notice()!.querySelectorAll("button")].find(
     (button) => button.textContent === "Dismiss",
   );
   dismiss?.click();
@@ -434,50 +392,100 @@ async function settled(before: string) {
 
 it.each(OPENER_ROWS)(
   "moves an opener only with its whole item: $kind, from $start to $end",
-  async ({ source, offset, place, takes, whole: ends }) => {
-    const problems: string[] = [];
+  async ({ source, indices, offset, place, takes, whole: ends }) => {
     const whole = offset === 0 && ends;
-    const words = itemsIn(source).filter((item) => /^(?:Beta|Gamma) words$/u.test(item.text));
-    const selected = words.slice(0, takes ? 2 : 1);
+    const lines = itemLines(source);
+    const line = (index: number) => lines[indices[index]!]!;
+    const from = line(1).from;
+    const to = takes ? line(2).to : line(2).from;
+    const bytes = source.slice(from, to);
+    const without = source.slice(0, from) + source.slice(to);
+    const select = (editor: Editor) =>
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.create(editor.state.doc, at(editor, "Beta") + offset, place(editor)),
+        ),
+      );
     for (const operation of ["cut", "copy", "drag"] as const)
-      for (const destination of DESTINATIONS) {
+      for (const dest of DESTINATIONS) {
         await using stack = new AsyncDisposableStack();
         const editor = await mount(stack, source);
-        const select = () =>
-          editor.view.dispatch(
-            editor.state.tr.setSelection(
-              TextSelection.create(editor.state.doc, at(editor, "Beta") + offset, place(editor)),
-            ),
-          );
-        select();
+        select(editor);
+        const label = operation + " " + dest.name;
+        const end = dest.name === "after the last";
+        const target = dest.item === null ? null : line(dest.item);
+        const compatible = target && dest.item !== 5;
         if (operation === "drag") {
-          drag(editor, destination.caret(editor));
-          await settled(source);
+          drag(editor, dest.caret(editor));
+          if (!whole || !compatible) {
+            await refused(editor, source);
+            continue;
+          }
         } else {
           const data = clipboard(editor, operation);
-          await settled(source);
-          const before = latest;
-          editor.commands.setTextSelection(destination.caret(editor));
+          if (whole) {
+            expect(data.getData("application/x-latex")).toBe(bytes);
+            expect(latest, label).toBe(operation === "copy" ? source : without);
+          } else {
+            expect(data.getData("application/x-scient-latex-items")).toBe("");
+            if (operation === "cut") await refused(editor, source);
+            else expect(latest).toBe(source);
+          }
+          editor.commands.setTextSelection(dest.caret(editor));
           clipboard(editor, "paste", data);
-          await settled(before);
-          // Text pastes wherever text goes.
-          if (operation === "copy" && !whole && latest === source)
-            problems.push(`copy, paste ${destination.name}: refused`);
+          if (!whole) {
+            const pos = target
+              ? end
+                ? target.to - 1
+                : target.body
+              : dest.name === "prose above"
+                ? source.indexOf("Prose above.") + 12
+                : source.indexOf("Prose below.");
+            // Only text may be inserted at the destination. Both untouched ranges,
+            // including the destination's opener and its original text, are exact.
+            await expect.poll(() => latest, { message: label }).not.toBe(source);
+            const extra = latest.length - source.length;
+            expect(extra, label).toBeGreaterThan(0);
+            expect(latest.slice(0, pos) + latest.slice(pos + extra), label).toBe(source);
+            const words =
+              source.slice(line(1).body + offset, line(1).to - 1) +
+              (takes
+                ? "\n\n" + source.slice(line(2).body, ends ? line(2).to - 1 : line(2).body + 3)
+                : "");
+            expect(latest.slice(pos, pos + extra).trim(), label).toBe(
+              !takes && end ? words + "\n\n\\par" : words,
+            );
+            continue;
+          }
+          if (!compatible) {
+            await refused(editor, operation === "cut" ? without : source);
+            continue;
+          }
         }
-        const touched = [
-          ...(operation === "copy" ? [] : ["Beta words", ...(takes ? ["Gamma words"] : [])]),
-          ...(destination.item ? [destination.item] : []),
-        ];
-        const carried =
-          operation === "copy" && whole
-            ? [selected.map((item) => `${item.opener} ${item.text}`).join("\n")]
-            : [];
-        for (const problem of openerProblems(source, latest, touched, carried))
-          problems.push(
-            `${operation} ${destination.name}: ${problem}\n  ${JSON.stringify(latest)}`,
-          );
+        const pos = end ? target.to : target.from;
+        const original = operation === "copy" ? source : without;
+        const insert = pos - (operation !== "copy" && pos >= to ? bytes.length : 0);
+        expect(latest, label).toBe(original.slice(0, insert) + bytes + original.slice(insert));
       }
-    expect(problems.join("\n")).toBe("");
+  },
+);
+
+it.each(OPENER_ROWS)(
+  "checks the selected source range on Delete, Backspace and typing: $kind, from $start to $end",
+  async ({ source, indices, offset, place, takes, whole: ends }) => {
+    const lines = itemLines(source);
+    const from = lines[indices[1]]!.from;
+    const to = lines[indices[takes ? 2 : 1]]!.to;
+    for (const action of ["{Delete}", "{Backspace}", "x"]) {
+      await using stack = new AsyncDisposableStack();
+      const editor = await mount(stack, source);
+      editor.commands.setTextSelection({ from: at(editor, "Beta") + offset, to: place(editor) });
+      editor.view.focus();
+      await userEvent.keyboard(action);
+      if (offset === 0 && ends && action !== "x") {
+        expect(latest, action).toBe(source.slice(0, from) + source.slice(to));
+      } else await refused(editor, source);
+    }
   },
 );
 
@@ -493,5 +501,10 @@ it("gives no item an opener from another editor's list", async () => {
   );
   clipboard(editor, "paste", data);
   await vi.waitFor(() => expect(latest).toContain("Yeti"));
-  expect(openerProblems(source, latest, ["Delta"], [])).toEqual([]);
+  const pos = itemLines(source)[4]!.to - 1;
+  const end = pos + latest.length - source.length;
+  expect(latest.slice(0, pos) + latest.slice(end)).toBe(source);
+  expect(latest.slice(pos, end)).not.toMatch(
+    /\\(?:CorrectChoice|question|part|item)|\\choice\s*\[/u,
+  );
 });

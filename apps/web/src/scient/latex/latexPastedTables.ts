@@ -6,7 +6,7 @@ import {
   type Node as ProseMirrorNode,
   type Schema,
 } from "@tiptap/pm/model";
-import { latexPastedLinksHtml, latexPastedSliceWithSpaces } from "./latexClipboard";
+import { latexResolvePastedLinks, latexPastedSliceWithSpaces } from "./latexClipboard";
 import { LATEX_PASTED_BLOCK, latexPastedLink } from "./latexPastedLinks";
 import {
   escapeText,
@@ -52,11 +52,8 @@ export function latexPastedTableSlice(
       table.replaceWith(marker);
     }
     if (tables.length) {
-      const read = new DOMParser().parseFromString(
-        latexPastedLinksHtml(page.body.innerHTML),
-        "text/html",
-      );
-      content = (parser ?? ProseMirrorDOMParser.fromSchema(schema)).parseSlice(read.body).content;
+      latexResolvePastedLinks(page);
+      content = (parser ?? ProseMirrorDOMParser.fromSchema(schema)).parseSlice(page.body).content;
     }
   }
   const read = tables.length > 0;

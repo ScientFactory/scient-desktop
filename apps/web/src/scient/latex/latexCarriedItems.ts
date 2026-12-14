@@ -1,7 +1,7 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { Fragment, Slice, type Node as ProseMirrorNode, type ResolvedPos } from "@tiptap/pm/model";
 import { NodeSelection, type Selection } from "@tiptap/pm/state";
-import { latexExamItemCommand } from "./latexExamLists";
+import { latexItemOpenersKept, latexItemOpener, projectedItems } from "./latexItemOwners";
 import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import type { LatexOwnedSourcePatch, LatexSourceEdit } from "./latexSourceEditPlan";
@@ -17,35 +17,11 @@ export interface LatexCarriedItems {
   readonly opener: string;
 }
 
-interface ListSource {
-  readonly environment: string;
-  readonly items: readonly {
-    readonly from: number;
-    readonly to: number;
-    readonly bodyFrom: number;
-    readonly blocks: LatexVisualDocument["blocks"];
-  }[];
-}
-
 /** Whole items to put in: where the caret or drop is, their bytes and the opener they take. */
 export interface LatexItemsPut {
   readonly position: number;
   readonly bytes: string;
   readonly opener: string;
-}
-
-/** Every item the projection drew, in document order, from the item ranges its lists record. */
-function projectedItems(blocks: LatexVisualDocument["blocks"], base: number): LatexCarriedItems[] {
-  return blocks.flatMap((block) => {
-    const list = ((block.sourceNode ?? block.node).attrs?.sourceMeta ?? null) as ListSource | null;
-    if (!list?.items) return [];
-    const at = base + block.from;
-    const opener = latexExamItemCommand(list.environment) ?? "\\item";
-    return list.items.flatMap((item) => [
-      { from: at + item.from, to: at + item.to, opener },
-      ...projectedItems(item.blocks, at + item.bodyFrom),
-    ]);
-  });
 }
 
 /** Each list item of `doc` by position, with its source range; empty when the two disagree. */
@@ -112,14 +88,6 @@ function itemDepth($position: ResolvedPos): number | null {
   return null;
 }
 
-/** An item's own opener (an `\item[X]` label, points, a title, a mark); null for a plain one. */
-const ownOpener = (item: ProseMirrorNode) => {
-  const { latexExamItem, sourceMeta } = item.attrs;
-  const opening: unknown = latexExamItem?.opening;
-  const label: unknown = sourceMeta?.itemSource;
-  return opening === undefined && label === undefined ? null : JSON.stringify([opening, label]);
-};
-
 /**
  * What a selection copies, cuts or drags: across an item's edge, unless it is whole items, its
  * text, with no item, opener or grading data; otherwise `slice`.
@@ -166,18 +134,18 @@ export function latexCutMovesOpener(selection: Selection): boolean {
   if (depth === null || $to.before(depth) < $from.pos) return false;
   const fromDepth = itemDepth($from);
   const joined = fromDepth === null ? null : $from.node(fromDepth);
-  const opener = ownOpener($to.node(depth));
+  const opener = latexItemOpener($to.node(depth));
   if (!blank($to.doc, $to.start(depth), $to.pos))
     return (
       !!joined &&
       blank($from.doc, $from.start(fromDepth!), $from.pos) &&
-      ownOpener(joined) !== opener
+      latexItemOpener(joined) !== opener
     );
   return (
     !joined ||
     fromDepth !== depth ||
     $from.before(depth - 1) !== $to.before(depth - 1) ||
-    ownOpener(joined) !== null ||
+    latexItemOpener(joined) !== null ||
     opener !== null
   );
 }
@@ -250,25 +218,7 @@ export function latexCarriedItemsEdit(
   const setup = setupSource === source ? result : setupSource;
   const before = projectedItems(projectLatexVisualDocument(source, 0, setupSource).blocks, 0);
   const after = projectedItems(projectLatexVisualDocument(result, 0, setup).blocks, 0);
-  // Offsets after the edit: removed bytes come out; put bytes go in after an item ending at
-  // `place` and before one starting there.
-  const taken = removed ? removed.to - removed.from : 0;
-  const shift = (offset: number, end: boolean) =>
-    offset -
-    (removed && offset >= removed.to ? taken : 0) +
-    (place !== null && (end ? offset > place : offset >= place) ? bytes.length : 0);
-  const kept = before
-    .filter((item) => !removed || item.from < removed.from || item.to > removed.to)
-    .map((item) => `${shift(item.from, false)}:${shift(item.to, true)}`);
-  const read = new Set(after.map((item) => `${item.from}:${item.to}`));
-  if (kept.some((item) => !read.has(item))) return null;
-  const start = place === null ? 0 : place - (removed && place > removed.from ? taken : 0);
-  const put = after.filter((item) => !kept.includes(`${item.from}:${item.to}`));
-  return put.every((item) => item.from >= start && item.to <= start + bytes.length) &&
-    (place === null
-      ? !put.length
-      : put.some((item) => item.from === start) &&
-        put.some((item) => item.to === start + bytes.length))
+  return latexItemOpenersKept({ before, after, removed, place, bytes })
     ? { source, patches }
     : null;
 }

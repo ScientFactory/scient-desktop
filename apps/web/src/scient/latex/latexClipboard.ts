@@ -184,11 +184,16 @@ function latexPastedPackages(bytes: string, setupSource: string): Set<string> {
 /** HTML from another app with each link as the link Insert › Link writes. */
 export function latexPastedLinksHtml(html: string): string {
   const page = new DOMParser().parseFromString(html, "text/html");
+  return latexResolvePastedLinks(page) ? page.body.innerHTML : html;
+}
+
+/** Resolve in the original document, while its head still supplies the clipboard base. */
+export function latexResolvePastedLinks(page: Document): boolean {
   const links = [...page.querySelectorAll("a[href]")].flatMap((link) => {
     const read = latexPastedLink(link);
     return read ? [{ link, read }] : [];
   });
-  if (!links.length) return html;
+
   for (const { link, read } of links) {
     // A link Visual cannot keep is its words; one without words, its name.
     if (!read.node) {
@@ -200,7 +205,7 @@ export function latexPastedLinksHtml(html: string): string {
     for (const [name, value] of Object.entries(read.node.attrs!)) span.setAttribute(name, value);
     link.replaceWith(read.lead, span, read.trail);
   }
-  return page.body.innerHTML;
+  return links.length > 0;
 }
 
 /** `slice` with the spaces its pasted text began or ended with, which parsing HTML drops. */
