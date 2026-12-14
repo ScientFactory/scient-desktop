@@ -40,7 +40,7 @@ import {
   SKIPPED_DIRECTORIES,
   type ResolveIdentifierBatch,
 } from "../references/ReferenceCheck.ts";
-import { createProjectCitationContext, citationScope } from "./documentCitationContext.ts";
+import { createProjectCitationContext, projectCitationScope } from "./documentCitationContext.ts";
 import { citationOccurrences } from "./citationOccurrences.ts";
 import { renameCitationKeyInDocument } from "./citationKeyRename.ts";
 import {
@@ -76,7 +76,7 @@ export interface CitationKeyRenameSkip {
 export interface CitationKeyRenameScan {
   readonly paths: ReadonlyArray<string>;
   readonly latexPaths?: readonly string[];
-  readonly scope?: ReturnType<typeof citationScope>;
+  readonly scope?: Awaited<ReturnType<typeof projectCitationScope>>;
   readonly skipped: ReadonlyArray<CitationKeyRenameSkip>;
 }
 
@@ -86,7 +86,7 @@ export interface CitationKeyRenameScan {
  */
 export async function scanCitationKeyRenameDocuments(
   root: string,
-  mode: "rename" | "read" = "rename",
+  mode: "rename" | "read" | "move" = "rename",
   previousKey?: string,
 ): Promise<CitationKeyRenameScan> {
   const storage = await canonicalizeScientSourceRoot(root);
@@ -134,7 +134,10 @@ export async function scanCitationKeyRenameDocuments(
         )
           continue;
         if (entry.name.startsWith(".")) {
-          skipped.push({ path: relative, reason: "Not searched: a hidden folder." });
+          // A hidden directory is outside the scan. An explicit include into it
+          // is still an unresolved dependency and blocks a move.
+          if (mode !== "move")
+            skipped.push({ path: relative, reason: "Not searched: a hidden folder." });
         } else if (!SKIPPED_DIRECTORIES.has(entry.name)) queue.push(relative);
         continue;
       }
@@ -156,10 +159,10 @@ export async function scanCitationKeyRenameDocuments(
     }
   }
   if (!nodes?.length) return { paths, skipped };
-  const scope = citationScope(nodes);
+  const scope = await projectCitationScope(owner, nodes);
   const latexPaths = paths.filter((path) => documentKind(path) === "latex");
   // Read-only uses filter after matching keys to avoid reading every file twice.
-  if (mode === "read") return { paths, skipped, scope, latexPaths };
+  if (mode !== "rename") return { paths, skipped, scope, latexPaths };
   const context = createProjectCitationContext({ root: owner, latexPaths, works: [] });
   const selected: string[] = [];
   const id = nestedLocation(storage)?.id ?? ".";

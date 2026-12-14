@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads project documents beside the Promise-based Sources store.
 import {
-  libraryDocumentsRoot,
   nestedLocation,
   nestedStorage,
   readNestedLibraries,
@@ -24,7 +23,7 @@ import {
 
 import { citationContext, citationOccurrences } from "./citationOccurrences.ts";
 import {
-  citationScope,
+  projectCitationScope,
   createProjectCitationContext,
   isManagedBibliography,
   type ProjectWork,
@@ -44,6 +43,7 @@ async function findSourceUses(
   root: string,
   sourceIds: ReadonlySet<string>,
   works: ReadonlyArray<ProjectWork>,
+  mode: "read" | "move" = "read",
 ): Promise<ScientSourceUses> {
   const citationKeys = [
     ...new Set(
@@ -64,7 +64,7 @@ async function findSourceUses(
   const storage = await canonicalizeScientSourceRoot(root);
   const loc = nestedLocation(storage);
   const base = loc?.owner ?? storage;
-  const scan = await scanCitationKeyRenameDocuments(storage, "read");
+  const scan = await scanCitationKeyRenameDocuments(storage, mode);
   const project = createProjectCitationContext({
     root: base,
     latexPaths: scan.paths.filter((path) => referenceDocumentKind(path) === "latex"),
@@ -144,6 +144,13 @@ async function findSourceUses(
     }
   }
 
+  if (mode === "move") {
+    const seen = new Set(skipped.map((s) => s.path));
+    for (const problem of await project.unreadLatex()) {
+      if (!seen.has(problem.path)) skipped.push(problem);
+      seen.add(problem.path);
+    }
+  }
   return {
     citationKeys,
     occurrences,
@@ -202,9 +209,19 @@ export async function assertPapersUnused(
 ) {
   const selected = new Set(ids);
   const works = await libraryWorks(root, library);
-  const uses = await findSourceUses(root, selected, works);
+  const uses = await findSourceUses(root, selected, works, "move");
+  if (!uses.complete) {
+    const paths = uses.skipped
+      .slice(0, 3)
+      .map((s) => s.path)
+      .join(", ");
+    throw new Error(
+      "This paper may still be cited. Could not check " +
+        paths +
+        ". Add it to the destination instead.",
+    );
+  }
   if (
-    !uses.complete ||
     uses.occurrences.length ||
     uses.listed.length ||
     new Set(works.filter((w) => selected.has(w.sourceId)).map((w) => w.sourceId)).size !==
@@ -264,7 +281,7 @@ async function resolveCitationKeys(
     );
   }
   const storage = await canonicalizeScientSourceRoot(root);
-  const base = (await libraryDocumentsRoot(storage)) ?? storage;
+  const base = nestedLocation(storage)?.owner ?? storage;
   const scan = kind === "latex" ? await scanCitationKeyRenameDocuments(storage, "read") : null;
   const project = createProjectCitationContext({
     root: base,
@@ -319,11 +336,8 @@ export async function listCitationKeys(input: {
       warning: "Cannot read .scient/library/libraries.json. Only direct project keys were checked.",
     };
   }
-  const linked = loc ? await libraryDocumentsRoot(storage) : null;
-  const path = linked
-    ? NodePath.relative(root, linked).split(NodePath.sep).join("/") + "/" + input.path
-    : input.path.trim();
-  const scope = citationScope(nodes);
+  const path = input.path.trim();
+  const scope = await projectCitationScope(root, nodes);
   return resolveCitationKeys(root, path, input.keys, [], async (paths) =>
     (
       await Promise.all(

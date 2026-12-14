@@ -290,15 +290,10 @@ export async function linkedLibraryFolder(base: string, node: NestedLibrary) {
   return folder;
 }
 
-export async function libraryDocumentsRoot(
-  root: string,
-  purpose: "citations" | "export" = "citations",
-) {
+export async function libraryDocumentsRoot(root: string) {
   const loc = nestedLocation(root);
   if (!loc) return root;
   const node = (await readNestedLibraries(loc.owner)).find((n) => n.id === loc.id);
   if (!node) throw new Error("Library no longer exists.");
-  return node.folder && (node.bibliography || purpose === "export")
-    ? linkedLibraryFolder(loc.owner, node)
-    : null;
+  return node.folder && node.bibliography ? linkedLibraryFolder(loc.owner, node) : null;
 }

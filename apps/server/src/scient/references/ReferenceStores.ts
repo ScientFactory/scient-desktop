@@ -1,7 +1,10 @@
 import { listScientProjectPinnedWorks } from "@scientfactory/scient-sources/project-pins";
 
 import { nestedStorage, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
-import { citationScope, createProjectCitationContext } from "../sources/documentCitationContext.ts";
+import {
+  projectCitationScope,
+  createProjectCitationContext,
+} from "../sources/documentCitationContext.ts";
 import { scanCitationKeyRenameDocuments } from "../sources/LibraryCitation.ts";
 import type { ScientSourcesLibraryStore } from "../sources/SourcesBackend.ts";
 
@@ -23,13 +26,15 @@ export function referenceCheckSources(library: ScientSourcesLibraryStore | null)
           (work) => work.record,
         );
       if (!nodes.length) return records(root);
-      const latexPaths =
-        kind === "latex"
-          ? ((await scanCitationKeyRenameDocuments(root, "read")).latexPaths ?? [])
-          : [];
-      const context = createProjectCitationContext({ root, latexPaths, works: [] });
+      const scan = kind === "latex" ? await scanCitationKeyRenameDocuments(root, "read") : null;
+      const scope = scan?.scope ?? (await projectCitationScope(root, nodes));
+      const context = createProjectCitationContext({
+        root,
+        latexPaths: scan?.latexPaths ?? [],
+        works: [],
+      });
       const doc = await context.document(path, kind, text);
-      const ids = citationScope(nodes).owners(path, doc.bibliographyPaths);
+      const ids = scope.owners(path, doc.bibliographyPaths);
       return (await Promise.all([...ids].map((id) => records(nestedStorage(root, id))))).flat();
     },
   };

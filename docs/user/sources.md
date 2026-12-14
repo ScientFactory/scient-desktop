@@ -168,7 +168,9 @@ You can select several destinations. The PDF and personal note stay shared.
 Each library keeps its own citation keys, project notes and reviews. **Undo**
 removes only new memberships that have not changed. **Move instead…** removes
 the original membership after adding the paper to its destination. If the
-paper might still be cited, add it to both lists.
+paper might still be cited, add it to both lists. Scient skips hidden folders
+when checking for citations. If a LaTeX document includes a file that Scient
+cannot check, the move stops and tells you which file to check.
 
 A sublibrary can stand alone or use an existing folder inside the project.
 Enter a path such as `courses/cardiology` and select **Manage bibliography in
@@ -176,8 +178,11 @@ this folder** to keep references there. Each bibliography uses only papers
 filed directly in that library. Browsing all sublibraries leaves the parent
 bibliography alone. A linked folder without its own bibliography uses the
 nearest enclosing managed bibliography. A document that names a different
-bibliography keeps using it, even after you link its folder. The citation style applies to the
-whole project. Changing the linked folder leaves existing files in place.
+bibliography keeps using it, even after you link its folder. If you edit a
+managed bibliography by hand, import the new entries from its library.
+Document and export paths start at the project folder. The citation style
+applies to the whole project. Changing the linked folder leaves existing files
+in place.
 
 Use the pencil beside a library to rename it, change its parent, or link a
 folder. **Convert to project…** turns a linked library without children into

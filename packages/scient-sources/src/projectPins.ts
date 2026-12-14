@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import * as Schema from "effect/Schema";
 
@@ -666,25 +667,37 @@ export async function moveScientProjectPins(input: {
       if (existing.length) {
         if (existing.length !== 1 || (existing[0]?.pin.note ?? null) !== work.projectNote)
           throw new Error("Resolve different destination notes first.");
+        const destination = existing[0]!;
+        if (
+          Object.entries(stored.extra).some(
+            ([k, v]) => !NodeUtil.isDeepStrictEqual(destination.extra[k], v),
+          ) ||
+          Object.entries(stored.workExtra).some(
+            ([k, v]) => !NodeUtil.isDeepStrictEqual(destination.workExtra[k], v),
+          )
+        )
+          throw new Error("The source has additional pin data. Keep both memberships.");
         continue;
       }
       const record = await readScientSourceRecord(library, id);
       if (!record) throw new Error("Source no longer available.");
       // Keep a custom project key unless another pin already owns it here.
-      const pin = newPinFor(
-        { ...record, citationKey: work.citationKey },
-        used,
-        actor,
-        normalizePinNote(work.projectNote),
-      );
+      const pin = {
+        ...stored.pin,
+        sourceId: record.sourceId,
+        citationKey: citationKeyFor({ ...record, citationKey: work.citationKey }, used),
+        work: scientPinWorkFromRecord(record, stored.pin.work),
+      };
       used.add(citationKeyComparisonValue(pin.citationKey));
-      additions.push({ pin, extra: {}, workExtra: {} });
+      additions.push({ ...stored, pin });
     }
     const next = { ...target, pins: [...target.pins, ...additions], text: null };
     if (additions.length) await writePinsDocument(to, target, next.pins);
     let removed = false;
     try {
       await input.sync(to);
+      // Checkpoint the existing note for recovery. Omitting next avoids
+      // recording a clear, even if the final citation check aborts the move.
       for (const { pin } of remove)
         if (pin.note !== undefined) {
           const { next: _keep, ...kept } = noteChange(pin, undefined, actor, undefined);

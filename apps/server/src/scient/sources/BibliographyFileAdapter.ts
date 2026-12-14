@@ -1,9 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This owned Promise-based Sources adapter reads bounded reference files from the project filesystem boundary.
-import {
-  nestedLocation,
-  readNestedLibraries,
-  libraryDocumentsRoot,
-} from "@scientfactory/scient-sources/project-files";
+import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -636,8 +632,7 @@ export async function writeProjectBibliographyFile(input: {
     throw new Error("The export path must be a relative project path.");
   }
   const storage = await canonicalizeScientSourceRoot(input.root);
-  const owner = nestedLocation(storage)?.owner ?? storage;
-  const canonicalRoot = (await libraryDocumentsRoot(storage, "export")) ?? owner;
+  const canonicalRoot = nestedLocation(storage)?.owner ?? storage;
   const normalized = NodePath.posix.normalize(requested);
   if (normalized === ".." || normalized.startsWith("../")) {
     throw new Error("The export path must stay inside the project, outside .scient.");
@@ -648,11 +643,11 @@ export async function writeProjectBibliographyFile(input: {
   const directory = await NodeFSP.realpath(NodePath.dirname(target));
   const finalPath = NodePath.join(directory, NodePath.basename(target));
   if (MANAGED_BIBLIOGRAPHY_PATHS.has(NodePath.basename(finalPath).toLowerCase())) {
-    for (const library of await readNestedLibraries(owner)) {
+    for (const library of await readNestedLibraries(canonicalRoot)) {
       if (
         library.folder &&
         library.bibliography &&
-        NodePath.join(owner, library.folder).normalize().toLowerCase() ===
+        NodePath.join(canonicalRoot, library.folder).normalize().toLowerCase() ===
           directory.normalize().toLowerCase()
       )
         throw new Error("This bibliography is managed by a sublibrary.");

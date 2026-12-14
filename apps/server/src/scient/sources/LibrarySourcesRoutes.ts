@@ -344,7 +344,8 @@ export async function libraryOverview(
                 ACTOR,
                 recordsById,
               ).catch(() => {
-                const name = node.id === "." ? "the project Library" : node.name;
+                if (!branch.has(node.id)) return [];
+                const name = node.name;
                 issues.push({
                   path: node.name,
                   message: "Could not read " + name + ". Its papers are excluded.",

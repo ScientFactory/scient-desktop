@@ -41,21 +41,36 @@ export function isManagedBibliography(path: string): boolean {
   return MANAGED_FILES.has(path.toLowerCase());
 }
 
+/** Probe the existing metadata directory without writing a file. Volume rules
+ * can differ from the host OS defaults, including on external drives. */
+export async function projectCitationScope(root: string, nodes: readonly NestedLibrary[]) {
+  if (!nodes.length) return citationScope(nodes, false);
+  const [actual, alternate] = await Promise.all(
+    [".scient", ".SCIENT"].map((name) =>
+      NodeFSP.lstat(NodePath.join(root, name), { bigint: true }).catch(() => null),
+    ),
+  );
+  return citationScope(
+    nodes,
+    !!actual && !!alternate && actual.dev === alternate.dev && actual.ino === alternate.ino,
+  );
+}
+
 /** Explicit bibliography paths (including those inherited from LaTeX roots) take
  * precedence over the folder default. All paths here are relative to the owner. */
-export function citationScope(nodes: readonly NestedLibrary[]) {
+export function citationScope(nodes: readonly NestedLibrary[], insensitive: boolean) {
+  const key = (path: string) => (insensitive ? path.normalize().toLowerCase() : path);
   const folders = new Map<string, string>([[".", "."]]);
   for (const node of nodes)
-    if (node.bibliography && node.folder)
-      folders.set(node.folder.normalize().toLowerCase(), node.id);
+    if (node.bibliography && node.folder) folders.set(key(node.folder), node.id);
   const managed = (path: string) =>
-    isManagedBibliography(NodePath.posix.basename(path))
-      ? folders.get(NodePath.posix.dirname(path).normalize().toLowerCase())
+    MANAGED_FILES.has(key(NodePath.posix.basename(path)))
+      ? folders.get(key(NodePath.posix.dirname(path)))
       : undefined;
   const owners = (path: string, bibliographies: readonly string[]) => {
     const explicit = new Set(bibliographies.flatMap((bib) => managed(bib) ?? []));
     if (explicit.size) return explicit;
-    let folder = NodePath.posix.dirname(path).normalize().toLowerCase();
+    let folder = key(NodePath.posix.dirname(path));
     while (folder !== "." && !folders.has(folder)) {
       const parent = NodePath.posix.dirname(folder);
       if (parent === folder) break;
@@ -473,7 +488,13 @@ export function createProjectCitationContext(input: {
             directory = join(rootDirectory, include.directory ?? "");
           }
           const found = target(directory, include.name);
-          if (!found) continue;
+          if (!found) {
+            unread.push({
+              path: join(directory, include.name),
+              reason: "The included LaTeX file could not be checked.",
+            });
+            continue;
+          }
           queue.push({
             path: found,
             base: include.command === "subfile" ? directoryOf(found) : directory,
