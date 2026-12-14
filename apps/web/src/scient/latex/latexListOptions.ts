@@ -263,8 +263,8 @@ const listLengths = new Set([
 ]);
 
 /**
- * Setup written before a list's first `\item`: list lengths and list counter commands, which
- * print nothing. The spacing it gives the items that follow; null when it holds anything else.
+ * Setup written before a list's first `\item`: list lengths, list counter commands and exam answer
+ * switches, which print nothing. The spacing it gives the items that follow; null when it holds anything else.
  * Its bytes stay as written; the counter is read with the items (`latexListCounters.ts`).
  */
 export function latexListLead(source: string): { layout: Record<string, string> } | null {
@@ -289,7 +289,9 @@ export function latexListLead(source: string): { layout: Record<string, string> 
       /^\\(?:setcounter|addtocounter)\s*\{\s*([A-Za-z]+)\s*\}\s*\{(?:[^{}]|\{[^{}]*\})*\}|^\\(?:ref)?stepcounter\s*\{\s*([A-Za-z]+)\s*\}/u.exec(
         rest,
       );
-    const match = space ?? set ?? direct ?? count;
+    // The exam class's answer switch prints nothing; the answer scan reads it in place.
+    const answers = /^\\(?:no)?printanswers(?![A-Za-z@])/u.exec(rest);
+    const match = space ?? set ?? direct ?? count ?? answers;
     if (!match) return null;
     if (set && !length(set[2] ?? set[3]!, set[4]!, set[1] === "setlength")) return null;
     if (!set && direct && !length(direct[1]!, direct[2]!, true)) return null;

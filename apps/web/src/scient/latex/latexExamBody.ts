@@ -62,6 +62,13 @@ export function latexExamBodySettings<
       return node;
     }
     let next = node;
+    // Items share their list's group; every other environment is a group of its own.
+    const group = node.type !== "listItem" && node.attrs?.environment !== "sourceColumns";
+    const before = state;
+    // What stands before a list's first item runs in the list's group, before that item.
+    const lead = node.attrs?.latexListLead;
+    if (typeof lead === "string")
+      state = latexExamSettingsAfter(maskLatexSource(lead, { literals: true }), state, own);
     const list = node.attrs?.latexExamList as LatexExamListPresentation | undefined;
     // The list draws what holds where it opens; an item after a change draws what holds at
     // its own opener, as the class reads it there.
@@ -89,9 +96,6 @@ export function latexExamBodySettings<
       if (read && read !== "refused" && read.item?.points !== item.points)
         next = withAttribute(next, "latexExamItem", { ...item, points: read.item?.points });
     }
-    // Items share their list's group; every other environment is a group of its own.
-    const group = node.type !== "listItem" && node.attrs?.environment !== "sourceColumns";
-    const before = state;
     const content = node.content!.map((child) => {
       if (list && opened && child.type === "listItem") {
         const here = shown(list.kind, state);

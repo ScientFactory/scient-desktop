@@ -746,3 +746,67 @@ it.each([1, 2, 3, 4])(
     expect(getComputedStyle(item, "::marker").content).toBe('""');
   },
 );
+
+it.each(
+  [
+    ["questions", "\\ifprintanswers\\question[5] Hidden\\fi", "\\question", "exam"],
+    ["enumerate", "\\iftrue\\item Hidden\\fi", "\\item", "article"],
+    ["itemize", "\\iftrue\\item Hidden\\fi", "\\item", "article"],
+  ].flatMap(([kind, lead, opener, documentClass]) =>
+    ["Alpha", "Beta", "Gamma"].map(
+      (word) => [kind!, lead!, word, opener!, documentClass!] as const,
+    ),
+  ),
+)(
+  "writes %s's lead %s once when Backspace lifts %s",
+  async (kind, lead, word, opener, documentClass) => {
+    await using stack = new AsyncDisposableStack();
+    const document = (body: string) =>
+      `\\documentclass{${documentClass}}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    const editor = await mount(
+      stack,
+      document(
+        `\\begin{${kind}}\n${lead}\n${opener} Alpha\n${opener} Beta\n${opener} Gamma\n\\end{${kind}}`,
+      ),
+    );
+    select(editor, position(editor, word, true));
+    await userEvent.keyboard("{Backspace}");
+    // The word is its own paragraph now, and the lead stands once, on the first list.
+    await vi.waitFor(() => expect(latest).not.toContain(`${opener} ${word}`));
+    expect(latest).toMatch(new RegExp(`\\n${word}\\n`, "u"));
+    expect(latest.split(lead)).toHaveLength(2);
+    expect(latest).toContain(`\\begin{${kind}}\n${lead}\n`);
+    expect(latest.indexOf(lead)).toBeLessThan(latest.indexOf(`\\end{${kind}}`));
+  },
+);
+
+it.each([
+  [
+    "before the first question",
+    "\\printanswers\n",
+    "\\iftrue\\noprintanswers\\fi\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "400",
+  ],
+  [
+    "before the first choice",
+    "\\printanswers\n",
+    "\\question Q\n\\begin{choices}\n\\iftrue\\noprintanswers\\fi\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "400",
+  ],
+  [
+    "proved, before the first choice",
+    "\\printanswers\n",
+    "\\question Q\n\\begin{choices}\n\\noprintanswers\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "400",
+  ],
+  [
+    "proved, turning answers on before the first choice",
+    "",
+    "\\question Q\n\\begin{choices}\n\\printanswers\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "700",
+  ],
+])("reads an answer switch in a list's lead %s", async (_case, preamble, body, weight) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, examWith(preamble, body));
+  await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
+});

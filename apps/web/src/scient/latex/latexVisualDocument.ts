@@ -214,7 +214,6 @@ import {
   latexCounterChange,
   latexCounterChangeThen,
   latexCounterStepStyle,
-  latexHasCounterCommand,
   latexListPresentation,
   latexEnumerateCounter,
   withinLatexEnumerate,
@@ -2435,7 +2434,7 @@ function parseList(
       ...(options.resume ? { resume: true } : {}),
       ...(options.start !== 1 ? { start: options.start } : {}),
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
-      ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
+      ...(lead.trim() ? { latexListLead: lead } : {}),
       ...(leadParts.pieces.length ? { latexListLeadPieces: leadParts.pieces } : {}),
       // A counter value Visual cannot read leaves the list's numbers out, and so does resuming a
       // list Visual does not read here: its start is not proved.
@@ -12424,9 +12423,9 @@ function serializeLosslessList(
           : meta.raw.slice(0, nameEnd) + options + meta.raw.slice(nameEnd, meta.bodyFrom);
   const first = meta.items[0];
   const lead = first ? meta.raw.slice(meta.bodyFrom, first.from) : eol;
-  // A list split off below the one that keeps the counter commands before the first item
-  // starts without them.
-  let leading = node.attrs?.latexListLead === null && latexHasCounterCommand(lead) ? eol : lead;
+  // What stands before the first item is written once: a list split off below the one that
+  // keeps it has no lead of its own.
+  let leading = node.attrs?.latexListLead == null && lead.trim() ? eol : lead;
   if (examStart !== 1) {
     if (leading.trim()) return null;
     const counter = latexExamListCounter(meta.environment as LatexExamListKind).name;

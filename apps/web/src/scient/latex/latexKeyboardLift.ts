@@ -1,7 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { latexBlockUnwrapPlan, type LatexBlockSource } from "./latexBlockConversion";
-import { latexHasCounterCommand } from "./latexListCounters";
 import { latexAutomaticItems, latexListStart } from "./latexListNumbering";
 import {
   latexVisualNodeSignature,
@@ -97,13 +96,13 @@ export function latexContinuedNumbering(
       latexVisualNodeSignature(node) !== latexVisualNodeSignature(after[position] ?? {}),
   );
   const list = before[index];
-  if (list?.type !== "orderedList") return next;
+  if (list?.type !== "orderedList" && list?.type !== "bulletList") return next;
   const items = list.content ?? [];
   const tail = after.length - before.length + index;
   const rest = after[tail];
   const lifted = after.slice(index, tail);
-  const head = lifted[0]?.type === "orderedList" ? (lifted[0].content?.length ?? 0) : 0;
-  const last = items.length - (rest?.type === "orderedList" ? (rest.content?.length ?? 0) : 0);
+  const head = lifted[0]?.type === list.type ? (lifted[0].content?.length ?? 0) : 0;
+  const last = items.length - (rest?.type === list.type ? (rest.content?.length ?? 0) : 0);
   const expected = [
     ...(head > 0 ? [{ ...list, content: items.slice(0, head) }] : []),
     ...items.slice(head, last).flatMap((item) => item.content ?? []),
@@ -118,15 +117,13 @@ export function latexContinuedNumbering(
     after.slice(tail + 1).length !== before.slice(index + 1).length
   )
     return next;
-  // Counter commands before the first item stay with the list that keeps that item, or with
-  // the list that remains when that item is lifted.
-  const lead =
-    head > 0 && latexHasCounterCommand(String(rest!.attrs?.latexListLead ?? ""))
-      ? { latexListLead: null }
-      : {};
+  // What stands before the first item (counter commands, a conditional, a switch) stays once,
+  // with the first list that remains: the one before the lifted item when there is one.
+  const lead = head > 0 && rest!.attrs?.latexListLead != null ? { latexListLead: null } : {};
   // After a counter command, or with numbers already withheld, the later items' start is not
-  // proved: no start is written for them.
+  // proved: no start is written for them. An itemize list has none.
   if (
+    list.type === "bulletList" ||
     list.attrs?.latexListNumbers === "unknown" ||
     items
       .slice(0, last + 1)
