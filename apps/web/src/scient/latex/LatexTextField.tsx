@@ -161,15 +161,23 @@ export function LatexTextField({
     )
       return;
     // Only a known range is published; without one the change carries no edit.
-    const field = commitOn === "blur" ? id : undefined;
+    const fieldId = commitOn === "blur" ? id : undefined;
     const change = () =>
       entry.kept
-        ? publish.current(entry.text, field, entry.kept)
-        : field === undefined
+        ? publish.current(entry.text, fieldId, entry.kept)
+        : fieldId === undefined
           ? publish.current(entry.text)
-          : publish.current(entry.text, field);
-    if (commit) commit(change);
-    else change();
+          : publish.current(entry.text, fieldId);
+    if (!commit || commit(change)) return;
+    // A refused edit is not kept on screen: the field shows what the source holds.
+    publication.cancel();
+    cancelJournal.current?.();
+    cancelJournal.current = null;
+    pending.current = null;
+    run.current = null;
+    reportDraft(id, false);
+    journal.clear(entry.key);
+    setDraft(owner.current.value);
   };
   const schedule = () => {
     if (commitOn === "idle") publication.schedule(publishPending);

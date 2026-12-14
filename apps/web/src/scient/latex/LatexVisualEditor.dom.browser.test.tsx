@@ -1514,6 +1514,29 @@ describe("writing editor source transactions", () => {
     expect(block.querySelector("textarea[aria-label='Document author']")).toBeNull();
   });
 
+  // Round 7, decision 3: a refused edit does not stay on screen as a draft.
+  it("shows the source again when a title field's edit is refused", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    let finish: (() => boolean) | null = null;
+    await mount(_fixture, "\\maketitle\nBody.", "\\title{Plain}\n", null, (value) => {
+      finish = value;
+    });
+    const original = current;
+    refuseResult = () => true;
+    const title = _fixture.container.querySelector<HTMLTextAreaElement>(
+      ".scient-latex-title-preview textarea[aria-label='Document title']",
+    )!;
+    await fieldInput(title, 5, 5, "X");
+    await advance();
+    await advance();
+    expect(current).toBe(original);
+    expect(title.value).toBe("Plain");
+    expect(title.hasAttribute("data-local-draft")).toBe(false);
+    expect(finish!()).toBe(true);
+  });
+
   it("edits the LNCS names beside their institute marks", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
