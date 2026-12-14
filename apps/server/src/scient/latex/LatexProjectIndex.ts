@@ -12,6 +12,8 @@ import type {
   ScientLatexRootEvidenceKind,
 } from "@t3tools/contracts";
 
+import { latexOpensConditional } from "@scientfactory/scient-document/latex";
+
 import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
 
 const MAX_INDEX_FILES = 2_000;
@@ -179,17 +181,40 @@ export function parseLatexDependencyDirectives(source: string): {
   for (let index = 0; index < visible.length; index++)
     if (visible[index] === "\n") lineStarts.push(index + 1);
   const sourceLines = source.split(/\r?\n/u);
-  // Conditions open before an offset: any `\if…` but `\iff`, the flag `\newif` names excepted.
-  const conditionals = [...visible.matchAll(/\\(newif|iff|if[A-Za-z@]*|fi)(?![A-Za-z@])/gu)];
+  const sourceStarts = [0];
+  for (let index = 0; index < source.length; index++)
+    if (source[index] === "\n") sourceStarts.push(index + 1);
+  /** The source offset of a visible one standing before any comment on its line. */
+  const sourceOffset = (offset: number) => {
+    let low = 0;
+    for (let high = lineStarts.length - 1; low < high;) {
+      const middle = (low + high + 1) >> 1;
+      if (lineStarts[middle]! <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return sourceStarts[low]! + offset - lineStarts[low]!;
+  };
+  // Conditions open before an offset: any `\if…` but `\iff` and an argument test before its
+  // arguments, as the web readers decide, the flag `\newif` names excepted.
+  const conditionals = [...visible.matchAll(/\\(newif|if[A-Za-z@]*|fi)(?![A-Za-z@])/gu)];
   let conditional = 0;
   let depth = 0;
   let line = 0;
   const openAt = (offset: number) => {
     for (; conditional < conditionals.length && conditionals[conditional]!.index < offset;) {
-      const name = conditionals[conditional++]![1]!;
+      const match = conditionals[conditional++]!;
+      const name = match[1]!;
       if (name === "newif") conditional++;
       else if (name === "fi") depth = Math.max(0, depth - 1);
-      else if (name !== "iff") depth++;
+      else if (
+        latexOpensConditional(
+          name,
+          source,
+          sourceOffset(match.index + match[0].length),
+          () => source,
+        )
+      )
+        depth++;
     }
     return depth > 0;
   };

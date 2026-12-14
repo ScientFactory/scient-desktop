@@ -89,6 +89,22 @@ describe("parseLatexDependencyDirectives", () => {
     expect([...parsed.incompleteReasons]).toEqual([]);
   });
 
+  it("reads an argument test before its arguments as no condition, as the web readers do", () => {
+    // The re-check's probe, and the same test with a comment line before its arguments.
+    for (const test of ["\\ifthenelse{1=1}{}{}", "\\ifthenelse\n% comment\n{1=1}{}{}"]) {
+      const parsed = parseLatexDependencyDirectives(`${test}\n\\input ../Ch\n`);
+      expect(parsed.directives).toEqual([
+        { command: "input", directory: null, target: "../Ch", primitive: true },
+      ]);
+      expect([...parsed.incompleteReasons]).toEqual([]);
+    }
+    // Declared as a flag, or before a blank line, it is a condition.
+    for (const test of ["\\newif\\ifthenelse\n\\ifthenelse{1=1}", "\\ifthenelse\n\n{1=1}{}{}"])
+      expect([
+        ...parseLatexDependencyDirectives(`${test}\n\\input ../Ch\n`).incompleteReasons,
+      ]).toContain("dynamic-input");
+  });
+
   it("marks unsupported import-package inclusion commands incomplete", () => {
     const parsed = parseLatexDependencyDirectives(String.raw`\inputfrom{chapters}{results}`);
     expect(parsed.directives).toEqual([]);
