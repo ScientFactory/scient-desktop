@@ -95,11 +95,22 @@ export interface WorkspaceFolderPickerTarget {
   readonly mode: "directory" | "project-directory";
 }
 
+// SCIENT-FORK:START — direct entries share the normal project picker and draft destination.
+export type ProjectStartAction =
+  | "create"
+  | "open"
+  | { readonly source: AddProjectRemoteSource }
+  | { readonly promote: ScopedThreadRef; readonly name: string }
+  | { readonly zipPath: string; readonly name: string }
+  | { readonly driveRoot: string };
+// SCIENT-FORK:END
+
 export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
       readonly kind: "add-project";
+      readonly projectAction?: ProjectStartAction;
       /** The draft a project is being picked for; one with user content moves to it. */
       readonly draftId?: DraftId;
     }
@@ -128,7 +139,11 @@ export type CommandPaletteUiAction =
       readonly query: string;
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     }
-  | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
+  | {
+      readonly _tag: "OpenAddProject";
+      readonly projectAction?: ProjectStartAction;
+      readonly draftId?: DraftId;
+    }
   | { readonly _tag: "OpenNewThreadIn" }
   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
@@ -191,6 +206,7 @@ export function reduceCommandPaletteUiState(
     case "OpenAddProject":
       return openWithIntent({
         kind: "add-project",
+        ...(action.projectAction ? { projectAction: action.projectAction } : {}),
         ...(action.draftId ? { draftId: action.draftId } : {}),
       });
     case "OpenWorkspaceFolder":
@@ -300,7 +316,18 @@ export function buildNewThreadProjectGroups(
   ];
 }
 
+// SCIENT-FORK: preserve creation options while browsing an existing folder.
+export interface NewProjectFlow {
+  readonly promote?: ScopedThreadRef;
+  readonly zipPath?: string;
+  readonly environmentId: EnvironmentId;
+  readonly sourcesEnvironmentId: EnvironmentId | null;
+  readonly parentDirectory?: string;
+  readonly startingPoint?: "blank" | "study" | "research";
+}
+
 export interface CommandPaletteView {
+  readonly returnToNewProject?: NewProjectFlow;
   readonly addonIcon: ReactNode;
   readonly groups: ReadonlyArray<CommandPaletteGroup>;
   readonly initialQuery?: string;

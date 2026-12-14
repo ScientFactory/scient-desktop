@@ -376,6 +376,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ...(position === undefined ? {} : { position }),
       ...(source === undefined ? {} : { source }),
     }),
+  pickProjectZip: () => ipcRenderer.invoke(IpcChannels.PICK_PROJECT_ZIP),
+  localDriveFolder: () => ipcRenderer.invoke(IpcChannels.LOCAL_DRIVE_FOLDER),
   receiveProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>

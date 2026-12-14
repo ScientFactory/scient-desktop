@@ -71,6 +71,14 @@ import { readCarriedModelSelection } from "../scient/newThread/carriedModelSelec
 import { forgetSectionForNewThread } from "../scient/sections/pendingNewThreadSections";
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — distinguish the Home landing from an explicit new thread in the same project.
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    scientHomeDraft?: string;
+  }
+}
+// SCIENT-FORK:END
+
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
 
@@ -130,6 +138,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       carryComposerContent?: boolean;
       /** The index route is the only best-effort automatic navigation. */
       navigationKind?: "automatic";
+      showStartCards?: boolean;
       /** A caller may claim ownership before its own asynchronous preparation. */
       navigationIntent?: NewThreadNavigationIntent;
       /** Close the initiating surface once preparation is done, before navigation waits. */
@@ -451,6 +460,9 @@ export function createNewThreadHandler(router: AnyRouter) {
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: emptyStoredDraftThread.draftId },
+          ...(options?.navigationKind === "automatic" && !options.showStartCards
+            ? { state: { scientHomeDraft: emptyStoredDraftThread.draftId } }
+            : {}),
           replace: options?.replace ?? false,
         });
         return opened;
@@ -525,6 +537,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
+        ...(options?.navigationKind === "automatic" && !options.showStartCards
+          ? { state: { scientHomeDraft: draftId } }
+          : {}),
         replace: options?.replace ?? false,
       });
       return { draftId, threadId };

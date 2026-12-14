@@ -43,6 +43,8 @@ interface WorkspaceInteraction {
 
 /** Scient members of the desktop bridge; ipc.ts's DesktopBridge extends this interface. */
 export interface ScientDesktopBridge {
+  pickProjectZip?: () => Promise<string | null>;
+  localDriveFolder?: () => Promise<string | null>;
   /** Local restart measurement; absent when no matching update restart is pending. */
   getRestartReadinessToken?: () => Promise<{
     readonly attemptId: string;

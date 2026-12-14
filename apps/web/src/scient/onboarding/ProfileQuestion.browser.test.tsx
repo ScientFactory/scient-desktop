@@ -1,38 +1,36 @@
 import "../../index.css";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { GettingStartedPreferencesStep } from "./ScientGettingStartedView";
 import { useScientOnboardingStorage } from "./storage";
-import { SCIENT_PERSONALIZATION_STORAGE_KEY, type ScientField, type ScientRole } from "./model";
+import { SCIENT_PERSONALIZATION_STORAGE_KEY, profileChoices, type ScientWorkKind } from "./model";
 
 function ProfileQuestion() {
   const { profile, saveProfile, skipProfileQuestion } = useScientOnboardingStorage();
-  const [field, setField] = useState<ScientField | undefined>(profile.field);
-  const [role, setRole] = useState<ScientRole | undefined>(profile.role);
+  const [fields, setFields] = useState(() => profileChoices(profile).fields);
+  const [roles, setRoles] = useState(() => profileChoices(profile).roles);
+  const [workKinds, setKinds] = useState<ReadonlyArray<ScientWorkKind>>(profile.workKinds);
   if (profile.askedAt !== undefined) return <p>Question finished</p>;
   return (
     <>
       <GettingStartedPreferencesStep
-        workKinds={profile.workKinds}
+        workKinds={workKinds}
         otherSelected={false}
         otherWork=""
-        field={field}
-        role={role}
-        onFieldChange={setField}
-        onRoleChange={setRole}
-        onToggleWorkKind={() => {}}
+        fields={fields}
+        roles={roles}
+        onFieldsChange={setFields}
+        onRolesChange={setRoles}
+        onToggleWorkKind={(kind) =>
+          setKinds((current) =>
+            current.includes(kind) ? current.filter((k) => k !== kind) : [...current, kind],
+          )
+        }
         onOtherSelectedChange={() => {}}
         onOtherWorkChange={() => {}}
-        onContinue={() =>
-          saveProfile({
-            workKinds: profile.workKinds,
-            fieldOrTopic: "",
-            ...(field === undefined ? {} : { field }),
-            ...(role === undefined ? {} : { role }),
-          })
-        }
+        onContinue={() => saveProfile({ workKinds, fields, roles, fieldOrTopic: "" })}
       />
       <button onClick={skipProfileQuestion}>Skip question</button>
     </>
@@ -64,8 +62,20 @@ it("saves optional field and role for an older profile and keeps the question fi
     await using screen = await render(<ProfileQuestion />);
     await screen.getByRole("combobox", { name: "Your field" }).click();
     await page.getByRole("option", { name: "Medicine & health" }).click();
+    await page.getByRole("option", { name: "Biology & life sciences" }).click();
+    await expect
+      .element(page.getByRole("option", { name: "Medicine & health" }))
+      .toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Escape}");
     await screen.getByRole("combobox", { name: "Your role" }).click();
     await page.getByRole("option", { name: "Postdoc" }).click();
+    await page.getByRole("option", { name: "Industry" }).click();
+    await page.getByRole("option", { name: "Student", exact: true }).click();
+    await page.getByRole("option", { name: "Industry" }).click();
+    await userEvent.keyboard("{Escape}");
+    for (const name of ["General work", "Clinical medicine", "Legal work"]) {
+      await screen.getByRole("checkbox", { name }).click();
+    }
     const directory = import.meta.env.VITE_SCIENT_ONBOARDING_SCREENSHOTS;
     if (directory) {
       await page.viewport(390, 780);
@@ -82,8 +92,8 @@ it("saves optional field and role for an older profile and keeps the question fi
   await using reloaded = await render(<ProfileQuestion />);
   await expect.element(reloaded.getByText("Question finished")).toBeVisible();
   expect(JSON.parse(localStorage.getItem(SCIENT_PERSONALIZATION_STORAGE_KEY)!)).toMatchObject({
-    field: "medicine",
-    role: "postdoc",
-    workKinds: ["scientific"],
+    fields: ["medicine", "biology"],
+    roles: ["postdoc", "student"],
+    workKinds: ["scientific", "general", "clinical", "legal"],
   });
 });

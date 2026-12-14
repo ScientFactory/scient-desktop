@@ -80,18 +80,28 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
+  const openScratchDraft = async (environmentId: EnvironmentId) => {
     const project = await openScratchProject(environmentId);
     if (project) {
-      await input
+      return input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id))
         .catch((error: unknown) =>
           reportScratchFailure(m(msg("Could not start without a project")), error),
         );
     }
+    return null;
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  const startScratchThread = async (id: EnvironmentId) => {
+    await openScratchDraft(id);
+  };
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    openScratchProject,
+    startScratchThread,
+    openScratchDraft,
+  };
 }
 
 export function useScratchProject() {

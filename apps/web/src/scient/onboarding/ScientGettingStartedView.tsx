@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { msg, type Msg, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, LanguagesIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, LanguagesIcon, PlusIcon } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { LanguageSelect } from "../../components/settings/LanguageSelect";
@@ -91,7 +91,7 @@ export function ScientGettingStartedShell(props: {
                           className={
                             current
                               ? "border-b border-primary/70 pb-1 font-medium text-foreground"
-                              : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors"
+                              : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors max-[460px]:sr-only"
                           }
                         >
                           <span className="me-1 tabular-nums">{index + 1}</span>
@@ -304,6 +304,9 @@ const WORK_KIND_LABELS: ReadonlyArray<{
   { value: "scientific", label: msg("Research & science") },
   { value: "code", label: msg("Coding & development") },
   { value: "academic", label: msg("Academic work") },
+  { value: "general", label: msg("General work") },
+  { value: "clinical", label: msg("Clinical medicine") },
+  { value: "legal", label: msg("Legal work") },
 ];
 
 const capitalizeInitialLowercase = (value: string) =>
@@ -313,10 +316,10 @@ export function GettingStartedPreferencesStep(props: {
   readonly workKinds: ReadonlyArray<ScientWorkKind>;
   readonly otherSelected: boolean;
   readonly otherWork: string;
-  readonly field: ScientField | undefined;
-  readonly role: ScientRole | undefined;
-  readonly onFieldChange: (field: ScientField) => void;
-  readonly onRoleChange: (role: ScientRole) => void;
+  readonly fields: ReadonlyArray<ScientField>;
+  readonly roles: ReadonlyArray<ScientRole>;
+  readonly onFieldsChange: (fields: ReadonlyArray<ScientField>) => void;
+  readonly onRolesChange: (roles: ReadonlyArray<ScientRole>) => void;
   readonly onToggleWorkKind: (kind: ScientWorkKind) => void;
   readonly onOtherSelectedChange: (selected: boolean) => void;
   readonly onOtherWorkChange: (value: string) => void;
@@ -340,7 +343,23 @@ export function GettingStartedPreferencesStep(props: {
         description={gt`Choose any that fit. You can change this later.`}
         title={gt`How will you use Scient?`}
       />
-      <fieldset className="mt-5 max-w-md">
+      <div className="mx-auto mt-5 grid w-full gap-x-6 gap-y-3 sm:grid-cols-2">
+        <GettingStartedChoice
+          label={gt`Your field`}
+          labels={SCIENT_FIELD_LABELS}
+          onChange={props.onFieldsChange}
+          value={props.fields}
+          values={SCIENT_FIELD_VALUES}
+        />
+        <GettingStartedChoice
+          label={gt`Your role`}
+          labels={SCIENT_ROLE_LABELS}
+          onChange={props.onRolesChange}
+          value={props.roles}
+          values={SCIENT_ROLE_VALUES}
+        />
+      </div>
+      <fieldset className="mt-4 grid min-w-0 gap-x-6 sm:grid-cols-2">
         <legend className="sr-only">
           <T>Kinds of work</T>
         </legend>
@@ -355,17 +374,19 @@ export function GettingStartedPreferencesStep(props: {
                 checked={selected}
                 onCheckedChange={() => props.onToggleWorkKind(option.value)}
               />
-              <span>{messages(option.label)}</span>
+              <span className={selected ? "text-primary dark:text-blue-400" : undefined}>
+                {messages(option.label)}
+              </span>
             </label>
           );
         })}
-        <div className="flex min-h-11 items-center gap-2.5 py-2 text-sm text-foreground">
+        <div className="flex min-h-11 min-w-0 items-center gap-2.5 py-2 text-sm text-foreground sm:col-span-2">
           <label className="flex shrink-0 cursor-pointer items-center gap-2.5">
             <Checkbox
               checked={props.otherSelected}
               onCheckedChange={(checked) => props.onOtherSelectedChange(checked === true)}
             />
-            <span>
+            <span className={props.otherSelected ? "text-primary dark:text-blue-400" : undefined}>
               <T context="another kind of work">Other</T>
             </span>
           </label>
@@ -391,22 +412,6 @@ export function GettingStartedPreferencesStep(props: {
           ) : null}
         </div>
       </fieldset>
-      <div className="mt-5 grid max-w-md gap-3 sm:grid-cols-2">
-        <GettingStartedChoice
-          label={gt`Your field`}
-          labels={SCIENT_FIELD_LABELS}
-          onChange={props.onFieldChange}
-          value={props.field}
-          values={SCIENT_FIELD_VALUES}
-        />
-        <GettingStartedChoice
-          label={gt`Your role`}
-          labels={SCIENT_ROLE_LABELS}
-          onChange={props.onRoleChange}
-          value={props.role}
-          values={SCIENT_ROLE_VALUES}
-        />
-      </div>
       <div className="mt-7 flex justify-end">
         <Button onClick={props.onContinue} size="sm" type="button">
           <T>Continue</T>
@@ -420,8 +425,8 @@ function GettingStartedChoice<Value extends string>(props: {
   readonly label: string;
   readonly values: ReadonlyArray<Value>;
   readonly labels: Readonly<Record<Value, string>>;
-  readonly value: Value | undefined;
-  readonly onChange: (value: Value) => void;
+  readonly value: ReadonlyArray<Value>;
+  readonly onChange: (value: ReadonlyArray<Value>) => void;
 }) {
   const messages = useMessages();
   const labelId = useId();
@@ -430,30 +435,43 @@ function GettingStartedChoice<Value extends string>(props: {
       <span className="text-sm text-foreground" id={labelId}>
         {props.label}
       </span>
-      <Select
-        onValueChange={(next) => {
-          const match = props.values.find((candidate) => candidate === next);
-          if (match !== undefined) props.onChange(match);
-        }}
-        value={props.value ?? null}
-      >
+      <Select<Value, true> multiple onValueChange={props.onChange} value={props.value}>
         <SelectTrigger aria-labelledby={labelId} size="sm">
           <SelectValue>
-            {props.value === undefined ? (
+            {props.value.length === 0 ? (
               <span className="text-muted-foreground">
                 <T context="pick an option">Choose</T>
               </span>
             ) : (
-              messages(props.labels[props.value])
+              <span className="flex min-w-0 items-center gap-1.5 text-primary dark:text-blue-400">
+                <span className="truncate">{messages(props.labels[props.value[0]!])}</span>
+                {props.value.length > 1 ? (
+                  <span dir="ltr" className="shrink-0 tabular-nums">
+                    +{props.value.length - 1}
+                  </span>
+                ) : null}
+              </span>
             )}
           </SelectValue>
         </SelectTrigger>
         <SelectPopup alignItemWithTrigger={false}>
-          {props.values.map((value) => (
-            <SelectItem key={value} value={value}>
-              {messages(props.labels[value])}
-            </SelectItem>
-          ))}
+          {props.values.map((value) => {
+            const checked = props.value.includes(value);
+            return (
+              <SelectItem key={value} value={value}>
+                <span
+                  className={
+                    checked
+                      ? "flex items-center justify-between gap-2 text-primary dark:text-blue-400"
+                      : undefined
+                  }
+                >
+                  {messages(props.labels[value])}
+                  {checked ? <CheckIcon aria-hidden className="size-4 text-current" /> : null}
+                </span>
+              </SelectItem>
+            );
+          })}
         </SelectPopup>
       </Select>
     </div>

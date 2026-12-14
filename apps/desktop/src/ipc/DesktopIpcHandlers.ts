@@ -46,6 +46,11 @@ import {
   appleSpeechTranscribe,
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
+// SCIENT-FORK:START — a local folder picker shortcut, no Drive authorization.
+import { localDriveFolder } from "../scient/localDrive.ts";
+import { LOCAL_DRIVE_FOLDER } from "./channels.ts";
+import * as DriveSchema from "effect/Schema";
+// SCIENT-FORK:END
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -111,6 +116,7 @@ import {
   pickFolder,
   toLocalBackendPath,
   pickProjectFavicon,
+  pickProjectZip,
   pickThemeFiles,
   setTheme,
   syncHtmlFullscreen,
@@ -245,7 +251,18 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setWslOnly);
 
   yield* ipc.handle(pickFolder);
+  // SCIENT-FORK:START — resolve the local Drive mount on demand.
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: LOCAL_DRIVE_FOLDER,
+      payload: DriveSchema.Undefined,
+      result: DriveSchema.NullOr(DriveSchema.String),
+      handler: () => localDriveFolder,
+    }),
+  );
+  // SCIENT-FORK:END
   yield* ipc.handle(toLocalBackendPath);
+  yield* ipc.handle(pickProjectZip);
   yield* ipc.handle(pickProjectFavicon);
   yield* ipc.handle(saveAssetCopy);
   yield* ipc.handle(savePdfBytesCopy);
