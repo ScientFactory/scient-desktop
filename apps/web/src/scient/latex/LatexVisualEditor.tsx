@@ -12,7 +12,6 @@ import {
   latexExactPasteEdit,
   latexMathClipboardSource,
   latexMathNodeSource,
-  latexPastedLinksHtml,
   latexPastedSliceWithSpaces,
   latexSelectedBlocksSource,
   latexSelectionClipboard,
@@ -456,7 +455,12 @@ import {
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
-import { latexPastedTableSlice } from "./latexPastedTables";
+import {
+  latexAdmittedHtml,
+  latexPastedTables,
+  latexVisualCopyHtml,
+  latexWriteVisualCopy,
+} from "./latexPasteAdmission";
 import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
@@ -8607,11 +8611,17 @@ function LatexVisualEditorReady(
             return true;
           }
           const selection = view.state.selection;
-          if (!(selection instanceof NodeSelection) || !(event instanceof ClipboardEvent))
-            return false;
-          const node = selection.node;
-          const display = node.type.name === "latexDisplayMath";
-          if (!display && node.type.name !== "latexInlineMath") return false;
+          if (!(event instanceof ClipboardEvent)) return false;
+          // Visual's own copy is marked as such; HTML without the mark is another editor's.
+          const copyOwn = (copy: ClipboardEvent) => {
+            if (!copy.clipboardData || !latexWriteVisualCopy(view, copy.clipboardData))
+              return false;
+            copy.preventDefault();
+            return true;
+          };
+          const node = selection instanceof NodeSelection ? selection.node : null;
+          const display = node?.type.name === "latexDisplayMath";
+          if (!node || (!display && node.type.name !== "latexInlineMath")) return copyOwn(event);
           if (!event.clipboardData) return false;
           const source = latexMathNodeSource(node.attrs, display);
           event.clipboardData.setData("text/plain", source);
@@ -8628,9 +8638,15 @@ function LatexVisualEditorReady(
             return true;
           }
           const { selection } = view.state;
-          if (!latexSelectionHoldsProtectedSource(selection.content())) return false;
+          if (latexSelectionHoldsProtectedSource(selection.content())) {
+            event.preventDefault();
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            return true;
+          }
+          if (!(event instanceof ClipboardEvent) || !event.clipboardData) return false;
+          if (!view.editable || !latexWriteVisualCopy(view, event.clipboardData)) return false;
           event.preventDefault();
-          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          view.dispatch(view.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "cut"));
           return true;
         },
         compositionend: () => {
@@ -8647,8 +8663,7 @@ function LatexVisualEditorReady(
         },
       },
       // A link from another app keeps its address.
-      transformPastedHTML: (html) =>
-        html.includes("data-pm-slice") ? html : latexPastedLinksHtml(html),
+      transformPastedHTML: latexAdmittedHtml,
       handlePaste(view, event, slice) {
         if (!view.editable) return false;
         // Whole items go between items of a list of their kind.
@@ -8663,18 +8678,12 @@ function LatexVisualEditorReady(
         // A table goes where Insert › Table puts one, with the text around it; it wins over an
         // image of itself. Another editor's copy of a table is a table too.
         const { $from } = view.state.selection;
-        const tables =
-          (html.includes("data-pm-slice") && !/<table[\s>]/iu.test(html)) ||
-          event.clipboardData?.getData("application/x-latex")
-            ? null
-            : latexPastedTableSlice(
-                html,
-                event.clipboardData?.getData("text/plain") ?? "",
-                view.state.schema,
-                view.someProp("clipboardParser"),
-                $from.parent.type.name === "paragraph" &&
-                  ["doc", "listItem"].includes($from.node(-1).type.name),
-              );
+        const tables = latexPastedTables(
+          view,
+          event.clipboardData,
+          $from.parent.type.name === "paragraph" &&
+            ["doc", "listItem"].includes($from.node(-1).type.name),
+        );
         if (tables === "refused") {
           event.preventDefault();
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
@@ -8708,8 +8717,7 @@ function LatexVisualEditorReady(
         if (!editor) return false;
         // Neither LaTeX nor a copy from Visual: text from elsewhere.
         const plainText =
-          !event.clipboardData?.getData("application/x-latex") &&
-          !event.clipboardData?.getData("text/html").includes("data-pm-slice");
+          !event.clipboardData?.getData("application/x-latex") && !latexVisualCopyHtml(html);
         const pasted = latexMathClipboardSource(source);
         if (!pasted) {
           const blocks = latexClipboardContent(source, currentSetupSource.current, plainText);

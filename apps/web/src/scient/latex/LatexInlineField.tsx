@@ -30,7 +30,7 @@ import { afterEditorPaint } from "./afterEditorPaint";
 import { createLatexFieldJournal } from "./latexFieldJournal";
 import { isSourceOwnedTyping } from "./visualTyping";
 import { LatexStructuredSelection } from "./latexStructuredSelection";
-import { latexFieldPastedHtml, latexFieldPasteHoldsTable } from "./latexInlineFieldPaste";
+import { latexAdmittedHtml, latexPastedTables } from "./latexPasteAdmission";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { useGT } from "gt-react";
 import {
@@ -202,7 +202,7 @@ export function LatexInlineField(props: {
   });
   // A table pasted into a cell or caption is refused, as where no table stands in the document.
   const handleFieldPaste = useStableCallback((view: EditorView, event: ClipboardEvent) => {
-    if (!latexFieldPasteHoldsTable(view, event.clipboardData)) return false;
+    if (latexPastedTables(view, event.clipboardData, false) === null) return false;
     event.preventDefault();
     notice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
     return true;
@@ -298,7 +298,7 @@ export function LatexInlineField(props: {
       },
       handleKeyDown: (view, event) => handleFieldKeyDown(view, event),
       handlePaste: (view, event) => handleFieldPaste(view, event),
-      transformPastedHTML: latexFieldPastedHtml,
+      transformPastedHTML: latexAdmittedHtml,
     },
     onFocus: ({ editor: field }) => handleFieldFocus(field),
     onBlur: ({ editor: field, event }) => handleFieldBlur(field, event),

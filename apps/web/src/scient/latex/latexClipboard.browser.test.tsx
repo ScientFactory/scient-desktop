@@ -1039,6 +1039,99 @@ it("reads another editor's copy of a table as the table it is", async () => {
   expect(await pastedBlocks(_fixture, String.raw`\section{PrePost.}`, copy.text, html)).toBeNull();
 });
 
+/** The Markdown editor's own copy of `part` of `markdown`, or of all of it: ProseMirror's serializer. */
+function markdownCopy(markdown: string, part?: string) {
+  const doc = scientMarkdownParser.parse(markdown);
+  let from = 0;
+  let to = doc.content.size;
+  if (part)
+    doc.descendants((node, position) => {
+      if (node.isText && node.text!.includes(part)) {
+        from = position + node.text!.indexOf(part);
+        to = from + part.length;
+      }
+    });
+  const view = new EditorView(window.document.createElement("div"), {
+    state: EditorState.create({ schema: scientMarkdownSchema, doc }),
+  });
+  const copy = view.serializeForClipboard(doc.slice(from, to));
+  view.destroy();
+  return { html: copy.dom.innerHTML, text: copy.text };
+}
+
+it.each([
+  [
+    "[Report](https://example.org/report)",
+    "Report",
+    String.raw`\href{https://example.org/report}{Report}`,
+  ],
+  ["[Call](tel:+12125550100)", "Call", String.raw`\href{tel:+12125550100}{Call}`],
+])(
+  "keeps the address of %s copied in the Markdown editor, in prose, a heading, a cell and a caption",
+  async (markdown, part, written) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const copy = markdownCopy(markdown, part);
+    expect(copy.html).toContain("data-pm-slice");
+    const transfer = () => {
+      const data = new DataTransfer();
+      data.setData("text/plain", copy.text);
+      data.setData("text/html", copy.html);
+      return data;
+    };
+    for (const body of ["PrePost.", String.raw`\section{PrePost.}`]) {
+      const editor = await mount(_fixture, body);
+      editor.commands.setTextSelection(after(editor, "Pre"));
+      clipboard(editor, "paste", transfer());
+      await expect.poll(() => source).toBe(document(body.replace("PrePost", `Pre${written}Post`)));
+      await _cleanupFixture0(_fixture);
+    }
+    const body =
+      "\\begin{tabular}{|l|l|}\n\\hline\nPrePost & b \\\\\n\\hline\n\\end{tabular}\n\n" +
+      "\\begin{figure}\n\\centering\n\\includegraphics{a.png}\n\\caption{Pre $x$ PrePost.}\n\\end{figure}";
+    await mount(_fixture, body);
+    for (const cell of ["0-0", "caption"]) {
+      await expect
+        .poll(() => _fixture.host.querySelector(`[data-table-cell="${cell}"]`))
+        .not.toBeNull();
+      const field = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
+        `[data-table-cell="${cell}"]`,
+      )!.editor;
+      let position = 0;
+      field.state.doc.descendants((node, offset) => {
+        if (node.isText && node.text!.includes("PrePost"))
+          position = offset + node.text!.indexOf("PrePost") + "Pre".length;
+      });
+      field.commands.setTextSelection(position);
+      const original = source;
+      field.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: transfer(), bubbles: true, cancelable: true }),
+      );
+      await expect.poll(() => source).toBe(original.replace("PrePost", `Pre${written}Post`));
+    }
+  },
+);
+
+it("pastes a whole linked paragraph from the Markdown editor into a heading without splitting it", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const copy = markdownCopy("See [Report](https://example.org/report) now.\n");
+  expect(copy.html).toMatch(/^<p data-pm-slice="0 0 \[\]">/u);
+  const editor = await mount(_fixture, String.raw`\section{PrePost.}`);
+  editor.commands.setTextSelection(after(editor, "Pre"));
+  const data = new DataTransfer();
+  data.setData("text/plain", copy.text);
+  data.setData("text/html", copy.html);
+  clipboard(editor, "paste", data);
+  await expect
+    .poll(() => source)
+    .toBe(
+      document(String.raw`\section{PreSee \href{https://example.org/report}{Report} now.Post.}`),
+    );
+});
+
 it("refuses a table pasted into a cell or a caption, and keeps a pasted link there", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

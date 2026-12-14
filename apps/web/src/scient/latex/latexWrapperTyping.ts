@@ -9,6 +9,7 @@ import {
 import { ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { isLatexEmptyWrapper, latexEmptyWrapperNode } from "./latexBeamer";
+import { latexVisualCopyHtml } from "./latexPasteAdmission";
 
 /**
  * Typing that continues where text inside wrappers was deleted or replaced: the caret's place,
@@ -223,7 +224,7 @@ export function pasteInsideLatexWrapper(
 ) {
   const data = event.clipboardData;
   if (!data || data.getData("application/x-latex")) return false;
-  if (data.getData("text/html").includes("data-pm-slice")) return false;
+  if (latexVisualCopyHtml(data.getData("text/html"))) return false;
   const copied = data.getData("text/plain");
   if (!copied) return false;
   const { state } = view;
