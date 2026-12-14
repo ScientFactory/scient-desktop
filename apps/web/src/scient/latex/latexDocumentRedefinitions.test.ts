@@ -6,7 +6,7 @@ import { LATEX_FRONT_MATTER_FIELD_NAMES } from "./latexFrontMatterFields";
 import { LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexDocumentNames, latexRunPlace } from "./latexDocumentRedefinitions";
 import { assembleVisualProject } from "./latexProjectVisual";
-import { titleEntries } from "./latexTitleBlock.testkit";
+import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 import { LATEX_INLINE_MARKS } from "./latexTextFormatting";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -244,8 +244,10 @@ Middle words.
     const projection = projectLatexVisualDocument(source);
     const content = structuredClone(projection.content);
     const title = content.content?.find((node) => node.attrs?.kind === "title");
-    expect(title?.attrs?.title).toBe("Short");
-    title!.attrs!.title = "Shorter";
+    expect(titleEntries(title!).find((item) => item.name === "title")?.pieces[0]?.text).toBe(
+      "Short",
+    );
+    typeInTitleField(title!, "title", "Shorter");
     const result = applyLatexVisualDocumentChange(source, projection, content);
     expect(result?.source).toBe(source.replace("Short", "Shorter"));
     expect(result?.edit.patches).toHaveLength(1);
