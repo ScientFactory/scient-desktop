@@ -211,7 +211,7 @@ not yet relocate an already open file automatically.
   **Keyboard shortcuts**, which opens the list of writing shortcuts.
 - Code blocks and HTML/YAML/TOML source boxes stay directly editable and offer
   **Wrap lines** and **Copy code** in their headers, matching chat. Wrapping
-  follows **Settings → Word wrap**, which defaults on. A block's wrap button
+  follows **Settings → Appearance → Word wrap**, which defaults on. A block's wrap button
   changes only that block; changing the setting applies the new preference to
   open blocks. Copy includes the current code without adding Markdown fences.
   Code headers use the same colored language icons or filename titles as chat.

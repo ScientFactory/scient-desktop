@@ -86,9 +86,9 @@ re-enable sending.
 
 ## Keep the computer awake
 
-In the desktop app, **Settings > Maintenance > Keep computer awake** stops this computer
-sleeping while its threads work. It's off by default. To cover one thread without
-the setting, right-click it and choose **Keep computer awake until done**. That
+**Settings → Maintenance → Keep awake while agents work** is on by default.
+It keeps the computer running the agents awake while they work. Closing the
+laptop lid can still put it to sleep. To cover one thread with the setting off, right-click it and choose **Keep computer awake until done**. That
 choice ends by itself about a minute after the thread and its subagents finish, and
 it covers the thread's next run if nothing is running yet.
 

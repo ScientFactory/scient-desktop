@@ -184,21 +184,6 @@ On desktop and web, supported file attachments stay with the message when it is 
 Editing a fork from a sent message with file attachments is not supported yet;
 fork from a completed response to retain the conversation and its files.
 
-On web and desktop, **Settings → Chat → Collapse composer** defaults to **Never**,
-so the composer stays expanded. Saved preferences are preserved. You can enable **On unfocus**,
-**On scroll**, or both. With **On unfocus** enabled, an existing thread settles its composer into
-a single-line resting state when it loses focus. At wider sizes, **On scroll** also rests a focused composer,
-except when scrolling toward the end while already there. When the thread-context strip has room,
-the model and mode controls stay available beside the thread context; otherwise they return when the
-composer is focused. Focus the composer or start typing to expand it again. The conversation keeps
-the expanded composer's space clear above its last message while the composer rests, so expanding it
-again never covers what you scrolled to. New-thread layouts keep the full composer.
-
-At phone-sized web or desktop window widths, existing threads animate between their compact and
-expanded layouts. Up to three image attachments remain visible in either resting layout, followed
-by a count when more are attached. At wider sizes, videos, files, and other draft context remain
-visible at their natural height; the phone-sized compact row reveals those details when expanded.
-
 On mobile, the model picker shows each OpenCode model's upstream provider, such as Anthropic,
 GitHub Copilot, or OpenCode Zen, beneath its name. Search by that provider name to narrow the list
 when starting a thread or changing an existing thread's model.
@@ -783,16 +768,8 @@ With exactly one stash and an empty composer, the stash shortcut restores that e
 
 ## Voice input on iPhone
 
-In the retained mobile client, supported iPhones with iOS 26 or later can record a message from the
-composer. Tap the microphone, speak, then tap the checkmark to transcribe on the device. The draft
-stays visible in an expanded composer; a collapsed composer becomes a compact recording strip. The
-result is inserted where recording began so it can be reviewed and edited before sending.
-
-The first use may download Apple's speech model and require a network connection. Later
-transcription works offline for that language. Recordings are limited to five minutes. Canceling,
-leaving the screen, or an audio interruption preserves the existing draft and attachments while
-discarding the new recording. Scient deletes the local audio after transcription or cancellation
-and sends only the normal message text.
+For on-device dictation and the option to transcribe on a paired environment,
+see [Voice input on mobile](#voice-input-on-mobile).
 
 ## Choose and manage skills
 
