@@ -69,7 +69,7 @@ const INNER_LOAD = /(?<!\\string\s*)\\([A-Za-z@]+)/gu;
 
 // Remove comments with the end of their line before folding the remaining spaces.
 function latexFileSpelling(raw: string): string {
-  return latexFileName(raw.replace(/%[^\r\n]*(?:\r\n?|\n)[ \t]*/gu, ""));
+  return raw.replace(/%[^\r\n]*(?:\r\n?|\n)[ \t]*/gu, "");
 }
 
 /** The same literal file argument at a load site and inside a definition. */
@@ -83,7 +83,7 @@ function loadArgument(text: string, clean: string, after: number, name: string) 
   }
   const close = groupEnd(clean, at, "{", "}");
   if (close !== null) {
-    const raw = latexFileSpelling(text.slice(at + 1, close - 1));
+    const raw = latexFileName(latexFileSpelling(text.slice(at + 1, close - 1)));
     const names = raw.replace(/^"([^"]*)"$/u, "$1");
     const end = input ? close : (groupEnd(clean, latexSpacesEnd(text, close), "[", "]") ?? close);
     return { names, end };
@@ -739,8 +739,11 @@ export function visualProjectContext(
   let ownPreamble = document.source.slice(0, preambleEnd);
   // A subfile is compiled with its main document's preamble, from the subfile's directory.
   const masked = maskLatexSource(ownPreamble, { literals: true });
-  const subfile = /\\documentclass\s*\[([^\]]*)\]\s*\{\s*subfiles\s*\}/u.exec(masked);
-  const mainName = subfile?.[1]?.trim().replace(/^"|"$/gu, "");
+  const subfile = /\\documentclass\s*\[([^\]]*)\]\s*\{\s*subfiles\s*\}/du.exec(masked);
+  const mainRange = subfile?.indices?.[1];
+  const mainName = mainRange
+    ? latexFileName(latexFileSpelling(ownPreamble.slice(...mainRange))).replace(/^"|"$/gu, "")
+    : null;
   if (subfile && mainName) {
     const main = find(
       mainName.endsWith(".tex")
@@ -789,16 +792,31 @@ export function visualProjectContext(
     uncertain = true;
     return "";
   };
+  // File substitutions use the requested basename. A declaration in code that may
+  // run is enough to withhold ownership. Conflicting replacements are not proved.
+  const substitutions = new Map<string, string>();
+  const register = (text: string) => {
+    if (!text.includes("declare@file@substitution")) return;
+    for (const [name, replacement] of includeFacts(text).substitutions) {
+      if (!name || /[\\#]/u.test(name)) uncertain = true;
+      else if (substitutions.has(name) && substitutions.get(name) !== replacement)
+        substitutions.set(name, "");
+      else substitutions.set(name, replacement);
+    }
+  };
+  register(document.source);
+  if (prefix) register(prefix);
   // TeX's `\\jobname` while it reads this document: the root's name.
   const jobname = root
     .split("/")
     .at(-1)!
     .replace(/\.tex$/u, "");
   const loadIn =
-    (owner: boolean): LoadAt =>
+    (owner: boolean, replacement = false): LoadAt =>
     (command, names, certain, body = false, classOptions) => {
       // A name read from a parameter exists only in a body, as does one from a macro there.
-      if (names === null || names.includes("#")) return body || names !== null ? "" : unknown();
+      if (names === null || names.includes("#"))
+        return body || (names !== null && !replacement) ? "" : unknown();
       const input = INPUTS.has(command);
       const extension = /class/iu.test(command) ? ".cls" : ".sty";
       const named = names.replace(/\\jobname(?![A-Za-z@])\s*/gu, jobname);
@@ -822,7 +840,16 @@ export function visualProjectContext(
         const path = find(
           directories.flatMap((base) => tried.map((item) => resolveLatexPath(base, item))),
         );
-        if (path === "unknown") {
+        const substitute = substitutions.get(basename(tried[0]!));
+        if (substitute !== undefined) {
+          if (path && path !== "unknown") paths.add(path);
+          inserted +=
+            !substitute || replacement
+              ? unknown()
+              : loadIn(false, true)("input", substitute, false);
+          continue;
+        }
+        if (path === "unknown" || (replacement && !path)) {
           inserted += unknown();
           continue;
         }
@@ -834,6 +861,7 @@ export function visualProjectContext(
         if (!input) packages.add(path);
         paths.add(path);
         active.add(path);
+        register(files.get(path)!.contents);
         // A package TeX loads for certain may be saved with the document; a file it inputs not.
         if (!uncertain && owner && certain && !input) owned.add(path);
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
@@ -871,7 +899,19 @@ export function visualProjectContext(
     const file = files.get(path);
     if (path === root || shown.has(path) || paths.has(path) || !file || file.truncated) continue;
     paths.add(path);
-    others += readDeclarations(file.contents, declared, false, project, loadIn(false), true);
+    register(file.contents);
+    if (!substitutions.has(basename(path)))
+      others += readDeclarations(file.contents, declared, false, project, loadIn(false), true);
+  }
+  // The assembler holds the original include in source. Its replacement is still a
+  // dependency, even when the requested file itself does not exist.
+  if (substitutions.size) {
+    for (const path of new Set([...(options.others ?? document.paths), ...document.absent])) {
+      if (path === root) continue;
+      const replacement = substitutions.get(basename(path));
+      if (replacement !== undefined)
+        others += replacement ? loadIn(false, true)("input", replacement, false) : unknown();
+    }
   }
   // What runs at `\\begin{document}`, after the whole preamble, as TeX runs it.
   let begin = "";
@@ -914,7 +954,9 @@ const INCLUDE_COMMAND =
   /^(?:i?input|include|subfile|subfileinclude|(?:sub)?import|(?:sub)?(?:input|include)from|InputIfFileExists|IfFileExists)$/u;
 // Hooks on the files TeX reads and the kernel's file substitutions, with the file they name.
 const FILE_CHANGES =
-  /\\AddToHook(?:Next)?\s*\{\s*(?:file|include)\/[A-Za-z]+(?:\/([^{}]*))?\}|\\(?:un)?declare@file@substitution\s*\{([^{}]*)\}/gu;
+  /\\AddToHook(?:Next)?\s*\{\s*(?:file|include)\/(?:([^{}]+)\/)?(?:before|end|after|excluded)\s*\}|\\(un)?declare@file@substitution\s*\{([^{}]*)\}(?:\s*\{([^{}]*)\})?/dgu;
+
+const basename = (path: string) => path.split("/").at(-1)!;
 
 interface IncludeFacts {
   /** It changes an include command, or hooks every file TeX reads. */
@@ -923,28 +965,39 @@ interface IncludeFacts {
   readonly named: ReadonlySet<string>;
 }
 
-const facts = new Map<string, IncludeFacts & { readonly masked: string }>();
 const isInclude = (name: string) => INCLUDE_COMMAND.test(name.replaceAll("@", ""));
+interface FileFacts extends IncludeFacts {
+  readonly masked: string;
+  readonly substitutions: readonly [string, string][];
+}
+
+const facts = new Map<string, FileFacts>();
 let factsSize = 0;
 // The texts remembered, in characters: past this the oldest are forgotten.
 const FACTS_SIZE = 8_000_000;
 
 /** What one file's text does to TeX's includes, wherever it stands, comments aside. */
-function includeFacts(text: string) {
+function includeFacts(text: string): FileFacts {
   const known = facts.get(text);
   if (known) return known;
   const masked = maskLatexSource(text, { literals: true });
   let changes = [...latexDocumentOwnNames(text)].some(isInclude);
   const named = new Set<string>();
+  const substitutions: [string, string][] = [];
   for (const change of masked.matchAll(FILE_CHANGES)) {
-    const name = latexFileName(change[1] ?? change[2] ?? "");
-    if (!name) changes = true;
+    const argument = (index: number) => {
+      const range = change.indices?.[index];
+      return range ? latexFileName(latexFileSpelling(text.slice(...range))) : "";
+    };
+    const name = basename(argument(change[1] === undefined ? 3 : 1));
+    if (!name || /[\\#]/u.test(name)) changes = true;
     else {
-      named.add(name.split("/").at(-1)!);
-      if (!TEXT_EXTENSION.test(name)) named.add(`${name.split("/").at(-1)!}.tex`);
+      named.add(name);
+      if (!TEXT_EXTENSION.test(name)) named.add(name + ".tex");
     }
+    if (change[3] !== undefined && !change[2]) substitutions.push([name, argument(4)]);
   }
-  const result = { changes, named, masked };
+  const result = { changes, named, substitutions, masked };
   facts.set(text, result);
   factsSize += text.length;
   for (const old of facts.keys()) {

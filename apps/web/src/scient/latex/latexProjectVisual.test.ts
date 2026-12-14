@@ -2020,23 +2020,52 @@ describe("a project's includes, found as Visual asks for them", () => {
     expect(cycle.paths).toEqual(["notes.sty", "defs.tex"]);
   });
 
-  it("keeps an include a file hook or substitution names in source, and follows the rest", () => {
-    for (const notes of [
-      "\\makeatletter\\declare@file@substitution{a.tex}{b.tex}\n",
-      "\\AddToHook{include/before/a}{}\n",
-      "\\AddToHook{file/after/a.tex}{}\n",
+  it("holds the file named by a kernel hook and follows an ordinary neighbor (N1)", () => {
+    for (const hook of [
+      "file/c.tex/before",
+      "include/c/before",
+      "include/c/end",
+      "file/c.tex/after",
     ]) {
       const project = discover({
-        "main.tex": article("\\usepackage{notes}", "\\input{a}\n\\input{c}"),
-        "notes.sty": notes,
+        "main.tex": article("\\usepackage{notes}", "\\input{a}\n\\include{c}"),
+        "notes.sty": "\\AddToHook{" + hook + "}{}",
         "a.tex": "A.\n",
-        "b.tex": "B.\n",
         "c.tex": "C.\n",
       });
-      expect(followed(project), notes).toEqual(["c.tex"]);
-      expect(project.document.source).toContain("\\input{a}");
+      expect(followed(project), hook).toEqual(["a.tex"]);
+      expect(project.document.source).toContain("\\include{c}");
     }
   });
+
+  it.each([
+    ["base.sty", "other.sty", "\\RequirePackage{base}"],
+    ["a.tex", "b.tex", ""],
+  ])(
+    "checks a substitution for %s without granting ownership of either file (N1)",
+    (original, replacement, load) => {
+      const all = {
+        "main.tex": article("\\usepackage{notes}", (load ? "" : "\\input{a}\n") + "\\input{c}"),
+        "notes.sty":
+          "\\makeatletter\\declare@file@substitution{" + original + "}{" + replacement + "}" + load,
+        [original]: "\\newtheorem{fact}{Wrong}",
+        "c.tex": "C.\n",
+      };
+      const safe = discover({ ...all, [replacement]: "\\relax" });
+      expect(safe.context.paths).toContain(replacement);
+      expect(followed(safe)).toEqual(["c.tex"]);
+      if (!load) expect(safe.document.source).toContain("\\input{a}");
+      expect(latexProjectOwners("main.tex", safe)).toEqual(
+        new Set(["main.tex", "notes.sty", "c.tex"]),
+      );
+      expect(safe.context.setupSource).not.toContain("Wrong");
+      for (const extra of [{ [replacement]: "\\renewcommand{\\input}[1]{}" }, {}]) {
+        const blocked = discover({ ...all, ...extra });
+        expect(followed(blocked)).toEqual([]);
+        expect(latexProjectOwners("main.tex", blocked)).toEqual(new Set(["main.tex", "notes.sty"]));
+      }
+    },
+  );
 
   it("names every load the reading runs: an unknown name leaves what follows unproved", () => {
     // Rule 2: a load at a file's own level, in a condition or a group, must be named.

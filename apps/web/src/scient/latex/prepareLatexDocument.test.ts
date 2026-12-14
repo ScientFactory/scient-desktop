@@ -484,6 +484,15 @@ describe("document preparation without a mounted Visual editor", () => {
         },
         "unused.sty",
       ],
+      [
+        "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText.\n\\end{document}",
+        {
+          "notes.sty": "\\declare@file@substitution{base.sty}{other.sty}\\RequirePackage{base}",
+          "base.sty": "\\relax",
+          "other.sty": "\\relax",
+        },
+        "base.sty",
+      ],
     ] as const) {
       const h = setup({ "main.tex": root, ...extra });
       const session = await h.open(drafted);
