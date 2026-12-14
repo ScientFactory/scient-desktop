@@ -2993,7 +2993,12 @@ function drawnInlineCall(
   return nodes?.length === 1 && nodes[0]!.attrs?.name === "proseMacro";
 }
 
-function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): number {
+function nextBlockEnd(
+  body: string,
+  from: number,
+  setup: LatexVisualSetup,
+  own: ReadonlySet<string>,
+): number {
   if (body[from] === "%") {
     const end = body.indexOf("\n", from);
     return end < 0 ? body.length : end;
@@ -3045,7 +3050,6 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
     );
   if (standalone && builtInAt(body, from, standalone[0].slice(1).replace(/\{\}$/u, "")))
     return from + standalone[0].length;
-  const own = documentOwnNames(body, setup);
   const documentCommand = latexClassCommand(
     latexDocumentCommand(body, from) ?? (setup?.letter ? latexLetterCommand(body, from) : null),
     own,
@@ -3731,50 +3735,69 @@ function parseDocumentFrontMatter(
         editable: true,
       },
     };
-  const own = frontMatterOwnNames(documentSource, setupPreamble);
-  const command = latexClassCommand(latexDocumentCommand(source.trim()), own);
-  // A front-matter declaration is drawn only where the class declares that field.
-  const begin = findDelimiter(documentSource, "\\begin{document}", 0);
-  const fields = latexFrontMatterFields(
-    setupPreamble || (begin < 0 ? documentSource : documentSource.slice(0, begin)),
-  );
-  const field = (name: string) =>
-    !isLatexFrontMatterDeclaration(name) ||
-    fields.titleBlock.has(name) ||
-    fields.ownPlace.has(name);
-  // A keyword list or CCS concept is drawn as its pieces, each text field patched in place.
-  const list = (environment: string, value: string) => {
-    const pieces = latexFieldPieces(value, fieldReading(own, fields, environment));
-    return {
-      type: "latexRichPreview",
-      attrs: {
-        kind: "documentCommand",
-        raw: source,
-        environment,
-        body: latexFieldPiecesText(pieces),
-        pieces,
-        editable: true,
-      },
-    };
-  };
-  if (command && command.end === source.trim().length && field(command.name)) {
-    if (command.name === "keywords" || command.name === "ccsdesc")
-      return list(command.name, command.value);
-    return {
-      type: "latexRichPreview",
-      attrs: {
-        kind: "documentCommand",
-        raw: source,
-        environment: command.name,
-        body: ["pagenumbering", "thispagestyle"].includes(command.name) ? command.value : "",
-        editable: true,
-      },
-    };
-  }
-  // Keyword environments (Elsevier's, IEEE's) print a keyword line, like `\keywords`.
+  // Ordinary body text needs no preamble lookup. Only a declaration,
+  // keyword environment or title command can depend on the class here.
+  const candidate = latexDocumentCommand(source.trim());
   const keywordList = latexKeywordEnvironment(source.trim());
-  if (keywordList && fields.keywordEnvironments.has(keywordList.environment))
-    return list("keywords", keywordList.value);
+  if (candidate || keywordList || isLatexMaketitle(source)) {
+    const own =
+      candidate || keywordList
+        ? frontMatterOwnNames(documentSource, setupPreamble)
+        : new Set<string>();
+    const command = latexClassCommand(candidate, own);
+    // A front-matter declaration is drawn only where the class declares that field.
+    const begin = setupPreamble ? -1 : findDelimiter(documentSource, "\\begin{document}", 0);
+    const fields = latexFrontMatterFields(
+      setupPreamble || (begin < 0 ? documentSource : documentSource.slice(0, begin)),
+    );
+    const field = (name: string) =>
+      !isLatexFrontMatterDeclaration(name) ||
+      fields.titleBlock.has(name) ||
+      fields.ownPlace.has(name);
+    // A keyword list or CCS concept is drawn as its pieces, each text field patched in place.
+    const list = (environment: string, value: string) => {
+      const pieces = latexFieldPieces(value, fieldReading(own, fields, environment));
+      return {
+        type: "latexRichPreview",
+        attrs: {
+          kind: "documentCommand",
+          raw: source,
+          environment,
+          body: latexFieldPiecesText(pieces),
+          pieces,
+          editable: true,
+        },
+      };
+    };
+    if (command && command.end === source.trim().length && field(command.name)) {
+      if (command.name === "keywords" || command.name === "ccsdesc")
+        return list(command.name, command.value);
+      return {
+        type: "latexRichPreview",
+        attrs: {
+          kind: "documentCommand",
+          raw: source,
+          environment: command.name,
+          body: ["pagenumbering", "thispagestyle"].includes(command.name) ? command.value : "",
+          editable: true,
+        },
+      };
+    }
+    // Keyword environments (Elsevier's, IEEE's) print a keyword line, like `\keywords`.
+    if (keywordList && fields.keywordEnvironments.has(keywordList.environment))
+      return list("keywords", keywordList.value);
+    if (isLatexMaketitle(source, fields.documentClass)) {
+      return {
+        type: "latexRichPreview",
+        attrs: {
+          kind: "title",
+          raw: source,
+          ...titleMetadata(documentSource, setupPreamble),
+          editable: true,
+        },
+      };
+    }
+  }
   // acmart's CCS XML prints nothing; it stays a small locked piece.
   if (/^\\begin\{CCSXML\}[\s\S]*\\end\{CCSXML\}$/u.test(source.trim()))
     return {
@@ -3787,21 +3810,6 @@ function parseDocumentFrontMatter(
         editable: true,
       },
     };
-  const documentBegin = findDelimiter(documentSource, "\\begin{document}", 0);
-  const classPreamble =
-    setupPreamble || (documentBegin < 0 ? documentSource : documentSource.slice(0, documentBegin));
-  // A star, or an option the class is not known to take, keeps `\maketitle` as source.
-  if (isLatexMaketitle(source, latexFrontMatterFields(classPreamble).documentClass)) {
-    return {
-      type: "latexRichPreview",
-      attrs: {
-        kind: "title",
-        raw: source,
-        ...titleMetadata(documentSource, setupPreamble),
-        editable: true,
-      },
-    };
-  }
   const toc = /^\\(tableofcontents|listoffigures|listoftables)\*?$/u.exec(source.trim());
   if (toc) {
     return {
@@ -7851,6 +7859,9 @@ function projectWithSetup(
         },
       }
     : setup;
+  // The names are the same for every block. Nested fragments can evict
+  // this large body from the small shared name cache during a single read.
+  const blockNames = documentOwnNames(body, setup);
   let cursor = 0;
   while (cursor < body.length) {
     const whitespace = /^\s+/u.exec(body.slice(cursor));
@@ -7878,7 +7889,7 @@ function projectWithSetup(
       cursor = entry.end;
       continue;
     }
-    let relativeEnd = nextBlockEnd(body, cursor, setup);
+    let relativeEnd = nextBlockEnd(body, cursor, setup, blockNames);
     // A run of definitions holds together even where one of its lines, such as `\clearpage`,
     // would end a block.
     if (
