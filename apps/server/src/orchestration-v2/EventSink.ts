@@ -751,11 +751,12 @@ const layerBase: Layer.Layer<
     interface ProgressGroup {
       readonly writes: ProgressWrite[];
       length: number;
-      // SCIENT-FORK: publication-ordered commits can also reject a nested transaction.
+      // SCIENT-FORK:START — publication-ordered commits can also reject a nested transaction.
       readonly done: Deferred.Deferred<
         ReadonlyArray<ProgressResult>,
         SqlError.SqlError | CommitPublicationTransactionError
       >;
+      // SCIENT-FORK:END
     }
     let waiting: ProgressGroup | undefined;
     const commitProgress = (group: ProgressGroup) =>
@@ -769,7 +770,7 @@ const layerBase: Layer.Layer<
                 const statements: Statement.Statement<unknown>[] = [];
                 const rows: number[] = [];
                 for (const write of writes) {
-                  // SCIENT-FORK: freeze the prior version in the same atomic batch as its rewrite.
+                  // SCIENT-FORK:START — freeze the prior version in the same atomic batch as its rewrite.
                   const freeze = prepareHistoryFreeze(sql, write.event);
                   if (freeze) statements.push(freeze);
                   // Fork ranges now have their copy. Freeze direct handoffs before the event
@@ -777,6 +778,7 @@ const layerBase: Layer.Layer<
                   if (write.event.type === "turn-item.updated") {
                     statements.push(...prepareContextHistoryFreeze(sql, write.event));
                   }
+                  // SCIENT-FORK:END
                   statements.push(...write.prefix);
                   rows.push(statements.length);
                   statements.push(write.insert);
@@ -872,8 +874,9 @@ const layerBase: Layer.Layer<
         input.onlyIf === undefined &&
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
-        // SCIENT-FORK: Scient's write options and committed-state reads need the full path.
+        // SCIENT-FORK:START — Scient's write options and committed-state reads need the full path.
         !needsFullCommitPath(input, event) &&
+        // SCIENT-FORK:END
         prepareInsert &&
         projectionStore.prepareProgress &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
