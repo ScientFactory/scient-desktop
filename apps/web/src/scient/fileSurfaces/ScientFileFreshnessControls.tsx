@@ -220,7 +220,8 @@ export function ScientFileFreshnessNotices(props: {
           </Button>
         </div>
       ) : null}
-      {visibleSaveError && (!visibleNotice || retainedCopy) ? (
+      {/* A save that failed while the notice is up is reported under it; the notice has the choices. */}
+      {visibleSaveError ? (
         <div
           className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
           role="alert"
@@ -257,17 +258,21 @@ export function ScientFileFreshnessNotices(props: {
                   <T>Your changes are still here.</T>
                 </span>
               </p>
-              <Button size="xs" variant="ghost" onClick={props.onReload}>
-                <T>Reload…</T>
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!props.saveRetryReady}
-                onClick={props.onRetrySave}
-              >
-                <T>Try again</T>
-              </Button>
+              {visibleNotice ? null : (
+                <>
+                  <Button size="xs" variant="ghost" onClick={props.onReload}>
+                    <T>Reload…</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!props.saveRetryReady}
+                    onClick={props.onRetrySave}
+                  >
+                    <T>Try again</T>
+                  </Button>
+                </>
+              )}
             </>
           )}
         </div>
