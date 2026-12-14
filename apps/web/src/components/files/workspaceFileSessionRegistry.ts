@@ -26,6 +26,7 @@ export interface WorkspaceFileSessionCallbacks<A, E> {
   readonly onRecoveryFailure?: (error: unknown) => void;
   readonly onReviewRequiredChange?: (required: boolean) => void;
   readonly onCurrentMissingChange?: (missing: boolean) => void;
+  readonly onRestoredRefusal?: () => void;
 }
 
 interface WorkspaceFileSessionTransport<A, E> {
@@ -81,6 +82,8 @@ export interface WorkspaceFileSessionLease {
   readonly syncConfirmedFileRevision: (revision: string, source: string) => void;
   readonly discardPending: (revision: string) => void;
   readonly retryPending: (revision: string) => void;
+  /** A read found the file gone. */
+  readonly checkMissing: () => void;
   readonly observePublicationAttention: (
     attention: ProjectFilePublicationAttention | null | undefined,
   ) => void;
@@ -141,6 +144,8 @@ interface SessionEntry<A, E> {
     | { readonly contents: string; readonly result: AtomCommandFailure<A, E> }
     | { readonly error: unknown }
     | null;
+  /** A restored refusal waits for a choice; later views are told as well. */
+  restoredRefusal: boolean;
   resolutionFingerprint: string | null;
   generation: number;
 }
@@ -227,6 +232,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         record.callbacks.onFailure?.(entry.lastFailure.contents, entry.lastFailure.result);
       } else record.callbacks.onRecoveryFailure?.(entry.lastFailure.error);
     }
+    if (entry.restoredRefusal) record.callbacks.onRestoredRefusal?.();
     if (entry.coordinator.publicationAttention !== null) {
       record.callbacks.onAttentionChange?.(entry.coordinator.publicationAttention);
     }
@@ -300,6 +306,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         }),
       discardPending: (revision) => ifActive(() => this.resolve(currentEntry, "discard", revision)),
       retryPending: (revision) => ifActive(() => this.resolve(currentEntry, "retry", revision)),
+      checkMissing: () => ifActive(() => currentEntry.coordinator.checkMissing()),
       observePublicationAttention: (attention) =>
         ifActive(() => currentEntry.coordinator.observePublicationAttention(attention)),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
@@ -403,6 +410,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       persistTransport: null,
       pending: false,
       lastFailure: null,
+      restoredRefusal: false,
       resolutionFingerprint: null,
       generation: 0,
     };
@@ -468,6 +476,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         broadcast(entry, (callbacks) => callbacks.onReviewRequiredChange?.(required)),
       onCurrentMissingChange: (missing) =>
         broadcast(entry, (callbacks) => callbacks.onCurrentMissingChange?.(missing)),
+      onRestoredRefusal: () => {
+        entry.restoredRefusal = true;
+        broadcast(entry, (callbacks) => callbacks.onRestoredRefusal?.());
+      },
       revisionFromResult: (value) =>
         (entry.persistTransport ?? activeTransport(entry)).revisionFromResult(value),
       onPendingChange: (pending) => {
@@ -489,6 +501,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         const selected = entry.persistTransport ?? activeTransport(entry);
         entry.persistTransport = null;
         entry.lastFailure = null;
+        entry.restoredRefusal = false;
         const confirmed = selected.onPersisted?.(contents, value) !== false;
         broadcast(entry, (callbacks) => callbacks.onConfirmed?.(contents, value));
         return confirmed;
@@ -497,10 +510,12 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         entry.persistTransport = null;
         entry.resolutionFingerprint = null;
         entry.lastFailure = { contents, result };
+        entry.restoredRefusal = false;
         broadcast(entry, (callbacks) => callbacks.onFailure?.(contents, result));
       },
       onResolutionApplied: (action) => {
         if (action === "discard") entry.lastFailure = null;
+        entry.restoredRefusal = false;
         broadcast(entry, (callbacks) => callbacks.onResolutionApplied?.(action));
       },
     });
@@ -513,7 +528,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     revision: string,
   ): void {
     const fingerprint = `${action}\0${revision}`;
-    if (entry.coordinator.requiresRecovery) return;
+    if (entry.coordinator.choiceBlocked) return;
     if (entry.resolutionFingerprint === fingerprint) return;
     entry.resolutionFingerprint = fingerprint;
     if (action === "discard") entry.coordinator.discardPending(revision);

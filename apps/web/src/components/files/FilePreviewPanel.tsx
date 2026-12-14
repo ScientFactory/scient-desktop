@@ -2124,6 +2124,7 @@ function FilePreviewPanelContent({
     file: queriedFile,
     handleSaveConfirmed,
     handleSaveFailure,
+    handleSaveRefusalRestored,
     handleSaveResolutionApplied,
     reloadNotice,
     requestManualReload,
@@ -2834,6 +2835,8 @@ function FilePreviewPanelContent({
     onSaveFailure: handleSaveFailure,
     onSaveConfirmed: handleSaveConfirmed,
     onSaveResolutionApplied: handleSaveResolutionApplied,
+    onSaveRefusalRestored: handleSaveRefusalRestored,
+    readMissing: queriedFile.failureReason === "not_found",
     saveResolution,
   });
   const publicationAttention = markdownLease

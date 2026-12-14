@@ -2,6 +2,8 @@ import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { RegistryContext } from "@effect/atom-react";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
@@ -86,7 +88,7 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
 }));
 
 import { EditableFileSurface } from "./FilePreviewPanel";
-import { getProjectFileQueryAtom } from "./projectFilesQueryState";
+import { clearProjectFileQueryData, getProjectFileQueryAtom } from "./projectFilesQueryState";
 import {
   clearWorkspaceFileSessionsForTests,
   useFileSaveCoordinator,
@@ -98,9 +100,14 @@ import { ScientFileFreshnessNotices } from "~/scient/fileSurfaces/ScientFileFres
 import { projectEnvironment } from "~/state/projects";
 import { indexedDbMarkdownDrafts } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
 
-/** What is on disk: text, or bytes that are not UTF-8. Revisions come from the bytes. */
-type Disk = { readonly text: true; readonly contents: string } | { readonly text: false };
-const revisionOf = (disk: Disk) => (disk.text ? `text:${disk.contents}` : "bytes:latin1");
+/** What is on disk: text, bytes that are not UTF-8, or nothing. Revisions come from the bytes. */
+type Disk = { readonly text: true; readonly contents: string } | { readonly text: false } | null;
+const revisionOf = (disk: Disk) =>
+  disk === null
+    ? null
+    : disk.text
+      ? `sha256:${bytesToHex(sha256(new TextEncoder().encode(disk.contents)))}`
+      : "bytes:latin1";
 const text = (contents: string): Disk => ({ text: true, contents });
 const latin1: Disk = { text: false };
 
@@ -146,15 +153,25 @@ async function setup() {
                   new ProjectReadFileError({ ...input, failure: "operation_failed" }),
                 );
               })
-            : seen.text
-              ? Effect.succeed({
-                  relativePath: input.relativePath,
-                  contents: seen.contents,
-                  revision: revisionOf(seen),
-                  byteLength: seen.contents.length,
-                  truncated: false,
-                })
-              : Effect.fail(new ProjectReadFileError({ ...input, failure: "binary_file" })),
+            : seen === null
+              ? Effect.fail(
+                  new ProjectReadFileError({
+                    ...input,
+                    failure: "operation_failed",
+                    reason: "not_found",
+                    osErrorCode: "ENOENT",
+                    currentMissing: true,
+                  }),
+                )
+              : seen.text
+                ? Effect.succeed({
+                    relativePath: input.relativePath,
+                    contents: seen.contents,
+                    revision: revisionOf(seen)!,
+                    byteLength: seen.contents.length,
+                    truncated: false,
+                  })
+                : Effect.fail(new ProjectReadFileError({ ...input, failure: "binary_file" })),
         ),
       );
     }),
@@ -176,17 +193,39 @@ async function setup() {
     const receipt = input.mutationId === undefined ? undefined : delivered.get(input.mutationId);
     if (receipt !== undefined)
       return AsyncResult.success({ relativePath: target.relativePath, revision: receipt });
-    if (input.expectedRevision !== revisionOf(disk))
+    // As the server: a create finds the name taken, a guarded save finds the file gone.
+    if (input.createOnly === true && disk !== null)
+      return AsyncResult.failure(
+        Cause.fail(
+          new ProjectWriteFileError({
+            ...target,
+            failure: "path_exists",
+            publicationOutcome: "unchanged",
+          }),
+        ),
+      );
+    if (input.createOnly !== true && disk === null)
+      return AsyncResult.failure(
+        Cause.fail(
+          new ProjectWriteFileError({
+            ...target,
+            failure: "target_changed",
+            publicationOutcome: "unchanged",
+          }),
+        ),
+      );
+    if (input.createOnly !== true && input.expectedRevision !== revisionOf(disk))
       return AsyncResult.failure(
         Cause.fail(
           new ProjectWriteFileError({
             ...target,
             failure: "revision_conflict",
-            currentRevision: revisionOf(disk),
+            currentRevision: revisionOf(disk)!,
+            publicationOutcome: "unchanged",
           }),
         ),
       );
-    if (!disk.text)
+    if (disk !== null && !disk.text)
       return AsyncResult.failure(
         Cause.fail(new ProjectWriteFileError({ ...target, failure: "binary_file" })),
       );
@@ -203,14 +242,14 @@ async function setup() {
         ),
       );
     disk = text(input.contents);
-    if (input.mutationId !== undefined) delivered.set(input.mutationId, revisionOf(disk));
+    if (input.mutationId !== undefined) delivered.set(input.mutationId, revisionOf(disk)!);
     if (dropReply) {
       dropReply = false;
       return AsyncResult.failure(
         Cause.fail(new ConnectionTransientError({ reason: "transport", detail: "closed 1006" })),
       );
     }
-    return AsyncResult.success({ relativePath: target.relativePath, revision: revisionOf(disk) });
+    return AsyncResult.success({ relativePath: target.relativePath, revision: revisionOf(disk)! });
   });
 
   let remount!: () => void;
@@ -232,12 +271,15 @@ async function setup() {
       onSaveResolutionApplied: refresh.handleSaveResolutionApplied,
       saveResolution: refresh.saveResolution,
     };
-    useFileSaveCoordinator({
+    const saving = useFileSaveCoordinator({
       ...target,
-      enabled: file.authoritativeData !== null,
+      // As the panel: a missing file keeps its save session, so its kept text can come back.
+      enabled: file.authoritativeData !== null || file.failureReason === "not_found",
       revision: file.authoritativeData?.revision ?? "",
       initialSource: file.authoritativeData?.contents ?? "",
       ...handlers,
+      onSaveRefusalRestored: refresh.handleSaveRefusalRestored,
+      readMissing: file.failureReason === "not_found",
     });
     return (
       <>
@@ -258,6 +300,18 @@ async function setup() {
           onRetrySave={refresh.requestRetrySave}
           onResolve={refresh.resolveReloadNotice}
         />
+        {saving.currentMissing ? (
+          <p>
+            This file is no longer on disk.
+            <button
+              type="button"
+              disabled={file.data === null}
+              onClick={() => saving.recreateMissingCurrent(file.data!.contents)}
+            >
+              Save it again
+            </button>
+          </p>
+        ) : null}
         {file.readError?.failure === "binary_file" ? (
           <p>Couldn't open this file</p>
         ) : file.data !== null && file.authoritativeData !== null ? (
@@ -281,15 +335,18 @@ async function setup() {
       </>
     );
   }
-  const screen = stack.use(
-    await render(
+  const mount = async () => {
+    const mounted = await render(
       <RegistryContext.Provider value={appAtomRegistry}>
         <Panel />
       </RegistryContext.Provider>,
       { router: false },
-    ),
-  );
-  screen.container.style.cssText = "display:flex;flex-direction:column;width:800px;height:500px";
+    );
+    mounted.container.style.cssText = "display:flex;flex-direction:column;width:800px;height:500px";
+    return mounted;
+  };
+  let screen = await mount();
+  stack.defer(() => screen[Symbol.asyncDispose]());
   await vi.waitFor(() => expect(runtime.editor?.getText()).toBe("base"), { timeout: 10_000 });
   const button = (name: string) =>
     [...screen.container.querySelectorAll("button")].find(
@@ -304,7 +361,9 @@ async function setup() {
       ),
     );
   return {
-    screen,
+    get screen() {
+      return screen;
+    },
     button,
     enabled,
     visible: (phrase: string) => screen.container.textContent?.includes(phrase) ?? false,
@@ -333,6 +392,16 @@ async function setup() {
       if (withRead) await read();
     },
     flush: () => act(() => workspaceFileSessionFlush.flushWhere(() => true)),
+    /** The app quits and starts again: only the kept draft and the disk remain. */
+    restart: async () => {
+      await screen[Symbol.asyncDispose]();
+      clearWorkspaceFileSessionsForTests();
+      clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+      EditStateManager.clearAll();
+      runtime.editor = null;
+      screen = await mount();
+      await vi.waitFor(() => expect(runtime.editor).not.toBeNull(), { timeout: 10_000 });
+    },
     remount: async () => {
       const before = runtime.editor;
       await act(() => remount());
@@ -545,5 +614,145 @@ describe("an overwrite whose reply is lost", () => {
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
     expect(fixture.requests.at(-1)).toEqual(lost);
     expect(fixture.requests).toHaveLength(3);
+  });
+});
+
+describe("an overwrite the server refuses (D3)", () => {
+  /** A conflict, then the file is deleted from outside as Overwrite disk is clicked. */
+  async function refusedOnDeletedFile() {
+    const fixture = await conflicted();
+    await fixture.click("Use my edits");
+    await fixture.outside(null, false);
+    await fixture.click("Overwrite disk");
+    await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+    expect(fixture.disk).toBeNull();
+    return fixture;
+  }
+
+  it("trigger A as recorded: once a read shows the file gone, its notice replaces the choices", async () => {
+    await using fixture = await conflicted();
+    await fixture.outside(null);
+    await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
+    expect(fixture.button("Use my edits")).toBeNull();
+    expect(fixture.button("Overwrite disk")).toBeNull();
+    await fixture.outside(text("outside"));
+    await savesWithTwoClicks(fixture, "base mine");
+  });
+
+  it("trigger A: the file comes back, and the choices save over it", async () => {
+    await using fixture = await refusedOnDeletedFile();
+    await fixture.outside(text("outside"));
+    await savesWithTwoClicks(fixture, "base mine");
+  });
+
+  it("trigger A: the file stays gone, and the text can be saved again", async () => {
+    await using fixture = await refusedOnDeletedFile();
+    await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
+    await fixture.click("Save it again");
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+  });
+
+  it.each([
+    ["comes back", text("outside")],
+    ["stays gone", null],
+  ] as const)(
+    "after a restart, the kept text of a refused save whose file %s has a way forward",
+    async (_case, after) => {
+      await using fixture = await refusedOnDeletedFile();
+      if (after !== null) {
+        await fixture.outside(after);
+        await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+      }
+      await fixture.type(" more");
+      await fixture.restart();
+      await vi.waitFor(() =>
+        expect(fixture.editorText ?? fixture.visible("no longer on disk")).toBeTruthy(),
+      );
+      if (after === null) {
+        await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
+        await fixture.click("Save it again");
+        await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more")));
+      } else {
+        await vi.waitFor(() => expect(fixture.editorText).toBe("base mine more"));
+        expect(fixture.disk).toEqual(after);
+        await savesWithTwoClicks(fixture, "base mine more");
+      }
+      await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    },
+  );
+
+  /** Each kind of refusal of Use my edits → Overwrite disk; the file stays as the refusal left it. */
+  const refusals = {
+    "the file changed again": async () => {
+      const fixture = await conflicted();
+      await fixture.click("Use my edits");
+      await fixture.outside(text("newer"), false);
+      await fixture.click("Overwrite disk");
+      await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+      expect(fixture.disk).toEqual(text("newer"));
+      return fixture;
+    },
+    "the file is gone": refusedOnDeletedFile,
+    "the write failed": async () => {
+      const fixture = await conflicted();
+      fixture.setWritable(false);
+      await fixture.click("Use my edits");
+      await fixture.click("Overwrite disk");
+      await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
+      expect(fixture.disk).toEqual(text("outside"));
+      return fixture;
+    },
+  };
+  /** The way forward a failed write offers before the choices. */
+  const tryAgainIfOffered = async (fixture: Fixture) => {
+    if (fixture.enabled("Try again")) await fixture.click("Try again");
+  };
+  /** Tries to save as a person would with what is on screen. */
+  const attemptSave = async (fixture: Fixture) => {
+    await tryAgainIfOffered(fixture);
+    if (!fixture.enabled("Use my edits")) return;
+    await fixture.click("Use my edits");
+    await fixture.click("Overwrite disk");
+  };
+  const kinds = Object.keys(refusals) as Array<keyof typeof refusals>;
+
+  it.each(kinds)(
+    "when %s, then the file reads as other text: the choices save over it",
+    async (kind) => {
+      await using fixture = await refusals[kind]();
+      fixture.setWritable(true);
+      await fixture.outside(text("later"));
+      await tryAgainIfOffered(fixture);
+      await savesWithTwoClicks(fixture, "base mine");
+      expect(fixture.requests.at(-1)?.expectedRevision).toBe(revisionOf(text("later")));
+    },
+  );
+
+  it.each(kinds)(
+    "when %s, then the file is not text: nothing is offered over it until it is text again",
+    async (kind) => {
+      await using fixture = await refusals[kind]();
+      fixture.setWritable(true);
+      await fixture.outside(latin1);
+      await attemptSave(fixture);
+      await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
+      expect(fixture.enabled("Use my edits")).toBe(false);
+      expect(fixture.disk).toEqual(latin1);
+      expect(fixture.pending).toBe(true);
+      await fixture.outside(text("later"));
+      await savesWithTwoClicks(fixture, "base mine");
+    },
+  );
+
+  it.each(kinds)("when %s, then the file is deleted: the text can be saved again", async (kind) => {
+    await using fixture = await refusals[kind]();
+    fixture.setWritable(true);
+    await fixture.outside(null);
+    await tryAgainIfOffered(fixture);
+    await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
+    await fixture.click("Save it again");
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
   });
 });

@@ -14,6 +14,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
 import type { DocumentPersistenceAttention } from "@scientfactory/scient-document";
 import { classifyMarkdownPersistenceFailure } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
+import { documentPublicationOutcome } from "~/scient/markdownEditor/persistence/documentFailureReason";
 
 import {
   clearProjectFileQueryData,
@@ -251,6 +252,21 @@ export function useWorkspaceFileRefresh(input: {
     }
   }
 
+  /** A refused save waits for the file to be read again, then offers the choices against it. */
+  const awaitCurrentFile = (path: string) => {
+    setSaveError(null);
+    setSaveResolution(null);
+    setReloadNotice({ kind: "external-change", relativePath: path, contents: null, revision: "" });
+    setAwaitedRead({ from: readResult });
+    refreshAuthoritativeFile();
+  };
+
+  const handleSaveRefusalRestored = useStableCallback((path: string) => {
+    if (path !== input.relativePath || publicationBlocked) return;
+    if (reloadNotice?.relativePath === path || saveError?.relativePath === path) return;
+    awaitCurrentFile(path);
+  });
+
   const handleSaveFailure = (path: string, error: unknown) => {
     if (path !== input.relativePath) return;
     if (
@@ -294,6 +310,16 @@ export function useWorkspaceFileRefresh(input: {
       return;
     }
     const kind = classifyMarkdownPersistenceFailure(error);
+    // The server proved nothing was written: the choices come back against the file as it is now.
+    if (
+      kind !== "transient" &&
+      kind !== "conflict" &&
+      !isPublicationAttention(error) &&
+      documentPublicationOutcome(error) === "unchanged"
+    ) {
+      awaitCurrentFile(path);
+      return;
+    }
     setSaveError({
       relativePath: path,
       error,
@@ -429,11 +455,15 @@ export function useWorkspaceFileRefresh(input: {
     handleExternalConflict,
     handleSaveConfirmed,
     handleSaveFailure,
+    handleSaveRefusalRestored,
     handleSaveResolutionApplied,
+    // A file found gone has the missing-file notice instead: nothing is offered over a copy it lost.
     reloadNotice:
-      reloadNotice?.contents === null && file.error !== null
-        ? { ...reloadNotice, readFailed: true as const }
-        : reloadNotice,
+      file.failureReason === "not_found"
+        ? null
+        : reloadNotice?.contents === null && file.error !== null
+          ? { ...reloadNotice, readFailed: true as const }
+          : reloadNotice,
     requestRetrySave,
     requestManualReload,
     requestOverwrite,

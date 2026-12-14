@@ -243,7 +243,7 @@ describe("workspace refresh ownership", () => {
     expect(mocks.file.data?.contents).toBe("My draft");
   });
 
-  it("keeps proven unchanged refusals blocked until their owner completes an ordered review", async () => {
+  it("offers no choice after a proven unchanged refusal until the file is read again", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -264,21 +264,18 @@ describe("workspace refresh ownership", () => {
     const first = await render(_fixture, { sourcePending: true });
     await act(() => first.handleSaveFailure("report.md", refusal));
     let result = await render(_fixture, { sourcePending: true });
-    await act(() =>
-      result.handleSaveFailure("report.md", Cause.fail(new Error("review read disconnected"))),
-    );
-    result = await render(_fixture, { sourcePending: true });
+    // The notice waits for the read it asked for; until then it has no copy to choose against.
+    expect(result.saveError).toBeNull();
+    expect(result.reloadNotice).toMatchObject({ kind: "external-change", contents: null });
+    expect(mocks.refreshFile).toHaveBeenCalled();
     await act(() => {
       result.requestRetrySave();
-      result.requestManualReload();
       result.resolveReloadNotice("discard");
+      result.resolveReloadNotice("retry");
     });
     result = await render(_fixture, { sourcePending: true });
     expect(result.saveResolution).toBeNull();
-    expect(result.saveError).toMatchObject({ attention: "target_changed", error: refusal });
     expect(mocks.clearFile).not.toHaveBeenCalled();
-    await act(() => result.handleSaveResolutionApplied());
-    expect((await render(_fixture, { sourcePending: true })).saveError).toBeNull();
     expect(mocks.file.data?.contents).toBe("My draft");
   });
 
