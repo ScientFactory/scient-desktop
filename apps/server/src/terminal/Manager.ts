@@ -279,7 +279,10 @@ export class TerminalManager extends Context.Service<
       readonly terminalId?: string;
     }) => Effect.Effect<void>;
 
-    readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
+    // SCIENT-FORK: a restart checks every session, including stop-on-settle terminals.
+    readonly hasActiveSubprocess: (
+      input: { readonly threadId: string } | { readonly forRestart: true },
+    ) => Effect.Effect<boolean>;
 
     readonly subscribe: (
       listener: (event: TerminalEvent) => Effect.Effect<void>,
@@ -4982,26 +4985,47 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* closeIdle(input);
   });
 
-  const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (input: {
-    readonly threadId: string;
-  }) {
-    // Settling closes stopOnSettle sessions, so their work must not hold settlement back.
-    const running = (yield* sessionsForThread(input.threadId)).filter(
+  // SCIENT-FORK:START — one fresh process snapshot, failing closed only for automatic restart.
+  const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (
+    input:
+      | {
+          readonly threadId: string;
+        }
+      | { readonly forRestart: true },
+  ) {
+    const restarting = "forRestart" in input;
+    const sessions = restarting
+      ? [...(yield* readManagerState).sessions.values()]
+      : yield* sessionsForThread(input.threadId);
+    if (
+      restarting &&
+      sessions.some(
+        (session) =>
+          session.status === "starting" ||
+          (session.status === "running" && !Number.isInteger(session.pid)),
+      )
+    )
+      return true;
+    const running = sessions.filter(
       (session): session is TerminalSessionState & { pid: number } =>
-        session.status === "running" && Number.isInteger(session.pid) && !session.stopOnSettle,
+        session.status === "running" &&
+        Number.isInteger(session.pid) &&
+        (restarting || !session.stopOnSettle),
     );
+    // SCIENT-FORK:END
     if (running.length === 0) return false;
     const { inspector } = yield* acquireSubprocessInspector(
       platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
     );
-    // A failed process query falls back to the last poll's answer.
+    // SCIENT-FORK:START — never treat an unreadable process tree as safe to interrupt.
     const isActive = (session: (typeof running)[number]) =>
       Result.isFailure(inspector)
-        ? Effect.succeed(session.hasRunningSubprocess)
+        ? Effect.succeed(restarting || session.hasRunningSubprocess)
         : inspector.success(session.pid, session.shell).pipe(
             Effect.map((result) => result.hasRunningSubprocess),
-            Effect.orElseSucceed(() => session.hasRunningSubprocess),
+            Effect.orElseSucceed(() => restarting || session.hasRunningSubprocess),
           );
+    // SCIENT-FORK:END
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 

@@ -2,6 +2,9 @@
 export const KEEP_AWAKE_CHANNEL = "scient:keep-awake";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background (scient/backgroundRunning).
+export const GET_AUTOMATIC_UPDATES = "scient:automatic-updates:get";
+export const SET_AUTOMATIC_UPDATES = "scient:automatic-updates:set";
+export const UPDATE_NOTICE = "scient:automatic-updates:notice";
 export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
 export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
 // SCIENT-FORK:END

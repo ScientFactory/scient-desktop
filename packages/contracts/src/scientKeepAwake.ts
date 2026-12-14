@@ -2,6 +2,9 @@ import * as Schema from "effect/Schema";
 
 import { ThreadId } from "./baseSchemas.ts";
 
+export const AUTOMATIC_UPDATE_PATH = "/api/scient/keep-awake/automatic-update";
+export const AutomaticUpdateReadiness = Schema.Struct({ safe: Schema.Boolean });
+
 export const KEEP_AWAKE_WORK_PATH = "/api/scient/keep-awake/work";
 
 /** A thread appears with the parents it reports to, so a choice on either one finds it. */

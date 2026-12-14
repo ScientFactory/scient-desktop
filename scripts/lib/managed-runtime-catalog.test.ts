@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  ANTIGRAVITY_ACP_TARGETS,
-  antigravityAcpExecutableNames,
-} from "@scientfactory/provider-runtime";
-
-import {
   mergeQualifiedManagedRuntimeProvider,
   managedRuntimeProviderIdentity,
   readManagedRuntimeCatalog,
@@ -401,36 +396,6 @@ describe("managed runtime policy transitions", () => {
   });
 });
 
-const unixAcpArchive = Buffer.from(
-  "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXV9yAykQAAAADgAAABUAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWzLyU9OzFHISCzKSy0u5gIAUEsBAhQDFAAAAAgAAAAiXXMTL+gUAAAAFAAAABIAAAAAAAAAAAAAAO2BAAAAAGFneV9hY3Bfc2VydmVyLnBhclBLAQIUAxQAAAAIAAAAIl1fcgMpEAAAAA4AAAAVAAAAAAAAAAAAAADtgUQAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWxQSwUGAAAAAAIAAgCDAAAAhwAAAAAA",
-  "base64",
-);
-const windowsAcpArchive = Buffer.from(
-  "UEsDBBQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAYWd5X2FjcF9zZXJ2ZXIuZXhlS8wryUwvSizLLKlUKCoFcnJTuQBQSwMEFAAAAAgAAAAiXV9yAykQAAAADgAAABkAAABsb2NhbGhhcm5lc3NfZXh0ZXJuYWwuZXhly8lPTsxRyEgsykstLuYCAFBLAQIUAxQAAAAIAAAAIl1zEy/oFAAAABQAAAASAAAAAAAAAAAAAADtgQAAAABhZ3lfYWNwX3NlcnZlci5leGVQSwECFAMUAAAACAAAACJdX3IDKRAAAAAOAAAAGQAAAAAAAAAAAAAA7YFEAAAAbG9jYWxoYXJuZXNzX2V4dGVybmFsLmV4ZVBLBQYAAAAAAgACAIcAAACLAAAAAAA=",
-  "base64",
-);
-
-function acpRegistry(version: string, nativeVersion: string) {
-  return {
-    id: "antigravity-acp",
-    version,
-    distribution: {
-      binary: Object.fromEntries(
-        ANTIGRAVITY_ACP_TARGETS.map((target) => {
-          const names = antigravityAcpExecutableNames(target.platform);
-          return [
-            target.registryKey,
-            {
-              archive: `https://dl.google.com/agy-extensions/releases/${target.directory}/agy-acp-server-${nativeVersion}-${target.archiveSuffix}.zip`,
-              cmd: `./${names.executable}`,
-            },
-          ];
-        }),
-      ),
-    },
-  };
-}
-
 const OMP_RELEASES_URL = "https://api.github.com/repos/can1357/oh-my-pi/releases?per_page=20";
 
 function ompRelease(version: string) {
@@ -463,8 +428,35 @@ function stableChannelFetch(codexVersion = bundledCatalogJson.providers.codex.ve
     if (url === "https://downloads.claude.ai/claude-code-releases/latest") {
       return new Response(bundledCatalogJson.providers.claudeAgent.version);
     }
-    if (url.endsWith("/manifests/darwin_arm64.json")) {
-      return Response.json({ version: bundledCatalogJson.providers.antigravity.version });
+    if (url.includes("/manifests/") && url.endsWith(".json")) {
+      const key = url
+        .split("/")
+        .at(-1)!
+        .slice(0, -5)
+        .replace("amd64", "x64")
+        .replace("windows", "win32")
+        .replaceAll("_", "-");
+      const release = bundledCatalogJson.providers.antigravity;
+      const artifact = Object.entries(release.artifacts).find(
+        ([name]) => name === (key.startsWith("linux-") ? key.replace("-musl", "") + "-glibc" : key),
+      )?.[1];
+      if (!artifact) throw new Error("Unknown CLI manifest " + key);
+      const download = key.endsWith("-musl")
+        ? artifact.url.replace("/cli_linux", "-musl/cli_linux").replace(".tar.gz", "_musl.tar.gz")
+        : artifact.url;
+      return Response.json({
+        version: release.version,
+        url: download,
+        sha512: artifact.checksum.digest,
+      });
+    }
+    if (url.startsWith("https://storage.googleapis.com/antigravity-public/")) {
+      const original = url.replace("-musl/", "/").replace("_musl.tar.gz", ".tar.gz");
+      const artifact = Object.values(bundledCatalogJson.providers.antigravity.artifacts).find(
+        (entry) => entry.url === original,
+      );
+      if (!artifact) throw new Error("Unknown CLI artifact " + url);
+      return new Response(null, { headers: { "content-length": String(artifact.size) } });
     }
     if (url === "https://cursor.com/install") {
       return new Response(
@@ -476,12 +468,6 @@ function stableChannelFetch(codexVersion = bundledCatalogJson.providers.codex.ve
     }
     if (url === "https://x.ai/cli/stable")
       return new Response(bundledCatalogJson.providers.grok.version);
-    if (
-      url ===
-      "https://raw.githubusercontent.com/agentclientprotocol/registry/main/antigravity-acp/agent.json"
-    ) {
-      return Response.json({ version: bundledCatalogJson.providers.antigravityAcp.version });
-    }
     if (url === "https://api.github.com/repos/earendil-works/pi/releases/latest")
       return Response.json({
         tag_name: `v${bundledCatalogJson.providers.pi.version}`,
@@ -718,65 +704,20 @@ describe("managed runtime release discovery", () => {
     expect(() => parseGrokStableVersion("latest")).toThrow(/invalid/u);
   });
 
-  it.each(["1.3.1"])(
-    "discovers and inspects every approved ACP target with native identity %s as one release family",
-    async (nativeVersion) => {
-      const version = nextPatch(bundledCatalogJson.providers.antigravityAcp.version);
-      const registry = acpRegistry(version, nativeVersion);
-      const requested: string[] = [];
-      const result = await refreshManagedRuntimeProvider(
-        currentCatalog,
-        "antigravityAcp",
-        async (input) => {
-          const url = input.toString();
-          requested.push(url);
-          if (url.includes("raw.githubusercontent.com")) return Response.json(registry);
-          return new Response(url.includes("windows") ? windowsAcpArchive : unixAcpArchive);
-        },
-      );
-
-      expect(result.changedProviders).toEqual(["antigravityAcp"]);
-      expect(result.catalog.providers.antigravityAcp?.version).toBe(version);
-      expect(Object.keys(result.catalog.providers.antigravityAcp?.artifacts ?? {})).toHaveLength(5);
-      expect(
-        Object.values(result.catalog.providers.antigravityAcp?.artifacts ?? {}).map(
-          (artifact) => artifact.antigravityAcp?.version,
-        ),
-      ).toEqual(Array(5).fill(nativeVersion));
-      expect(requested).toHaveLength(7);
-    },
-  );
-
-  it.each(["latest", "../1.3.0"])(
-    "refuses malformed ACP native identity %s before inspecting archives",
-    async (nativeVersion) => {
-      const registry = acpRegistry(
-        nextPatch(bundledCatalogJson.providers.antigravityAcp.version),
-        nativeVersion,
-      );
-      const reports: string[] = [];
-      const requested: string[] = [];
-      const originalCatalog = structuredClone(currentCatalog);
-      const refresh = refreshManagedRuntimeProvider(
-        currentCatalog,
-        "antigravityAcp",
-        async (input) => {
-          const url = input.toString();
-          requested.push(url);
-          if (url.includes("raw.githubusercontent.com")) return Response.json(registry);
-          throw new Error("Malformed identities must not fetch an archive.");
-        },
-        (message) => reports.push(message),
-      );
-      await expect(refresh).rejects.toThrow(
-        "Antigravity ACP returned an invalid native release identity.",
-      );
-      expect(currentCatalog).toEqual(originalCatalog);
-      expect(requested).toHaveLength(2);
-      expect(requested.every((url) => url.includes("raw.githubusercontent.com"))).toBe(true);
-      expect(reports.join("\n")).not.toContain("candidate metadata is complete");
-    },
-  );
+  it("preserves the paired catalog entry but never discovers or publishes it", async () => {
+    const { fetch_, requested } = stableChannelFetch();
+    await expect(
+      refreshManagedRuntimeProvider(currentCatalog, "antigravityAcp", fetch_),
+    ).rejects.toThrow(/read-only/u);
+    expect(requested).toEqual([]);
+    expect(() =>
+      mergeQualifiedManagedRuntimeProvider({
+        current: currentCatalog,
+        candidate: currentCatalog,
+        provider: "antigravityAcp",
+      }),
+    ).toThrow(/read-only/u);
+  });
 
   it("merges only the qualified provider into the latest published catalog", () => {
     const catalog = validateManagedRuntimeCatalog(bundledCatalogJson);
@@ -827,6 +768,25 @@ describe("managed runtime release discovery", () => {
     expect(result.failedProviders).toEqual(["codex"]);
     expect(result.catalog.providers.codex).toEqual(currentCatalog.providers.codex);
     expect(requested).toContain("https://cursor.com/install");
+    expect(requested.some((url) => url.includes("agentclientprotocol"))).toBe(false);
+  });
+
+  it("expands the CLI release to musl and preserves the historical pair", async () => {
+    const { fetch_, requested } = stableChannelFetch();
+    const result = await refreshManagedRuntimeProvider(currentCatalog, "antigravity", fetch_);
+    expect(requested.some((url) => url.includes("agentclientprotocol"))).toBe(false);
+    const migrated = mergeQualifiedManagedRuntimeProvider({
+      current: currentCatalog,
+      candidate: result.catalog,
+      provider: "antigravity",
+    });
+    expect(migrated.providers.antigravityAcp).toEqual(currentCatalog.providers.antigravityAcp);
+    expect(Object.keys(migrated.providers.antigravity!.artifacts)).toHaveLength(8);
+    for (const arch of ["x64", "arm64"]) {
+      expect(
+        migrated.providers.antigravity!.artifacts["linux-" + arch + "-musl"]?.artifactName,
+      ).toBe("cli_linux_" + arch + "_musl.tar.gz");
+    }
   });
 });
 

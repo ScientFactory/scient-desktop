@@ -345,6 +345,7 @@ function layerTest(input: {
     setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     // SCIENT-FORK: Scient background running.
+    setAutomaticUpdates: () => Effect.die("unexpected automatic updates toggle"),
     setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),

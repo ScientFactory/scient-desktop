@@ -118,6 +118,10 @@ interface DesktopPreparedUpdateInstallOptions {
    * work or can answer a save request. Asked again later, since the app can load meanwhile.
    */
   readonly noAppLoaded?: Effect.Effect<boolean>;
+  readonly automatic?: {
+    readonly reason: "idle" | "quit";
+    readonly safe: Effect.Effect<boolean>;
+  };
 }
 // SCIENT-FORK:END
 
@@ -277,6 +281,8 @@ export class DesktopUpdates extends Context.Service<
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
+    // SCIENT-FORK: avoid warning about a missing archive or a failed prior handoff.
+    readonly canAutomaticallyInstall: Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       {
         readonly latest: DesktopUpdateState;
@@ -483,6 +489,8 @@ export const make = Effect.gen(function* () {
   // The installer handoff reports its own synchronous failure; the event must not race it.
   const handingOffRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
+  // SCIENT-FORK: also exclude a previous handoff during the installer's apply grace.
+  const previousHandoff = yield* Ref.make(Option.none<string>());
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   // SCIENT-FORK:START — the background download loop runs in configure's scope, one at a time.
@@ -1395,10 +1403,20 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              // SCIENT-FORK: never hold a normal Quit behind a network check.
+              return activeAction.value === "check" && !options?.automatic
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
+            // SCIENT-FORK: an automatic install never retries an error or a failed handoff.
+            if (
+              options?.automatic &&
+              (state.status !== "downloaded" ||
+                !(yield* desktopSettings.get).automaticUpdates ||
+                Option.getOrNull(yield* Ref.get(previousHandoff)) === state.downloadedVersion ||
+                state.notAppliedVersion === state.downloadedVersion)
+            )
+              return "refused" as const;
             const hasInstallableDownload =
               state.status === "downloaded" ||
               (state.status === "error" &&
@@ -1420,6 +1438,22 @@ export const make = Effect.gen(function* () {
           if (targetVersion === null) {
             return yield* Effect.die(new Error("The admitted update is no longer downloaded."));
           }
+          // SCIENT-FORK:START — after either save a returning user or new job can veto.
+          const automatic = options?.automatic;
+          const stillSafe = Effect.gen(function* () {
+            if (!automatic) return true;
+            return (yield* automatic.safe) && (yield* desktopSettings.get).automaticUpdates;
+          });
+          const postpone = Effect.gen(function* () {
+            yield* Ref.set(nativePreparingRef, false);
+            yield* Ref.set(desktopState.quitting, false);
+            yield* updateSave.release;
+            yield* restartTiming.cancel("install-cancelled");
+            yield* updateState((state) => ({ ...state, status: "downloaded", message: null }));
+            yield* finishUpdateAction("install");
+            return { accepted: false, completed: false, failed: false };
+          });
+          // SCIENT-FORK:END
           yield* restartTiming.begin(targetVersion);
           // SCIENT-FORK: the attempt starts at consent, so a failed native preparation counts.
           const installAttemptRef = yield* outcomes.installStarted(targetVersion);
@@ -1439,6 +1473,8 @@ export const make = Effect.gen(function* () {
             );
             return { accepted: true, completed: false, failed: true };
           }
+          // SCIENT-FORK: avoid arming a native install after an automatic veto.
+          if (!(yield* stillSafe)) return yield* postpone;
           yield* electronUpdater.prepareUpdate(targetVersion).pipe(
             Effect.timeoutOrElse({
               duration: "5 minutes",
@@ -1473,8 +1509,10 @@ export const make = Effect.gen(function* () {
             );
             return { accepted: true, completed: false, failed: true };
           }
+          // SCIENT-FORK: repeat after native preparation and the final save.
+          if (!(yield* stillSafe)) return yield* postpone;
           yield* Ref.set(nativePreparingRef, false);
-          yield* writeUpdateRestartMarker;
+          if (automatic?.reason !== "quit") yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
           // SCIENT-FORK: the install attempt starts with its record.
@@ -1509,7 +1547,8 @@ export const make = Effect.gen(function* () {
             .quitAndInstall({
               expectedVersion: targetVersion,
               isSilent: true,
-              isForceRunAfter: true,
+              // SCIENT-FORK: ordinary Quit must leave the app closed.
+              isForceRunAfter: automatic?.reason !== "quit",
             })
             .pipe(Effect.ensuring(Ref.set(handingOffRef, false)));
           return { accepted: true, completed: false, failed: false };
@@ -1598,6 +1637,9 @@ export const make = Effect.gen(function* () {
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
+      // SCIENT-FORK: never make Quit wait for a replacement download.
+      if (options?.automatic)
+        return { accepted: false, completed: false, failed: false, state: retained };
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
@@ -1971,6 +2013,13 @@ export const make = Effect.gen(function* () {
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
     ),
+    // SCIENT-FORK:START — the installer checks again after the notice.
+    canAutomaticallyInstall: Effect.gen(function* () {
+      const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
+      if (!version || Option.getOrNull(yield* Ref.get(previousHandoff)) === version) return false;
+      return !(yield* downloadedFileMissing);
+    }),
+    // SCIENT-FORK:END
     subscribe: stateMutex.withPermits(1)(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(stateChanges);
@@ -2006,6 +2055,8 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK:END
 
       const notAppliedInstall = yield* readNotAppliedInstall;
+      // SCIENT-FORK: don't loop if the old binary was reopened.
+      yield* Ref.set(previousHandoff, notAppliedInstall.version);
       if (Option.isSome(notAppliedInstall.version)) {
         if (notAppliedInstall.pendingMs === 0) {
           yield* flagNotAppliedInstall(notAppliedInstall.version.value);

@@ -103,26 +103,24 @@ Scient supports both app-managed and existing installations:
 - Existing legacy `agy` paths and conversations remain supported through the
   legacy transport. They are not reinterpreted as ACP sessions.
 
-Managed ACP downloads are available on Apple Silicon macOS, x64 and ARM64
-Linux, and x64 and ARM64 Windows. Intel macOS is not yet an approved target for
-Scient-managed ACP installation; existing legacy `agy` installations remain usable there, or the
-Mac can connect to a supported remote environment.
+Scient supports Google's CLI on Apple Silicon and Intel Macs and on x64 and ARM64
+Windows and Linux. On Intel Macs, accounts with earlier conversations keep their
+original connection so those chats can continue. Add a new Antigravity instance
+with **Binary path** empty to use the CLI's built-in ACP support alongside them.
 
 On Windows, **Binary path** can also be a `.cmd` or `.bat` script that only sets
 variables and then runs `agy_acp_server.exe` by its full path or a `%~dp0`-relative
 path; keep `localharness_external.exe` beside that executable.
 
-On those targets Scient installs Google's Antigravity CLI (`agy`), which serves
-ACP itself and runs the plugins you added to Antigravity in your Scient chats.
-If Scient cannot reach its release list before the first install, it installs
-the older paired ACP runtime instead, which offers only your plugins' skills.
+Google's CLI runs your Antigravity plugins and uses your global rules in
+`~/.gemini/config/rules`. Scient checks its verified release list first, then
+the version listed with the app. On musl Linux, the CLI requires a verified
+release from the online list. Until one is available, Scient retains the older
+paired runtime, which loads only the skills from your plugins.
 
-Scient's update catalog treats official ACP and legacy `agy` as separate
-release families. When a newer ACP release has passed download, archive,
-native-startup, activation, and removal qualification on its supported target,
-**Update Antigravity** appears for managed ACP installations. An update keeps
-the previous generation available while active sessions finish. It never
-mutates a system or custom installation.
+**Update Antigravity** appears when a newer managed release passes qualification.
+Running sessions keep their current version until they finish. Scient leaves
+system and custom installations alone.
 
 A managed installation of the paired runtime is offered the CLI as its update.
 The CLI keeps its own sign-in, so with a Google account you sign in to Google

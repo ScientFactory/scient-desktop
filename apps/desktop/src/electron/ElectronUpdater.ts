@@ -355,7 +355,8 @@ export const make = ElectronUpdater.of({
       return Effect.try({
         try: () => {
           if (autoUpdater instanceof MacUpdater) {
-            getMacPreparation().quitAndInstall(expectedVersion);
+            // SCIENT-FORK: only restart when requested.
+            getMacPreparation().quitAndInstall(expectedVersion, isForceRunAfter);
             return;
           }
           // electron-updater reports a failed installer launch as an "error" event and returns

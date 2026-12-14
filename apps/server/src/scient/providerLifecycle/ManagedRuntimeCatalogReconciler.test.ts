@@ -168,27 +168,29 @@ describe("ManagedRuntimeCatalogReconciler", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "refreshes Antigravity when its separate ACP catalog changes without probing other providers",
-    () =>
-      Effect.gen(function* () {
-        const instanceId = ProviderInstanceId.make("antigravity");
-        const antigravity = {
-          ...provider,
-          instanceId,
-          driver: ProviderDriverKind.make("antigravity"),
-        };
-        const calls = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
-        const registry = ProviderRegistry.of({
-          ...makeProviderRegistryMock([provider, antigravity]),
-          getProviderManagedRuntimeActionsForInstance: (id) =>
-            Ref.update(calls, (current) => [...current, id]).pipe(Effect.as(undefined)),
-        });
-        yield* reconcileManagedRuntimeProviders(["antigravityAcp"]).pipe(
-          Effect.provideService(ProviderRegistry, registry),
-        );
-        assert.deepStrictEqual(yield* Ref.get(calls), [instanceId]);
-      }),
+  it.effect("refreshes Antigravity only for CLI changes and ignores the retired pair", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const antigravity = {
+        ...provider,
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+      };
+      const calls = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([]);
+      const registry = ProviderRegistry.of({
+        ...makeProviderRegistryMock([provider, antigravity]),
+        getProviderManagedRuntimeActionsForInstance: (id) =>
+          Ref.update(calls, (current) => [...current, id]).pipe(Effect.as(undefined)),
+      });
+      yield* reconcileManagedRuntimeProviders(["antigravityAcp"]).pipe(
+        Effect.provideService(ProviderRegistry, registry),
+      );
+      assert.deepStrictEqual(yield* Ref.get(calls), []);
+      yield* reconcileManagedRuntimeProviders(["antigravity"]).pipe(
+        Effect.provideService(ProviderRegistry, registry),
+      );
+      assert.deepStrictEqual(yield* Ref.get(calls), [instanceId]);
+    }),
   );
 
   // regression: 7f68536737 fix(providers): restore managed update discovery and notifications (#254)

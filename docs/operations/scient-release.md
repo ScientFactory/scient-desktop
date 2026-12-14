@@ -285,8 +285,11 @@ tag or release already exists.
    run IDs and `linux_only=false` for the mandatory full matrix.
    The second run calls `desktop-update-qualification.yml` after assembly;
    publication remains disabled. Each macOS arm64/x64, Windows x64 and Linux
-   x64 target runs three installed upgrades, an ordinary-quit-without-consent
-   check, and a corrupt-download/retry upgrade on separate disposable runners.
+   x64 target runs three installed upgrades, normal quit with automatic updates
+   enabled and disabled, and a corrupt-download/retry upgrade on separate disposable runners.
+   Use a source build with the automatic update preference. With it on, verify the
+   installed target on disk and the restored workspace on a separate, manual launch.
+   With it off, verify that quitting leaves the source version in place.
    The harness checks candidate hashes and source commits, uses a loopback
    managed feed and synthetic project, drives the real restart controls, and
    temporarily freezes autosave to type and confirm an actual unsaved file edit,

@@ -47,42 +47,37 @@ export const ANTIGRAVITY_ACP_REGISTRY_VERSION = "1.4.5";
 /** Compatibility changes require a contract transition; default advances do not raise this floor. */
 const ANTIGRAVITY_ACP_MINIMUM_REGISTRY_VERSION = "1.3.0";
 const ANTIGRAVITY_ACP_CATALOG_KEY = "antigravityAcp";
-/** The registry now uses numeric versions; historic native identities remain readable. */
-export const isAntigravityAcpNativeVersion = (version: string): boolean =>
+/** Paired releases remain readable for old receipts and the bundled fallback. */
+const isAntigravityAcpNativeVersion = (version: string): boolean =>
   /^(?:[0-9]{1,10}\.[0-9]{1,10}\.[0-9]{1,10}|agy_acp_server_[A-Za-z0-9_.-]{1,96})$/u.test(version);
 export const ANTIGRAVITY_ACP_TARGETS = [
   {
     platform: "darwin",
     arch: "arm64",
-    registryKey: "darwin-aarch64",
     directory: "macos",
     archiveSuffix: "darwin-arm64",
   },
   {
     platform: "linux",
     arch: "x64",
-    registryKey: "linux-x86_64",
     directory: "linux",
     archiveSuffix: "linux-x86_64",
   },
   {
     platform: "linux",
     arch: "arm64",
-    registryKey: "linux-aarch64",
     directory: "linux",
     archiveSuffix: "linux-arm64",
   },
   {
     platform: "win32",
     arch: "x64",
-    registryKey: "windows-x86_64",
     directory: "windows",
     archiveSuffix: "windows-x86_64",
   },
   {
     platform: "win32",
     arch: "arm64",
-    registryKey: "windows-aarch64",
     directory: "windows",
     archiveSuffix: "windows-arm64",
   },
@@ -91,7 +86,7 @@ export const ANTIGRAVITY_ACP_TARGETS = [
 const isBoundedSize = (size: number) =>
   Number.isSafeInteger(size) && size > 0 && size <= 4 * 1024 ** 3;
 
-export function antigravityAcpExecutableNames(platform: NodeJS.Platform) {
+function antigravityAcpExecutableNames(platform: NodeJS.Platform) {
   return platform === "win32"
     ? { executable: "agy_acp_server.exe", harness: "localharness_external.exe" }
     : { executable: "agy_acp_server.par", harness: "localharness_external" };

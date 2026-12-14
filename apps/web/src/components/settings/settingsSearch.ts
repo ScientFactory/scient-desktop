@@ -1357,6 +1357,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("about check for updates download install upgrade release")],
   },
   {
+    // SCIENT-FORK:START — local automatic installation.
+    id: "automatic-updates",
+    title: msg("Automatically install updates"),
+    to: "/settings/about",
+    desktopOnly: true,
+  },
+  // SCIENT-FORK:END
+  {
     id: "update-track",
     title: msg("Update track"),
     to: "/settings/about",

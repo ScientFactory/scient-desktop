@@ -139,8 +139,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
-  // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${options.environment?.find((variable) => variable.name === "HOME")?.value || baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  // SCIENT-FORK: keep real Gemini plugins and MCP servers out of the driver fixtures.
+  const home = options.environment?.findLast(({ name }) => name === "HOME")?.value ?? root;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${home}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -344,6 +345,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
+      { name: "HOME", value: home },
       { name: "PATH", value: instancePath },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
@@ -353,7 +355,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
       { name: "BROWSER", value: "must-not-run" },
-      ...(options.environment ?? []),
+      ...(options.environment?.filter(({ name }) => name !== "HOME") ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
     Effect.provide(layerInstallation),
@@ -392,6 +394,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     fs,
     path,
     profileDirectory,
+    home,
     directories,
     instancePath,
     first,
@@ -458,12 +461,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        // SCIENT-FORK:START — the CLI only needs a server log for a configured profile MCP.
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped();
-        const h = yield* makeHarness({ environment: [{ name: "HOME", value: home }] });
-        // SCIENT-FORK:END
+        const h = yield* makeHarness();
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
@@ -585,17 +583,25 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ...(yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" })),
           harnessPath: null, // SCIENT-FORK: no paired harness selects Scient's `agy acp` CLI launch.
         };
-        // SCIENT-FORK:START — add the MCP only after testing the helper without servers.
-        const config = path.join(home, ".gemini", "config");
-        yield* fs.makeDirectory(config, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(config, "mcp_config.json"),
-          JSON.stringify({ mcpServers: { fixture: { command: "fixture" } } }),
-        );
-        // SCIENT-FORK:END
-        for (const runtimeMode of ["full-access", "auto-accept-edits"] as const) {
+        // SCIENT-FORK:START — only a profile with enabled MCP servers needs a startup log.
+        const cliLogs = new Set<string>();
+        const mcpConfig = h.path.join(h.home, ".gemini", "config", "mcp_config.json");
+        for (const [runtimeMode, withMcp] of [
+          ["full-access", false],
+          ["full-access", true],
+          ["auto-accept-edits", true],
+        ] as const) {
+          if (withMcp && !(yield* h.fs.exists(mcpConfig))) {
+            yield* h.fs.makeDirectory(h.path.dirname(mcpConfig), { recursive: true });
+            yield* h.fs.writeFileString(
+              mcpConfig,
+              JSON.stringify({ mcpServers: { fixture: { command: "fixture" } } }),
+            );
+          }
+          const suffix = `${runtimeMode}-${withMcp ? "mcp" : "plain"}`;
+          // SCIENT-FORK:END
           const requestsBefore = (yield* h.readRequests).length;
-          const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
+          const cliThreadId = ThreadId.make(`thread-antigravity-cli-${suffix}`);
           const cliPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
             runtimeMode,
             interactionMode: "default",
@@ -603,24 +609,35 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           });
           const cliSession = yield* h.instance.orchestrationAdapter.openSession({
             threadId: cliThreadId,
-            providerSessionId: ProviderSessionId.make(`provider-session-cli-${runtimeMode}`),
+            providerSessionId: ProviderSessionId.make(`provider-session-cli-${suffix}`),
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          yield* cliSession.ensureThread({
+          const cliThread = yield* cliSession.ensureThread({
             threadId: cliThreadId,
             modelSelection,
             runtimePolicy: cliPolicy,
           });
+          // SCIENT-FORK: Intel upgrades use this stored marker to recognize ACP sessions.
+          expect(cliThread.nativeMetadata?.itemIdentityVersion).toBe(2);
+          expect(cliThread.nativeThreadRef?.strength).toBe("strong");
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
-            "--log-file",
-            expect.stringMatching(/acp-server-t3-.*\.log$/),
+            ...(withMcp ? ["--log-file", expect.any(String)] : []),
           ]);
+          if (withMcp) {
+            const log = h.launches.at(-1)!.args.at(-1)!;
+            expect(h.path.dirname(log)).toBe(
+              h.path.join(h.profileDirectory, "antigravity-acp", "log"),
+            );
+            expect(h.path.basename(log)).toMatch(/^acp-server-t3-[0-9a-f-]{36}\.log$/u);
+            expect(cliLogs.has(log)).toBe(false);
+            cliLogs.add(log);
+          }
           expect(
             (yield* h.readRequests)
               .slice(requestsBefore)

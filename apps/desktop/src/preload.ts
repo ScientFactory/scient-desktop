@@ -172,6 +172,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   keepAwake: (choice) => ipcRenderer.invoke(IpcChannels.KEEP_AWAKE_CHANNEL, choice),
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient keeps running in the background.
+  getAutomaticUpdates: () => ipcRenderer.sendSync(IpcChannels.GET_AUTOMATIC_UPDATES) === true,
+  setAutomaticUpdates: (enabled) => ipcRenderer.invoke(IpcChannels.SET_AUTOMATIC_UPDATES, enabled),
+  onUpdateNotice: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, visible: unknown) =>
+      listener(visible === true);
+    ipcRenderer.on(IpcChannels.UPDATE_NOTICE, handler);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.UPDATE_NOTICE, handler);
+    };
+  },
   getKeepRunningInBackground: () =>
     ipcRenderer.sendSync(IpcChannels.GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL) === true,
   setKeepRunningInBackground: (enabled) =>
