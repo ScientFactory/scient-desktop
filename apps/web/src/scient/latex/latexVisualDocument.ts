@@ -1,3 +1,4 @@
+import { isLatexListDerived } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
 import { latexBlockInsertion, latexParagraphSplice } from "./latexParagraphSplice";
@@ -10641,10 +10642,8 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
       .filter(([key, value]) => {
         if (
           key === "sourceId" ||
-          // Numbers derived from counter commands are presentation, read again from the source.
-          key === "latexCounterStep" ||
-          key === "latexListNumbers" ||
-          key === "latexListLeadPieces" ||
+          // What a list's numbers, labels and answers are there is read again from the source.
+          isLatexListDerived(node.type, key) ||
           (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
           (node.type === "latexInlineCommand" && key === "raw") ||
           // An empty wrapper's piece is its marks: what it shows is read again from them.

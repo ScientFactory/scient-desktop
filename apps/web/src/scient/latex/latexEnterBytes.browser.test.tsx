@@ -11,6 +11,7 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LATEX_LIST_ATTRIBUTES } from "./latexListAttributes";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
@@ -196,4 +197,76 @@ describe("Enter changes no byte the user did not type, at any later save", () =>
       await vi.waitFor(() => expect(latest).toBe(expected("zyxw")));
     },
   );
+});
+
+describe("Enter after what only presentation reads", () => {
+  it.each([
+    [
+      "a conditional question",
+      (t: string) => exam(`\\question A \\iftrue\\question Secret\\fi\n\\question ${t}`),
+      "\n\\question ",
+    ],
+    [
+      "a question format change",
+      (t: string) =>
+        `\\documentclass{exam}\n\\qformat{\\thequestion\\hfill}\n\\begin{document}\n\\begin{questions}\n\\question A\n\n\\noqformat\n\n\\question ${t}\n\\end{questions}\n\\end{document}\n`,
+      "\n\\question ",
+    ],
+    [
+      "an answer switch",
+      (t: string) =>
+        `\\documentclass{exam}\n\\printanswers\n\\begin{document}\n\\begin{questions}\n\\question A\n\n\\noprintanswers\n\n\\question ${t}\n\\end{questions}\n\\end{document}\n`,
+      "\n\\question ",
+    ],
+    [
+      "a conditional step in an article list",
+      (t: string) =>
+        article(
+          `\\begin{enumerate}\n\\item A \\iftrue\\stepcounter{enumi}\\fi\n\\item ${t}\n\\end{enumerate}`,
+        ),
+      "\n\\item ",
+    ],
+    [
+      "a fallback command's call",
+      (t: string) =>
+        `\\documentclass{article}\n\\providecommand{\\mb}{\\mathbf}\n\\begin{document}\n\\begin{enumerate}\n\\item A $\\mb{0}$\n\\item ${t}\n\\end{enumerate}\n\\end{document}\n`,
+      "\n\\item ",
+    ],
+  ] as const)("splits an item after %s", async (_case, wrap, split) => {
+    await using stack = new AsyncDisposableStack();
+    const editor = await mount(stack, wrap("Alpha Beta"));
+    caretAt(editor, position(editor, "Alpha"));
+    await userEvent.keyboard("{Enter}");
+    let typed = "";
+    for (const char of "zy") {
+      await userEvent.keyboard(char);
+      typed += char;
+      await vi.waitFor(() => expect(latest).toBe(wrap(`Alpha${split}${typed}Beta`)));
+    }
+    // What holds at Alpha's opener holds at the new item's, read again from the source.
+    const derived = (text: string) => {
+      const item = [...editor.view.dom.querySelectorAll("li")].find((li) =>
+        li.querySelector(":scope > p")?.textContent?.startsWith(text),
+      );
+      return Object.fromEntries(
+        [...(item?.attributes ?? [])]
+          .filter(({ name }) => /^data-latex-(item-numbers|exam-item-)/u.test(name))
+          .map(({ name, value }) => [name, value]),
+      );
+    };
+    await vi.waitFor(() => expect(derived("zyBeta")).toEqual(derived("Alpha")));
+    expect(Object.keys(derived("Alpha")).length).toBeGreaterThan(0);
+  });
+});
+
+it("declares every list and item attribute authored, derived or a place", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, article("Alpha"));
+  for (const [type, kinds] of Object.entries(LATEX_LIST_ATTRIBUTES)) {
+    const declared = [...kinds.authored, ...kinds.derived, ...kinds.place];
+    expect(new Set(declared).size, type).toBe(declared.length);
+    expect(Object.keys(editor.schema.nodes[type]!.spec.attrs ?? {}).toSorted(), type).toEqual(
+      declared.toSorted(),
+    );
+  }
 });

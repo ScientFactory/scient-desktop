@@ -1,3 +1,4 @@
+import { LATEX_LIST_ATTRIBUTES } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { maskLatexSource } from "./latexSourceSyntax";
 
@@ -112,10 +113,12 @@ export function latexCounterStepAttributes(value: unknown): Record<string, strin
   return typeof value === "string" && value ? { style: value } : {};
 }
 
+/** What is read again from the source after an edit: the derived attributes, and an exam list's
+ * kind and an item's opening, whose printed parts are read from it. */
 const LIST_PRESENTATION: Readonly<Record<string, readonly string[]>> = {
-  orderedList: ["latexExamList", "latexListNumbers", "latexListLeadPieces"],
-  bulletList: ["latexExamList", "latexListNumbers", "latexListLeadPieces"],
-  listItem: ["latexCounterStep", "latexExamItem", "latexExamHere", "latexItemNumbers"],
+  orderedList: [...LATEX_LIST_ATTRIBUTES.orderedList.derived, "latexExamList"],
+  bulletList: [...LATEX_LIST_ATTRIBUTES.bulletList.derived],
+  listItem: [...LATEX_LIST_ATTRIBUTES.listItem.derived, "latexExamItem"],
 };
 
 /**
