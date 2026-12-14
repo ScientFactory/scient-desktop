@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DocumentPersistenceAttention } from "@scientfactory/scient-document";
 import { classifyMarkdownPersistenceFailure } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { documentPublicationOutcome } from "~/scient/markdownEditor/persistence/documentFailureReason";
+import { holdFileNoticeWithoutChoice } from "./fileNoticeWithoutChoice";
 
 import {
   clearProjectFileQueryData,
@@ -456,6 +457,23 @@ export function useWorkspaceFileRefresh(input: {
         : current,
     );
   });
+
+  // A notice whose read failed offers no working choice; departures must not send the user to it.
+  const noticeWithoutChoice =
+    file.failureReason !== "not_found" &&
+    reloadNotice !== null &&
+    reloadNotice.relativePath === input.relativePath &&
+    reloadNotice.contents === null &&
+    file.error !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this view's notice state to the app-wide departure guards, released when it changes or unmounts
+  useEffect(() => {
+    if (!noticeWithoutChoice || input.relativePath === null) return;
+    return holdFileNoticeWithoutChoice({
+      environmentId: input.environmentId,
+      cwd: input.cwd,
+      relativePath: input.relativePath,
+    });
+  }, [noticeWithoutChoice, input.environmentId, input.cwd, input.relativePath]);
 
   return {
     // A missing file has nothing to follow, which is not a paused watcher.

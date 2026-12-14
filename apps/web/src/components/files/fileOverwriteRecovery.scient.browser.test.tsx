@@ -96,6 +96,7 @@ import {
 } from "./useFileSaveCoordinator";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useWorkspaceFileRefresh } from "~/scient/fileSurfaces/useWorkspaceFileRefresh";
+import { filesWithNoticeWithoutChoice } from "~/scient/fileSurfaces/fileNoticeWithoutChoice";
 import { ScientFileFreshnessNotices } from "~/scient/fileSurfaces/ScientFileFreshnessControls";
 import { projectEnvironment } from "~/state/projects";
 import { indexedDbMarkdownDrafts } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -556,9 +557,12 @@ describe("a conflict whose requested read failed", () => {
     expect(fixture.enabled("Reload from disk")).toBe(false);
     expect(fixture.disk).toEqual(latin1);
     expect(fixture.pending).toBe(true);
+    // D4: leaving the file names the failed save, not the disabled choices.
+    expect(filesWithNoticeWithoutChoice()).toHaveLength(1);
     // The tester restored the file to the bytes it had before.
     await fixture.outside(text("outside"));
     await vi.waitFor(() => expect(fixture.editorText).toBe("base mine"));
+    expect(filesWithNoticeWithoutChoice()).toHaveLength(0);
     await savesWithTwoClicks(fixture, "base mine");
     expect(fixture.visible(failedSave)).toBe(false);
   });
