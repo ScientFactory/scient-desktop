@@ -119,7 +119,7 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { direction: "west", className: "inset-y-0 -left-1 w-2 cursor-ew-resize" },
   { direction: "east", className: "inset-y-0 -right-1 w-2 cursor-ew-resize" },
   { direction: "northwest", className: "-left-2 -top-2 size-4 cursor-nwse-resize" },
-  { direction: "northeast", className: "-right-2 -top-2 size-4 cursor-nwse-resize" },
+  { direction: "northeast", className: "-right-2 -top-2 size-4 cursor-nesw-resize" },
   { direction: "southwest", className: "-bottom-2 -left-2 size-4 cursor-nesw-resize" },
   { direction: "southeast", className: "-bottom-2 -right-2 size-4 cursor-nwse-resize" },
 ];
