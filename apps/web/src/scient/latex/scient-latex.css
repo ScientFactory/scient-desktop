@@ -1288,8 +1288,14 @@ tr[data-latex-longtable-band] {
 .scient-latex-visual-document li[data-latex-exam-points] > p:first-child::before {
   content: var(--scient-latex-exam-points) " ";
 }
-/* The correct choice, kept in the source as \CorrectChoice. */
-.scient-latex-visual-document li[data-latex-exam-correct]::marker {
+/* Color only when the key prints. An item override, including an unknown
+   answer setting, takes precedence over the setting at the list opener. */
+.scient-latex-visual-document
+  ol[data-latex-exam-answers]
+  > li[data-latex-exam-correct]:not([data-latex-exam-item-answers])::marker,
+.scient-latex-visual-document
+  ol
+  > li[data-latex-exam-correct][data-latex-exam-item-answers="true"]::marker {
   color: var(--success, #2f855a);
 }
 /* With answers printed, the class sets the correct choice in bold and ticks its checkbox;

@@ -738,7 +738,10 @@ group, other definitions and `\checkboxchar` to its end, and `\noqformat` or
 `\noprintanswers` back to the default. An item whose opener stands where other
 settings hold than where its list opens carries `latexExamHere` (its labels and
 answers); a change Visual cannot read makes only what it affects unknown, from
-its place on. Hooks that set only lengths, glue or penalties pass through.
+its place on. A correct choice gets a colored marker only when answers are
+known to print at that item. A standalone answer switch with a known outcome
+has a margin button for editing its original source. An unknown flag or extra
+text keeps the full source block. Hooks that set only lengths, glue or penalties pass through.
 Each list numbers from 1 on the CSS `list-item` counter, questions included, as
 the class restarts its counters in each environment. An item opening with a
 formula or box gets an empty first line that writes nothing. Item bytes are

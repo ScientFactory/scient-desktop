@@ -97,6 +97,13 @@ it.each(["true", "false"])(
     expect(dom.textContent).not.toContain("\\printanswers");
     expect(dom.querySelector("[data-latex-exam-correct]")?.textContent).toContain("Four");
     expect(!!dom.querySelector("[data-latex-exam-answers]")).toBe(key === "false");
+    const correct = dom.querySelector("[data-latex-exam-correct]")!;
+    const other = correct.previousElementSibling!;
+    const markerColor = (item: Element) => getComputedStyle(item, "::marker").color;
+    expect(markerColor(correct) === markerColor(other)).toBe(key === "true");
+    expect(getComputedStyle(correct).fontWeight === getComputedStyle(other).fontWeight).toBe(
+      key === "true",
+    );
     const edit = dom.querySelector<HTMLButtonElement>("[data-latex-answer-setting] button")!;
     expect(edit).not.toBeNull();
     edit.click();
@@ -915,6 +922,11 @@ it.each([
   await using stack = new AsyncDisposableStack();
   const editor = await mount(stack, examWith(preamble, body));
   await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
+  const correct = editor.view.dom.querySelector("[data-latex-exam-correct]")!;
+  const other = correct.nextElementSibling!;
+  expect(
+    getComputedStyle(correct, "::marker").color === getComputedStyle(other, "::marker").color,
+  ).toBe(weight === "400");
 });
 
 it.each([
