@@ -83,13 +83,6 @@ const TestLayer = Layer.empty.pipe(
 const transcriptFor = (text: string) => `---\npodcast: 1\n---\n\n# Script\n\n${text}`;
 const decodeBinding = Schema.decodeEffect(WorkspaceBindingRecordV1);
 const spoken = "Script for this recording.";
-/**
- * Lets forked fibers run until they block. A path to a held write does no I/O, so a fiber
- * that is not blocked reaches it within these turns; a blocked one never does.
- */
-const settleFibers = Effect.forEach(Array.from({ length: 200 }), () => Effect.yieldNow, {
-  discard: true,
-});
 
 const podcastFixture = Effect.fn("podcastFixture")(function* (
   options: {
@@ -473,18 +466,6 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
     }),
   );
 
-  it.effect("removes the staged copy of a recording once it is published", () =>
-    Effect.gen(function* () {
-      const test = yield* podcastFixture();
-      const jobs = yield* test.open();
-      const started = yield* jobs.jobs.execute(test.command);
-      yield* Deferred.succeed(test.gate(spoken).release, undefined);
-      yield* jobs.until("ready");
-      expect(audioFrames(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
-      expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
-    }),
-  );
-
   it.effect(
     "publishes staged audio without asking for a narrator and clears leftover staged files",
     () =>
@@ -607,11 +588,15 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
     Effect.gen(function* () {
       const test = yield* podcastFixture();
       const { jobs, until } = yield* test.open();
-      yield* jobs.execute(test.command);
+      const started = yield* jobs.execute(test.command);
       yield* Deferred.succeed(test.gate(spoken).release, undefined);
       yield* until("ready");
-      const status = { ...test.command, action: "status" } as const;
       const recorded = yield* test.fs.readFile(test.audioPath);
+      expect(audioFrames(recorded)).toEqual(test.audio);
+      // Check cleanup before status gets a chance to clear a leftover staged copy.
+      expect(yield* test.stagedPath(started?.jobId)).toBeUndefined();
+
+      const status = { ...test.command, action: "status" } as const;
       const realAudioPath = yield* test.fs.realPath(test.audioPath);
       const opened = vi.mocked(NodeFSP.open);
       const reads = () => opened.mock.calls.filter(([file]) => file === realAudioPath).length;
@@ -706,10 +691,11 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       yield* first.jobs.execute(test.command);
       yield* Deferred.await(narrating.entered);
       const nextWrite = test.holdWrite((name) => name === "private-write");
+      // The mocked project lookup is synchronous. Run to the episode lock or the held write.
       const cancel = yield* Effect.forkChild(
         first.jobs.execute({ ...test.command, action: "cancel" }),
+        { startImmediately: true },
       );
-      yield* settleFibers;
       expect(yield* Deferred.isDone(nextWrite.entered)).toBe(false);
       yield* Deferred.succeed(narrating.release, undefined);
       yield* Deferred.await(nextWrite.entered);
@@ -840,8 +826,7 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
 
       yield* Deferred.await(readyWrite.entered);
       const nextWrite = test.holdWrite((name) => name === "private-write");
-      const late = yield* Effect.forkChild(jobs.execute(cancel));
-      yield* settleFibers;
+      const late = yield* Effect.forkChild(jobs.execute(cancel), { startImmediately: true });
       expect(yield* Deferred.isDone(nextWrite.entered)).toBe(false);
       yield* Deferred.succeed(readyWrite.release, undefined);
       expect(yield* Fiber.join(late)).toMatchObject({ phase: "ready" });
@@ -958,9 +943,10 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
 
       const first = yield* test.open();
       yield* Deferred.await(removal.entered);
-      const start = yield* Effect.forkChild(first.jobs.execute(test.command));
-      // Its first look at the record is the job's first storage access: none before the sweep ends.
-      yield* settleFibers;
+      // The first suspension must be the sweep gate, before any record read.
+      const start = yield* Effect.forkChild(first.jobs.execute(test.command), {
+        startImmediately: true,
+      });
       expect(yield* Deferred.isDone(firstRead.entered)).toBe(false);
       yield* Deferred.succeed(removal.release, undefined);
       yield* Deferred.await(firstRead.entered);

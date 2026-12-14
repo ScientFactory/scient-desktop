@@ -15,14 +15,18 @@ const frameSize = (PODCAST_MP3_KBPS * 1000 * frameDuration) / 8;
 
 function audioFixture(seconds: number) {
   // Zeroed side information decodes as silence, so repeated frames exercise long playback.
-  const frame = new Uint8Array(frameSize);
-  frame.set([0xff, 0xf3, 0xa4, 0xc0]);
-  const frames = Math.round(seconds / frameDuration);
-  expect(frames * frameSize).toBeLessThan(MAX_PODCAST_AUDIO_BYTES);
-  return new Blob(
-    Array.from({ length: frames }, () => frame),
-    { type: "audio/mpeg" },
-  );
+  const bytes = Math.round(seconds / frameDuration) * frameSize;
+  expect(bytes).toBeLessThan(MAX_PODCAST_AUDIO_BYTES);
+  // Reuse blocks of 1,000 frames instead of handing the browser 145,000 separate parts.
+  const block = new Uint8Array(1_000 * frameSize);
+  for (let offset = 0; offset < block.length; offset += frameSize) {
+    block.set([0xff, 0xf3, 0xa4, 0xc0], offset);
+  }
+  const parts = [];
+  for (let remaining = bytes; remaining > 0; remaining -= block.length) {
+    parts.push(block.subarray(0, remaining));
+  }
+  return new Blob(parts, { type: "audio/mpeg" });
 }
 
 it.each([
