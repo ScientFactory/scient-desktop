@@ -21,6 +21,7 @@ import {
 import { makeIpcMethod, makeSyncIpcMethod } from "../../ipc/DesktopIpc.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
+import * as DesktopBackgroundDefault from "./DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "./DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "./backgroundRunningInEffect.ts";
 
@@ -51,6 +52,7 @@ export class DesktopBackgroundRunning extends Context.Service<
 
 export const make = Effect.fn("DesktopBackgroundRunning.make")(function* (setTray: SetTray) {
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const backgroundDefault = yield* DesktopBackgroundDefault.DesktopBackgroundDefault;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const state = yield* DesktopState.DesktopState;
@@ -91,7 +93,10 @@ export const make = Effect.fn("DesktopBackgroundRunning.make")(function* (setTra
       yield* syncTray(
         yield* backgroundRunningInEffect.pipe(
           Effect.provideService(DesktopState.DesktopState, state),
-          Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+          Effect.provideService(
+            DesktopBackgroundDefault.DesktopBackgroundDefault,
+            backgroundDefault,
+          ),
           Effect.provideService(DesktopAppSettings.DesktopAppSettings, appSettings),
         ),
       );
@@ -168,8 +173,8 @@ export const getKeepRunningInBackground = makeSyncIpcMethod({
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.backgroundRunning.get")(function* () {
     const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
-    const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
-    return DesktopAppSettings.keepsRunningInBackground(settings, platform);
+    const { enabledByDefault } = yield* DesktopBackgroundDefault.DesktopBackgroundDefault;
+    return DesktopAppSettings.keepsRunningInBackground(settings, enabledByDefault);
   }),
 });
 

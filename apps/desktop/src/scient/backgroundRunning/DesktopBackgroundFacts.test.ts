@@ -14,6 +14,7 @@ import * as DesktopConfig from "../../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
+import * as DesktopBackgroundDefault from "./DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "./DesktopBackgroundFacts.ts";
 
 function launchLayer(home: string) {
@@ -35,6 +36,7 @@ function launchLayer(home: string) {
   return DesktopBackgroundFacts.layer.pipe(
     Layer.provideMerge(DesktopUpdateFacts.layer),
     Layer.provideMerge(environment),
+    Layer.provide(DesktopBackgroundDefault.layerTest(false)),
     Layer.provide(
       Layer.succeed(DesktopManagedPolicy.DesktopManagedPolicy, { read: Effect.undefined }),
     ),

@@ -109,13 +109,22 @@ if (process.argv.includes("--launch-smoke")) {
       error: result.error,
       failures: result.failures,
     });
-  const launch = async (name, options) => {
+  // `desktopSettings`, when given, is the stored desktop-settings.json the launch starts with.
+  const launch = async (name, { desktopSettings, ...options }) => {
     const profileRoot = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), `scient-packaged-${name}-`),
     );
+    const home = NodePath.join(profileRoot, "state");
+    if (desktopSettings) {
+      NodeFS.mkdirSync(NodePath.join(home, "userdata"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(home, "userdata", "desktop-settings.json"),
+        JSON.stringify(desktopSettings),
+      );
+    }
     const smokeEnv = {
       ...process.env,
-      SCIENT_NEXT_HOME: NodePath.join(profileRoot, "state"),
+      SCIENT_NEXT_HOME: home,
       APPDATA: NodePath.join(profileRoot, "appdata"),
       ELECTRON_ENABLE_LOGGING: "1",
     };
@@ -156,12 +165,34 @@ if (process.argv.includes("--launch-smoke")) {
   );
   NodeAssert.deepEqual(forced.remaining, [], "The app's processes must end after a forced stop");
 
-  // A normal quit: close its windows the way a person does (taskkill without /F sends WM_CLOSE).
-  const quit = await launch("quit", {
+  // Close its windows the way a person does (taskkill without /F sends WM_CLOSE).
+  const closeWindows = (child) =>
+    NodeChildProcess.spawnSync("taskkill.exe", ["/PID", String(child.pid)], { windowsHide: true })
+      .status === 0;
+
+  // Nothing stored: background running is on by default on Windows, so closing the windows
+  // leaves Scient running until it is stopped.
+  let windowsClosed = false;
+  const background = await launch("background", {
     shutdownGraceMs: 15_000,
-    requestShutdown: (child) =>
-      NodeChildProcess.spawnSync("taskkill.exe", ["/PID", String(child.pid)], { windowsHide: true })
-        .status === 0,
+    requestShutdown: (child) => (windowsClosed = closeWindows(child)),
+  });
+  NodeAssert.ok(windowsClosed, "Closing the installed desktop's windows must be delivered");
+  NodeAssert.ok(
+    background.result.forcedKill && background.result.failures.length === 0,
+    `Installed desktop must keep running after its windows close by default: ${describe(background.result)}`,
+  );
+  NodeAssert.deepEqual(
+    background.remaining,
+    [],
+    "The app's processes must end after it is stopped while running in the background",
+  );
+
+  // A normal quit with the switch off: the same shutdown a tray Quit completely starts.
+  const quit = await launch("quit", {
+    desktopSettings: { keepRunningInBackground: false },
+    shutdownGraceMs: 15_000,
+    requestShutdown: closeWindows,
   });
   NodeAssert.ok(
     quit.result.passed,

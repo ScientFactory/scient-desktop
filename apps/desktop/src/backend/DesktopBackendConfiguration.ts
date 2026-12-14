@@ -40,6 +40,7 @@ import {
 } from "./scientAnalyticsMetadata.ts";
 // SCIENT-FORK:START — background running as this desktop process applies it.
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient launch environment and bundled SyncTeX navigator.
 import {
@@ -919,6 +920,8 @@ export const make = Effect.gen(function* () {
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopState = yield* DesktopState.DesktopState;
+  // SCIENT-FORK: Scient keeps running in the background.
+  const backgroundDefault = yield* DesktopBackgroundDefault.DesktopBackgroundDefault;
   const mac = yield* Mac.Mac;
   const random = yield* SecureRandom.SecureRandom;
   // Random generation yields; serialize it so concurrent backends cannot capture distinct bootstrap secrets.
@@ -978,7 +981,7 @@ export const make = Effect.gen(function* () {
       // started after the switch changed still agrees with window closing.
       desktopBackgroundRunning: yield* backgroundRunningInEffect.pipe(
         Effect.provideService(DesktopState.DesktopState, desktopState),
-        Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+        Effect.provideService(DesktopBackgroundDefault.DesktopBackgroundDefault, backgroundDefault),
         Effect.provideService(DesktopAppSettings.DesktopAppSettings, settings),
       ),
       // SCIENT-FORK:END
