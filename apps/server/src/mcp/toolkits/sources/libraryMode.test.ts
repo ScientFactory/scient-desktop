@@ -48,6 +48,9 @@ import {
   exportScientSourcesForInvocation,
   getScientSourceForInvocation,
   libraryCopyFolder,
+  citeScientSourcesForInvocation,
+  searchScientSourcesForInvocation,
+  checkScientSourceQuotesForInvocation,
   listScientSourcesForInvocation,
   organizeLibrarySourcesForInvocation,
   syncScientBibliographyForInvocation,
@@ -853,7 +856,71 @@ it.effect(
       expect(all.records).toMatchObject([
         { sourceId: paper.sourceId, libraryIds: [libraryId], pinned: false },
       ]);
+      expect(
+        yield* run(
+          citeScientSourcesForInvocation({ libraryId, sources: [paper.sourceId] }),
+          f,
+        ).pipe(Effect.flip),
+      ).toMatchObject({ message: expect.stringContaining("no managed bibliography") });
       const course = yield* run(listScientSourcesForInvocation({ libraryId }), f);
       expect(course.records.map((record) => record.sourceId)).toEqual([paper.sourceId]);
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(
+            f.root,
+            ".scient/library/sublibraries",
+            libraryId,
+            ".scient/library/pins.json",
+          ),
+          "<<<<<",
+        ),
+      );
+      expect(
+        yield* run(listScientSourcesForInvocation({ includeSublibraries: true }), f, {
+          write: false,
+        }),
+      ).toMatchObject({ warning: expect.stringContaining("Clinical skills"), total: 0 });
+      expect(
+        yield* run(
+          searchScientSourcesForInvocation({ query: "study", includeSublibraries: true }),
+          f,
+          { write: false },
+        ),
+      ).toMatchObject({ warning: expect.stringContaining("Clinical skills"), hits: [] });
+      expect(
+        yield* run(
+          checkScientSourceQuotesForInvocation({
+            quotes: [{ quote: "clinical study" }],
+            includeSublibraries: true,
+          }),
+          f,
+          { write: false },
+        ),
+      ).toMatchObject({ warning: expect.stringContaining("Clinical skills") });
     }),
+);
+
+it.effect("promotes a linked leaf in the thread project and returns its folder", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const folder = NodePath.join(f.root, "Course");
+    yield* Effect.promise(() => NodeFSP.mkdir(folder));
+    const created = yield* run(
+      organizeLibrarySourcesForInvocation({
+        change: { action: "edit-library", parent: ".", name: "Course", folder: "Course" },
+      }),
+      f,
+    );
+    if (created.outcome !== "library-edited") throw new Error("Missing library");
+    const promote = organizeLibrarySourcesForInvocation({
+      change: { action: "promote-library", id: created.libraryId },
+    });
+    expect(yield* run(promote, f, { write: false }).pipe(Effect.flip)).toMatchObject({
+      code: "operation-failed",
+    });
+    expect(yield* run(promote, f)).toMatchObject({
+      outcome: "library-edited",
+      promotedFolder: yield* Effect.promise(() => NodeFSP.realpath(folder)),
+    });
+  }),
 );

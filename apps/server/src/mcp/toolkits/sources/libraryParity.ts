@@ -132,10 +132,7 @@ export const LIBRARY_ORGANIZE_ACTION_PARITY: Record<
   | readonly [OrganizeAction, ...OrganizeAction[]]
   | { readonly kind: "exempt" | "gap"; readonly reason: string }
 > = {
-  "promote-library": {
-    kind: "exempt",
-    reason: "The UI registers the initialized folder with the environment.",
-  },
+  "promote-library": ["promote-library"],
   "move-papers": ["move-papers"],
   "edit-library": ["edit-library"],
   pin: ["pin"],

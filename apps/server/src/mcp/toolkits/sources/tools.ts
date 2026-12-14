@@ -845,6 +845,7 @@ const sourcesSearchTool = (mode: SourcesBackendMode) =>
         }),
       ),
       status: ScientSourcesFullTextStatus,
+      warning: Schema.optionalKey(NonEmptyString),
     }),
     failure: ScientSourcesToolError,
     dependencies,
@@ -926,6 +927,7 @@ const sourceQuoteCheckTool = (mode: SourcesBackendMode) =>
             includeSublibraries: Schema.optionalKey(Schema.Boolean),
           }),
     success: Schema.Struct({
+      warning: Schema.optionalKey(NonEmptyString),
       results: Schema.Array(
         Schema.Struct({
           outcome: Schema.Literals([
@@ -1226,8 +1228,7 @@ const DistinctPair = Schema.Array(NonEmptyString).pipe(
 
 /** Library mode adds pins and merges to the same action list. */
 export const ScientSourcesLibraryOrganizeAction = Schema.Union([
-  NestedLibraryChange.members[0],
-  NestedLibraryChange.members[2],
+  ...NestedLibraryChange.members,
   ...ScientSourcesOrganizeAction.members,
   Schema.Struct({
     action: Schema.Literal("pin"),
@@ -1272,6 +1273,7 @@ export type ScientSourcesLibraryOrganizeAction = typeof ScientSourcesLibraryOrga
 
 export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
   ...ScientSourcesOrganizeResult.fields,
+  promotedFolder: Schema.optionalKey(NonEmptyString),
   libraryId: Schema.optionalKey(NonEmptyString),
   outcome: Schema.Literals([
     "library-edited",
@@ -1366,7 +1368,7 @@ export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
 });
 
 const ScientSourcesLibraryOrganizeTool = organizeTool(
-  "On request. edit-library: parent (. root), id edits, relative folder. move-papers removes originals. pin: project note, citationKey selects pin. Pass prior noteBase, reconcile stale pin.note. Collections overlap, reuse names. parentCollectionId nests/moves, null resets. Deletion keeps papers, restore-collection undoes. save-search replaces by name. Check unknownSourceIds. merge duplicates (undo-merge: mergeId), reject pairs via mark-distinct/clear-distinct. Confirm libraryMatch with user before link-pin(sourceId,librarySourceId). Undo: unlink-pin. Reject: keep-pin-separate/clear-pin-separate. move-back to project. dismiss-move-summary hides notice. restore-pre-move: sealed copy, abandon keeps partial data. export-package: pins, project notes, reviews, records, PDFs, highlights. Excludes personal notes and searches. Use relativePath or dated inFolder outside .scient/packages. import-package by relativePath. Check list-package-imports canUndo. undo-import by importId removes unchanged additions, keeps Library papers. Library: absolute folders, see libraryCopies. back-up-library: dated inFolder. Next launch: restore-library fromFolder or put-back-library via recentChanges kept.path. cancel-restore by restoreId. add-from-library adds missing fromFolder. undo-join by joinId from recentChanges or libraryCopies.join.",
+  "On request. edit-library: parent (. root), id edits, relative folder. move-papers removes originals. promote-library makes a linked leaf a project. pin: project note, citationKey selects pin. Pass prior noteBase, reconcile stale pin.note. Collections overlap, reuse names. parentCollectionId nests/moves, null resets. Deletion keeps papers, restore-collection undoes. save-search replaces by name. Check unknownSourceIds. merge duplicates (undo-merge: mergeId), reject pairs via mark-distinct/clear-distinct. Confirm libraryMatch with user before link-pin(sourceId,librarySourceId). Undo: unlink-pin. Reject: keep-pin-separate/clear-pin-separate. move-back to project. dismiss-move-summary hides notice. restore-pre-move: sealed copy, abandon keeps partial data. export-package: direct pins, project notes, reviews, records, PDFs, highlights. Excludes personal notes and searches. Use relativePath or dated inFolder outside .scient/packages. import-package by relativePath. Check list-package-imports canUndo. undo-import by importId removes unchanged additions, keeps Library papers. Library: absolute folders, see libraryCopies. back-up-library: dated inFolder. Next launch: restore-library fromFolder or put-back-library via recentChanges kept.path. cancel-restore by restoreId. add-from-library adds missing fromFolder. undo-join by joinId from recentChanges or libraryCopies.join.",
   ScientSourcesLibraryOrganizeAction,
   ScientSourcesLibraryOrganizeResult,
 );
@@ -1522,7 +1524,7 @@ const ScientSourceSavePageTool = Tool.make("scient_sources_save_page", {
 
 const sourcesCiteTool = (mode: SourcesBackendMode) =>
   Tool.make("scient_sources_cite", {
-    description: `Get the citation for Library sources (IDs or citation keys): [@a; @b] in Markdown, \\cite{a,b} in LaTeX.${mode === "project" ? "" : " Each is pinned here first and cited by this project's key."} Each is checked first (identifier resolves to the same work, no retraction or notice); problems never block, but tell the user. Keys resolve from references.bib, kept current here; the document must name it.`,
+    description: `Cite IDs or keys as [@a; @b] or \\cite{a,b}.${mode === "project" ? "" : " Pins each source and cites its local key. Pass the libraryId managing the document's references.bib."} Name references.bib in the document. Tell the user about identifier mismatches, retractions or notices. These checks do not block citation.`,
     parameters: Schema.Struct({
       ...destination,
       sources: Schema.Array(NonEmptyString).pipe(
