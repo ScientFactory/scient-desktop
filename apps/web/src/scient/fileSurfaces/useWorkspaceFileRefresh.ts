@@ -133,11 +133,11 @@ export function useWorkspaceFileRefresh(input: {
   /** The notice waits for a read that settles after `from`, the query's result when it began. */
   const [awaitedRead, setAwaitedRead] = useState<{ readonly from: unknown } | null>(null);
   // Every settled read is a new result, also when it reuses the same file data.
-  const readResult = useAtomValue(
+  const readAtom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>> =
     input.relativePath !== null && file.authoritativeData !== null
       ? getProjectFileQueryAtom(input.environmentId, input.cwd, input.relativePath)
-      : NO_FILE_READ_ATOM,
-  );
+      : NO_FILE_READ_ATOM;
+  const readResult = useAtomValue(readAtom);
   const saveResolutionRef = useRef<FileSaveResolution | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the save resolution for async save handlers to read
   useLayoutEffect(() => {
