@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, startTransition, useContext, type ReactNode } from "react";
 import { it, vi, expect } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import {
@@ -96,12 +96,25 @@ it("restores explicit search, extra results, scroll and focus", async () => {
   await restored();
   screen.router!.history.forward();
   await vi.waitFor(() => expect(back()?.textContent).toContain("All MCP servers"));
-  screen.router!.history.back();
-  await restored();
-  screen.router!.history.push("/settings/general");
+  // Leave the restored list while the router still reports the item as its last resolved page.
+  await vi.waitFor(() =>
+    expect(screen.router!.state.resolvedLocation?.pathname).toContain("/item/"),
+  );
+  const pending = Promise.withResolvers<void>();
+  startTransition(async () => {
+    screen.router!.history.back();
+    await pending.promise;
+  });
+  try {
+    await restored();
+    screen.router!.history.push("/settings/general");
+  } finally {
+    pending.resolve();
+  }
   await vi.waitFor(() => expect(input()?.value).toBe(""));
   screen.router!.history.back();
   await vi.waitFor(() => expect(input()?.value).toBe("Paper"));
+  expect(link()).toBeDefined();
   expect(link()).not.toBe(document.activeElement);
   screen.router!.history.push("/settings/extensions/registry?kind=plugins");
   await vi.waitFor(() => expect(input()?.value).toBe(""));
