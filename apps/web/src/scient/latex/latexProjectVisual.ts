@@ -76,8 +76,6 @@ export interface VisualProjectAssemblyOptions {
   readonly fragment?: boolean;
   /** Every include stays in place: the files are read only for what they show. */
   readonly locked?: boolean;
-  /** Files a package reads too: an include of one stays in place, with two owners. */
-  readonly held?: (path: string) => boolean;
   /** Files whose reading is being checked further out: one met again is not proved. */
   readonly checking?: ReadonlySet<string>;
   /**
@@ -537,9 +535,9 @@ export function assembleVisualProject(
         if (kept) result.incomplete = true;
         continue;
       }
-      // Kept in place, or more than one file TeX may read, depending on where it searches, or a
-      // file a package reads too: none is proved, and each is checked.
-      if (kept || found.length > 1 || (found[0] !== undefined && options.held?.(found[0]))) {
+      // Kept in place, or more than one file TeX may read, depending on where it searches: none
+      // is proved, and each is checked.
+      if (kept || found.length > 1) {
         settle(found, [...stack, path]);
         continue;
       }

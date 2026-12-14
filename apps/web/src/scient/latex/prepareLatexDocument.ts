@@ -221,6 +221,12 @@ export async function prepareLatexDocument(
       const incomplete =
         document.errors.length > 0 ||
         document.incomplete ||
+        // A package's own inputs are TeX's to read; Visual does not follow them.
+        context.paths.some((path) =>
+          /\\(?:@{0,2}i?input|include|subfile|(?:sub)?import|InputIfFileExists)(?![A-Za-z@])/u.test(
+            latexWithoutComments(files.get(path)?.contents ?? ""),
+          ),
+        ) ||
         [...files.values()].some((file) =>
           /\\(?:bibliography|addbibresource|includegraphics|lstinputlisting|verbatiminput|inputminted|openin)\b/u.test(
             latexWithoutComments(file.contents),

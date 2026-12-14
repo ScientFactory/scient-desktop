@@ -382,6 +382,27 @@ describe("document preparation without a mounted Visual editor", () => {
     chapter.release();
   });
 
+  it("asks for a package a preamble input names and saves the chapter after it", async () => {
+    // The re-check's probe: a harmless package loaded from a file the preamble reads.
+    const h = setup({
+      "main.tex":
+        "\\documentclass{article}\n\\input{config}\n\\begin{document}\n\\input{a}\n\\end{document}\n",
+      "config.tex": "\\usepackage{notes}\n",
+      "notes.sty": "\\newtheorem{claim}{Claim}\n",
+      "a.tex": "Old.\n",
+    });
+    const chapter = await h.open("a.tex");
+    chapter.change("New.\n", chapter.getSnapshot().editVersion);
+    const result = await prepareLatexDocument(target, {
+      ...h.options,
+      includeCommands: "unchanged",
+    });
+    expect(result.ok).toBe(true);
+    expect(h.writes).toEqual(["a.tex"]);
+    if (result.ok) expect(result.revisions.has("notes.sty")).toBe(true);
+    chapter.release();
+  });
+
   it("saves only packages and chapters TeX reads for certain", async () => {
     // The review's probes: a skipped package, a package a loaded one skips, and a chapter after
     // a document ended in another input.

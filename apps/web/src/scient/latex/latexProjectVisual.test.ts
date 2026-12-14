@@ -1120,6 +1120,7 @@ describe("include resolution as TeX reads it", () => {
     const looped = assembleLatexProject("main.tex", map, { absent: absentUnless(map) }).document;
     expect(looped.paths).toEqual(["main.tex"]);
     expect(looped.incomplete).toBe(true);
+    // A package's own input is the package's to read: neither followed nor saved here.
     const own = files({
       "main.tex": document("Body.").replace("\\begin", "\\usepackage{notes}\n\\begin"),
       "notes.sty": "\\input{a}\n",
@@ -1127,8 +1128,7 @@ describe("include resolution as TeX reads it", () => {
     });
     const read = assembleLatexProject("main.tex", own, { absent: absentUnless(own) });
     expect(read.document.paths).toEqual(["main.tex"]);
-    expect(read.context.packageInputs).toEqual(["a.tex"]);
-    expect(read.context.paths).toContain("a.tex");
+    expect(latexProjectOwners("main.tex", read)).toEqual(new Set(["main.tex", "notes.sty"]));
   });
 
   it("locks the includes of a project that may read them otherwise: the re-check's probes", () => {
@@ -1243,25 +1243,6 @@ describe("include resolution as TeX reads it", () => {
     expect(ended.spans.map((span) => span.path)).not.toContain("a.tex");
   });
 
-  it("follows no include until every local package is known", () => {
-    // A package not read yet may set the search path: nothing is followed, so nothing is owned,
-    // until it is read.
-    const root =
-      "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\n\\input{a}\n\\end{document}";
-    const pending = assembleLatexProject("main.tex", files({ "main.tex": root, "a.tex": "A.\n" }), {
-      absent: { has: () => false },
-    });
-    expect(pending.context.missing).toContain("notes.sty");
-    expect(pending.document.source).toContain("\\input{a}");
-    expect(latexProjectOwners("main.tex", pending)).toEqual(new Set(["main.tex"]));
-    const map = files({ "main.tex": root, "a.tex": "A.\n", "notes.sty": "\\relax\n" });
-    const known = assembleLatexProject("main.tex", map, { absent: absentUnless(map) });
-    expect(known.document.source).toContain("A.");
-    expect(latexProjectOwners("main.tex", known)).toEqual(
-      new Set(["main.tex", "a.tex", "notes.sty"]),
-    );
-  });
-
   it("still opens the includes of an ordinary project", () => {
     const opened = (root: string, entries: Record<string, string>) => {
       const map = files(entries);
@@ -1315,33 +1296,17 @@ describe("include resolution as TeX reads it", () => {
         expect(assembled.paths).toEqual(["main.tex", followed]);
       }
     }
-    // A chapter a package reads too stays in place; the chapters after it are still followed.
+    // A chapter a package reads too opens like any other: TeX reads the same file.
     const shared = opened("main.tex", {
       "main.tex": article("\\usepackage{notes}", "\\input{a}\n\\input{b}"),
-      "notes.sty": "\\input{a}\n",
+      "notes.sty": "\\InputIfFileExists{\\jobname-a}{}{}\n\\input{a}\n",
       "a.tex": "Shared.\n",
       "b.tex": "Intro.\n",
     }).document;
-    expect(shared.source).toContain("\\input{a}");
+    expect(shared.source).toContain("Shared.");
     expect(shared.source).toContain("Intro.");
-    expect(shared.spans.map((span) => span.path)).not.toContain("a.tex");
-    // A name a package builds holds the chapters whose path, from where TeX runs, has its
-    // literal pieces; `\jobname` is the root's own name.
-    const built = (root: string, chapter: string, name: string) => {
-      const folder = root.slice(0, root.lastIndexOf("/") + 1);
-      return opened(root, {
-        [root]: article("\\usepackage{notes}", `\\input{${chapter}}`),
-        [`${folder}notes.sty`]: `\\InputIfFileExists{${name}}{}{}\n`,
-        [`${folder}${chapter}.tex`]: "Intro.\n",
-      }).document.source;
-    };
-    expect(built("my-book/main.tex", "grp-intro", "\\noexpand\\jobname-\\theasy.pre")).toContain(
-      "Intro.",
-    );
-    expect(built("main.tex", "chapters/intro", "\\chapdir/intro")).toContain(
-      "\\input{chapters/intro}",
-    );
-    // A literal search path opens as before: the document, with the include in place.
+    // A search path with no file beside the root: the include stays in place, and the build
+    // may read a file Visual does not know.
     const searched = opened("main.tex", {
       "main.tex": article(
         "\\makeatletter\\def\\input@path{{dir/}}\\makeatother",
@@ -1352,6 +1317,7 @@ describe("include resolution as TeX reads it", () => {
     expect(searched.errors).toEqual([]);
     expect(searched.source).toContain("Intro.");
     expect(searched.source).toContain("\\input{a}");
+    expect(searched.incomplete).toBe(true);
   });
 
   it("keeps an include whose path uses a macro in place, whatever the macro holds", () => {
@@ -1755,6 +1721,57 @@ describe("a project's includes, found as Visual asks for them", () => {
     }
     throw new Error("Discovery did not settle");
   };
+  /** The same project with every file given at once. */
+  const upfront = (all: Record<string, string>, root = "main.tex") => {
+    const map = new Map(Object.entries(all).map(([path, text]) => [path, nativeFile(text, path)]));
+    return assembleLatexProject(root, map, {
+      absent: { has: (path: string) => !map.has(path) },
+      includeCommands: answer(all),
+    });
+  };
+  const followed = (project: ReturnType<typeof discover>, root = "main.tex") => [
+    ...new Set(project.document.spans.flatMap((span) => (span.path === root ? [] : [span.path]))),
+  ];
+
+  it("opens chapters while a package named in a preamble input is still being asked for", () => {
+    // The re-check's probe: a harmless local package loaded from a file the preamble reads.
+    const all = {
+      "main.tex": article("\\input{config}", "\\input{a}"),
+      "config.tex": "\\usepackage{notes}\n",
+      "notes.sty": "\\newtheorem{claim}{Claim}\n",
+      "a.tex": "Chapter.\n",
+    };
+    // Asked for in turn, the package is still asked for once the chapter opens.
+    const map = new Map([["main.tex", nativeFile(all["main.tex"], "main.tex")]]);
+    let asked = assembleLatexProject("main.tex", map, { includeCommands: "unchanged" });
+    expect(asked.document.missing).toEqual(["config.tex", "a.tex"]);
+    map.set("config.tex", nativeFile(all["config.tex"], "config.tex"));
+    map.set("a.tex", nativeFile(all["a.tex"], "a.tex"));
+    asked = assembleLatexProject("main.tex", map, { includeCommands: "unchanged" });
+    expect(asked.document.source).toContain("Chapter.");
+    expect(asked.context.missing).toContain("notes.sty");
+    // Found by asking, the document is the one given all at once.
+    const found = discover(all);
+    expect(followed(found)).toEqual(["config.tex", "a.tex"]);
+    expect(found.document.source).toBe(upfront(all).document.source);
+    expect(found.context.paths).toEqual(["notes.sty"]);
+    expect(found.context.setupSource).toContain("\\newtheorem{claim}{Claim}");
+    expect(latexProjectOwners("main.tex", found)).toEqual(
+      new Set(["main.tex", "config.tex", "a.tex", "notes.sty"]),
+    );
+  });
+
+  it("asks for what a plain reading asks for when a stray \\fi locks the includes", () => {
+    const all = {
+      "main.tex": article("", "\\input{a}\n\\input{b}"),
+      "a.tex": "A.\n\\fi\n",
+      "b.tex": "\\input{c}\n",
+      "c.tex": "C.\n",
+    };
+    const found = discover(all);
+    expect(followed(found)).toEqual([]);
+    expect(found.document.paths.toSorted()).toEqual(upfront(all).document.paths.toSorted());
+  });
 
   it("keeps every include in source when a project file changes an include command", () => {
     // The re-check's probes: a package loaded from a preamble input that replaces \input, the
