@@ -582,6 +582,7 @@ interface QuickNoteResizeSession {
   startY: number;
   startWidth: number;
   startHeight: number;
+  outward: 1 | -1;
   latestX: number;
   latestY: number;
   frameId: number | null;
@@ -601,10 +602,15 @@ function resizeQuickNote(popup: HTMLElement, width: number, height: number): voi
   popup.style.height = `${Math.max(QUICK_NOTE_MIN_HEIGHT, Math.min(height, maxHeight))}px`;
 }
 
+/** The grip sits on the note's end side: the right one, or the left one in a right-to-left interface. */
+function outwardSign(grip: HTMLElement): 1 | -1 {
+  return getComputedStyle(grip).direction === "rtl" ? -1 : 1;
+}
+
 function applyQuickNoteResize(session: QuickNoteResizeSession): void {
   resizeQuickNote(
     session.popup,
-    session.startWidth + session.latestX - session.startX,
+    session.startWidth + session.outward * (session.latestX - session.startX),
     session.startHeight + session.latestY - session.startY,
   );
 }
@@ -658,7 +664,7 @@ function QuickNoteResizeHandle() {
       role="button"
       aria-label={gt`Resize quick note`}
       tabIndex={0}
-      className="absolute end-0 bottom-0 z-10 size-8 cursor-nwse-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="absolute end-0 bottom-0 z-10 size-8 cursor-nwse-resize rtl:cursor-nesw-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onPointerDown={(event) => {
         const popup = popupFromTarget(event.currentTarget);
         if (!popup) return;
@@ -672,6 +678,7 @@ function QuickNoteResizeHandle() {
           startY: event.clientY,
           startWidth: bounds.width,
           startHeight: bounds.height,
+          outward: outwardSign(event.currentTarget),
           latestX: event.clientX,
           latestY: event.clientY,
           frameId: null,
@@ -700,17 +707,18 @@ function QuickNoteResizeHandle() {
         }
         const bounds = popup.getBoundingClientRect();
         const step = event.shiftKey ? 32 : 8;
+        const outward = outwardSign(event.currentTarget) * step;
         resizeQuickNote(
           popup,
           bounds.width +
-            (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0),
+            (event.key === "ArrowRight" ? outward : event.key === "ArrowLeft" ? -outward : 0),
           bounds.height + (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0),
         );
         event.preventDefault();
       }}
     >
-      <span className="pointer-events-none absolute end-1.5 bottom-2 h-px w-3 -rotate-45 bg-muted-foreground" />
-      <span className="pointer-events-none absolute end-1.5 bottom-1.5 h-px w-2 -rotate-45 bg-muted-foreground" />
+      <span className="pointer-events-none absolute end-1.5 bottom-2 h-px w-3 -rotate-45 rtl:rotate-45 bg-muted-foreground" />
+      <span className="pointer-events-none absolute end-1.5 bottom-1.5 h-px w-2 -rotate-45 rtl:rotate-45 bg-muted-foreground" />
     </div>
   );
 }
