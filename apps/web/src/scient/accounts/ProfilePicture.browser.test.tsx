@@ -37,15 +37,12 @@ it("keeps Main legible at both profile sizes in each theme", async () => {
     const frames = document.querySelectorAll(`[data-theme-test="${theme}"] > span`);
     expect(frames).toHaveLength(2);
     for (const [i, frame] of frames.entries()) {
-      const mark = frame.firstElementChild!;
+      const mark = frame.querySelector("img")!;
+      await mark.decode();
       expect(frame.getBoundingClientRect().width).toBe(i ? 40 : 20);
-      expect(mark.getBoundingClientRect().width).toBe(i ? 24 : 12);
-      expect(getComputedStyle(mark).maskImage).toContain(
-        i ? "scient-symbol.svg" : "scient-symbol-strong.svg",
-      );
-      expect(getComputedStyle(mark).backgroundColor).toBe(
-        theme === "light" ? "rgb(56, 56, 56)" : "rgb(228, 228, 228)",
-      );
+      expect(mark.getBoundingClientRect().width).toBe(i ? 24 : 14);
+      expect(mark.src).toContain(i ? "scient-symbol.svg" : "scient-symbol-strong.svg");
+      expect(getComputedStyle(mark).filter).toBe("none");
       expect(getComputedStyle(frame).backgroundColor).toBe(
         theme === "light" ? "rgb(234, 234, 234)" : "rgb(51, 51, 51)",
       );

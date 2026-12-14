@@ -271,9 +271,7 @@ it("lists Main beside imported profiles, each showing where it came from", async
   await expect
     .element(page.getByRole("button", { name: "Signed-in sites for Main" }))
     .toBeVisible();
-  expect(profileRow("Main").querySelector<HTMLElement>("[style*=mask]")?.style.maskImage).toContain(
-    "scient-symbol.svg",
-  );
+  expect(profileRow("Main").querySelector("img")?.src).toContain("scient-symbol.svg");
   expect(profileRow("Personal").querySelector("img")?.getAttribute("src")).toBe(
     browserIconUrl("safari"),
   );

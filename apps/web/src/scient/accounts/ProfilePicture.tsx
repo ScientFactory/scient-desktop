@@ -1,7 +1,6 @@
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 
-import symbol from "~/assets/scient-symbol.svg?url";
-import strongSymbol from "~/assets/scient-symbol-strong.svg?url";
+import { ScientSymbol } from "~/components/ScientSymbol";
 import { cn } from "~/lib/utils";
 
 import { AccountLogo } from "./AccountLogo";
@@ -43,15 +42,13 @@ export function ProfilePicture({
       <span
         aria-hidden
         className={cn(
-          "flex shrink-0 items-center justify-center rounded-full bg-[#eaeaea] text-[#383838] dark:bg-[#333] dark:text-[#e4e4e4]",
+          "flex shrink-0 items-center justify-center rounded-full bg-[#eaeaea] dark:bg-[#333]",
           frame,
         )}
       >
-        <span
-          className={cn("shrink-0 bg-current", size === "sm" ? "size-3" : "size-6")}
-          style={{
-            mask: `url("${size === "sm" ? strongSymbol : symbol}") center / contain no-repeat`,
-          }}
+        <ScientSymbol
+          weight={size === "sm" ? "strong" : "regular"}
+          className={size === "sm" ? "size-3.5" : "size-6"}
         />
       </span>
     );
