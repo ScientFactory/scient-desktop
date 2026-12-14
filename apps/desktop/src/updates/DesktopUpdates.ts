@@ -1526,6 +1526,7 @@ export const make = Effect.gen(function* () {
           if ((yield* Deferred.isDone(attempt.stop)) || !(yield* stillSafe)) return yield* postpone;
           // SCIENT-FORK:START — time out only our wait. Electron can still finish in the background.
           let checkNativeReadiness = resumeNativeQuit;
+          let nativeFailed = false;
           if (!resumeNativeQuit) {
             const prepare = electronUpdater.prepareUpdate(targetVersion);
             if (quitting) {
@@ -1540,15 +1541,17 @@ export const make = Effect.gen(function* () {
                       : Effect.void,
                   ),
                   Effect.catchTags({
-                    ElectronUpdaterPrepareUpdateError: (error) =>
-                      outcomes.installFailed(error.cause).pipe(
+                    ElectronUpdaterPrepareUpdateError: (error) => {
+                      nativeFailed = true;
+                      return outcomes.installFailed(error.cause).pipe(
                         Effect.andThen(
                           logUpdaterWarning(error.message, {
                             cause: describeUpdateErrorCause(error.cause),
                           }),
                         ),
                         Effect.as(Option.none()),
-                      ),
+                      );
+                    },
                   }),
                 ),
               );
@@ -1620,7 +1623,7 @@ export const make = Effect.gen(function* () {
               resumeNativeQuit,
             });
             yield* outcomes.installDeferred;
-            yield* restartTiming.cancel("native-unconfirmed");
+            yield* restartTiming.cancel(nativeFailed ? "install-failed" : "native-unconfirmed");
             yield* finishUpdateAction("install");
             // Keep windows locked until ordinary shutdown. Never record an unconfirmed install.
             return { accepted: true, completed: false, failed: false };

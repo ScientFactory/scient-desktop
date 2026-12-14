@@ -221,12 +221,27 @@ describe("Scient DesktopLifecycle background running", () => {
     { platform: "darwin", keepRunningInBackground: false, source: "reported", confirmed: true },
     { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "confirmed" },
     { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "cancelled" },
+    {
+      platform: "darwin",
+      keepRunningInBackground: false,
+      source: "reported",
+      second: "confirmed",
+      duringSave: "update",
+    },
+    {
+      platform: "darwin",
+      keepRunningInBackground: false,
+      source: "reported",
+      second: "cancelled",
+      duringSave: "unsaved",
+    },
   ] satisfies ReadonlyArray<{
     platform: NodeJS.Platform;
     keepRunningInBackground: boolean | null;
     source: "reported" | "read";
     confirmed?: boolean;
     second?: "confirmed" | "cancelled";
+    duringSave?: "update" | "unsaved";
   }>)("Quit reads running work only while background running is in effect: %o", (scenario) =>
     Effect.gen(function* () {
       const { platform, keepRunningInBackground, source } = scenario;
@@ -255,15 +270,19 @@ describe("Scient DesktopLifecycle background running", () => {
         ),
       );
       const second = "second" in scenario ? scenario.second : undefined;
+      const duringSave = "duringSave" in scenario ? scenario.duringSave : undefined;
       quitGuard.second = second ?? "cancelled";
       quitGuard.prompt = second ? "none" : confirmed ? "confirmed" : "cancelled";
       quitGuard.sources.length = 0;
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-          yield* Ref.set((yield* DesktopState.DesktopState).updateOnQuit, (choice) =>
+          const desktop = yield* DesktopState.DesktopState;
+          if (duringSave) yield* Ref.set(desktop.quitting, true);
+          yield* Ref.set(desktop.updateOnQuit, (choice) =>
             Effect.sync(() => {
               hooks.push(choice);
+              if (duringSave === "unsaved") return "unsaved" as const;
               if (second && !choice) return "confirm" as const;
               return "cancel" as const;
             }),
@@ -277,7 +296,10 @@ describe("Scient DesktopLifecycle background running", () => {
         Effect.provide(layer),
         Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
       );
-      assert.deepEqual(quitGuard.sources, second ? [source, "update"] : [source]);
+      assert.deepEqual(
+        quitGuard.sources,
+        duringSave ? [duringSave] : second ? [source, "update"] : [source],
+      );
       assert.deepEqual(
         hooks,
         second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],

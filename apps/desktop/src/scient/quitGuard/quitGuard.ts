@@ -162,13 +162,15 @@ function quitPrompt(count: number | null): { message: string; detail: string } |
  */
 export async function confirmQuitStopsRunningWork(
   source: "reported" | "read" | "update" | "unsaved",
+  platform?: NodeJS.Platform,
 ): Promise<"none" | "confirmed" | "cancelled"> {
   const prompt =
     source === "unsaved"
       ? {
           message: "Quit without confirming all changes were saved?",
           detail:
-            "A workspace did not confirm its save. Quitting now could lose changes and stop running jobs.",
+            "A workspace did not confirm its save. Quitting now could lose changes and stop running jobs." +
+            (platform === "darwin" ? " A prepared update may also install." : ""),
         }
       : source === "update"
         ? {

@@ -198,13 +198,17 @@ function handleBeforeQuit(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
       const onQuit = yield* Ref.get(state.updateOnQuit);
-      if (yield* Ref.get(state.quitting)) return yield* onQuit(false);
+      // An idle save can already hold the quit lock. Skip just the initial work prompt:
+      // taking over that save can still require confirmation about new work or unsaved edits.
+      const alreadyQuitting = yield* Ref.get(state.quitting);
       // Only running with no window needs the count read at Quit; otherwise the app reports it.
       const source = (yield* backgroundRunningInEffect) ? "read" : "reported";
       // The windowless period as Quit began: a window shown during the check must not hide it.
       const facts = yield* Effect.serviceOption(DesktopBackgroundFacts.DesktopBackgroundFacts);
       const snapshot = Option.isSome(facts) ? yield* facts.value.quitStarted : undefined;
-      let prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
+      let prompt = alreadyQuitting
+        ? ("none" as const)
+        : yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
       let decision =
         prompt === "cancelled" ? ("cancel" as const) : yield* onQuit(prompt === "confirmed");
       if (decision === "confirm") {
@@ -213,10 +217,12 @@ function handleBeforeQuit(
       }
       if (decision === "unsaved") {
         // Never discard edits based on permission to stop jobs alone.
-        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("unsaved"));
+        const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("unsaved", platform));
         decision = prompt === "confirmed" ? "proceed" : "cancel";
       }
-      if (Option.isSome(facts) && snapshot) yield* facts.value.quitDecided(snapshot, prompt);
+      if (Option.isSome(facts) && snapshot && (!alreadyQuitting || prompt !== "none"))
+        yield* facts.value.quitDecided(snapshot, prompt);
       return decision;
     }),
   ).then(
