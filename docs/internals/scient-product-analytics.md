@@ -1355,3 +1355,18 @@ remain separate delivery-buffer limits. Account, profile, device and network
 observations stay outside PostHog. Deletion covers these observations as well as
 the event ledger. Permanent daily totals contain no account/installation IDs;
 shared-IP/time download candidates never change canonical identity automatically.
+
+### WhatsApp
+
+With product analytics enabled, opening WhatsApp settings records a
+`feature.viewed` event for `whatsapp.setup`. The server records `feature.used`
+with the prefix `whatsapp.` for link_started, linked, link_failed, connection_failed
+(a stopped sync cycle), enabled (verified messaging setup), request (a new job
+accepted from a chat), reply, reply_unconfirmed and reply_failed (answer retrieval
+exhausted). Chat activity uses direct or group only. Reply duration runs from
+local observation to send confirmation. It includes offline waits. It does not
+measure when someone read a message. Progress updates and scheduled jobs are excluded.
+Successful agent sends and explicit reads now count alongside failures in
+`mcp.tool.invoked`. Successful status polls remain excluded. Counts from older
+clients cannot measure successful usage. No phone number, conversation identifier,
+group name, content or attachment is collected by these events.
