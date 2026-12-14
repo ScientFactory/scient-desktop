@@ -11,6 +11,7 @@
 - Second catch-up: merge `8b28981fa399689b61afd20dbd965469c61974f8` of owned main `0eadad12108421205f1117613bfa746ea899f7e6`.
 - The third catch-up merged owned main `3717cc905d0e7efcd9998e49465f20d155978c0a` in `8131744628190f0a88f7e46a53c35dfbecc8f604`.
 - The fourth catch-up merged owned main `72b7bb5e88c0d041a3d3888e793ff26b5209f761` in `73ea0f5f62ddefe7272ede94cc39ca65cf8b177f`.
+- The fifth catch-up merged owned main `1f868e00a905ccce3f9f1ac1c8c2e0ecd845b2dc` in `e5bae24d05e96b44c4f19289b7e320ed1b948636`.
 
 [Scient PR #1385](https://github.com/ScientFactory/scient-desktop/pull/1385) uses
 `codex/t3-sync-cf49ef199fa-20261214`. Only `origin` receives pushes. The official
@@ -23,8 +24,10 @@ byte for byte. The third brings in #1369 and #1346. All 12 web catalogs retain t
 alignment translations and the 18 Chrome sharing entries from main. Settings search
 includes both Raw audio and Chrome tabs sharing. The fourth brings in #1219. Provider
 snapshots advertise checkout inspection and podcast writing independently. All 11 mobile
-catalogs keep both new podcast entries alongside the alignment changes. The official
-boundary stays the same.
+catalogs keep both new podcast entries alongside the alignment changes. The fifth
+brings in #1388, #1389, #1390 and #1392. Antigravity keeps the shared rules directory,
+isolated home directories for tests and T3's CLI usage detection. Commit `4378286`
+restores main's order for existing web catalog keys. The official boundary stays the same.
 
 ## What users get
 
@@ -109,6 +112,10 @@ boundary stays the same.
   test timed out at the Trash button on both unchanged main and the merge. In a temporary
   test copy, changing only Control to ControlOrMeta passed all 11 collection tests. The
   alignment leaves the original test intact. See the PR for final CI.
+- After the fifth merge, 289 tests passed and two skipped across 18 suites covering
+  Antigravity, Droid, terminal handling, desktop updates and settings. Reordering the
+  12 web catalogs preserved all 20,214 keys and values per locale. Catalog validation
+  passed for web, mobile and desktop.
 - Independent high-effort Opus reviews covered both sides of the merge and the initial
   corrections. The workspace owner accepts documented agent visual review for routine
   alignment changes. [Screenshots and recordings](https://github.com/ScientFactory/scient-desktop/blob/eeb9dbb34b9e6b06f83d3f8c19cc89fdc7d9f53d/README.md)
