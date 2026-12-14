@@ -460,7 +460,7 @@ import { latexPastedTableSlice } from "./latexPastedTables";
 import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
-import { latexRepeatsLabel } from "./latexLabelAuthoring";
+import { latexKeyWithoutComments, latexRepeatsLabel } from "./latexLabelAuthoring";
 import {
   LATEX_ITEMS_CLIPBOARD,
   latexCarriedItemsEdit,
@@ -2499,7 +2499,7 @@ function LatexInlineCommandView({
           ) : (
             <span>
               {name === "label" ? (
-                `(${argument || "label"})`
+                `(${latexKeyWithoutComments(argument) || "label"})`
               ) : name === "footnotemark" ? (
                 // The mark of a note whose text is given separately; only a
                 // plain integer is shown as the printed number.

@@ -472,6 +472,8 @@ it("never writes a label key twice, and numbers no reference to a repeated key",
 it.each([
   [String.raw`\section{First}\label[section]{s}`, String.raw`\label{s} See.`, undefined],
   [String.raw`\section{First}\label{s}`, String.raw`\label[section]{s} See.`, undefined],
+  [String.raw`\section{First}\label [section]{s}`, String.raw`\label{s} See.`, undefined],
+  ["\\section{First}\\label% type\n[section]{s}", String.raw`\label{s} See.`, undefined],
   ["\\section{First}\\label{s% the key\n}", String.raw`\label{s} See.`, undefined],
   [
     String.raw`\lstinputlisting[caption=Code,label=s]{code.py}`,
@@ -501,6 +503,16 @@ it.each([
   expect(edits).toBe(0);
 });
 
+it("shows a label key without the comment written inside it, and keeps its bytes", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(_fixture, "\\section{First}\\label{s% c\n}\n\nNext.");
+  await expect.poll(() => editor.view.dom.textContent).toContain("(s)");
+  expect(editor.view.dom.textContent).not.toContain("%");
+  expect(source).toBe(document("\\section{First}\\label{s% c\n}\n\nNext."));
+});
+
 it("numbers no reference to a key the inventory sees twice, nor after an input Visual did not follow", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -513,6 +525,10 @@ it("numbers no reference to a key the inventory sees twice, nor after an input V
     ],
     [
       "\\section{First}\\label{s}\n\n\\section{Second}\\label{s% again\n}\n\nSee \\ref{s}.",
+      "See [s].",
+    ],
+    [
+      "\\section{First}\\label{s}\n\n\\section{Second}\\label [section]{s}\n\nSee \\ref{s}.",
       "See [s].",
     ],
     ["\\input{chapters/missing}\n\n\\section{First}\\label{s}\n\nSee \\ref{s}.", "See [s]."],

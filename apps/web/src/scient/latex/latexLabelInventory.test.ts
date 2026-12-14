@@ -8,6 +8,8 @@ describe("the label inventory", () => {
   it.each([
     [String.raw`\label{s}`],
     [String.raw`\label[section]{s}`],
+    [String.raw`\label [section]{s}`],
+    ["\\label% the type\n  [section]{s}"],
     ["\\label{s% the key\n  }"],
     [String.raw`\lstinputlisting[caption=Code,label=s]{code.py}`],
     ["\\begin{lstlisting}[label=s]\nx = 1\n\\end{lstlisting}"],

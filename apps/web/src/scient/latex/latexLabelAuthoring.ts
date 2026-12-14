@@ -49,11 +49,15 @@ const REFERENCES = new Set(
 );
 const RANGES = new Set("crefrange Crefrange cpagerefrange Cpagerefrange vrefrange".split(" "));
 
+/** A key as TeX reads it: its comments, and the line end and indent after each, skipped. */
+export const latexKeyWithoutComments = (value: string) =>
+  value.replace(/%[^\n]*(?:\n[\t ]*|$)/gu, "");
+
 /** `\label`'s key: after cleveref's optional type, less the comments TeX skips inside it. */
 function labelKey(source: string, at: number) {
-  const type = source[at] === "[" ? arg(source, at, "[", "]") : null;
+  const type = arg(source, at, "[", "]");
   const key = arg(source, type?.end ?? at);
-  return key && { ...key, value: key.value.replace(/%[^\n]*(?:\n[\t ]*|$)/gu, "") };
+  return key && { ...key, value: latexKeyWithoutComments(key.value) };
 }
 
 function readLabelInventory(source: string) {
