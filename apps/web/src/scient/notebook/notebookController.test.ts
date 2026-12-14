@@ -8,6 +8,7 @@ import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createNotebookController, type NotebookTransport } from "./notebookController";
+import { createNotebookSaveWarnings } from "./notebookSaveWarning";
 
 const cell = (id: string, source = ""): NotebookCellView => ({
   id,
@@ -44,7 +45,10 @@ function fakeTransport(initial: NotebookView) {
   const outputToken = (cellId: string, index: number) =>
     current.cells.find((entry) => entry.id === cellId)?.outputs[index]?.token;
   const transport: NotebookTransport = {
-    read: async (known) => (known === current.revision ? null : current),
+    read: async (known) =>
+      known === current.revision
+        ? null
+        : { ...current, ...(saveProblem === undefined ? {} : { saveProblem }) },
     readOutput: async (cellId, index, token) =>
       token === outputToken(cellId, index)
         ? { json: `figure ${token}` }
@@ -244,6 +248,80 @@ describe("notebookController", () => {
       expect(controller.store.getState().cells.a?.source).toBe("third");
     },
   );
+
+  // regression: a view reopened while saves failed raised a second warning that nothing closed.
+  it("keeps one warning per notebook, closed by a save from any view", async () => {
+    vi.useFakeTimers();
+    try {
+      const open = new Set<number>();
+      let toasts = 0;
+      const warnings = createNotebookSaveWarnings<number>({
+        add: () => {
+          toasts += 1;
+          open.add(toasts);
+          return toasts;
+        },
+        close: (id) => open.delete(id),
+      });
+      const fake = fakeTransport(view([cell("a", "saved")]));
+      const openView = async () => {
+        const warning = warnings("notebook");
+        const controller = createNotebookController({
+          ...fake.transport,
+          onSaveProblem: warning.show,
+          onRetired: warning.retire,
+        });
+        controller.fileChanged("open");
+        await vi.waitFor(() => expect(controller.store.getState().status).toBe("ready"));
+        return controller;
+      };
+      // The server keeps the edit but cannot write the file; the view closes while that lasts.
+      fake.setSaveProblem("The file is not UTF-8.");
+      const first = await openView();
+      first.setSource("a", "typed");
+      await first.flush();
+      first.dispose();
+      const second = await openView();
+      second.dispose();
+      expect(open.size).toBe(1);
+      // The closed view's retry saves.
+      fake.setSaveProblem(undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(open.size).toBe(0);
+      const third = await openView();
+      third.setSource("a", "again");
+      expect(await third.flush()).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      third.dispose();
+      expect(open.size).toBe(0);
+      expect(toasts).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes a warning a view only read once that view closes with nothing unsaved", async () => {
+    const open = new Set<number>();
+    const warnings = createNotebookSaveWarnings<number>({
+      add: () => {
+        open.add(1);
+        return 1;
+      },
+      close: (id) => open.delete(id),
+    });
+    const fake = fakeTransport(view([cell("a", "saved")]));
+    fake.setSaveProblem("The file is not UTF-8.");
+    const warning = warnings("notebook");
+    const controller = createNotebookController({
+      ...fake.transport,
+      onSaveProblem: warning.show,
+      onRetired: warning.retire,
+    });
+    controller.fileChanged("open");
+    await vi.waitFor(() => expect(open.size).toBe(1));
+    controller.dispose();
+    expect(open.size).toBe(0);
+  });
 
   it("puts a deleted cell back where it was", async () => {
     const { controller } = await opened([cell("a"), cell("b"), cell("c")]);

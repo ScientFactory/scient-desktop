@@ -77,6 +77,7 @@ import {
   type NotebookCaret,
   type NotebookController,
 } from "./notebookController";
+import { createNotebookSaveWarnings } from "./notebookSaveWarning";
 import { notebookBatchFailureSummary, notebookNeedsSetup } from "./notebookRunSummary";
 
 /** Where focus goes next: the cell itself (command mode) or a place in its editor. */
@@ -131,6 +132,8 @@ function latestCellRuns(
   return latest;
 }
 
+const notebookSaveWarnings = createNotebookSaveWarnings(toastManager);
+
 function useNotebookController(props: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
@@ -144,8 +147,7 @@ function useNotebookController(props: {
   const recordRun = useAtomCommand(computeEnvironment.notebookRecordRun, { reportFailure: false });
   const { environmentId, cwd, relativePath: path } = props;
   const [controller] = useState(() => {
-    /** The toast that says edits are not saved, open until a save works or the reader closes it. */
-    let saveProblem: ReturnType<typeof toastManager.add> | null = null;
+    const warning = notebookSaveWarnings(JSON.stringify([environmentId, cwd, path]));
     return createNotebookController({
       read: async (knownRevision) => {
         const result = await read({
@@ -171,22 +173,8 @@ function useNotebookController(props: {
       },
       onError: (title) => toastManager.add({ type: "error", title }),
       onNotice: (title) => toastManager.add({ type: "warning", title }),
-      onSaveProblem: (title) => {
-        if (title === null) {
-          if (saveProblem !== null) toastManager.close(saveProblem);
-          saveProblem = null;
-        } else if (saveProblem === null) {
-          const id = toastManager.add({
-            type: "error",
-            title,
-            timeout: 0,
-            onClose: () => {
-              if (saveProblem === id) saveProblem = null;
-            },
-          });
-          saveProblem = id;
-        }
-      },
+      onSaveProblem: warning.show,
+      onRetired: warning.retire,
     });
   });
   return controller;

@@ -50,6 +50,8 @@ export interface NotebookTransport {
   readonly onNotice: (title: string) => void;
   /** What to show while edits are not reaching the disk, or `null` once a save works. */
   readonly onSaveProblem: (title: string | null) => void;
+  /** The view is closing with nothing of its own left to save. */
+  readonly onRetired?: () => void;
 }
 
 export interface NotebookLiveRun {
@@ -160,6 +162,7 @@ export function createNotebookController(transport: NotebookTransport) {
   let recovering: Promise<void> | null = null;
   /** Edits the server has that it has not yet said are on disk. */
   let unsettled = false;
+  let settling = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the reader was told the edits are not reaching the disk, and edited since. */
   let saveFailing = false;
@@ -211,7 +214,9 @@ export function createNotebookController(transport: NotebookTransport) {
     clearTimeout(settleTimer);
     if (!unsettled || sending !== null || inflight !== null || queue.length > 0) return;
     unsettled = false;
+    settling = true;
     const result = await transport.edit({ edits: [], durable: true });
+    settling = false;
     if (result !== null) showSaveProblem(result.saveProblem !== undefined);
     // Asked again until the server answers that the notebook is on disk.
     if (result === null || result.saveProblem !== undefined) {
@@ -630,6 +635,8 @@ export function createNotebookController(transport: NotebookTransport) {
     stopEditing: () => store.setState({ editing: null }),
     dispose: () => {
       clearTimeout(staleTimer);
+      if (!unsettled && !settling && queue.length === 0 && inflight === null)
+        transport.onRetired?.();
       void flush().then(settle);
     },
   };
