@@ -551,7 +551,9 @@ user-facing setup flow. Implementation notes that go beyond the shared runtime:
 - `DroidProvider.ts` probes version, opens one passive ACP connection, and initializes it to
   inspect account capabilities. It calls `session/new` without `authenticate` to classify account
   state and read the model inventory. Model-specific reasoning ladders are discovered best-effort
-  and time-bounded; failure keeps the models with unknown ladders instead of publishing wrong ones.
+  within a time limit. When Droid requires organization opt-in for a specific model, discovery
+  skips that model and continues. Other failures keep unobserved reasoning levels unknown.
+  The probe restores the original selection and reuses its session for native skills and MCP.
   The model selected when that session starts is Droid's own default and is the one reported as
   default (`isDefault`), which is all the [automatic model policy](#automatic-conversation-defaults)
   needs to start new threads on it. Text generation is outside that policy: without a chosen model

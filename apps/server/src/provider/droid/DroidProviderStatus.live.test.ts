@@ -101,7 +101,12 @@ it.live.skipIf(!binary)(
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-droid-status-" });
       const home = NodePath.join(root, "home");
-      NodeFS.mkdirSync(NodePath.join(home, ".factory"), { recursive: true });
+      const skill = NodePath.join(home, ".factory", "skills", "status-fixture");
+      NodeFS.mkdirSync(skill, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(skill, "SKILL.md"),
+        "---\nname: status-fixture\ndescription: Status probe fixture\n---\nTest only.\n",
+      );
       // Every Factory request goes to this stub; no account or hosted inference is used.
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
@@ -177,6 +182,11 @@ it.live.skipIf(!binary)(
         if ((yield* instance.snapshot.getSnapshot).status !== "ready") yield* Deferred.await(ready);
       }).pipe(Effect.timeout("45 seconds"));
       expect(sessionFiles(home)).toHaveLength(1);
+      expect(
+        (yield* instance.snapshot.getSnapshot).skills.some(
+          (entry) => entry.name === "status-fixture",
+        ),
+      ).toBe(true);
       // Many periodic checks at 300ms: six more version-probe spawns are their receipt.
       yield* Ref.set(probeTarget, (yield* Ref.get(versionProbes)) + 6);
       if ((yield* Ref.get(versionProbes)) < (yield* Ref.get(probeTarget)))
@@ -186,6 +196,7 @@ it.live.skipIf(!binary)(
       // An explicit refresh is one more full probe: one more session, skills included.
       const refreshed = yield* instance.snapshot.refresh;
       expect(refreshed.status).toBe("ready");
+      expect(refreshed.skills.some((entry) => entry.name === "status-fixture")).toBe(true);
       expect(sessionFiles(home)).toHaveLength(2);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   120_000,
