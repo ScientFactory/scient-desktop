@@ -1,5 +1,5 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Fragment, Slice, type Node as ProseMirrorNode, type ResolvedPos } from "@tiptap/pm/model";
 import { NodeSelection, type Selection } from "@tiptap/pm/state";
 import { latexExamItemCommand } from "./latexExamLists";
 import { latexRepeatsLabel } from "./latexLabelAuthoring";
@@ -71,7 +71,7 @@ const blank = (doc: ProseMirrorNode, from: number, to: number) =>
 
 /**
  * The whole items a selection covers: one item selected as a node, or a selection from the
- * start of one item to the start of a later item of the same list.
+ * start of one item to the start or the end of a later item of the same list.
  */
 export function latexSelectedItems(
   doc: ProseMirrorNode,
@@ -92,13 +92,94 @@ export function latexSelectedItems(
     if ($to.depth < depth || $to.before(depth - 1) !== $from.before(depth - 1)) return null;
     const last = $to.index(depth - 1);
     const end = $to.before(depth);
-    if (last <= $from.index(depth - 1) || !blank(doc, end, $to.pos)) return null;
+    // To the end of a later item, or to the start of the item after the last; one item's own
+    // text is text.
+    const starts = blank(doc, end, $to.pos);
+    const ends = $to.node(depth).type.name === "listItem" && blank(doc, $to.pos, $to.end(depth));
+    if (last <= $from.index(depth - 1) || !(starts || ends)) return null;
     const first = ranges.get(start);
     const next = ranges.get(end);
     if (!first || !next) return null;
-    return { from: first.from, to: next.from, opener: first.opener };
+    return { from: first.from, to: starts ? next.from : next.to, opener: first.opener };
   }
   return null;
+}
+
+/** The depth of the innermost item holding `$position`; null outside every item. */
+function itemDepth($position: ResolvedPos): number | null {
+  for (let depth = $position.depth; depth > 0; depth--)
+    if ($position.node(depth).type.name === "listItem") return depth;
+  return null;
+}
+
+/** An item's own opener (an `\item[X]` label, points, a title, a mark); null for a plain one. */
+const ownOpener = (item: ProseMirrorNode) => {
+  const { latexExamItem, sourceMeta } = item.attrs;
+  const opening: unknown = latexExamItem?.opening;
+  const label: unknown = sourceMeta?.itemSource;
+  return opening === undefined && label === undefined ? null : JSON.stringify([opening, label]);
+};
+
+/**
+ * What a selection copies, cuts or drags: across an item's edge, unless it is whole items, its
+ * text, with no item, opener or grading data; otherwise `slice`.
+ */
+export function latexItemEdgesAsText(slice: Slice, selection: Selection): Slice {
+  const { from, to } = selection;
+  const doc = selection.$from.doc;
+  let crosses = false;
+  doc.nodesBetween(from, to, (node, position) => {
+    const end = position + node.nodeSize;
+    if (node.type.name === "listItem" && ((position > from && position < to) || end < to))
+      crosses = true;
+    return !crosses;
+  });
+  if (!crosses || selection instanceof NodeSelection) return slice;
+  const paragraph = doc.type.schema.nodes.paragraph!;
+  const blocks: ProseMirrorNode[] = [];
+  doc.nodesBetween(from, to, (node, position) => {
+    if (node.isTextblock) {
+      const start = Math.max(from - position - 1, 0);
+      const end = Math.min(to - position - 1, node.content.size);
+      blocks.push(paragraph.create(null, node.content.cut(start, end)));
+      return false;
+    }
+    // A whole block between items (math, a figure) stays as it is.
+    const whole = position >= from && position + node.nodeSize <= to;
+    if (!whole || node.type.name === "listItem" || node.type.name.endsWith("List")) return true;
+    if (node.isBlock) blocks.push(node);
+    return !node.isBlock;
+  });
+  const open = (block: ProseMirrorNode | undefined) => (block?.isTextblock ? 1 : 0);
+  return new Slice(Fragment.from(blocks), open(blocks[0]), open(blocks.at(-1)));
+}
+
+/**
+ * Whether taking out a selection that is not whole items would move an opener: the item it ends
+ * in joins the item it starts in, or leaves its list. Refused when that item is untouched, unless
+ * both are plain items of one list, and when only its text would stay, under another opener.
+ */
+export function latexCutMovesOpener(selection: Selection): boolean {
+  if (selection.empty || selection instanceof NodeSelection) return false;
+  const { $from, $to } = selection;
+  const depth = itemDepth($to);
+  if (depth === null || $to.before(depth) < $from.pos) return false;
+  const fromDepth = itemDepth($from);
+  const joined = fromDepth === null ? null : $from.node(fromDepth);
+  const opener = ownOpener($to.node(depth));
+  if (!blank($to.doc, $to.start(depth), $to.pos))
+    return (
+      !!joined &&
+      blank($from.doc, $from.start(fromDepth!), $from.pos) &&
+      ownOpener(joined) !== opener
+    );
+  return (
+    !joined ||
+    fromDepth !== depth ||
+    $from.before(depth - 1) !== $to.before(depth - 1) ||
+    ownOpener(joined) !== null ||
+    opener !== null
+  );
 }
 
 /**

@@ -468,6 +468,8 @@ import { latexKeyWithoutComments, latexRepeatsLabel } from "./latexLabelAuthorin
 import {
   LATEX_ITEMS_CLIPBOARD,
   latexCarriedItemsEdit,
+  latexCutMovesOpener,
+  latexItemEdgesAsText,
   latexItemPlace,
   latexSelectedItems,
   latexWriteItems,
@@ -8248,6 +8250,19 @@ function LatexVisualEditorReady(
   >(() => null);
   const selectedItems = (state: EditorState) =>
     latexSelectedItems(state.doc, state.selection, projection.current, currentSource.current);
+  // Across an item's edge, what is not whole items or whole blocks copies and drags as text.
+  const copiedSlice = useStableCallback((content: Slice, view: EditorView) =>
+    selectedItems(view.state) ||
+    latexSelectedBlocksSource(
+      view.state.doc,
+      view.state.selection.from,
+      view.state.selection.to,
+      projection.current,
+      currentSource.current,
+    ) !== null
+      ? content
+      : latexItemEdgesAsText(content, view.state.selection),
+  );
   const carryPiece = useStableCallback((transaction: Transaction, state: EditorState) => {
     const piece = latexCarriedPiece(transaction);
     if (!piece) return undefined;
@@ -8597,6 +8612,7 @@ function LatexVisualEditorReady(
     editorProps: {
       handleClickOn: handleLatexObjectClick,
       clipboardTextSerializer: copiedSource,
+      transformCopied: copiedSlice,
       handleDOMEvents: {
         beforeinput: (_view, event) => {
           if (!loadingPlan.current) return false;
@@ -8646,6 +8662,10 @@ function LatexVisualEditorReady(
           if (!(event instanceof ClipboardEvent) || !event.clipboardData) return false;
           if (!view.editable || !latexWriteVisualCopy(view, event.clipboardData)) return false;
           event.preventDefault();
+          if (latexCutMovesOpener(selection)) {
+            setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+            return true;
+          }
           view.dispatch(view.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "cut"));
           return true;
         },
@@ -8672,6 +8692,11 @@ function LatexVisualEditorReady(
         const position = view.state.selection.from;
         if (opener && bytes && carryItems.current(null, { position, bytes, opener }) !== null) {
           event.preventDefault();
+          return true;
+        }
+        if (latexCutMovesOpener(view.state.selection)) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
           return true;
         }
         const html = event.clipboardData?.getData("text/html") ?? "";
@@ -8779,6 +8804,11 @@ function LatexVisualEditorReady(
             event.preventDefault();
             return true;
           }
+        }
+        if (moved && view.dragging && latexCutMovesOpener(view.state.selection)) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
         }
         if (!view.editable || !event.dataTransfer?.types.includes("Files")) return false;
         const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
@@ -10532,16 +10562,15 @@ function LatexVisualEditorReady(
     );
     return !!edit && commitDocumentSource(edit, undefined, expected.selection.from);
   };
-  /** Whole items taken out, put between items at a position, or both; null outside a list. */
+  /** Whole items taken out, put between items at a position, or both; refused outside a list. */
   const carryListItems = (removed: LatexCarriedItems | null, put: LatexItemsPut | null) => {
     if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
     const source = currentSource.current;
     const place = put
       ? latexItemPlace(editor.state.doc, put.position, projection.current, source, put.opener)
       : null;
-    if (put && place === null) return null;
     const edit =
-      place === "other"
+      place === "other" || (put && place === null)
         ? null
         : latexCarriedItemsEdit(
             source,

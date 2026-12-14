@@ -11,12 +11,14 @@ export const latexVisualCopyHtml = (html: string) => html.includes(VISUAL_COPY);
 
 /**
  * Pasted HTML as the document and every field read it: Visual's own copy as it is; any other
- * without another editor's slice data, which would place its blocks, and with each link Visual
- * can keep as that link.
+ * without another editor's slice data or item openers, which would place its blocks or grade
+ * its items, and with each link Visual can keep as that link.
  */
 export function latexAdmittedHtml(html: string): string {
   if (latexVisualCopyHtml(html)) return html;
-  return latexPastedLinksHtml(html.replace(/\sdata-pm-slice=(?:"[^"]*"|'[^']*')/gu, ""));
+  const foreign =
+    /\sdata-(?:pm-slice|latex-exam-opening|latex-exam-correct)(?:=(?:"[^"]*"|'[^']*'))?/gu;
+  return latexPastedLinksHtml(html.replace(foreign, ""));
 }
 
 /**
