@@ -231,7 +231,7 @@ export async function downloadLocalUpdate(
 }
 
 function ManualUpdateNotice({
-  // SCIENT-FORK: the icon rail puts this control in the draggable sidebar header.
+  // SCIENT-FORK:START — the header needs dismissal state to restore the full brand.
   inHeader,
   dismiss,
   version,
@@ -239,6 +239,7 @@ function ManualUpdateNotice({
 }: {
   inHeader: boolean;
   dismiss: (version: string) => void;
+  // SCIENT-FORK:END
   version: string;
   channel: DesktopUpdateState["channel"];
 }) {
@@ -688,7 +689,6 @@ function SidebarUpdateControl({
       : null;
   const updateOthers = (admitServer: (target: ServerUpdateTarget) => boolean) =>
     everything.run({ admitServer });
-  // SCIENT-FORK: the header uses the symbol alone while the manual offer is visible.
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   const manualVersion =
     state?.status === "manual" && !updatesDenial ? state.availableVersion : null;

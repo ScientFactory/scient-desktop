@@ -122,7 +122,7 @@ function tree(showFooterControl: boolean, placement: "header" | "footer" = "foot
             <SidebarUpdatePill
               placement={placement}
               idleContent="Full brand"
-              activeLeading="Symbol"
+              activeLeading={<span data-symbol="" />}
             />
           ) : null}
         </ul>
@@ -189,14 +189,23 @@ describe("update restart flow", () => {
       const notice = () =>
         fixture.host.querySelector<HTMLButtonElement>('[aria-label="Manual update required"]');
       await vi.waitFor(() => expect(notice()).not.toBeNull());
-      if (placement === "header") expect(fixture.host.textContent).toContain("Symbol");
+      const symbol = () => fixture.host.querySelector("[data-symbol]");
+      if (placement === "header") {
+        expect(fixture.host.textContent).not.toContain("Full brand");
+        expect(
+          symbol()!.compareDocumentPosition(notice()!) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
       notice()!.click();
       const action = (label: string) =>
         [...document.querySelectorAll("button")].find((button) => button.textContent === label);
       await vi.waitFor(() => expect(action("Open downloads")).toBeDefined());
       action("Dismiss")!.click();
       await vi.waitFor(() => expect(notice()).toBeNull());
-      if (placement === "header") expect(fixture.host.textContent).toContain("Full brand");
+      if (placement === "header") {
+        expect(symbol()).toBeNull();
+        expect(fixture.host.textContent).toContain("Full brand");
+      }
       updateStore.set(
         updateState({ enabled: false, status: "manual", availableVersion: "0.6.20" }),
       );
