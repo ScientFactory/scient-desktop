@@ -231,9 +231,12 @@ export async function downloadLocalUpdate(
 }
 
 function ManualUpdateNotice({
+  // SCIENT-FORK: the icon rail puts this control in the draggable sidebar header.
+  inHeader,
   version,
   channel,
 }: {
+  inHeader: boolean;
   version: string;
   channel: DesktopUpdateState["channel"];
 }) {
@@ -242,8 +245,16 @@ function ManualUpdateNotice({
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
   const title = gt`Update ${{ version }} available`;
+  // SCIENT-FORK:START — the header is not a list and opens downwards.
+  const Container = inHeader ? "div" : SidebarMenuItem;
   return (
-    <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
+    <Container
+      data-sidebar-update=""
+      className={
+        inHeader ? "relative z-10 shrink-0 [-webkit-app-region:no-drag]" : "ms-auto shrink-0"
+      }
+    >
+      {/* SCIENT-FORK:END */}
       <Popover>
         <PopoverTrigger
           render={
@@ -256,7 +267,7 @@ function ManualUpdateNotice({
         >
           <ArrowUpCircleIcon />
         </PopoverTrigger>
-        <PopoverPopup side="top" align="end" width="md">
+        <PopoverPopup side={inHeader ? "bottom" : "top"} align="end" width="md">
           <PopoverTitle>{title}</PopoverTitle>
           <p className="mt-2 text-sm text-muted-foreground">{messages(manualUpdateGuidance)}</p>
           <div className="mt-3 flex justify-end gap-2">
@@ -277,7 +288,7 @@ function ManualUpdateNotice({
           </div>
         </PopoverPopup>
       </Popover>
-    </SidebarMenuItem>
+    </Container>
   );
 }
 
@@ -677,6 +688,12 @@ function SidebarUpdateControl({
       : null;
   const updateOthers = (admitServer: (target: ServerUpdateTarget) => boolean) =>
     everything.run({ admitServer });
+  const manualVersion =
+    state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
+  const manualNotice =
+    manualVersion && state && !isUpdateRunActive(run) ? (
+      <ManualUpdateNotice version={manualVersion} channel={state.channel} inHeader={inHeader} />
+    ) : null;
   // In the header (icon rail), this app's update stays up top and the circle for other updates
   // sits in the rail. Every header layout renders the portal first, so the circle and its card
   // stay mounted when this app's update appears or goes.
@@ -701,15 +718,10 @@ function SidebarUpdateControl({
       <>
         {railOtherUpdates}
         {idleContent}
+        {manualNotice}
       </>
     );
   }
-  const manualVersion =
-    state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
-  const manualNotice =
-    manualVersion && state && !isUpdateRunActive(run) ? (
-      <ManualUpdateNotice version={manualVersion} channel={state.channel} />
-    ) : null;
   // The idle button only retries a failed check; other updates keep their circle.
   const canRetryUpdateCheck =
     isElectron &&
@@ -995,6 +1007,7 @@ function SidebarUpdateControl({
   return inHeader ? (
     <>
       {railOtherUpdates}
+      {manualNotice}
       <div className="flex shrink-0 items-center gap-2.5">
         {activeLeading}
         <div

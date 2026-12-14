@@ -113,11 +113,11 @@ async function mount(
   await _fixture.root0.rerender(tree(true));
 }
 
-function tree(showFooterControl: boolean) {
+function tree(showFooterControl: boolean, placement: "header" | "footer" = "footer") {
   return (
     <ToastProvider>
       <AnchoredToastProvider>
-        <ul>{showFooterControl ? <SidebarUpdatePill /> : null}</ul>
+        <ul>{showFooterControl ? <SidebarUpdatePill placement={placement} /> : null}</ul>
       </AnchoredToastProvider>
     </ToastProvider>
   );
@@ -166,6 +166,34 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("update restart flow", () => {
+  it.each(["footer", "header"] as const)(
+    "shows and dismisses a manual update in the %s",
+    async (placement) => {
+      await using fixture = _createFixture();
+      fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+      await _setupFixture0(fixture);
+      const key = "t3code:dismissed-manual-update";
+      localStorage.removeItem(key);
+      fixture.cleanup.defer(() => localStorage.removeItem(key));
+      updateStore.set(updateState({ enabled: false, status: "manual" }));
+      await mount(fixture);
+      await fixture.root0.rerender(tree(true, placement));
+      const notice = () =>
+        fixture.host.querySelector<HTMLButtonElement>('[aria-label="Manual update required"]');
+      await vi.waitFor(() => expect(notice()).not.toBeNull());
+      notice()!.click();
+      const action = (label: string) =>
+        [...document.querySelectorAll("button")].find((button) => button.textContent === label);
+      await vi.waitFor(() => expect(action("Open downloads")).toBeDefined());
+      action("Dismiss")!.click();
+      await vi.waitFor(() => expect(notice()).toBeNull());
+      updateStore.set(
+        updateState({ enabled: false, status: "manual", availableVersion: "0.6.20" }),
+      );
+      await vi.waitFor(() => expect(notice()).not.toBeNull());
+    },
+  );
+
   it("a failed install releases the footer so Update can be tried again", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
