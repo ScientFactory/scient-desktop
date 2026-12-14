@@ -21,6 +21,22 @@ import { clearTypingDraft } from "./visualTyping";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
+// Hold only the loader's first scheduled slice while the browser delivers
+// native input. Otherwise a busy runner can finish loading before the CDP
+// press arrives. The input handler must still complete the whole document.
+const opening = vi.hoisted(() => ({ hold: false }));
+vi.mock(import("./latexProgressiveLoading"), async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    loadLatexVisualDocument(...args: Parameters<typeof real.loadLatexVisualDocument>) {
+      if (!opening.hold) return real.loadLatexVisualDocument(...args);
+      using _frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValueOnce(0);
+      return real.loadLatexVisualDocument(...args);
+    },
+  };
+});
+
 const KEY = "opening-typing";
 const REOPENED = "opening-typing-reopened";
 
@@ -28,7 +44,8 @@ const REOPENED = "opening-typing-reopened";
 const within = (context: TestContext) => ({ timeout: context.task.timeout });
 
 /** Mounts Visual on `source` and returns once its first blocks show. */
-async function mountVisual(source: string, context: TestContext, key = KEY) {
+async function mountVisual(source: string, context: TestContext, key = KEY, hold = true) {
+  opening.hold = hold;
   await page.viewport(1000, 800);
   const shown = { source };
   function Harness() {
@@ -128,7 +145,7 @@ async function mountLoading(context: TestContext) {
 async function reopenMidway(context: TestContext) {
   {
     // Loaded, not laid out: the remembered block is what matters, not its formulas' previews.
-    await using first = await mountVisual(LINES, context, REOPENED);
+    await using first = await mountVisual(LINES, context, REOPENED, false);
     const view = first.editor.view;
     await expect
       .poll(() => view.dom.hasAttribute("data-latex-loading"), within(context))
