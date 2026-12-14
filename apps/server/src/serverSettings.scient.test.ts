@@ -1114,6 +1114,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings 
     ),
   );
 
+  it.effect.each([false, true])(
+    "records pre-ACP Intel Antigravity instances once (prior sessions %s)",
+    (prior) =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        if (prior) {
+          yield* recordProviderUsage("antigravity", null);
+          yield* recordProviderUsage("antigravity", "work");
+        }
+        const expected = prior ? ["antigravity", "work"] : [];
+        assert.deepEqual(
+          (yield* service.getSettings).legacyIntelAntigravityInstances?.toSorted(),
+          expected,
+        );
+        yield* recordProviderUsage("antigravity", "new-account");
+        yield* service.updateSettings({ responseStreamingMode: "turn" });
+        const saved = JSON.parse(yield* fs.readFileString(serverConfig.settingsPath));
+        assert.deepEqual(saved.legacyIntelAntigravityInstances.toSorted(), expected);
+      }).pipe(
+        Effect.provide(makeServerSettingsLayer()),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+      ),
+  );
+
   it.effect("restores provider history from persisted runtime sessions", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

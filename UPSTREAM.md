@@ -2085,13 +2085,13 @@ identity and controller. Keep the bounded authorization-link handoff, safe failu
 presentation/diagnostics, process teardown and publication guards. Scient plugin
 projection lives under `scient/skills`; voice correction shares the existing guarded
 generation runner. Retain these narrow mounts without forking the native engine.
-Legacy CLI owners are named explicitly and remain active for explicit `agy` paths
-and targets outside the qualified native set; removing a fallback requires native
-replacement qualification, not merely an available Google archive. T3 now installs Google's
-native CLI and dropped its pinned ACP release. Scient installs the CLI too, but from its own
-catalog's `antigravity` key (1.5.12 and later, through T3's CLI install path), and keeps the
-paired release as the floor where no qualified CLI is listed
-(`scient/providerLifecycle/antigravityAcpCatalog.ts`); T3's own CLI channel runs only where no
+Keep stream-json for explicit `agy` paths, unsupported targets and Intel Mac instances with
+pre-migration sessions. Their continuation cursors cannot be used as ACP session IDs.
+New instances follow T3's CLI targets. Preserve the profile link to `~/.gemini/config/rules`.
+Scient qualifies the `antigravity` CLI through both installers, including native musl builds.
+The old `antigravityAcp` entry is read-only for older clients. Prefer the verified feed CLI,
+then the bundled CLI, then the bundled pair where no qualified CLI is listed
+(`scient/providerLifecycle/antigravityAcpCatalog.ts`). T3's own CLI channel runs only where no
 catalog is supplied. `startRelease` treats the CLI as newer than any paired release, and
 `prepareAntigravityProfile` takes `nativePlugins` so a CLI launch skips Scient's projection.
 T3 also removed harness support and rates Antigravity below 1.5 broken; Scient's manifest keeps

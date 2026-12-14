@@ -582,6 +582,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ...(yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" })),
           harnessPath: null, // SCIENT-FORK: no paired harness selects Scient's `agy acp` CLI launch.
         };
+        const cliLogs = new Set<string>();
+        const cliPath = yield* Path.Path;
         for (const runtimeMode of ["full-access", "auto-accept-edits"] as const) {
           const requestsBefore = (yield* h.readRequests).length;
           const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
@@ -607,7 +609,16 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
+            expect.any(String),
           ]);
+          const log = h.launches.at(-1)!.args.at(-1)!;
+          expect(cliPath.dirname(log)).toBe(
+            cliPath.join(h.profileDirectory, "antigravity-acp", "log"),
+          );
+          expect(cliPath.basename(log)).toMatch(/^acp-server-t3-[0-9a-f-]{36}\.log$/u);
+          expect(cliLogs.has(log)).toBe(false);
+          cliLogs.add(log);
           expect(
             (yield* h.readRequests)
               .slice(requestsBefore)

@@ -235,27 +235,21 @@ instances. The open driver and instance identifiers require no database migratio
 WebSocket and provider-instance scopes. Instances share an explicit download operation and the
 completed runtime. Client disconnects and instance rebuilds do not cancel installation.
 
-On Scient's ACP targets the managed default is the agy CLI that Scient's catalog lists under the
-`antigravity` key, from 1.5.12 on: it serves ACP as `agy acp` and loads full plugins. The
-catalog's URL policy and T3's CLI release parser both apply. The paired release below is the
-floor where no qualified CLI is listed (no catalog check yet, musl Linux). The CLI supersedes
+Scient runs `agy acp` from the `antigravity` channel (CLI 1.5.12 or later). The catalog's
+URL policy and T3's CLI release parser both apply. Resolution tries the qualified feed,
+then the bundled CLI listing, then the bundled pair for targets without a CLI listing.
+Linux musl requires its own artifacts and never uses a glibc CLI. The CLI supersedes
 every paired release, so a paired install is offered it as an update and an installed CLI is
 never offered a paired release. A paired Google sign-in is not converted: both runtimes use the
 same Google OAuth client, but the paired grant lacks scopes the CLI requests (`openid`,
 `userinfo.profile`, `cclog`, `experimentsandconfigs`), so the user signs in once after the
 switch.
 
-The fixed [release table][antigravity-release] supplies the paired bundled floor. Scient's qualified
-catalog may advance immutable release facts under the separate `antigravityAcp` key; the app
-still owns the allowed targets, Google URL family, exact executable pair, and launch policy.
-The catalog's semver is distinct from the agent's native build version. When the bundled
-native release advances, reconcile Scient's registry floor, catalog receipts and accepted
-native build identities together. Preserve the approved targets and exact native URL, hash,
-archive and executable-member facts; artifact availability alone does not qualify a new target.
-Downloads stream to disk.
-Lazy `yauzl` entry streams extract only that pair, with member names, types, duplicates, and
-sizes checked. Validation runs ACP `initialize` in a temporary profile without authentication
-or a session. Progress updates are bounded, not sent for every network chunk.
+The [release table][antigravity-release] identifies existing paired installations that
+predate receipts. The bundled catalog supplies the fallback pair. The `antigravityAcp`
+feed entry is read-only for older clients. The paired installer still checks archive
+members, sizes and hashes. Both installers validate ACP `initialize` in a temporary
+profile without authentication or a session.
 
 Complete releases live in immutable version directories under the owning Scient environment's state root
 `tools/antigravity-acp/<platform>-<arch>/versions`. An atomic `active.json` change selects the
@@ -268,7 +262,8 @@ Repair validates a complete replacement before swapping a damaged generation, re
 leases, and restores the previous directory if publication fails. A registry-only revision of
 the same verified archive updates its receipt without replacing or downloading the binaries.
 
-Resolution order is explicit `binaryPath`, active managed release, then the instance's `PATH`.
+Resolution order is explicit `binaryPath`, explicitly selected managed release, compatible
+`agy` on the instance's `PATH`, then the managed fallback.
 An invalid explicit path fails without fallback. Manual installations are never changed by the
 installer. Every paired launch pins `ANTIGRAVITY_HARNESS_PATH` to the selected executable's
 sibling.
@@ -575,17 +570,17 @@ tolerantly without weakening non-array validation or editing generated schemas.
 
 ### Legacy Antigravity compatibility
 
-The official ACP path above is the default on supported hosts. Scient's previous `agy`
-stream-json transport remains only for version-2 continuation cursors, explicit legacy executable
-paths (`agy`, `agy.exe`, or the old managed `antigravity` binary), and the default fallback on hosts
-without an official ACP artifact. The Antigravity driver's native adapter router chooses `AntigravityAdapterV2` or
-`LegacyAntigravityAdapterV2` from the configured executable and recorded native reference.
-It never replays or converts one protocol's cursor into the other.
+The default driver uses the CLI's built-in ACP on supported hosts. Explicit paths to
+`agy`, `agy.exe` or the old managed `antigravity` binary keep their stream-json transport.
+Unsupported hosts retain that fallback. On Intel Macs the first trusted settings load
+records Antigravity instance IDs from existing sessions, including the default ID
+for old rows. Those instances retain stream-json with an empty path. Persisting even
+an empty list prevents later ACP conversations from changing transport on restart.
+Add a new instance to use ACP alongside an old one. There is no cursor conversion.
 
 `LegacyAntigravityDriver` and [`AgySession.ts`][agy-session] preserve the existing subscription,
-credential-store, attachment, and managed-runtime behavior for that path. The `antigravity` catalog
-entry stays separate from `antigravityAcp`. Neither authentication nor installation migrates old
-credentials. New ACP text and voice helpers share T3's structured-generation implementation.
+credential-store, attachment, and managed-runtime behavior for that path. Both transports use the `antigravity` CLI
+channel. Existing credentials stay with their original transport. New ACP text and voice helpers share T3's structured-generation implementation.
 
 The [provider lifecycle architecture](./provider-lifecycle.md) owns the shared management contract.
 

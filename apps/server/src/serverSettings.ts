@@ -40,6 +40,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -1531,13 +1532,13 @@ const make = Effect.gen(function* () {
         provider_name AS "providerName",
         provider_instance_id AS "providerInstanceId"
       FROM projection_thread_sessions
-      WHERE provider_name IN ('cursor', 'droid', 'grok', 'opencode')
+      WHERE provider_name IN ('antigravity', 'cursor', 'droid', 'grok', 'opencode')
       UNION
       SELECT DISTINCT
         provider_name AS "providerName",
         provider_instance_id AS "providerInstanceId"
       FROM provider_session_runtime
-      WHERE provider_name IN ('cursor', 'droid', 'grok', 'opencode')
+      WHERE provider_name IN ('antigravity', 'cursor', 'droid', 'grok', 'opencode')
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(
@@ -1593,7 +1594,26 @@ const make = Effect.gen(function* () {
     const continuation = settingsFileTrusted
       ? turnOnThreadContinuation(providerFolded, managed.defaults)
       : { settings: providerFolded, changed: false };
-    const loaded = continuation.settings;
+    // Intel Macs previously used stream-json. Snapshot history once, including an empty
+    // snapshot, so new ACP sessions cannot switch transports after a restart.
+    const rememberIntel =
+      settingsFileTrusted &&
+      settings.legacyIntelAntigravityInstances === undefined &&
+      (yield* HostProcess.Platform) === "darwin" &&
+      (yield* HostProcess.Architecture) === "x64";
+    const loaded = rememberIntel
+      ? {
+          ...continuation.settings,
+          legacyIntelAntigravityInstances: Array.from(
+            new Set(
+              providerHistory
+                .filter((row) => row.providerName === "antigravity")
+                .map((row) => row.providerInstanceId ?? row.providerName)
+                .filter(Schema.is(ProviderInstanceId)),
+            ),
+          ),
+        }
+      : continuation.settings;
     // SCIENT-FORK:END
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
@@ -1653,6 +1673,7 @@ const make = Effect.gen(function* () {
         : migratedSecrets;
     if (
       migrated !== loaded ||
+      rememberIntel ||
       continuation.changed || // SCIENT-FORK
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
