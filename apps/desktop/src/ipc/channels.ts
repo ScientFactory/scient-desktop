@@ -207,8 +207,14 @@ export const SAVE_PDF_BYTES_COPY_CHANNEL = "scient:pdf:save-bytes-copy";
 export const PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL = "desktop:preview-annotation-voice-event";
 export const PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL = "desktop:preview-annotation-voice-state";
 
+// SCIENT-FORK:START — browser choice on the Connect step.
+export const COMPLETE_PROVIDER_RETURN = "desktop:complete-provider-return";
+export const PREPARE_PROVIDER_RETURN = "desktop:prepare-provider-return";
 export const PICK_PROJECT_ZIP = "desktop:pick-project-zip";
 export const LOCAL_DRIVE_FOLDER = "desktop:local-drive-folder";
+export const PROVIDER_SIGN_IN_BROWSERS = "desktop:provider-sign-in-browsers";
+export const OPEN_PROVIDER_CHROME = "desktop:open-provider-chrome";
+// SCIENT-FORK:END
 export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-auth-callback";
 export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";
 

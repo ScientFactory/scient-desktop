@@ -19,12 +19,14 @@ import {
 } from "./providerSignInOpenings";
 import {
   dropExpiredSignInRequests,
+  finishDesktopReturn,
   holdNewSignInRequest,
   holdsAnySignInRequest,
   holdsSignInRequest,
   notifyProviderSignIn,
   type ProviderSignInKey,
   releaseSignInRequest,
+  requestedChromeProfile,
   resetSignInRequestsForTests,
   signInKeyOf,
   subscribeToProviderSignIn,
@@ -81,7 +83,10 @@ async function considerOwnOperation(
   providerName: string,
 ): Promise<void> {
   const requestId = operation.signInRequestId;
-  if (requestId === undefined || !holdsSignInRequest(key, requestId)) return;
+  if (requestId === undefined) return;
+  if (TERMINAL_STATUSES.has(operation.status))
+    finishDesktopReturn(key, requestId, operation.status === "connected");
+  if (!holdsSignInRequest(key, requestId)) return;
   if (TERMINAL_STATUSES.has(operation.status)) {
     releaseSignInRequest(key, requestId);
     return;
@@ -110,12 +115,15 @@ async function considerOwnOperation(
   if (result === undefined) return;
   // Released meanwhile: the operation ended, or the user opened the page by hand.
   const stillHeld = holdsSignInRequest(key, requestId);
+  const chromeProfile = requestedChromeProfile(key, requestId);
   releaseSignInRequest(key, requestId);
   if (result.granted && stillHeld && !hasOpenedProviderSignInPage(key, operation.operationId)) {
     await openProviderSignInPage({
       key,
       operationId: operation.operationId,
       url: result.authorizationUrl,
+      signInRequestId: requestId,
+      chromeProfile,
       providerName,
     });
   }
@@ -130,6 +138,7 @@ export async function openProviderSignInPageByHand(input: {
   readonly operationId: string;
   readonly signInRequestId: string | undefined;
   readonly url: string;
+  readonly chromeProfile?: string | null | undefined;
   readonly providerName: string;
 }): Promise<void> {
   if (input.signInRequestId !== undefined) releaseSignInRequest(input.key, input.signInRequestId);
@@ -173,29 +182,48 @@ export async function startProviderSignIn<T>(input: {
   readonly key: ProviderSignInKey;
   readonly providerName: string;
   readonly previousOperationId: string | null;
+  readonly chromeProfile?: string | null | undefined;
+  readonly onStartResult?:
+    | ((operation: ProviderConnectionOperation | null | undefined) => void)
+    | undefined;
   readonly start: (signInRequestId: string) => Promise<T>;
   readonly operationOf: (result: T) => ProviderConnectionOperation | null | undefined;
 }): Promise<T> {
   dropExpiredSignInRequests();
-  const requestId = holdNewSignInRequest(input.key);
+  const requestId = holdNewSignInRequest(input.key, input.chromeProfile);
   const endStart = beginProviderSignInStart(input.key);
   let result: T;
+  let operation: ProviderConnectionOperation | null | undefined;
   try {
     result = await input.start(requestId);
+    operation = input.operationOf(result);
   } catch (error) {
-    if (isServerRejection(error)) releaseSignInRequest(input.key, requestId);
+    if (isServerRejection(error)) {
+      finishDesktopReturn(input.key, requestId, false);
+      releaseSignInRequest(input.key, requestId);
+    }
     throw error;
   } finally {
-    endStart();
+    // Hand off to onboarding before releasing the starting state. A reply can
+    // precede the first streamed operation, even if the dialog already closed.
+    try {
+      input.onStartResult?.(operation);
+    } finally {
+      endStart();
+    }
   }
-  const operation = input.operationOf(result);
   if (operation?.signInRequestId !== undefined) {
     // A start joined to one already in flight shares that start's operation, so
     // its own id has nothing left to identify.
-    if (operation.signInRequestId !== requestId) releaseSignInRequest(input.key, requestId);
+    if (operation.signInRequestId !== requestId) {
+      finishDesktopReturn(input.key, requestId, false);
+      releaseSignInRequest(input.key, requestId);
+    }
     await considerOwnOperation(input.key, operation, input.providerName);
     return result;
   }
+  // With no request ID we cannot attest that this attempt connected.
+  finishDesktopReturn(input.key, requestId, false);
   // A server that does not stamp request ids has no claim either: the reply
   // alone identifies the operation, and only when it is new.
   releaseSignInRequest(input.key, requestId);
@@ -209,6 +237,8 @@ export async function startProviderSignIn<T>(input: {
       key: input.key,
       operationId: operation.operationId,
       url: operation.authorizationUrl,
+      signInRequestId: requestId,
+      chromeProfile: input.chromeProfile,
       providerName: input.providerName,
     });
   }

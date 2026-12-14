@@ -27,6 +27,7 @@ import {
 } from "./policy";
 import {
   GettingStartedAgentStep,
+  gettingStartedProviderCopy,
   GettingStartedPreferencesStep,
   GettingStartedStartStep,
   ScientGettingStartedShell,
@@ -109,14 +110,7 @@ export function ScientGettingStartedFlow(props: {
     return {
       driverKind: definition.value,
       icon: definition.icon,
-      label: definition.label,
-      detail:
-        [
-          definition.vendorLabel,
-          definition.accountLabel === undefined ? undefined : messages(definition.accountLabel),
-        ]
-          .filter((part) => part !== undefined)
-          .join(" · ") || null,
+      ...gettingStartedProviderCopy(definition, messages),
       status: providerOnboardingStatusLabel(entry ?? undefined, messages),
       ready: entry ? isProviderInstancePickerReady(entry) : false,
       actionable: operateAccess === "granted",
@@ -234,16 +228,13 @@ export function ScientGettingStartedFlow(props: {
       {activeStep === "agent" ? (
         <GettingStartedAgentStep
           canContinue={providerReady}
+          onReturnToList={() => setSelectedEntryId(null)}
           choices={choices}
           environmentId={primaryEnvironmentId}
           onContinue={goNext}
           onSelect={(choice) => {
             if (!choice.entry) {
               void navigate({ to: "/settings/providers" });
-              return;
-            }
-            if (choice.ready) {
-              goNext();
               return;
             }
             setSelectedEntryId(choice.entry.instanceId);

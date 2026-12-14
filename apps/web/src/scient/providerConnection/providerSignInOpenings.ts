@@ -9,6 +9,7 @@ import { msg } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
 import { m } from "~/i18n/messages";
+import { onboardingForRequest } from "./onboardingSignIn";
 import { isSignInPageBlocked, openProviderAuthorizationPage } from "./providerSignInPage";
 import {
   notifyProviderSignIn,
@@ -32,7 +33,7 @@ const MAX_RETAINED_OPENINGS = 64;
 
 const openings = new Map<string, ProviderSignInOpening>();
 const surfaces = new Map<string, number>();
-let openPage: (url: string) => Promise<void> = openProviderAuthorizationPage;
+let openPage: typeof openProviderAuthorizationPage = openProviderAuthorizationPage;
 
 const openingKeyOf = (key: ProviderSignInKey, operationId: string) =>
   `${signInKeyOf(key)}\u0000${operationId}`;
@@ -54,12 +55,15 @@ export async function openProviderSignInPage(input: {
   readonly key: ProviderSignInKey;
   readonly operationId: string;
   readonly url: string;
+  readonly signInRequestId?: string | undefined;
+  readonly chromeProfile?: string | null | undefined;
   readonly providerName: string;
 }): Promise<void> {
   const id = openingKeyOf(input.key, input.operationId);
   setOpening(id, { status: "opening", error: null });
   try {
-    await openPage(input.url);
+    if (input.chromeProfile !== undefined) await openPage(input.url, input.chromeProfile);
+    else await openPage(input.url);
     setOpening(id, { status: "opened", error: null });
   } catch (error) {
     // The native error can name the link or local paths; users see fixed guidance.
@@ -77,7 +81,12 @@ export async function openProviderSignInPage(input: {
         : m(msg`${{ provider: input.providerName }} sign-in didn’t open`),
       actionProps: {
         children: m(msg({ context: "verb, opens the sign-in page" })`Open`),
-        onClick: () => void openProviderSignInPage(input),
+        onClick: () => {
+          const current = onboardingForRequest(input.signInRequestId);
+          void openProviderSignInPage(
+            current ? { ...input, chromeProfile: current.chromeProfile } : input,
+          );
+        },
       },
     });
   }

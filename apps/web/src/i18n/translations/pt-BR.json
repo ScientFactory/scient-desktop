@@ -32923,6 +32923,11 @@
   "928b077c2e1a7563": "Mover para um projeto",
   "e411de3b4af8a258": "Importar projetos e conversas",
   "47207597fbe08213": "Projetos e conversas do Codex, Claude Code ou Pi",
+  "126b6949bc6024e2": "Navegador para login",
+  "de960f1d85b48d43": "Navegador padrão",
+  "44f13736f85ec098": "Navegador para login",
+  "c2344fbd004d0b2e": "Opcional. Troque de perfil para usar outra conta.",
+  "3be2a4bf4f1a7dd1": "Navegador padrão",
   "22e77f00e78a756e": "Importar ZIP",
   "7f948bb4289da4b1": "Criar um projeto a partir de um ZIP",
   "b9202d1115f1b2d8": "Escolha um arquivo ZIP local.",
@@ -32965,8 +32970,15 @@
   "71f3fc276c9a0149": "Começar com",
   "121a95b8ac4d0e6f": "Usar pasta",
   "94a665afc18e65a0": "Alterar local",
+  "994e39f13d5f7e30": "ChatGPT, Claude e mais",
   "eafc125c50a46b7e": "Trabalho geral",
   "d82a3f8ef43ac5ec": "Medicina clínica",
   "82fba549533fab41": "Trabalho jurídico",
-  "9ba3b0a1c4949c9b": "Importar trabalho anterior"
+  "e9a53c0a5e75339c": "Aguardando login",
+  "2badc8672e134444": "Aguardando configuração",
+  "9ba3b0a1c4949c9b": "Importar trabalho anterior",
+  "cacf49672421011a": "Signing in",
+  "10edad1b80d11091": "Entrar agora",
+  "cb97442f1454894e": "Configurar agora",
+  "b2302c6085bbf3d8": "Instalar e entrar"
 }

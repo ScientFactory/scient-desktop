@@ -39,6 +39,14 @@ import {
 import { installRunningWorkReader, setRunningWork } from "../scient/quitGuard/quitGuard.ts";
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — local browser choices.
+import {
+  completeProviderReturn,
+  prepareProviderReturn,
+  providerSignInBrowsers,
+  openProviderChrome,
+} from "../scient/providerBrowser.ts";
+// SCIENT-FORK:END
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
 import {
   appleSpeechAvailable,
@@ -275,6 +283,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
   yield* ipc.handle(writeClipboardPng);
+  // SCIENT-FORK:START — local browser choices.
+  yield* ipc.handle(prepareProviderReturn);
+  yield* ipc.handle(completeProviderReturn);
+  yield* ipc.handle(providerSignInBrowsers);
+  yield* ipc.handle(openProviderChrome);
+  // SCIENT-FORK:END
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);

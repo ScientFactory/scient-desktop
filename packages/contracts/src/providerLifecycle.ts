@@ -464,6 +464,11 @@ export const ProviderConnectionStartInput = Schema.Struct({
   /** Required when the provider lists accounts: the entry to sign in to. */
   account: Schema.optionalKey(ProviderConnectionAccountId),
   signInRequestId: Schema.optionalKey(ProviderSignInRequestId),
+  desktopReturn: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}\/return\/[a-f0-9]{32}$/),
+    ),
+  ),
 });
 export type ProviderConnectionStartInput = typeof ProviderConnectionStartInput.Type;
 

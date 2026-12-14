@@ -21,6 +21,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { ManagedInstallContext } from "./onboardingSignIn";
+import { useInstallSignIn } from "./ProviderSettingsLifecycleAction";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -80,6 +82,25 @@ interface ProviderConnectionDialogProps {
 }
 
 export function ProviderConnectionDialog(props: ProviderConnectionDialogProps) {
+  if (!props.open) return null;
+  return (
+    <OpenProviderConnectionDialog
+      key={props.environmentId + "-" + props.provider.instanceId}
+      {...props}
+    />
+  );
+}
+
+function OpenProviderConnectionDialog(props: ProviderConnectionDialogProps) {
+  const trackInstall = useInstallSignIn({ ...props, onManage: () => {} });
+  return (
+    <ManagedInstallContext.Provider value={trackInstall}>
+      <ProviderConnectionDialogBody {...props} />
+    </ManagedInstallContext.Provider>
+  );
+}
+
+function ProviderConnectionDialogBody(props: ProviderConnectionDialogProps) {
   const { repairSucceededRecently, reportRuntimeActionSucceeded } = useTransientRepairSuccess(
     props.open,
   );
