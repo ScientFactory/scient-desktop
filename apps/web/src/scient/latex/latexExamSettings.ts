@@ -38,8 +38,12 @@ const DEFINITION =
  * Whether a position in `masked` is one TeX does not certainly run where it stands. With
  * `openConditionals`, the text starts inside that many conditionals opened before it.
  */
-export function latexExamNested(masked: string, openConditionals = 0): (index: number) => boolean {
-  const { ranges } = nestedRanges(masked, openConditionals);
+export function latexExamNested(
+  masked: string,
+  openConditionals = 0,
+  source = masked,
+): (index: number) => boolean {
+  const { ranges } = nestedRanges(masked, openConditionals, source);
   return (index) => ranges.some(([from, to]) => index >= from && index < to);
 }
 
@@ -47,6 +51,7 @@ export function latexExamNested(masked: string, openConditionals = 0): (index: n
 function nestedRanges(
   masked: string,
   openConditionals: number,
+  source: string,
 ): { ranges: Array<readonly [number, number]>; open: number } {
   const ranges: Array<readonly [number, number]> = [];
   const tokens = /\\([A-Za-z@]+|[^])|[{}]/gu;
@@ -65,7 +70,7 @@ function nestedRanges(
       // `\newif\iffoo` declares a conditional; it opens none.
       const declared = /^\s*\\[A-Za-z@]+/u.exec(masked.slice(after, after + 256));
       if (declared) tokens.lastIndex = after + declared[0].length;
-    } else if (latexOpensConditional(name, masked.slice(after, after + 64), () => masked)) {
+    } else if (latexOpensConditional(name, source, after, () => source)) {
       change = 1;
       conditional = true;
     }
@@ -101,9 +106,10 @@ function definitions(masked: string): Array<{ name: string; from: number; to: nu
 export function latexExamSettingsAfter(
   masked: string,
   start: LatexExamSettings,
+  source = masked,
 ): LatexExamSettings {
   const open = start.openConditionals ?? 0;
-  const inside = latexExamNested(masked, open);
+  const inside = latexExamNested(masked, open, source);
   const bodies = definitions(masked);
   const macros = new Set(start.answerMacros);
   for (const body of bodies)
@@ -133,6 +139,6 @@ export function latexExamSettingsAfter(
     pointsAsWritten: start.pointsAsWritten || LATEX_EXAM_POINT_FORMATS.test(masked),
     labelsKnown: start.labelsKnown && !LABEL_CHANGE.test(masked),
     answerMacros: [...macros],
-    openConditionals: nestedRanges(masked, open).open,
+    openConditionals: nestedRanges(masked, open, source).open,
   };
 }

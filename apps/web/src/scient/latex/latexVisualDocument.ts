@@ -2238,12 +2238,11 @@ function parseList(
   for (let cursor = 0; cursor < body.length; cursor++) {
     const word =
       scan[cursor] === "\\" ? /^\\([A-Za-z@]+)/u.exec(scan.slice(cursor, cursor + 96)) : null;
-    const following = word ? scan.slice(cursor + word[0].length, cursor + word[0].length + 64) : "";
     if (
       word &&
       (word[1] === "fi" ||
         word[1] === "newif" ||
-        latexOpensConditional(word[1]!, following, ownText))
+        latexOpensConditional(word[1]!, body, cursor + word[0].length, ownText))
     ) {
       cursor += word[0].length - 1;
       if (word[1] === "fi") conditionals = Math.max(0, conditionals - 1);

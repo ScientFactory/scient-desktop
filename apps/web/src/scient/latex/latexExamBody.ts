@@ -44,7 +44,7 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
     if (!holdsBlocks(node)) {
       const source = leafSource(node);
       if (source)
-        state = latexExamSettingsAfter(maskLatexSource(source, { literals: true }), state);
+        state = latexExamSettingsAfter(maskLatexSource(source, { literals: true }), state, source);
       return node;
     }
     let next = node;

@@ -45,6 +45,25 @@ describe("theorem-like declarations Visual reads", () => {
     expect(declared("\\let\\ifblank\\iffalse\\ifblank{x}\\newtheorem{fact}{Fact}\\fi")).toBe(false);
   });
 
+  it("reads a flag's name and a test's arguments past comments", () => {
+    // The re-check's probes: a comment between `\newif` and its flag, which starts false, and a
+    // comment line between `\ifthenelse` and its arguments.
+    const flagged = declarations(
+      "\\newcommand{\\claimname}{TrueName}\n\\newtheorem{fact}{\\claimname}\n\\newif% flag\n\\ifblank\n\\ifblank{}\\renewcommand{\\claimname}{Bogus}\\fi",
+    );
+    expect(flagged.environments.get("fact")?.title).not.toBe("Bogus");
+    expect(
+      declarations("\\ifthenelse\n% comment\n{1=1}{}{}\n\\newtheorem{fact}{Fact}").environments.has(
+        "fact",
+      ),
+    ).toBe(true);
+    expect(
+      declarations(
+        `\\ifthenelse % ${"x".repeat(65)}\n{1=1}{}{}\n\\newtheorem{fact}{Fact}`,
+      ).environments.has("fact"),
+    ).toBe(true);
+  });
+
   it("reads past a closed \\loop and not past an unclosed one", () => {
     // The condition in a loop's body is part of the loop, not open after it.
     expect(

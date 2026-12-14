@@ -303,14 +303,18 @@ export function latexExamSetup(preamble: string): LatexExamSetup | null {
   if (classLine && classLine[2] !== "exam" && !loads && !unread) return null;
   // A document that defines the lists itself is not the class's.
   if (/\\(?:new|renew)environment\s*\*?\s*\{\s*questions\s*\}/u.test(masked)) return null;
-  const settings = latexExamSettingsAfter(masked, {
-    answers: unread ? null : classAnswers(masked, classLine),
-    pointsAsWritten: false,
-    labelsKnown: true,
-    answerMacros: [],
-  });
+  const settings = latexExamSettingsAfter(
+    masked,
+    {
+      answers: unread ? null : classAnswers(masked, classLine),
+      pointsAsWritten: false,
+      labelsKnown: true,
+      answerMacros: [],
+    },
+    preamble,
+  );
   const answers = settings.answers;
-  const nested = latexExamNested(masked);
+  const nested = latexExamNested(masked, 0, preamble);
   const lists = Object.fromEntries(
     (Object.keys(RULES) as LatexExamListKind[]).map((kind) => [
       kind,

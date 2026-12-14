@@ -183,8 +183,7 @@ export function latexEnvironmentDeclarations(source: string) {
       else tokens.lastIndex = loopEnd;
       continue;
     }
-    const following = preamble.slice(tokens.lastIndex, tokens.lastIndex + 64);
-    if (command && latexOpensConditional(command, following, () => source)) {
+    if (command && latexOpensConditional(command, source, tokens.lastIndex, () => source)) {
       conditional++;
       continue;
     }

@@ -322,3 +322,161 @@ export function latexVisualFontMetrics(base: 10 | 11 | 12) {
 
 export const GUARDED_MAIN_FONT =
   /\\IfFontExistsTF\{([^{}]+)\}\{\\setmainfont(?:\[[^\]{}]*\])?\{\1\}\}\{\}/gu;
+
+/**
+ * Where TeX's next token starts when it skips spaces: past spaces, one line end and comments,
+ * which end their line without a space; never past a blank line, TeX's `\par`, which a line end
+ * right after a comment already is.
+ */
+export function latexSpacesEnd(source: string, at: number, to = source.length): number {
+  let lineStart = false;
+  for (;;) {
+    while (at < to && (source[at] === " " || source[at] === "\t")) at++;
+    if (at < to && source[at] === "%") {
+      const end = source.indexOf("\n", at);
+      if (end < 0 || end >= to) return to;
+      at = end + 1;
+      lineStart = true;
+      continue;
+    }
+    if (
+      !lineStart &&
+      at < to &&
+      (source[at] === "\n" || (source[at] === "\r" && source[at + 1] === "\n"))
+    ) {
+      lineStart = true;
+      at += source[at] === "\r" ? 2 : 1;
+      continue;
+    }
+    return at;
+  }
+}
+
+const DEFINERS =
+  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs)\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+
+// etoolbox and the kernel also name the command as letters: `\csdef{name}`, `\cslet{name}`,
+// `\@namedef{name}`, and `\expandafter\def\csname name\endcsname`.
+const LITERAL_DEFINERS =
+  /\\(?:cs[egx]?def|cslet|csletcs|csundef|@namedef)\s*\{\s*([A-Za-z@]+)\s*\}|\\expandafter\s*(?:\\(?:global|long|protected)\s*)*\\(?:[egx]?def|let|newcommand|renewcommand|providecommand)\*?\s*\{?\s*\\csname\s*([A-Za-z@]+)\s*\\endcsname/gu;
+
+// Forms that error on, or keep, a name already defined never change a built-in command.
+const FRESH_DEFINER =
+  /^\\(?:newcommand|providecommand|(?:New|Provide)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|newrobustcmd|providerobustcmd)|^\\expandafter[^]*\\(?:newcommand|providecommand)/u;
+
+/** Every command name the masked preamble defines, however it is defined. */
+export function latexPreambleDefinedNames(maskedPreamble: string): ReadonlySet<string> {
+  return new Set(latexDefinitionSites(maskedPreamble).map((site) => site.name));
+}
+
+/**
+ * Where masked source defines a command, however it is defined, and the name it defines;
+ * `overrides` when the form can replace a command already defined, as a built-in one.
+ */
+export function latexDefinitionSites(
+  masked: string,
+): { name: string; index: number; overrides: boolean }[] {
+  return [
+    ...Array.from(masked.matchAll(DEFINERS), (match) => ({
+      name: match[1]!,
+      index: match.index,
+      overrides: !FRESH_DEFINER.test(match[0]),
+    })).filter((site) => site.name !== "csname"),
+    ...Array.from(masked.matchAll(LITERAL_DEFINERS), (match) => ({
+      name: (match[1] ?? match[2])!,
+      index: match.index,
+      overrides: !FRESH_DEFINER.test(match[0]),
+    })),
+  ].sort((left, right) => left.index - right.index);
+}
+
+const ownNames = new Map<string, ReadonlySet<string>>();
+
+/**
+ * Every command name `source` defines or redefines itself, in its preamble or body. Such a
+ * name is the document's own command, not the class's: Visual never reads it as a title-block
+ * line, a letter line or another class declaration.
+ */
+export function latexDocumentOwnNames(source: string): ReadonlySet<string> {
+  const known = ownNames.get(source);
+  if (known) return known;
+  const names = latexPreambleDefinedNames(maskLatexSource(source));
+  if (ownNames.size >= 8) ownNames.delete(ownNames.keys().next().value!);
+  ownNames.set(source, names);
+  return names;
+}
+
+// The documented tests of ifthen, etoolbox and xifthen that read their branches as arguments,
+// as the manuals list them: no `\fi` closes them.
+const ARGUMENT_TESTS = new Set([
+  "ifthenelse",
+  "ifdef",
+  "ifundef",
+  "ifcsdef",
+  "ifcsundef",
+  "ifdefmacro",
+  "ifcsmacro",
+  "ifdefempty",
+  "ifcsempty",
+  "ifdefvoid",
+  "ifcsvoid",
+  "ifdefstring",
+  "ifcsstring",
+  "ifdefequal",
+  "ifcsequal",
+  "ifblank",
+  "ifstrequal",
+  "ifstrempty",
+  "ifbool",
+  "iftoggle",
+  "ifboolexpr",
+  "ifboolexpe",
+  "ifnumcomp",
+  "ifnumequal",
+  "ifnumgreater",
+  "ifnumless",
+  "ifnumodd",
+  "ifdimcomp",
+  "ifdimequal",
+  "ifdimgreater",
+  "ifdimless",
+]);
+
+/** Whether `\name` is a documented argument test, read as a command before a brace group. */
+export function latexArgumentTest(name: string): boolean {
+  return ARGUMENT_TESTS.has(name);
+}
+
+const flags = new Map<string, ReadonlySet<string>>();
+
+/** The names `\newif` declares in `source`, its target read past spaces and comments. */
+function newifNames(source: string): ReadonlySet<string> {
+  const known = flags.get(source);
+  if (known) return known;
+  const names = new Set<string>();
+  for (const match of maskLatexSource(source).matchAll(/\\newif(?![A-Za-z@])/gu)) {
+    const at = latexSpacesEnd(source, match.index + match[0].length);
+    const name = /^\\([A-Za-z@]+)/u.exec(source.slice(at, at + 256));
+    if (name) names.add(name[1]!);
+  }
+  if (flags.size >= 8) flags.delete(flags.keys().next().value!);
+  flags.set(source, names);
+  return names;
+}
+
+/**
+ * Whether `\name`, ending at `at` in `source` (comments kept), opens a conditional closed by
+ * `\fi`: every `\if…` but `\iff` and an argument test before a brace group, unless the project's
+ * own text (`own`) declares it with `\newif`, defines it or lets it.
+ */
+export function latexOpensConditional(
+  name: string,
+  source: string,
+  at: number,
+  own: () => string,
+): boolean {
+  if (!/^if[A-Za-z@]*$/u.test(name) || name === "iff") return false;
+  if (!ARGUMENT_TESTS.has(name) || source[latexSpacesEnd(source, at)] !== "{") return true;
+  const text = own();
+  return latexDocumentOwnNames(text).has(name) || newifNames(text).has(name);
+}

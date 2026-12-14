@@ -294,7 +294,7 @@ function readDeclarations(
       else tokens.lastIndex = loopEnd;
       continue;
     }
-    if (latexOpensConditional(name, clean.slice(after, after + 64), project)) {
+    if (latexOpensConditional(name, text, after, project)) {
       conditional++;
       continue;
     }

@@ -463,7 +463,7 @@ export function assembleVisualProject(
         if (patched && MACHINERY.has(patched[1]!)) result.changesIncludes = true;
         continue;
       }
-      if (latexOpensConditional(name, rest, own)) {
+      if (latexOpensConditional(name, source, after, own)) {
         conditions.push(name === "iffalse" ? "skip" : name === "iftrue" ? "read" : "unknown");
         continue;
       }
