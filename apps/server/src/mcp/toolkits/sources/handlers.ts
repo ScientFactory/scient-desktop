@@ -414,10 +414,13 @@ const requireSourcesWrite = Effect.gen(function* () {
   }
 });
 
-async function branchPapers(store: ScientSourcesLibraryStore) {
+async function branchPapers(
+  store: ScientSourcesLibraryStore,
+  available?: Awaited<ReturnType<typeof readNestedLibraries>>,
+) {
   const loc = nestedLocation(store.root);
   const owner = loc?.owner ?? store.root;
-  const nodes = await readNestedLibraries(owner);
+  const nodes = available ?? (await readNestedLibraries(owner));
   const ids = new Set([loc?.id ?? "."]);
   for (let size = -1; size !== ids.size;) {
     size = ids.size;
@@ -847,9 +850,24 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
         : input.inTrash
           ? new Map<string, Awaited<ReturnType<typeof readScientSourcesRemovedByPerson>>[number]>()
           : null;
+    const tree = library
+      ? yield* attempt(async () => {
+          const location = nestedLocation(library.root);
+          try {
+            return { libraries: await readNestedLibraries(location?.owner ?? library.root) };
+          } catch (error) {
+            if (location) throw error;
+            return {
+              libraries: [],
+              warning: "Cannot read .scient/library/libraries.json. Sublibraries are excluded.",
+            };
+          }
+        })
+      : { libraries: [] };
+    const { libraries } = tree;
     const branch =
       listsPins && library && input.includeSublibraries
-        ? yield* attempt(() => branchPapers(library))
+        ? yield* attempt(() => branchPapers(library, libraries))
         : null;
     const pinnedWorks =
       listsPins && library
@@ -933,12 +951,8 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
       !branch.memberships.get(record.sourceId)?.includes(nestedLocation(library.root)?.id ?? ".")
         ? undefined
         : (pinOf(record.sourceId)?.citationKey ?? record.citationKey);
-    const libraries = library
-      ? yield* attempt(() =>
-          readNestedLibraries(nestedLocation(library.root)?.owner ?? library.root),
-        )
-      : [];
     return {
+      ...("warning" in tree ? { warning: tree.warning } : {}),
       ...(libraries.length ? { libraries } : {}),
       records: page.map((record) => ({
         sourceId: record.sourceId,

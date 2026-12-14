@@ -149,6 +149,7 @@ const destination = {
   projectId: Schema.optionalKey(NonEmptyString),
 };
 export const ScientSourcesListResult = Schema.Struct({
+  warning: Schema.optionalKey(NonEmptyString),
   libraries: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -459,7 +460,7 @@ const ScientSourceLibraryUpdateToolResult = Schema.Struct({
 });
 
 const UPDATE_DESCRIPTION =
-  "Only on explicit request replace full metadata and tags. Keep untouched fields and attachments. Pass current revision, reread if stale. Never replace if abstractTruncated. Changed IDs clear verification. Key changes rewrite project citations. Report citationKeyRenameSkipped.";
+  "Replace one Source's metadata and tags after the user explicitly asks. metadata is the full record, not a patch: keep the fields you are not changing. Pass its current revision; if stale, re-read and redo. Never replace from a read with abstractTruncated; tell the user. Credited to the agent; attachments are kept; changed identifiers clear the identifier check. A new citationKey is renamed in project documents (citationKeyRenamedIn); tell the user about citationKeyRenameSkipped files.";
 
 const updateParameters = {
   sourceId: NonEmptyString,
@@ -587,7 +588,7 @@ const ScientSourceRevertTool = Tool.make("scient_sources_revert", {
 
 const ScientSourceCheckTool = Tool.make("scient_sources_check", {
   description:
-    "Verify identifier at registry before citing. Saves changes. unavailable keeps prior result. Report editorialStatus notices. Refresh fills unedited fields from ID or PDF and lists changedFields.",
+    "Check a saved identifier at its registry before citing. Saves changed checks as you. registry gives found, not-found, mismatch (other title), unavailable (keeps prior result) or none. editorialStatus flags retractions, withdrawals, concerns and corrections. Refresh updates unedited fields from the saved identifier or, without one, the PDF. It lists changedFields.",
   parameters: Schema.Struct({
     sourceId: NonEmptyString,
     refresh: Schema.optionalKey(Schema.Boolean),
@@ -704,7 +705,7 @@ export const ScientSourceAddResult = Schema.Struct({
 
 const ScientSourceAddTool = Tool.make("scient_sources_add", {
   description:
-    "Add on explicit request after listing. Repeats skipped. identifierList batches DOI, PMID, arXiv or ISBN. pdfRelativePath for project PDFs. Pass only ID for PubMed (pmid), Semantic Scholar (s2 paperId or CorpusId:N), OpenAlex (openalex W ID). Registry matches replace fields. Missing or mismatched IDs add nothing. Offline adds supplied metadata unchecked or returns unavailable. Report editorialStatus notices.",
+    "Add sources to this project's Library after the user explicitly asks; list existing sources first. Repeats add nothing. Several works by DOI, PMID, arXiv ID or ISBN: identifierList (outcome batch, see results). A project PDF: pdfRelativePath (citation fields optional). From PubMed, Semantic Scholar or OpenAlex pass only the identifier (scheme pmid, s2 for a paperId or CorpusId:N, openalex for a W ID). Identifiers are checked at their registry: identifier-not-found and identifier-mismatch (see resolved) add nothing; found metadata replaces your fields (verified); unreachable adds supplied citation fields (unchecked), or returns unavailable for identifiers alone; no identifier is unverified. editorialStatus flags retractions and corrections: tell the user.",
   parameters: ScientSourceAddInput,
   success: ScientSourceAddResult,
   failure: ScientSourcesToolError,
@@ -1360,7 +1361,7 @@ export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
 });
 
 const ScientSourcesLibraryOrganizeTool = organizeTool(
-  "Act only on request. edit-library takes parent (. for root), optional id to edit and project-relative folder. pin adds here. note sets project note under citationKey. Pass prior noteBase and reconcile stale pin.note. move-papers removes direct originals. Collections overlap. parentCollectionId nests, null moves to root. Deletion keeps sources. save-search replaces by name. Check unknownSourceIds. merge duplicates, undo by mergeId. Confirm libraryMatch with user before link-pin. keep-pin-separate rejects match. move-back restores project storage. restore-pre-move uses sealed copy, abandon keeps partial data. export-package includes pins, notes, reviews, records, PDFs and highlights, excludes personal notes and searches. Use relativePath or dated inFolder outside .scient and packages. undo-import by importId removes unchanged additions only. Whole Library uses absolute folders. Check scient_sources_list libraryCopies. back-up-library creates dated copy. restore-library fromFolder or put-back-library from recentChanges kept.path apply next start. cancel-restore by restoreId. add-from-library adds missing sources. undo-join by joinId from recentChanges or libraryCopies.join.",
+  "edit-library takes parent (. for root), optional id to edit and project-relative folder. move-papers removes direct originals. Back up, restore, put back or join the whole Library. Manage collections, saved searches, pins, merges and packages. Act after the user asks. Give absolute folders. scient_sources_list libraryCopies shows progress. back-up-library copies to a dated folder in inFolder. Next start applies restore-library (backup fromFolder) or put-back-library (folder from recentChanges kept.path). cancel-restore takes libraryCopies.restore.restoreId. add-from-library adds missing sources from fromFolder. undo-join takes joinId (recentChanges join id or libraryCopies.join.joinId). Collections can overlap and keep records intact. create-collection reuses names (existing). parentCollectionId nests or moves it (move-collection, null for top level). delete-collection keeps sources (restore-collection undoes). save-search replaces filters by name. unknownSourceIds were skipped. pin adds a source here. note sets its project note. citationKey selects among pins. For note replacement, pass the prior note as noteBase. If stale, reconcile with pin.note. merge combines duplicates (undo-merge takes mergeId). mark-distinct rules out pairs (clear-distinct undoes). move-back moves this project's sources back. dismiss-move-summary clears the move notice. restore-pre-move restores the sealed pre-move copy anywhere. abandon true ends a partial restore, keeping restored data. export-package includes pins, project notes, reviews, records, PDFs and highlights. It leaves personal notes and saved searches here. Use relativePath or a dated folder in inFolder here, outside .scient and existing packages. import-package reads relativePath. list-package-imports shows dates, counts, canUndo, kept and left. undo-import uses importId, removes unchanged project additions and keeps Library papers (retainedSourceIds). With libraryMatch, link-pin (sourceId, librarySourceId) only if the user confirms the same work (unlink-pin undoes). keep-pin-separate records no match (clear-pin-separate undoes).",
   ScientSourcesLibraryOrganizeAction,
   ScientSourcesLibraryOrganizeResult,
 );

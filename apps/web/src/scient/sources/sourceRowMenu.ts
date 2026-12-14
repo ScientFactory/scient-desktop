@@ -61,7 +61,7 @@ export async function showSourceRowMenu(input: {
         ]
       : [];
   const addItems: Item[] =
-    listed && record.pinned === false
+    listed && !record.fromSnapshot && record.pinned === false
       ? [
           {
             id: "add-to-project",
