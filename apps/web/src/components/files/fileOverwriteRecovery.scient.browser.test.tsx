@@ -780,3 +780,23 @@ describe("an overwrite the server refuses (D3)", () => {
     },
   );
 });
+
+describe("a reload after a save the server refused without writing (#1380)", () => {
+  it("drops that save: once writing works again, nothing is written over the file", async () => {
+    await using fixture = await setup();
+    fixture.setWritable(false);
+    await fixture.type(" mine");
+    await fixture.flush();
+    await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
+    await fixture.click("Reload…");
+    await fixture.click("Reload from disk");
+    await vi.waitFor(() => expect(fixture.editorText).toBe("base"));
+    fixture.setWritable(true);
+    await fixture.flush();
+    await fixture.remount();
+    await fixture.flush();
+    expect(fixture.disk).toEqual(text("base"));
+    expect(fixture.pending).toBe(false);
+    expect(fixture.requests).toHaveLength(1);
+  });
+});

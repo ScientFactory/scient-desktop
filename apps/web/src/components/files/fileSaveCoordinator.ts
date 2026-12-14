@@ -985,10 +985,14 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private applyResolution(resolution: PendingResolution): void {
     if (this.choiceBlocked) return;
-    // A transient result does not authorize abandoning or rebasing its exact owned intent.
+    // A transient result does not authorize rebasing its exact owned intent. Abandoning it needs
+    // the server's proof that it left the file unchanged.
     if (this.intent !== null && this.failureKind === "transient") {
-      if (resolution._tag === "retry") this.schedule(0);
-      return;
+      if (resolution._tag === "retry") {
+        this.schedule(0);
+        return;
+      }
+      if (!this.unchangedRefusal) return;
     }
     if (this.observedCurrent.revision === resolution.revision)
       this.baselineSource = this.observedCurrent.source;
