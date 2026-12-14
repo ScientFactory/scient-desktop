@@ -727,15 +727,36 @@ exact-source block. If
 the selected structure cannot be serialized, it falls back to text. Plain prose and
 formatting-only selections use text export. Copy does not publish; cut is an
 ordinary guarded deletion/history action, refused when the selection holds a
-protected wrapper or piece, since Visual never inserts one on paste.
+protected wrapper. One selected inline-command piece is carried, not rebuilt
+(`latexCarriedPieces.ts`): markers typed at its ends and at a drop point are mapped
+through `applyDocumentChange`, the patches are its own source range and the
+insertion at the mapped offset, and `latexReadsAsMarked` checks the result. A
+removal that would join a control word to letters is refused for cut and drag
+alike. A pasted piece goes through `latexExactPasteEdit`: its exact bytes at the
+caret's offset, or at the cut's offset when the caret is where that cut left it.
+Whole list items (one item node, or one item's start to a later item's start)
+are carried by `latexCarriedItems.ts` under `application/x-scient-latex-items`:
+their opener as written, content and nested lists, put between two items of a
+list of the same opener family; another family writes nothing.
 Pasting a reference carries its key, not its target source or bibliography record,
 and remains subject to the destination's admission.
 Pasted text holding a command or formula is read with the destination's preamble
 (`latexClipboardContent`). One plain paragraph is inserted into the text at the
-caret; several blocks are inserted as blocks. A paste that would bring a locked
-piece, a definition, a box, a layout switch or a block Visual keeps as source is
-refused with the shared Source notice rather than pasted as escaped text; plain text
-without a backslash pastes as text.
+caret; several blocks are inserted as blocks. A locked piece in pasted LaTeX is
+inserted as its exact bytes when they read back as pasted; a definition, a box, a
+layout switch or a block Visual keeps as source is refused with the shared Source
+notice rather than pasted as escaped text; plain text without a backslash pastes as
+text. The paste check and reference numbering share one label inventory
+(`latexLabelInventory`: `\label`, `\label[type]`, listing `label=`, a key with a
+comment before its brace); a repeated key is refused on paste and numbers no
+reference, and an unfollowed `\input`/`\include` makes references show their keys.
+Table cells and rich captions (`LatexInlineField`) refuse a pasted table through
+`latexFieldPasteHoldsTable`; `data-pm-slice` HTML holding a `<table>` is read as a
+table, not as a Visual copy. `latexLinkAddress` is the one address check for
+Insert › Link, the Address field and pasted links: `http`, `https`, `ftp`,
+`mailto` and `tel` stay `\href`; a fragment or other scheme keeps the words; a
+relative address stays only when `\href` can hold it; a wordless link takes its
+label, title or address.
 
 Comments are hidden in supported prose, including standalone comment lines;
 escaped percent signs and literal-code percent signs remain content. Comment line
@@ -1569,7 +1590,8 @@ patches only the text after `[n]`. Any optional value leaves the counter
 unstepped; a plain integer shows as printed and other values show no number.
 Marks, separate note texts and margin notes keep their raw source whole; their
 raw and marks join the raw-block retention check (`lockedInlineSources`), so
-paste, cut, deletion and formatting that would drop or change one are refused,
+deletion and formatting that would drop or change one are refused, while a cut,
+paste or drag carries one whole (see the clipboard passage above),
 and `renameLatexLabel` refuses a rename inside one or inside a title-block
 declaration. Note previews and locked front matter strip comments with
 `latexDisplayWithoutComments`.

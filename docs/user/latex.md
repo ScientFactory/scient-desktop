@@ -740,12 +740,21 @@ itself changes only on purpose: Backspace or Delete next to it selects it and a
 second press deletes it; Enter (or clicking it again) opens its LaTeX, where
 Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. **Open Source**
 in a selected piece's footer shows its exact LaTeX in Source. A piece moves
-whole: cut it and paste it elsewhere, or drag it. Only its own LaTeX moves, and
-the text it passes keeps its spelling, spaces and comments. Pasted LaTeX may
-bring new pieces when it reads back exactly as pasted. Visual still refuses an
-edit that would change a piece inside, format across it or join text to it, a
-paste that would define a label key a second time, and pasted LaTeX it would
-keep as source; make those in Source. Replace skips matches that include a
+whole: select it, then cut it and paste it elsewhere, or drag it. Only its own
+LaTeX moves, and the text it passes keeps its spelling, spaces and comments; of
+two identical pieces, the selected one moves. Pasted LaTeX may bring new pieces
+when it reads back exactly as pasted. A whole list item moves the same way:
+select one item, or from the start of one item to the start of a later one, and
+cut, copy, paste or drag it between the items of a list of the same kind. Each
+item keeps its own opening, such as `\item[…]`, `\question[5]` or
+`\CorrectChoice`; into a list of another kind nothing is written. Visual still
+refuses an edit that would change a piece inside, format across it or join text
+to it (a cut or drag that would join a command such as `\LaTeX` to the word
+after it included), a paste that would define a label key a second time (by
+`\label`, `\label[type]` or a listing's `label=`), a table pasted into a table
+cell or caption, and pasted LaTeX it would keep as source; make those in Source.
+A label key defined twice numbers no reference to it, and while the project has
+an `\input` Visual cannot follow, references show their keys, not numbers. Replace skips matches that include a
 piece. Copying whole paragraphs copies their exact LaTeX, comments included. A command whose package is not
 loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
 its paragraph as source. Pieces appear in body paragraphs and list items; in
@@ -1471,8 +1480,11 @@ blocks. A document selection cannot delete across a protected preview/source
 block or an included-file boundary; use the owning Source file for that change.
 Typing at the very start or end of an included file, with or without a final
 line break, is saved to that file, also when it is the file you opened.
-Protected pieces also keep their order: an edit that would move one past another,
-repeat one, or move text past a layout command is not applied. A selection that
+Protected layout also keeps its order: an edit that would move a protected block
+or layout command past another, repeat one, or move text past a layout command is
+not applied. Inline pieces such as `\todo{…}` or `\marginpar{…}` are not layout:
+cutting, pasting or dragging one moves it, also past another piece, and an
+identical one can be pasted beside it. A selection that
 crosses the first or last line of a box, quote, column layout, centred group or
 slide is not applied either; select the whole box to delete it.
 Protection applies to those specific regions, not every possible unsupported
