@@ -33,6 +33,9 @@ function fakeTransport(initial: NotebookView) {
   let recorded: NotebookCellView | null = null;
   let recordings = 0;
   let failEdits = false;
+  let saveProblem: string | undefined;
+  /** Every report of whether edits are reaching the disk, newest last. */
+  const saveReports: Array<string | null> = [];
   let release: (() => void) | null = null;
   let hold = false;
   // Like the server, every change makes a new revision, and a read at the current one answers null.
@@ -47,13 +50,14 @@ function fakeTransport(initial: NotebookView) {
         ? { json: `figure ${token}` }
         : { json: null, stale: true },
     edit: async ({ edits, durable }): Promise<NotebookEditResult | null> => {
-      if (durable) return { revision: revision(), refused: [] };
+      const problem = saveProblem === undefined ? {} : { saveProblem };
+      if (durable) return { revision: revision(), refused: [], ...problem };
       sent.push(edits);
       if (hold) await new Promise<void>((resolve) => (release = resolve));
       if (failEdits) return null;
       version += 1;
       current = { ...current, revision: revision() };
-      const answer = { revision: revision(), refused };
+      const answer = { revision: revision(), refused, ...problem };
       refused = [];
       return answer;
     },
@@ -63,12 +67,16 @@ function fakeTransport(initial: NotebookView) {
     },
     onError: (title) => errors.push(title),
     onNotice: (title) => errors.push(title),
+    onSaveProblem: (title) => saveReports.push(title),
   };
   return {
     transport,
     sent,
     errors,
     setFailing: (failing: boolean) => (failEdits = failing),
+    /** The server keeps the edits but cannot write them to disk. */
+    setSaveProblem: (problem: string | undefined) => (saveProblem = problem),
+    saveReports,
     recordResult: (cell: NotebookCellView) => (recorded = cell),
     recorded: () => recordings,
     otherWriter: (next: NotebookView, cells: ReadonlyArray<string>) => {
@@ -188,13 +196,14 @@ describe("notebookController", () => {
     expect(fake.errors).toEqual([]);
   });
 
-  it("keeps what was typed when a save fails, says so once, and sends it later", async () => {
+  it("keeps what was typed when a save fails, says so, and sends it later", async () => {
     const { fake, controller } = await opened([cell("a", "saved")]);
     fake.setFailing(true);
     controller.setSource("a", "typed");
     expect(await controller.flush()).toBe(false);
     await controller.flush();
-    expect(fake.errors).toEqual(["This notebook could not be saved. Trying again."]);
+    expect(fake.saveReports).toEqual(["This notebook could not be saved. Trying again."]);
+    expect(fake.errors).toEqual([]);
     expect(controller.store.getState().cells.a?.source).toBe("typed");
     fake.setFailing(false);
     expect(await controller.flush()).toBe(true);
@@ -202,6 +211,39 @@ describe("notebookController", () => {
       { _tag: "set-source", cellId: "a", source: "typed", base: notebookCodeHash("saved") },
     ]);
   });
+
+  // regression: only the first refused edit was announced; later ones went unsaved in silence.
+  it.each([
+    ["the server refuses the edits", "refused"],
+    ["the server keeps the edits but cannot write the file", "not written"],
+  ] as const)(
+    "says edits are not saved after each one while %s, until a save works",
+    async (_case, failure) => {
+      const { fake, controller } = await opened([cell("a", "saved"), cell("b", "other")]);
+      const fail = (on: boolean) =>
+        failure === "refused"
+          ? fake.setFailing(on)
+          : fake.setSaveProblem(on ? "The file is not UTF-8." : undefined);
+      fail(true);
+      const notSaved = "This notebook could not be saved. Trying again.";
+      for (const [index, [cellId, text]] of [
+        ["a", "first"],
+        ["b", "second"],
+        ["a", "third"],
+      ].entries()) {
+        controller.setSource(cellId!, text!);
+        await controller.flush();
+        // The reader is told again after each edit, so a closed message comes back.
+        expect(fake.saveReports).toEqual(Array.from({ length: index + 1 }, () => notSaved));
+      }
+      fail(false);
+      controller.setSource("b", "fourth");
+      expect(await controller.flush()).toBe(true);
+      expect(fake.saveReports.at(-1)).toBeNull();
+      expect(fake.saveReports).toHaveLength(4);
+      expect(controller.store.getState().cells.a?.source).toBe("third");
+    },
+  );
 
   it("puts a deleted cell back where it was", async () => {
     const { controller } = await opened([cell("a"), cell("b"), cell("c")]);

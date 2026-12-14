@@ -48,6 +48,8 @@ export interface NotebookTransport {
   ) => Promise<NotebookRecordRunResult | null>;
   readonly onError: (title: string) => void;
   readonly onNotice: (title: string) => void;
+  /** What to show while edits are not reaching the disk, or `null` once a save works. */
+  readonly onSaveProblem: (title: string | null) => void;
 }
 
 export interface NotebookLiveRun {
@@ -159,8 +161,9 @@ export function createNotebookController(transport: NotebookTransport) {
   /** Edits the server has that it has not yet said are on disk. */
   let unsettled = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The server's save problem last shown, so one problem is reported once. */
-  let shownSaveProblem: string | undefined;
+  /** Whether the reader was told the edits are not reaching the disk, and edited since. */
+  let saveFailing = false;
+  let editedSinceTold = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let sourceTimer: ReturnType<typeof setTimeout> | undefined;
   let staleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -194,11 +197,14 @@ export function createNotebookController(transport: NotebookTransport) {
     staleTimer = setTimeout(refreshStale, STALE_DELAY_MS);
   };
 
-  const showSaveProblem = (problem: string | undefined) => {
-    if (problem !== undefined && problem !== shownSaveProblem) {
-      transport.onError(m(msg("This notebook could not be saved. Trying again.")));
-    }
-    shownSaveProblem = problem;
+  /** Tells the reader, until a save works, and again after each edit, that edits are not saved. */
+  const showSaveProblem = (failingNow: boolean) => {
+    if (failingNow === saveFailing && !(failingNow && editedSinceTold)) return;
+    saveFailing = failingNow;
+    editedSinceTold = false;
+    transport.onSaveProblem(
+      failingNow ? m(msg("This notebook could not be saved. Trying again.")) : null,
+    );
   };
   /** Asks the server to save now, and shows whether that worked. */
   const settle = async () => {
@@ -206,7 +212,7 @@ export function createNotebookController(transport: NotebookTransport) {
     if (!unsettled || sending !== null || inflight !== null || queue.length > 0) return;
     unsettled = false;
     const result = await transport.edit({ edits: [], durable: true });
-    if (result !== null) showSaveProblem(result.saveProblem);
+    if (result !== null) showSaveProblem(result.saveProblem !== undefined);
     // Asked again until the server answers that the notebook is on disk.
     if (result === null || result.saveProblem !== undefined) {
       unsettled = true;
@@ -237,14 +243,14 @@ export function createNotebookController(transport: NotebookTransport) {
       });
       if (result === null) {
         // What was typed stays on screen, and the same batch goes again when the server answers.
-        if (!failing) transport.onError(m(msg("This notebook could not be saved. Trying again.")));
         failing = true;
+        showSaveProblem(true);
         retryTimer = setTimeout(() => void startSending(), SAVE_RETRY_MS);
         return;
       }
       failing = false;
       unsettled = true;
-      showSaveProblem(result.saveProblem);
+      showSaveProblem(result.saveProblem !== undefined);
       revision = result.revision;
       serverSources = inflight.sources;
       inflight = null;
@@ -312,6 +318,7 @@ export function createNotebookController(transport: NotebookTransport) {
   };
   const enqueue = (edit: NotebookEdit) => {
     queue.push(edit);
+    editedSinceTold = true;
     void startSending();
   };
   /**
@@ -352,7 +359,7 @@ export function createNotebookController(transport: NotebookTransport) {
       reloadWanted = true;
       return false;
     }
-    showSaveProblem(view.saveProblem);
+    showSaveProblem(view.saveProblem !== undefined);
     revision = view.revision;
     // Outputs loaded for the cells this replaces may belong to another version of them.
     outputs.clear();
@@ -439,6 +446,7 @@ export function createNotebookController(transport: NotebookTransport) {
       } else {
         queue.push({ _tag: "set-source", cellId, source });
       }
+      editedSinceTold = true;
       clearTimeout(sourceTimer);
       sourceTimer = setTimeout(() => void startSending(), SOURCE_SEND_DELAY_MS);
       scheduleStale();
