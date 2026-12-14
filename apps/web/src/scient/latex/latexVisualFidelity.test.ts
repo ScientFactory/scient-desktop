@@ -1037,15 +1037,24 @@ describe("multiline titles", () => {
         `Beta--one\\\\${eol}  Two`,
       ]) {
         const source = `\\documentclass{article}${eol}\\title{${title}}${eol}\\begin{document}${eol}\\maketitle${eol}\\end{document}`;
-        const titleEdit = (change: (title: string) => string) =>
+        // Each line is a field; the break between them is a locked piece.
+        const lineEdit = (line: number, change: (text: string) => string) =>
           edit(source, (node) => {
-            node.attrs!.title = change(node.attrs!.title);
+            const pieces = structuredClone(node.attrs!.titlePieces) as {
+              text: string;
+              editable: boolean;
+            }[];
+            expect(pieces.map((piece) => piece.editable)).toEqual([true, false, true]);
+            pieces[line * 2]!.text = change(pieces[line * 2]!.text);
+            node.attrs!.titlePieces = pieces;
+            node.attrs!.title = pieces.map((piece) => piece.text).join("");
           });
-        expect(titleEdit((text) => `${text}X`)).toBe(source.replace("Two}", "TwoX}"));
-        expect(titleEdit((text) => text.replace("one", "onX"))).toBe(source.replace("one", "onX"));
-        expect(titleEdit((text) => `${text}\nThree`)).toBe(
-          source.replace("Two}", `Two\\\\${eol}Three}`),
+        expect(lineEdit(1, (text) => `${text}X`)).toBe(source.replace("Two}", "TwoX}"));
+        expect(lineEdit(0, (text) => text.replace("one", "onX"))).toBe(
+          source.replace("one", "onX"),
         );
+        // A new break is not text typed in a line.
+        expect(lineEdit(1, (text) => `${text}\nThree`)).toBeNull();
       }
     }
   });

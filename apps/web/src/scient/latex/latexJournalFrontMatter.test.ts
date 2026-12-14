@@ -44,21 +44,23 @@ function edit(source: string, action: (doc: JSONContent) => void) {
   return change?.source ?? null;
 }
 
-/** Changes one text field (`piece`) of one line of the title block. */
+/** Changes one text field of one line of the title block: by its place, or the text it shows. */
 const editEntry =
-  (index: number, text: string, piece = 0) =>
+  (index: number, text: string, piece: number | string = 0) =>
   (doc: JSONContent) => {
     const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
     block.attrs!.frontMatter = (block.attrs!.frontMatter as LatexFrontMatterEntry[]).map(
-      (entry, at) =>
-        at === index
-          ? {
-              ...entry,
-              pieces: entry.pieces.map((item, where) =>
-                where === piece ? { ...item, text } : item,
-              ),
-            }
-          : entry,
+      (entry, at) => {
+        if (at !== index) return entry;
+        const place =
+          typeof piece === "number"
+            ? piece
+            : entry.pieces.findIndex((item) => item.editable && item.text === piece);
+        return {
+          ...entry,
+          pieces: entry.pieces.map((item, where) => (where === place ? { ...item, text } : item)),
+        };
+      },
     );
   };
 
@@ -116,9 +118,13 @@ describe("REVTeX front matter", () => {
         // \today is a command: shown as written.
         ["date", "\\today", false, undefined],
       ]);
+      // A comment and a line break are locked pieces; the text around them are fields.
       expect(entries(source)[5]!.pieces).toEqual([
+        { text: "", editable: true },
         { text: "", editable: false },
-        { text: "First institution\nSecond line", editable: true },
+        { text: "First institution", editable: true },
+        { text: "\n", editable: false },
+        { text: "Second line", editable: true },
       ]);
     });
   });
@@ -135,7 +141,7 @@ describe("REVTeX front matter", () => {
       expect(edit(source, editEntry(2, "Physics Department, ABC University."))).toBe(
         document(body.replace("XYZ", "ABC"), "revtex4-2"),
       );
-      expect(edit(source, editEntry(5, "First institution\nSecond line, Lab", 1))).toBe(
+      expect(edit(source, editEntry(5, "Second line, Lab", "Second line"))).toBe(
         document(body.replace("Second line}", "Second line, Lab}"), "revtex4-2"),
       );
     });
@@ -143,7 +149,7 @@ describe("REVTeX front matter", () => {
 
   it("refuses a locked line and a second line changed at once", () => {
     const source = document(revtex, "revtex4-2");
-    expect(edit(source, editEntry(5, "Elsewhere"))).toBeNull();
+    expect(edit(source, editEntry(5, "Elsewhere", 1))).toBeNull();
     expect(
       edit(source, (doc) => {
         editEntry(1, "Ann B. Author")(doc);
@@ -295,7 +301,7 @@ Body.`;
       expect(edit(source, editEntry(0, "Fatima Idrissi"))).toBe(
         document(body.replace("{Fatima El Idrissi", "{Fatima Idrissi"), "elsarticle"),
       );
-      expect(edit(source, editEntry(5, "Freiburg im Breisgau", 3))).toBe(
+      expect(edit(source, editEntry(5, "Freiburg im Breisgau", "Freiburg"))).toBe(
         document(body.replace("city={Freiburg}", "city={Freiburg im Breisgau}"), "elsarticle"),
       );
       expect(
@@ -366,7 +372,7 @@ Body.`;
         document(body.replace("{A Log Study}", "{A Large Log Study}"), "acmart"),
       );
       // An address part is a field between the commands that name it.
-      expect(edit(source, editEntry(3, "Rondebosch", 3))).toBe(
+      expect(edit(source, editEntry(3, "Rondebosch", "Cape Town"))).toBe(
         document(body.replace("\\city{Cape Town}", "\\city{Rondebosch}"), "acmart"),
       );
       expect(
@@ -403,40 +409,50 @@ Grounding dominates.
         .filter((node) => node.attrs?.kind === "documentCommand")
         .map((node) => node.attrs?.environment),
     ).toEqual(["titlerunning", "author", "authorrunning", "institute", "maketitle"]);
+    // Every gap between two locked pieces is a field, an empty one too.
+    const field = (text: string) => ({ text, editable: true });
+    const locked = (text: string) => ({ text, editable: false });
     expect(entries(source).map(({ pieces }) => pieces)).toEqual([
       [
-        { text: "Chiara Russo", editable: true },
-        { text: "¹\\orcidID{0000-0001-5109-3700}\n", editable: false },
-        { text: "Mateo Garcia", editable: true },
-        { text: "²", editable: false },
+        field("Chiara Russo"),
+        locked("¹"),
+        field(""),
+        locked("\\orcidID{0000-0001-5109-3700}"),
+        field(""),
+        locked("\n"),
+        field("Mateo Garcia"),
+        locked("²"),
+        field(""),
       ],
       [
-        { text: "Free University of Bozen-Bolzano\n", editable: true },
-        { text: " \\email{cr@example.it}\n", editable: false },
-        { text: "Valencia", editable: true },
+        field("Free University of Bozen-Bolzano"),
+        // A line break takes the spaces that start the next line.
+        locked("\n"),
+        field(""),
+        locked("\\email{cr@example.it}"),
+        field(""),
+        locked("\n"),
+        field("Valencia"),
       ],
     ]);
+    // A keyword separator is not an author break: shown as written.
     const keywords = all(source).find((node) => node.attrs?.environment === "keywords")!;
-    expect(keywords.attrs?.body).toBe("planning · grounding");
+    expect(keywords.attrs?.body).toBe("planning \\and grounding");
     expect(keywords.attrs?.pieces).toEqual([
-      { text: "planning", editable: true },
-      { text: " · ", editable: false },
-      { text: "grounding", editable: true },
+      field("planning "),
+      locked("\\and "),
+      field("grounding"),
     ]);
     bothEndings(body, (body) => {
       const source = document(body, "llncs");
-      expect(edit(source, editEntry(0, "Mateo García", 2))).toBe(
+      expect(edit(source, editEntry(0, "Mateo García", "Mateo Garcia"))).toBe(
         document(body.replace("Mateo Garcia", "Mateo García"), "llncs"),
       );
       expect(
         edit(source, (doc) => {
           const line = nodes(doc).find((node) => node.attrs?.environment === "keywords")!;
-          line.attrs!.pieces = [
-            { text: "planning", editable: true },
-            { text: " · ", editable: false },
-            { text: "lazy grounding", editable: true },
-          ];
-          line.attrs!.body = "planning · lazy grounding";
+          line.attrs!.pieces = [field("planning "), locked("\\and "), field("lazy grounding")];
+          line.attrs!.body = "planning \\and lazy grounding";
         }),
       ).toBe(document(body.replace("\\and grounding", "\\and lazy grounding"), "llncs"));
     });
@@ -448,29 +464,36 @@ describe("author text", () => {
     const pieces = (author: string, preamble = "") =>
       entries(document("\\maketitle", "article", `${preamble}\\title{T}\n\\author{${author}}`))[0]!
         .pieces;
+    const field = (text: string) => ({ text, editable: true });
+    const locked = (text: string) => ({ text, editable: false });
     expect(pieces("Ann\\hspace{1em} Bo")).toEqual([
-      { text: "Ann", editable: true },
-      { text: "\\hspace{1em} ", editable: false },
-      { text: "Bo", editable: true },
+      field("Ann"),
+      locked("\\hspace{1em}"),
+      field(" Bo"),
     ]);
     // A logo prints its name; the text after it is still a field.
     expect(pieces("The Tufte-\\LaTeX\\ Developers")).toEqual([
-      { text: "The Tufte-", editable: true },
-      { text: "LaTeX", editable: false },
-      { text: " Developers", editable: true },
+      field("The Tufte-"),
+      locked("LaTeX"),
+      field(" Developers"),
     ]);
-    // Two notes are two different pieces, each with its text.
+    // Two notes are two different pieces, each with its text; an author break removes the
+    // space before it.
     expect(pieces("Ann\\thanks{Funded} \\and Bo\\thanks{Other}")).toEqual([
-      { text: "Ann", editable: true },
-      { text: "\\thanks{Funded}\n", editable: false },
-      { text: "Bo", editable: true },
-      { text: "\\thanks{Other}", editable: false },
+      field("Ann"),
+      locked("\\thanks{Funded}"),
+      field(""),
+      locked("\n"),
+      field("Bo"),
+      locked("\\thanks{Other}"),
+      field(""),
     ]);
     expect(pieces("A\\footnotemark[3] and B\\footnotemark")).toEqual([
-      { text: "A", editable: true },
-      { text: "\\footnotemark[3] ", editable: false },
-      { text: "and B", editable: true },
-      { text: "\\footnotemark", editable: false },
+      field("A"),
+      locked("\\footnotemark[3]"),
+      field(" and B"),
+      locked("\\footnotemark"),
+      field(""),
     ]);
     const authblk = "\\usepackage{authblk}\n";
     expect(
@@ -481,10 +504,7 @@ describe("author text", () => {
           `${authblk}\\title{T}\n\\author[1]{A}\n\\affil[1]{Lab, \\href{mailto:a@lab.org}{a@lab.org}}`,
         ),
       )[1]!.pieces,
-    ).toEqual([
-      { text: "Lab,", editable: true },
-      { text: " \\href{mailto:a@lab.org}{a@lab.org}", editable: false },
-    ]);
+    ).toEqual([field("Lab, "), locked("\\href{mailto:a@lab.org}{a@lab.org}"), field("")]);
   });
 
   it("edits a name beside a command and leaves the command byte for byte", () => {
@@ -492,11 +512,11 @@ describe("author text", () => {
       "\\title{T}\n\\author{Ann\\thanks{Funded} \\and Bo\\thanks{Other}}\n\\maketitle",
       (body) => {
         const source = document(body, "article");
-        expect(edit(source, editEntry(0, "Bo Chen", 2))).toBe(
+        expect(edit(source, editEntry(0, "Bo Chen", "Bo"))).toBe(
           document(body.replace("Bo\\thanks", "Bo Chen\\thanks"), "article"),
         );
         // A locked piece refuses typing.
-        expect(edit(source, editEntry(0, "\\thanks{More}\n", 1))).toBeNull();
+        expect(edit(source, editEntry(0, "\\thanks{More}", 1))).toBeNull();
       },
     );
   });
@@ -506,13 +526,17 @@ describe("author text", () => {
       "\\title{T}\n\\author*[1]{\\fnm{Ann} \\sur{Lee}}\\email{a@b.org}\n\\affil[1]{Lab}\n\\maketitle";
     const source = document(body, "sn-jnl");
     expect(entries(source)[0]!.pieces).toEqual([
+      { text: "", editable: true },
       { text: "\\fnm{", editable: false },
       { text: "Ann", editable: true },
-      { text: "} \\sur{", editable: false },
+      { text: "}", editable: false },
+      { text: " ", editable: true },
+      { text: "\\sur{", editable: false },
       { text: "Lee", editable: true },
       { text: "}", editable: false },
+      { text: "", editable: true },
     ]);
-    expect(edit(source, editEntry(0, "Lees", 3))).toBe(
+    expect(edit(source, editEntry(0, "Lees", "Lee"))).toBe(
       document(body.replace("{Lee}", "{Lees}"), "sn-jnl"),
     );
   });
@@ -520,20 +544,22 @@ describe("author text", () => {
   it("edits the words after a bare command and keeps the character that ends its name", () => {
     bothEndings("\\title{\\revtex~4.2 Guide}\n\\author{A}\n\\maketitle", (body) => {
       const source = document(body, "revtex4-2");
-      expect(title(source).attrs?.titlePieces).toEqual([
+      const pieces = (text: string) => [
+        { text: "", editable: true },
         { text: "\\revtex~", editable: false },
-        { text: "4.2 Guide", editable: true },
-      ]);
-      expect(
+        { text, editable: true },
+      ];
+      expect(title(source).attrs?.titlePieces).toEqual(pieces("4.2 Guide"));
+      const typed = (text: string) =>
         edit(source, (doc) => {
           const node = nodes(doc).find((item) => item.attrs?.kind === "title")!;
-          node.attrs!.titlePieces = [
-            { text: "\\revtex~", editable: false },
-            { text: "4.2 Authors Guide", editable: true },
-          ];
-          node.attrs!.title = "\\revtex~4.2 Authors Guide";
-        }),
-      ).toBe(document(body.replace("4.2 Guide", "4.2 Authors Guide"), "revtex4-2"));
+          node.attrs!.titlePieces = pieces(text);
+          node.attrs!.title = `\\revtex~${text}`;
+        });
+      expect(typed("4.2 Authors Guide")).toBe(
+        document(body.replace("4.2 Guide", "4.2 Authors Guide"), "revtex4-2"),
+      );
+      expect(typed("X4.2 Guide")).toBe(document(body.replace("~4.2", "~X4.2"), "revtex4-2"));
     });
   });
 
@@ -605,7 +631,7 @@ describe("abstract and keyword forms", () => {
       (keywordsOf(elsevier).attrs!.pieces as { text: string; editable: boolean }[]).filter(
         (piece) => piece.editable,
       ),
-    ).toEqual(["ECG", "calibration", "92C55", "68T07"].map((text) => ({ text, editable: true })));
+    ).toEqual(["ECG", "calibration ", " 92C55", "68T07"].map((text) => ({ text, editable: true })));
     const body =
       "\\begin{IEEEkeywords}\n  energy harvesting, duty cycling\n\\end{IEEEkeywords}\nBody.";
     bothEndings(body, (body) => {
@@ -637,7 +663,14 @@ describe("abstract and keyword forms", () => {
     const today = document("\\maketitle", "article", "\\title{T}\n\\author{A}\n\\date{\\today}");
     expect(entries(today).map(({ name, pieces }) => [name, pieces])).toEqual([
       ["author", [{ text: "A", editable: true }]],
-      ["date", [{ text: "\\today", editable: false }]],
+      [
+        "date",
+        [
+          { text: "", editable: true },
+          { text: "\\today", editable: false },
+          { text: "", editable: true },
+        ],
+      ],
     ]);
   });
 });
@@ -834,12 +867,16 @@ describe("front matter by class", () => {
       "IEEEtran",
     );
     expect(entries(ieee)[0]!.pieces).toEqual([
+      { text: "", editable: true },
       { text: "\\IEEEauthorblockN{", editable: false },
       { text: "Ann", editable: true },
-      { text: "\\IEEEauthorrefmark{1}}", editable: false },
+      { text: "\\IEEEauthorrefmark{1}", editable: false },
+      { text: "", editable: true },
+      { text: "}", editable: false },
+      { text: "", editable: true },
     ]);
     unchanged(ieee);
-    expect(edit(ieee, editEntry(0, "Ann Lee", 1))).toBe(ieee.replace("{Ann\\", "{Ann Lee\\"));
+    expect(edit(ieee, editEntry(0, "Ann Lee", "Ann"))).toBe(ieee.replace("{Ann\\", "{Ann Lee\\"));
     const body =
       "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{East \\and West}\n\\maketitle";
     bothEndings(body, (body) => {
@@ -866,9 +903,13 @@ describe("front matter by class", () => {
       "\\renewcommand{\\city}[1]{}",
     );
     expect(entries(city)[1]!.pieces).toEqual([
+      { text: "", editable: true },
       { text: "\\institution{", editable: false },
       { text: "East", editable: true },
-      { text: "}\\city{Paris}", editable: false },
+      { text: "}", editable: false },
+      { text: "", editable: true },
+      { text: "\\city{Paris}", editable: false },
+      { text: "", editable: true },
     ]);
   });
 

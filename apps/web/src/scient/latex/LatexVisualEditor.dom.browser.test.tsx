@@ -1285,7 +1285,10 @@ describe("writing editor source transactions", () => {
     ).toEqual([
       ["Document title", "Gap", false],
       ["Document author", "Ann", false],
-      ["Document affiliation", "Lab", false],
+      // The comment is a locked piece; the text before it keeps its space, and after it is an
+      // empty field.
+      ["Document affiliation", "Lab ", false],
+      ["Document affiliation", "", false],
       ["Document author", "Bo", false],
     ]);
     // REVTeX prints no date unless one is declared.
@@ -1296,7 +1299,7 @@ describe("writing editor source transactions", () => {
     )!;
     expect(keywords.value).toBe("spin, gap");
     expect(_fixture.container.querySelector("[data-latex-raw]")).toBeNull();
-    await setField(fields[3]!, "Bo Chen");
+    await setField(fields[4]!, "Bo Chen");
     expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}")));
     await setField(keywords, "spin, gap, magnon");
     expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}").replace("gap}", "gap, magnon}")));
@@ -1357,12 +1360,16 @@ describe("writing editor source transactions", () => {
     await setField(field(0), `Y${spaced}X`);
     expected = body.replace("{ Lab }", `{Y${spaced}X}`);
     expect(current).toBe(tex(expected));
-    const lines = field(1).value;
-    expect(lines.endsWith("Second line")).toBe(true);
-    await setField(field(1), `${lines}X`);
+    // The second affiliation's lines are fields of their own, around its comment and break.
+    expect([1, 2, 3].map((index) => field(index).value)).toEqual([
+      "",
+      "First institution",
+      "Second line",
+    ]);
+    await setField(field(3), "Second lineX");
     expected = expected.replace("Second line}", "Second lineX}");
     expect(current).toBe(tex(expected));
-    await setField(field(1), `Z${lines}X`);
+    await setField(field(2), "ZFirst institution");
     expect(current).toBe(tex(expected.replace(" First", " ZFirst")));
   });
 
@@ -1424,11 +1431,13 @@ describe("writing editor source transactions", () => {
     const body =
       "\\title{T}\n\\author{Ann\\inst{1} \\and Bo\\inst{2}}\n\\institute{Lab}\n\\maketitle\nBody.";
     await mount(_fixture, body);
-    const names = () => [
-      ...(_fixture.container.querySelectorAll<HTMLTextAreaElement>(
-        "textarea[aria-label='Document author']",
-      ) ?? []),
-    ];
+    // The fields that hold a name; the empty ones beside the marks keep their places.
+    const names = () =>
+      [
+        ...(_fixture.container.querySelectorAll<HTMLTextAreaElement>(
+          "textarea[aria-label='Document author']",
+        ) ?? []),
+      ].filter((field) => field.value);
     expect(names().map((field) => field.value)).toEqual(["Ann", "Bo"]);
     await setField(names()[0]!, "AnnX");
     expect(current).toBe(tex(body.replace("{Ann", "{AnnX")));

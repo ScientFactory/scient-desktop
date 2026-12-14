@@ -33,6 +33,11 @@ export function LatexFieldPiecesView({
             disabled={disabled}
             draftKey={draftKey ? `${draftKey}:${index}` : undefined}
             value={piece.text}
+            // A line break is a locked piece of its own, never typed inside a field.
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+              else field.onKeyDown?.(event);
+            }}
             onValueChange={(text) =>
               onPiecesChange(pieces.map((item, at) => (at === index ? { ...item, text } : item)))
             }

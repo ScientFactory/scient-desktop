@@ -2098,6 +2098,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin: 0;
   font: inherit;
 }
+/* An empty field between two locked pieces keeps its place without widening the line. */
+.scient-latex-field-pieces > textarea[data-empty]:not(:focus) {
+  min-width: 0.35em;
+}
 .scient-latex-field-source {
   color: #8090a4;
 }

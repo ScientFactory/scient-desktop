@@ -128,6 +128,7 @@ import {
   latexFieldPiecesEdit,
   latexFieldPieces,
   latexFieldPiecesText,
+  latexFieldPrintedText,
   type LatexFieldPiece,
   type LatexFieldReading,
 } from "./latexFieldPieces";
@@ -3247,7 +3248,13 @@ function fieldReading(
   fields: LatexFrontMatterFields,
   field: string,
 ): LatexFieldReading {
-  return { own, plain: metadataText, documentClass: fields.documentClass, field };
+  return {
+    own,
+    plain: metadataText,
+    escape: escapeText,
+    documentClass: fields.documentClass,
+    field,
+  };
 }
 
 function titleMetadata(source: string, setupPreamble = "") {
@@ -3423,9 +3430,8 @@ function latexKeywordPiecesSource(
     ? { ...environment, name: "keywords", from: environment.from + leading }
     : latexDocumentCommand(raw, leading);
   const edit = list && latexFieldPiecesEdit(list.value, reading(list.name), before, after);
-  const patched = edit && patchedPlainFieldSource(list.value.slice(edit.from, edit.to), edit.text);
-  return edit && patched !== null
-    ? raw.slice(0, list.from + edit.from) + patched + raw.slice(list.from + edit.to)
+  return edit
+    ? raw.slice(0, list.from + edit.from) + edit.text + raw.slice(list.from + edit.to)
     : null;
 }
 
@@ -10548,6 +10554,16 @@ function examNestedListAttributes(list: JSONContent): { attrs?: Record<string, u
   return typeof kind === "string" ? { attrs: { ...list.attrs, latexExamList: { kind } } } : {};
 }
 
+/** A declaration's pieces as TeX prints them: typed spacing is not the text. */
+function shownPieces(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  if (value.every((item) => typeof item?.text === "string"))
+    return latexFieldPrintedText(value as LatexFieldPiece[]);
+  return value.map((item) =>
+    Array.isArray(item?.pieces) ? { ...item, pieces: shownPieces(item.pieces) } : item,
+  );
+}
+
 function roundTripSignature(node: JSONContent): string {
   const cached = roundTripSignatures.get(node);
   if (cached !== undefined) return cached;
@@ -10633,7 +10649,9 @@ function roundTripSignature(node: JSONContent): string {
                                 ? prose(item).trim()
                                 : item
                             : prose(item).trim()
-                        : item,
+                        : key === "frontMatter" || key === "titlePieces" || key === "pieces"
+                          ? shownPieces(item)
+                          : item,
               ]),
             ),
           }
@@ -11081,14 +11099,12 @@ function updateTitleMetadata(
         before,
         after,
       );
-    const value =
-      edit && argumentSource(null, edit.text, declaration.value.slice(edit.from, edit.to));
-    return edit && value !== null
+    return edit
       ? latexOwnedSourcePatch(
           source,
           declaration.from + edit.from,
           declaration.from + edit.to,
-          value,
+          edit.text,
         )
       : null;
   };

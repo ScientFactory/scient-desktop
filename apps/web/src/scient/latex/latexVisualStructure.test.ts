@@ -526,7 +526,7 @@ describe("front matter", () => {
         "\\title{T}\n\\author{\\IEEEauthorblockN{Ann Lee}\n\\IEEEauthorblockA{Uni A\\\\ ann@a.org}}\n\\maketitle",
         "",
         "\\IEEEauthorblockN{Ann Lee} \\IEEEauthorblockA{Uni A\nann@a.org}",
-        1,
+        2,
         "Ann Lee",
       ],
     ] as const) {
@@ -574,15 +574,16 @@ describe("front matter", () => {
     const source = document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle");
     const block = title(source);
     expect(block.attrs?.titlePieces).toEqual([
-      { text: "Beta", editable: true },
-      { text: " $x$ ", editable: false },
-      { text: "and", editable: true },
-      { text: " \\emph{y}", editable: false },
+      { text: "Beta ", editable: true },
+      { text: "$x$", editable: false },
+      { text: " and ", editable: true },
+      { text: "\\emph{y}", editable: false },
+      { text: "", editable: true },
     ]);
     expect(block.attrs?.sourceMeta?.titleEditable).toBe(false);
     const and = (node: JSONContent) => {
       const pieces = structuredClone(node.attrs!.titlePieces as Entry["pieces"]);
-      pieces[2]!.text = "or";
+      pieces[2]!.text = " or ";
       node.attrs!.titlePieces = pieces;
       node.attrs!.title = pieces.map((piece) => piece.text).join("");
     };
