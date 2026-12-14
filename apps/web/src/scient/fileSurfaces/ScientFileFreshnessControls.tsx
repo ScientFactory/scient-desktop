@@ -220,6 +220,20 @@ export function ScientFileFreshnessNotices(props: {
           </Button>
         </div>
       ) : null}
+      {visibleNotice?.unreadable && !retainedCopy ? (
+        <div
+          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
+          role="alert"
+        >
+          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <p className="min-w-0 flex-1 truncate">
+            <span className="font-medium">{gt`Couldn’t save.`}</span>{" "}
+            <span className="text-muted-foreground">
+              <T>Your changes are still here.</T>
+            </span>
+          </p>
+        </div>
+      ) : null}
       {visibleSaveError && (!visibleNotice || retainedCopy) ? (
         <div
           className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"

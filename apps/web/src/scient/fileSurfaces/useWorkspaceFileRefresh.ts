@@ -85,6 +85,8 @@ export interface FileReloadNotice {
   readonly relativePath: string;
   readonly contents: string | null;
   readonly revision: string;
+  /** The file can't be read now, so this offers the copy read last; a reload reads again. */
+  readonly unreadable?: true;
 }
 
 export interface FileSaveErrorNotice {
@@ -124,6 +126,13 @@ export function useWorkspaceFileRefresh(input: {
   const [reloadNotice, setReloadNotice] = useState<FileReloadNotice | null>(null);
   const [saveError, setSaveError] = useState<FileSaveErrorNotice | null>(null);
   const [saveResolution, setSaveResolution] = useState<FileSaveResolution | null>(null);
+  /** A conflict waiting for the next read, and the read failure already seen when it came. */
+  const [awaitedRead, setAwaitedRead] = useState<{
+    readonly conflict: unknown;
+    readonly readError: unknown;
+  } | null>(null);
+  /** The last conflict a read answered; replayed to a remounted editor, it does not wait again. */
+  const [answeredConflict, setAnsweredConflict] = useState<unknown>(null);
   const saveResolutionRef = useRef<FileSaveResolution | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the save resolution for async save handlers to read
   useLayoutEffect(() => {
@@ -163,6 +172,8 @@ export function useWorkspaceFileRefresh(input: {
     setReloadNotice(null);
     setSaveError(null);
     setSaveResolution(null);
+    setAwaitedRead(null);
+    setAnsweredConflict(null);
   }
   const observedPath = useRef(input.relativePath);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets observed-change and confirmed-save refs when the workspace path changes
@@ -208,15 +219,41 @@ export function useWorkspaceFileRefresh(input: {
   if (noticeSource !== file.authoritativeData) {
     const authoritative = file.authoritativeData;
     setNoticeSource(authoritative);
-    if (authoritative !== null)
+    if (authoritative !== null) {
+      if (awaitedRead !== null) setAnsweredConflict(awaitedRead.conflict);
+      setAwaitedRead(null);
       setReloadNotice((current) =>
         current !== null &&
         current.relativePath === input.relativePath &&
         !(current.kind === "confirm-overwrite" && current.contents !== null)
           ? {
-              ...current,
+              kind: current.kind,
+              relativePath: current.relativePath,
               contents: authoritative.contents,
               revision: authoritative.revision,
+            }
+          : current,
+      );
+    }
+  }
+  // The awaited read failed, or the file is not text: the choices come back over the copy read last.
+  const unreadableCopy = file.authoritativeData;
+  if (
+    awaitedRead !== null &&
+    !file.isPending &&
+    file.readError !== null &&
+    file.readError !== awaitedRead.readError
+  ) {
+    setAnsweredConflict(awaitedRead.conflict);
+    setAwaitedRead(null);
+    if (unreadableCopy !== null)
+      setReloadNotice((current) =>
+        current?.relativePath === input.relativePath && current.contents === null
+          ? {
+              ...current,
+              contents: unreadableCopy.contents,
+              revision: unreadableCopy.revision,
+              unreadable: true,
             }
           : current,
       );
@@ -241,14 +278,21 @@ export function useWorkspaceFileRefresh(input: {
       error.failure === "revision_conflict" &&
       error.currentRevision !== undefined
     ) {
+      // Replayed to a remounted editor after a read answered it: the notice already shows that read.
+      if (error === answeredConflict) return;
       setSaveError(null);
       const authoritative = file.authoritativeData;
+      const ready = authoritative?.revision === error.currentRevision;
       setReloadNotice({
         kind: "external-change",
         relativePath: path,
-        contents: authoritative?.revision === error.currentRevision ? authoritative.contents : null,
+        contents: ready ? authoritative.contents : null,
         revision: error.currentRevision,
       });
+      if (!ready)
+        setAwaitedRead((current) =>
+          current?.conflict === error ? current : { conflict: error, readError: file.readError },
+        );
       refreshAuthoritativeFile();
       return;
     }
@@ -349,6 +393,11 @@ export function useWorkspaceFileRefresh(input: {
     if (publicationBlocked) return;
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
+    // The file can't be read now: read again, and keep the draft and the notice until it can.
+    if (action === "discard" && reloadNotice.unreadable) {
+      refreshViewer();
+      return;
+    }
     setSaveResolution({
       id: (saveResolution?.id ?? 0) + 1,
       relativePath: input.relativePath,
