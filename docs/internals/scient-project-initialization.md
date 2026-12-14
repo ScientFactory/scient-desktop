@@ -31,6 +31,11 @@ current project context in `PROJECT.md` from guidance across tasks in
 ones when templates change. It leaves project skills and their lock alone.
 [Skills](scient-skills.md) owns activation and trust.
 
+New projects can start with General (no extra folders), Study (`Courses/`)
+or Research (`Notes/` and `Writing/`). Before writing metadata or creating
+any starter folder, setup checks all folders for that choice. Existing
+directories are reused. A file or symlink in the way leaves the folder unchanged.
+
 Inspection checks only known setup paths. It trims surrounding whitespace
 from the supplied path, expands `~` and resolves the root. Setup rejects
 symlinks at metadata and document paths. Concurrent requests for the same
@@ -40,12 +45,14 @@ resolved root share one operation within the server process.
 
 - `ordinary` — No identity or pending setup. Write `.scient/project-init.json`
   first with the intended identity and the contents and hashes of missing
-  documents. Create those documents exclusively, write `.scient/project.json`
-  last, then remove the unchanged transaction record.
+  documents. For Study or Research the record also stores `startingPoint`.
+  Create any missing starter folders, create the documents exclusively,
+  write `.scient/project.json` last, then remove the unchanged transaction record.
 - `initialized` — Valid identity and no pending transaction. Leave the folder
-  alone, even if a user removed one or both starter documents.
-- `recoverable` — Replay the recorded contents, even if the templates have
-  changed. Pending files must be absent or match exactly. A matching identity
+  alone, even if a user removed starter documents or folders.
+- `recoverable` — Replay the recorded contents and starter choice, even if
+  the templates or request have changed. A record without `startingPoint`
+  adds no folders. Pending files must be absent or match exactly. A matching identity
   with a pending transaction still needs recovery.
 - `conflicting` — Stop writes on invalid records, mismatches or changed pending
   files. A compatible identity from the previous app is valid, but an unfinished

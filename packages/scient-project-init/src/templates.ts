@@ -36,6 +36,10 @@ Use **Notes** for ideas and **Writing** for drafts. Keep papers you plan to cite
 
 export type StartingPoint = keyof typeof starters;
 
+export function isStartingPoint(value: unknown): value is StartingPoint {
+  return typeof value === "string" && Object.hasOwn(starters, value);
+}
+
 export function starterFolders(startingPoint: StartingPoint = "blank"): readonly string[] {
   return starters[startingPoint].folders;
 }

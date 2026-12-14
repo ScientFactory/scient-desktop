@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
+  isStartingPoint,
   renderAgentsTemplate,
   renderProjectTemplate,
   starterFolders,
@@ -152,10 +153,7 @@ function parseTransaction(content: string): ProjectInitializationTransaction | n
       typeof candidate.title !== "string" ||
       candidate.title.trim().length === 0 ||
       !parseIdentity(stableJson(candidate.identity)) ||
-      (candidate.startingPoint !== undefined &&
-        candidate.startingPoint !== "blank" &&
-        candidate.startingPoint !== "study" &&
-        candidate.startingPoint !== "research") ||
+      (candidate.startingPoint !== undefined && !isStartingPoint(candidate.startingPoint)) ||
       !Array.isArray(candidate.files)
     ) {
       return null;
@@ -208,7 +206,10 @@ async function validateRoot(root: string, createIfMissing: boolean): Promise<str
   return await NodeFSP.realpath(normalized);
 }
 
-async function inspectResolvedRoot(root: string): Promise<ScientProjectInspection> {
+async function inspectResolvedRoot(
+  root: string,
+  requestedStarter?: StartingPoint,
+): Promise<ScientProjectInspection> {
   const [projectFile, agentsFile, metadataDirectory] = await Promise.all([
     snapshotPath(NodePath.join(root, SCIENT_PROJECT_FILE)),
     snapshotPath(NodePath.join(root, SCIENT_AGENTS_FILE)),
@@ -295,13 +296,18 @@ async function inspectResolvedRoot(root: string): Promise<ScientProjectInspectio
     });
   }
 
-  if (transaction) {
-    for (const folder of starterFolders(transaction.startingPoint)) {
+  // Only a new setup can choose a starter. Older pending records have no starter.
+  if (transaction || !identity) {
+    const starter = transaction ? transaction.startingPoint : requestedStarter;
+    for (const folder of starterFolders(starter)) {
       const { kind } = await snapshotPath(NodePath.join(root, folder));
       if (kind !== "missing" && kind !== "directory") {
         issues.push({ path: folder, message: "A file or link is in the way of a starter folder." });
       }
     }
+  }
+
+  if (transaction) {
     for (const file of transaction.files) {
       const currentPath = NodePath.join(root, file.path);
       const currentSnapshot = await snapshotPath(currentPath);
@@ -383,7 +389,7 @@ async function initializeResolvedRoot(
   requestedTitle?: string,
   startingPoint?: StartingPoint,
 ): Promise<ScientProjectInitializationResult> {
-  const initialInspection = await inspectResolvedRoot(root);
+  const initialInspection = await inspectResolvedRoot(root, startingPoint);
   if (initialInspection.state === "conflicting") {
     return { ...initialInspection, created: [], preserved: initialInspection.existingFiles };
   }

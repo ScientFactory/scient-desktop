@@ -63,25 +63,95 @@ describe("prepared projects", () => {
     expect(await NodeFSP.readdir(root)).not.toContain("Courses");
   });
 
-  it("resumes the recorded starter after a folder collision without following a link", async () => {
+  it.each(["file", "link"])("leaves the folder untouched when Writing is a %s", async (kind) => {
     const root = await fixture();
     const other = await fixture();
     const obstacle = NodePath.join(root, "Writing");
+    if (kind === "file") await NodeFSP.writeFile(obstacle, "Keep this.");
+    else await NodeFSP.symlink(other, obstacle, "junction");
+
+    const result = await initializeScientProject({ root, startingPoint: "research" });
+    expect(result).toMatchObject({
+      state: "conflicting",
+      created: [],
+      issues: [{ path: "Writing" }],
+    });
+    expect(await NodeFSP.readdir(root)).toEqual(["Writing"]);
+    if (kind === "file") expect(await NodeFSP.readFile(obstacle, "utf8")).toBe("Keep this.");
+    else expect((await NodeFSP.lstat(obstacle)).isSymbolicLink()).toBe(true);
+    expect(await NodeFSP.readdir(other)).toEqual([]);
+    expect((await initializeScientProject({ root, startingPoint: "blank" })).state).toBe(
+      "initialized",
+    );
+    expect((await initializeScientProject({ root, startingPoint: "research" })).state).toBe(
+      "initialized",
+    );
+  });
+
+  it("preserves an existing overview while adding missing starter files and folders", async () => {
+    const root = await fixture();
+    const overview = NodePath.join(root, "PROJECT.md");
+    await NodeFSP.writeFile(overview, "# My semester");
+    await initializeScientProject({ root, startingPoint: "study" });
+    expect(await NodeFSP.readFile(overview, "utf8")).toBe("# My semester");
+    expect(await NodeFSP.readdir(NodePath.join(root, "Courses"))).toEqual([]);
+    expect(await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8")).toContain("Course.md");
+  });
+
+  it("resumes only the recorded starter after a link appears during setup", async () => {
+    const root = await fixture();
+    const other = await fixture();
+    const obstacle = NodePath.join(root, "Writing");
+    await pendingSetup(root, "research");
     await NodeFSP.symlink(other, obstacle, "junction");
-    await expect(
-      initializeScientProject({ root, startingPoint: "research" }),
-    ).rejects.toMatchObject({ code: "EEXIST" });
-    expect((await inspectScientProject(root)).state).toBe("conflicting");
+    expect((await initializeScientProject({ root })).state).toBe("conflicting");
     expect(await NodeFSP.readdir(other)).toEqual([]);
     await NodeFSP.unlink(obstacle);
     expect((await inspectScientProject(root)).state).toBe("recoverable");
-    expect((await initializeScientProject({ root })).state).toBe("initialized");
-    expect(await NodeFSP.readdir(obstacle)).toEqual([]);
-    expect(await NodeFSP.readFile(NodePath.join(root, "PROJECT.md"), "utf8")).toContain(
-      "Research question",
+    expect((await initializeScientProject({ root, startingPoint: "study" })).state).toBe(
+      "initialized",
     );
+    expect(await NodeFSP.readdir(obstacle)).toEqual([]);
+    expect(await NodeFSP.readdir(NodePath.join(root, "Notes"))).toEqual([]);
+    expect(await NodeFSP.readdir(root)).not.toContain("Courses");
     await expect(NodeFSP.stat(NodePath.join(root, SCIENT_TRANSACTION_FILE))).rejects.toMatchObject({
       code: "ENOENT",
     });
   });
+
+  it("does not add a starter to a pending setup that predates starter choices", async () => {
+    const root = await fixture();
+    await pendingSetup(root);
+    await NodeFSP.writeFile(NodePath.join(root, "Writing"), "Original file");
+    expect((await initializeScientProject({ root, startingPoint: "research" })).state).toBe(
+      "initialized",
+    );
+    expect(await NodeFSP.readdir(root)).not.toContain("Notes");
+  });
+
+  it("refuses an unknown starter in a pending record without writing anything", async () => {
+    const root = await fixture();
+    await pendingSetup(root, "constructor");
+    expect((await initializeScientProject({ root })).state).toBe("conflicting");
+    expect(await NodeFSP.readdir(root)).toEqual([".scient"]);
+    expect(await NodeFSP.readdir(NodePath.join(root, ".scient"))).toEqual(["project-init.json"]);
+  });
 });
+
+async function pendingSetup(root: string, startingPoint?: string) {
+  const createdAt = "2026-08-07T08:00:00.000Z";
+  const record = {
+    schemaVersion: 1,
+    operationId: "6da0c02a-d740-4601-9f91-f285df4663f6",
+    createdAt,
+    title: "Spring",
+    startingPoint,
+    identity: { projectId: "8ea269ae-77fe-4325-bbb5-7a674e84412b", formatVersion: 1, createdAt },
+    files: [],
+  };
+  await NodeFSP.mkdir(NodePath.join(root, ".scient"));
+  await NodeFSP.writeFile(
+    NodePath.join(root, SCIENT_TRANSACTION_FILE),
+    JSON.stringify(record, null, 2) + "\n",
+  );
+}
