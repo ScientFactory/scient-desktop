@@ -109,7 +109,9 @@ describe("Regressions: Run Execution", () => {
           );
           assert.notEqual(p.turnItems.find((item) => item.id === "cmd:tests")?.status, "running");
           assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
-          assert.equal(p.providerTurns[0]?.status, "running");
+          // SCIENT-FORK: the committed root receipt settles as failed on a lost stream.
+          assert.equal(p.providerTurns[0]?.status, "failed");
+          assert.isOk(p.providerTurns[0]?.completedAt);
         }),
       );
     },
@@ -125,7 +127,9 @@ describe("Regressions: Run Execution", () => {
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
         assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
-        assert.equal(p.providerTurns[0]?.status, "interrupted");
+        // SCIENT-FORK: the committed root receipt settles as failed on a lost stream.
+        assert.equal(p.providerTurns[0]?.status, "failed");
+        assert.isOk(p.providerTurns[0]?.completedAt);
         assert.isTrue(
           p.providerThreads.every((providerThread) => providerThread.status === "idle"),
         );

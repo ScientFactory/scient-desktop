@@ -420,15 +420,20 @@ it.live("retains files and enqueues no prune when the rollback projection transa
               Layer.provide(
                 Layer.succeed(ProjectionStore.ProjectionStoreV2, {
                   ...store,
-                  apply: (entry) =>
-                    entry.threadId === missing
-                      ? Effect.fail(
+                  applyStoredEvents: (events) => {
+                    const failure = events.findIndex(({ event }) => event.threadId === missing);
+                    if (failure < 0) return store.applyStoredEvents(events);
+                    return store.applyStoredEvents(events.slice(0, failure)).pipe(
+                      Effect.andThen(
+                        Effect.fail(
                           new ProjectionStore.ProjectionStoreApplyEventError({
-                            eventType: entry.type,
+                            eventType: events[failure]!.event.type,
                             cause: "Injected projector failure after rollback run update",
                           }),
-                        )
-                      : store.apply(entry),
+                        ),
+                      ),
+                    );
+                  },
                 }),
               ),
             ),
