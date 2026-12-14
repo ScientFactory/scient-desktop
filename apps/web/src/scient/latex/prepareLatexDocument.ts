@@ -288,20 +288,21 @@ export async function prepareLatexDocument(
       // looked for is still not there. A read refused now stops here, not after a save.
       if (!(await onDisk(paths, absent, files))) return moved();
       let saved = true;
+      // One file at a time; a conflict or a failed write stops the rest unwritten.
       for (const path of proved) {
         const file = { ...target, relativePath: path };
         // A conflict stops the save: the draft was made against what was sampled.
         if (options.selected?.target.relativePath === path) {
-          if (!(await options.selected.flushNow({ stopOnConflict: true }))) saved = false;
-          continue;
+          saved = await options.selected.flushNow({ stopOnConflict: true });
+        } else if (registry.has(file) || registry.isOpening(file)) {
+          const lease = await registry.open(file);
+          try {
+            saved = await lease.flushNow({ stopOnConflict: true });
+          } finally {
+            lease.release();
+          }
         }
-        if (!registry.has(file) && !registry.isOpening(file)) continue;
-        const lease = await registry.open(file);
-        try {
-          if (!(await lease.flushNow({ stopOnConflict: true }))) saved = false;
-        } finally {
-          lease.release();
-        }
+        if (!saved) break;
       }
       if (!saved)
         return blocked(m(msg("Resolve the unsaved changes in this document before continuing.")));

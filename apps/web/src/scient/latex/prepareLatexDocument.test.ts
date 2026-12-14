@@ -300,6 +300,26 @@ describe("document preparation without a mounted Visual editor", () => {
     chapter.release();
   });
 
+  it("writes nothing more once a save meets a conflict, and keeps no text over it", async () => {
+    // The review's steps (M3): the first chapter's save meets a conflict; the second chapter is
+    // not written, and the first is not saved over the other text once preparation has ended.
+    const h = setup({ "main.tex": "\\input{a}\\input{b}", "a.tex": "Old a.", "b.tex": "Old b." });
+    const first = await h.open("a.tex");
+    const second = await h.open("b.tex");
+    first.change("Mine a.", first.getSnapshot().editVersion);
+    second.change("Mine b.", second.getSnapshot().editVersion);
+    h.writeGate.set("a.tex", async () => {
+      h.disk.set("a.tex", "Theirs a.");
+    });
+    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.writes).toEqual([]);
+    expect(h.disk.get("a.tex")).toBe("Theirs a.");
+    expect(h.disk.get("b.tex")).toBe("Old b.");
+    first.release();
+    second.release();
+  });
+
   it("stops when a session's baseline moves after its file was sampled", async () => {
     const h = setup({
       "main.tex": "\\input{a}\\input{gate}",

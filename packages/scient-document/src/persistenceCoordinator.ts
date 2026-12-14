@@ -236,6 +236,8 @@ export class DocumentPersistenceCoordinator<
   private readonly waiters = new Set<(saved: boolean) => void>();
   /** Flushes waiting that end on a conflict rather than keep the local text over it. */
   private conflictStops = 0;
+  /** A flush ended on this conflict: it waits for the next ordinary save or the person. */
+  private conflictStopped = false;
   private writeOperation: { readonly id: number; readonly intent: DocumentSaveIntent } | null =
     null;
   private ambiguousIntent: DocumentSaveIntent | null = null;
@@ -391,6 +393,7 @@ export class DocumentPersistenceCoordinator<
       return false;
     if (source === this.snapshot.draftSource) return true;
     this.replayingEarlierSave = false;
+    this.conflictStopped = false;
     this.update({
       draftSource: source,
       editVersion: this.snapshot.editVersion + 1,
@@ -441,10 +444,11 @@ export class DocumentPersistenceCoordinator<
 
   /**
    * Flushing never unblocks a verified conflict or a terminal failure. With `stopOnConflict`, a
-   * conflict met while this flush waits ends it unsaved instead of keeping the local text; the
-   * session goes on as before once it has.
+   * conflict met while this flush waits ends it unsaved instead of keeping the local text, and
+   * the conflict waits for the next ordinary save or the person.
    */
   flushNow(options: { readonly stopOnConflict?: boolean } = {}): Promise<boolean> {
+    if (!options.stopOnConflict) this.conflictStopped = false;
     if (
       this.disposed ||
       this.externalUpdateHolds.size > 0 ||
@@ -469,7 +473,7 @@ export class DocumentPersistenceCoordinator<
           ? (saved) => {
               resolve(saved);
               this.conflictStops -= 1;
-              queueMicrotask(() => this.keepLocalOverConflict());
+              if (this.snapshot.conflict !== null) this.conflictStopped = true;
             }
           : resolve,
       );
@@ -655,6 +659,7 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.conflict !== null &&
       (!this.options.keepLocalOverConflicts ||
         this.conflictStops > 0 ||
+        this.conflictStopped ||
         this.keepLocalRetry !== null ||
         this.snapshot.restoredDraft)
     );
@@ -686,6 +691,7 @@ export class DocumentPersistenceCoordinator<
       !this.options.keepLocalOverConflicts ||
       conflict === null ||
       this.conflictStops > 0 ||
+      this.conflictStopped ||
       this.snapshot.restoredDraft ||
       this.keepingLocal ||
       this.keepLocalRetry !== null
@@ -930,6 +936,7 @@ export class DocumentPersistenceCoordinator<
         console.error("Document persistence observer failed:", error);
       }
     }
+    if (this.snapshot.conflict === null) this.conflictStopped = false;
     this.keepLocalOverConflict();
     this.settleWaiters();
   }

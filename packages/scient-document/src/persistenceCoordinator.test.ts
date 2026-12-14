@@ -163,14 +163,19 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
 });
 
 describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () => {
-  it("ends unsaved on a conflict, then the session keeps its text over it as before", async () => {
+  it("ends unsaved on a conflict, which then waits for the next ordinary save", async () => {
     const h = fixture({ keepLocalOverConflicts: true });
     h.coordinator.change("a=mine\nb=1\n");
     h.setDisk("a=theirs\nb=1\n");
     expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
     expect(h.disk().source).toBe("a=theirs\nb=1\n");
     expect(h.write).toHaveBeenCalledTimes(1);
-    // Once the flush has ended, the local text wins, with what it replaced kept.
+    // The review's step (M3): nothing is written once the flush has ended.
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+    expect(h.write).toHaveBeenCalledTimes(1);
+    expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
+    // The next ordinary save keeps the local text, with what it replaced kept.
+    void h.coordinator.flushNow();
     await vi.waitFor(() => expect(h.disk().source).toBe("a=mine\nb=1\n"));
     expect(h.coordinator.getSnapshot().recoverySource).toBe("a=theirs\nb=1\n");
   });
