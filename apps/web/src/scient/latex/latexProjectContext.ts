@@ -1,4 +1,6 @@
 import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
+import { latexDefinitionSites } from "./latexCommandSignatures";
+import { latexBodyDefinitionRun } from "./latexDocumentMacros";
 import {
   latexArgumentTest,
   latexDocumentOwnNames,
@@ -16,6 +18,7 @@ import {
 import {
   latexDocumentBoundary,
   latexFileName,
+  latexFileSpelling,
   latexLoopEnd,
   latexPreambleEnd,
   latexSpacesEnd,
@@ -66,11 +69,6 @@ const LOADS = new Set([
 const INPUTS = new Set(["input", "@input", "@@input", "@iinput", "InputIfFileExists", "include"]);
 // A load or input inside a statement's arguments, such as a definition's body: TeX may run it.
 const INNER_LOAD = /(?<!\\string\s*)\\([A-Za-z@]+)/gu;
-
-// Remove comments with the end of their line before folding the remaining spaces.
-function latexFileSpelling(raw: string): string {
-  return raw.replace(/%[^\r\n]*(?:\r\n?|\n)[ \t]*/gu, "");
-}
 
 /** The same literal file argument at a load site and inside a definition. */
 function loadArgument(text: string, clean: string, after: number, name: string) {
@@ -811,6 +809,29 @@ export function visualProjectContext(
     .split("/")
     .at(-1)!
     .replace(/\.tex$/u, "");
+  // Direct preamble inputs may use one standing literal directory. A second
+  // definition, including a change in a dependency, removes that proof.
+  // After an unknown load we still look up candidates, read only for possible effects.
+  const inherited = new Set(paths);
+  const directoryOf = (name: string) => {
+    if (!declared.has("c:" + name)) return null;
+    const preamble = maskLatexSource(prefix + "\n" + ownPreamble, { literals: true });
+    const sites = latexDefinitionSites(preamble).filter((site) => site.name === name);
+    if (sites.length !== 1) return null;
+    const definition = latexBodyDefinitionRun(preamble, sites[0]!.index)?.definitions[0];
+    if (
+      definition?.name !== name ||
+      definition.args !== 0 ||
+      !/^[A-Za-z0-9_./-]+$/u.test(definition.body)
+    )
+      return null;
+    for (const path of paths) {
+      if (inherited.has(path)) continue;
+      const file = files.get(path);
+      if (file && latexDocumentOwnNames(file.contents).has(name)) return null;
+    }
+    return definition.body;
+  };
   const loadIn =
     (owner: boolean, replacement = false): LoadAt =>
     (command, names, certain, body = false, classOptions) => {
@@ -819,6 +840,16 @@ export function visualProjectContext(
         return body || (names !== null && !replacement) ? "" : unknown();
       const input = INPUTS.has(command);
       const extension = /class/iu.test(command) ? ".cls" : ".sty";
+      const directory =
+        command === "input" && certain
+          ? /^\\([A-Za-z]+)(\/[A-Za-z0-9_./-]+\.(?:sty|cls))$/u.exec(names)
+          : null;
+      if (directory && directory[1] !== "jobname") {
+        const literal = directoryOf(directory[1]!);
+        if (literal === null) return unknown();
+        names = literal + directory[2]!;
+        if (!resolveLatexPath(rootDirectory, names)) return unknown();
+      }
       const named = names.replace(/\\jobname(?![A-Za-z@])\s*/gu, jobname);
       let inserted = "";
       for (const name of input
@@ -837,9 +868,19 @@ export function visualProjectContext(
           : TEXT_EXTENSION.test(name)
             ? [name, `${name}.tex`]
             : [`${name}.tex`, name];
-        const path = find(
-          directories.flatMap((base) => tried.map((item) => resolveLatexPath(base, item))),
+        const candidates = directories.map((base) =>
+          tried.map((item) => resolveLatexPath(base, item)),
         );
+        const path = find(candidates.flat());
+        if (
+          directory &&
+          path &&
+          candidates.some((group) => {
+            const other = find(group);
+            return other !== null && other !== path;
+          })
+        )
+          return unknown();
         const substitute = substitutions.get(basename(tried[0]!));
         if (substitute !== undefined) {
           if (path && path !== "unknown") paths.add(path);
@@ -872,7 +913,7 @@ export function visualProjectContext(
           false,
           project,
           loadIn(owner && certain && !input),
-          !certain,
+          !certain || uncertain,
           deferIn(false),
           classOptions,
         ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));

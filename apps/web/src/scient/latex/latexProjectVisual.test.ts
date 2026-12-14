@@ -1976,6 +1976,15 @@ describe("a project's includes, found as Visual asks for them", () => {
     expect(followed(opened)).toEqual(["c.tex"]);
     expect(opened.document.source).toBe(upfront(harmless).document.source);
     expect(latexProjectOwners("main.tex", opened)).toContain("c.tex");
+    const source = opened.document.source;
+    const plan = planVisualProjectEdit(
+      opened.document,
+      { source, patches: [replacement(source, "Chapter", "Edited")] },
+      new Map(Object.entries(harmless).map(([name, text]) => [name, nativeFile(text, name)])),
+      "main.tex",
+    );
+    expect(plan.error).toBeNull();
+    expect([...plan.edits.keys()]).toEqual(["c.tex"]);
   });
 
   it.each([
@@ -1996,6 +2005,61 @@ describe("a project's includes, found as Visual asks for them", () => {
     const declarations = latexEnvironmentDeclarations(project.context.setupSource).environments;
     expect(declarations.has("fact")).toBe(false);
     expect(declarations.has("other")).toBe(false);
+  });
+
+  it("resolves a standing directory in a subfile's inherited package inputs (N2)", () => {
+    const root = "content/part/chapter/section.tex";
+    const open = (definition: string, style = "\\relax") =>
+      discover(
+        {
+          [root]:
+            "\\documentclass[../../../include/open-logic-section]{subfiles}\n\\begin{document}Words.\\end{document}",
+          "include/open-logic-section.tex": article(
+            definition +
+              "\n\\input{\\olpath/sty/open-logic.sty}\n\\input{\\olpath/sty/open-logic-debug.sty}",
+            "",
+          ),
+          "sty/open-logic.sty": style,
+          "sty/open-logic-debug.sty": "\\relax",
+        },
+        root,
+      ).context;
+    const definition = "\\newcommand*{\\olpath}{../../..}";
+    const context = open(definition);
+    expect(context.uncertain).toBe(false);
+    expect(context.setupSource).not.toContain("\\let\\olpath\\relax");
+    expect(context.paths).toEqual([
+      "include/open-logic-section.tex",
+      "sty/open-logic.sty",
+      "sty/open-logic-debug.sty",
+    ]);
+    expect(context.owned).toEqual([]);
+    expect(open(definition, "\\let\\olpath\\other").uncertain).toBe(true);
+    for (const dynamic of [
+      "\\newcommand{\\olpath}[1]{../../..}",
+      "\\newcommand{\\olpath}{\\dir}",
+      "{" + definition + "}",
+      "\\ifdraft" + definition + "\\fi",
+      definition + "\\let\\olpath\\other",
+      "\\newcommand{\\olpath}{../../../..}",
+    ])
+      expect(open(dynamic).uncertain, dynamic).toBe(true);
+  });
+
+  it("withholds a directory load when two search directories contain the named class", () => {
+    const all = {
+      "chapter/section.tex":
+        "\\documentclass[../include/main]{subfiles}\n\\begin{document}Words.\\end{document}",
+      "include/main.tex": article("\\def\\styles{common}\\input{\\styles/local.cls}", ""),
+      "chapter/common/local.cls": "\\relax",
+    };
+    const only = discover(all, "chapter/section.tex").context;
+    expect(only.uncertain).toBe(false);
+    expect(only.paths).toContain("chapter/common/local.cls");
+    expect(
+      discover({ ...all, "include/common/local.cls": "\\relax" }, "chapter/section.tex").context
+        .uncertain,
+    ).toBe(true);
   });
 
   it("replays each input in order, loads a package once and stops recursive inputs (N5)", () => {

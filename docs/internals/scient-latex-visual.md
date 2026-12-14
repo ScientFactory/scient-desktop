@@ -151,11 +151,19 @@ document's own and its changes invalidate earlier declarations. The project is
 plain when nothing in that reading changes an include command (including
 command patches, command hooks and copies of definers), hooks every file TeX reads, or closes a condition Visual did not see
 open, and when every load in it is known. A file hook or a file substitution that
-names a file (`\AddToHook{include/before/a}`, `\declare@file@substitution`) keeps
+names a file (`\AddToHook{include/a/before}`, `\AddToHook{file/a.tex/after}`,
+`\declare@file@substitution`) keeps
 an include of that file in place (option `held`). A project that is not plain is
 assembled again with `locked`, which keeps every include in place, and the
 requests of the plain reading are kept, so the answer stays the same once they
 arrive. Packages installed with TeX are outside the reading.
+
+A substitution makes the replacement a dependency. Neither file gains save
+ownership through that load. A missing, conflicting or unreadable replacement
+leaves later loads uncertain. A package or class loads once, including through
+`\RequirePackageWithOptions` and `\LoadClassWithOptions`. An input runs each
+time it occurs. Reading a file already on the input stack stops that branch and
+leaves the result uncertain.
 
 The reading's boundary: it runs text in TeX's order and never expands a macro
 call, so what a call reads at run time is outside what it proves. A load it runs
@@ -167,6 +175,15 @@ read, and a name from a parameter, a counter or a macro adds nothing, so a
 project-local file loaded only through a macro call with a computed name is the
 one thing it knowingly does not see. `\jobname` is the opened root's name; a
 build run with `-jobname` reads other files.
+
+The context reader uses the same file argument rules inside definitions and at
+the top level. It joins a name across a comment before folding whitespace. For
+a direct preamble `\input` of a `.sty` or `.cls` file it accepts one directory
+macro with a single earlier, unconditional literal definition and no arguments.
+A redefinition or competing local file leaves the directory unresolved. Once a
+load is unknown, later packages cannot gain save ownership. Visual invalidates
+declarations after the begin-document hooks because an unknown file can register
+a hook that changes even a later statement title.
 
 An unreadable or truncated local package leaves the reading uncertain:
 includes stay in place, setup-dependent titles and numbers are withheld, and

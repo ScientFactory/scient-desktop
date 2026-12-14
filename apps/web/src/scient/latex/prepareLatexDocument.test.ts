@@ -456,6 +456,34 @@ describe("document preparation without a mounted Visual editor", () => {
     chapter.release();
   });
 
+  it("refuses a dirty chapter when a literal dependency changes input (N1, N2)", async () => {
+    for (const [load, dependency] of [
+      ['\\input{"defs.dtx"}', "defs.dtx"],
+      ["\\newcommand{\\runsetup}{\\input defs.dtx }\\runsetup", "defs.dtx"],
+      ["\\RequirePackageWithOptions{defs}", "defs.sty"],
+      ["\\LoadClassWithOptions{base}", "base.cls"],
+      ["\\declare@file@substitution{base.sty}{other.sty}\\RequirePackage{base}", "other.sty"],
+      ["\\declare@file@substitution{a.tex}{b.tex}", "b.tex"],
+    ] as const) {
+      const local = dependency === "base.cls";
+      const h = setup({
+        "main.tex":
+          (local ? "\\documentclass{local}" : "\\documentclass{article}\\usepackage{notes}") +
+          "\\begin{document}\\input{a}\\input{c}\\end{document}",
+        [local ? "local.cls" : "notes.sty"]: load,
+        [dependency]: "\\renewcommand{\\input}[1]{}",
+        "base.sty": "\\relax",
+        "a.tex": "First.\n",
+        "c.tex": "Chapter.\n",
+      });
+      const chapter = await h.open("c.tex");
+      chapter.change("Edited.\n", chapter.getSnapshot().editVersion);
+      expect((await prepareLatexDocument(target, h.options)).ok, load).toBe(false);
+      expect(h.writes, load).toEqual([]);
+      chapter.release();
+    }
+  });
+
   it("saves only packages and chapters TeX reads for certain", async () => {
     // The review's probes: a skipped package, a package a loaded one skips, and a chapter after
     // a document ended in another input.
