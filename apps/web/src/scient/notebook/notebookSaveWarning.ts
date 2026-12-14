@@ -11,35 +11,48 @@ export interface NotebookWarningToasts<Id> {
   readonly close: (id: Id) => void;
 }
 
+interface NotebookWarning<Id> {
+  id: Id | null;
+  server: string | null;
+  readonly unsent: Map<object, string>;
+  readonly open: Set<object>;
+}
+
 /**
  * One "not saved" warning per notebook, shown while a reason stands: the server could not write
- * the notebook, which any view's save or read can end, or a view's edits are not sent, which
- * only that view can end.
+ * the notebook, which any view's save or read ends, as does its last view closing with no edits
+ * left unsent; or a view's edits are not sent, which only that view can end.
  */
 export function createNotebookSaveWarnings<Id>(toasts: NotebookWarningToasts<Id>) {
-  const notebooks = new Map<
-    string,
-    { id: Id | null; server: string | null; readonly unsent: Map<object, string> }
-  >();
-  /** The reports of one view of `notebook`. */
+  const notebooks = new Map<string, NotebookWarning<Id>>();
+  const shown = (warning: NotebookWarning<Id>) =>
+    warning.server ?? warning.unsent.values().next().value ?? null;
+  /** The calls of one view of `notebook`, open from its first report until it closes. */
   return (notebook: string) => {
     const view = {};
-    return (reason: NotebookSaveReason, title: string | null, again: boolean) => {
-      const warning = notebooks.get(notebook) ?? { id: null, server: null, unsent: new Map() };
-      const shown = () => warning.server ?? warning.unsent.values().next().value ?? null;
-      const raised = shown() !== null;
-      if (reason === "server") warning.server = title;
-      else if (title === null) warning.unsent.delete(view);
-      else warning.unsent.set(view, title);
-      const next = shown();
-      if (next === null) {
-        if (warning.id !== null) toasts.close(warning.id);
+    let closed = false;
+    const update = (change: (warning: NotebookWarning<Id>) => void, again: boolean) => {
+      const warning = notebooks.get(notebook) ?? {
+        id: null,
+        server: null,
+        unsent: new Map(),
+        open: new Set(),
+      };
+      const raised = shown(warning) !== null;
+      change(warning);
+      if (warning.open.size === 0 && warning.unsent.size === 0) warning.server = null;
+      const next = shown(warning);
+      if (next === null && warning.id !== null) {
+        toasts.close(warning.id);
+        warning.id = null;
+      }
+      if (next === null && warning.open.size === 0) {
         notebooks.delete(notebook);
         return;
       }
       notebooks.set(notebook, warning);
       // A warning the reader closed comes back after more edits.
-      if (warning.id !== null || (raised && !again)) return;
+      if (next === null || warning.id !== null || (raised && !again)) return;
       const id = toasts.add({
         type: "error",
         title: next,
@@ -49,6 +62,19 @@ export function createNotebookSaveWarnings<Id>(toasts: NotebookWarningToasts<Id>
         },
       });
       warning.id = id;
+    };
+    return {
+      onSaveProblem: (reason: NotebookSaveReason, title: string | null, again: boolean) =>
+        update((warning) => {
+          if (!closed) warning.open.add(view);
+          if (reason === "server") warning.server = title;
+          else if (title === null) warning.unsent.delete(view);
+          else warning.unsent.set(view, title);
+        }, again),
+      onClosed: () => {
+        closed = true;
+        update((warning) => warning.open.delete(view), false);
+      },
     };
   };
 }

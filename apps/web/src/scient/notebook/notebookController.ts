@@ -57,6 +57,8 @@ export interface NotebookTransport {
     title: string | null,
     again: boolean,
   ) => void;
+  /** The view has closed. */
+  readonly onClosed: () => void;
 }
 
 export type NotebookSaveReason = "server" | "unsent";
@@ -640,6 +642,7 @@ export function createNotebookController(transport: NotebookTransport) {
       clearTimeout(staleTimer);
       disposed = true;
       if (queue.length === 0 && inflight === null) showSaveProblem("unsent", false);
+      transport.onClosed();
       void flush().then(settle);
     },
   };

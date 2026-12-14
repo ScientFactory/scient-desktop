@@ -172,7 +172,7 @@ function useNotebookController(props: {
       },
       onError: (title) => toastManager.add({ type: "error", title }),
       onNotice: (title) => toastManager.add({ type: "warning", title }),
-      onSaveProblem: notebookSaveWarnings(JSON.stringify([environmentId, cwd, path])),
+      ...notebookSaveWarnings(JSON.stringify([environmentId, cwd, path])),
     }),
   );
   return controller;

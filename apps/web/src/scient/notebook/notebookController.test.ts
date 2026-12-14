@@ -103,7 +103,7 @@ function fakeTransport(initial: NotebookView) {
     },
     onError: (title) => errors.push(title),
     onNotice: (title) => errors.push(title),
-    onSaveProblem: toasts.warnings("notebook"),
+    ...toasts.warnings("notebook"),
   };
   return {
     transport,
@@ -116,7 +116,7 @@ function fakeTransport(initial: NotebookView) {
     /** Another view of the same notebook, sharing its warning. */
     view: (overrides: Partial<NotebookTransport> = {}): NotebookTransport => ({
       ...transport,
-      onSaveProblem: toasts.warnings("notebook"),
+      ...toasts.warnings("notebook"),
       ...overrides,
     }),
     recordResult: (cell: NotebookCellView) => (recorded = cell),
@@ -316,23 +316,66 @@ describe("notebookController", () => {
       // The server keeps the edit but cannot write the file; the view closes while that lasts.
       fake.setSaveProblem("The file is not UTF-8.");
       const first = await openView(fake.view());
+      const second = await openView(fake.view());
       first.setSource("a", "typed");
       await first.flush();
       first.dispose();
-      const second = await openView(fake.view());
-      second.dispose();
       expect(fake.toasts.shown()).toBe(1);
       // The closed view's retry saves.
       fake.setSaveProblem(undefined);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(fake.toasts.shown()).toBe(0);
-      const third = await openView(fake.view());
-      third.setSource("a", "again");
-      expect(await third.flush()).toBe(true);
+      second.setSource("a", "again");
+      expect(await second.flush()).toBe(true);
       await vi.advanceTimersByTimeAsync(10_000);
-      third.dispose();
+      second.dispose();
       expect(fake.toasts.shown()).toBe(0);
       expect(fake.toasts.added()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // regression: a warning a view only read stayed after every view closed, with nothing to end it.
+  it("ends the server's problem when the notebook's last view closes", async () => {
+    const fake = fakeTransport(view([cell("a", "saved")]));
+    fake.setSaveProblem("The file is not UTF-8.");
+    const only = await openView(fake.view());
+    expect(fake.toasts.shown()).toBe(1);
+    only.dispose();
+    expect(fake.toasts.shown()).toBe(0);
+    // Reopening reads again and raises it while it is still true.
+    const reopened = await openView(fake.view());
+    expect(fake.toasts.shown()).toBe(1);
+    const other = await openView(fake.view());
+    reopened.dispose();
+    expect(fake.toasts.shown()).toBe(1);
+    other.dispose();
+    expect(fake.toasts.shown()).toBe(0);
+    expect(fake.toasts.added()).toBe(2);
+  });
+
+  it("keeps the warning after the last view closes while a closed view's edits are not sent", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeTransport(view([cell("a", "saved")]));
+      const writer = await openView(fake.view());
+      fake.setSaveProblem("The file is not UTF-8.");
+      const reader = await openView(fake.view());
+      fake.setFailing(true);
+      writer.setSource("a", "typed");
+      expect(await writer.flush()).toBe(false);
+      writer.dispose();
+      reader.dispose();
+      expect(fake.toasts.shown()).toBe(1);
+      fake.setFailing(false);
+      fake.setSaveProblem(undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fake.toasts.shown()).toBe(0);
+      expect(fake.toasts.added()).toBe(1);
+      expect(fake.sent.at(-1)).toEqual([
+        { _tag: "set-source", cellId: "a", source: "typed", base: notebookCodeHash("saved") },
+      ]);
     } finally {
       vi.useRealTimers();
     }
