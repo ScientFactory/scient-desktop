@@ -3,7 +3,7 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
@@ -160,12 +160,36 @@ it.each([
   const editor = await mount(stack, original);
   select(editor, position(editor, "Alpha"));
   await userEvent.keyboard("{Enter}");
-  // The next key after the new item is saved. A key in the same frame as Enter beside a comment
-  // at the end of a line can still land before the line, in any list: an open editor race.
+  // The new item is saved before the next key; keys in the same frame are tested below.
   await vi.waitFor(() => expect(latest).toBe(exam(`${first}\\question \\par\n\\question Beta`)));
   await userEvent.keyboard("Z");
   await vi.waitFor(() => expect(latest).toBe(exam(`${first}${added}\\question Beta`)));
 });
+
+/** A trusted key's down and up events, as Chromium receives them from the keyboard. */
+const key = (name: string, code: string, keyCode: number, text?: string) => [
+  { type: "keyDown", key: name, code, windowsVirtualKeyCode: keyCode, ...(text ? { text } : {}) },
+  { type: "keyUp", key: name, code, windowsVirtualKeyCode: keyCode },
+];
+
+it.each([
+  ["after a comment", "\\question Alpha% KEEP\n"],
+  ["with points", "\\question[4] Alpha% KEEP\n"],
+  ["after a leading counter", "\\setcounter{question}{5}\n\\question Alpha% KEEP\n"],
+])(
+  "types into the new question when Enter and letters come in one batch %s",
+  async (_case, first) => {
+    await using stack = new AsyncDisposableStack();
+    const editor = await mount(stack, exam(`${first}\\question Gamma`));
+    select(editor, position(editor, "Alpha"));
+    await expect.poll(() => editor.view.hasFocus()).toBe(true);
+    // Every event is sent at once, so no frame passes between Enter and the letters.
+    const events = [...key("Enter", "Enter", 13, "\r"), ...key("z", "KeyZ", 90, "z")];
+    events.push(...key("y", "KeyY", 89, "y"));
+    await Promise.all(events.map((event) => cdp().send("Input.dispatchKeyEvent", event)));
+    await vi.waitFor(() => expect(latest).toBe(exam(`${first}\\question zy\n\\question Gamma`)));
+  },
+);
 
 it.each([
   [
