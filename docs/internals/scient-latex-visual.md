@@ -2084,7 +2084,9 @@ file must still be at that revision and every path looked for still missing. If 
 moved, preparation stops as not prepared: it never assembles again with the newer
 text and never writes an edit computed from older bytes. Its flushes pass
 `stopOnConflict`, so a save that meets a change on disk ends unsaved instead of
-keeping the local text over it. After the saves disk is read once more. A conflict,
+keeping the local text over it. A failed write keeps its publication intent and
+draft for the next ordinary save or edit. Neither a timer nor a reconnect retries
+that preparation. After the saves disk is read once more. A conflict,
 failed save, unfinished field or unsaved generic include blocks preparation. Unresolved includes also make
 independently pending workspace input relevant because the dependency set cannot
 be proven complete. Explicit linked bibliography setup remains an incomplete

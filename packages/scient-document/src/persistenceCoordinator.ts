@@ -238,6 +238,8 @@ export class DocumentPersistenceCoordinator<
   private conflictStops = 0;
   /** A flush ended on this conflict: it waits for the next ordinary save or the person. */
   private conflictStopped = false;
+  /** Preparing a project stopped on this write. A timer or reconnect must not retry it. */
+  private stoppedWrite: { readonly error: unknown } | null = null;
   private writeOperation: { readonly id: number; readonly intent: DocumentSaveIntent } | null =
     null;
   private ambiguousIntent: DocumentSaveIntent | null = null;
@@ -394,7 +396,9 @@ export class DocumentPersistenceCoordinator<
     if (source === this.snapshot.draftSource) return true;
     this.replayingEarlierSave = false;
     this.conflictStopped = false;
+    const resume = this.resumeStoppedWrite();
     this.update({
+      ...(resume ? { error: null } : {}),
       draftSource: source,
       editVersion: this.snapshot.editVersion + 1,
       // Editing on means this text was kept; the other stays in the file's history.
@@ -442,13 +446,21 @@ export class DocumentPersistenceCoordinator<
     this.drive();
   }
 
+  private resumeStoppedWrite(): boolean {
+    const stopped = this.stoppedWrite;
+    this.stoppedWrite = null;
+    return stopped !== null && this.snapshot.error === stopped.error;
+  }
+
   /**
-   * Flushing never unblocks a verified conflict or a terminal failure. With `stopOnConflict`, a
-   * conflict met while this flush waits ends it unsaved instead of keeping the local text, and
-   * the conflict waits for the next ordinary save or the person.
+   * A project flush with stopOnConflict ends at the first conflict or failed save.
+   * Leave its draft and publication intent for the next ordinary save or edit.
    */
   flushNow(options: { readonly stopOnConflict?: boolean } = {}): Promise<boolean> {
-    if (!options.stopOnConflict) this.conflictStopped = false;
+    if (!options.stopOnConflict) {
+      this.conflictStopped = false;
+      if (this.resumeStoppedWrite()) this.update({ error: null });
+    }
     if (
       this.disposed ||
       this.externalUpdateHolds.size > 0 ||
@@ -834,6 +846,7 @@ export class DocumentPersistenceCoordinator<
       if (
         this.snapshot.attention === null &&
         this.snapshot.error !== null &&
+        this.stoppedWrite === null &&
         this.classify(this.snapshot.error) === "disconnected"
       ) {
         this.update({ error: null });
@@ -917,7 +930,7 @@ export class DocumentPersistenceCoordinator<
       reading: this.readOperation !== null || this.readRequest !== null,
       retrying:
         this.snapshot.attention === null &&
-        (this.retryTimer !== null || (!this.connected && needsPublication)),
+        (this.retryTimer !== null || (!this.connected && needsPublication && !this.stoppedWrite)),
       transitionVersion: this.snapshot.transitionVersion + 1,
       error:
         !this.connected &&
@@ -1682,6 +1695,14 @@ export class DocumentPersistenceCoordinator<
   private handleFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     this.clearDebounce();
     this.attemptMayHaveLanded = true;
+    if (this.conflictStops > 0) {
+      // End preparation now. Keep the same publication intent in case the response
+      // was lost, so a later ordinary save can still verify what reached disk.
+      if (kind === "disconnected") this.connected = false;
+      this.stoppedWrite = { error };
+      this.update({ error });
+      return;
+    }
     if (kind === "disconnected") {
       this.connected = false;
       this.update({ error });
