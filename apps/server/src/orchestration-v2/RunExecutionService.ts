@@ -2797,26 +2797,17 @@ export const layer: Layer.Layer<
                   McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId),
                 ),
               );
-              const appContext = yield* (
-                input.prepareBeforeProviderTurn?.(readContext) ?? readContext
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new RunExecutionStartError({
-                      commandId: input.commandId,
-                      runId: input.run.id,
-                      cause,
-                    }),
-                ),
+              const context = yield* Effect.exit(
+                input.prepareBeforeProviderTurn?.(readContext) ?? readContext,
               );
-              // SCIENT-FORK:END
-              // Ingestion can settle the run during the context read. A failed
-              // ownership read fails the start below.
-              const shouldStart =
-                input.shouldStartProviderTurn === undefined
+              // A failed Stop watcher must settle the running attempt through the same
+              // failure path as a failed ownership read. A cancelled read skipped startup.
+              const appContext = Exit.isSuccess(context) ? context.value : [];
+              const shouldStart = Exit.isFailure(context)
+                ? Exit.failCause(context.cause)
+                : input.shouldStartProviderTurn === undefined
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
-              // SCIENT-FORK:START — a committed Stop owns the subscription until retained work ends.
               if (appContext === undefined || (Exit.isSuccess(shouldStart) && !shouldStart.value)) {
                 if (!(yield* cancelDeclinedStart)) return null;
                 yield* settleDeclinedStart;
