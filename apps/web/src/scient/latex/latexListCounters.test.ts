@@ -142,7 +142,11 @@ describe("counter commands in numbered lists", () => {
       const source = article(`\\begin{enumerate}\n${lead}\n\\item B\n\\item C\n\\end{enumerate}`);
       const list = numbers(source)!;
       expect(list.type, lead).toBe("orderedList");
-      expect(list.attrs?.latexListNumbers, lead).toBe("unknown");
+      // Each item withholds its number until a readable `\setcounter`.
+      expect(
+        list.content!.map((item) => item.attrs?.latexItemNumbers),
+        lead,
+      ).toEqual(["unknown", "unknown"]);
       expect(steps(list), lead).toEqual([null, null]);
       expectNarrow(source, "C", "Cat");
     }
@@ -275,5 +279,19 @@ describe("literal text and unproved branches", () => {
       ).toEqual([null, "unknown"]);
       expect(steps(list), change).toEqual([null, null]);
     }
+  });
+});
+
+describe("numbers after an unread lead", () => {
+  it("resumes from a readable \\setcounter in an item", () => {
+    const source = `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n\\ifprintanswers\\question[5] Hidden\\fi\n\\question A \\setcounter{question}{9}\n\\question B\n\\question C\n\\end{questions}\n\\end{document}\n`;
+    const list = projectLatexVisualDocument(source).content.content![0]!;
+    expect(list.attrs?.latexListNumbers).toBeUndefined();
+    expect(list.content!.map((item) => item.attrs?.latexItemNumbers ?? null)).toEqual([
+      "unknown",
+      null,
+      null,
+    ]);
+    expect(steps(list)).toEqual([null, expect.stringMatching(/counter-set: \S+ 10/u), null]);
   });
 });

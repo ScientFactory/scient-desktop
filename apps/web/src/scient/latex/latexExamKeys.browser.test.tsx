@@ -850,3 +850,16 @@ it.each([
   );
   await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
 });
+
+it("numbers again from a readable \\setcounter after a conditional lead", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    exam(
+      "\\ifprintanswers\\question[5] Hidden\\fi\n\\question Alpha \\setcounter{question}{9}\n\\question Beta",
+    ),
+  );
+  expect((await drawn(editor, "Alpha")).marker).toBe('""');
+  await vi.waitFor(() => expect(stepOf(editor, "Beta")).toMatch(/counter-set: \S+ 10/u));
+  expect((await drawn(editor, "Beta")).marker).toBe(DECIMAL);
+});

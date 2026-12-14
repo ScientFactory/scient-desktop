@@ -2346,9 +2346,9 @@ function parseList(
       : counter?.name
         ? latexCounterChange(lead, counter.name)
         : null;
-  // Numbers are withheld from where an unread change stands, until a readable `\setcounter`.
-  const leadKnown = leading !== "unknown";
-  let numbersKnown = leadKnown;
+  // Numbers are withheld from where an unread change stands, the lead included, until a
+  // readable `\setcounter`.
+  let numbersKnown = leading !== "unknown";
   let carried = leading === "unknown" ? null : leading;
   const items: JSONContent[] = [];
   const itemRanges: LatexListItemSource[] = [];
@@ -2396,7 +2396,7 @@ function parseList(
         : counter?.name
           ? latexCounterChange(item, counter.name)
           : null;
-    const withheld = leadKnown && !numbersKnown && label === null;
+    const withheld = !numbersKnown && label === null;
     if (own === "unknown") {
       numbersKnown = false;
       carried = null;
@@ -2436,13 +2436,8 @@ function parseList(
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
       ...(lead.trim() ? { latexListLead: lead } : {}),
       ...(leadParts.pieces.length ? { latexListLeadPieces: leadParts.pieces } : {}),
-      // A counter value Visual cannot read leaves the list's numbers out, and so does resuming a
-      // list Visual does not read here: its start is not proved.
-      ...(!leadKnown
-        ? { latexListNumbers: "unknown" }
-        : options.resume
-          ? { latexListNumbers: "resumed" }
-          : {}),
+      // Resuming a list Visual does not read here leaves its numbers out: its start is not proved.
+      ...(options.resume ? { latexListNumbers: "resumed" } : {}),
       ...(exam ? { latexExamList: setup.exam!.lists[exam.kind] } : {}),
     },
     content: items,
