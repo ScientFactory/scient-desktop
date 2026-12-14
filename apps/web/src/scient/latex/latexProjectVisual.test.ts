@@ -17,7 +17,6 @@ import {
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
-import { latexRedefinesIncludes } from "@scientfactory/scient-document/latex";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 
@@ -1058,16 +1057,11 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("keeps an include in place where its lookup is not the one Visual knows", () => {
-    const opened = (
-      entries: Record<string, string>,
-      unreadable: readonly string[] = [],
-      includeCommands?: "unknown",
-    ) => {
+    const opened = (entries: Record<string, string>, unreadable: readonly string[] = []) => {
       const map = files({ "a.tex": "Start.\n", ...entries });
       return assembleLatexProject("main.tex", map, {
         absent: absentUnless(map),
         unreadable: new Set(unreadable),
-        includeCommands,
       }).document;
     };
     const locked = (assembled: ReturnType<typeof opened>, command: string) => {
@@ -1099,7 +1093,6 @@ describe("include resolution as TeX reads it", () => {
           ...extra,
         },
         denied ? ["notes.sty"] : [],
-        denied ? "unknown" : undefined,
       );
     for (const assembled of [
       searched("\\makeatletter\\def\\input@path{{shared/}}\\makeatother"),
@@ -1165,17 +1158,11 @@ describe("include resolution as TeX reads it", () => {
   });
 
   it("locks the includes of a project that may read them otherwise: the re-check's probes", () => {
-    const opened = (
-      root: string,
-      entries: Record<string, string>,
-      unreadable: string[] = [],
-      includeCommands?: "unknown",
-    ) => {
+    const opened = (root: string, entries: Record<string, string>, unreadable: string[] = []) => {
       const map = files({ "a.tex": "Wrong.\n", "shared/a.tex": "Right.\n", ...entries });
       return assembleLatexProject(root, map, {
         absent: absentUnless(map),
         unreadable: new Set(unreadable),
-        includeCommands,
       }).document;
     };
     const article = (preamble: string, body: string) =>
@@ -1198,7 +1185,6 @@ describe("include resolution as TeX reads it", () => {
           ...imported,
         },
         ["notes.sty"],
-        "unknown",
       ),
     );
     for (const searched of [
@@ -1297,7 +1283,7 @@ describe("include resolution as TeX reads it", () => {
         article("\\usepackage{notes}", "\\input{a}"),
         {
           "notes.sty":
-            '\\InputIfFileExists{\\jobname.pre}{}{}\n\\input{glyphtounicode}\n\\@@input"\\AsyFile.tex"\\relax\n\\newcommand\\code{\\input{\\jobname.pyg}}\n',
+            '\\InputIfFileExists{\\jobname.pre}{}{}\n\\input{glyphtounicode}\n\\newcommand\\asy{\\@@input"\\AsyFile.tex"\\relax}\n\\newcommand\\code{\\input{\\jobname.pyg}}\n',
           "a.tex": "Intro.\n",
         },
         "a.tex",
@@ -1743,16 +1729,12 @@ describe("include resolution as TeX reads it", () => {
 describe("a project's includes, found as Visual asks for them", () => {
   const article = (preamble: string, body: string) =>
     `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}\n`;
-  /** The workspace's answer for these files, as the server's scan gives it. */
-  const answer = (all: Record<string, string>) =>
-    Object.values(all).some(latexRedefinesIncludes) ? ("changed" as const) : ("unchanged" as const);
   /** The request loop Visual runs: the root alone, then each batch it asks for answered. */
   const discover = (all: Record<string, string>, root = "main.tex") => {
     const map = new Map<string, VisualProjectFile>([[root, nativeFile(all[root]!, root)]]);
     const absent = new Set<string>();
-    const includeCommands = answer(all);
     for (let round = 0; round < 64; round++) {
-      const project = assembleLatexProject(root, map, { absent, includeCommands });
+      const project = assembleLatexProject(root, map, { absent });
       const asked = [...project.document.missing, ...project.context.missing];
       if (asked.length === 0) return project;
       for (const path of asked)
@@ -1766,7 +1748,6 @@ describe("a project's includes, found as Visual asks for them", () => {
     const map = new Map(Object.entries(all).map(([path, text]) => [path, nativeFile(text, path)]));
     return assembleLatexProject(root, map, {
       absent: { has: (path: string) => !map.has(path) },
-      includeCommands: answer(all),
     });
   };
   const followed = (project: ReturnType<typeof discover>, root = "main.tex") => [
@@ -1783,12 +1764,13 @@ describe("a project's includes, found as Visual asks for them", () => {
     };
     // Asked for in turn, the package is still asked for once the chapter opens.
     const map = new Map([["main.tex", nativeFile(all["main.tex"], "main.tex")]]);
-    let asked = assembleLatexProject("main.tex", map, { includeCommands: "unchanged" });
+    let asked = assembleLatexProject("main.tex", map, {});
     expect(asked.document.missing).toEqual(["config.tex", "a.tex"]);
     map.set("config.tex", nativeFile(all["config.tex"], "config.tex"));
     map.set("a.tex", nativeFile(all["a.tex"], "a.tex"));
-    asked = assembleLatexProject("main.tex", map, { includeCommands: "unchanged" });
-    expect(asked.document.source).toContain("Chapter.");
+    asked = assembleLatexProject("main.tex", map, {});
+    // The package may change \input: the chapter waits for it, and it is asked for.
+    expect(asked.document.source).not.toContain("Chapter.");
     expect(asked.context.missing).toContain("notes.sty");
     // Found by asking, the document is the one given all at once.
     const found = discover(all);
@@ -1833,10 +1815,6 @@ describe("a project's includes, found as Visual asks for them", () => {
         "main.tex": article("\\usepackage{notes}", "\\input{a}"),
         "notes.sty": "\\newcommand{\\setup}{\\renewcommand{\\input}[1]{}}\\setup\n",
       },
-      {
-        "main.tex": article("", "\\input{a}"),
-        "unused/old.tex": "\\renewcommand{\\input}[1]{}\n",
-      },
     ] as Record<string, string>[]) {
       const project = discover({ ...all, "a.tex": "Chapter.\n" });
       expect(project.document.source).toContain("\\input{a}");
@@ -1845,29 +1823,188 @@ describe("a project's includes, found as Visual asks for them", () => {
     }
   });
 
-  it("reads a redefinition wherever it stands, and nothing else as one", () => {
+  it("opens the chapters beside a file TeX does not read (N4)", () => {
+    // The re-check's probes: a file no document loads, and a class of the same name in a
+    // directory TeX does not search.
+    for (const extra of [
+      { "unused/old.tex": "\\renewcommand{\\input}[1]{}\n" },
+      { "classes/book.cls": "\\renewcommand{\\input}[1]{}\n" },
+    ]) {
+      const project = discover({
+        "main.tex": article("", "\\input{a}").replace("{article}", "{book}"),
+        "a.tex": "Chapter.\n",
+        ...extra,
+      });
+      expect(followed(project)).toEqual(["a.tex"]);
+    }
+  });
+
+  /** Whether the chapter after a package with `notes` opens, found as Visual asks for it. */
+  const opens = (notes: string, extra: Record<string, string> = {}) =>
+    followed(
+      discover({
+        "main.tex": article("\\usepackage{notes}", "\\input{a}"),
+        "notes.sty": notes,
+        "a.tex": "Chapter.\n",
+        ...extra,
+      }),
+    ).includes("a.tex");
+
+  it("reads a change to an include command wherever TeX reads it, and nothing else as one", () => {
     for (const changed of [
       "\\renewcommand{\\input}[1]{}",
       "\\newcommand{\\setup}{\\renewcommand*\\include[1]{}}",
       "\\iffalse\\def\\input#1{}\\fi",
       "\\let\\input\\relax",
       "\\makeatletter\\let\\@iinput\\@gobble",
-      "\\expandafter\\def\\csname input\\endcsname#1{}",
       "\\csdef{subfile}#1{}",
-      "\\patchcmd{\\import}{a}{b}{}{}",
       "\\RenewDocumentCommand{\\InputIfFileExists}{mmm}{}",
-      "\\AddToHook{file/before}{\\relax}",
+      "\\expandafter\\def\\csname input\\endcsname#1{}",
+      // Read until the shared own-names reader reads patches and hooks.
+      "\\patchcmd{\\import}{a}{b}{}{}",
       "\\AddToHook{cmd/include/before}{}",
+      "\\AddToHook{file/before}{\\relax}",
     ])
-      expect(latexRedefinesIncludes(changed)).toBe(true);
+      expect(opens(`${changed}\n`), changed).toBe(false);
     for (const plain of [
       "\\let\\oldinput\\input",
       "% \\renewcommand{\\input}[1]{}",
-      "\\def\\input@path{{chapters/}}",
       "\\newcommand{\\inputfile}[1]{\\input{#1}}",
       "\\AddToHook{begindocument}{\\relax}",
     ])
-      expect(latexRedefinesIncludes(plain)).toBe(false);
+      expect(opens(`${plain}\n`), plain).toBe(true);
+  });
+
+  it("reads a package's inputs, whatever their names, in TeX's order (N2, N5)", () => {
+    // A file a package inputs is read where it stands, `.dtx` as much as `.tex`.
+    expect(opens("\\input{defs.dtx}\n", { "defs.dtx": "\\renewcommand{\\input}[1]{}\n" })).toBe(
+      false,
+    );
+    expect(opens("\\input{defs.dtx}\n", { "defs.dtx": "\\newcommand{\\note}{N}\n" })).toBe(true);
+    // A later change to a declared environment, read or only maybe read, withholds its title.
+    const title = (preamble: string, extra: Record<string, string>) => {
+      const project = discover({
+        "main.tex": article(
+          `\\newtheorem{fact}{Fact}\n${preamble}`,
+          "\\begin{fact}Body.\\end{fact}",
+        ),
+        ...extra,
+      });
+      return latexEnvironmentDeclarations(project.context.setupSource).environments.get("fact")
+        ?.title;
+    };
+    expect(title("", {})).toBe("Fact");
+    expect(
+      title("\\usepackage{notes}", {
+        "notes.sty": "\\input{thm}\n",
+        "thm.tex": "\\renewenvironment{fact}{}{}\n",
+      }),
+    ).not.toBe("Fact");
+    expect(
+      title("\\iftrue\\RequirePackage{defs}\\fi", {
+        "defs.sty": "\\renewenvironment{fact}{}{}\n",
+      }),
+    ).not.toBe("Fact");
+  });
+
+  it("keeps an include a file hook or substitution names in source, and follows the rest", () => {
+    for (const notes of [
+      "\\makeatletter\\declare@file@substitution{a.tex}{b.tex}\n",
+      "\\AddToHook{include/before/a}{}\n",
+      "\\AddToHook{file/after/a.tex}{}\n",
+    ]) {
+      const project = discover({
+        "main.tex": article("\\usepackage{notes}", "\\input{a}\n\\input{c}"),
+        "notes.sty": notes,
+        "a.tex": "A.\n",
+        "b.tex": "B.\n",
+        "c.tex": "C.\n",
+      });
+      expect(followed(project), notes).toEqual(["c.tex"]);
+      expect(project.document.source).toContain("\\input{a}");
+    }
+  });
+
+  it("names every load the reading runs: an unknown name leaves what follows unproved", () => {
+    // Rule 2: a load at a file's own level, in a condition or a group, must be named.
+    for (const notes of [
+      "\\input{\\setupfile}\n",
+      "\\usepackage{\\extra}\n",
+      "\\ifx\\a\\b\\input{\\setupfile}\\fi\n",
+      '\\@@input"\\AsyFile.tex"\\relax\n',
+      "\\input\\setupfile\n",
+    ])
+      expect(opens(notes), notes).toBe(false);
+    // `\jobname` is the root's name: the file is read when there, and nothing when not.
+    for (const notes of [
+      "\\input{\\jobname.pyg}\n",
+      "\\InputIfFileExists{\\jobname.pre}{}{}\n",
+      "\\input\\jobname.aux\\relax\n",
+    ]) {
+      expect(opens(notes), notes).toBe(true);
+      expect(
+        opens(notes, {
+          "main.pyg": "\\renewcommand{\\input}[1]{}\n",
+          "main.pre": "\\renewcommand{\\input}[1]{}\n",
+          "main.aux": "\\renewcommand{\\input}[1]{}\n",
+        }),
+        notes,
+      ).toBe(false);
+    }
+    // A command's name as characters is not a load.
+    expect(opens("\\typeout{\\string\\usepackage\\space or \\string\\input}\n")).toBe(true);
+    expect(opens("\\def\\why{\\string\\usepackage\\ statement}\n")).toBe(true);
+  });
+
+  it("runs no definition: a load in a body named when it is called adds nothing", () => {
+    // Rule 3: a name from a parameter or a macro, in every kind of definition.
+    for (const notes of [
+      "\\newcommand{\\chapterfile}[1]{\\input{#1}}\n",
+      "\\newcommand{\\chapterfile}{\\input{\\file}}\n",
+      "\\def\\chapterfile#1{\\input{#1}}\n",
+      "\\def\\chapterfile{\\input\\file}\n",
+      "\\providecommand\\chapterfile[2]{\\input{#2}}\n",
+      "\\NewDocumentCommand{\\chapterfile}{m}{\\input{\\file}}\n",
+      "\\ExplSyntaxOn\\cs_set:Npn \\chapterfile #1 { \\input{\\l_file_tl} }\\ExplSyntaxOff\n",
+      "\\newcommand{\\chapterfile}{\\noexpand\\input{\\file}}\n",
+      "\\newcommand{\\chapterfile}[1]{\\protect\\input{#1}}\n",
+    ])
+      expect(opens(notes), notes).toBe(true);
+    // A literal name in a body is a file TeX may read: what it changes still counts.
+    const literal = "\\newcommand{\\setup}{\\input{defs}}\n";
+    expect(opens(literal, { "defs.tex": "\\newcommand{\\note}{N}\n" })).toBe(true);
+    expect(opens(literal, { "defs.tex": "\\renewcommand{\\input}[1]{}\n" })).toBe(false);
+  });
+
+  it("opens the chapters of the corpus shapes that ship a package they load", () => {
+    // Reduced from four real projects: a journal class, natbib, an Asymptote patch and minted,
+    // each read where it is loaded.
+    for (const [loaded, notes] of [
+      [
+        "\\documentclass{journal}",
+        "\\def\\@tempa{I cannot continue. Remove the \\string\\usepackage\\ statement.}\n\\def\\readaux{\\input\\jobname.aux\\relax}\n\\def\\@readfile#1{\\@input{\\jobname.#1}}\n\\if@filesw\\InputIfFileExists{\\jobname.rty}{}{}\\fi\n",
+      ],
+      [
+        "\\documentclass{article}\\usepackage{natbib}",
+        "\\providecommand\\bibAnnoteFile[2]{\\IfFileExists{#2}{\\bibAnnote{#1}{#2}{\\input{#2}}}{}}\n",
+      ],
+      [
+        "\\documentclass{article}\\usepackage{patch-asy}",
+        '\\InputIfFileExists{\\jobname.pre}{}{}\n\\newcommand\\ASYinput{\\@@input"\\AsyFile.tex"\\relax}\n\\def\\ASYread#1{\\expandafter\\@tempa\\@@input ##2\\relax}\n',
+      ],
+      [
+        "\\documentclass{article}\\usepackage{minted}",
+        "\\newcommand{\\minted@pygmentize}[2][\\jobname.pyg]{\\input{\\jobname.out.pyg}\\input{\\jobname.pyg}}\n",
+      ],
+    ] as const) {
+      const file = /\{([^{}]+)\}$/u.exec(loaded)![1]!;
+      const project = discover({
+        "main.tex": `${loaded}\n\\begin{document}\n\\input{a}\n\\end{document}\n`,
+        [`${file}.${loaded.endsWith("{journal}") ? "cls" : "sty"}`]: notes,
+        "a.tex": "Chapter.\n",
+      });
+      expect(followed(project), file).toEqual(["a.tex"]);
+    }
   });
 });
 

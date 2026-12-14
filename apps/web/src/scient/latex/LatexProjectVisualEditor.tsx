@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ScientLatexIncludeCommands } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { DocumentSourceEditOutcome } from "@scientfactory/scient-document";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -73,8 +73,6 @@ interface Props extends Omit<LatexVisualEditorProps, "pageAnchors"> {
   cwd: string;
   relativePath: string;
   rootRelativePath: string | null;
-  /** Whether a TeX file of the workspace changes an include command; see `assembleLatexProject`. */
-  includeCommands?: ScientLatexIncludeCommands | undefined;
   rootResolutionMessage?: string | null | undefined;
   onRetryRootResolution?: (() => void) | undefined;
   rootResolutionPending?: boolean | undefined;
@@ -158,7 +156,6 @@ interface EditorProjection {
   readonly context: VisualProjectContext | null;
   readonly absent: ReadonlySet<string>;
   readonly unreadable: ReadonlySet<string>;
-  readonly includeCommands: ScientLatexIncludeCommands | undefined;
 }
 
 /** The projection whose document and context were assembled from exactly these files. */
@@ -168,10 +165,8 @@ function sameAssembly(
   files: ReadonlyMap<string, VisualProjectFile>,
   absent: ReadonlySet<string>,
   unreadable: ReadonlySet<string>,
-  includeCommands: ScientLatexIncludeCommands | undefined,
 ): previous is EditorProjection & { readonly document: VisualProjectDocument } {
   if (!previous?.document || !previous.context || previous.root !== root) return false;
-  if (previous.includeCommands !== includeCommands) return false;
   if (previous.files.size !== files.size || previous.absent.size !== absent.size) return false;
   if (previous.unreadable.size !== unreadable.size) return false;
   for (const path of absent) if (!previous.absent.has(path)) return false;
@@ -548,14 +543,9 @@ export function LatexProjectVisualEditor(props: Props) {
   const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
   /** The document at `path`; an accepted edit has already assembled the files it leaves. */
   const projectAt = (path: string, fragment: boolean): VisualProject =>
-    sameAssembly(editorProjection, path, files, absent, unreadable, props.includeCommands)
+    sameAssembly(editorProjection, path, files, absent, unreadable)
       ? { document: editorProjection.document, context: editorProjection.context! }
-      : assembleLatexProject(path, files, {
-          absent,
-          unreadable,
-          fragment,
-          includeCommands: props.includeCommands,
-        });
+      : assembleLatexProject(path, files, { absent, unreadable, fragment });
   const chosenRoot = props.rootRelativePath ?? (alone ? props.relativePath : null);
   const chosen = chosenRoot === null ? null : projectAt(chosenRoot, alone);
   // A document whose assembly never shows the open file: the file opens alone instead.
@@ -683,7 +673,6 @@ export function LatexProjectVisualEditor(props: Props) {
       context,
       absent,
       unreadable,
-      includeCommands: props.includeCommands,
     });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a snapshot ref of the projection for echo suppression across commits
   useLayoutEffect(() => {
@@ -846,7 +835,6 @@ export function LatexProjectVisualEditor(props: Props) {
           absent: nextAbsent,
           unreadable: nextUnreadable,
           fragment,
-          includeCommands: props.includeCommands,
         })
       : null;
     const nextDocument = next?.document ?? current.document;
@@ -876,7 +864,6 @@ export function LatexProjectVisualEditor(props: Props) {
       context: nextContext,
       absent: nextAbsent,
       unreadable: nextUnreadable,
-      includeCommands: props.includeCommands,
     });
     if (plan.edits.size) setStates(nextStates);
     setEditError(null);
@@ -1088,7 +1075,6 @@ export function LatexProjectVisualEditor(props: Props) {
               absent: absentPaths(snapshot.current?.states ?? new Map()),
               unreadable: unreadablePaths(snapshot.current?.states ?? new Map()),
               fragment,
-              includeCommands: props.includeCommands,
             }).document;
             return published.missing.length || published.errors.length ? null : published.source;
           }}

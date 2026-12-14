@@ -85,6 +85,11 @@ export interface VisualProjectAssemblyOptions {
    * would read that file, so no later candidate is tried.
    */
   readonly unreadable?: { has(path: string): boolean };
+  /**
+   * File names a hook or a file substitution in what TeX reads names: an include of a file so
+   * named stays in place.
+   */
+  readonly held?: ReadonlySet<string>;
 }
 
 // A larger project keeps its remaining includes in place as source, include by include.
@@ -320,6 +325,7 @@ export function assembleVisualProject(
       const checked = assembleVisualProject(path, files, {
         ...(options.absent ? { absent: options.absent } : {}),
         ...(options.unreadable ? { unreadable: options.unreadable } : {}),
+        ...(options.held ? { held: options.held } : {}),
         directories,
         checking: new Set([...(options.checking ?? []), ...stack, path]),
       });
@@ -556,8 +562,14 @@ export function assembleVisualProject(
         continue;
       }
       // Kept in place, more than one file TeX may read, depending on where it searches, or a
-      // file spelled as written beside the one TeX reads: none is proved, and each is checked.
-      if (kept || found.length > 1 || namesake?.found.length) {
+      // file spelled as written beside the one TeX reads, or one a hook names: none is proved,
+      // and each is checked.
+      if (
+        kept ||
+        found.length > 1 ||
+        namesake?.found.length ||
+        found.some((file) => options.held?.has(file.split("/").at(-1)!))
+      ) {
         settle(found, [...stack, path]);
         continue;
       }

@@ -9,7 +9,6 @@ import {
   type MarkdownPersistenceTarget,
 } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
-import type { ScientLatexIncludeCommands } from "@t3tools/contracts";
 import { type VisualProjectFile } from "./latexProjectVisual";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import { latexWithoutComments } from "./latexSourceSyntax";
@@ -66,8 +65,6 @@ interface PreparationOptions {
   }>;
   readonly pendingPaths?: (target: MarkdownPersistenceTarget) => readonly string[];
   readonly optimistic?: (target: MarkdownPersistenceTarget) => string | null;
-  /** Whether a TeX file of the workspace changes an include command; see `assembleLatexProject`. */
-  readonly includeCommands?: ScientLatexIncludeCommands;
 }
 
 export type LatexDocumentPreparation =
@@ -200,17 +197,12 @@ export async function prepareLatexDocument(
       };
       // One discovery, as Visual makes it: the document, its packages and its main document.
       await load(target.relativePath);
-      const assemble = () =>
-        assembleLatexProject(target.relativePath, files, {
-          absent,
-          includeCommands: options.includeCommands,
-        });
-      let project = assemble();
+      let project = assembleLatexProject(target.relativePath, files, { absent });
       while (project.document.missing.length > 0 || project.context.missing.length > 0) {
         await Promise.all(
           [...new Set([...project.document.missing, ...project.context.missing])].map(load),
         );
-        project = assemble();
+        project = assembleLatexProject(target.relativePath, files, { absent });
       }
       const { document, context } = project;
       for (const [path, revision] of [
@@ -234,12 +226,8 @@ export async function prepareLatexDocument(
       const incomplete =
         document.errors.length > 0 ||
         document.incomplete ||
-        // A package's own inputs are TeX's to read; Visual does not follow them.
-        context.paths.some((path) =>
-          /\\(?:@{0,2}i?input|include|subfile|(?:sub)?import|InputIfFileExists)(?![A-Za-z@])/u.test(
-            latexWithoutComments(files.get(path)?.contents ?? ""),
-          ),
-        ) ||
+        // TeX reads a file Visual cannot know, such as one a macro names.
+        context.uncertain ||
         [...files.values()].some((file) =>
           /\\(?:bibliography|addbibresource|includegraphics|lstinputlisting|verbatiminput|inputminted|openin)\b/u.test(
             latexWithoutComments(file.contents),

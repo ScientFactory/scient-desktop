@@ -216,7 +216,7 @@ vi.mock("./useLatexDocumentResolution", () => ({
   useLatexDocumentResolution: () => ({
     pending: false,
     error: null,
-    result: { _tag: "resolved", rootRelativePath: "paper.tex", includeCommands: "unchanged" },
+    result: { _tag: "resolved", rootRelativePath: "paper.tex" },
   }),
 }));
 vi.mock("./latexBuildStore", () => ({

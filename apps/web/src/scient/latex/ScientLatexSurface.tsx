@@ -722,8 +722,6 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   });
   const resolvedRootRelativePath =
     resolution.result?._tag === "resolved" ? resolution.result.rootRelativePath : null;
-  // Without the workspace's answer, a changed include command is not ruled out.
-  const includeCommands = resolution.result?.includeCommands ?? "unknown";
   const target: LatexBuildTarget | null =
     resolvedRootRelativePath === null
       ? null
@@ -1451,10 +1449,10 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const prepareDocument = async () => {
     if (!target || props.truncated) return null;
     preparing.current += 1;
-    const result = await prepareLatexDocument(target, {
-      ...(persistence ? { selected: persistence } : {}),
-      includeCommands,
-    }).finally(() => {
+    const result = await prepareLatexDocument(
+      target,
+      persistence ? { selected: persistence } : {},
+    ).finally(() => {
       preparing.current -= 1;
     });
     if (!result.ok) {
@@ -2488,7 +2486,6 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                       }
                     >
                       <LatexProjectVisualEditor
-                        includeCommands={includeCommands}
                         onOpenResult={
                           openingKey === null
                             ? undefined

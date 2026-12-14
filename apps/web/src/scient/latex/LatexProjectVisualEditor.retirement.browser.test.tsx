@@ -1,11 +1,7 @@
 import { render as _fixtureRender, type Screen, act, fakeTimers } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import {
-  EnvironmentId,
-  type ProjectReadFileResult,
-  type ScientLatexIncludeCommands,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -224,8 +220,6 @@ describe("retiring the project's recovery copy", () => {
     echo?: LatexEditorSourceSnapshot;
     /** The root the open file is shown through; the open file itself by default. */
     root?: string | null;
-    /** The workspace's answer on include commands; left out, the files read are the project. */
-    includeCommands?: ScientLatexIncludeCommands;
   }) {
     const snapshot = useSyncExternalStore(props.lease.subscribe, props.lease.getSnapshot);
     const [stored, setStored] = useState<{
@@ -253,7 +247,6 @@ describe("retiring the project's recovery copy", () => {
         cwd={cwd}
         relativePath={props.lease.target.relativePath}
         rootRelativePath={props.root === undefined ? props.lease.target.relativePath : props.root}
-        includeCommands={props.includeCommands}
         source={props.echo?.source ?? snapshot.draftSource}
         sourceSnapshot={props.echo ?? rendered.snapshot}
         fileRevision={snapshot.baselineRevision}
@@ -1458,8 +1451,7 @@ describe("retiring the project's recovery copy", () => {
     disk.set("shared/a.tex", { source: "Right.\n", revision: "s1" });
     denied.add("notes.sty");
     const selected = acquire(path);
-    // The workspace cannot read the package, so it cannot say it changes no include command.
-    await mount(_fixture, <Surface lease={selected} includeCommands="unknown" />);
+    await mount(_fixture, <Surface lease={selected} />);
     await settle(20);
     expect(visual.props?.source).toContain("\\input{a}");
     expect(visual.props?.source).not.toMatch(/Wrong\.|Right\./u);

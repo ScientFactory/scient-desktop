@@ -1,6 +1,8 @@
-import type { ScientLatexIncludeCommands } from "@t3tools/contracts";
-import { latexRedefinesIncludes } from "@scientfactory/scient-document/latex";
-import { latexArgumentTest, latexOpensConditional } from "./latexDocumentOwnCommands";
+import {
+  latexArgumentTest,
+  latexDocumentOwnNames,
+  latexOpensConditional,
+} from "./latexDocumentOwnCommands";
 import {
   assembleVisualProject,
   latexPathDirectory,
@@ -12,6 +14,7 @@ import {
 } from "./latexProjectVisual";
 import {
   latexDocumentBoundary,
+  latexFileName,
   latexLoopEnd,
   latexPreambleEnd,
   latexSpacesEnd,
@@ -42,10 +45,52 @@ export interface VisualProjectContext {
    * be read whole, or its preamble leaves text unread or closes a condition not seen open.
    */
   readonly changesIncludes: boolean;
+  /**
+   * TeX loads or reads a file Visual cannot know: its name is not literal, it could not be read
+   * whole, or a limit stopped the reading. What comes after it is not proved.
+   */
+  readonly uncertain: boolean;
 }
 
 const PACKAGE_LIMIT = 64;
 const LOADS = new Set(["usepackage", "RequirePackage", "LoadClass", "documentclass"]);
+// Commands that read a file where they stand.
+const INPUTS = new Set(["input", "@input", "@@input", "@iinput", "InputIfFileExists", "include"]);
+// A load or input inside a statement's arguments, such as a definition's body: TeX may run it.
+const INNER_LOAD =
+  /(?<!\\string\s*)\\(usepackage|RequirePackage|LoadClass|input|@input|@@input|@iinput|InputIfFileExists|include)(?![A-Za-z@])\s*(?:\[[^\]]*\]\s*)?(?:\{([^{}]*)\}|(\\jobname(?![A-Za-z@])[^\s{}\\%"]*))?/gu;
+// Commands that copy one command to another name: the command copied is not run.
+const COPIES = new Set(["NewCommandCopy", "RenewCommandCopy", "DeclareCommandCopy", "LetLtxMacro"]);
+// Commands whose arguments are a definition's body: text TeX runs only when it is called.
+const BODY_DEFINERS = new Set([
+  "newcommand",
+  "renewcommand",
+  "providecommand",
+  "DeclareRobustCommand",
+  "NewDocumentCommand",
+  "RenewDocumentCommand",
+  "ProvideDocumentCommand",
+  "DeclareDocumentCommand",
+  "NewExpandableDocumentCommand",
+  "RenewExpandableDocumentCommand",
+  "ProvideExpandableDocumentCommand",
+  "DeclareExpandableDocumentCommand",
+  "newrobustcmd",
+  "renewrobustcmd",
+  "providerobustcmd",
+  "newenvironment",
+  "renewenvironment",
+  "NewDocumentEnvironment",
+  "RenewDocumentEnvironment",
+  "ProvideDocumentEnvironment",
+  "DeclareDocumentEnvironment",
+  "csdef",
+  "csgdef",
+  "csedef",
+  "csxdef",
+  "@namedef",
+]);
+const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
 
 // How a class built on exam prints points, labels and answers; some take no argument.
 const EXAM_SETTINGS = [
@@ -187,6 +232,46 @@ function touchedNames(command: string, clean: string, at: number): string[] {
   ];
 }
 
+/**
+ * Where the body of a definition starting after `name` ends: `\\def\\name#1{…}`, a definer whose
+ * arguments are the body, or an expl3 `\\cs_set:Npn \\name #1 {…}`. Null for any other command.
+ */
+function bodyEnd(name: string, clean: string, after: number): number | null {
+  let at = after;
+  if (name === "cs" || /^[egx]?def$/u.test(name)) {
+    const head =
+      name === "cs"
+        ? stickyAt(
+            /_(?:new|g?set)(?:_protected)?(?:_nopar)?:[Nc]p?[nx]\s*(?:\\[A-Za-z_:@]+|\{[^{}]*\})[^{]*/uy,
+            clean,
+            at,
+          )
+        : stickyAt(/\s*\\(?:[A-Za-z@]+|[^\r\n])[^{]*/uy, clean, at);
+    if (!head) return null;
+    return groupEnd(clean, at + head[0].length, "{", "}");
+  }
+  if (!BODY_DEFINERS.has(name)) return null;
+  at += stickyAt(/\s*\*?/uy, clean, at)![0].length;
+  let end: number | null = null;
+  for (let groups = 0; groups < 10; groups++) {
+    const space = stickyAt(/\s*/uy, clean, at)![0].length;
+    const open = clean[at + space];
+    const close =
+      open === "{"
+        ? groupEnd(clean, at + space, "{", "}")
+        : open === "["
+          ? groupEnd(clean, at + space, "[", "]")
+          : groups === 0
+            ? (stickyAt(/\\[A-Za-z@]+/uy, clean, at + space)?.[0].length ?? -at - space - 1) +
+              at +
+              space
+            : null;
+    if (close === null || close < at) break;
+    at = end = close;
+  }
+  return end;
+}
+
 /** A statement that leaves a declared name unknown, read the way Visual's readers read it. */
 function unknownDeclaration(key: string): string {
   const name = key.slice(2);
@@ -234,11 +319,12 @@ function optionDeclaration(statement: string, certain: boolean): string {
 }
 
 /**
- * Read a load statement where it stands: the text to place after it, the declarations of the
- * files it loads. `names` is null when they are not literal; `certain` when the statement is made
- * outside every group and condition.
+ * Read a load or input statement where it stands: the text to place after it, the declarations
+ * of the files it reads. `names` is null when no name is written; `certain` when the statement
+ * is made outside every group, condition and definition; `body` when it stands in a definition's
+ * body, which the reading does not run: a name it cannot read there adds nothing.
  */
-type LoadAt = (command: string, names: string | null, certain: boolean) => string;
+type LoadAt = (command: string, names: string | null, certain: boolean, body?: boolean) => string;
 
 /**
  * The declarations of a package or class Visual can read, as preamble text: each made at the
@@ -254,8 +340,9 @@ export function readablePackageDeclarations(
 
 /**
  * Read `text` in order, a package's or the document's own (`own`: kept whole), noting what it
- * declares. Each package it loads is read at its load statement, so what it declares is known
- * to the statements after it. `project` is the project's own text.
+ * declares. Each file it loads or inputs is read at that statement, so what it declares is known
+ * to the statements after it. `project` is the project's own text. Text TeX only `maybe` reads
+ * declares nothing; what it changes still counts.
  */
 function readDeclarations(
   text: string,
@@ -263,6 +350,7 @@ function readDeclarations(
   own: boolean,
   project: () => string,
   load: LoadAt = () => "",
+  maybe = false,
 ): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
@@ -273,6 +361,8 @@ function readDeclarations(
   let depth = 0;
   let conditional = 0;
   let stop = clean.length;
+  // Definition bodies reach this far: a load in one runs only when the definition is called.
+  let bodies = 0;
   const examItself = /\\ProvidesClass\s*\{\s*exam\s*\}/u.test(clean);
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(clean)) && token.index < stop) {
@@ -286,6 +376,18 @@ function readDeclarations(
     }
     const name = token[1] ?? "";
     const after = token.index + token[0].length;
+    if (name === "string") {
+      // `\\string\\input` is the command's name as characters, not a command.
+      const next = stickyAt(/\\(?:[A-Za-z@]+|[^\r\n])|[^\\]/uy, clean, after);
+      if (next) tokens.lastIndex = next.index + next[0].length;
+      continue;
+    }
+    bodies = Math.max(bodies, bodyEnd(name, clean, after) ?? 0);
+    if (COPIES.has(name)) {
+      const copy = stickyAt(/(?:\s*\{?\s*\\(?:[A-Za-z@]+|[^\r\n])\s*\}?){2}/uy, clean, after);
+      if (copy) tokens.lastIndex = copy.index + copy[0].length;
+      continue;
+    }
     if (name === "newif") {
       // The flag it declares is not opened here; its name is read past spaces and comments.
       const flag = stickyAt(/\\([A-Za-z@]+)/uy, clean, latexSpacesEnd(text, after));
@@ -315,6 +417,33 @@ function readDeclarations(
       stop = Math.min(stop, after + lineEnd);
       continue;
     }
+    if (INPUTS.has(name)) {
+      // A file read here: a literal name is read in place; any other is not known.
+      const braced = stickyAt(/\s*\{([^{}]*)\}/uy, clean, after);
+      const bare = braced
+        ? null
+        : name === "input"
+          ? stickyAt(
+              /[ \t]+([^\s{}\\%"]+)(?=[\s{}]|$)|\s*(\\jobname(?![A-Za-z@])[^\s{}\\%"]*)/uy,
+              clean,
+              after,
+            )
+          : null;
+      const read = braced ?? bare;
+      const end = after + (read?.[0].length ?? 0);
+      tokens.lastIndex = Math.max(tokens.lastIndex, end);
+      const inserted = load(
+        name,
+        read?.[1] ?? read?.[2] ?? null,
+        !maybe && depth === 0 && conditional === 0,
+        token.index < bodies,
+      );
+      if (own) {
+        ownText += text.slice(cursor, end) + inserted;
+        cursor = end;
+      } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
+      continue;
+    }
     if (
       !PACKAGE_DECLARATIONS.has(name) &&
       !TOUCHES.has(name) &&
@@ -335,6 +464,9 @@ function readDeclarations(
     // An exam setting names no command: `\printanswers\fi` is two statements.
     if (defined && name !== "theoremstyle" && !EXAM_SETTINGS.includes(name))
       end += defined[0].length;
+    // `\\let\\name\\input` names the command it copies; it does not run it.
+    if (name === "let")
+      end += stickyAt(/\s*=?\s*(?:\\(?:[A-Za-z@]+|[^\r\n])|[^\s\\])?/uy, clean, end)![0].length;
     let groups = 0;
     for (;;) {
       const space = stickyAt(/\s*/uy, clean, end)![0].length;
@@ -353,10 +485,21 @@ function readDeclarations(
     const statement = clean.slice(token.index, end);
     // An exam setting such as `\printanswers` takes no argument.
     const certain =
-      depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
+      !maybe && depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
+    // Loads and inputs in its arguments, such as a definition's body, run only maybe.
+    if (!LOADS.has(name))
+      for (const inner of statement.slice(token[0].length).matchAll(INNER_LOAD)) {
+        const raw = inner[2] ?? inner[3];
+        if (raw === undefined) continue;
+        const inserted = load(inner[1]!, raw, false, true);
+        if (own) {
+          ownText += text.slice(cursor, end) + inserted;
+          cursor = end;
+        } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
+      }
     if (LOADS.has(name)) {
-      const names = /^\\[A-Za-z]+\s*(?:\[[^\]]*\]\s*)?\{([^{}\\]*)\}/u.exec(statement)?.[1] ?? null;
-      const inserted = load(name, names, certain);
+      const names = /^\\[A-Za-z]+\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/u.exec(statement)?.[1] ?? null;
+      const inserted = load(name, names, certain, token.index < bodies);
       if (own) {
         ownText += text.slice(cursor, end) + inserted;
         cursor = end;
@@ -437,16 +580,18 @@ function readDeclarations(
 }
 
 /**
- * The project context of an assembled document: what a subfile's main document declares, and
- * what local `.sty` and `.cls` files loaded by `\usepackage`, `\RequirePackage`, `\LoadClass` or
- * `\documentclass` declare, each read where it is loaded. The context only adds declarations;
- * the document's own text and every edit stay with the assembled document.
+ * The declarations of what TeX reads for a document, in its order: a subfile's main preamble,
+ * then each local class, package and file they input where it is loaded. A file TeX may read
+ * declares nothing, but its changes to earlier declarations hold. Only declarations are added.
  */
 export function visualProjectContext(
   root: string,
   document: VisualProjectDocument,
   files: ReadonlyMap<string, VisualProjectFile>,
-  options: Pick<VisualProjectAssemblyOptions, "absent" | "unreadable"> = {},
+  options: Pick<VisualProjectAssemblyOptions, "absent" | "unreadable"> & {
+    /** The document's files TeX may read; by default those its assembly read. */
+    readonly others?: readonly string[];
+  } = {},
 ): VisualProjectContext {
   const boundary = latexDocumentBoundary(document.source);
   if (!boundary)
@@ -457,6 +602,7 @@ export function visualProjectContext(
       absent: [],
       owned: [],
       changesIncludes: false,
+      uncertain: false,
     };
   const preambleEnd = latexPreambleEnd(document.source);
   const rootDirectory = latexPathDirectory(root);
@@ -466,20 +612,24 @@ export function visualProjectContext(
   const absent = new Set<string>();
   const owned = new Set<string>();
   let changesIncludes = false;
+  let uncertain = false;
   let projectText: string | undefined;
   const project = () => (projectText ??= latexProjectText(files));
   /**
    * The first candidate that exists; unknown candidates before it are read first. One there
-   * and not read whole is not read: a main document's preamble is then not known.
+   * and not read whole cannot be known: a main document's preamble is then not known either.
    */
-  const find = (candidates: readonly (string | null)[], main = false): string | null => {
+  const find = (
+    candidates: readonly (string | null)[],
+    main = false,
+  ): string | "unknown" | null => {
     for (const candidate of candidates) {
       if (candidate === null) continue;
-      if (files.has(candidate) && !files.get(candidate)!.truncated) return candidate;
-      if (files.has(candidate) || options.unreadable?.has(candidate)) {
+      if (options.unreadable?.has(candidate) || files.get(candidate)?.truncated) {
         changesIncludes ||= main;
-        return null;
+        return "unknown";
       }
+      if (files.has(candidate)) return candidate;
       if (!options.absent?.has(candidate)) {
         missing.add(candidate);
         return null;
@@ -504,7 +654,7 @@ export function visualProjectContext(
           ],
       true,
     );
-    if (main !== null && main !== root) {
+    if (main !== null && main !== "unknown" && main !== root) {
       paths.add(main);
       directories.push(latexPathDirectory(main));
       // The main preamble with the files it inputs, read as TeX reads it for this subfile.
@@ -528,43 +678,70 @@ export function visualProjectContext(
       ownPreamble = ownPreamble.slice(subfile.index + subfile[0].length);
     }
   }
-  // Local packages and classes are read where TeX finds them: in a directory it reads from.
+  // Local packages, classes and the files they input are read where TeX finds them: in a
+  // directory it reads from.
   const packages = new Set<string>();
-  // Names asked for, found or not: the class and every package name count.
+  // Names asked for, found or not: the class and every package and input name count.
   let asked = 0;
   // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
-  // counters. A package that changes one of them later invalidates it.
+  // counters. A file that changes one of them later invalidates it.
   const declared = new Set<string>();
+  /** A file TeX reads that Visual cannot know: nothing declared before it is proved. */
+  const unknown = () => {
+    uncertain = true;
+    return [...declared].map((key) => `${unknownDeclaration(key)}\n`).join("");
+  };
+  // TeX's `\\jobname` while it reads this document: the root's name.
+  const jobname = root
+    .split("/")
+    .at(-1)!
+    .replace(/\.tex$/u, "");
   const loadIn =
     (owner: boolean): LoadAt =>
-    (command, names, certain) => {
-      // A load Visual cannot name reads a package it cannot tell.
-      if (names === null) return "";
+    (command, names, certain, body = false) => {
+      // A name read from a parameter exists only in a body, as does one from a macro there.
+      if (names === null || names.includes("#")) return body || names !== null ? "" : unknown();
+      const input = INPUTS.has(command);
       const extension = /class/iu.test(command) ? ".cls" : ".sty";
+      const named = names.replace(/\\jobname(?![A-Za-z@])\s*/gu, jobname);
       let inserted = "";
-      for (const name of names.split(",").map((item) => item.trim())) {
+      for (const name of input
+        ? [latexFileName(named)]
+        : named.split(",").map((item) => item.trim())) {
         if (!name) continue;
-        if (!/^[^\\#$%{}]+$/u.test(name) || asked >= PACKAGE_LIMIT) continue;
+        if (/[\\$%{}]/u.test(name) && body) continue;
+        if (/[\\$%{}]/u.test(name) || asked >= PACKAGE_LIMIT) {
+          inserted += unknown();
+          continue;
+        }
         asked += 1;
+        // `\input` tries the name with `.tex` first unless it has an extension of its own.
+        const tried = !input
+          ? [name.endsWith(extension) ? name : `${name}${extension}`]
+          : TEXT_EXTENSION.test(name)
+            ? [name, `${name}.tex`]
+            : [`${name}.tex`, name];
         const path = find(
-          directories.map((base) =>
-            resolveLatexPath(base, name.endsWith(extension) ? name : `${name}${extension}`),
-          ),
+          directories.flatMap((base) => tried.map((item) => resolveLatexPath(base, item))),
         );
+        if (path === "unknown") {
+          inserted += unknown();
+          continue;
+        }
         if (path === null || packages.has(path)) continue;
         packages.add(path);
-        if (owner && certain) owned.add(path);
+        // A package TeX loads for certain may be saved with the document; a file it inputs not.
+        if (owner && certain && !input) owned.add(path);
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
-        // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`. One
-        // loaded only maybe declares nothing for certain.
-        const text = readDeclarations(
+        // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`.
+        inserted += readDeclarations(
           files.get(path)!.contents,
-          certain ? declared : new Set(declared),
+          declared,
           false,
           project,
-          loadIn(owner && certain),
+          loadIn(owner && certain && !input),
+          !certain,
         ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
-        if (certain) inserted += text;
         if (!inserted.endsWith("\n")) inserted += "\n";
       }
       return inserted;
@@ -572,14 +749,24 @@ export function visualProjectContext(
   const setupPreamble =
     (prefix ? `${readDeclarations(prefix, declared, true, project, loadIn(false))}\n` : "") +
     readDeclarations(ownPreamble, declared, true, project, loadIn(true));
+  // The document's files TeX may read but Visual does not show change what they change.
+  const shown = new Set(document.spans.flatMap((span) => (span.path === null ? [] : [span.path])));
+  let others = "";
+  for (const path of options.others ?? document.paths) {
+    const file = files.get(path);
+    if (path === root || shown.has(path) || packages.has(path) || !file || file.truncated) continue;
+    packages.add(path);
+    others += readDeclarations(file.contents, declared, false, project, loadIn(false), true);
+  }
   const own = new Set(document.paths);
   return {
-    setupSource: setupPreamble + document.source.slice(preambleEnd),
+    setupSource: setupPreamble + others + document.source.slice(preambleEnd),
     paths: [...paths, ...packages].filter((path) => !own.has(path)),
     missing: [...missing].filter((path) => !own.has(path)),
     absent: [...absent].filter((path) => !own.has(path)),
     owned: [...owned],
     changesIncludes,
+    uncertain,
   };
 }
 
@@ -588,74 +775,122 @@ export interface VisualProject {
   readonly context: VisualProjectContext;
 }
 
-export interface LatexProjectAssemblyOptions extends VisualProjectAssemblyOptions {
-  /**
-   * The workspace's answer: whether a TeX file of it changes an include command. Left out, the
-   * files given are the whole project.
-   */
-  readonly includeCommands?: ScientLatexIncludeCommands | undefined;
+// The include commands and the kernel's steps between them and the file TeX opens, `@` aside.
+const INCLUDE_COMMAND =
+  /^(?:i?input|include|subfile|subfileinclude|(?:sub)?import|(?:sub)?(?:input|include)from|InputIfFileExists|IfFileExists)$/u;
+// Patches and command hooks change a command without defining it. Read here until the shared
+// own-names reader reads them; delete with that change.
+const PATCHES =
+  /\\(?:x?(?:patch|preto|appto)cmd|robustify)\s*\*?\s*\{?\s*\\([A-Za-z@]+)|\\AddToHook(?:Next)?\s*\{\s*cmd\/([A-Za-z@]+)/gu;
+// Hooks on the files TeX reads and the kernel's file substitutions, with the file they name.
+const FILE_CHANGES =
+  /\\AddToHook(?:Next)?\s*\{\s*(?:file|include)\/[A-Za-z]+(?:\/([^{}]*))?\}|\\(?:un)?declare@file@substitution\s*\{([^{}]*)\}/gu;
+
+interface IncludeFacts {
+  /** It changes an include command, or hooks every file TeX reads. */
+  readonly changes: boolean;
+  /** Files a hook or a substitution names, as written and with `.tex`. */
+  readonly named: ReadonlySet<string>;
 }
 
-const redefining = new Map<string, boolean>();
-/** Whether `source` changes an include command, remembered for the texts last asked about. */
-function redefinesIncludes(source: string): boolean {
-  let known = redefining.get(source);
-  if (known === undefined) {
-    known = latexRedefinesIncludes(source);
-    if (redefining.size >= 512) redefining.delete(redefining.keys().next().value!);
-    redefining.set(source, known);
+const facts = new Map<string, IncludeFacts>();
+let factsSize = 0;
+// The texts remembered, in characters: past this the oldest are forgotten.
+const FACTS_SIZE = 8_000_000;
+
+/** What one file's text does to TeX's includes, wherever it stands, comments aside. */
+function includeFacts(text: string): IncludeFacts {
+  const known = facts.get(text);
+  if (known) return known;
+  const include = (name: string) => INCLUDE_COMMAND.test(name.replaceAll("@", ""));
+  const masked = maskLatexSource(text);
+  let changes = [...latexDocumentOwnNames(text)].some(include);
+  for (const patch of masked.matchAll(PATCHES)) changes ||= include((patch[1] ?? patch[2])!);
+  const named = new Set<string>();
+  for (const change of masked.matchAll(FILE_CHANGES)) {
+    const name = latexFileName(change[1] ?? change[2] ?? "");
+    if (!name) changes = true;
+    else {
+      named.add(name.split("/").at(-1)!);
+      if (!TEXT_EXTENSION.test(name)) named.add(`${name.split("/").at(-1)!}.tex`);
+    }
   }
-  return known;
+  const result = { changes, named };
+  facts.set(text, result);
+  factsSize += text.length;
+  for (const old of facts.keys()) {
+    if (factsSize <= FACTS_SIZE || old === text) break;
+    facts.delete(old);
+    factsSize -= old.length;
+  }
+  return result;
 }
 
-/**
- * Whether no TeX file of the project changes an include command: none on disk, as the workspace
- * answers, and none in the text read here, drafts included.
- */
-function includesPlain(
+/** What the files a reading read do to includes, together. */
+function readingFacts(
+  root: string,
+  project: VisualProject,
   files: ReadonlyMap<string, VisualProjectFile>,
-  includeCommands: ScientLatexIncludeCommands | undefined,
-): boolean {
-  if (includeCommands !== undefined && includeCommands !== "unchanged") return false;
-  for (const file of files.values())
-    if ((includeCommands === undefined && file.truncated) || redefinesIncludes(file.contents))
-      return false;
-  return true;
+): IncludeFacts {
+  let changes = false;
+  const named = new Set<string>();
+  for (const path of new Set([root, ...project.document.paths, ...project.context.paths])) {
+    const file = files.get(path);
+    if (!file) continue;
+    const read = includeFacts(file.contents);
+    changes ||= read.changes;
+    for (const name of read.named) named.add(name);
+  }
+  return { changes, named };
 }
 
 /**
- * Assemble a document with its project context. Includes are followed only in a plain project,
- * where no TeX file changes an include command and no file read closes a condition Visual did
- * not see open; otherwise every include stays in place, and the files the plain reading read are
- * still read, so the answer holds.
+ * Assemble a document with its context. Includes are followed only when every file TeX reads is
+ * known and none changes an include command, hooks every file or closes an unseen condition;
+ * otherwise all stay in place, keeping the plain reading's requests. A hooked file stays too.
  */
 export function assembleLatexProject(
   root: string,
   files: ReadonlyMap<string, VisualProjectFile>,
-  options: LatexProjectAssemblyOptions = {},
+  options: VisualProjectAssemblyOptions = {},
 ): VisualProject {
   const context = {
     ...(options.absent ? { absent: options.absent } : {}),
     ...(options.unreadable ? { unreadable: options.unreadable } : {}),
   };
-  const read = (locked: boolean): VisualProject => {
-    const document = assembleVisualProject(root, files, { ...options, locked });
-    return { document, context: visualProjectContext(root, document, files, context) };
-  };
-  if (!includesPlain(files, options.includeCommands)) {
-    const locked = read(true);
+  const read = (locked: boolean, held: ReadonlySet<string>, others?: readonly string[]) => {
+    const document = assembleVisualProject(root, files, {
+      ...options,
+      locked,
+      ...(held.size ? { held } : {}),
+    });
     return {
-      document: { ...locked.document, incomplete: true, changesIncludes: true },
-      context: locked.context,
+      document,
+      context: visualProjectContext(root, document, files, {
+        ...context,
+        ...(others ? { others } : {}),
+      }),
     };
+  };
+  let held: ReadonlySet<string> = new Set();
+  let plain = read(false, held);
+  let found = readingFacts(root, plain, files);
+  while ([...found.named].some((name) => !held.has(name))) {
+    held = new Set([...held, ...found.named]);
+    plain = read(false, held);
+    found = readingFacts(root, plain, files);
   }
-  const plain = read(false);
-  const changed = plain.document.changesIncludes || plain.context.changesIncludes;
-  if (!changed) return plain;
-  // A condition closed that Visual did not see open, or a subfile's main preamble not known: no
-  // include is proved. What the plain reading asks for and read stays so, so the answer holds.
-  const locked = read(true);
+  if (
+    !found.changes &&
+    !plain.document.changesIncludes &&
+    !plain.context.changesIncludes &&
+    !plain.context.uncertain &&
+    plain.document.missing.length === 0 &&
+    plain.context.missing.length === 0
+  )
+    return plain;
   const wasRead = (paths: readonly string[]) => paths.filter((path) => files.has(path));
+  const locked = read(true, held, wasRead(plain.document.paths));
   const paths = new Set([...locked.document.paths, ...wasRead(plain.document.paths)]);
   return {
     document: {

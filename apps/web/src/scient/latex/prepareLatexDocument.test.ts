@@ -449,10 +449,7 @@ describe("document preparation without a mounted Visual editor", () => {
     });
     const chapter = await h.open("a.tex");
     chapter.change("New.\n", chapter.getSnapshot().editVersion);
-    const result = await prepareLatexDocument(target, {
-      ...h.options,
-      includeCommands: "unchanged",
-    });
+    const result = await prepareLatexDocument(target, h.options);
     expect(result.ok).toBe(true);
     expect(h.writes).toEqual(["a.tex"]);
     if (result.ok) expect(result.revisions.has("notes.sty")).toBe(true);
