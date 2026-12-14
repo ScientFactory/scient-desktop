@@ -227,13 +227,6 @@ export const ScientLatexResolutionIncompleteReason = Schema.Literals([
 export type ScientLatexResolutionIncompleteReason =
   typeof ScientLatexResolutionIncompleteReason.Type;
 
-/**
- * Whether a TeX file of the workspace redefines, patches or lets an include command, wherever
- * it stands: "unknown" when the scan could not read every one whole.
- */
-export const ScientLatexIncludeCommands = Schema.Literals(["unchanged", "changed", "unknown"]);
-export type ScientLatexIncludeCommands = typeof ScientLatexIncludeCommands.Type;
-
 const ScientLatexResolutionShared = {
   sourceRelativePath: PathString,
   candidates: Schema.Array(ScientLatexRootCandidate).check(Schema.isMaxLength(64)),
@@ -244,7 +237,6 @@ const ScientLatexResolutionShared = {
   incompleteReasons: Schema.Array(ScientLatexResolutionIncompleteReason).check(
     Schema.isMaxLength(8),
   ),
-  includeCommands: Schema.optional(ScientLatexIncludeCommands),
 } as const;
 
 export const ScientLatexResolveRequest = Schema.Struct({

@@ -325,36 +325,6 @@ describe("resolveLatexDocument", () => {
     });
   });
 
-  it("says whether any TeX file of the workspace changes an include command", async () => {
-    const answer = async (files: Readonly<Record<string, string>>) =>
-      (
-        await resolveLatexDocument({
-          workspaceRoot: await workspace({
-            "main.tex":
-              "\\documentclass{article}\n\\begin{document}\n\\input{a}\n\\end{document}\n",
-            "a.tex": "A.\n",
-            ...files,
-          }),
-          sourceRelativePath: "a.tex",
-        })
-      ).includeCommands;
-    expect(await answer({})).toBe("unchanged");
-    // Wherever it stands: a package, a class part, a file no document loads, a definition body.
-    for (const changed of [
-      { "notes.sty": "\\renewcommand{\\input}[1]{}\n" },
-      { "styles/notes.def": "\\newcommand{\\setup}{\\let\\include\\relax}\n" },
-      { "unused/old.tex": "\\renewcommand{\\input}[1]{}\n" },
-    ])
-      expect(await answer(changed)).toBe("changed");
-    for (const plain of [
-      { "notes.sty": "% \\renewcommand{\\input}[1]{}\n\\let\\oldinput\\input\n" },
-      { "notes.cls": "\\def\\input@path{{chapters/}}\n" },
-    ])
-      expect(await answer(plain)).toBe("unchanged");
-    // A package too large to read whole leaves it unknown.
-    expect(await answer({ "big.sty": `%${"x".repeat(1_100_000)}\n` })).toBe("unknown");
-  });
-
   it("resolves a chapter read by a bare \\input to the document that reads it", async () => {
     // The review's lab manual probe: other documents in the project are not offered.
     const root = await workspace({

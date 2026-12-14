@@ -80,10 +80,7 @@ Scient never picks one because it happened to build most recently. Dynamic
 includes and scan limits make inference incomplete and therefore cannot
 authorize an inferred root. The result carries a content-derived index
 generation and incompleteness reasons so stale asynchronous resolutions cannot
-silently replace a later context. It also says whether any TeX-family file of the
-workspace changes an include command (`includeCommands`: `unchanged`, `changed` or
-`unknown` past a read failure or bound); Visual follows includes only on
-`unchanged`.
+silently replace a later context.
 
 The opened source remains the editor and save owner. Build watching,
 coalescing, status, cancellation, generated-PDF identity, and rebuilds are all
