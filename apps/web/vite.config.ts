@@ -33,6 +33,7 @@ import { browserProvider } from "./src/testUtils/browserLifecycleDiagnostics";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — opt-in CI-like CPU throttle for local browser runs.
 import { applyCpuThrottle } from "./test/scientCpuThrottle";
+import { composeText } from "./test/scientIme";
 // SCIENT-FORK:END
 
 const repoEnv = loadRepoEnv();
@@ -226,6 +227,9 @@ const browserTestProject = {
         },
         // SCIENT-FORK:START — SCIENT_TEST_CPU_THROTTLE (test/scientCpuThrottle.ts).
         applyCpuThrottle,
+        // SCIENT-FORK:END
+        // SCIENT-FORK:START — input method composition (test/scientIme.ts).
+        composeText,
         // SCIENT-FORK:END
         // SCIENT-FORK:START — userEvent advances fake timers while an action waits for its
         // target; this wheel leaves the test's clock where the test put it.

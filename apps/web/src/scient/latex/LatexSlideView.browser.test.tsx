@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { commands, page } from "vitest/browser";
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
@@ -16,8 +16,6 @@ import "./scient-latex.css";
 import { userEvent } from "vitest/browser";
 
 let source = "";
-// Accepted saves: a test can wait for the save of each key before the next.
-let saves = 0;
 // Each mount gets its own draft: a refused edit keeps a recovery copy of the writing.
 let mounts = 0;
 let draftKey = "beamer-slides-review";
@@ -52,7 +50,6 @@ async function mount(_fixture: _Fixture, input: string) {
         onEdit={(request) => {
           const result = owner.edit(request);
           if (result.accepted) {
-            saves++;
             source = result.snapshot.source;
             setText(source);
           }
@@ -467,20 +464,27 @@ it("keeps both wrappers when what stands between them is deleted", async () => {
 /** A step of keys: one burst, or with each key's save written before the next key. */
 type Speed = "burst" | "saves";
 const SAVE = "save";
+/** A step that pastes `text` as plain text from another app. */
+const PASTE = (text: string) => `paste:${text}`;
 
-/** Presses `steps`; `SAVE` waits for the last change's save, at either speed. */
-async function pressKeys(editor: Editor, steps: readonly string[], speed: Speed) {
+/** Presses `steps`; `SAVE` waits for the last change's own save, at either speed. */
+async function pressKeys(editor: Editor, steps: readonly string[], speed: Speed = "burst") {
   let burst = "";
   const settle = async () => {
     if (!burst) return;
-    const before = editor.state.doc;
-    const count = saves;
+    const [before, saved] = [editor.state.doc, source];
     await userEvent.keyboard(burst);
     burst = "";
+    // Its save is written once the source holds it.
     if (!editor.state.doc.eq(before))
-      await expect.poll(() => saves, { timeout: 5000 }).toBeGreaterThan(count);
+      await expect.poll(() => source, { timeout: 5000 }).not.toBe(saved);
   };
   for (const step of steps) {
+    if (step.startsWith("paste:")) {
+      await settle();
+      pastePlain(editor, step.slice("paste:".length));
+      continue;
+    }
     if (step !== SAVE) burst += step;
     if (step === SAVE || speed === "saves") await settle();
   }
@@ -489,7 +493,9 @@ async function pressKeys(editor: Editor, steps: readonly string[], speed: Speed)
 
 // Re-check R17 as written, and the rule: typing that replaced a wrapper's text stays in it,
 // emptied by the same typing too, until the caret moves, at any typing speed.
-it.each(["burst", "saves"] as const)(
+// A save forced between these keys passed before the fix too: the table's saved Backspace is
+// the case that tells them apart.
+it.each(["burst"] as const)(
   "keeps typing in a wrapper whose replacement text was deleted again (%s)",
   async (speed) => {
     for (const wrapper of ["\\colorbox{red}", "\\textcolor{red}", "\\only<2>", "\\alert"]) {
@@ -505,79 +511,69 @@ it.each(["burst", "saves"] as const)(
   },
 );
 
-// Re-check R25-R28: a wrapper is a place, and stays one while it is empty. Typing over a
-// selection is that selection deleted, then the key typed.
+// Re-check R25-R28 and R40: a wrapper is a place, and stays one while it is empty. Typing or
+// pasting over a selection is that selection deleted, then the text entered. The fixtures
+// space their text as authors do, and every case compares the whole source.
 const TABLE_WRAPPERS = [
   "\\colorbox{red}",
+  "\\colorbox {red}  ",
   "\\textcolor{red}",
   "\\only<+->",
   "\\uncover<+->",
   "\\alert",
 ];
 const TABLE_PLACES = {
-  inline: (wrapper: string) => `A ${wrapper}{AX} tail`,
-  first: (wrapper: string) => `A ${wrapper}{AX}${wrapper}{YB} tail`,
-  second: (wrapper: string) => `A ${wrapper}{YB}${wrapper}{AX} tail`,
-  alone: (wrapper: string) => `First\n\n${wrapper}{AX}\n\nLast`,
+  inline: (wrapper: string) => `A  ${wrapper}{AX}   tail`,
+  first: (wrapper: string) => `A ${wrapper}{AX}${wrapper}{YB}  tail`,
+  second: (wrapper: string) => `A ${wrapper}{YB}${wrapper}{AX}  tail`,
+  alone: (wrapper: string) => `First\n\n${wrapper}{AX}\n\n\nLast`,
 };
-/** Each action: what it selects around `AX`, its keys, and the target's saved replacement. */
+type Place = keyof typeof TABLE_PLACES;
+const TABLE_CASES = TABLE_WRAPPERS.flatMap((wrapper) =>
+  Object.keys(TABLE_PLACES).map((place) => [wrapper, place as Place] as const),
+);
+/** Each action: what it selects around `AX`, its steps, and the target's saved replacement. */
 const TABLE_ACTIONS = {
-  "type over all": { from: 0, to: 2, keys: ["Z"], saved: (w: string) => `${w}{Z}` },
-  "Backspace then type": {
-    from: 0,
-    to: 2,
-    keys: ["{Backspace}", "Z"],
-    saved: (w: string) => `${w}{Z}`,
-  },
-  "Backspace, pause, type": {
-    from: 0,
-    to: 2,
+  "type over all": { keys: ["Z"], saved: (w: string) => `${w}{Z}` },
+  "paste over all": { keys: [PASTE("Z")], saved: (w: string) => `${w}{Z}` },
+  "Backspace then type": { keys: ["{Backspace}", "Z"], saved: (w: string) => `${w}{Z}` },
+  "Backspace then paste": { keys: ["{Backspace}", PASTE("Z")], saved: (w: string) => `${w}{Z}` },
+  "Backspace saved, then type": {
     keys: ["{Backspace}", SAVE, "Z"],
     saved: (w: string) => `${w}{Z}`,
   },
-  "Backspace then move away": {
-    from: 0,
-    to: 2,
-    keys: ["{Backspace}", "{ArrowRight}"],
-    // Alone in its paragraph, removing it would leave an empty paragraph: the command stays.
-    saved: (w: string, place: string) => (place === "alone" ? `${w}{}` : ""),
-  },
+  // Alone in its paragraph too, exactly its command goes; the paragraph gaps stay.
+  "Backspace then move away": { keys: ["{Backspace}", "{ArrowRight}"], saved: () => "" },
 } as const;
 
-it.each(
-  TABLE_WRAPPERS.flatMap((wrapper) =>
-    Object.keys(TABLE_PLACES).flatMap((place) =>
-      (["burst", "saves"] as const).map((speed) => [wrapper, place, speed] as const),
-    ),
-  ),
-)("keeps %s %s a place while it is empty (%s)", async (wrapper, place, speed) => {
+it.each(TABLE_CASES)("keeps %s %s a place while it is empty", async (wrapper, place) => {
   for (const [name, action] of Object.entries(TABLE_ACTIONS)) {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    const input = overlayDeck(TABLE_PLACES[place as keyof typeof TABLE_PLACES](wrapper));
+    const input = overlayDeck(TABLE_PLACES[place](wrapper));
     const editor = await mount(_fixture, input);
-    const word = textRange(editor, "AX");
-    await select(editor, { from: word.from + action.from, to: word.from + action.to });
-    await pressKeys(editor, action.keys, speed);
+    await select(editor, textRange(editor, "AX"));
+    await pressKeys(editor, action.keys);
     await expect
       .poll(() => source, { message: name })
-      .toBe(input.replace(`${wrapper}{AX}`, action.saved(wrapper, place)));
+      .toBe(input.replace(`${wrapper}{AX}`, action.saved(wrapper)));
   }
 });
 
-// Typing over a selection that crosses one edge of a wrapper: the wrapper keeps the rest of its
-// text, and the key goes where it goes after Backspace on that selection.
-it.each(
-  TABLE_WRAPPERS.flatMap((wrapper) =>
-    Object.keys(TABLE_PLACES).flatMap((place) =>
-      (["burst", "saves"] as const).map((speed) => [wrapper, place, speed] as const),
-    ),
-  ),
-)("types over a selection across an edge of %s %s (%s)", async (wrapper, place, speed) => {
-  const input = overlayDeck(TABLE_PLACES[place as keyof typeof TABLE_PLACES](wrapper));
-  for (const edge of ["left", "right"] as const) {
-    const saved: string[] = [];
-    for (const keys of [["Z"], ["{Backspace}", "Z"]]) {
+/** The whole saved body after `Z` replaced one letter outside the wrapper and one inside. */
+const EDGE_SAVED: Record<Place, Record<"left" | "right", (w: string) => string>> = {
+  inline: { left: (w) => `AZ${w}{X}   tail`, right: (w) => `A  ${w}{A}Ztail` },
+  first: { left: (w) => `AZ${w}{X}${w}{YB}  tail`, right: (w) => `A ${w}{A}Z${w}{B}  tail` },
+  second: { left: (w) => `A ${w}{Y}Z${w}{X}  tail`, right: (w) => `A ${w}{YB}${w}{A}Ztail` },
+  alone: { left: (w) => `FirsZ${w}{X}\n\n\nLast`, right: (w) => `First\n\n${w}{A}Zast` },
+};
+
+// Typing or pasting over a selection that crosses one edge of a wrapper: the wrapper keeps the
+// rest of its text, and the text goes where it goes after Backspace on that selection.
+it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wrapper, place) => {
+  const input = overlayDeck(TABLE_PLACES[place](wrapper));
+  for (const edge of ["left", "right"] as const)
+    for (const keys of [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]) {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       const editor = await mount(_fixture, input);
@@ -590,16 +586,25 @@ it.each(
           ? { from: word.from - outside, to: word.from + 1 }
           : { from: word.from + 1, to: word.to + outside },
       );
-      await pressKeys(editor, keys, speed);
-      const kept = `${wrapper}{${edge === "left" ? "X" : "A"}}`;
+      await pressKeys(editor, keys);
       await expect
-        .poll(() => source.includes(kept) && source.includes("Z"), { message: edge })
-        .toBe(true);
-      saved.push(source);
+        .poll(() => source, { message: `${edge} ${keys.join("")}` })
+        .toBe(overlayDeck(EDGE_SAVED[place][edge](wrapper)));
     }
-    expect(saved[0], edge).toBe(saved[1]);
-    expect(saved[0], edge).not.toBe(input);
-  }
+});
+
+// Re-check R31, the list writer's: an item's overlay stays when a wrapper in it is retyped.
+// It fails until that writer's fix lands, then this marker must go.
+it.fails("keeps an item's overlay when a wrapper in it is retyped", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = overlayDeck(
+    "\\begin{itemize}\n\\item<2->[Name] A \\only<+->{AX} tail\n\\end{itemize}",
+  );
+  const editor = await mount(_fixture, input);
+  await select(editor, textRange(editor, "AX"));
+  await pressKeys(editor, ["{Backspace}", "Z"]);
+  await expect.poll(() => source).toBe(input.replace("{AX}", "{Z}"));
 });
 
 // Re-check R25 and R27 as written.
@@ -660,13 +665,18 @@ it("types over a selection across a wrapper's right edge where Backspace leaves 
   }
 });
 
-// A word deletion or a cut that empties a wrapper leaves its piece as Backspace does.
+// The word deletion key of the platform the test runs on: Option on macOS, Control elsewhere.
+const WORD_KEY = /Mac/u.test(navigator.platform) ? "Alt" : "Control";
+
+// A word deletion, either way, or a cut that empties a wrapper leaves its piece as Backspace
+// does. The deletion is known by what it does, so each platform's own key is pressed.
 it.each(["burst", "saves"] as const)(
   "keeps a wrapper a word deletion or a cut emptied (%s)",
   async (speed) => {
     for (const wrapper of ["\\colorbox{red}", "\\only<+->"])
       for (const [name, keys] of [
-        ["word", "{Alt>}{Backspace}{/Alt}"],
+        ["word", `{${WORD_KEY}>}{Backspace}{/${WORD_KEY}}`],
+        ["word forward", `{${WORD_KEY}>}{Delete}{/${WORD_KEY}}`],
         ["cut", "{ControlOrMeta>}x{/ControlOrMeta}"],
       ] as const) {
         await using _fixture = _createFixture();
@@ -674,7 +684,7 @@ it.each(["burst", "saves"] as const)(
         const input = overlayDeck(`A ${wrapper}{AX} tail`);
         const editor = await mount(_fixture, input);
         const word = textRange(editor, "AX");
-        await select(editor, name === "word" ? word.to : word);
+        await select(editor, name === "cut" ? word : name === "word" ? word.to : word.from);
         await pressKeys(editor, [keys, "Z"], speed);
         await expect
           .poll(() => source, { message: wrapper + name })
@@ -759,6 +769,232 @@ it("saves text typed between two wrappers outside both", async () => {
     await expect
       .poll(() => source, { message: first + second + JSON.stringify(typed) })
       .toBe(input.replace("{AX}", `{AX}${typed}`));
+  }
+});
+
+const article = (body: string) =>
+  `\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n${body}\n\\end{document}\n`;
+
+/** Pastes plain text from another app at the selection. */
+function pastePlain(editor: Editor, text: string) {
+  const data = new DataTransfer();
+  data.setData("text/plain", text);
+  editor.view.dom.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+  );
+}
+
+/** Each way text enters over the selection: a key, an input method and a plain paste. */
+const ENTRIES = {
+  key: { text: "W", enter: () => userEvent.keyboard("W") },
+  composition: { text: "漢", enter: () => commands.composeText(["k", "漢"], "漢") },
+  paste: { text: "Word", enter: (editor: Editor) => pastePlain(editor, "Word") },
+} as const;
+
+const EDGE_SOURCES = [
+  overlayDeck("Before \\colorbox{red}{High} after"),
+  overlayDeck("Before \\only<+->{High} after"),
+  article("Before \\colorbox{red}{High} after"),
+];
+
+// Re-check R32 and R36 as written: text entered over a selection across a wrapper's right edge
+// lands where Backspace then the same text puts it, in a frame as in an article.
+it("enters text over a selection across a wrapper's edge where Backspace leaves it", async () => {
+  for (const input of EDGE_SOURCES)
+    for (const [name, entry] of Object.entries(ENTRIES)) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const editor = await mount(_fixture, input);
+      const word = textRange(editor, "h a");
+      await select(editor, { from: word.from, to: word.from + 2 });
+      await entry.enter(editor);
+      await expect
+        .poll(() => source, { message: name + input })
+        .toBe(input.replace(/\{High\} after/u, `{Hig}${entry.text}after`));
+    }
+});
+
+// Re-check R36 as written: in a wrapper emptied by Backspace, text entered goes in it.
+it("enters text into a wrapper Backspace emptied", async () => {
+  for (const input of EDGE_SOURCES)
+    for (const [name, entry] of Object.entries(ENTRIES)) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const editor = await mount(_fixture, input);
+      await select(editor, textRange(editor, "High"));
+      await userEvent.keyboard("{Backspace}");
+      await entry.enter(editor);
+      await expect
+        .poll(() => source, { message: name + input })
+        .toBe(input.replace("{High}", `{${entry.text}}`));
+    }
+});
+
+// Re-check R33 as written: an edit across wrappers deletes each wrapper's selected letters
+// where they stand. Spacing, line breaks and comments outside them keep their bytes.
+it("deletes only the selected letters of each wrapper an edit crosses", async () => {
+  for (const [body, selected, keys, saved] of [
+    ["\\only<+->{A   aX}\\only<+->{YB   b}", "XY", "W", "\\only<+->{A   a}W\\only<+->{B   b}"],
+    [
+      "\\only<+->{A\n  aX}\\only<+->{YB\n b}",
+      "XY",
+      "{Backspace}",
+      "\\only<+->{A\n  a}\\only<+->{B\n b}",
+    ],
+    [
+      "\\colorbox {red}  {AX}\\colorbox {red}  {YB}",
+      "XY",
+      "W",
+      "\\colorbox {red}  {A}W\\colorbox {red}  {B}",
+    ],
+    ["\\only<+->{A% keep\naX} after", "X ", "W", "\\only<+->{A% keep\na}Wafter"],
+    [
+      "\\only<+->{AX}\n% keep\n\\only<+->{YB}",
+      "X Y",
+      "{Backspace}",
+      "\\only<+->{A}% keep\n\\only<+->{B}",
+    ],
+    ["\\only{AX}<+->\\only{YB}<+->", "XY", "{Backspace}", "\\only{A}<+->\\only{B}<+->"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(body);
+    const editor = await mount(_fixture, input);
+    await select(editor, textRange(editor, selected));
+    await userEvent.keyboard(keys);
+    await expect.poll(() => source, { message: body }).toBe(overlayDeck(saved));
+    // What the editor shows is what was saved: a refused edit does not stay on screen.
+    const shown = editor.state.doc.textContent;
+    expect(shown, body).not.toContain(selected.trim());
+  }
+});
+
+// Re-check R37 as written: a wrapper emptied inside another stays a place, then goes alone.
+it("keeps a wrapper emptied inside another, then removes only its command", async () => {
+  for (const [input, typed, left] of [
+    [
+      overlayDeck("A \\only<2>{one \\colorbox{red}{AX} two} end"),
+      "A \\only<2>{one \\colorbox{red}{Z} two} end",
+      "A \\only<2>{one  two} end",
+    ],
+    [overlayDeck("A \\only<2>{\\alert{AX}} end"), "A \\only<2>{\\alert{Z}} end", "A  end"],
+    [
+      article("A \\textcolor{red}{a \\colorbox{blue}{AX} b} end"),
+      "A \\textcolor{red}{a \\colorbox{blue}{Z} b} end",
+      "A \\textcolor{red}{a  b} end",
+    ],
+  ] as const)
+    for (const [keys, saved] of [
+      [["{Backspace}", "Z"], typed],
+      [["{Backspace}", "{ArrowRight}"], left],
+    ] as const) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const editor = await mount(_fixture, input);
+      await select(editor, textRange(editor, "AX"));
+      for (const key of keys) await userEvent.keyboard(key);
+      await expect
+        .poll(() => source, { message: keys.join("") })
+        .toBe(input.replace(/A \\[^\n]* end/u, saved));
+    }
+});
+
+// Re-check R38 as written: an emptied wrapper alone in its paragraph goes when the caret
+// leaves it, and one empty in the file goes with Backspace, in a frame as in an article.
+it("removes an empty wrapper alone in its paragraph, leaving the paragraph gaps", async () => {
+  for (const [make, wrapper] of [
+    [overlayDeck, "\\only<2>"],
+    [overlayDeck, "\\colorbox{red}"],
+    [article, "\\colorbox{red}"],
+  ] as const) {
+    {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const input = make(`First\n\n${wrapper}{High}\n\nLast`);
+      const editor = await mount(_fixture, input);
+      await select(editor, textRange(editor, "High"));
+      await userEvent.keyboard("{Backspace}");
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.poll(() => source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
+    }
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = make(`First\n\n${wrapper}{}\n\nLast`);
+    const editor = await mount(_fixture, input);
+    await select(editor, textRange(editor, "\uFFFC").to);
+    await userEvent.keyboard("{Backspace}");
+    expect(editor.state.selection.toJSON().type, wrapper).toBe("node");
+    await userEvent.keyboard("{Backspace}");
+    await expect.poll(() => source, { message: wrapper }).toBe(make("First\n\n\n\nLast"));
+  }
+});
+
+// Re-check R39 as written: the removal on blur is undone with the edit that emptied it.
+it("undoes an emptied wrapper's removal on blur with the deletion", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = overlayDeck("Before \\only<2>{High} after");
+  const editor = await mount(_fixture, input);
+  await select(editor, textRange(editor, "High"));
+  await userEvent.keyboard("{Backspace}");
+  await expect.poll(() => source).toBe(overlayDeck("Before \\only<2>{} after"));
+  // Undo groups by the time between edits: the blur comes 840 ms later, past its delay.
+  vi.setSystemTime(Date.now() + 840);
+  try {
+    editor.view.dom.blur();
+    await expect.poll(() => source).toBe(overlayDeck("Before  after"));
+    await select(editor, textRange(editor, "after").to);
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await expect.poll(() => source).toBe(input);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// Re-check R35 as written: a field writes the bytes it proved once. Deleting a coloured word
+// between runs of spaces leaves both runs.
+it("keeps both runs of spaces around a word deleted in a field", async () => {
+  const body = "Here   \\textcolor{red}{AX}   tail";
+  for (const [input, open] of [
+    [
+      article(`Before\\footnote{${body}} after.`),
+      async () => {
+        // What Insert › Footnote asks a note: open its text field.
+        document
+          .querySelector("[data-prose-command]")!
+          .dispatchEvent(new Event("scient-latex-edit-footnote-text"));
+      },
+    ],
+    [
+      article(`\\begin{tabular}{l}\n${body}\n\\end{tabular}`),
+      async () => {
+        await userEvent.click(page.elementLocator(document.querySelector("[data-table-cell]")!));
+      },
+    ],
+    [
+      article(`\\begin{figure}\\includegraphics{f}\\caption{${body}}\\end{figure}`).replace(
+        "\\usepackage{xcolor}",
+        "\\usepackage{xcolor}\n\\usepackage{graphicx}",
+      ),
+      async () => {
+        await userEvent.click(page.getByRole("textbox", { name: "Figure caption" }));
+      },
+    ],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const editor = await mount(_fixture, input);
+    await open();
+    await expect
+      .poll(() => document.activeElement?.closest(".ProseMirror") !== editor.view.dom)
+      .toBe(true);
+    const field = (
+      document.activeElement!.closest(".ProseMirror") as HTMLElement & { editor: Editor }
+    ).editor;
+    field.chain().focus().setTextSelection(textRange(field, "AX")).run();
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.poll(() => source, { message: input }).toBe(input.replace(body, "Here      tail"));
   }
 });
 
