@@ -223,6 +223,7 @@ export function LatexTitleView({
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document title"
+          prose
           placeholder={placeholder}
           rows={1}
           disabled={!editable}
@@ -244,6 +245,7 @@ export function LatexTitleView({
             key={index}
             // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field like "Document author"; latexVisualObjectSourceRange.ts reads its index
             aria-label={`Document ${entry.name}`}
+            prose
             data-front-matter={entry.name}
             data-front-matter-index={entry.index}
             placeholder={entry.name === "title" ? placeholder : undefined}
@@ -294,6 +296,7 @@ export function LatexTitleView({
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document author"
+          prose
           rows={1}
           disabled={!editable}
           commitOn="blur"
@@ -306,6 +309,7 @@ export function LatexTitleView({
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document date"
+          prose
           rows={1}
           disabled={!editable}
           commitOn="blur"

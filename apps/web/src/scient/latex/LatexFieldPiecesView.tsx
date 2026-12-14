@@ -18,6 +18,8 @@ type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & 
   onRemoveEmpty?: ComponentProps<typeof LatexTextField>["onRemoveEmpty"] | undefined;
   /** Shift+Enter types a line break, which the declaration writes as `\\`. */
   breaks?: boolean | undefined;
+  /** Prose, where a typed `'` is the apostrophe TeX prints for it. */
+  prose?: boolean;
 };
 
 /**

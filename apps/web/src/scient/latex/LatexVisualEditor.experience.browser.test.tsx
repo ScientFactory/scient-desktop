@@ -341,6 +341,30 @@ it.each([
 );
 
 it.each([
+  ["a definition in the body", "", "\\renewcommand*{\\labelenumi}{Q}\n", '"\\\\labelenumi "'],
+  [
+    "a setting in a group",
+    "\\usepackage{enumitem}\n",
+    "{\\setlist[enumerate,1]{label=Q}\n",
+    '"\\\\labelenumi "',
+  ],
+  [
+    "a plain setting in the body",
+    "\\usepackage{enumitem}\n",
+    "\\setlist[enumerate,1]{label=(\\alph*)}\n",
+    'counter(list-item, lower-alpha) ") "',
+  ],
+])("%s before the list reaches its drawn label", async (_case, preamble, lead, marker) => {
+  await using stack = new AsyncDisposableStack();
+  const list = "\\begin{enumerate}\n\\item One\n\\end{enumerate}";
+  const { container } = await mount(
+    stack,
+    doc(`${lead}${list}${lead.startsWith("{") ? "}" : ""}`, preamble),
+  );
+  await vi.waitFor(() => expect(markers(container)).toEqual([expect.stringContaining(marker)]));
+});
+
+it.each([
   ["English", "Independent variable", "The one the study sets.", ""],
   [
     "Hebrew",
@@ -613,3 +637,151 @@ it.each([
     await vi.waitFor(() => expect(latest).toBe(saved));
   },
 );
+
+const prose = (body: string, preamble = "") =>
+  `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+
+it.each([
+  ["a paragraph", "It is done."],
+  ["a heading", "\\section{It is done}"],
+  ["a list item", "\\begin{itemize}\n\\item It is done.\n\\end{itemize}"],
+])("an apostrophe typed in %s is written as ' and shown as ’", async (_case, body) => {
+  await using stack = new AsyncDisposableStack();
+  const original = prose(body);
+  const { editor } = await mount(stack, original);
+  caretAfter(editor, "It is ");
+  await userEvent.keyboard("don't ");
+  const typed = original.replace("It is ", "It is don't ");
+  await vi.waitFor(() => expect(latest).toBe(typed));
+  expect(editor.state.doc.textContent).toContain("don’t");
+  caretAfter(editor, "done");
+  await userEvent.keyboard("!");
+  await vi.waitFor(() => expect(latest).toBe(typed.replace("done", "done!")));
+  // The same undo steps as any typing: the letter, then the word with its apostrophe.
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await vi.waitFor(() => expect(latest).toBe(typed));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await vi.waitFor(() => expect(latest).toBe(original));
+});
+
+it("a fresh open of a written apostrophe shows it as ’", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await mount(stack, prose("It is don't done."));
+  expect(editor.state.doc.textContent).toBe("It is don’t done.");
+});
+
+it("pasted and composed apostrophes in prose are written as '", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = prose("It is done.");
+  const { editor } = await mount(stack, original);
+  caretAfter(editor, "It is ");
+  editor.view.pasteText("don't ");
+  await vi.waitFor(() => expect(latest).toBe(original.replace("It is ", "It is don't ")));
+  caretAfter(editor, "done");
+  // The text a composition commits, as the editor reads it when the composition ends.
+  editor.view.dispatch(editor.state.tr.insertText("'s").setMeta("composition", 7));
+  await vi.waitFor(() => expect(latest).toBe(original.replace("It is done", "It is don't done's")));
+  expect(editor.state.doc.textContent).toBe("It is don’t done’s.");
+});
+
+it("code keeps a straight quote, and an existing \\textquotesingle{} stays beside an edit", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = prose("Use \\texttt{ab} and x\\textquotesingle{}y done.");
+  const { editor } = await mount(stack, original);
+  caretAfter(editor, "a");
+  await userEvent.keyboard("'");
+  const coded = original.replace("\\texttt{ab}", "\\texttt{a\\textquotesingle{}b}");
+  await vi.waitFor(() => expect(latest).toBe(coded));
+  caretAfter(editor, "done");
+  await userEvent.keyboard("!");
+  await vi.waitFor(() => expect(latest).toBe(coded.replace("done", "done!")));
+  expect(editor.state.doc.textContent).toBe("Use a'b and x'y done!.");
+});
+
+it("an apostrophe typed in a caption or the title is written as ' and shown as ’", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = prose(
+    "\\maketitle\nBody.\n\n\\begin{figure}\n\\caption{A cat}\n\\end{figure}",
+    "\\title{The cat}\n",
+  );
+  const { container } = await mount(stack, original);
+  const caption = await vi.waitFor(() => {
+    const found = container.querySelector<HTMLTextAreaElement>(
+      "textarea[aria-label='Figure caption']",
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  caption.focus();
+  caption.setSelectionRange(caption.value.length, caption.value.length);
+  await userEvent.keyboard("'s");
+  const captioned = original.replace("{A cat}", "{A cat's}");
+  await vi.waitFor(() => expect(latest).toBe(captioned));
+  expect(caption.value).toBe("A cat’s");
+  const title = container.querySelector<HTMLTextAreaElement>(
+    "textarea[aria-label='Document title']",
+  )!;
+  title.focus();
+  title.setSelectionRange(title.value.length, title.value.length);
+  await userEvent.keyboard("'s");
+  await vi.waitFor(() => expect(latest).toBe(captioned.replace("{The cat}", "{The cat's}")));
+  expect(title.value).toBe("The cat’s");
+});
+
+it.each([
+  ["Cat'.", "Cat'{}'."],
+  ["Cat'   sat.", "Cat'{}'   sat."],
+  ["Cat' % hi\nsat.", "Cat'{}' % hi\nsat."],
+])(
+  "an apostrophe typed beside a written one keeps that byte and prints as an apostrophe (%j)",
+  async (body, written) => {
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, prose(body));
+    caretAfter(editor, "Cat’");
+    await userEvent.keyboard("'");
+    await vi.waitFor(() => expect(latest).toBe(prose(written)));
+    expect(editor.state.doc.textContent).toContain("Cat’’");
+  },
+);
+
+it("an apostrophe typed into a new link's text, a link's text or a description label is prose", async () => {
+  await using stack = new AsyncDisposableStack();
+  const preamble = "\\usepackage{hyperref}\n";
+  const original = prose(
+    "Visit now and \\href{https://example.org}{Cat} too.\n\n\\begin{description}\n\\item[Dog] runs.\n\\end{description}",
+    preamble,
+  );
+  const { editor, container } = await mount(stack, original);
+  caretAfter(editor, "Visit ");
+  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+  const destination = page.getByRole("textbox", { name: "Link destination" });
+  await expect.element(destination).toBeVisible();
+  await page.getByRole("textbox", { name: "Link text" }).click();
+  await userEvent.keyboard("Bo's");
+  await destination.fill("https://example.com");
+  await userEvent.keyboard("{Enter}");
+  const linked = original.replace("Visit ", "Visit \\href{https://example.com}{Bo's}");
+  await vi.waitFor(() => expect(latest).toBe(linked));
+  await vi.waitFor(() => expect(editor.view.dom.textContent).toContain("Bo’s"));
+  const link = [...container.querySelectorAll<HTMLElement>(".ProseMirror *")].find(
+    (element) => element.textContent === "Cat" && !element.children.length,
+  )!;
+  await userEvent.click(link);
+  const field = await vi.waitFor(() => {
+    const found = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Link text']");
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  field.focus();
+  field.setSelectionRange(3, 3);
+  await userEvent.keyboard("'s");
+  const relinked = linked.replace("{Cat}", "{Cat's}");
+  await vi.waitFor(() => expect(latest).toBe(relinked));
+  expect(field.value).toBe("Cat’s");
+  const label = container.querySelector<HTMLInputElement>("[data-description-item-label]")!;
+  label.focus();
+  label.setSelectionRange(3, 3);
+  await userEvent.keyboard("'s");
+  await vi.waitFor(() => expect(latest).toBe(relinked.replace("\\item[Dog]", "\\item[Dog's]")));
+  expect(label.value).toBe("Dog’s");
+});

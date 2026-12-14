@@ -173,7 +173,7 @@ import {
   Slice,
   type Node as ProseMirrorNode,
 } from "@tiptap/pm/model";
-import { closeHistory, undoDepth } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, undoDepth } from "@tiptap/pm/history";
 import {
   LatexSourceStep,
   composeLatexSourceEdits,
@@ -513,12 +513,15 @@ import { latexUrlAddressFits } from "./latexUrlAddress";
 import { latexListLabelStyle } from "./latexListLabels";
 import {
   latexProjectionBlockIndex,
+  latexShownBlocks,
   withLatexPendingParagraphs,
   withoutLatexPendingParagraphs,
   keepLatexPendingShown,
 } from "./latexPendingParagraphs";
 import { LatexPendingMarks, latexPendingMarksAfter } from "./latexPendingMarks";
 import { createLatexRestoredBytes } from "./latexRestoredBytes";
+import { latexBlockOrigins } from "./latexBlockOrigins";
+import { latexProseField } from "./latexProseInput";
 import { isLatexEmptyBlockRemark } from "./latexEmptyBlockRemark";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
@@ -2343,6 +2346,7 @@ function LatexInlineCommandView({
               />
             ) : (
               <LatexTextField
+                prose
                 onInput={(event) => setEditingText(event.currentTarget.value)}
                 aria-label={gt`Link text`}
                 rows={1}
@@ -3979,6 +3983,7 @@ function LatexRichPreviewView({
         <h2>{languageLabels.abstract}</h2>
         <LatexTextField
           aria-label={gt`Abstract`}
+          prose
           draftKey={fieldDraft("body")}
           disabled={!editorEditable || !structureEditable}
           rows={1}
@@ -4039,6 +4044,7 @@ function LatexRichPreviewView({
         )}
         <LatexTextField
           aria-label={gt`Part title`}
+          prose
           rows={1}
           draftKey={fieldDraft("title")}
           disabled={!editorEditable || !structureEditable}
@@ -4717,6 +4723,7 @@ function LatexRichPreviewView({
                         {letter ? <span>({letter})</span> : null}
                         <LatexTextField
                           aria-label={gt`Panel ${{ number: index + 1 }} caption`}
+                          prose
                           draftKey={fieldDraft(`panel:${index}:caption`)}
                           disabled={!editable}
                           rows={1}
@@ -4739,6 +4746,7 @@ function LatexRichPreviewView({
               ) : null}
               <LatexTextField
                 aria-label={gt`Figure caption`}
+                prose
                 draftKey={fieldDraft("caption")}
                 disabled={!editable}
                 rows={1}
@@ -4806,6 +4814,7 @@ function LatexRichPreviewView({
           ) : (
             <LatexTextField
               aria-label={gt`Figure caption`}
+              prose
               rows={1}
               disabled={!figureEditable}
               onRemoveEmpty={removeEmptyCaption}
@@ -4957,6 +4966,7 @@ function LatexRichPreviewView({
         {captionEditable ? (
           <LatexTextField
             aria-label={gt`Table caption`}
+            prose
             draftKey={fieldDraft("caption")}
             onRemoveEmpty={removeEmptyCaption}
             onFocus={() => setCaptionEditing(true)}
@@ -5046,6 +5056,7 @@ function LatexRichPreviewView({
                   <dt>
                     {descriptionEditable ? (
                       <input
+                        ref={latexProseField}
                         data-description-item-label=""
                         // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts matches this English label
                         aria-label={`Description item ${index + 1} label`}
@@ -5752,8 +5763,10 @@ function fieldSourceId(
   position: number | undefined,
 ): string {
   const ancestors: string[] = [];
-  if (typeof position === "number") {
-    const resolved = editor.state.doc.resolve(position);
+  // A node view can render once more after a paste has shortened the document.
+  const doc = editor.state.doc;
+  if (typeof position === "number" && position >= 0 && position <= doc.content.size) {
+    const resolved = doc.resolve(position);
     for (let depth = 1; depth <= resolved.depth; depth++) {
       const parent = resolved.node(depth);
       if (parent.attrs.sourceId != null) ancestors.push(String(parent.attrs.sourceId));
@@ -5952,6 +5965,7 @@ function LatexScientificView(props: NodeViewProps) {
             </span>
             <LatexTextField
               aria-label={table ? gt`Table caption` : gt`Figure caption`}
+              prose
               disabled={!editable}
               rows={1}
               value={String(node.attrs.caption ?? "")}
@@ -6004,6 +6018,7 @@ function LatexScientificView(props: NodeViewProps) {
               )}
               <LatexTextField
                 aria-label={gt`Figure caption`}
+                prose
                 disabled={!editable}
                 rows={1}
                 value={String(node.attrs.caption ?? "")}
@@ -6797,7 +6812,12 @@ function latexProjectionTransaction(
     .replace(from, oldEnd, document.slice(from, newEnd))
     .setMeta("preventUpdate", true)
     .setMeta("addToHistory", false);
-  const selection = latexProjectionSelection(state.doc, transaction.doc, state.selection);
+  const selection = latexProjectionSelection(
+    state.doc,
+    transaction.doc,
+    state.selection,
+    latexShownBlocks(next.content, state.doc),
+  );
   return transaction
     .setSelection(selection)
     .setStoredMarks(selection.empty ? state.storedMarks : null);
@@ -7507,6 +7527,7 @@ function LatexVisualEditorReady(
           onMissingRequirement: (message) => setNotice(message),
           ...(hint?.pasted ? { pasted: true } : {}),
           ...(hint?.items ? { items: hint.items } : {}),
+          ...(hint?.origins ? { origins: hint.origins } : {}),
         },
       );
     }, projectAccepted);
@@ -8004,6 +8025,7 @@ function LatexVisualEditorReady(
               expected,
               projection.current,
               retainLiveText ? latexEditedContent(ranges, doc, content) : content,
+              { origins: latexBlockOrigins(ranges, doc, projection.current.blocks.length) },
             )
           : null;
       }
@@ -8185,6 +8207,7 @@ function LatexVisualEditorReady(
             snapshotId: snapshot.id,
             projection: document,
             content: latexEditedContent(editRanges.current, doc, content),
+            origins: latexBlockOrigins(editRanges.current, doc, document.blocks.length),
             ...context,
           },
           (result) => {
@@ -8375,8 +8398,12 @@ function LatexVisualEditorReady(
       if (marker === at) tr.insertText(marker, position);
       else tr.insert(position, state.schema.text(marker, marks));
       const content = pendingVisualContent(tr.doc, state.doc);
+      const tracked = latexEditsAfter(editRanges.current, [tr]);
       const change =
-        content && applyDocumentChange.current(currentSource.current, projection.current, content);
+        content &&
+        applyDocumentChange.current(currentSource.current, projection.current, content, {
+          origins: latexBlockOrigins(tracked, tr.doc, projection.current.blocks.length),
+        });
       return change ? change.edit : null;
     });
     const raw = String(state.doc.nodeAt(piece.from)!.attrs.raw ?? "");
@@ -8398,6 +8425,7 @@ function LatexVisualEditorReady(
   });
   const guardSourceFilter = useStableCallback((transaction: Transaction, state: EditorState) => {
     latexPendingMarksAfter(transaction);
+    if (transaction.docChanged && isHistoryTransaction(transaction)) restoredBytes.forget();
     if (isLatexVisualLoading(transaction)) return true;
     if (transaction.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id)
       return true;
@@ -8473,6 +8501,8 @@ function LatexVisualEditorReady(
       edits.length || carried !== undefined
         ? null
         : pendingVisualContent(transaction.doc, transaction.before);
+    // Counted from the accepted document, so its blocks are the projection's.
+    const tracked = content ? latexEditsAfter(editRanges.current, [transaction]) : null;
     let change =
       sourceSteps.length && edits.length
         ? nativeEdit && !nativeEdit.physical?.length
@@ -8485,13 +8515,14 @@ function LatexVisualEditorReady(
           ? applyDocumentChange.current(
               expected,
               projection.current,
-              latexEditedContent(
-                latexEditsAfter(editRanges.current, [transaction]),
-                transaction.doc,
-                content,
-              ),
+              latexEditedContent(tracked, transaction.doc, content),
               {
                 pasted: ["paste", "drop"].includes(transaction.getMeta("uiEvent")),
+                origins: latexBlockOrigins(
+                  tracked,
+                  transaction.doc,
+                  projection.current.blocks.length,
+                ),
                 ...(items ? { items } : {}),
               },
             )
@@ -9406,6 +9437,7 @@ function LatexVisualEditorReady(
       }
       return;
     }
+    restoredBytes.forget();
     cancelConversion.current?.();
     cancelConversion.current = null;
     accepted.current = null;
@@ -10689,9 +10721,17 @@ function LatexVisualEditorReady(
       nodes.map((node) => editor.schema.nodeFromJSON(node)),
     );
     const expected = state.tr.replaceSelection(new Slice(fragment, 0, 0));
-    const content = pendingVisualContent(state.tr.insertText(LATEX_PASTE_MARKER).doc, state.doc);
+    const marked = state.tr.insertText(LATEX_PASTE_MARKER);
+    const content = pendingVisualContent(marked.doc, state.doc);
     const typed =
-      content && applyDocumentChange.current(currentSource.current, projection.current, content);
+      content &&
+      applyDocumentChange.current(currentSource.current, projection.current, content, {
+        origins: latexBlockOrigins(
+          latexEditsAfter(editRanges.current, [marked]),
+          marked.doc,
+          projection.current.blocks.length,
+        ),
+      });
     const pasted = latexPasteAtCut(
       { bytes, typed: typed?.edit ?? null, nodes },
       lastCut.current,
@@ -11062,7 +11102,11 @@ function LatexVisualEditorReady(
     "--scient-latex-url-frame": documentLinks.urlFrame,
     "--scient-latex-citation-frame": documentLinks.citationFrame,
     "--scient-latex-link-frame-width": documentLinks.frameWidth,
-    ...latexListLabelStyle(mathSetupSource),
+    // A list in another file cannot be ordered against the main file's body.
+    ...latexListLabelStyle(
+      props.sourceSnapshot.setupSource,
+      props.sourceSnapshot.setupSource === props.sourceSnapshot.source,
+    ),
     ...Object.fromEntries(
       Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(
         ([name, [size, baseline]]) => [

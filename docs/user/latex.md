@@ -197,15 +197,21 @@ Quote is unavailable inside a list item. Backspace at the start of a paragraph
 inside a quote joins it to the paragraph before, as in the Markdown editor. A new
 empty paragraph made with Enter, at the top level or inside a quote or theorem, is
 on the page only: once you type in it, the file gains a blank line and your text
-right after the block before it, and the lines after stay as they were. With only
+right after the block before it, and the lines after, comment lines included, stay
+as they were. A paragraph put between a display and the text that continues below
+it makes that text a new paragraph, which TeX may indent. With only
 spaces after the caret, as before a line comment, Enter starts the new paragraph
 after that line. Enter followed by Backspace, typing in the new paragraph and then
 erasing it, or splitting a paragraph (also inside formatting) and joining it
 again gives back the file's own bytes, while nothing beside that place changed
-and no other program changed the file in between. Clearing a paragraph removes
-it from the file, and its place stays editable. In a list, Enter adds an item at
-once, since an empty item is a real list change; Enter on an empty last item
-leaves the list and changes only the list.
+and no other program changed the file in between. Clearing a paragraph usually removes
+one paragraph break with it. You can type in the space it leaves. If you clear
+the first paragraph of a list item, it stays empty and ready for typing. The
+next paragraph keeps its spacing and indentation.
+
+A typed `'` in prose shows as `’` and is saved as `'`. Visual separates two
+adjacent apostrophes with `{}` so TeX prints both. In a list, Enter adds an item
+at once. Enter on an empty last item leaves the list.
 
 Long quotation and the two alignments format the current paragraph, or the
 selected paragraphs, by wrapping them in `quotation`, `flushleft` or
@@ -290,8 +296,9 @@ Items with their own label, such as `\item[(a)]`, show that label instead of a
 bullet or number and keep it when you edit, reorder, indent, outdent or convert
 the item to another kind of list; numbering after it continues as in the PDF.
 Comments after, between or before items stay where they are and no longer turn
-the list into source. Splitting an item that holds a comment or its own label is
-refused, so the comment or label is never moved or doubled. A list whose label
+the list into source. When you split an item, the paragraphs
+that move to the new item keep the comments between them. Visual can refuse a
+split if it cannot place a comment or the item's own label. A list whose label
 follows a comment on the `\item` line stays in Source.
 
 Nested bulleted and numbered lists remain editable with ordinary enumitem labels
@@ -316,12 +323,13 @@ and literal `leftmargin` settings is reflected in the canvas.
 
 Nested lists show LaTeX's standard markers: –, ∗ and · for the second to fourth
 bullet levels, and (a), i. and A. for numbered ones. Each kind counts its own
-depth, so a bullet list inside a numbered list starts with •. Labels set in the
-preamble with enumitem's `\setlist`, `\setenumerate` or `\setitemize` are drawn
-when they are plain counters and text, such as `label=\alph*)`, and Hebrew
-documents using Polyglossia number in Hebrew letters where the PDF does. A label
-Visual cannot read, such as one from a redefined `\labelenumii`, is drawn as its
-LaTeX source.
+depth, so a bullet list inside a numbered list starts with •. Visual reads plain
+enumitem labels such as `label=\alph*)` in the preamble or before the first
+list they affect. A new `\setlist` replaces earlier settings for the same
+kind and level. Use `\setlist*` to add to them. If Visual cannot determine
+the marker, for example when a global setting includes `start=5` or the
+document redefines `\theenumi`, it shows the label command. Hebrew documents
+using Polyglossia number in Hebrew letters where the PDF does.
 A description term keeps a small gap before its text in either direction.
 
 ### Title, authors, date and abstract

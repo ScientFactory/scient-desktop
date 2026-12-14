@@ -76,6 +76,7 @@ export function LatexAlgorithmView({
           )}
           <LatexTextField
             aria-label={gt`Algorithm caption`}
+            prose
             rows={1}
             value={String(node.attrs.title)}
             draftKey={draftKey && `${draftKey}:caption`}

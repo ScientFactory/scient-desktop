@@ -31,6 +31,7 @@ export function visualChangeDelta(
     prefix,
     suffix,
     content: { ...input.content, content: after.slice(prefix, after.length - suffix) },
+    ...(input.origins ? { origins: input.origins } : {}),
     rootSource: input.rootSource,
     allowRootUpdates: input.allowRootUpdates,
   };
@@ -85,6 +86,7 @@ export function createVisualProcessingState(maxEntries = 4, maxBytes = 8 * 1024 
             ...content.slice(content.length - delta.suffix),
           ],
         },
+        ...(delta.origins ? { origins: delta.origins } : {}),
         rootSource: delta.rootSource,
         allowRootUpdates: delta.allowRootUpdates,
       };

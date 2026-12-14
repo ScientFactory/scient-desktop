@@ -9,6 +9,7 @@ import {
   type ComponentPropsWithoutRef,
 } from "react";
 import { afterEditorPaint } from "./afterEditorPaint";
+import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInput";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { installLatexTextSelectionSession } from "./latexTextSelectionSession";
 import { createLatexFieldJournal } from "./latexFieldJournal";
@@ -76,6 +77,8 @@ type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & 
   onRemoveEmpty?: (direction: -1 | 1) => void;
   /** Scoped to a document and field; only unacknowledged input is journaled here. */
   draftKey?: string | undefined;
+  /** Prose, where a typed `'` is the apostrophe TeX prints for it. */
+  prose?: boolean;
 };
 
 export function restoredLatexFieldDraft(key: string | undefined, value: string): string {
@@ -109,6 +112,7 @@ export function LatexTextField({
   onInput,
   onKeyDown,
   onRemoveEmpty,
+  prose = false,
   ...props
 }: Props) {
   const [journal] = useState(createLatexFieldJournal);
@@ -213,6 +217,7 @@ export function LatexTextField({
       journal.clear(draftKey);
     };
     const read = (event: InputEvent) => {
+      if (element && prose && latexProseBeforeInput(element, event)) return;
       if (element)
         beforeInput.current = {
           text: element.value,
@@ -227,7 +232,7 @@ export function LatexTextField({
       element?.removeEventListener("scient-latex-replace-field-draft", replace);
       element?.removeEventListener("beforeinput", read);
     };
-  }, [draftKey, id, journal, publication, reportDraft]);
+  }, [draftKey, id, journal, prose, publication, reportDraft]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists pending input to the journal on pagehide and checkpoint window events until unmount
   useEffect(() => {
     const persist = () => {
@@ -404,6 +409,9 @@ export function LatexTextField({
       }}
       onCompositionEnd={(event) => {
         composing.current = false;
+        const element = event.currentTarget;
+        // Composed text becomes prose once the composition ends.
+        if (prose) latexProseCompositionEnd(element, event.data);
         const text = event.currentTarget.value;
         retain(text, text === pending.current?.text ? latexKeptAll(text.length) : null);
         schedule();

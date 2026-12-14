@@ -3,6 +3,7 @@ import { latexExamNested } from "./latexExamSettings";
 import { latexDocumentLanguage, latexLanguageDirection } from "./latexLanguage";
 import { latexOptionList } from "./latexOptionList";
 import {
+  latexDocumentBoundary,
   latexPreambleEnd,
   latexSourceArgument,
   latexSourceCommands,
@@ -77,16 +78,73 @@ function labelContent(
   return parts.join(" ");
 }
 
+/** Whether a command can change a list label: a setter, or a label or counter format's name. */
+const labelCommand = (name: string) =>
+  /^(?:set(?:list|itemize|enumerate)|(?:labelitem|labelenum|theenum|p@enum)(?:i|ii|iii|iv))$/u.test(
+    name,
+  );
+
+/** The kinds of the lists `text` begins. */
+const listsIn = (text: string) =>
+  [...text.matchAll(/\\begin\s*\{(itemize|enumerate)\}/gu)].map((match) => match[1]!);
+
+// Keys that change spacing only. Any other key (start, resume, series, ref, widest, font,
+// label*, ...) changes what a label prints in a way Visual does not draw.
+const SPACING =
+  /^(?:leftmargin|rightmargin|labelsep|labelwidth|labelindent|itemindent|listparindent|itemsep|parsep|topsep|partopsep|nosep|noitemsep|nolistsep|align)$/u;
+
+/** What one enumitem store holds: its label (null when not proved), and keys Visual cannot draw. */
+interface LabelStore {
+  readonly label?: string | null;
+  readonly unknown?: boolean;
+}
+
+/** A setter's options applied to `store`: `label` read, spacing ignored, anything else unknown. */
+function applyOptions(store: LabelStore, options: string, proved: boolean): LabelStore {
+  // A setter TeX may not run may or may not have replaced the label there.
+  let label = proved || store.label === undefined ? store.label : null;
+  let unknown = store.unknown === true;
+  for (const option of latexOptionList(options)) {
+    const split = option.indexOf("=");
+    const key = (split < 0 ? option : option.slice(0, split)).trim();
+    if (SPACING.test(key)) continue;
+    if (key !== "label" || split < 0) unknown = true;
+    else
+      label = proved
+        ? option
+            .slice(split + 1)
+            .trim()
+            .replace(/^\{(.*)\}$/su, "$1")
+            .trim()
+        : null;
+  }
+  return { ...(label === undefined ? {} : { label }), ...(unknown ? { unknown } : {}) };
+}
+
 /**
  * Marker content per itemize and enumerate level, as CSS custom properties, from enumitem's
  * labels and the counters the document's language prints. A label Visual cannot prove is
  * drawn as its source; a standard label in an English document sets nothing.
  */
 let cached: [string, Record<string, string>] | null = null;
-export function latexListLabelStyle(source: string): Record<string, string> {
-  if (cached?.[0] === source) return cached[1];
-  const preamble = latexWithoutComments(source.slice(0, latexPreambleEnd(source)));
-  const language = latexDocumentLanguage(source);
+export function latexListLabelStyle(source: string, ordered = true): Record<string, string> {
+  const boundary = latexDocumentBoundary(source);
+  const preambleEnd = boundary?.from ?? latexPreambleEnd(source);
+  // The body counts once it names a label or a setter; otherwise typing there reads nothing.
+  const body = boundary
+    ? latexWithoutComments(source.slice(boundary.bodyFrom, boundary.bodyTo))
+    : "";
+  // Command names made with \csname or \@namedef are not direct calls.
+  const own = latexDocumentOwnNames(source);
+  const read =
+    [...own].some(labelCommand) ||
+    latexSourceCommands(body).some((command) => labelCommand(command.name))
+      ? source
+      : source.slice(0, preambleEnd);
+  const key = `${ordered ? 1 : 0}${read}`;
+  if (cached?.[0] === key) return cached[1];
+  const preamble = latexWithoutComments(source.slice(0, preambleEnd));
+  const language = latexDocumentLanguage(source.slice(0, preambleEnd));
   const counters =
     language.main === "hebrew"
       ? language.provider === "polyglossia"
@@ -103,56 +161,67 @@ export function latexListLabelStyle(source: string): Record<string, string> {
     itemize: [...STANDARD.itemize],
     enumerate: [...STANDARD.enumerate],
   };
-  const own = latexDocumentOwnNames(source);
+  const owned = (names: readonly string[]) =>
+    names.some((name) => labelCommand(name) && own.has(name));
   const sourceOwned: Record<ListKind, boolean[]> = {
-    itemize: LEVELS.map((level) => own.has(`labelitem${level}`)),
+    itemize: LEVELS.map((level) => owned([`labelitem${level}`])),
     enumerate: LEVELS.map((level) =>
-      [`labelenum${level}`, `theenum${level}`, `p@enum${level}`].some((name) => own.has(name)),
+      owned([`labelenum${level}`, `theenum${level}`, `p@enum${level}`]),
     ),
   };
-  // A setting counts where TeX certainly runs it; one in a group, definition or conditional
-  // leaves the labels it reaches unknown.
-  const nested = latexExamNested(preamble);
-  const settings: { rank: number; kinds: string[]; levels: number[]; label: string | null }[] = [];
-  for (const command of latexSourceCommands(preamble)) {
-    const named = /^set(itemize|enumerate)$/u.exec(command.name)?.[1];
-    if (command.name !== "setlist" && !named) continue;
-    let at = command.to;
-    if (preamble[at] === "*") at++;
-    const targets = latexSourceArgument(preamble, at, "[", "]");
-    const body = latexSourceArgument(preamble, targets?.end ?? at);
-    if (!body) continue;
-    const list = latexOptionList(targets?.value ?? "");
-    const kinds = named ? [named] : list.filter((target) => !/^\d+$/u.test(target));
-    const levels = list.filter((target) => /^\d+$/u.test(target)).map(Number);
-    for (const option of latexOptionList(body.value)) {
-      const split = option.indexOf("=");
-      const key = (split < 0 ? option : option.slice(0, split)).trim();
-      if (key !== "label" && key !== "label*") continue;
-      const value = option
-        .slice(split + 1)
-        .trim()
-        .replace(/^\{(.*)\}$/su, "$1")
-        .trim();
-      settings.push({
-        rank: (kinds.length ? 2 : 0) + (levels.length ? 1 : 0),
-        kinds,
-        levels,
-        // label* adds to the parent's label, which Visual does not compose.
-        label: key === "label" && !command.depth && !nested(command.from) ? value : null,
-      });
-    }
-  }
-  const style: Record<string, string> = {};
-  for (const kind of ["itemize", "enumerate"] as const) {
-    for (const setting of settings.toSorted((left, right) => left.rank - right.rank)) {
-      if (setting.kinds.length && !setting.kinds.includes(kind)) continue;
-      for (let level = 0; level < 4; level++)
-        if (!setting.levels.length || setting.levels.includes(level + 1)) {
-          labels[kind][level] = setting.label;
-          sourceOwned[kind][level] = false;
+  // enumitem keeps one store per kind and level a setter names; a plain setter replaces the
+  // store, a starred one adds to it. A setting counts where TeX certainly runs it, before
+  // every list it reaches; one in a group, definition or conditional, after such a list, or
+  // through a setter the document defines itself leaves the labels it reaches unknown.
+  const stores = new Map<string, LabelStore>();
+  for (const [text, inBody] of read === source
+    ? ([
+        [preamble, false],
+        [body, true],
+      ] as const)
+    : [[preamble, false] as const]) {
+    const nested = latexExamNested(text);
+    for (const command of latexSourceCommands(text)) {
+      const named = /^set(itemize|enumerate)$/u.exec(command.name)?.[1];
+      if (command.name !== "setlist" && !named) continue;
+      let at = command.to;
+      const starred = text[at] === "*";
+      if (starred) at++;
+      const targets = latexSourceArgument(text, at, "[", "]");
+      const options = latexSourceArgument(text, targets?.end ?? at);
+      if (!options) continue;
+      const list = latexOptionList(targets?.value ?? "");
+      const kinds = named ? [named] : list.filter((target) => !/^\d+$/u.test(target));
+      const levels = list.filter((target) => /^\d+$/u.test(target)).map(Number);
+      const before = inBody ? listsIn(text.slice(0, command.from)) : [];
+      const proved =
+        !command.depth &&
+        !nested(command.from) &&
+        !own.has(command.name) &&
+        (!inBody || (ordered && !before.some((kind) => !kinds.length || kinds.includes(kind))));
+      for (const kind of kinds.length ? kinds : [""])
+        for (const level of levels.length ? levels : [0]) {
+          const key = `${kind}:${level}`;
+          // A setter TeX may not run leaves what was there possible too.
+          const base = starred || !proved ? (stores.get(key) ?? {}) : {};
+          stores.set(key, applyOptions(base, options.value, proved));
         }
     }
+  }
+  // enumitem applies the stores for all lists, the level, the kind, then the kind and level.
+  for (const kind of ["itemize", "enumerate"] as const)
+    for (let level = 0; level < 4; level++) {
+      let unknown = false;
+      for (const key of [":0", `:${level + 1}`, `${kind}:0`, `${kind}:${level + 1}`]) {
+        const store = stores.get(key);
+        if (store?.unknown) unknown = true;
+        if (store?.label === undefined) continue;
+        labels[kind][level] = store.label;
+      }
+      if (unknown) labels[kind][level] = null;
+    }
+  const style: Record<string, string> = {};
+  for (const kind of ["itemize", "enumerate"] as const) {
     for (let level = 0; level < 4; level++) {
       const template = labels[kind][level] ?? null;
       const standard = template === STANDARD[kind][level] && !sourceOwned[kind][level];
@@ -172,6 +241,6 @@ export function latexListLabelStyle(source: string): Record<string, string> {
         );
     }
   }
-  cached = [source, style];
+  cached = [key, style];
   return style;
 }

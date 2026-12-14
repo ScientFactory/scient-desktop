@@ -1,6 +1,7 @@
 import { Mark, type Fragment, type Node } from "@tiptap/pm/model";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import { Mapping, StepMap } from "@tiptap/pm/transform";
+import type { LatexShownBlocks } from "./latexPendingParagraphs";
 import { latexVisualNodeSignature } from "./latexVisualDocument";
 
 function blocks(doc: Node) {
@@ -71,11 +72,16 @@ function shapeDiffEnd(
   }
 }
 
-/** Reprojection changes source IDs too; anchor selection to actual content. */
+/**
+ * Reprojection changes source IDs too; anchor selection to actual content. With `shown`, each
+ * block of `before` is the block of `after` at that index (or gone, at -1), as the reprojection
+ * placed it; a caret in a pending paragraph that left goes to the end of the block above.
+ */
 export function latexProjectionSelection(
   before: Node,
   after: Node,
   selection: Selection,
+  shown?: LatexShownBlocks,
 ): Selection {
   const oldBlocks = blocks(before);
   const newBlocks = blocks(after);
@@ -98,6 +104,13 @@ export function latexProjectionSelection(
       const newNode = newBlocks[newIndex]!.node;
       if (oldNode.type === newNode.type && oldNode.isLeaf && oldNode.nodeSize === newNode.nodeSize)
         return;
+      // Only its formatting changed: every place in it stays.
+      if (
+        oldNode.type === newNode.type &&
+        oldNode.content.size === newNode.content.size &&
+        oldNode.textContent === newNode.textContent
+      )
+        return;
       if (oldNode.type === newNode.type && !oldNode.isLeaf) {
         const start = shapeDiffStart(oldNode.content, newNode.content);
         const end = shapeDiffEnd(oldNode.content, newNode.content);
@@ -114,6 +127,8 @@ export function latexProjectionSelection(
     }
     patch(from, to - from, newTo - newFrom);
   };
+  if (shown?.blocks.length === oldBlocks.length)
+    return shownSelection(before, after, selection, shown);
   // Ordered content anchors retain unchanged blocks even when several other
   // blocks changed. Duplicate paragraphs are matched in document order.
   const locations = new Map<string, number[]>();
@@ -152,6 +167,10 @@ export function latexProjectionSelection(
     newIndex = match + 1;
   }
   replaceUntil(oldEnd, newEnd);
+  return mapped(selection, after, mapping);
+}
+
+function mapped(selection: Selection, after: Node, mapping: Mapping): Selection {
   try {
     return selection.map(after, mapping);
   } catch {
@@ -161,4 +180,83 @@ export function latexProjectionSelection(
       after.resolve(Math.max(0, Math.min(mapping.map(selection.head), after.content.size))),
     );
   }
+}
+
+/** The places of a block's content that a change to `a` from `b` keeps, as one replaced range. */
+function blockChange(a: Node, b: Node): [number, number, number] | null {
+  if (a.type === b.type && a.isLeaf && a.nodeSize === b.nodeSize) return null;
+  // Only its formatting changed: every place in it stays.
+  if (a.type === b.type && a.content.size === b.content.size && a.textContent === b.textContent)
+    return null;
+  if (a.type !== b.type || a.isLeaf) return [0, a.nodeSize, b.nodeSize];
+  const start = shapeDiffStart(a.content, b.content);
+  const end = shapeDiffEnd(a.content, b.content);
+  if (start === null || !end) return null;
+  const overlap = start - Math.min(end.a, end.b);
+  return [1 + start, end.a + Math.max(0, overlap) - start, end.b + Math.max(0, overlap) - start];
+}
+
+/**
+ * `selection` mapped through a reprojection whose blocks were placed as `shown` says, inside
+ * containers too. A caret in a pending paragraph that left goes to the end of the block above
+ * it in the same container, or to the container's start.
+ */
+function shownSelection(
+  before: Node,
+  after: Node,
+  selection: Selection,
+  shown: LatexShownBlocks,
+): Selection {
+  const mapping = new Mapping();
+  let shift = 0;
+  let caret: [number, -1 | 1] | null = null;
+  const patch = (from: number, oldSize: number, newSize: number) => {
+    if (!oldSize && !newSize) return;
+    mapping.appendMap(new StepMap([from + shift, oldSize, newSize]));
+    shift += newSize - oldSize;
+  };
+  const starts = (node: Node, start: number) => {
+    const result: number[] = [];
+    node.forEach((_child, offset) => result.push(start + offset));
+    result.push(start + node.content.size);
+    return result;
+  };
+  const level = (a: Node, aStart: number, b: Node, bStart: number, places: LatexShownBlocks) => {
+    const old = starts(a, aStart);
+    const next = starts(b, bStart);
+    let oldIndex = 0;
+    let newIndex = 0;
+    const gap = (oldEnd: number, newEnd: number) =>
+      patch(old[oldIndex]!, old[oldEnd]! - old[oldIndex]!, next[newEnd]! - next[newIndex]!);
+    for (const [index, at] of places.blocks.entries()) {
+      const child = a.child(index);
+      const head = selection.head;
+      if (
+        at < 0 &&
+        selection.empty &&
+        child.type.name === "paragraph" &&
+        !child.content.size &&
+        head > old[index]! &&
+        head < old[index + 1]!
+      ) {
+        const above = places.blocks.slice(0, index).findLast((place) => place >= 0);
+        caret = above === undefined ? [bStart, 1] : [next[above + 1]! - 1, -1];
+      }
+      if (at < newIndex) continue;
+      gap(index, at);
+      const inner = places.inner.get(index);
+      if (inner && inner.blocks.length === child.childCount)
+        level(child, old[index]! + 1, b.child(at), next[at]! + 1, inner);
+      else {
+        const change = blockChange(child, b.child(at));
+        if (change) patch(old[index]! + change[0], change[1], change[2]);
+      }
+      oldIndex = index + 1;
+      newIndex = at + 1;
+    }
+    gap(old.length - 1, next.length - 1);
+  };
+  level(before, 0, after, 0, shown);
+  if (caret) return Selection.near(after.resolve(caret[0]), caret[1]);
+  return mapped(selection, after, mapping);
 }

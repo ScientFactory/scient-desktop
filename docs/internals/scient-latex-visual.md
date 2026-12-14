@@ -662,26 +662,51 @@ spaces, comments) when the wrappers are unchanged, and the planner adds no
 blank line beside a kept part. `latexParagraphSplice` splits at the mapped gap
 itself, closing and reopening only the wrappers open there; a gap of only
 spaces keeps the older path, where Enter takes the space. A block inserted
-after another (`latexBlockInsertion`) goes after that block's closing line and
-its trailing comment and keeps the following gap.
+after another (`latexGapInsertion`) goes after that block's closing line and
+its trailing comment and keeps the following gap, comment lines included.
+Where the edit's own positions say which block each new block was
+(`latexBlockOrigins`, from the edit tracker's mapping), the planner's prefix
+and suffix match only that block; equal content merely confirms it.
 
-A paragraph is pending only when Enter made it (`latexPendingMarks`): the mark is
+A paragraph is pending when Enter made it (`latexPendingMarks`): the mark is
 set when a split adds an empty textblock or leaving a list lifts one out, moves
 with its node through every transaction, and is computed once per document, so
 the source guard (a filterTransaction) reads it before the plugin applies. A
-paragraph the user empties is a deletion. Pending paragraphs are found at any
-depth except in a list item; every write path drops them, so the source gains
-nothing until one has text, and then only a blank line and the text after the
-block before it (`latexBlockInsertion`, beside any block). Each reprojection puts
-them back (`withLatexPendingParagraphs`): the boundary is held by the
-neighbours' source mapped through the change between revisions, after the block
-before while its end survives, else before the block after; nested, the index
-holds while its container does. Enter with only spaces after the caret is Enter
-at the end. `latexRestoredBytes` remembers the source states the editor's own
-writes produced, forgetting them on an outside change; when a planned write
-leaves a paragraph, heading or quote, or a gap between two such neighbours, with
-remembered content and touched it, the remembered bytes are written. It wraps
-the structural planner and the typing worker's conversion. Projection block lookups by
+paragraph the transaction empties, that had text, with the caret left in it is
+pending too, unless it is all its container holds or an item's first paragraph.
+The planner removes other cleared paragraphs and their corresponding origins
+together (`latexWithoutEmptiedParagraphs`). An authored empty `\par` stays.
+A list item's first slot can be empty before a blank line or `\par`. On a
+split, `latexSplitBodies` assigns the original gaps to the surviving children.
+
+Every write drops pending paragraphs. When one gains text, `latexGapInsertion`
+adds it just after the upper block's trailing comment or before the first
+block's standalone comments and indentation. `latexGapDeletion` removes a
+block's indentation, content and one separator, normally the following one.
+The last block takes the preceding separator. Comments containing words keep
+a line of their own.
+
+On reprojection, `withLatexPendingParagraphs` uses `latexBlockAlignment` at each
+level to pair the old and new children. A pending line follows the surviving
+block above or precedes the surviving block below. It disappears if neither
+survives or the two exchange places. The caret follows the same mapping
+(`latexShownBlocks`, `latexProjectionSelection`).
+
+`latexRestoredBytes` tracks up to 16 writes by their ranges and bytes. An
+inverse can restore hidden bytes only when the new edit removes exactly the
+inserted bytes across all ranges and the result still reads as the intended
+edit. When joining a formatted split, an exact removal of its paragraph
+break can also undo the closing and reopening braces that split introduced.
+Outside changes, Undo, Redo and remount clear those records. Both the structural
+planner and the typing worker use this check.
+A canvas still behind its accepted repair (an in-filter flush) takes the
+repair's attributes for an edited block when only those differ
+(`reconcileVisualPendingContent`'s `lagging`), so a structural key right after
+unwritten typing writes what it writes after a save.
+`latexApostrophePlugin` and `latexProseInput` convert a typed `'` to `’` in
+prose, including link text and description terms. Link destinations stay
+literal. A new apostrophe next to an ASCII apostrophe uses `{}` between
+them so TeX reads `'{}'` as two apostrophes. Projection block lookups by
 live index go through `projectedBlockAt`, which skips pending paragraphs. Joining two paragraphs uses
 `exactlyJoinedParagraphs`: when the joined content is exactly the two inline
 sequences, it removes one blank line (or nothing) between them and keeps the
@@ -696,7 +721,12 @@ enumitem's precedence (global, level, kind, kind and level; last wins), and
 picks the counters the main language prints: Latin counters for left-to-right
 languages without their own script, decimal and Hebrew letters for Polyglossia
 Hebrew. A label it cannot prove, including a redefined label command, is drawn
-as its source text. Per-list labels and `\item[…]` keep precedence. Description terms use logical padding, so the
+as its source text. An unstarred setter replaces its store and a starred
+one adds to it. Unsupported options, including a global starting number,
+leave the marker unknown. The body counts once it names a label or a setter. A plain
+setting before every list it reaches is in force; one in a group, environment
+or condition, after such a list, through a setter the document defines, or for
+a list in another file is unproved. Per-list labels and `\item[…]` keep precedence. Description terms use logical padding, so the
 `\labelsep` gap follows the text direction.
 
 Number ranges get no forced order: XeTeX's bidi sets `18--65` in a Hebrew line as

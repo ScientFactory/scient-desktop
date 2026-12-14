@@ -4,6 +4,12 @@ import {
   latexSpacesEnd as skipSpaces,
   maskLatexSource,
 } from "./latexSourceSyntax";
+import {
+  latexInnerOrigins,
+  latexSlicedOrigins,
+  latexWithInnerOrigins,
+  type LatexBlockOrigins,
+} from "./latexBlockOrigins";
 import { latexColorMarkSource, latexInlineColor } from "./latexColorBoxes";
 
 /**
@@ -81,7 +87,11 @@ export interface LatexBeamerHooks {
   /** The nested source's blocks, projected with the enclosing document's setup. */
   readonly project: (source: string) => JSONContent[];
   /** Applies a nested block change to `source`; null refuses it. */
-  readonly apply: (source: string, content: JSONContent[]) => string | null;
+  readonly apply: (
+    source: string,
+    content: JSONContent[],
+    origins: LatexBlockOrigins | null,
+  ) => string | null;
   readonly parseInline: (source: string) => JSONContent[] | null;
   /** A narrow patch of inline `source` (projected as `previous`) to `next`; null refuses it. */
   readonly patchInline: (
@@ -1547,10 +1557,19 @@ function patchSlots(
       previous.every((node, index) => hooks.signature(node) === hooks.signature(changed[index]!));
     if (same) continue;
     const value = raw.slice(slot.from, slot.to);
+    // The slot's blocks are told apart by the edit's positions, never by equal content.
+    const origins = latexSlicedOrigins(
+      latexInnerOrigins(next),
+      afterAt - nextCount,
+      nextCount,
+      beforeAt - count,
+      count,
+    );
     let replacement: string | null = null;
-    if (slot.type === "body") replacement = hooks.apply(value, changed);
+    if (slot.type === "body") replacement = hooks.apply(value, changed, origins);
     else if (slot.type === "child") {
       const child = changed[0]!;
+      latexWithInnerOrigins(child, origins?.inner[0] ?? null);
       if (child.attrs?.layout?.kind !== "slideColumn") return null;
       replacement = patchLatexBeamerBlock(value, child, beamer, hooks);
     } else if (slot.type === "title") {

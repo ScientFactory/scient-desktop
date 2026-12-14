@@ -1,7 +1,15 @@
 import { isLatexListCompared } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
-import { latexBlockInsertion, latexParagraphSplice } from "./latexParagraphSplice";
+import { latexApostropheSeparated, latexWrittenApostrophes } from "./latexApostropheText";
+import { latexWithoutEmptiedParagraphs } from "./latexEmptiedParagraphs";
+import {
+  latexInnerOrigins,
+  latexWithInnerOrigins,
+  type LatexBlockOrigins,
+} from "./latexBlockOrigins";
+import { latexGapDeletion, latexGapInsertion, latexSplitBodies } from "./latexGaps";
+import { latexParagraphSplice } from "./latexParagraphSplice";
 import {
   introducesLatexParagraphDirection,
   latexParagraphDirectionSupported,
@@ -1377,6 +1385,8 @@ function preserveSourceComments(
     result += eol;
   for (const range of latexCommentRanges(original)) {
     const comment = original.slice(range.from, range.to).replace(/\r?\n$/u, "");
+    // A bare % ends its line and says nothing: it goes with the text it ended.
+    if (!comment.slice(1).trim()) continue;
     const count = existing.get(comment) ?? 0;
     if (count > 0) existing.set(comment, count - 1);
     else result += comment + eol;
@@ -2229,6 +2239,46 @@ const EXAM_ITEM_LEAD: LatexVisualSourceBlock = {
   editable: true,
 };
 
+const LATEX_ITEM_SLOT: LatexVisualSourceBlock = {
+  id: "item-slot",
+  from: 0,
+  to: 0,
+  node: { type: "paragraph" },
+  source: "",
+  editable: true,
+};
+const LATEX_ITEM_SLOT_GAP = /^[\t ]*\r?\n[\t ]*\r?\n/u;
+
+/** An item's body as Visual reads it: one starting with a blank line has an empty first slot. */
+function projectLatexItemBody(
+  body: string,
+  depth: number,
+  setup: LatexVisualSetup,
+  environment: string,
+): LatexVisualDocument {
+  const projected =
+    environment === "enumerate"
+      ? withinLatexEnumerate(() => projectLatexVisualDocument(body, depth, setup))
+      : projectLatexVisualDocument(body, depth, setup);
+  // A leading \par before another paragraph separates the empty first slot
+  // from the next one. Filling the slot must leave that separator in the gap.
+  if (
+    projected.blocks.length > 1 &&
+    projected.blocks[0]?.source === "\\par" &&
+    body.startsWith("\\par")
+  )
+    return { ...projected, blocks: [LATEX_ITEM_SLOT, ...projected.blocks.slice(1)] };
+  if (!LATEX_ITEM_SLOT_GAP.test(body) || !projected.blocks.length) return projected;
+  return {
+    ...projected,
+    blocks: [LATEX_ITEM_SLOT, ...projected.blocks],
+    content: {
+      ...projected.content,
+      content: [LATEX_ITEM_SLOT.node, ...(projected.content.content ?? [])],
+    },
+  };
+}
+
 function parseList(
   source: string,
   depth: number,
@@ -2351,12 +2401,12 @@ function parseList(
     // Comment lines closing an item stay after its text, with the line ends they keep.
     for (let line; (line = /\n[\t ]*%[^\n]*$/u.exec(body.slice(trimFrom, trimTo)));)
       [trimFrom, trimTo] = trimSourceRange(body, trimFrom, trimFrom + line.index);
+    // Text after a blank line leaves the item's first slot empty: the body starts at its line end.
+    const slot = /(\r?\n[\t ]*\r?\n\s*)$/u.exec(body.slice(matches[index]!.index, trimFrom));
+    if (!exam && slot) trimFrom -= slot[1]!.length;
     const item = body.slice(trimFrom, trimTo);
     sourceRanges?.push({ from: bodyFrom + trimFrom, to: bodyFrom + trimTo });
-    const projected =
-      environment === "enumerate"
-        ? withinLatexEnumerate(() => projectLatexVisualDocument(item, depth + 1, setup))
-        : projectLatexVisualDocument(item, depth + 1, setup);
+    const projected = projectLatexItemBody(item, depth + 1, setup, environment);
     // An exam item keeps what Visual cannot draw locked in place, not its whole list raw. One
     // that opens with a formula or a box gets an empty first line, which writes nothing.
     const lead = !!exam && projected.blocks[0]?.node.type !== "paragraph";
@@ -6252,7 +6302,7 @@ function patchPageLayoutStructure(
       body,
       projectLatexVisualDocument(body, 0, setup),
       { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false },
+      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
     );
     if (!changed) return null;
     const patches = [{ from: owned.from, to: owned.to, value: changed.source }];
@@ -6396,7 +6446,11 @@ function patchPageLayoutStructure(
           part,
           projectLatexVisualDocument(part, 0, setup),
           { type: "doc", content: next.content![index]!.content ?? [] },
-          { rootSource, allowRootUpdates: false },
+          {
+            rootSource,
+            allowRootUpdates: false,
+            origins: latexInnerOrigins(next.content![index]!),
+          },
         ),
       );
       if (changed.some((part) => !part)) return null;
@@ -6406,7 +6460,7 @@ function patchPageLayoutStructure(
         expanded.source,
         projectLatexVisualDocument(expanded.source, 0, setup),
         { type: "doc", content: next.content ?? [] },
-        { rootSource, allowRootUpdates: false },
+        { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
       );
       if (!changed) return null;
       body = changed.source;
@@ -6443,7 +6497,7 @@ function patchPageLayoutStructure(
         raw,
         projectLatexVisualDocument(raw, 0, setup),
         { type: "doc", content: next.content ?? [] },
-        { rootSource, allowRootUpdates: false },
+        { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
       )?.source ?? null
     );
   }
@@ -6455,7 +6509,7 @@ function patchPageLayoutStructure(
       body,
       projectLatexVisualDocument(body, 0, setup),
       { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false },
+      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
     );
     return changed ? raw.slice(0, box.from) + changed.source + raw.slice(box.to) : null;
   }
@@ -6472,7 +6526,7 @@ function patchPageLayoutStructure(
       body,
       projectLatexVisualDocument(body, 0, setup),
       { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false },
+      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
     );
     const caption = String(next.attrs.caption ?? "");
     const label = safeLatexLabel(next.attrs.label ?? "");
@@ -6539,7 +6593,7 @@ function patchPageLayoutStructure(
     original,
     projectLatexVisualDocument(original, 0, setup),
     { type: "doc", content: next.content ?? [] },
-    { rootSource, allowRootUpdates: false },
+    { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
   );
   if (!changed) return null;
   return renameDirection
@@ -6681,7 +6735,7 @@ function patchEnvironmentContainer(
       body,
       projectLatexVisualDocument(body, 0, setup),
       { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false },
+      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
     ),
   );
   return changed ? raw.slice(0, range.from) + changed.source + raw.slice(range.to) : null;
@@ -7527,14 +7581,14 @@ function beamerHooks(
 ): LatexBeamerHooks {
   return {
     project: (source) => projectLatexVisualDocument(source, depth + 1, setup).content.content ?? [],
-    apply: (source, content) =>
+    apply: (source, content, origins) =>
       withinLatexSlideBody(
         () =>
           applyLatexVisualDocumentChange(
             source,
             projectLatexVisualDocument(source, 0, setup),
             { type: "doc", content },
-            { rootSource, allowRootUpdates: false },
+            { rootSource, allowRootUpdates: false, origins },
           )?.source ?? null,
       ),
     parseInline: (source) => parseInline(source, [], false, setup),
@@ -8223,7 +8277,8 @@ function projectWithSetup(
   };
 }
 
-export function escapeText(text: string): string {
+/** `text` as TeX source; in prose (not `code`) an apostrophe is written as `'`. */
+export function escapeText(text: string, code = false): string {
   const escapes: Readonly<Record<string, string>> = {
     "\\": "\\textbackslash{}",
     "%": "\\%",
@@ -8247,7 +8302,7 @@ export function escapeText(text: string): string {
     (character) => escapes[character]!,
   );
   // TeX engines need accent commands for graphemes without a precomposed letter.
-  return escaped.replace(
+  return (code ? escaped : latexWrittenApostrophes(escaped)).replace(
     /([A-Za-z])([\u0300-\u036f])/gu,
     (grapheme, base: string, accent: string) => {
       const command = Object.entries(TEXT_ACCENTS).find(([, mark]) => mark === accent)?.[0];
@@ -8764,7 +8819,10 @@ function serializeInline(nodes: readonly JSONContent[] | undefined): string {
     } else if (node.type === "hardBreak") {
       value = "\\\\\n";
     } else if (node.type === "text") {
-      value = escapeText(node.text ?? "");
+      value = escapeText(
+        node.text ?? "",
+        node.marks?.some((mark) => mark.type === "code"),
+      );
     } else return "";
     for (const mark of (node.marks ?? []).toReversed())
       value = ["latexColor", "latexBackground"].includes(mark.type)
@@ -10229,7 +10287,10 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       const text = code
         ? body
         : environment === "verse"
-          ? body.split("\n").map(escapeText).join(" \\\\\n")
+          ? body
+              .split("\n")
+              .map((line) => escapeText(line))
+              .join(" \\\\\n")
           : escapeText(body);
       return `\\begin{${environment}}\n${text}\n\\end{${environment}}`;
     }
@@ -11473,7 +11534,10 @@ function updateTitleMetadata(
     onPatches?.([patch]);
     changed = applyDocumentSourcePatches(changed, [patch]);
   }
-  const value = text.split(/\r?\n/u).map(escapeText).join(`\\\\${eol}`);
+  const value = text
+    .split(/\r?\n/u)
+    .map((line) => escapeText(line))
+    .join(`\\\\${eol}`);
   return setPreambleCommandArgument(changed, name, value, eol, onPatches, own);
 }
 
@@ -12340,6 +12404,7 @@ function serializeLosslessList(
     | LatexListSource
     | undefined;
   if (!meta?.items || typeof meta.raw !== "string") return null;
+  const listOrigins = latexInnerOrigins(node);
   // An exam list keeps its environment; it has no numbering options to change. A start the
   // editor gives it (a lift keeping later numbers) is the class's counter, set before the first
   // item.
@@ -12393,10 +12458,27 @@ function serializeLosslessList(
       .filter((range) => !(node.content ?? []).some((item) => owns(item, range)))
       .flatMap((range) => authoredListParagraphs(range.blocks)),
   );
+  // The parts of a split item of several blocks: each keeps its blocks with their gaps.
+  const parts = new Map<
+    number,
+    { body: string; first: number; range: LatexListItemSource; last: boolean }
+  >();
   for (const [ownerIndex, range] of meta.items.entries()) {
     const descendants = (node.content ?? []).flatMap((item, index) =>
       owns(item, range) ? [{ item, index }] : [],
     );
+    if (!exam && descendants.length > 1 && range.blocks.length > 1) {
+      const bodies = latexSplitBodies(
+        meta.raw.slice(range.bodyFrom, range.bodyTo),
+        range.blocks,
+        descendants.map(({ item }) => item.content?.length ?? 0),
+      );
+      descendants.forEach(({ index }, at) => {
+        if (bodies)
+          parts.set(index, { ...bodies[at]!, range, last: at === descendants.length - 1 });
+      });
+      if (bodies) continue;
+    }
     if (
       descendants.length < 2 ||
       range.blocks.length !== 1 ||
@@ -12433,8 +12515,21 @@ function serializeLosslessList(
       });
   }
   for (const [index, item] of (node.content ?? []).entries()) {
-    const oldIndex = meta.items.findIndex((range, at) => !used.has(at) && owns(item, range));
+    let oldIndex = meta.items.findIndex((range, at) => !used.has(at) && owns(item, range));
+    // An item without source metadata can still have an origin in the transaction.
     const authored: unknown = item.attrs?.sourceMeta?.source;
+    const mapped = listOrigins?.place[index];
+    if (oldIndex < 0 && typeof authored !== "string" && mapped != null && !used.has(mapped))
+      oldIndex = mapped;
+    if (
+      oldIndex < 0 &&
+      typeof authored !== "string" &&
+      !exam &&
+      !proof &&
+      oldItems.length === node.content?.length &&
+      !used.has(index)
+    )
+      oldIndex = index;
     const range = meta.items[oldIndex];
     if (range) used.add(oldIndex);
     itemOwners.push(oldIndex);
@@ -12522,40 +12617,79 @@ function serializeLosslessList(
       );
       continue;
     }
-    const children: string[] = [];
     const oldChildren = oldItems[oldIndex]?.content ?? [];
-    // A paragraph unchanged in its own place keeps it, so another paragraph typed into the
-    // same text never takes its source.
-    const inPlace = new Set<number>(
-      (item.content ?? []).flatMap((child, at) =>
-        oldChildren[at] &&
-        latexVisualNodeSignature(oldChildren[at]) === latexVisualNodeSignature(child)
-          ? [at]
-          : [],
-      ),
-    );
-    const usedChildren = new Set<number>(inPlace);
+    // An item's body is a container like any other: its blocks change by the same plan.
+    const part = parts.get(index);
+    const owner = part?.range ?? (exam ? undefined : range);
+    // The item's blocks are told apart by the edit's positions, a part's by its own share.
+    const own =
+      listOrigins?.place[index] === meta.items.indexOf((owner ?? range)!)
+        ? (listOrigins.inner[index] ?? null)
+        : null;
+    if (owner) {
+      const itemSetup = setup ?? visualSetup(meta.raw);
+      const read = (text: string) => projectLatexItemBody(text, 0, itemSetup, meta.environment);
+      const body = part?.body ?? meta.raw.slice(owner.bodyFrom, owner.bodyTo);
+      const projected = read(body);
+      const opening =
+        owner === range
+          ? meta.raw.slice(owner.from, owner.bodyFrom)
+          : authoredItemPrefix(item, meta.environment);
+      // An earlier part ends with the line break and the indentation before the next item.
+      const end = meta.raw.slice(owner.bodyTo, owner.to);
+      const indent = end.slice(end.lastIndexOf("\n") + 1);
+      const closing =
+        !part || part.last ? end : end.includes("\n") && !indent.trim() ? eol + indent : eol;
+      const slot = projected.blocks[0] === LATEX_ITEM_SLOT && part?.first ? 1 : 0;
+      const origins =
+        own && part
+          ? {
+              ...own,
+              at: own.at.map((at) =>
+                at === null || at < part.first ? null : at - part.first + slot,
+              ),
+            }
+          : own;
+      const changed =
+        opening !== null &&
+        (part ||
+          latexVisualNodeSignature({ type: "doc", content: oldChildren }) ===
+            latexVisualNodeSignature(projected.content))
+          ? applyLatexVisualDocumentChange(
+              body,
+              projected,
+              { type: "doc", content: item.content ?? [] },
+              { allowRootUpdates: false, read, after: closing, origins },
+            )
+          : null;
+      if (changed) {
+        values.push(opening + changed.source + closing);
+        continue;
+      }
+      if (part) return null;
+    }
+    const children: string[] = [];
+    const childOrigins = own?.at.length === item.content?.length ? own : null;
+    const usedChildren = new Set<number>();
     const bound: number[] = [];
     for (const [childIndex, child] of (item.content ?? []).entries()) {
-      let before = inPlace.has(childIndex)
-        ? childIndex
-        : oldChildren.findIndex(
-            (old, at) =>
-              !usedChildren.has(at) &&
-              latexVisualNodeSignature(old) === latexVisualNodeSignature(child),
-          );
-      if (
-        before < 0 &&
-        oldChildren.length === item.content?.length &&
-        !usedChildren.has(childIndex)
-      )
-        before = childIndex;
+      const origin = childOrigins
+        ? (childOrigins.at[childIndex] ?? childOrigins.place[childIndex] ?? -1)
+        : oldChildren.length === item.content?.length
+          ? childIndex
+          : oldChildren.indexOf(child);
+      const before = usedChildren.has(origin) ? -1 : origin;
       const block = range?.blocks[before];
       if (block) usedChildren.add(before);
       bound.push(block ? before : -1);
       const display = block ? patchedDisplayMathBody(block, child) : undefined;
+      // After a split, the accepted child may include a leading space that
+      // the parser counts in the item opener. A metadata repair must not
+      // write it again and invalidate the source inverse for Undo.
+      const accepted = childOrigins?.at[childIndex] === before ? oldChildren[before] : undefined;
       const unchanged =
-        block && latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child);
+        block &&
+        latexVisualNodeSignature(accepted ?? block.node) === latexVisualNodeSignature(child);
       // Text typed on an exam item's empty first line goes on a line of its own.
       const lead =
         block?.id === EXAM_ITEM_LEAD.id && !unchanged ? serializeLatexVisualBlock(child) : null;
@@ -12589,8 +12723,13 @@ function serializeLosslessList(
                     : serializeLatexVisualBlock(child)));
       if (value === null) return null;
       const previousBlock = range?.blocks[before - 1];
+      // After a removed or before a new paragraph, the gap before a kept one stays as written.
+      const after = bound.slice(0, -1).findLast((at) => at >= 0) ?? -1;
       const gap =
-        children.length && block && previousBlock && before === childIndex
+        children.length &&
+        block &&
+        previousBlock &&
+        (before === childIndex || (after >= 0 && after < before))
           ? meta.raw.slice(range!.bodyFrom + previousBlock.to, range!.bodyFrom + block.from)
           : children.length
             ? eol + eol
@@ -13059,8 +13198,27 @@ function minimallyPatchedBlock(
       : null;
   const before = plainText(block.node.content);
   const after = plainText(next.content);
-  if (before !== null && after !== null && block.source.slice(from, to) === escapeText(before))
+  if (before !== null && after !== null && block.source.slice(from, to) === escapeText(before)) {
+    // Only the changed text is written: the text around it keeps its bytes.
+    let head = 0;
+    while (head < before.length && head < after.length && before[head] === after[head]) head++;
+    let tail = 0;
+    while (
+      tail < before.length - head &&
+      tail < after.length - head &&
+      before.at(-1 - tail) === after.at(-1 - tail)
+    )
+      tail++;
+    const left = block.source.slice(0, from) + escapeText(before.slice(0, head));
+    const right = escapeText(before.slice(before.length - tail)) + block.source.slice(to);
+    if (left + escapeText(before.slice(head, before.length - tail)) + right === block.source)
+      return (
+        left +
+        latexApostropheSeparated(left, escapeText(after.slice(head, after.length - tail)), right) +
+        right
+      );
     return block.source.slice(0, from) + escapeText(after) + block.source.slice(to);
+  }
   const oldUnits = completeMatches
     ? completeUnits
     : blockInlineSourceUnits(block, block.source.slice(from, to), from);
@@ -13425,7 +13583,11 @@ function minimallyPatchedBlock(
             block.source.slice(end),
             movablePieces(oldUnits.slice(prefix, oldEnd).map((unit) => unit.node)),
           );
-          const candidate = before + delimiter + preserved + block.source.slice(end);
+          const candidate =
+            before +
+            delimiter +
+            latexApostropheSeparated(before + delimiter, preserved, block.source.slice(end)) +
+            block.source.slice(end);
           // The block classifier trims boundary whitespace when reopening source.
           // Validate the edited inline argument itself so a still-typing trailing
           // space can stay in the guarded snapshot without rewriting its wrappers.
@@ -13463,7 +13625,7 @@ function patchQuoteBody(source: string, next: JSONContent, setup: LatexVisualSet
       body,
       projectLatexVisualDocument(body, 0, setup),
       { type: "doc", content: next.content ?? [] },
-      { allowRootUpdates: false },
+      { allowRootUpdates: false, origins: latexInnerOrigins(next) },
     ),
   );
   return changed ? source.slice(0, 13) + changed.source + source.slice(-11) : null;
@@ -13500,7 +13662,12 @@ function patchScientificStructure(
         type: "doc",
         content: withoutMathLocks(next.content ?? []),
       },
-      { rootSource, setupSource: rootSource, allowRootUpdates: true },
+      {
+        rootSource,
+        setupSource: rootSource,
+        allowRootUpdates: true,
+        origins: latexInnerOrigins(next),
+      },
     ),
   );
   if (!body) return null;
@@ -14324,6 +14491,15 @@ export function applyLatexVisualDocumentChange(
   nextContent: JSONContent,
   context?: Parameters<typeof planLatexVisualDocumentChange>[3],
 ): LatexVisualDocumentChange | null {
+  // A list item's body, read its own way, always has its first slot.
+  const emptied = latexWithoutEmptiedParagraphs(
+    nextContent,
+    projection.content,
+    !!context?.read,
+    context?.origins ?? null,
+  );
+  nextContent = emptied.content;
+  if (context?.origins) context = { ...context, origins: emptied.origins };
   const declarations = context?.setupSource ?? context?.rootSource;
   const setup = declarations
     ? visualSetup(declarations)
@@ -14436,6 +14612,12 @@ function planLatexVisualDocumentChange(
     /** A paste or drop: the locked pieces it brings may be new here. */
     pasted?: boolean;
     items?: LatexItemProof;
+    /** For each new block, the block it was, from the edit's own positions (`latexBlockOrigins`). */
+    origins?: LatexBlockOrigins | null;
+    /** How this container's source reads, when not as a document's body (a list item's). */
+    read?: (source: string) => LatexVisualDocument;
+    /** What follows this container's source in its file. */
+    after?: string;
   },
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
@@ -14447,6 +14629,10 @@ function planLatexVisualDocumentChange(
       ? withUpdatedLatexDocumentNames(null, read)
       : read();
   };
+  // The origins name this document's blocks: a nested plan has its own.
+  const origins =
+    context?.origins?.at.length === (nextContent.content ?? []).length ? context.origins : null;
+  if (context?.origins) context = { ...context, origins: null };
   // Only the blocks that changed can have wrappers whose runs moved.
   nextContent = latexWrapperRuns(
     nextContent,
@@ -14457,7 +14643,10 @@ function planLatexVisualDocumentChange(
     if (latexVisualNodeSignature(projection.content) === latexVisualNodeSignature(nextContent))
       return { source, edit: { source, patches: [] }, structural: false, projection };
     const { expansion, virtual } = projection.generated;
-    const changed = applyLatexVisualDocumentChange(virtual.source, virtual, nextContent, context);
+    const changed = applyLatexVisualDocumentChange(virtual.source, virtual, nextContent, {
+      ...context,
+      origins,
+    });
     if (!changed) return null;
     const virtualEnd = expansion.from + expansion.expanded.length;
     const generatedPatches: LatexOwnedSourcePatch[] = [];
@@ -14523,23 +14712,32 @@ function planLatexVisualDocumentChange(
     : (projection.setup ?? visualSetup(source));
   const previous = projection.blocks;
   const next = nextContent.content ?? [];
+  // Compare only the two ends of the changed range. Without a transaction
+  // (e.g. replaying a draft), a shared prefix and suffix can overlap at equal
+  // copies. Only a retained source id can decide which edge survived there.
+  const kept = (old: number, index: number) =>
+    (!origins || origins.at[index] === old) &&
+    (previous[old]!.node === next[index]! ||
+      latexVisualNodeSignature(previous[old]!.node) === latexVisualNodeSignature(next[index]!));
+  const limit = Math.min(previous.length, next.length);
   let prefix = 0;
-  while (
-    prefix < previous.length &&
-    prefix < next.length &&
-    (previous[prefix]!.node === next[prefix]! ||
-      latexVisualNodeSignature(previous[prefix]!.node) === latexVisualNodeSignature(next[prefix]!))
-  )
-    prefix++;
+  while (prefix < limit && kept(prefix, prefix)) prefix++;
   let suffix = 0;
+  const overlap = !origins && previous.length !== next.length;
   while (
-    suffix < previous.length - prefix &&
-    suffix < next.length - prefix &&
-    (previous[previous.length - 1 - suffix]!.node === next[next.length - 1 - suffix]! ||
-      latexVisualNodeSignature(previous[previous.length - 1 - suffix]!.node) ===
-        latexVisualNodeSignature(next[next.length - 1 - suffix]!))
+    suffix < (overlap ? limit : limit - prefix) &&
+    kept(previous.length - 1 - suffix, next.length - 1 - suffix)
   )
     suffix++;
+  while (prefix + suffix > limit) {
+    const left = previous[prefix - 1]!;
+    const right = previous[previous.length - suffix]!;
+    const keepLeft = left.id === next[prefix - 1]!.attrs?.sourceId;
+    const keepRight = right.id === next[next.length - suffix]!.attrs?.sourceId;
+    if (keepLeft === keepRight && left.source !== right.source) return null;
+    if (keepRight && !keepLeft) prefix--;
+    else suffix--;
+  }
   if (prefix === previous.length && prefix === next.length)
     return { source, edit: { source, patches: [] }, structural: false, projection };
   const oldChanged = previous.slice(prefix, previous.length - suffix);
@@ -14729,10 +14927,16 @@ function planLatexVisualDocumentChange(
         oldChanged.length === newChanged.length && oldChanged[index]
           ? rebasedOnSource(oldChanged[index]!, liveNode)
           : [null, liveNode];
+      // A container written over the block in its place tells its own blocks apart the same way.
+      if (previousBlock && origins?.place[prefix + index] === prefix + index)
+        latexWithInnerOrigins(node, origins.inner[prefix + index] ?? null);
       if (resized) {
+        // With the edit's positions, only the block a node was keeps its source.
+        const origin = origins?.at[prefix + index];
         const same = oldChanged.find(
-          (block) =>
+          (block, at) =>
             !keptBlocks.has(block) &&
+            (origins ? origin === prefix + at : block.id === node.attrs?.sourceId) &&
             latexVisualNodeSignature(block.node) === latexVisualNodeSignature(node),
         );
         if (same) {
@@ -14974,7 +15178,20 @@ function planLatexVisualDocumentChange(
   // Own only whitespace at the edited boundaries. Otherwise inserting/deleting
   // a block leaves old separators behind and blank lines accumulate over time.
   let deletion: { gap: string; before: boolean; after: boolean } | null = null;
-  if (oldChanged.length !== newChanged.length) {
+  // Deleting whole blocks removes them and one separator; the other gap stays as written.
+  const removal =
+    oldChanged.length && !newChanged.length
+      ? latexGapDeletion(
+          source,
+          from,
+          to,
+          previous[prefix - 1],
+          previous[previous.length - suffix],
+          eol,
+        )
+      : null;
+  if (removal) ({ from, to, replacement } = removal);
+  else if (oldChanged.length !== newChanged.length) {
     const before = previous[prefix - 1];
     const after = previous[previous.length - suffix];
     // A deleted block takes the comment on its closing line with it into the removed range,
@@ -14989,7 +15206,9 @@ function planLatexVisualDocumentChange(
       (before?.node.type === "latexDisplayMath" || after?.node.type === "latexDisplayMath") &&
       !newChanged.every((node) => node.type === "paragraph")
         ? null
-        : latexBlockInsertion(source, from, oldChanged.length, before, after, eol);
+        : !oldChanged.length && (!after || after.from === from)
+          ? latexGapInsertion(source, before, after, eol)
+          : null;
     if (inserted && replacement) {
       from = to = inserted.at;
       replacement = inserted.before + replacement + inserted.after;
@@ -15036,13 +15255,15 @@ function planLatexVisualDocumentChange(
     }
     return original;
   };
-  const withComments = preserveSourceComments(
-    retainedSource(from, to),
-    replacement,
-    eol,
-    source.slice(to),
-    movablePieces(oldChanged.map((block) => block.node)),
-  );
+  const withComments = removal
+    ? replacement
+    : preserveSourceComments(
+        retainedSource(from, to),
+        replacement,
+        eol,
+        source.slice(to) + (context?.after ?? ""),
+        movablePieces(oldChanged.map((block) => block.node)),
+      );
   // A lifted or joined list item keeps its comments in place or not at all.
   if (!deletion && authoredParagraphs.length && withComments !== replacement) return null;
   if (deletion && withComments !== replacement) {
@@ -15350,7 +15571,7 @@ function planLatexVisualDocumentChange(
         projection: local,
       };
   }
-  const projected = reopen(changedSource, setupSource ?? setup);
+  const projected = context?.read?.(changedSource) ?? reopen(changedSource, setupSource ?? setup);
   if (roundTripSignature(projected.content) !== roundTripSignature(nextContent)) {
     const oldBlock = oldChanged[0];
     const newBlock = newChanged[0];

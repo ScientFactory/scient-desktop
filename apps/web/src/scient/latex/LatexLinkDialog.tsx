@@ -5,6 +5,7 @@ import { Popover, PopoverPopup, PopoverTitle } from "~/components/ui/popover";
 import { T, useGT } from "gt-react";
 import { useFocusOnOpen } from "../writing/menuCommand";
 import { latexLinkAddress } from "./latexLinkTarget";
+import { latexProseField } from "./latexProseInput";
 
 export function LatexLinkDialog(props: {
   open: boolean;
@@ -59,6 +60,7 @@ export function LatexLinkDialog(props: {
             <label className="grid gap-1 text-xs">
               <T context="link text field">Text</T>
               <Input
+                ref={latexProseField}
                 aria-label={gt`Link text`}
                 value={text}
                 onChange={(event) => setText(event.target.value)}

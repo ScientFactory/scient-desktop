@@ -29,8 +29,7 @@ const textblocks = (doc: ProseMirrorNode) => {
 /**
  * The empty paragraphs `tr` made by Enter, at any depth: a split adds a textblock whose boundary
  * it inserted, and leaving a list lifts an empty item's paragraph out. An empty list item is a
- * real list change, so its paragraph is not one. A paragraph the user
- * empties, or the one a cleared document keeps, is not made: its deletion is written.
+ * real list change, so its paragraph is not one.
  */
 function madeByEnter(tr: Transaction): number[] {
   const existing = new Set<number>();
@@ -75,6 +74,24 @@ function madeByEnter(tr: Transaction): number[] {
       made.push(pos);
     return false;
   });
+  // A paragraph `tr` empties, that had text, with the caret left in it waits for text too,
+  // unless it is all its container holds or an item's first paragraph: emptying those is the
+  // change. An empty paragraph a command inserts never had text.
+  const $caret = tr.selection.$from;
+  const holder = $caret.depth > 0 ? $caret.node(-1) : null;
+  const had =
+    $caret.depth > 0 ? tr.before.nodeAt(tr.mapping.invert().map($caret.before(), 1)) : null;
+  if (
+    tr.selection.empty &&
+    emptyParagraph($caret.parent) &&
+    had?.type.name === "paragraph" &&
+    had.content.size > 0 &&
+    holder &&
+    holder.childCount > 1 &&
+    !(holder.type.name === "listItem" && $caret.index(-1) === 0) &&
+    !made.includes($caret.before())
+  )
+    made.push($caret.before());
   return made;
 }
 
@@ -93,9 +110,13 @@ export function latexPendingMarksAfter(tr: Transaction): ReadonlySet<number> {
       if (node?.type.name !== "paragraph") continue;
       const from = tr.mapping.mapResult(pos, 1);
       const to = tr.mapping.mapResult(pos + node.nodeSize, -1);
-      const moved = tr.doc.nodeAt(from.pos);
-      if (!from.deleted && moved?.type.name === "paragraph" && to.pos - from.pos === moved.nodeSize)
-        positions.add(from.pos);
+      if (from.deleted) continue;
+      // Enter in it splits it: each paragraph its place now holds is one Enter made.
+      tr.doc.nodesBetween(from.pos, to.pos, (child, at) => {
+        if (child.type.name !== "paragraph") return true;
+        if (at >= from.pos && at + child.nodeSize <= to.pos) positions.add(at);
+        return false;
+      });
     }
     const kept = (tr.getMeta(LATEX_PENDING_AT) as readonly number[] | undefined) ?? [];
     for (const pos of [...kept, ...(tr.getMeta("preventUpdate") ? [] : madeByEnter(tr))])

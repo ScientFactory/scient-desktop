@@ -2,127 +2,164 @@ import {
   applyDocumentSourcePatches,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
-import { composeLatexSourcePatches } from "./latexSourceSyntax";
 import {
   latexVisualNodeSignature,
   type LatexVisualDocument,
   type LatexVisualDocumentChange,
-  type LatexVisualSourceBlock,
 } from "./latexVisualDocument";
 
-/** Blocks whose signature is all they show, so equal signatures mean equal content. */
-const RESTORABLE = new Set(["paragraph", "heading", "blockquote"]);
-const LIMIT = 64;
-
-const signature = (block: LatexVisualSourceBlock) =>
-  latexVisualNodeSignature(block.sourceNode ?? block.node);
-
-/** The ranges of `source` after `patches` that the patches wrote, ends included. */
-function writtenRanges(patches: readonly DocumentSourcePatch[]) {
-  let shift = 0;
-  return patches
-    .toSorted((a, b) => a.start - b.start || a.end - b.end)
-    .map((patch) => {
-      const from = patch.start + shift;
-      shift += patch.replacement.length - (patch.end - patch.start);
-      return [from, from + patch.replacement.length] as const;
-    });
+/** One range an earlier write replaced: where it stands now, what it wrote, what it took out. */
+interface Piece {
+  readonly from: number;
+  readonly to: number;
+  readonly inserted: string;
+  readonly removed: string;
 }
 
-/** For each block of `next`, its block in `point` when every block before or after it is equal. */
-function aligned(point: LatexVisualDocument, next: LatexVisualDocument) {
-  const a = point.blocks.map(signature);
-  const b = next.blocks.map(signature);
-  let prefix = 0;
-  while (prefix < Math.min(a.length, b.length) && a[prefix] === b[prefix]) prefix++;
-  let suffix = 0;
+const LIMIT = 16;
+
+const sorted = (patches: readonly DocumentSourcePatch[]) =>
+  patches.toSorted((a, b) => a.start - b.start || a.end - b.end);
+
+/** The pieces a write of `patches` makes, at their places in the source it leaves. */
+function written(source: string, patches: readonly DocumentSourcePatch[]): Piece[] {
+  let shift = 0;
+  return sorted(patches).map((patch) => {
+    const from = patch.start + shift;
+    shift += patch.replacement.length - (patch.end - patch.start);
+    return {
+      from,
+      to: from + patch.replacement.length,
+      inserted: patch.replacement,
+      removed: source.slice(patch.start, patch.end),
+    };
+  });
+}
+
+/** `record` after `patches`, or null when one of them changed a byte it wrote. */
+function mapped(record: readonly Piece[], patches: readonly DocumentSourcePatch[]) {
+  const pieces: Piece[] = [];
+  for (const piece of record) {
+    let shift = 0;
+    for (const patch of patches) {
+      if (patch.end <= piece.from) shift += patch.replacement.length - (patch.end - patch.start);
+      else if (patch.start < piece.to) return null;
+    }
+    pieces.push({ ...piece, from: piece.from + shift, to: piece.to + shift });
+  }
+  return pieces;
+}
+
+/** Taking out all that a piece wrote. */
+const whole = (piece: Piece): DocumentSourcePatch => ({
+  start: piece.from,
+  end: piece.to,
+  replacement: "",
+});
+
+/** Taking out what a piece wrote beyond the bytes it kept at either end. */
+function net(piece: Piece): DocumentSourcePatch {
+  const { inserted, removed } = piece;
+  let head = 0;
+  while (head < inserted.length && head < removed.length && inserted[head] === removed[head])
+    head++;
+  let tail = 0;
   while (
-    suffix < Math.min(a.length, b.length) - prefix &&
-    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+    tail < inserted.length - head &&
+    tail < removed.length - head &&
+    inserted[inserted.length - 1 - tail] === removed[removed.length - 1 - tail]
   )
-    suffix++;
-  return b.map((_, index) =>
-    index < prefix ? index : index >= b.length - suffix ? index - b.length + a.length : -1,
-  );
+    tail++;
+  return { start: piece.from + head, end: piece.to - tail, replacement: "" };
+}
+
+/** A split within formatting inserts the break and closes and reopens the
+ * groups around it. A plain join takes out the break alone. Only when all
+ * those delimiters came from this split may we take them back out too. */
+function joinedSplit(piece: Piece): DocumentSourcePatch {
+  const patch = net(piece);
+  if (patch.end - patch.start !== piece.inserted.length - piece.removed.length) return patch;
+  const added = piece.inserted.slice(patch.start - piece.from, patch.end - piece.from);
+  const split = /^(\}+)(\r?\n\r?\n)((?:\\[a-zA-Z@]+\{)+)$/u.exec(added);
+  if (!split || split[1]!.length !== split[3]!.split("{").length - 1) return patch;
+  const start = patch.start + split[1]!.length;
+  return { start, end: start + split[2]!.length, replacement: "" };
 }
 
 /**
- * The bytes this editor's own recent writes had, so an edit undone by hand writes them back.
- * `change` from `base` is kept as planned, except that a paragraph, heading or quote it wrote
- * whose content equals one remembered, or a gap it wrote between two such neighbours, takes the
- * remembered bytes. The newest state holding that place decides. An outside change forgets.
+ * The editor's own recent writes, so an edit that takes out exactly what one of them wrote
+ * writes back the bytes it replaced. Only those records are kept: no document. An outside
+ * change, Undo or Redo forgets them all.
  */
 export function createLatexRestoredBytes() {
-  let points: LatexVisualDocument[] = [];
+  let records: (readonly Piece[])[] = [];
   let produced: string | null = null;
   const restored = (
     base: LatexVisualDocument,
     change: LatexVisualDocumentChange | null,
     project: (source: string) => LatexVisualDocument,
   ): LatexVisualDocumentChange | null => {
-    const last = points.at(-1);
-    if (last?.source !== base.source) {
-      points = base.source === produced ? [...points, base].slice(-LIMIT) : [base];
-    }
-    produced = change?.source ?? null;
-    if (
-      !change ||
-      change.edit.source !== base.source ||
-      change.edit.root?.patches.length ||
-      change.edit.physical?.length
-    )
+    if (base.source !== produced) records = [];
+    if (!change || change.edit.source !== base.source) {
+      produced = change?.source ?? null;
       return change;
-    const written = writtenRanges(change.edit.patches);
-    const touched = (from: number, to: number) =>
-      written.some(([start, end]) => start <= to && from <= end);
-    const next = change.projection;
-    const maps = points.toReversed().map((point) => ({ point, at: aligned(point, next) }));
-    const restore: DocumentSourcePatch[] = [];
-    const take = (
-      from: number,
-      to: number,
-      bytes: (point: LatexVisualDocument, at: number[]) => string | null,
-    ) => {
-      if (!touched(from, to)) return;
-      for (const { point, at } of maps) {
-        const old = bytes(point, at);
-        if (old === null) continue;
-        if (old !== change.source.slice(from, to))
-          restore.push({ start: from, end: to, replacement: old });
-        return;
+    }
+    const patches = sorted(change.edit.patches);
+    if (!patches.length) return change;
+    let result = change;
+    let undone = -1;
+    // Only an edit that takes text out can undo a write; typing never does.
+    if (
+      patches.some((patch) => patch.end > patch.start) &&
+      !change.edit.root?.patches.length &&
+      !change.edit.physical?.length
+    )
+      for (let index = records.length - 1; index >= 0 && undone < 0; index--) {
+        const record = records[index]!;
+        // The edit is inside what that write wrote, and shows what was there before it.
+        if (
+          !patches.every((patch) =>
+            record.some((piece) => piece.from <= patch.start && patch.end <= piece.to),
+          ) ||
+          !record.some((piece) => piece.inserted)
+        )
+          continue;
+        const inverse = record.map((piece) => ({
+          start: piece.from,
+          end: piece.to,
+          replacement: piece.removed,
+        }));
+        const source = applyDocumentSourcePatches(base.source, inverse);
+        if (source === change.source) {
+          undone = index;
+          break;
+        }
+        // Only the write's own bytes are gone, in every piece, and nothing else changed.
+        const exact = [whole, net, joinedSplit].some(
+          (removal) =>
+            applyDocumentSourcePatches(base.source, record.map(removal)) === change.source,
+        );
+        if (!exact) continue;
+        const projection = source === base.source ? base : project(source);
+        // Erasing a replacement is not Undo. Never bring back visible text the
+        // user replaced, even if they erased every byte of the replacement.
+        if (
+          latexVisualNodeSignature(projection.content) !==
+          latexVisualNodeSignature(change.projection.content)
+        )
+          continue;
+        undone = index;
+        result = { ...change, source, edit: { ...change.edit, patches: inverse }, projection };
       }
-    };
-    next.blocks.forEach((block, index) => {
-      if (index > 0) {
-        const before = next.blocks[index - 1]!;
-        take(before.to, block.from, (point, at) => {
-          const left = at[index - 1]!;
-          return left >= 0 && at[index] === left + 1
-            ? point.source.slice(point.blocks[left]!.to, point.blocks[left + 1]!.from)
-            : null;
-        });
-      }
-      if (RESTORABLE.has(String((block.sourceNode ?? block.node).type)))
-        take(block.from, block.to, (point, at) => {
-          const old = point.blocks[at[index]!];
-          return old ? point.source.slice(old.from, old.to) : null;
-        });
+    const applied = sorted(result.edit.patches);
+    records = records.flatMap((record, index) => {
+      if (index === undone) return [];
+      const next = mapped(record, applied);
+      return next ? [next] : [];
     });
-    if (!restore.length) return change;
-    const source = applyDocumentSourcePatches(change.source, restore);
-    produced = source;
-    return {
-      ...change,
-      source,
-      edit: {
-        ...change.edit,
-        patches:
-          source === base.source
-            ? []
-            : composeLatexSourcePatches(base.source, [change.edit.patches, restore]),
-      },
-      projection: source === base.source ? base : project(source),
-    };
+    if (undone < 0) records = [...records, written(base.source, applied)].slice(-LIMIT);
+    produced = result.source;
+    return result;
   };
   return {
     /** `change`, planned from `base`, with what an edit undone by hand had written back. */
@@ -139,5 +176,10 @@ export function createLatexRestoredBytes() {
       ) =>
       (source: string, document: LatexVisualDocument, ...rest: Rest) =>
         restored(document, plan(source, document, ...rest), project),
+    /** Forgets every write: the source changed from outside, or history moved. */
+    forget: () => {
+      records = [];
+      produced = null;
+    },
   };
 }

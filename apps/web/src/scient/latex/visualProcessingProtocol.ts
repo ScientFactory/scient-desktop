@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import type { LatexVisualDocument, LatexVisualDocumentChange } from "./latexVisualDocument";
 import type { LatexReferenceChoice } from "./latexAuthoringModel";
+import type { LatexBlockOrigins } from "./latexBlockOrigins";
 
 export type VisualProcessingInput =
   | { kind: "project"; source: string; setupSource: string }
@@ -11,6 +12,8 @@ export type VisualProcessingInput =
       setupSource: string;
       projection: LatexVisualDocument;
       content: JSONContent;
+      /** Which block each block of `content` was (`latexBlockOrigins`). */
+      origins?: LatexBlockOrigins | null;
       rootSource: string | null;
       allowRootUpdates: boolean;
     }
@@ -37,6 +40,7 @@ export type VisualChangeDelta = {
   prefix: number;
   suffix: number;
   content: JSONContent;
+  origins?: LatexBlockOrigins | null;
   rootSource: string | null;
   allowRootUpdates: boolean;
 };

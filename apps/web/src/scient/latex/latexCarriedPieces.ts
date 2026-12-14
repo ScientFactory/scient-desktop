@@ -60,6 +60,11 @@ function markerOffset(
 ): number | null {
   if (!typed || typed.source !== source || typed.root?.patches.length || typed.physical?.length)
     return null;
+  // Typing on a line of its own is a new paragraph: the marker comes with its own separator,
+  // which stands at the end of the block above.
+  const [own] = typed.patches;
+  if (typed.patches.length === 1 && own!.start === own!.end && own!.replacement.trim() === marker)
+    return own!.start;
   const marked = applyDocumentSourcePatches(source, typed.patches);
   const at = marked.indexOf(marker);
   return at >= 0 && marked.slice(0, at) + marked.slice(at + 1) === source ? at : null;

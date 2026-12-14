@@ -97,3 +97,81 @@ it("a later proved setting of the same reach replaces an unknown one", () => {
     )["--scient-latex-enumerate-label-1"],
   ).toBe('counter(list-item, lower-alpha) ") "');
 });
+
+const LIST = "\\begin{enumerate}\\item One\\end{enumerate}";
+const document = (preamble: string, body: string) =>
+  `\\documentclass{article}\n\\usepackage{enumitem}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}\n`;
+const first = (preamble: string, body: string, ordered = true) =>
+  latexListLabelStyle(document(preamble, body), ordered)["--scient-latex-enumerate-label-1"];
+
+it.each([
+  ["a definition in the body", "", `\\renewcommand*{\\labelenumi}{Q}\n${LIST}`],
+  ["a setting inside a group", "", `{\\setlist[enumerate,1]{label=Q}\n${LIST}}`],
+  [
+    "a setting inside an environment",
+    "",
+    `\\begin{center}\\setlist[enumerate,1]{label=Q}\\end{center}\n${LIST}`,
+  ],
+  ["a setting after a list it reaches", "", `${LIST}\n\\setlist[enumerate,1]{label=Q}\n${LIST}`],
+  [
+    "a setting after any list, for all kinds",
+    "",
+    `\\begin{itemize}\\item A\\end{itemize}\n\\setlist[1]{label=Q}\n${LIST}`,
+  ],
+  [
+    "a setter the document defines",
+    "\\renewcommand{\\setlist}[2][]{}\n\\setlist[enumerate,1]{label=Q}",
+    LIST,
+  ],
+  [
+    "a setter the body defines",
+    "",
+    `\\renewcommand{\\setlist}[2][]{}\n\\setlist[enumerate,1]{label=Q}\n${LIST}`,
+  ],
+])("%s shows the label as source", (_case, preamble, body) => {
+  expect(first(preamble, body)).toBe('"\\\\labelenumi "');
+});
+
+it("a plain setting in the body before every list it reaches is in force", () => {
+  const body = `\\begin{itemize}\\item A\\end{itemize}\n\\setlist[enumerate,1]{label=(\\alph*)}\n${LIST}`;
+  expect(first("", body)).toBe('"(" counter(list-item, lower-alpha) ") "');
+  // In another file the list cannot be ordered against the body's setting.
+  expect(first("", body, false)).toBe('"\\\\labelenumi "');
+  expect(first("\\setlist[enumerate,1]{label=(\\alph*)}", "", false)).toBe(
+    '"(" counter(list-item, lower-alpha) ") "',
+  );
+});
+
+it.each([
+  ["\\renewcommand{\\theenumi}{\\Roman{enumi}}"],
+  ["\\renewcommand{\\labelenumi}{Q}"],
+  ["\\def\\p@enumi{Q}"],
+  ["\\expandafter\\def\\csname theenumi\\endcsname{Q}"],
+  ["\\setlist[enumerate]{label=\\arabic*)}\\renewcommand{\\theenumi}{\\Roman{enumi}}"],
+])("a counter format or label the body redefines shows the label as source (%s)", (definition) => {
+  expect(first("", `${definition}\n${LIST}`)).toBe('"\\\\labelenumi "');
+});
+
+it.each([
+  ["\\setlist[enumerate]{start=5,label=\\arabic*)}"],
+  ["\\setlist[enumerate]{label=\\arabic*), resume}"],
+  ["\\setlist[enumerate]{label=\\arabic*), series=steps}"],
+  ["\\setlist[enumerate]{label=\\arabic*), ref=\\alph*}"],
+  ["\\setlist[enumerate]{label=\\arabic*), widest=99}"],
+  ["\\setlist[enumerate]{label=\\arabic*), font=\\bfseries}"],
+  ["\\setlist[enumerate]{label*=\\arabic*.}"],
+  ["\\setlist{start=0}\n\\setlist[enumerate,1]{label=\\arabic*)}"],
+])("a setting with a key Visual does not draw shows the label as source (%s)", (setting) => {
+  expect(first(setting, "")).toBe('"\\\\labelenumi "');
+});
+
+it("a plain setter replaces its kind's store, and a starred one adds to it", () => {
+  expect(first("\\setlist[enumerate]{label=Q}\n\\setlist[enumerate]{leftmargin=*}", "")).toBe(
+    undefined,
+  );
+  expect(first("\\setlist[enumerate]{label=Q}\n\\setlist*[enumerate]{leftmargin=*}", "")).toBe(
+    '"Q "',
+  );
+  // Another store is not replaced: the kind's own label stays over the global one.
+  expect(first("\\setlist[enumerate]{label=Q}\n\\setlist{leftmargin=*}", "")).toBe('"Q "');
+});

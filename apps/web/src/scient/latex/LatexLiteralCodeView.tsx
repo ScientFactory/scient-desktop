@@ -144,6 +144,7 @@ export function LatexLiteralCodeView(props: {
         )}
         <LatexTextField
           aria-label={gt`Listing caption`}
+          prose
           rows={1}
           value={props.caption ?? ""}
           disabled={props.disabled || props.captionLocked === true}

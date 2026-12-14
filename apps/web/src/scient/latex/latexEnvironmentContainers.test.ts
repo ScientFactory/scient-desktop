@@ -438,7 +438,7 @@ describe("deleting a whole container", () => {
       remove("Before.\n\n\\begin{widget}   [Hard] %open\nA.\n\nB.\n\\end{widget}%close\n\nAfter."),
     ).toBe(document("Before.\n\n%open\n%close\n\nAfter."));
     expect(remove("Before.\n\n\\begin{widget} %open\nA.\n\\end{widget} %close")).toBe(
-      document("Before.\n\n%open\n%close\n"),
+      document("Before.\n\n%open\n%close"),
     );
     expect(remove("Before.\n\n\\begin{widget}\nA.\n\\end{widget}\n\nAfter.")).toBe(
       document("Before.\n\nAfter."),
