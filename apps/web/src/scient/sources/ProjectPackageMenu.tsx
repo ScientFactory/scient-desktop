@@ -244,6 +244,7 @@ function useProjectPackage(props: {
  * scope, so its group says so.
  */
 export function SaveProjectPackageItem(props: {
+  readonly hasSublibraries: boolean;
   readonly projectRoot?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly root: string;
@@ -252,7 +253,11 @@ export function SaveProjectPackageItem(props: {
   return (
     <MenuGroup>
       <MenuGroupLabel>
-        <T>Only this library, including PDFs and highlights</T>
+        {props.hasSublibraries ? (
+          <T>Only this library, including PDFs and highlights</T>
+        ) : (
+          <T>The whole project, with its PDFs and highlights</T>
+        )}
       </MenuGroupLabel>
       <MenuItem disabled={project.working} onClick={() => void project.savePackage()}>
         <Package />

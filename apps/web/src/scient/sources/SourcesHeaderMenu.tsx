@@ -54,6 +54,7 @@ export function SourcesHeaderMenu(props: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly projectRoot?: string;
+  readonly hasSublibraries: boolean;
   readonly totalCount: number;
   readonly exportScope: SourcesExportScope | null;
   readonly trashedCount: number;
@@ -161,6 +162,7 @@ export function SourcesHeaderMenu(props: {
                 ? {
                     projectPackage: (
                       <SaveProjectPackageItem
+                        hasSublibraries={props.hasSublibraries}
                         projectRoot={props.projectRoot}
                         environmentId={props.environmentId}
                         root={props.root}

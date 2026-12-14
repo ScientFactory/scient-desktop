@@ -281,6 +281,9 @@ it("shows a shared paper once, groups it by library and opens a child", async ()
   await userEvent.click(screen.getByRole("button", { name: "More Library actions" }));
   await userEvent.hover(page.getByRole("menuitem", { name: "Export", exact: true }));
   await expect.element(page.getByText("Export 1 shown")).toBeVisible();
+  await expect
+    .element(page.getByText("Only this library, including PDFs and highlights"))
+    .toBeVisible();
   await userEvent.keyboard("{Escape}");
   await userEvent.keyboard("{Escape}");
   mocks.organize

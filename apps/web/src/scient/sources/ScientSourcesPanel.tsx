@@ -2282,6 +2282,7 @@ export function ScientSourcesPanel(original: {
               </Menu>
               {activityButton}
               <SourcesHeaderMenu
+                hasSublibraries={libraries.length > 1}
                 projectRoot={target.owner}
                 {...(scopes ? { onLibraries: () => setNavigator(true) } : {})}
                 environmentId={props.environmentId}
