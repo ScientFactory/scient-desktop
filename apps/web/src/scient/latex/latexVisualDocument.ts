@@ -10995,7 +10995,9 @@ function retainedSource(value: JSONContent): unknown {
     ["latexRichPreview", "latexScientific", "latexInlineCommand"].includes(value.type ?? "")
       ? (value.attrs?.raw ?? null)
       : null,
-    value.content?.map(retainedSource) ?? [],
+    // ProseMirror coalesces adjacent text runs with equal marks. Their
+    // contents are compared above and they carry no retained command bytes.
+    value.content?.filter((child) => child.type !== "text").map(retainedSource) ?? [],
   ];
 }
 

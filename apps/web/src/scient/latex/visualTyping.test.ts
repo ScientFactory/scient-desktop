@@ -6,6 +6,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyLatexVisualDocumentChange,
   latexVisualTableSource,
+  latexVisualNodeSignature,
+  latexVisualPrintsAlike,
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
 import {
@@ -299,6 +301,24 @@ describe("reopened typing ownership", () => {
       nativeSource.replace("Second words", "Changed second words"),
     );
     expect(next.content![2]!.content![0]!.text).toBe("First words");
+  });
+
+  it("compares the retained link across merged text runs, including its original spelling", () => {
+    const link = (raw: string, ...runs: string[]): JSONContent => ({
+      type: "paragraph",
+      content: [
+        ...runs.map((text) => ({ type: "text", text })),
+        { type: "latexInlineCommand", attrs: { name: "href", argument: "a", linkText: "B", raw } },
+      ],
+    });
+    const raw = "\\href{a}{B}";
+    const joined = link(raw, "Visit this ");
+    const split = link(raw, "Visit", " this ");
+    const respelled = link("\\href {a}{B}", "Visit this ");
+    expect(latexVisualNodeSignature(joined)).toBe(latexVisualNodeSignature(split));
+    expect(latexVisualPrintsAlike(joined, split)).toBe(true);
+    expect(latexVisualNodeSignature(joined)).not.toBe(latexVisualNodeSignature(respelled));
+    expect(latexVisualPrintsAlike(joined, respelled)).toBe(false);
   });
 
   it("refuses a changed appearance whose canvas baseline no longer matches native content", () => {
