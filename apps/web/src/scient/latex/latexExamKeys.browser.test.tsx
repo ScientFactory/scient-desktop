@@ -348,14 +348,21 @@ const cut = (editor: Editor) =>
     }),
   );
 
-it("refuses to cut a whole correct choice, whose mark a paste could not restore", async () => {
+it("cuts a whole correct choice with its mark, and a paste puts it back", async () => {
   await using stack = new AsyncDisposableStack();
   const source = choices("\\choice One\n\\CorrectChoice Beta\n\\choice Gamma");
   const editor = await mount(stack, source);
   select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
-  cut(editor);
-  expect(editor.getText()).toContain("Beta");
-  await expectRefused(editor, source, "One");
+  const data = new DataTransfer();
+  editor.view.dom.dispatchEvent(
+    new ClipboardEvent("cut", { clipboardData: data, bubbles: true, cancelable: true }),
+  );
+  await vi.waitFor(() => expect(latest).toBe(choices("\\choice One\n\\choice Gamma")));
+  select(editor, position(editor, "Gamma", true));
+  editor.view.dom.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+  );
+  await vi.waitFor(() => expect(latest).toBe(source));
 });
 
 it("cuts a whole plain choice", async () => {

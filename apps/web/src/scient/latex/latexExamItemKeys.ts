@@ -13,21 +13,6 @@ function latexItemCarriesMarker(item: ProseMirrorNode): boolean {
 }
 
 /**
- * Whether cutting `from`–`to` would take a marked item out whole: all of its text and the
- * boundary after it. Its marker could not come back with a paste, so such a cut is refused.
- */
-export function latexCutDropsItemMarker(doc: ProseMirrorNode, from: number, to: number): boolean {
-  let drops = false;
-  doc.nodesBetween(from, to, (node, position) => {
-    if (drops) return false;
-    if (latexItemCarriesMarker(node) && from <= position + 2 && to >= position + node.nodeSize)
-      drops = true;
-    return !drops;
-  });
-  return drops;
-}
-
-/**
  * Enter at the very start of a marked item makes a plain empty item before it: the marker
  * stays with the text it belongs to, as it does in the source.
  */

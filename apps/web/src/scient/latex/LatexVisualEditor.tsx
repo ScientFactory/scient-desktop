@@ -18,7 +18,7 @@ import {
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
-import { LatexExamItemEnter, latexCutDropsItemMarker } from "./latexExamItemKeys";
+import { LatexExamItemEnter } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
 import { latexCaretBlockPlugin } from "./latexCaretBlock";
@@ -458,6 +458,15 @@ import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { latexRepeatsLabel } from "./latexLabelKeys";
+import {
+  LATEX_ITEMS_CLIPBOARD,
+  latexCarriedItemsEdit,
+  latexItemPlace,
+  latexSelectedItems,
+  latexWriteItems,
+  type LatexCarriedItems,
+  type LatexItemsPut,
+} from "./latexCarriedItems";
 import {
   LATEX_PIECE_MARKERS,
   latexCarriedPiece,
@@ -8154,6 +8163,12 @@ function LatexVisualEditorReady(
   // A piece cut, deleted or dragged whole moves its own source bytes and nothing else. Typing
   // at its two ends, and at the drop, tells where those are in the source.
   const lastCut = useRef<LatexCutPlace | null>(null);
+  // Whole list items travel as their own bytes; set below, where source commits are defined.
+  const carryItems = useRef<
+    (removed: LatexCarriedItems | null, put: LatexItemsPut | null) => boolean | null
+  >(() => null);
+  const selectedItems = (state: EditorState) =>
+    latexSelectedItems(state.doc, state.selection, projection.current, currentSource.current);
   const carryPiece = useStableCallback((transaction: Transaction, state: EditorState) => {
     const piece = latexCarriedPiece(transaction);
     if (!piece) return undefined;
@@ -8498,6 +8513,12 @@ function LatexVisualEditorReady(
           return true;
         },
         copy: (view, event) => {
+          const items = selectedItems(view.state);
+          if (items && event instanceof ClipboardEvent && event.clipboardData) {
+            latexWriteItems(event.clipboardData, currentSource.current, items);
+            event.preventDefault();
+            return true;
+          }
           const selection = view.state.selection;
           if (!(selection instanceof NodeSelection) || !(event instanceof ClipboardEvent))
             return false;
@@ -8512,12 +8533,15 @@ function LatexVisualEditorReady(
           return true;
         },
         cut: (view, event) => {
+          const items = selectedItems(view.state);
+          if (items && event instanceof ClipboardEvent && event.clipboardData) {
+            latexWriteItems(event.clipboardData, currentSource.current, items);
+            event.preventDefault();
+            carryItems.current(items, null);
+            return true;
+          }
           const { selection } = view.state;
-          if (
-            !latexSelectionHoldsProtectedSource(selection.content()) &&
-            !latexCutDropsItemMarker(view.state.doc, selection.from, selection.to)
-          )
-            return false;
+          if (!latexSelectionHoldsProtectedSource(selection.content())) return false;
           event.preventDefault();
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
           return true;
@@ -8540,6 +8564,14 @@ function LatexVisualEditorReady(
         html.includes("data-pm-slice") ? html : latexPastedLinksHtml(html),
       handlePaste(view, event, slice) {
         if (!view.editable) return false;
+        // Whole items go between items of a list of their kind.
+        const opener = event.clipboardData?.getData(LATEX_ITEMS_CLIPBOARD);
+        const bytes = event.clipboardData?.getData("application/x-latex");
+        const position = view.state.selection.from;
+        if (opener && bytes && carryItems.current(null, { position, bytes, opener }) !== null) {
+          event.preventDefault();
+          return true;
+        }
         const html = event.clipboardData?.getData("text/html") ?? "";
         // A table goes where Insert › Table puts one, with the text around it; it wins over an
         // image of itself.
@@ -8641,7 +8673,17 @@ function LatexVisualEditorReady(
             .run();
         return insertVisualMath(editor, pasted.display, pasted.attributes.tex, pasted.attributes);
       },
-      handleDrop(view, event) {
+      handleDrop(view, event, _slice, moved) {
+        const items = view.dragging && view.editable ? selectedItems(view.state) : null;
+        const dropAt = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        if (items && dropAt !== undefined) {
+          const bytes = currentSource.current.slice(items.from, items.to);
+          const put = { position: dropAt, bytes, opener: items.opener };
+          if (carryItems.current(moved ? items : null, put) !== null) {
+            event.preventDefault();
+            return true;
+          }
+        }
         if (!view.editable || !event.dataTransfer?.types.includes("Files")) return false;
         const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
         const handled = handleImageTransfer(view, event.dataTransfer, position);
@@ -8655,6 +8697,13 @@ function LatexVisualEditorReady(
         if (event.key === "Escape" && closeRawDraft.current) {
           event.preventDefault();
           closeRawDraft.current();
+          return true;
+        }
+        // Whole selected items go with their openers.
+        const items =
+          (event.key === "Backspace" || event.key === "Delete") && selectedItems(view.state);
+        if (items && carryItems.current(items, null) !== null) {
+          event.preventDefault();
           return true;
         }
         // A selected source box: the keys do what its Delete button does. A held key does not.
@@ -10388,10 +10437,32 @@ function LatexVisualEditorReady(
     );
     return !!edit && commitDocumentSource(edit, undefined, expected.selection.from);
   };
+  /** Whole items taken out, put between items at a position, or both; null outside a list. */
+  const carryListItems = (removed: LatexCarriedItems | null, put: LatexItemsPut | null) => {
+    if (!editor || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
+    const source = currentSource.current;
+    const place = put
+      ? latexItemPlace(editor.state.doc, put.position, projection.current, source, put.opener)
+      : null;
+    if (put && place === null) return null;
+    const edit =
+      place === "other"
+        ? null
+        : latexCarriedItemsEdit(
+            source,
+            put?.bytes ?? "",
+            removed,
+            place,
+            currentSetupSource.current,
+          );
+    if (!edit) setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+    return !!edit && commitDocumentSource(edit);
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the rename label and exact paste callbacks for the title block and paste to call
   useLayoutEffect(() => {
     renameLabelRef.current = renameDocumentLabel;
     pasteExactRef.current = pasteExactSource;
+    carryItems.current = carryListItems;
   });
   const addTitleBlock = () => {
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
