@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { ThreadManagementRunNotFoundError } from "../../orchestration-v2/ThreadManagementService.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { makeBridge, TalkState } from "./talkBridge.ts";
 import { answerFor, destination, matches, reviewOf, type TalkThreads } from "./talkThreads.ts";
 import type { TalkMessage, WhatsAppTalkTransport } from "./talkTransport.ts";
@@ -1397,5 +1398,34 @@ it.effect("resumes older setups without a code and answers new mentions in their
       expect.objectContaining({ chat: self, reply: undefined }),
     );
     expect(f.data.saved?.peers).toHaveLength(1);
+  }),
+);
+
+it.effect("records a request and one final reply without conversation data or polling events", () =>
+  Effect.gen(function* () {
+    const events: unknown[] = [];
+    const f = yield* fixture.pipe(
+      Effect.provideService(AnalyticsService, {
+        record: (name, fields) =>
+          Effect.sync(() => {
+            events.push([name, fields]);
+            return true;
+          }),
+        recordOwners: () => Effect.void,
+        flush: Effect.void,
+      }),
+    );
+    yield* f.setup();
+    f.add("@scient private text");
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("2 seconds");
+    f.data.ready = true;
+    yield* f.bridge.tick;
+    yield* f.bridge.tick;
+    expect(events).toEqual([
+      ["feature.used", { feature: "whatsapp.enabled", variant: "direct" }],
+      ["feature.used", { feature: "whatsapp.request", variant: "direct" }],
+      ["feature.used", { feature: "whatsapp.reply", variant: "direct", durationMs: 2000 }],
+    ]);
   }),
 );
