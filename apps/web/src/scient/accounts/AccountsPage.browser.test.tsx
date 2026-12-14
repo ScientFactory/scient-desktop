@@ -266,16 +266,17 @@ it("lists Main beside imported profiles, each showing where it came from", async
       renderSignIn={() => null}
     />,
   );
-  const picture = (name: string) =>
-    page
-      .getByRole("button", { name: `Signed-in sites for ${name}` })
-      .element()
-      .querySelector("img");
+  const profileRow = (name: string) =>
+    page.getByRole("button", { name: `Signed-in sites for ${name}` }).element();
   await expect
     .element(page.getByRole("button", { name: "Signed-in sites for Main" }))
     .toBeVisible();
-  expect(picture("Main")?.getAttribute("src")).toContain("scient-symbol");
-  expect(picture("Personal")?.getAttribute("src")).toBe(browserIconUrl("safari"));
+  expect(profileRow("Main").querySelector<HTMLElement>("[style*=mask]")?.style.maskImage).toContain(
+    "scient-symbol.svg",
+  );
+  expect(profileRow("Personal").querySelector("img")?.getAttribute("src")).toBe(
+    browserIconUrl("safari"),
+  );
   // Renamed here, the row names its source; a name that matches its source needs nothing more.
   const lab = page.getByRole("button", { name: "Signed-in sites for Lab" });
   await expect.element(lab.getByText("· Chrome · Yaacov")).toBeVisible();
