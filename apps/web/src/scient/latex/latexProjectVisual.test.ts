@@ -2006,6 +2006,24 @@ describe("a project's includes, found as Visual asks for them", () => {
       expect(followed(project), file).toEqual(["a.tex"]);
     }
   });
+
+  it("opens the chapters of a book whose preamble defines a command that imports a figure", () => {
+    // Reduced from a real book: a definition's body includes a file named by its argument.
+    const book = (preamble: string, extra: Record<string, string> = {}) =>
+      discover({
+        "main.tex": article(preamble, "\\input{a}"),
+        "a.tex": "\\begin{enumerate}\\item One.\\end{enumerate}\n",
+        ...extra,
+      });
+    const project = book(
+      "\\usepackage{import}\n\\newcommand{\\myincludepdft}[2]{\\subimport*{figures/}{#1.pdf_t}}",
+    );
+    expect(followed(project)).toEqual(["a.tex"]);
+    // A literal name there is a file TeX may read, checked as one.
+    const literal = "\\newcommand{\\setup}{\\input{defs}}";
+    expect(followed(book(literal, { "defs.tex": "Defs.\n" }))).toEqual(["a.tex"]);
+    expect(followed(book(literal, { "defs.tex": "\\renewcommand{\\input}[1]{}\n" }))).toEqual([]);
+  });
 });
 
 describe("what follows a command, read however far it reaches", () => {

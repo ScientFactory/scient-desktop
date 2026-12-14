@@ -80,6 +80,8 @@ export interface VisualProjectAssemblyOptions {
   readonly locked?: boolean;
   /** Files whose reading is being checked further out: one met again is not proved. */
   readonly checking?: ReadonlySet<string>;
+  /** TeX's `\\jobname`: by default the root's name. */
+  readonly jobname?: string;
   /**
    * Paths that exist but could not be read. An include of one stays in place as source; TeX
    * would read that file, so no later candidate is tried.
@@ -101,6 +103,9 @@ const READ_LIMIT = 1024;
 const BATCH_LIMIT = 64;
 const INCLUDE_PATTERN =
   /\\(?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom)(?![A-Za-z@])/u;
+// An include in a definition's body, with the name it is given.
+const BODY_INCLUDE =
+  /(?<!\\string\s*)\\((?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom))(?![A-Za-z@])\s*\*?\s*((?:\{[^{}]*\}\s*){1,2}|[^\s{}%]*)/gu;
 const INCLUDE_COMMANDS = new Set([
   "input",
   "include",
@@ -224,6 +229,12 @@ export function assembleVisualProject(
   };
   const directories = options.directories?.length ? options.directories : [directory(root)];
   const rootDirectory = directories[0]!;
+  const jobname =
+    options.jobname ??
+    root
+      .split("/")
+      .at(-1)!
+      .replace(/\.tex$/u, "");
   // An import directory, relative to where TeX runs; an empty one is that directory.
   const importDirectory = (entry: string) =>
     entry ? resolveLatexPath(rootDirectory, entry) : rootDirectory;
@@ -326,6 +337,7 @@ export function assembleVisualProject(
         ...(options.absent ? { absent: options.absent } : {}),
         ...(options.unreadable ? { unreadable: options.unreadable } : {}),
         ...(options.held ? { held: options.held } : {}),
+        jobname,
         directories,
         checking: new Set([...(options.checking ?? []), ...stack, path]),
       });
@@ -432,7 +444,7 @@ export function assembleVisualProject(
         continue;
       }
       if (DEFINITION_COMMANDS.has(name)) {
-        skipTo = definition(name, clean, after, end);
+        skipTo = definition(name, clean, after, end, [...stack, path]);
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
@@ -627,11 +639,17 @@ export function assembleVisualProject(
     }
   };
   /**
-   * Skip a definition starting after its command and return where it ends: its body is not
-   * read where it stands. One that makes a name close a condition changes how includes are
-   * read; one that includes files when used reads text Visual does not know.
+   * Skip a definition and return where it ends; its body is not run here. One making a name
+   * close a condition changes how includes are read. An include in its body with a literal name
+   * is a file TeX may read, checked as kept in place; one named by a parameter adds nothing.
    */
-  const definition = (command: string, clean: string, after: number, end: number): number => {
+  const definition = (
+    command: string,
+    clean: string,
+    after: number,
+    end: number,
+    stack: readonly string[],
+  ): number => {
     const read = (pattern: RegExp) => {
       pattern.lastIndex = after;
       const match = pattern.exec(clean);
@@ -653,7 +671,25 @@ export function assembleVisualProject(
     const bodyFrom = after + head[0].length;
     const bodyEnd = groupEnd(clean, bodyFrom);
     if (bodyEnd === null) return bodyFrom;
-    if (INCLUDE_PATTERN.test(clean.slice(bodyFrom, bodyEnd))) result.incomplete = unread = true;
+    for (const call of clean.slice(bodyFrom, bodyEnd).matchAll(BODY_INCLUDE)) {
+      result.incomplete = true;
+      const named = call[2]!.replace(/\\jobname(?![A-Za-z@])\s*/gu, jobname);
+      if (/[#\\]/u.test(named)) continue;
+      const literal = /^(?:input|include)$/u.test(call[1]!)
+        ? /^\{([^{}]*)\}\s*$/u.exec(named)
+        : null;
+      if (!literal) {
+        unread = true;
+        continue;
+      }
+      const { found, unknown } = candidates(
+        directories,
+        latexFileName(literal[1]!),
+        call[1] === "include",
+      );
+      if (unknown) unread = true;
+      else settle(found, stack);
+    }
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
