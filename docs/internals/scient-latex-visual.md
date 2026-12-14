@@ -141,31 +141,40 @@ Inside an import or a subfile's second directory LaTeX's `\input` would search
 more, so there the bare form stays in place.
 
 `assembleLatexProject` in `latexProjectContext.ts` decides once per project
-whether includes are followed at all. The project is plain when no TeX-family file
-of the workspace changes an include command and no file read closes a condition
-Visual did not see open. The first fact is `includeCommands` on the root
-resolution: the server index runs `latexRedefinesIncludes` from
-`@scientfactory/scient-document/latex` over every `.tex`, `.sty`, `.cls`, `.def`,
-`.cfg` and `.clo` file it reads, and answers `unknown` when a file was unreadable,
-symlinked or past its bounds. The client runs the same scan over the text it
-holds, drafts included. The scan masks comments only and reads anywhere in a file,
-so it says too much on purpose: an include command defined, let to something else,
-patched (`\patchcmd`, `\pretocmd`, `\robustify` and similar) or hooked, or any hook
-on file loading. `\let\oldinput\input` alone saves the command and changes
-nothing. Without the fact (a direct call) the files given are the whole project and
-a truncated one counts as a change. A `\fi`, `\else` or `\or` with nothing open in
-the document's own files, or a `\let` to one of them, sets `changesIncludes`; for a
-subfile opened on its own, so does a main document that cannot be read, is
-truncated or unsettled. A project that is not plain is assembled again with
-`locked`, which keeps every include in place, and the requests of the plain reading
-are kept, so the answer stays the same once they arrive. Packages installed with
-TeX are outside the check.
+whether includes are followed at all, from one ordered reading of what TeX reads
+(`visualProjectContext`): the root's preamble, each local class and package where
+it is loaded, each file those input whatever its suffix, then the body and the
+files it follows. A file TeX reads for certain counts for everything. A file it may
+read (a load in a condition, a group or a definition's body, or an include kept in
+place) counts only for what removes proof: its definitions make names the
+document's own and its changes invalidate earlier declarations. The project is
+plain when nothing in that reading changes an include command (the shared
+own-names reader, plus a list of patches and command hooks until that reader
+reads them), hooks every file TeX reads, or closes a condition Visual did not see
+open, and when every load in it is known. A file hook or a file substitution that
+names a file (`\AddToHook{include/before/a}`, `\declare@file@substitution`) keeps
+an include of that file in place (option `held`). A project that is not plain is
+assembled again with `locked`, which keeps every include in place, and the
+requests of the plain reading are kept, so the answer stays the same once they
+arrive. Packages installed with TeX are outside the reading.
 
-Local packages are read only for their declarations: a package still pending, or one
-that cannot be read, never holds an include back or blocks preparation. Text a
-package reads itself is not followed, owned or saved; an include whose file a
-package also reads opens as the document's own. Preparation counts an include
-command in a package's own text as `incomplete`.
+The reading's boundary: it runs text in TeX's order and never expands a macro
+call, so what a call reads at run time is outside what it proves. A load it runs
+(at a file's own level, in a condition or a group) must be named; one whose name
+it cannot resolve, after `\jobname` and literal definitions, leaves everything
+after it unproved, and so does one it cannot read or a 64-name limit. A load in a
+definition's body is not run: a literal name there makes that file one TeX may
+read, and a name from a parameter, a counter or a macro adds nothing, so a
+project-local file loaded only through a macro call with a computed name is the
+one thing it knowingly does not see. `\jobname` is the opened root's name; a
+build run with `-jobname` reads other files.
+
+An unreadable or truncated local package leaves the reading uncertain:
+includes stay in place, setup-dependent titles and numbers are withheld, and
+preparation refuses, naming the read error. A package still pending holds the
+includes in place until it is read. Text a package inputs is read for what it
+does, never followed, owned or saved; an include whose file a package also reads
+opens as the document's own.
 
 Conditions are read by `latexOpensConditional` in
 `packages/scient-document/src/latex.ts` and `latexLoopEnd` in `latexSourceSyntax.ts`,
@@ -239,10 +248,10 @@ session and counts as not there, so its include falls back to the next candidate
 stays in place; a chapter with unsaved text keeps its draft and save state.
 
 `latexProjectContext.ts` builds read-only declaration context for the projection:
-the main document's preamble for a `subfiles` chapter, and project `.sty`/`.cls`
-files loaded by `usepackage`, `RequirePackage`, `documentclass` or `LoadClass`
-(found beside the root or main, with `@` read as a letter). At most 64 names are
-asked for, the class included. Lookups that find nothing are reported in `absent`
+the main document's preamble for a `subfiles` chapter, project `.sty`/`.cls`
+files loaded by `usepackage`, `RequirePackage`, `documentclass` or `LoadClass`,
+and the files they `\input` (found beside the root or main, with `@` read as a
+letter). At most 64 names are asked for, the class included. Lookups that find nothing are reported in `absent`
 and stay watched, so a package created later is read.
 
 Only their readable top-level, unconditional declarations are kept
@@ -265,7 +274,8 @@ statement is not shown with its old meaning. A theorem title given as a macro is
 resolved after the preamble. Packages are read in one walk, each at the place it is
 loaded: its kept text is inserted after the loading command in a virtual preamble,
 so a nested package's declarations come before the rest of the package that loads
-it. A package loaded only under a condition declares nothing. The result becomes
+it. A package loaded only under a condition, or a file TeX may read, declares
+nothing; a change it makes to an earlier declaration still withholds it. The result becomes
 `setupSource`. These files are mounted as declaration-only sessions; they are
 never written and never part of the routed edit graph. A title edit validates with
 the same `setupSource`.
@@ -282,7 +292,9 @@ The client assembler is bounded rather than a TeX evaluator. In particular, its
 The server dependency index uses a separate reader, so its more conservative
 interpretation does not repair client preparation or projection. It shares two
 decisions with the client: which `\if…` opens a condition (`latexOpensConditional`)
-and whether a file changes an include command (`latexRedefinesIncludes`).
+and how an include's file name is read (`latexFileName`: a run of spaces is one,
+the ends trimmed). It keeps roots and parents only; whether includes are followed
+is decided by the client's reading.
 
 An edit request carries a `LatexEditorSourceSnapshot` and explicit patches in
 original source coordinates. `source` is the projected document's exact input;
