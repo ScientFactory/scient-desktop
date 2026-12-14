@@ -649,6 +649,21 @@ Theory & Proofs \\\\
     expect(edit(source, unsafe)).toBeNull();
   });
 
+  it.each([
+    ["inline", "\\begin{figure}\\includegraphics{f}\\end{figure}", "{f}", "\\caption{q \\& r}"],
+    [
+      "on its own line",
+      "\\begin{figure}\n  \\centering\n  \\includegraphics[width=2cm]{f}\n  \\label{fig:f}\n\\end{figure}",
+      "{f}",
+      "\n  \\caption{q \\& r}",
+    ],
+  ])("adds a first figure caption %s, its own bytes only", (_, block, after, inserted) => {
+    const source = document(block);
+    const nodes = structuredClone(projectLatexVisualDocument(source).content.content!);
+    nodes[0]!.attrs!.caption = "q & r";
+    expect(edit(source, nodes)?.source).toBe(source.replace(after, `${after}${inserted}`));
+  });
+
   it("edits theorem-like scientific blocks and converts their semantic type", () => {
     expect(latexVisualScientificSource("claim")).toBe("\\begin{claim}\n\n\\end{claim}");
     const block = "\\begin{claim}[Title]\nStatement.\n\\end{claim}";

@@ -1028,10 +1028,11 @@ function expectedGrid(
     } else {
       const empty = { cells: Array.from({ length: width }, () => ""), end: "\\\\" };
       const at = action.operation === "insert-before" ? row : row + 1;
-      // A new row after an unterminated last row ends that row instead.
+      // A new row after an unterminated last row ends that row instead. In one column the
+      // new row keeps its break, the only byte that holds it.
       if (at === rows.length && !rows[row]!.end) {
         rows[row]!.end = "\\\\";
-        empty.end = "";
+        if (width > 1) empty.end = "";
       }
       rows.splice(at, 0, empty);
     }
@@ -1329,7 +1330,10 @@ export function editLatexTable(
           patches.push({ from: row.next, to: row.next, value: `${eol}${indent}${empty}` });
         else {
           const at = row.contentFrom + source.slice(row.contentFrom, row.to).trimEnd().length;
-          patches.push({ from: at, to: at, value: `\\\\${eol}${indent}${empty.slice(0, -2)}` });
+          // A last row may end without a break; the new one does too, unless it has one column:
+          // then its break is the only byte that holds the row.
+          const added = columns.length > 1 ? empty.slice(0, -2) : empty;
+          patches.push({ from: at, to: at, value: `\\\\${eol}${indent}${added}` });
         }
       } else if (action.operation === "delete") {
         if (rows.length <= 1) return fail("Keep at least one row.");

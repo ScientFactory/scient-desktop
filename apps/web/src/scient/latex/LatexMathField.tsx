@@ -311,7 +311,15 @@ export const LatexMathField = forwardRef<
         // Passive-node admission initializes this field behind reading ink.
         // Defer focus until publication so hidden input cannot take the
         // original click or receive typing before its visible handoff.
-        if (!field.current?.closest("[data-math-editor-staging]")) field.current?.focus();
+        const math = field.current;
+        if (!math || math.closest("[data-math-editor-staging]")) return;
+        math.focus();
+        // MathLive moves focus into its input 60 ms after focus(), and not at all while it
+        // still believes it has focus (another field took focus without a blur it saw, as
+        // the formula's LaTeX code field does): the next keys must reach the formula now.
+        math.shadowRoot
+          ?.querySelector<HTMLElement>(".ML__keyboard-sink")
+          ?.focus({ preventScroll: true });
       },
       flush: () => {
         // Unopened reading previews have no input to publish. A document save
@@ -644,7 +652,12 @@ export const LatexMathField = forwardRef<
       };
       const publish = () => {
         publication.cancel();
-        if (!dirty.current) return true;
+        if (!dirty.current) {
+          // MathLive reports an edit a task after making it: keys typed just before an undo or
+          // a save still count.
+          if (field.current !== math || fieldSource(math) === baseline.current) return true;
+          dirty.current = true;
+        }
         // A command under construction (including its ghost suggestion) is a
         // local draft. Publish only after MathLive turns it into math atoms.
         if (composing || math.mode === "latex" || field.current !== math) {

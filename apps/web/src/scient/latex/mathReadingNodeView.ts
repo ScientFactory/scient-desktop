@@ -68,6 +68,8 @@ export function mathReadingNodeView(
   let pointerFrame = 0;
   let previewFrame = 0;
   let staged = false;
+  // While the staged editor is being built, which can render the document's setup again.
+  let creating = false;
   let cancelAdmission: (() => void) | undefined;
   let cancelFocus: (() => void) | undefined;
   let cancelPointer: (() => void) | undefined;
@@ -139,7 +141,9 @@ export function mathReadingNodeView(
   };
   const refresh = () => {
     if (disposed) return;
-    if (staged) cancelAdmission?.();
+    // A refresh the staged editor's own construction caused (a package the insert added)
+    // leaves the admission alone; the editor reads the new setup itself.
+    if (staged && !creating) cancelAdmission?.();
     if (full) return;
     wrapper.toggleAttribute("data-empty", !String(props.node.attrs.tex ?? "").trim());
     wrapper.toggleAttribute(
@@ -280,7 +284,7 @@ export function mathReadingNodeView(
       if (event.type === "focusin" && event.target === props.view.dom) return;
       cancelAdmission?.();
     };
-    // Buffer keys only for keyboard/menu-selected formulas while admission prepares the editor.
+    // Buffer keys only for keyboard-selected reading previews while admission prepares the editor.
     // Click selection/caret belongs to the relayed gesture; buffering then would duplicate or
     // misplace input. Cancelled admission drops buffered keys.
     let typedWhileWaiting: string[] = [];
@@ -360,6 +364,7 @@ export function mathReadingNodeView(
     };
     cancelAdmission = () => rollback();
     try {
+      creating = true;
       full = interactive(props);
       full.dom.dataset.mathEditorStaging = "true";
       full.dom.setAttribute("aria-hidden", "true");
@@ -368,6 +373,8 @@ export function mathReadingNodeView(
     } catch {
       rollback(true);
       return;
+    } finally {
+      creating = false;
     }
     const publish = (now = false) => {
       if (disposed || !staged || !full || props.editor.isDestroyed) return;
@@ -379,12 +386,15 @@ export function mathReadingNodeView(
         props.node !== admittedNode ||
         !(selection instanceof NodeSelection) ||
         selection.from !== props.getPos() ||
-        admissionSignature !==
-          JSON.stringify([
-            sourceFor(props.node),
-            display,
-            mathReadingPreviewContextId(configuration.macros ?? noMacros, configuration.colors),
-          ])
+        // A command's formula opens whatever setup the insert brought (a package):
+        // its editor reads that setup; only reading ink depends on it.
+        (!now &&
+          admissionSignature !==
+            JSON.stringify([
+              sourceFor(props.node),
+              display,
+              mathReadingPreviewContextId(configuration.macros ?? noMacros, configuration.colors),
+            ]))
       ) {
         rollback();
         refresh();
@@ -412,11 +422,12 @@ export function mathReadingNodeView(
         wrapper.remove();
         full.selectNode?.();
         cancelFocus = focusAdmittedMathField(math, props.view.dom);
-        typeKept(math);
+        if (!now) typeKept(math);
         dom.dispatchEvent(new CustomEvent("scient-latex-math-ready", { bubbles: true }));
         return;
       }
       if (
+        now ||
         math?.dataset.scientMathReady === "failed" ||
         performance.now() - admissionStarted >= 3500
       ) {

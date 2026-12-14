@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 
+/** Sent from a menu's trigger before its command runs, so the editor starts an undo step. */
+export const WRITING_COMMAND_STARTS = "scient-writing-command-starts";
 /** Sent from a menu's trigger after its command ran, so the editor can take focus nobody took. */
 export const WRITING_COMMAND_RAN = "scient-writing-command-ran";
 
@@ -18,10 +20,79 @@ export function runMenuCommand(owner: HTMLElement | null, close: () => void, com
       owner?.dispatchEvent(
         new CustomEvent("scient-writing-restore-selection", { bubbles: true, detail: "focus" }),
       );
+      owner?.dispatchEvent(new CustomEvent(WRITING_COMMAND_STARTS, { bubbles: true }));
       command();
     });
     owner?.dispatchEvent(new CustomEvent(WRITING_COMMAND_RAN, { bubbles: true }));
   });
+}
+
+/** What focus can move to: an element, or an editor view (focused with its selection). */
+export type FocusTarget = HTMLElement | { readonly dom: Element; focus(): void };
+
+/** A text field as a focus target that also selects `start` to `end` when focused. */
+export const selectingField = (
+  field: HTMLTextAreaElement | HTMLInputElement,
+  start: number,
+  end = start,
+): FocusTarget => ({
+  dom: field,
+  focus() {
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(start, end);
+  },
+});
+
+const isFocusedTarget = (target: FocusTarget) => {
+  const element = target instanceof HTMLElement ? target : target.dom;
+  const active = element.ownerDocument.activeElement;
+  // A cell or note is inside the outer editor, but owns a separate selection.
+  return active === element;
+};
+
+const focusTarget = (target: FocusTarget, options?: FocusOptions) => {
+  if (target instanceof HTMLElement) target.focus(options);
+  else target.focus();
+};
+
+/** Commit the command's focus before the next input event. Tiptap renders new
+ * node views in a microtask, so look up the live target again in that task.
+ * Return whether the first target took focus immediately. */
+export function moveFocus(
+  find: () => FocusTarget | null | undefined,
+  options: FocusOptions & {
+    readonly afterRender?: boolean;
+    /** Runs, still in this task, when `find` found nothing once the views rendered. */
+    readonly orElse?: () => void;
+  } = {},
+): boolean {
+  const { afterRender = false, orElse, ...focusOptions } = options;
+  const first = afterRender ? null : find();
+  if (first) focusTarget(first, focusOptions);
+  const before = first ?? null;
+  const owner = (before instanceof HTMLElement ? before : before?.dom)?.ownerDocument ?? document;
+  const left = owner.activeElement;
+  let tries = 0;
+  const settle = () => {
+    flushSync(() => {});
+    const target = find();
+    if (!target) {
+      if (++tries < 4) queueMicrotask(settle);
+      else if (!first) orElse?.();
+      return;
+    }
+    // Something else took focus in this task (the command focused its own field): keep it.
+    const active = owner.activeElement;
+    if (active !== left && active && active !== owner.body && !isFocusedTarget(target)) return;
+    // A deferred target can also carry a new selection in an already focused field.
+    if (
+      !isFocusedTarget(target) ||
+      (afterRender && active === left && !(target instanceof HTMLElement))
+    )
+      focusTarget(target, focusOptions);
+  };
+  queueMicrotask(settle);
+  return !!first && isFocusedTarget(first);
 }
 
 /**
@@ -34,9 +105,7 @@ export function openFieldNow(
   options?: FocusOptions,
 ): boolean {
   flushSync(open);
-  const field = find();
-  field?.focus(options);
-  return !!field && field.ownerDocument.activeElement === field;
+  return moveFocus(find, options);
 }
 
 /** Whether `element` takes typed text itself. */
@@ -61,7 +130,7 @@ export function useFocusOnOpen<T extends HTMLElement>(open: boolean) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the field DOM node in the commit that opens its popup
   useLayoutEffect(() => {
     waiting.current = open && !field.current;
-    if (open) field.current?.focus({ preventScroll: true });
+    if (open && field.current) moveFocus(() => field.current, { preventScroll: true });
   }, [open]);
   const attach = (node: T | null) => {
     const previous = field.current;
@@ -70,7 +139,7 @@ export function useFocusOnOpen<T extends HTMLElement>(open: boolean) {
     field.current = node;
     if (!node || !waiting.current) return;
     waiting.current = false;
-    node.focus({ preventScroll: true });
+    moveFocus(() => field.current, { preventScroll: true });
   };
   return [field, attach] as const;
 }

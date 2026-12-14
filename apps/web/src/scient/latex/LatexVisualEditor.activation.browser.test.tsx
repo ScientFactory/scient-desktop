@@ -9,8 +9,22 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
+import { latexFieldNavigation } from "./latexFieldNavigation";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { ARROW_LEFT, batch, ENTER, ESCAPE, TAB, typing, UNDO } from "./latexCdpInput.testkit";
+import {
+  ARROW_LEFT,
+  press,
+  batch,
+  type CdpInput,
+  click,
+  composing,
+  ENTER,
+  ESCAPE,
+  SHIFT_TAB,
+  TAB,
+  typing,
+  UNDO,
+} from "./latexCdpInput.testkit";
 import {
   readMountedLatexVisualTestEditor,
   stubLatexReadingFonts,
@@ -22,24 +36,30 @@ import { clearTypingDraft } from "./visualTyping";
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 const KEY = "activation";
-const KEYS = [...typing("q"), ...ARROW_LEFT, ...typing("𝛼"), ...UNDO, ...ESCAPE];
 const document_ = (preamble: string, body: string) => String.raw`\documentclass{article}
 ${preamble}\begin{document}
 ${body}
 \end{document}
 `;
 const PLAIN = document_("", "Before text after.");
+const TITLED = document_("\\title{Lines}\n", "\\maketitle\nBefore text after.");
 
 async function mount(source: string) {
   // These commands start in the optional formatting row.
   await updateClientSettings({ formattingRowVisible: true });
+  // The editor's own size, so every tool and menu it shows is on screen.
+  await page.viewport(1000, 800);
   const shown = { source };
+  let finish: (() => boolean) | null = null;
   function Harness() {
     const [value, setValue] = useState(source);
     const owner = useLatexVisualTestOwner(value);
     return (
       <LatexVisualEditor
         draftKey={KEY}
+        registerFinishEditing={(next) => {
+          finish = next;
+        }}
         fileRevision="r1"
         source={value}
         sourceSnapshot={owner.snapshot}
@@ -60,48 +80,115 @@ async function mount(source: string) {
   const container = document.createElement("div");
   container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
   document.body.append(container);
-  const screen = await render(<Harness />, { container, router: false });
+  await using stack = new AsyncDisposableStack();
+  // Visual is mounted without the app shell.
+  const screen = stack.use(await render(<Harness />, { container, router: false }));
   let editor: Editor | null = null;
-  await expect
-    .poll(() => {
-      editor = readMountedLatexVisualTestEditor(screen.container);
-      return !!editor && editor.view.dom.dataset.latexLoading === undefined;
-    })
-    .toBe(true);
+  await vi.waitFor(() => {
+    editor = readMountedLatexVisualTestEditor(screen.container);
+    expect(editor?.view.dom).toBeDefined();
+    expect(editor?.view.dom.dataset.latexLoading).toBeUndefined();
+  });
+  const mounted = stack.move();
   return {
-    editor: editor!,
+    // The editor that is mounted now: a command may replace it.
+    get editor() {
+      return readMountedLatexVisualTestEditor(screen.container) ?? editor!;
+    },
     shown,
+    finish: () => finish?.(),
     [Symbol.asyncDispose]: async () => {
-      await screen[Symbol.asyncDispose]();
+      await mounted.disposeAsync();
       clearVisualDraft(KEY);
       clearTypingDraft(KEY);
     },
   };
 }
 
-/** What a key left behind: where focus is, that place's text, and its caret. */
+/** Where focus is, that place's text, and its caret. */
 function state() {
   const active = document.activeElement as HTMLElement | null;
   const place = active?.closest("[aria-label]")?.getAttribute("aria-label") ?? active?.tagName;
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)
-    return `${place}|${active.value}|${active.selectionStart}`;
+    return `${place}|${active.value}|${Array.from(active.value.slice(0, active.selectionStart ?? 0)).length}`;
   if (active?.tagName === "MATH-FIELD") {
     const math = active as MathfieldElement;
     return `${place}|${math.value}|${math.position}`;
   }
   const selection = document.getSelection();
-  return `${place}|${active?.isContentEditable ? active.textContent : ""}|${selection?.anchorOffset}`;
+  const node = selection?.anchorNode;
+  const before =
+    node?.nodeType === Node.TEXT_NODE
+      ? (node.textContent ?? "").slice(0, selection!.anchorOffset)
+      : null;
+  return `${place}|${active?.isContentEditable ? active.textContent : ""}|${before === null ? selection?.anchorOffset : [...before].length}`;
+}
+
+/**
+ * Where typing goes: a field the command opened, the page at its caret, a menu kept open
+ * for the next toggle, or elsewhere.
+ */
+function placeKind(): "field" | "caret" | "menu" | "elsewhere" {
+  const active = document.activeElement as HTMLElement | null;
+  if (active?.matches(".scient-latex-visual-document")) return "caret";
+  if (active?.closest("[role=menu]")) return "menu";
+  const text =
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active?.tagName === "MATH-FIELD" ||
+    !!active?.isContentEditable;
+  return text ? "field" : "elsewhere";
 }
 
 /** Records the state after every key, as each keyup arrives. */
 function recordKeys() {
   const states: string[] = [];
-  const record = () => states.push(state());
+  const caretText: string[] = [];
+  const record = () => {
+    states.push(state());
+    const selection = document.getSelection();
+    const node = selection?.anchorNode;
+    caretText.push(
+      node?.nodeType === Node.TEXT_NODE
+        ? (node.textContent ?? "").slice(0, selection!.anchorOffset).slice(-3)
+        : "",
+    );
+  };
   window.addEventListener("keyup", record, true);
   return {
     states,
+    caretText,
     [Symbol.dispose]: () => window.removeEventListener("keyup", record, true),
   };
+}
+
+/** Counts keyups of `key`, the end of each phase. */
+function countKeyups(key: string) {
+  const seen = { count: 0 };
+  const record = (event: KeyboardEvent) => {
+    if (event.key === key) seen.count += 1;
+  };
+  window.addEventListener("keyup", record, true);
+  return Object.assign(seen, {
+    [Symbol.dispose]: () => window.removeEventListener("keyup", record, true),
+  });
+}
+
+/** Waits until focus, its text and its caret have stayed the same across several polls. */
+async function settled() {
+  let last = "";
+  let same = 0;
+  await expect
+    .poll(
+      () => {
+        const now = state();
+        same = now === last ? same + 1 : 0;
+        last = now;
+        return same >= 5;
+      },
+      { interval: 40 },
+    )
+    .toBe(true);
 }
 
 const atCaret = (editor: Editor) =>
@@ -129,204 +216,614 @@ const selectNode = (editor: Editor, type?: string) =>
     editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)));
   });
 
-async function chooseFromMenu(
-  menu: string,
-  submenus: readonly string[],
-  item: RegExp,
-  role: "menuitem" | "menuitemradio" = "menuitem",
+/** An item's name as read aloud: its label, or its text without hidden shortcut hints. */
+function nameOf(element: Element) {
+  const label = element.getAttribute("aria-label");
+  if (label) return label.trim();
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let text = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode())
+    if (!node.parentElement?.closest("[aria-hidden=true]")) text += node.textContent;
+  return text.trim().replace(/\s+/gu, " ");
+}
+
+const openMenus = () => [
+  ...document.querySelectorAll<HTMLElement>("[role=menu]:not([data-closed])"),
+];
+const itemsOf = (menu: HTMLElement) =>
+  [...menu.querySelectorAll<HTMLElement>("[role^=menuitem]")].filter(
+    (item) => item.closest("[role=menu]") === menu,
+  );
+
+/** A pointer action that fails its case instead of waiting out the test. */
+const ACTION = { timeout: 5_000 };
+
+/** A command reached by a path of menu items, or a button of an object's tools. */
+type Command = { readonly path: readonly string[] };
+
+/**
+ * Walks a menu's items: every enabled leaf, one per family of sized items (tables, matrices)
+ * and one per radio group.
+ */
+async function walkMenu(
+  trigger: string,
+  open = () => userEvent.click(page.getByRole("button", { name: trigger, exact: true }), ACTION),
+): Promise<Command[]> {
+  const found: Command[] = [];
+  const families = new Set<string>();
+  const walk = async (path: string[]) => {
+    const menu = openMenus()[path.length - 1];
+    if (!menu) throw new Error("Missing menu " + path.join(" › "));
+    for (const item of itemsOf(menu)) {
+      if (item.getAttribute("aria-disabled") === "true") continue;
+      const name = nameOf(item);
+
+      if (item.getAttribute("aria-haspopup") === "menu") {
+        const previous = openMenus()[path.length];
+        item.focus();
+        await userEvent.keyboard("{ArrowRight}");
+        await vi.waitFor(() => {
+          const submenu = openMenus()[path.length];
+          expect(submenu).toBeDefined();
+          expect(submenu).not.toBe(previous);
+        });
+        await walk([...path, name]);
+        await userEvent.keyboard("{Escape}");
+        await vi.waitFor(() => expect(openMenus().length).toBe(path.length));
+        continue;
+      }
+      // The items of a radio group choose one value for one command: one stands for all.
+      const group =
+        trigger !== "Math" && item.getAttribute("role") === "menuitemradio"
+          ? item.closest("[role=group]")
+          : null;
+      const family = [
+        ...path,
+        group
+          ? `radio ${[...menu.querySelectorAll("[role=group]")].indexOf(group)}`
+          : name.replace(/\d+ (\p{L}+?)s?\b/gu, "# $1"),
+      ].join(" › ");
+      if (families.has(family)) continue;
+      families.add(family);
+      found.push({ path: [...path, name] });
+    }
+  };
+  await open();
+  await vi.waitFor(() => expect(openMenus().length).toBeGreaterThan(0));
+  await walk([trigger]);
+  await closeMenus();
+  return found;
+}
+
+async function closeMenus() {
+  for (let tries = 0; tries < 5 && openMenus().length; tries += 1)
+    await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(openMenus().length).toBe(0));
+}
+
+/** Opens the path's menus and highlights its item, so Enter chooses it. */
+async function reachMenuItem(
+  path: readonly string[],
+  open = () => userEvent.click(page.getByRole("button", { name: path[0]!, exact: true }), ACTION),
 ) {
-  await userEvent.click(page.getByRole("button", { name: menu, exact: true }));
-  for (const name of submenus) await userEvent.click(page.getByRole("menuitem", { name }));
-  await userEvent.hover(page.getByRole(role, { name: item }).first());
+  await open();
+  const steps = path.slice(1);
+  for (const [index, name] of steps.entries()) {
+    await vi.waitFor(() => expect(openMenus().length).toBeGreaterThan(index));
+    const item = itemsOf(openMenus()[index]!).find((candidate) => nameOf(candidate) === name)!;
+    item.focus();
+    if (index + 1 < steps.length) await userEvent.keyboard("{ArrowRight}");
+    else expect(document.activeElement).toBe(item);
+  }
 }
 
-async function focusButton(name: string) {
-  const button = page.getByRole("button", { name, exact: true });
-  await expect.element(button).toBeEnabled();
-  button.element().focus();
+const toolSlot = () => document.querySelector<HTMLElement>(".scient-latex-context-tools-slot");
+const toolButtons = () =>
+  [...(toolSlot()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].filter(
+    (button) => !button.disabled && button.getClientRects().length > 0,
+  );
+/** The selected object's tool named `name`, once its tools are shown. */
+async function toolButton(name: string) {
+  await vi.waitFor(() =>
+    expect(toolButtons().some((button) => nameOf(button) === name)).toBe(true),
+  );
+  return toolButtons().find((button) => nameOf(button) === name)!;
+}
+/** Reaches an object tool: shows its button, or highlights the item of the menu it opens. */
+async function reachTool(command: Command) {
+  const button = await toolButton(command.path[0]!);
+  if (command.path.length > 1)
+    await reachMenuItem(command.path, () => userEvent.click(page.elementLocator(button), ACTION));
+  else {
+    if (command.path[0] === "Edit formula as LaTeX")
+      await expect.poll(() => document.activeElement?.tagName).toBe("MATH-FIELD");
+    button.focus();
+  }
 }
 
-type Case = {
+/** The first inputs every case types: a key with a letter, a non-BMP character, a composition. */
+const FIRST: readonly {
   readonly name: string;
-  readonly source: string;
-  /** Leaves focus where the activating key goes. */
-  readonly prepare: (editor: Editor) => Promise<unknown>;
-  /** Whether the place the command opens has focus. */
-  readonly opened: (editor: Editor) => boolean;
+  readonly text: string;
+  readonly input: CdpInput[];
+}[] = [
+  { name: "letter", text: "q", input: typing("q") },
+  { name: "non-BMP", text: "𝛼", input: typing("𝛼") },
+  { name: "composition", text: "漢", input: composing("漢") },
+];
+const MID = typing("Mid");
+
+type Fixture = {
+  source: string;
+  prepare: (editor: Editor) => Promise<unknown>;
+  reach?: (command: Command) => Promise<unknown>;
 };
 
-const focusedLabel = (label: string) => () =>
-  document.activeElement?.closest("[aria-label]")?.getAttribute("aria-label") === label;
-const inDialog = () => !!document.activeElement?.closest("[role=dialog]");
-const inMath = () => document.activeElement?.tagName === "MATH-FIELD";
+/** A character must arrive before any subsequent command, including Undo. */
+async function activate(
+  fixture: Fixture,
+  command: Command,
+  first: (typeof FIRST)[number],
+  together: boolean,
+  key = ENTER,
+) {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  await using mounted = await mount(fixture.source);
+  await fixture.prepare(mounted.editor);
+  await fixture.reach?.(command);
+  using keys = recordKeys();
+  // Keep the original arrow and astral character in the activation burst.
+  const edit = first.name === "letter" ? [...ARROW_LEFT, ...typing("𝛼")] : [];
+  const input = [...first.input, ...MID, ...edit];
+  if (together) await batch([...key, ...input]);
+  else {
+    await batch(key);
+    await settled();
+    await batch(input);
+  }
+  const kind = placeKind();
+  const count = first.name === "composition" ? 4 : 5;
+  expect(keys.states).toHaveLength(count + edit.length / 2);
+  const opened = keys.states[count - 1]!;
+  const math = document.activeElement?.tagName === "MATH-FIELD";
+  expect(["caret", "field"], opened).toContain(kind);
+  expect(opened).toContain(first.text + "Mid");
+  expect(opened).not.toContain(first.text.repeat(2) + "Mid");
+  if (kind === "caret") expect(keys.caretText[count - 1], opened).toBe("Mid");
+  if (math) expect(document.querySelector("[data-math-editor-admission=pending]")).toBeNull();
+  if (edit.length && !math) expect(keys.states.at(-1)).toContain("qMi𝛼d");
+  if (together) await batch([...ESCAPE, ...MID]);
+  else {
+    await batch(ESCAPE);
+    await settled();
+    await batch(MID);
+  }
+  expect(keys.states).toHaveLength(count + edit.length / 2 + 4);
+  const left = keys.states.at(-1)!;
+  // The caption returns to its listing and formula source to its formula.
+  // All other exits return to the editor, even at the document boundary.
+  const destination =
+    command.path[0] === "Add code caption"
+      ? "Code listing"
+      : command.path[0] === "Edit formula as LaTeX"
+        ? "Inline equation"
+        : "Visual LaTeX document editor";
+  expect(left.split("|")[0], left).toBe(destination);
+  expect(left).toContain("Mid");
+  if (destination === "Visual LaTeX document editor") {
+    expect(placeKind()).toBe("caret");
+    expect(keys.caretText.at(-1), left).toBe("Mid");
+  }
+  await act(() => {
+    mounted.finish();
+  });
+  const source = mounted.shown.source;
+  // Compare the published bytes as well as the live input. A correct field can
+  // still publish to the wrong object, or have its edit refused.
+  const text = first.name === "letter" ? "qMi𝛼d" : first.text + "Mid";
+  const path = command.path.join(" › ");
+  if (path === "Document › Title & authors › Add a title")
+    expect(source).toContain(`\\title{${text}}`);
+  if (path === "description list › Description item 1 body › Enter")
+    expect(source).toContain(`\\item[${text}]`);
+  if (path === "bibliography › a › Tab") expect(source).toContain(`Second.${text}`);
+  if (path === "Insert › References › Footnote") expect(source).toContain(`\\footnote{${text}}Mid`);
+  if (path === "Insert › Code block" || path === "Insert › Literal text") {
+    const environment = path.endsWith("Code block") ? "lstlisting" : "verbatim";
+    expect(source.split(`\\begin{${environment}}`)[1]?.split(`\\end{${environment}}`)[0]).toContain(
+      text,
+    );
+  }
+  if (path === "Add figure caption") expect(source).toContain(`\\caption{${text}}`);
+  if (math && opened.startsWith("Display equation|\\begin{")) {
+    expect(source).toContain("amsmath");
+    // The field edits an aligned body inside the document's align* environment.
+    const environment =
+      path === "Math › Aligned equations" ? "align*" : opened.split("{")[1]!.split("}")[0]!;
+    const body = source.split(`\\begin{${environment}}`)[1]?.split(`\\end{${environment}}`)[0];
+    expect(body).toContain(first.name === "letter" ? "qMi" : "Mid");
+  }
+  return { kind, opened, left, source, states: keys.states };
+}
 
-const CASES: readonly Case[] = [
+// Each command gets the normal test budget. Discover enabled actions on the real menus
+// during collection, so a new item also has to place the very next input.
+function check(
+  fixture: Fixture,
+  command: Command,
+  name: string,
+  expected: string | undefined,
+  key = ENTER,
+) {
+  it(name, async () => {
+    const focused = await activate(fixture, command, FIRST[0]!, false, key);
+    if (expected) expect(focused.kind).toBe(expected);
+    for (const first of FIRST) {
+      const together = await activate(fixture, command, first, true, key);
+      if (first === FIRST[0]) expect(together).toEqual(focused);
+      else expect(together.kind).toBe(focused.kind);
+    }
+  });
+}
+
+const NO_FIELD = new Set([
+  "Insert › Document blocks › Abstract",
+  "Insert › Document blocks › Table of contents",
+  "Insert › Figure",
+  "Insert › Left-aligned text",
+  "Insert › Page break",
+  "Insert › Right-aligned text",
+  ...[
+    "Claim",
+    "Corollary",
+    "Definition",
+    "Example",
+    "Lemma",
+    "Proof",
+    "Proposition",
+    "Remark",
+    "Theorem",
+  ].map((name) => "Insert › Theorems & proofs › " + name),
+]);
+
+describe("writing menu commands", async () => {
+  const seen = new Set<string>();
+  for (const [source, menus] of [
+    [PLAIN, ["Insert", "Math", "Document"]],
+    [TITLED, ["Document"]],
+  ] as const) {
+    for (const menu of menus) {
+      using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+      await using mounted = await mount(source);
+      await atCaret(mounted.editor);
+      const commands = await walkMenu(menu);
+      expect(commands.length).toBeGreaterThan(0);
+      for (const command of commands) {
+        const name = command.path.join(" › ");
+        if (seen.has(name)) continue;
+        seen.add(name);
+        check(
+          { source, prepare: atCaret, reach: (found) => reachMenuItem(found.path) },
+          command,
+          name,
+          NO_FIELD.has(name) ? "caret" : "field",
+        );
+      }
+    }
+  }
+  expect([...NO_FIELD].filter((name) => !seen.has(name))).toEqual([]);
+});
+
+/** Selects the object the tools belong to. */
+const selecting = (type?: string) => (editor: Editor) => selectNode(editor, type);
+
+const TOOL_FIXTURES = [
   {
-    name: "Footnote",
-    source: PLAIN,
-    prepare: async (editor) => {
-      await atCaret(editor);
-      await chooseFromMenu("Insert", ["References"], /^Footnote/u);
-    },
-    opened: focusedLabel("Footnote text"),
+    object: "figure",
+    source: document_(
+      "\\usepackage{graphicx}\n",
+      "Before.\n\n\\begin{figure}\\includegraphics{f}\\caption{Cap}\\end{figure}",
+    ),
+    prepare: selecting(),
   },
   {
-    name: "Table",
-    source: PLAIN,
-    prepare: async (editor) => {
-      await atCaret(editor);
-      await chooseFromMenu("Insert", ["Table"], /^Insert table with/u);
-    },
-    opened: () => document.activeElement?.getAttribute("data-table-cell") === "0-0",
-  },
-  {
-    name: "Theorem",
-    source: PLAIN,
-    prepare: async (editor) => {
-      await atCaret(editor);
-      await chooseFromMenu("Insert", ["Theorems & proofs"], /^Theorem$/u);
-    },
-    opened: (editor) =>
-      editor.view.hasFocus() && editor.state.selection.$from.node(1)?.type.name !== "paragraph",
-  },
-  ...[/^Inline math/u, /^Display math/u].map((item) => ({
-    name: String(item),
-    source: PLAIN,
-    prepare: async (editor: Editor) => {
-      await atCaret(editor);
-      await chooseFromMenu("Math", [], item, "menuitemradio");
-    },
-    opened: inMath,
-  })),
-  ...[/^Citation/u, /^Cross-reference/u, /^Link/u].map((item) => ({
-    name: String(item),
-    source: PLAIN,
-    prepare: async (editor: Editor) => {
-      await atCaret(editor);
-      await chooseFromMenu("Insert", ["References"], item);
-    },
-    opened: inDialog,
-  })),
-  {
-    name: "Symbols search",
-    source: PLAIN,
-    prepare: async (editor) => {
-      await atCaret(editor);
-      await chooseFromMenu("Math", [], /^Symbols/u);
-    },
-    opened: focusedLabel("Search symbols"),
-  },
-  {
-    name: "References search",
-    source: PLAIN,
-    prepare: () => chooseFromMenu("Document", [], /^References$/u),
-    opened: focusedLabel("Search bibliography entries"),
-  },
-  {
-    name: "Edit title",
-    source: document_("\\title{Lines}\n", "\\maketitle\nBefore text after."),
-    prepare: () => chooseFromMenu("Document", ["Title & authors"], /^Edit title/u),
-    opened: focusedLabel("Document title"),
-  },
-  {
-    name: "Edit footnote text",
-    source: document_("", "Before\\footnote{note} text after."),
-    prepare: async (editor) => {
-      await selectNode(editor, "latexInlineCommand");
-      await focusButton("Edit text");
-    },
-    opened: focusedLabel("Footnote text"),
-  },
-  {
-    name: "Edit LaTeX of a formula",
-    source: document_("", "Before $x$ text after."),
-    prepare: async (editor) => {
-      await selectNode(editor, "latexInlineMath");
-      await expect.poll(inMath).toBe(true);
-      await focusButton("Edit formula as LaTeX");
-    },
-    opened: focusedLabel("LaTeX formula code"),
-  },
-  {
-    name: "Figure caption",
+    object: "figure without a caption",
     source: document_(
       "\\usepackage{graphicx}\n",
       "Before.\n\n\\begin{figure}\\includegraphics{f}\\end{figure}",
     ),
-    prepare: async (editor) => {
-      await selectNode(editor);
-      await focusButton("Add figure caption");
-    },
-    opened: focusedLabel("Figure caption"),
+    prepare: selecting(),
   },
   {
-    name: "Table caption",
+    object: "table",
     source: document_(
       "",
-      "Before.\n\n\\begin{table}\\begin{tabular}{l}a\\end{tabular}\\end{table}",
+      "Before.\n\n\\begin{table}\\centering\n\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\end{tabular}\n\\caption{T}\n\\end{table}",
     ),
-    prepare: async (editor) => {
-      await selectNode(editor);
-      await focusButton("Add table caption");
-    },
-    opened: focusedLabel("Table caption"),
+    prepare: selecting(),
   },
   {
-    name: "Listing caption",
+    object: "code listing",
     source: document_(
       "\\usepackage{listings}\n",
       "Before.\n\n\\begin{lstlisting}\nx = 1\n\\end{lstlisting}",
     ),
-    prepare: async (editor) => {
-      await selectNode(editor);
-      await focusButton("Add code caption");
-    },
-    opened: focusedLabel("Listing caption"),
+    prepare: selecting(),
   },
   {
-    name: "Algorithm caption",
+    object: "formula",
+    source: document_("", "Before $x$ text after."),
+    prepare: selecting("latexInlineMath"),
+  },
+  {
+    object: "table without a caption",
+    source: document_(
+      "",
+      "Before.\n\n\\begin{table}\\begin{tabular}{l}a\\end{tabular}\\end{table}",
+    ),
+    prepare: selecting(),
+  },
+  {
+    object: "algorithm",
     source: document_(
       "\\usepackage{algorithm}\n\\usepackage{algpseudocode}\n",
       "Before.\n\n\\begin{algorithm}\n\\begin{algorithmic}\n\\State x\n\\end{algorithmic}\n\\end{algorithm}",
     ),
-    prepare: async (editor) => {
-      await selectNode(editor);
-      await focusButton("Add algorithm caption");
-    },
-    opened: focusedLabel("Algorithm caption"),
+    prepare: selecting(),
+  },
+  {
+    object: "footnote",
+    source: document_("", "Before\\footnote{note} text."),
+    prepare: selecting("latexInlineCommand"),
   },
 ];
 
-/**
- * Activates, then sends `KEYS`: in the same batch, or once the opened place has focus. With
- * `expected`, waits for that source; without, reads it once every key is in.
- */
-async function run(test: Case, timeout: number, together: boolean, expected?: string) {
-  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-  await using mounted = await mount(test.source);
-  await test.prepare(mounted.editor);
-  using keys = recordKeys();
-  if (together) await batch([...ENTER, ...KEYS]);
-  else {
-    await batch(ENTER);
-    await expect.poll(() => test.opened(mounted.editor), { timeout }).toBe(true);
-    await batch(KEYS);
+/** Every enabled tool of the selected object, and every item of the menus its tools open. */
+async function walkTools(menus: boolean): Promise<Command[]> {
+  const found: Command[] = [];
+  await vi.waitFor(() => expect(toolButtons().length).toBeGreaterThan(0));
+  for (const name of toolButtons().map(nameOf)) {
+    const button = await toolButton(name);
+    if (button.getAttribute("aria-haspopup") === "menu") {
+      if (menus)
+        found.push(
+          ...(await walkMenu(name, () => userEvent.click(page.elementLocator(button), ACTION))),
+        );
+    } else found.push({ path: [name] });
   }
-  await expect.poll(() => keys.states.length, { timeout }).toBe(6);
-  if (expected !== undefined)
-    await expect.poll(() => mounted.shown.source, { timeout }).toBe(expected);
-  return { states: [...keys.states], source: mounted.shown.source };
+  return found;
 }
 
-// A command opens its place in the task that accepts the key, so keys sent with
-// the activation do exactly what they do once that place visibly has focus.
-describe("keys sent with a command that opens a field", () => {
-  it.for(CASES)("reach the field as if it had focus already ($name)", async (test, context) => {
-    const timeout = context.task.timeout;
-    const focused = await run(test, timeout, false);
-    const together = await run(test, timeout, true, focused.source);
-    expect(together.states).toEqual(focused.states);
+const TOOL_CARET = new Set([
+  "Figure appearance › Width › Apply",
+  "Figure appearance › Alignment › Left",
+  "Figure appearance › Caption position › Above",
+  "Figure appearance › Placement › Automatic",
+  "Figure appearance › Delete figure",
+  "Rows & columns › Delete table",
+  "Appearance › Rules › Simple",
+  "Appearance › Width › Fit content",
+  "Appearance › Header row",
+  "Appearance › Column › Apply",
+  "Appearance › Borders › Add above",
+  "Appearance › Borders › Add below",
+  "Appearance › Borders › Remove above",
+  "Appearance › Borders › Remove below",
+  "Appearance › Layout › Caption position › Above",
+  "Appearance › Layout › Caption position › Below",
+  "Appearance › Layout › Placement › Automatic",
+  "Appearance › Layout › Multipage",
+]);
+
+describe("object tools", async () => {
+  const seen = new Set<string>();
+  for (const { object, source, prepare } of TOOL_FIXTURES) {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(source);
+    await prepare(mounted.editor);
+    const commands = await walkTools(object === "figure" || object === "table");
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands) {
+      const path = command.path.join(" › ");
+      if (seen.has(path)) continue;
+      seen.add(path);
+      const noField = TOOL_CARET.has(path);
+      check(
+        { source, prepare, reach: reachTool },
+        command,
+        object + " › " + path,
+        noField ? "caret" : "field",
+      );
+    }
+  }
+  expect([...TOOL_CARET].filter((name) => !seen.has(name))).toEqual([]);
+});
+
+/** The text fields of the page's objects, in document order. */
+const objectFields = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      ".scient-latex-visual-document :is(textarea, input, math-field, [contenteditable=true])",
+    ),
+  ].filter(
+    (field) =>
+      !field.matches(".scient-latex-visual-document") &&
+      !(field as HTMLInputElement).disabled &&
+      !field.parentElement?.closest("[contenteditable=true]:not(.scient-latex-visual-document)") &&
+      field.getClientRects().length > 0,
+  );
+
+/** Puts the caret on the requested edge of the object field at `index`. */
+async function caretAtEnd(editor: Editor, index: number, start = false) {
+  const field = objectFields()[index] as HTMLElement & { editor?: Editor };
+  await act(() => {
+    if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    } else if (field.editor) {
+      field.editor.commands.setTextSelection(start ? 1 : field.editor.state.doc.content.size - 1);
+      field.editor.view.focus();
+    } else field.focus();
   });
+}
+
+const FIELD_KEYS: Record<string, CdpInput[]> = {
+  Tab: TAB,
+  "Shift+Tab": SHIFT_TAB,
+  Enter: ENTER,
+  ArrowLeft: ARROW_LEFT,
+  ArrowRight: press("ArrowRight", "ArrowRight", 39),
+};
+
+const KEY_FIXTURES = [
+  {
+    object: "table",
+    source: document_("", "\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\end{tabular}"),
+  },
+  {
+    object: "one-column table",
+    source: document_("", "\\begin{tabular}{l}\na\n\\end{tabular}"),
+  },
+  {
+    object: "description list",
+    source: document_("", "\\begin{description}\n\\item[Term] Body\n\\end{description}"),
+  },
+  {
+    object: "bibliography",
+    source: document_(
+      "",
+      "Text.\n\n\\begin{thebibliography}{9}\n\\bibitem{a} First.\n\\bibitem{b} Second.\n\\end{thebibliography}",
+    ),
+  },
+  {
+    object: "title",
+    source: document_("\\title{Lines}\n\\author{Ada}\n", "\\maketitle\nBefore text after."),
+  },
+];
+
+describe("moving between fields", async () => {
+  for (const { object, source } of KEY_FIXTURES) {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using _mounted = await mount(source);
+    const fields = objectFields();
+    expect(fields.length).toBeGreaterThan(0);
+    for (const [index, field] of fields.entries()) {
+      const bindings =
+        object === "description list" ? "description" : object === "title" ? "title" : "inline";
+      const names = Object.keys(latexFieldNavigation[bindings]);
+      for (const name of names) {
+        expect(FIELD_KEYS[name], name).toBeDefined();
+        const command = { path: [object, field.getAttribute("aria-label") ?? String(index), name] };
+        check(
+          { source, prepare: (editor) => caretAtEnd(editor, index, name === "ArrowLeft") },
+          command,
+          command.path.join(" › "),
+          undefined,
+          FIELD_KEYS[name]!,
+        );
+      }
+    }
+  }
+});
+
+it("keeps the same first author and its caret across publication", async () => {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  await using mounted = await mount(TITLED);
+  await reachMenuItem(["Document", "Title & authors", "Edit authors"]);
+  await batch([...ENTER, ...typing("q")]);
+  const author = document.activeElement;
+  expect(author?.getAttribute("aria-label")).toBe("Document author");
+  await expect.poll(() => mounted.shown.source).toContain("\\author{q}");
+  expect(document.activeElement).toBe(author);
+  await batch(MID);
+  await expect.poll(() => mounted.shown.source).toContain("\\author{qMid}");
+  expect(document.activeElement).toBe(author);
+});
+
+// A command is one undo step and the typing after it another, however soon the typing came.
+describe("Undo after a command and typing", () => {
+  const COMMANDS = [
+    ["Insert", "References", "Footnote"],
+    ["Insert", "Theorems & proofs", "Theorem"],
+    ["Insert", "Table", "Insert table with 1 column × 1 row"],
+    ["Math", "Matrix", "Insert matrix with 1 column × 1 row"],
+    ["Insert", "Code block"],
+  ];
+
+  async function undoSteps(path: readonly string[], paused: boolean) {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(PLAIN);
+    await atCaret(mounted.editor);
+    await reachMenuItem(path);
+    using zs = countKeyups("z");
+    let command: string | null = null;
+    if (paused) {
+      await batch(ENTER);
+      await settled();
+      await expect.poll(() => mounted.shown.source).not.toBe(PLAIN);
+      command = mounted.shown.source;
+      await batch(typing("qMid"));
+      await expect.poll(() => mounted.shown.source).toMatch(/qMid/u);
+
+      await batch(UNDO);
+    } else await batch([...ENTER, ...typing("qMid"), ...UNDO]);
+    await expect.poll(() => zs.count).toBe(1);
+    await settled();
+    await expect.poll(() => mounted.shown.source).not.toMatch(/qMid/u);
+    const once = mounted.shown.source;
+    await batch(UNDO);
+    await expect.poll(() => zs.count).toBe(2);
+    await expect.poll(() => mounted.shown.source).toBe(PLAIN);
+    return { command, once };
+  }
+
+  it.for(COMMANDS.map((path) => ({ path, name: path.join(" › ") })))(
+    "undoes the typing, then the command ($name)",
+    async ({ path }) => {
+      const paused = await undoSteps(path, true);
+      expect(paused.once).toBe(paused.command);
+      const together = await undoSteps(path, false);
+      expect(together.once).toBe(paused.command);
+    },
+  );
+});
+
+// A dialog left by a press on another control leaves focus, and the next keys, there; the
+// insertion point the dialog saved is not restored.
+describe("a dialog left by a press elsewhere", () => {
+  const DIALOGS = [
+    ["Insert", "References", "Citation"],
+    ["Insert", "References", "Cross-reference"],
+    ["Insert", "References", "Link"],
+    ["Insert", "Document blocks", "Bibliography"],
+    ["Document", "Keyboard shortcuts"],
+  ];
+  it.for(DIALOGS.map((path) => ({ path, name: path.join(" › ") })))(
+    "keeps focus where the press went ($name)",
+    async ({ path }) => {
+      using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+      await using mounted = await mount(PLAIN);
+      await atCaret(mounted.editor);
+      await reachMenuItem(path);
+      await batch(ENTER);
+      await settled();
+      expect(placeKind()).toBe("field");
+      const outside = document.createElement("input");
+      outside.setAttribute("aria-label", "Outside");
+      outside.style.cssText = "position:fixed;left:4px;bottom:4px;width:120px;z-index:2147483647";
+      document.body.append(outside);
+      try {
+        const box = outside.getBoundingClientRect();
+        await batch([...click(box.left + 10, box.top + box.height / 2), ...typing("Mid")]);
+        await expect.poll(() => outside.value).toBe("Mid");
+        await settled();
+        expect(document.activeElement).toBe(outside);
+        expect(mounted.shown.source).toBe(PLAIN);
+      } finally {
+        outside.remove();
+      }
+    },
+  );
 });
 
 describe("Enter and Tab in a table cell", () => {
@@ -372,6 +869,14 @@ describe("Enter and Tab in a table cell", () => {
     expect(marked()?.contains(cell)).toBe(true);
     await act(() => mounted.editor.view.focus());
     expect(marked()?.textContent).toBe("Before.");
+  });
+
+  it("adds a row from the last cell of a one-column table without a final row break", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(document_("", "\\begin{tabular}{l}\na\n\\end{tabular}"));
+    await caretAtEnd(mounted.editor, 0);
+    await batch([...TAB, ...MID]);
+    await expect.poll(() => mounted.shown.source).toMatch(/\{l\}\na\\\\\nMid\\\\\n\\end/u);
   });
 
   it("reach the next cell, and a new row's, in the task of the key", async () => {

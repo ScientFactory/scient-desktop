@@ -1,3 +1,4 @@
+import { fieldNavigation } from "./latexFieldNavigation";
 import {
   activateLatexContext,
   isLatexEditingMenuEvent,
@@ -8,6 +9,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FocusEvent,
@@ -16,7 +18,7 @@ import {
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { closeHistory } from "@tiptap/pm/history";
 import { Selection, TextSelection } from "@tiptap/pm/state";
-import { openFieldNow } from "../writing/menuCommand";
+import { moveFocus, openFieldNow } from "../writing/menuCommand";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import { isLatexMaketitle } from "./latexDocumentStructure";
@@ -70,7 +72,11 @@ export function LatexTitleView({
     if (typeof position !== "number") return;
     const boundary = direction < 0 ? position : position + node.nodeSize;
     editor.view.dispatch(
-      editor.state.tr.setSelection(Selection.near(editor.state.doc.resolve(boundary), direction)),
+      editor.state.tr.setSelection(
+        Selection.findFrom(editor.state.doc.resolve(boundary), direction, true) ??
+          Selection.findFrom(editor.state.doc.resolve(boundary), -direction, true) ??
+          Selection.near(editor.state.doc.resolve(boundary), direction),
+      ),
     );
     editor.commands.focus(undefined, { scrollIntoView: false });
     setActive(false);
@@ -160,8 +166,9 @@ export function LatexTitleView({
       document.removeEventListener("focusin", focusOutside);
     };
   }, [active, editor]);
+  // Listening from layout, the view hears the command in the task that mounted it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for edit-title events on the root DOM node until unmount
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
     // The field opens and takes focus in the command's task, so the next keys reach it.
@@ -196,25 +203,27 @@ export function LatexTitleView({
       }}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (!(event.target instanceof HTMLTextAreaElement) || event.nativeEvent.isComposing) return;
+        const navigation = fieldNavigation("title", event);
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
           event.preventDefault();
           event.stopPropagation();
           if (event.shiftKey) editor.commands.redo();
           else editor.commands.undo();
-        } else if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
+        } else if (event.key === "Escape" || (navigation === "exit" && !event.shiftKey)) {
           event.preventDefault();
           event.stopPropagation();
           event.target.blur();
           exit(1);
-        } else if (event.key === "Tab") {
+        } else if (navigation === "previous" || navigation === "next") {
           const fields = [
             ...(root.current?.querySelectorAll<HTMLTextAreaElement>("textarea:not(:disabled)") ??
               []),
           ];
-          const index = fields.indexOf(event.target) + (event.shiftKey ? -1 : 1);
+          const direction = navigation === "previous" ? -1 : 1;
+          const index = fields.indexOf(event.target) + direction;
           event.preventDefault();
-          if (fields[index]) fields[index].focus({ preventScroll: true });
-          else exit(event.shiftKey ? -1 : 1);
+          if (fields[index]) moveFocus(() => fields[index], { preventScroll: true });
+          else exit(direction);
         }
       }}
       onPointerDown={activate}

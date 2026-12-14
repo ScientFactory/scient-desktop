@@ -1,3 +1,4 @@
+import { moveFocus } from "../writing/menuCommand";
 import { Extension, type Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
@@ -126,8 +127,13 @@ export function useLatexVisualSearch(
       );
     const target = returnFocus.current;
     returnFocus.current = null;
-    if (target?.isConnected) target.focus();
-    else editor?.commands.focus(undefined, { scrollIntoView: false });
+    // The editor through its view, which puts back its selection; a native focus would
+    // put the caret at the start. In the task that closed the bar, so the next keys reach it.
+    moveFocus(() =>
+      editor && !editor.isDestroyed && (!target?.isConnected || target === editor.view.dom)
+        ? editor.view
+        : target,
+    );
   };
   const show = () => {
     if (!open)

@@ -130,6 +130,15 @@ export function InsertMenu(props: {
         if (next) commandOwnsFocus.current = false;
         returnToEditor.current = !next && ["escape-key", "trigger-press"].includes(details.reason);
         setOpen(next);
+        if (
+          returnToEditor.current &&
+          props.onReturnFocus &&
+          props.popupAttributes?.["data-latex-insert-menu"] !== undefined
+        ) {
+          returnToEditor.current = false;
+          restoreSelection(true);
+          props.onReturnFocus();
+        }
       }}
     >
       {props.anchorOnly ? (

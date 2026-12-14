@@ -155,7 +155,8 @@ export function LatexTextField({
   useLayoutEffect(() => {
     owner.current = { key: draftKey, value };
   }, [draftKey, value]);
-  const publishPending = () => {
+  /** Publishes the pending draft; whether it was published and accepted. */
+  const publishPending = (): boolean => {
     const entry = pending.current;
     if (
       !entry ||
@@ -163,7 +164,7 @@ export function LatexTextField({
       entry.key !== owner.current.key ||
       entry.base !== owner.current.value
     )
-      return;
+      return false;
     // Only a known range is published; without one the change carries no edit.
     const fieldId = commitOn === "blur" ? id : undefined;
     const change = () =>
@@ -174,9 +175,9 @@ export function LatexTextField({
           : publish.current(entry.text, fieldId);
     if (!commit) {
       change();
-      return;
+      return true;
     }
-    if (commit(change)) return;
+    if (commit(change)) return true;
     // A refused edit is not kept on screen: the field shows what the source holds.
     publication.cancel();
     cancelJournal.current?.();
@@ -186,6 +187,7 @@ export function LatexTextField({
     reportDraft(id, false);
     journal.clear(entry.key);
     setDraft(owner.current.value);
+    return false;
   };
   const schedule = () => {
     if (commitOn === "idle") publication.schedule(publishPending);
@@ -199,6 +201,19 @@ export function LatexTextField({
   }, []);
   const id = useId();
   const { reportDraft, undo, commit } = useContext(LatexDraftContext);
+  /**
+   * Publishes the pending draft as its own step before an undo. The document has it at
+   * once, so the draft is settled here: the undo's text is then adopted as any other.
+   */
+  const publishBeforeUndo = () => {
+    const text = pending.current?.text;
+    if (text === undefined || !publishPending()) return false;
+    pending.current = null;
+    reportDraft(id, false);
+    journal.clear(draftKey);
+    previousValue.current = text;
+    return true;
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for replace-field-draft events on the textarea DOM node until unmount
   useEffect(() => {
     const element = field.current;
@@ -378,8 +393,9 @@ export function LatexTextField({
           (key === "z" || key === "y")
         ) {
           event.stopPropagation();
-          // Incomplete input still belongs to the native field's history.
-          if (draft === value) {
+          // Typing not yet published is published first, as its own step, however soon the
+          // undo came; input that cannot be published yet stays in the native field's history.
+          if (draft === value || (commitOn === "idle" && publishBeforeUndo())) {
             event.preventDefault();
             undo(key === "y" || event.shiftKey);
           }

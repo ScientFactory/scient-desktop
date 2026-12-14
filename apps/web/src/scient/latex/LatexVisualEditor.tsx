@@ -1,3 +1,5 @@
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { fieldNavigation } from "./latexFieldNavigation";
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -22,7 +24,14 @@ import { LatexExamItemEnter } from "./latexExamItemKeys";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
 import { latexCaretBlockPlugin } from "./latexCaretBlock";
-import { isTextTarget, openFieldNow, WRITING_COMMAND_RAN } from "../writing/menuCommand";
+import {
+  isTextTarget,
+  moveFocus,
+  openFieldNow,
+  selectingField,
+  WRITING_COMMAND_RAN,
+  WRITING_COMMAND_STARTS,
+} from "../writing/menuCommand";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
 import {
   latexFontAvailable,
@@ -316,6 +325,7 @@ import { observeLatexWidth } from "./observeLatexWidth";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { processVisualDocument } from "./visualProcessing";
 import { LatexInputPriority } from "./latexInputPriority";
+import { LatexFocusNow } from "./latexFocusNow";
 import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
 import { visualDocumentJson } from "./visualDocumentJson";
 import { latexWrapperTypingPlugin, pasteInsideLatexWrapper } from "./latexWrapperTyping";
@@ -842,6 +852,18 @@ function insertVisualMath(
     .run();
 }
 
+/** Inserts a formula and opens its field in this task, so the next keys type into it. */
+function insertOpenedMath(
+  editor: Editor,
+  display: boolean,
+  tex = "",
+  attributes?: LatexVisualMathAttributes,
+): boolean {
+  if (!insertVisualMath(editor, display, tex, attributes)) return false;
+  withSelectedNodeView(editor, MATH_VIEW, (math) => math.dispatchEvent(new Event(LATEX_OPEN_MATH)));
+  return true;
+}
+
 function LatexMathView({
   node,
   updateAttributes,
@@ -1073,7 +1095,7 @@ function LatexMathView({
       transaction.setSelection(Selection.near(transaction.doc.resolve(boundary), direction));
     }
     editor.view.dispatch(transaction.scrollIntoView());
-    editor.view.focus();
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
 
   const extendOutside = (direction: -1 | 1) => {
@@ -1092,7 +1114,7 @@ function LatexMathView({
     activeMath.deactivate(activationId);
     setEditing(false);
     setPaletteRequest(0);
-    editor.view.focus();
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
     return true;
   };
 
@@ -1289,10 +1311,10 @@ function LatexMathView({
       sourceEditor.current.setSelectionRange(nextCaret, nextCaret);
     }
     publishSource(next);
-    requestAnimationFrame(() => {
-      sourceEditor.current?.focus();
-      sourceEditor.current?.setSelectionRange(nextCaret, nextCaret);
-    });
+    moveFocus(
+      () => sourceEditor.current && selectingField(sourceEditor.current, nextCaret, nextCaret),
+      { afterRender: true },
+    );
   };
   const completionApply = useRef(applyCompletion);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the completion apply callback for the textarea completion to call
@@ -1439,11 +1461,13 @@ function LatexMathView({
     const next = source.slice(0, edit.from) + edit.insert + source.slice(edit.to);
     setDraft(next);
     publishSource(next);
-    requestAnimationFrame(() => {
-      if (sourceEditor.current !== field || field.value !== next) return;
-      field.focus({ preventScroll: true });
-      field.setSelectionRange(edit.selection.from, edit.selection.to);
-    });
+    moveFocus(
+      () =>
+        sourceEditor.current === field && field.value === next
+          ? selectingField(field, edit.selection.from, edit.selection.to)
+          : null,
+      { afterRender: true },
+    );
     return true;
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the source shortcut callback for the shortcut host to call
@@ -1559,7 +1583,8 @@ function LatexMathView({
             type="button"
             onClick={() => {
               if (sourceOpen) {
-                setSourceOpen(false);
+                // The formula's field mounts in this commit and takes focus in this task.
+                flushSync(() => setSourceOpen(false));
                 if (!sourceError) mathField.current?.focus();
               } else {
                 if (!sourceError || !sourceDraftEdited.current) {
@@ -1574,8 +1599,10 @@ function LatexMathView({
                   );
                 }
                 // The source field opens and takes focus in this task, so the next keys edit it.
-                flushSync(() => setSourceOpen(true));
-                sourceEditor.current?.focus();
+                openFieldNow(
+                  () => setSourceOpen(true),
+                  () => sourceEditor.current,
+                );
               }
             }}
           >
@@ -1695,7 +1722,8 @@ function LatexMathView({
                 ) {
                   event.preventDefault();
                   if (!sourceError) {
-                    setSourceOpen(false);
+                    // The formula's field mounts in this commit and takes focus in this task.
+                    flushSync(() => setSourceOpen(false));
                     mathField.current?.focus();
                   }
                 }
@@ -1858,7 +1886,7 @@ function LatexMathView({
           editor.view.dispatch(transaction.scrollIntoView());
           if (!editor.state.doc.eq(transaction.doc)) return false;
           activeMath.deactivate(activationId);
-          editor.view.focus();
+          moveFocus(() => (editor.isDestroyed ? null : editor.view));
           return true;
         }}
         onChange={(tex, baseline, kept) => {
@@ -1927,32 +1955,93 @@ const MATH_VIEW =
   "[data-math-reading-view], .scient-latex-visual-inline-math, .scient-latex-visual-display-math";
 
 /**
- * Runs `then` with the node view at the selection of `editor`, once the views this
- * task's transactions made have rendered. Tiptap renders them a microtask after the
- * transaction, so this still runs before the next input event.
+ * Opens the node view at the selection of `editor` once the views this task's
+ * transactions made have rendered (Tiptap renders them a microtask late), through
+ * `moveFocus`, so focus is inside it before the next input event.
  */
-function withSelectedNodeView(editor: Editor, selector: string, then: (view: HTMLElement) => void) {
-  queueMicrotask(() => {
-    if (editor.isDestroyed) return;
-    flushSync(() => {});
-    const dom = editor.view.nodeDOM(editor.state.selection.from);
-    const view =
-      dom instanceof HTMLElement
-        ? dom.matches(selector)
-          ? dom
-          : dom.querySelector<HTMLElement>(selector)
-        : null;
-    if (view) then(view);
-  });
+function withSelectedNodeView(
+  editor: Editor,
+  selector: string,
+  open: (view: HTMLElement) => void,
+  orElse?: () => void,
+) {
+  let opened: HTMLElement | null = null;
+  moveFocus(
+    () => {
+      if (editor.isDestroyed) return null;
+      const dom = editor.view.nodeDOM(editor.state.selection.from);
+      const view =
+        dom instanceof HTMLElement
+          ? dom.matches(selector)
+            ? dom
+            : dom.querySelector<HTMLElement>(selector)
+          : null;
+      if (!view) return null;
+      if (opened !== view) {
+        opened = view;
+        open(view);
+      }
+      const active = view.ownerDocument.activeElement;
+      return active instanceof HTMLElement && view.contains(active) ? active : null;
+    },
+    { afterRender: true, preventScroll: true, ...(orElse ? { orElse } : {}) },
+  );
+}
+
+const INSERTED_FIELD =
+  'textarea:not(:disabled), input:not([type="hidden"]):not(:disabled), [contenteditable="true"], math-field';
+
+/**
+ * After an insert left an object selected: its first text field takes focus, or, when it
+ * has none, a caret after it does, in this task, so the next key never replaces it.
+ */
+function openInsertedObject(editor: Editor, at: "start" | number = "start") {
+  const inserted = editor.state.selection;
+  if (!(inserted instanceof NodeSelection)) return;
+  withSelectedNodeView(
+    editor,
+    INSERTED_FIELD,
+    (field) => {
+      if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+        field.focus({ preventScroll: true });
+        const caret = at === "start" ? 0 : Math.min(at, field.value.length);
+        field.setSelectionRange(caret, caret);
+      } else if (field.tagName === "MATH-FIELD" || !(field as { editor?: Editor }).editor)
+        field.focus({ preventScroll: true });
+      else focusInlineField(field, at);
+    },
+    () => {
+      if (editor.isDestroyed || !editor.state.selection.eq(inserted)) return;
+      const after = Selection.findFrom(editor.state.doc.resolve(inserted.to), 1, true);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(after ?? new GapCursor(editor.state.doc.resolve(inserted.to))),
+      );
+      editor.view.focus();
+    },
+  );
+}
+
+/**
+ * Ends the current undo step, so a command's transaction and the typing after it are
+ * steps of their own however fast the typing follows.
+ */
+function closeUndoStep(editor: Editor) {
+  if (!editor.isDestroyed) editor.view.dispatch(closeHistory(editor.state.tr));
 }
 
 /** Focuses a table cell or note field now, caret at `at`; Tiptap's own focus waits a frame. */
-function focusInlineField(field: HTMLElement | null | undefined, at: "start" | "end") {
+function focusInlineField(field: HTMLElement | null | undefined, at: "start" | "end" | number) {
   const inner = (field as (HTMLElement & { editor?: Editor }) | null | undefined)?.editor;
   if (inner && !inner.isDestroyed) {
     const { doc } = inner.state;
     inner.view.dispatch(
-      inner.state.tr.setSelection(at === "start" ? Selection.atStart(doc) : Selection.atEnd(doc)),
+      inner.state.tr.setSelection(
+        at === "start"
+          ? Selection.atStart(doc)
+          : at === "end"
+            ? Selection.atEnd(doc)
+            : Selection.near(doc.resolve(Math.min(1 + at, doc.content.size))),
+      ),
     );
     inner.view.focus();
   } else field?.focus({ preventScroll: true });
@@ -3207,16 +3296,28 @@ function LatexRichPreviewView({
       tableRoot.current?.hasAttribute("data-table-selection")
     )
       return;
+    // Formatting selects the quotation as the next style command's target.
+    if (
+      node.attrs.environment === "quotation" &&
+      editor.state.selection instanceof NodeSelection &&
+      editor.state.selection.from === getPos()
+    )
+      return;
     preserveLatexCaret(editor.view);
   };
   const leaveObject = (direction: -1 | 1) => {
     const position = getPos();
     if (typeof position !== "number") return;
     const boundary = direction < 0 ? position : position + node.nodeSize;
+    // An end-of-document object has no following paragraph. Selecting it would let
+    // the next key replace the object the user just finished editing.
+    const edge = editor.state.doc.resolve(boundary);
     editor.view.dispatch(
-      editor.state.tr.setSelection(Selection.near(editor.state.doc.resolve(boundary), direction)),
+      editor.state.tr.setSelection(
+        Selection.findFrom(edge, direction, true) ?? new GapCursor(edge),
+      ),
     );
-    editor.commands.focus(undefined, { scrollIntoView: false });
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
   const [selectedCell, setSelectedCell] = useState({ row: 0, column: 0 });
   const [objectActive, setObjectActive] = useState(false);
@@ -3557,6 +3658,27 @@ function LatexRichPreviewView({
     nextItems[index] = { ...nextItems[index], [field]: value };
     updateAttributes({ items: nextItems });
   };
+  // Tiptap publishes node attributes a microtask later. Restoring the old controlled
+  // value meanwhile ends the browser's composition, so its commit inserts the text twice.
+  const [composingItem, setComposingItem] = useState<{
+    index: number;
+    field: "label" | "body";
+    value: string;
+  } | null>(null);
+  const descriptionInput = (index: number, field: "label" | "body", value: string) => ({
+    value:
+      composingItem?.index === index && composingItem.field === field ? composingItem.value : value,
+    onChange(event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+      const next = event.currentTarget.value;
+      if ((event.nativeEvent as InputEvent).isComposing)
+        setComposingItem({ index, field, value: next });
+      else updateDescriptionItem(index, field, next);
+    },
+    onCompositionEnd(event: React.CompositionEvent<HTMLInputElement | HTMLTextAreaElement>) {
+      setComposingItem(null);
+      updateDescriptionItem(index, field, event.currentTarget.value);
+    },
+  });
   const addDescriptionItem = () => {
     if (!editorEditable || !descriptionEditable) return;
     updateAttributes({
@@ -3576,18 +3698,24 @@ function LatexRichPreviewView({
     index: number,
     field: "label" | "body",
   ) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    if (!editorEditable || !descriptionEditable) return;
+    if (event.nativeEvent.isComposing || !editorEditable || !descriptionEditable) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      leaveObject(1);
+      return;
+    }
+    if (fieldNavigation("description", event) !== "split" || event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();
-    // An item the edit just made renders now, so the next key reaches its field.
     const focusField = (item: number, name: "label" | "body") =>
-      openFieldNow(
-        () => {},
-        () =>
-          objectRoot.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      moveFocus(
+        () => {
+          const target = objectRoot.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
             `[aria-label="Description item ${item + 1} ${name}"]`,
-          ),
+          );
+          return target && selectingField(target, target.value.length);
+        },
+        { afterRender: true },
       );
     if (field === "label") {
       focusField(index, "body");
@@ -3704,16 +3832,14 @@ function LatexRichPreviewView({
         ? view.querySelector<HTMLElement>(`[data-table-cell="${row}-${column}"]`)
         : null;
     };
-    const field = find();
-    if (field) {
-      focusInlineField(field, "end");
-      return;
-    }
-    // A row or table the edit just made renders a microtask later, still before the next key.
-    queueMicrotask(() => {
-      flushSync(() => {});
-      focusInlineField(find(), "end");
-    });
+    // Look up the cell in the final view, including a row this key just added.
+    moveFocus(
+      () => {
+        const field = find();
+        return field && { dom: field, focus: () => focusInlineField(field, "end") };
+      },
+      { afterRender: true },
+    );
   };
   const focusCellWhitespace = (event: MouseEvent<HTMLTableCellElement>) => {
     if (!editorEditable || !tableEditable || event.button !== 0) return;
@@ -4045,6 +4171,9 @@ function LatexRichPreviewView({
         <LatexTextField
           aria-label={gt`Part title`}
           prose
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
+          }}
           rows={1}
           draftKey={fieldDraft("title")}
           disabled={!editorEditable || !structureEditable}
@@ -4114,11 +4243,13 @@ function LatexRichPreviewView({
                 onEditing={setStatementTitleEditing}
                 onChange={(title) => updateAttributes({ title })}
                 onExit={() =>
-                  objectRoot.current
-                    ?.querySelector<HTMLTextAreaElement>(
-                      `[aria-label=${JSON.stringify(gt`Code listing`)}]`,
-                    )
-                    ?.focus({ preventScroll: true })
+                  moveFocus(
+                    () =>
+                      objectRoot.current?.querySelector<HTMLTextAreaElement>(
+                        `[aria-label=${JSON.stringify(gt`Code listing`)}]`,
+                      ),
+                    { preventScroll: true },
+                  )
                 }
               />
             </div>
@@ -4209,6 +4340,11 @@ function LatexRichPreviewView({
       >
         <LatexTextField
           aria-label={label}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            leaveObject(1);
+          }}
           rows={environment === "quotation" ? 2 : 1}
           draftKey={fieldDraft("body")}
           disabled={!editorEditable || !structureEditable}
@@ -4314,7 +4450,11 @@ function LatexRichPreviewView({
                         const next = objectRoot.current?.querySelector<
                           HTMLElement & { editor?: Editor }
                         >(`[data-table-cell="bibitem-${index + direction}"]`);
-                        if (next?.editor) next.editor.commands.focus("end");
+                        if (next?.editor)
+                          moveFocus(() => ({
+                            dom: next,
+                            focus: () => focusInlineField(next, "end"),
+                          }));
                         else leaveObject(direction);
                       }}
                       onExit={leaveObject}
@@ -4815,13 +4955,19 @@ function LatexRichPreviewView({
             <LatexTextField
               aria-label={gt`Figure caption`}
               prose
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
+              }}
               rows={1}
               disabled={!figureEditable}
               onRemoveEmpty={removeEmptyCaption}
               draftKey={fieldDraft("caption")}
               value={caption}
               onFocus={() => setCaptionEditing(true)}
-              onBlur={() => setCaptionEditing(false)}
+              // A first caption the source refused stays shown with its text.
+              onBlur={(event) => {
+                if (hasCaption || !event.currentTarget.value) setCaptionEditing(false);
+              }}
               // Deleting the text leaves an empty caption; removing it is a separate step.
               onValueChange={(caption) => updateAttributes({ caption })}
             />
@@ -4883,11 +5029,11 @@ function LatexRichPreviewView({
     const title = String(node.attrs.title ?? "");
     const proof = environment === "proof";
     const exitTitle = () => {
-      objectRoot.current
-        ?.querySelector<HTMLTextAreaElement>(
+      moveFocus(() =>
+        objectRoot.current?.querySelector<HTMLTextAreaElement>(
           `textarea[aria-label=${JSON.stringify(gt`Scientific statement body`)}]`,
-        )
-        ?.focus();
+        ),
+      );
     };
     const titleField = (
       <LatexStatementTitle
@@ -4967,6 +5113,9 @@ function LatexRichPreviewView({
           <LatexTextField
             aria-label={gt`Table caption`}
             prose
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) leaveObject(1);
+            }}
             draftKey={fieldDraft("caption")}
             onRemoveEmpty={removeEmptyCaption}
             onFocus={() => setCaptionEditing(true)}
@@ -5063,10 +5212,7 @@ function LatexRichPreviewView({
                         onKeyDown={(event) => descriptionKeyDown(event, index, "label")}
                         disabled={!editorEditable}
                         data-empty={!String(item.label ?? "").trim() || undefined}
-                        value={String(item.label ?? "")}
-                        onChange={(event) =>
-                          updateDescriptionItem(index, "label", event.currentTarget.value)
-                        }
+                        {...descriptionInput(index, "label", String(item.label ?? ""))}
                       />
                     ) : (
                       String(item.label ?? "")
@@ -5081,10 +5227,7 @@ function LatexRichPreviewView({
                         disabled={!editorEditable}
                         rows={1}
                         data-empty={!String(item.body ?? "").trim() || undefined}
-                        value={String(item.body ?? "")}
-                        onChange={(event) =>
-                          updateDescriptionItem(index, "body", event.currentTarget.value)
-                        }
+                        {...descriptionInput(index, "body", String(item.body ?? ""))}
                       />
                     ) : (
                       String(item.body ?? "")
@@ -6042,11 +6185,11 @@ function LatexScientificView(props: NodeViewProps) {
               className={dockButtonClass()}
               disabled={!editable}
               onClick={() =>
-                root.current
-                  ?.querySelector<HTMLTextAreaElement>(
+                moveFocus(() =>
+                  root.current?.querySelector<HTMLTextAreaElement>(
                     `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
-                  )
-                  ?.focus()
+                  ),
+                )
               }
             >
               <T>Caption</T>
@@ -7602,7 +7745,6 @@ function LatexVisualEditorReady(
   } | null>(null);
   const linkAnchor = useRef<HTMLDivElement>(null);
   const settingsSourceAfterClose = useRef(false);
-  const pendingLink = useRef<{ text: string; url: string } | null>(null);
   const insertionTarget = useRef<{ doc: ProseMirrorNode; selection: Selection } | null>(null);
   const [figureOpen, setFigureOpen] = useState(false);
   const [resultOpen, setResultOpen] = useState(false);
@@ -8616,6 +8758,7 @@ function LatexVisualEditorReady(
     LatexStructuredSelection.configure({ source: structuredSelectionSource }),
     LatexVisualSearch,
     LatexInputPriority,
+    LatexFocusNow,
     LatexPageMarkers,
     LatexPagedPresentation.configure({ source: readSetupSource, screenPage: readScreenPage }),
     Extension.create({
@@ -8756,6 +8899,17 @@ function LatexVisualEditorReady(
     editable: !surfaceReadOnly,
     editorProps: {
       handleClickOn: handleLatexObjectClick,
+      handleKeyPress: (view, event) => {
+        // At a gap ProseMirror uses fromCharCode(charCode), which keeps only the
+        // high surrogate. Use the complete character the browser supplied.
+        if (
+          !(view.state.selection instanceof GapCursor) ||
+          !/^[\u{10000}-\u{10ffff}]$/u.test(event.key)
+        )
+          return false;
+        view.dispatch(view.state.tr.insertText(event.key).scrollIntoView());
+        return true;
+      },
       clipboardTextSerializer: copiedSource,
       transformCopied: copiedSlice,
       handleDOMEvents: {
@@ -9389,27 +9543,19 @@ function LatexVisualEditorReady(
         editor.commands.focus(undefined, { scrollIntoView: false });
         return;
       }
-      // The field's node view re-enables it in its own render: try for a few
-      // frames, and only while focus is still nowhere else.
+      // The field's node view re-enables it in its own render, in this task.
       const field = locked.element;
-      let frames = 0;
-      const restore = () => {
-        const active = document.activeElement;
-        if (active !== null && active !== document.body && active !== field) return;
-        const disabled = "disabled" in field && (field as { disabled?: boolean }).disabled === true;
-        if (disabled) {
-          frames += 1;
-          if (frames < 10) requestAnimationFrame(restore);
-          return;
-        }
-        field.focus({ preventScroll: true });
-        if (
-          locked.selection &&
-          (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)
-        )
-          field.setSelectionRange(locked.selection[0], locked.selection[1]);
-      };
-      restore();
+      moveFocus(
+        () => {
+          if ("disabled" in field && (field as { disabled?: boolean }).disabled === true)
+            return null;
+          return locked.selection &&
+            (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)
+            ? selectingField(field, locked.selection[0], locked.selection[1])
+            : field;
+        },
+        { afterRender: true, preventScroll: true },
+      );
     }
   }, [editor, surfaceReadOnly]);
 
@@ -9647,8 +9793,10 @@ function LatexVisualEditorReady(
   useLayoutEffect(() => {
     if (!editor) return;
     const scope = editor.view.dom.closest(".scient-latex-visual-workspace") ?? editor.view.dom;
-    // Tiptap's focus command waits a frame; a key typed in between would reach nothing.
+    // A menu command is one undo step, apart from typing before and after it.
+    const starts = () => closeUndoStep(editor);
     const ran = () => {
+      closeUndoStep(editor);
       if (editor.isDestroyed || !editor.isEditable) return;
       const active = document.activeElement;
       if (
@@ -9656,10 +9804,35 @@ function LatexVisualEditorReady(
         (active && active !== document.body && !active.closest("[role=menu]"))
       )
         return;
-      editor.view.focus();
+      // Let a command that opened a field take focus before falling back to prose.
+      moveFocus(
+        () => {
+          if (editor.isDestroyed) return null;
+          return {
+            dom: editor.view.dom,
+            focus() {
+              const selection = editor.state.selection;
+              if (selection instanceof NodeSelection && selection.node.isBlock) {
+                const edge = selection.$to;
+                editor.view.dispatch(
+                  editor.state.tr.setSelection(
+                    Selection.findFrom(edge, 1, true) ?? new GapCursor(edge),
+                  ),
+                );
+              }
+              editor.view.focus();
+            },
+          };
+        },
+        { afterRender: true },
+      );
     };
+    scope.addEventListener(WRITING_COMMAND_STARTS, starts);
     scope.addEventListener(WRITING_COMMAND_RAN, ran);
-    return () => scope.removeEventListener(WRITING_COMMAND_RAN, ran);
+    return () => {
+      scope.removeEventListener(WRITING_COMMAND_STARTS, starts);
+      scope.removeEventListener(WRITING_COMMAND_RAN, ran);
+    };
   }, [editor]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the finish-editing callback with the parent registry until unmount
   useLayoutEffect(() => {
@@ -9735,11 +9908,7 @@ function LatexVisualEditorReady(
         setNotice(gt`Use inline math inside a table cell.`);
         return;
       }
-      if (!insertVisualMath(target, display && target === editor, tex)) return;
-      // The new formula's field opens in this task, so the next keys type into it.
-      withSelectedNodeView(target, MATH_VIEW, (math) =>
-        math.dispatchEvent(new Event(LATEX_OPEN_MATH)),
-      );
+      insertOpenedMath(target, display && target === editor, tex);
     }
   };
   const openMathPicker = (kind: "matrix" | "symbols") => {
@@ -9797,8 +9966,9 @@ function LatexVisualEditorReady(
           : insertion.action === "moveToSubscript"
             ? "{}_{}"
             : insertion.tex.replace(/#[0-9?]/gu, "{}");
-      insertVisualMath(target.editor, insertion.display && target.editor === editor, source);
-    } else target.editor.view.focus();
+      insertOpenedMath(target.editor, insertion.display && target.editor === editor, source);
+      closeUndoStep(target.editor);
+    } else moveFocus(() => (target.editor.isDestroyed ? null : target.editor.view));
   };
   const alignedEquations = () => {
     if (readOnly) return;
@@ -9807,7 +9977,7 @@ function LatexVisualEditorReady(
     else if (editor) {
       const tex = alignedMathBody("{}");
       const target = latexEditingTarget(editor);
-      insertVisualMath(
+      insertOpenedMath(
         target,
         target === editor,
         tex,
@@ -9830,12 +10000,28 @@ function LatexVisualEditorReady(
       );
       return false;
     }
+    if (nodes.length) {
+      closeUndoStep(editor);
+      openInsertedObject(editor);
+    }
     return nodes.length > 0;
   };
   const captureInsertion = () => {
     if (!editor || textReadOnly || !flushTypingRef.current()) return false;
     insertionTarget.current = { doc: editor.state.doc, selection: editor.state.selection };
     return true;
+  };
+  /**
+   * Leaving a dialog or popup: the editor takes focus back, at the insertion point the
+   * command saved, in the task of the key that left; a press elsewhere keeps its focus.
+   */
+  const returnToEditor = (outside: boolean) => {
+    if (outside) {
+      insertionTarget.current = null;
+      return;
+    }
+    if (restoreInsertion() || !editor || editor.isDestroyed) return;
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
   };
   const restoreInsertion = () => {
     const target = insertionTarget.current;
@@ -9848,7 +10034,7 @@ function LatexVisualEditorReady(
       return false;
     }
     editor.view.dispatch(editor.state.tr.setSelection(target.selection));
-    editor.view.focus();
+    moveFocus(() => (editor.isDestroyed ? null : editor.view));
     return true;
   };
   const openReferences = (mode: "reference" | "citation") => {
@@ -10181,6 +10367,9 @@ function LatexVisualEditorReady(
   const setTextBlockEnvironment = (environment: LatexTextBlockEnvironment | null) => {
     if (!editor || !flushTypingRef.current()) return;
     const target = latexTextBlockSelection(editor.state);
+    // Where the caret is in the first block, kept when that block becomes a field.
+    const caret = editor.state.selection.$head;
+    const offset = caret.depth === 1 ? caret.parentOffset : 0;
     if (
       !target ||
       target.environment === environment ||
@@ -10208,7 +10397,9 @@ function LatexVisualEditorReady(
           .setMeta("addToHistory", false),
       );
     }
-    editor.view.focus();
+    // A block that became an object (a quotation) is typed in through its field.
+    if (editor.state.selection instanceof NodeSelection) openInsertedObject(editor, offset);
+    else editor.view.focus();
   };
 
   const setStandardStyle = () => {
@@ -10308,6 +10499,7 @@ function LatexVisualEditorReady(
         },
       })
       .run();
+    if (editor) closeUndoStep(editor);
   };
   const inlineInsertReason =
     editor &&
@@ -10453,7 +10645,6 @@ function LatexVisualEditorReady(
       run: () => {
         const source = selectionInlineSource();
         if (source === null || !captureInsertion()) return;
-        pendingLink.current = null;
         setLinkDialog({
           open: true,
           text: editor!.state.doc.textBetween(
@@ -10485,8 +10676,8 @@ function LatexVisualEditorReady(
           return;
         }
         const argument = source === "\\par" ? "" : source;
-        // Focused now, Tiptap's focus below has no frame-late focus to take from the note.
-        editor.view.focus();
+        // Restore the document selection before inserting the note.
+        moveFocus(() => (editor.isDestroyed ? null : editor.view));
         const inserted = editor
           .chain()
           .focus()
@@ -10782,7 +10973,7 @@ function LatexVisualEditorReady(
       );
       return;
     }
-    if (commitDocumentSource(prepared.edit)) openTitleField("title");
+    if (commitDocumentSource(prepared.edit)) focusTitleField("title");
   };
   const openTitleField = (field: "title" | "author" | "date") => {
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
@@ -10797,17 +10988,32 @@ function LatexVisualEditorReady(
       );
       return;
     }
-    // A title block just added renders now; its field opens and takes focus in this task.
-    flushSync(() => {});
-    const root = editor?.view.dom.querySelector<HTMLElement>(".scient-latex-title-preview");
-    const target = root?.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`);
-    if (target?.disabled) {
-      setTitleHelp(
-        `This ${field} contains custom formatting. Edit its LaTeX to preserve that formatting.`,
-      );
-      return;
-    }
-    root?.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: field }));
+    focusTitleField(field);
+  };
+  // A title block just added renders a microtask late; its field opens and takes focus
+  // once it has, still in this task.
+  const focusTitleField = (field: "title" | "author" | "date") => {
+    let asked: HTMLElement | null = null;
+    moveFocus(
+      () => {
+        const root = editor?.view.dom.querySelector<HTMLElement>(".scient-latex-title-preview");
+        if (!root) return null;
+        const target = root.querySelector<HTMLTextAreaElement>(`[aria-label="Document ${field}"]`);
+        if (asked !== root) {
+          asked = root;
+          if (target?.disabled) {
+            setTitleHelp(
+              `This ${field} contains custom formatting. Edit its LaTeX to preserve that formatting.`,
+            );
+            return null;
+          }
+          root.dispatchEvent(new CustomEvent("scient-latex-edit-title", { detail: field }));
+        }
+        const active = root.ownerDocument.activeElement;
+        return active instanceof HTMLElement && root.contains(active) ? active : null;
+      },
+      { afterRender: true, preventScroll: true },
+    );
   };
   const openReferenceManager = useStableCallback((key?: string) => {
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
@@ -11318,7 +11524,7 @@ function LatexVisualEditorReady(
       const mapped = target === undefined || !mapping ? null : mapping.map(target);
       const now = mapped === null ? null : topOf(mapped);
       if (scroll && top !== null && now !== null) scroll.scrollTop += now - top;
-      if (mapped !== null) anchorLatexReadingLine(view, mapped);
+      if (mapped !== null) anchorLatexReadingLine(view, mapped, top);
       if (pointer && (mapped === null || view.posAtCoords(pointer)?.pos !== mapped)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -11662,9 +11868,13 @@ function LatexVisualEditorReady(
       }),
     );
     editor.commands.setNodeSelection(position);
-    editor.view.dom
-      .querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`)
-      ?.focus();
+    moveFocus(() =>
+      editor.isDestroyed
+        ? null
+        : editor.view.dom.querySelector<HTMLElement>(
+            `[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`,
+          ),
+    );
   };
   const retireRawInput = () => {
     rawInputAccepted.current = false;
@@ -12596,6 +12806,7 @@ function LatexVisualEditorReady(
                             <WritingShortcutsDialog
                               open={shortcutsOpen}
                               onOpenChange={setShortcutsOpen}
+                              onLeave={returnToEditor}
                               environmentId={props.environmentId}
                             />
                             <Dialog
@@ -12764,25 +12975,27 @@ function LatexVisualEditorReady(
                               open={mathPicker === "matrix"}
                               environment={matrixEnvironment}
                               onEnvironmentChange={setMatrixEnvironment}
-                              onOpenChange={(open) => {
-                                if (!open) setMathPicker(null);
+                              onOpenChange={(open, outside) => {
+                                if (open) return;
+                                setMathPicker(null);
+                                if (outside) mathPickerTarget.current = null;
+                                mathPickerClosed(false);
                               }}
-                              onOpenChangeComplete={mathPickerClosed}
-                              onInsert={(tex) => finishMathPicker(tex, true)}
+                              onInsert={(tex) => {
+                                finishMathPicker(tex, true);
+                                mathPickerClosed(false);
+                              }}
                             />
                             {bibliographyDialog && (
                               <LatexBibliographyDialog
                                 open={bibliographyDialog.open}
                                 source={props.sourceSnapshot.setupSource}
                                 onClose={() => setBibliographyDialog({ open: false })}
-                                onCancel={() => {
-                                  restoreInsertion();
-                                  setBibliographyDialog(null);
-                                }}
+                                onCancel={returnToEditor}
                                 onInsert={(source) => {
                                   if (restoreInsertion()) insertVisualSource(source);
-                                  setBibliographyDialog(null);
                                 }}
+                                onClosed={() => setBibliographyDialog(null)}
                               />
                             )}
                             {linkDialog && (
@@ -12792,21 +13005,16 @@ function LatexVisualEditorReady(
                                 open={linkDialog.open}
                                 text={linkDialog.text}
                                 onClose={(restoreFocus) => {
-                                  if (!restoreFocus) insertionTarget.current = null;
+                                  // In the task that closes it, so the next keys reach the editor.
+                                  if (restoreFocus) restoreInsertion();
+                                  else insertionTarget.current = null;
                                   setLinkDialog(
                                     (current) => current && { ...current, open: false },
                                   );
                                 }}
                                 onInsert={(text, url) => {
-                                  pendingLink.current = { text, url };
-                                  setLinkDialog(
-                                    (current) => current && { ...current, open: false },
-                                  );
-                                }}
-                                onClosed={() => {
-                                  const value = pendingLink.current;
-                                  pendingLink.current = null;
-                                  if (restoreInsertion() && value && editor) {
+                                  const value = { text, url };
+                                  if (restoreInsertion() && editor) {
                                     const linkText =
                                       value.text === linkDialog.text && linkDialog.source
                                         ? linkDialog.source
@@ -12838,9 +13046,13 @@ function LatexVisualEditorReady(
                                           : latexHrefNode(value.url, linkText),
                                       )
                                       .run();
+                                    closeUndoStep(editor);
                                   }
-                                  setLinkDialog(null);
+                                  setLinkDialog(
+                                    (current) => current && { ...current, open: false },
+                                  );
                                 }}
+                                onClosed={() => setLinkDialog(null)}
                               />
                             )}
                             <LatexReferenceDialog
@@ -12849,9 +13061,7 @@ function LatexVisualEditorReady(
                               source={props.source}
                               setupSource={props.sourceSnapshot.setupSource}
                               mode={referenceMode}
-                              onCancel={() => {
-                                restoreInsertion();
-                              }}
+                              onCancel={returnToEditor}
                               environmentId={props.environmentId}
                               cwd={props.cwd}
                               relativePath={props.rootRelativePath ?? props.relativePath}
@@ -12865,9 +13075,7 @@ function LatexVisualEditorReady(
                                 cwd={props.cwd}
                                 relativePath={props.rootRelativePath ?? ""}
                                 source={props.source}
-                                onCancel={() => {
-                                  restoreInsertion();
-                                }}
+                                onCancel={returnToEditor}
                                 onInsert={(source) => {
                                   if (restoreInsertion()) insertVisualSource(source);
                                 }}
@@ -12891,9 +13099,9 @@ function LatexVisualEditorReady(
                                 insertBlock={(source) =>
                                   resultSelectionReady() && insertVisualSource(source)
                                 }
-                                onClose={() => {
+                                onClose={(outside) => {
                                   setResultOpen(false);
-                                  if (insertionTarget.current !== null) restoreInsertion();
+                                  if (insertionTarget.current !== null) returnToEditor(!!outside);
                                 }}
                               />
                             ) : null}
@@ -13142,7 +13350,12 @@ function LatexVisualEditorReady(
                               <LatexReferencesPanel
                                 open={referencesOpen}
                                 request={referencesRequest}
-                                onClose={() => setReferencesOpen(false)}
+                                onClose={() => {
+                                  setReferencesOpen(false);
+                                  moveFocus(() =>
+                                    editor && !editor.isDestroyed ? editor.view : null,
+                                  );
+                                }}
                                 documents={bibliographyDocuments}
                                 documentPersistence={props.documentPersistence}
                                 setupSource={props.sourceSnapshot.setupSource}

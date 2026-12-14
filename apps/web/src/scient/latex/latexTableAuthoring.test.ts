@@ -166,6 +166,13 @@ describe("row endings and rules", () => {
     ).toBe(source.replace("C & D\n", "C & D\\\\\n & \n"));
   });
 
+  it("keeps the row break of a row added after a one-column final row without one", () => {
+    const source = document("\\begin{tabular}{l}\na\n\\end{tabular}");
+    const added = control(source, { kind: "row", operation: "insert-after" });
+    expect(added).toBe(source.replace("a\n", "a\\\\\n\\\\\n"));
+    expect(open(added).table.attrs?.rows).toEqual([["a"], [""]]);
+  });
+
   const booktabs = r`\begin{tabular}{lcc}
 \toprule[1.5pt]
  & \multicolumn{2}{c}{Dose} \\

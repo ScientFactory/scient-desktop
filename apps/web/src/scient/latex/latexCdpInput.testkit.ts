@@ -15,6 +15,15 @@ export type CdpInput =
       };
     }
   | {
+      readonly method: "Input.imeSetComposition";
+      readonly event: {
+        readonly text: string;
+        readonly selectionStart: number;
+        readonly selectionEnd: number;
+      };
+    }
+  | { readonly method: "Input.insertText"; readonly event: { readonly text: string } }
+  | {
       readonly method: "Input.dispatchMouseEvent";
       readonly event: {
         readonly type: "mousePressed" | "mouseReleased";
@@ -63,8 +72,18 @@ export const typing = (text: string): CdpInput[] =>
     return press(character, "", 0, { text: character });
   });
 
+/** `text` composed by an input method: a composition, then its commit, with no key events. */
+export const composing = (text: string): CdpInput[] => [
+  {
+    method: "Input.imeSetComposition",
+    event: { text, selectionStart: text.length, selectionEnd: text.length },
+  },
+  { method: "Input.insertText", event: { text } },
+];
+
 export const ENTER = press("Enter", "Enter", 13, { text: "\r" });
 export const TAB = press("Tab", "Tab", 9);
+export const SHIFT_TAB = press("Tab", "Tab", 9, { modifiers: 8 });
 export const ESCAPE = press("Escape", "Escape", 27);
 export const ARROW_LEFT = press("ArrowLeft", "ArrowLeft", 37);
 // Chrome on macOS runs editing shortcuts in the browser process; a dispatched key names its command.
@@ -86,9 +105,16 @@ export const click = (x: number, y: number): CdpInput[] => {
 /** Sends every event at once, as a fast typist's keys reach the page before any frame. */
 export const batch = (inputs: readonly CdpInput[]) =>
   Promise.all(
-    inputs.map((input) =>
-      input.method === "Input.dispatchKeyEvent"
-        ? cdp().send(input.method, input.event)
-        : cdp().send(input.method, input.event),
-    ),
+    inputs.map((input) => {
+      switch (input.method) {
+        case "Input.dispatchKeyEvent":
+          return cdp().send(input.method, input.event);
+        case "Input.dispatchMouseEvent":
+          return cdp().send(input.method, input.event);
+        case "Input.imeSetComposition":
+          return cdp().send(input.method, input.event);
+        case "Input.insertText":
+          return cdp().send(input.method, input.event);
+      }
+    }),
   );

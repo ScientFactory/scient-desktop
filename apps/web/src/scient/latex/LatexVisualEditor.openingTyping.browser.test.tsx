@@ -77,32 +77,39 @@ async function mountVisual(source: string, context: TestContext, key = KEY) {
   };
 }
 
-// Inline math makes each slice cost more, so loading lasts several frames.
+// Inline math makes each slice cost more, so loading lasts several frames: past the
+// opening budget, the rest of these lines loads in slices.
+const LINE_COUNT = 200;
 const LINES = String.raw`\documentclass{article}
 \title{Lines}
 \begin{document}
 \maketitle
 ${Array.from(
-  { length: 1200 },
+  { length: LINE_COUNT },
   (_, line) =>
     `Line${String(line).padStart(4, "0")} alpha beta gamma. $x_{1}$ ${"text ".repeat(15)}end.`,
 ).join("\n\n")}
 \end{document}
 `;
 
-/** Whether the document was still loading when the first key or press reached the page. */
-function loadingAtFirstInput(view: EditorView) {
-  const seen: boolean[] = [];
-  const record = () => {
-    if (seen.length === 0) seen.push(view.dom.hasAttribute("data-latex-loading"));
+const INPUTS = ["mousedown", "keydown", "drop"] as const;
+
+/** Whether the document was still loading when the first event of each kind reached the page. */
+function loadingAtInput(view: EditorView) {
+  const loading: Partial<Record<(typeof INPUTS)[number], boolean>> = {};
+  const hit: Partial<Record<"mousedown" | "drop", string>> = {};
+  const record = (event: Event) => {
+    const type = event.type as (typeof INPUTS)[number];
+    if (type !== "keydown" && event.target instanceof Element)
+      hit[type] ??= event.target.closest("p")?.textContent?.slice(0, 8) ?? "";
+    loading[type] ??= view.dom.hasAttribute("data-latex-loading");
   };
-  for (const type of ["keydown", "mousedown"]) window.addEventListener(type, record, true);
+  for (const type of INPUTS) window.addEventListener(type, record, true);
   return {
-    get loading() {
-      return seen[0];
-    },
+    loading,
+    hit,
     [Symbol.dispose]: () => {
-      for (const type of ["keydown", "mousedown"]) window.removeEventListener(type, record, true);
+      for (const type of INPUTS) window.removeEventListener(type, record, true);
     },
   };
 }
@@ -120,9 +127,12 @@ async function mountLoading(context: TestContext) {
  */
 async function reopenMidway(context: TestContext) {
   {
+    // Loaded, not laid out: the remembered block is what matters, not its formulas' previews.
     await using first = await mountVisual(LINES, context, REOPENED);
     const view = first.editor.view;
-    await waitForLatexVisualTestReadiness(first.container, context, "first opening");
+    await expect
+      .poll(() => view.dom.hasAttribute("data-latex-loading"), within(context))
+      .toBe(false);
     const scroll = view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
     await act(() => {
       scroll.scrollTop = scroll.scrollHeight * 0.6;
@@ -131,9 +141,9 @@ async function reopenMidway(context: TestContext) {
   }
   const mounted = await mountVisual(LINES, context, REOPENED);
   const view = mounted.editor.view;
-  const first = view.dom.querySelector<HTMLElement>(":scope > p")!;
+  const first = view.dom.querySelectorAll<HTMLElement>(":scope > p")[3]!;
   expect(view.dom.hasAttribute("data-latex-loading")).toBe(true);
-  expect(first.textContent).not.toMatch(/^Line0000/);
+  expect(view.dom.querySelector(":scope > p")!.textContent).not.toMatch(/^Line0000/);
   // The reader scrolls up, which ends the reopened position's restore.
   view.dom.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -800 }));
   view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!.scrollTop = 0;
@@ -165,19 +175,21 @@ describe("typing while a long document loads", () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountLoading(context);
     const view = mounted.editor.view;
-    using input = loadingAtFirstInput(view);
+    using input = loadingAtInput(view);
     const box = view.dom.querySelector<HTMLElement>(":scope > p")!.getBoundingClientRect();
     await batch([...click(box.left + 2, box.top + 4), ...typing("Typed early ")]);
 
     await expect.poll(() => mounted.shown.source).toContain("Typed early Line0000 alpha");
-    expect(input.loading).toBe(true);
+    // The press and the first key both meet the loading document; the key ends loading.
+    expect(input.loading).toEqual({ mousedown: true, keydown: true });
     expect(view.dom.hasAttribute("data-latex-loading")).toBe(false);
-    expect(mounted.editor.state.doc.childCount).toBeGreaterThan(1000);
+    // Every line, and the title.
+    expect(mounted.editor.state.doc.childCount).toBe(LINE_COUNT + 1);
   });
 
-  it("drops text where the pointer is, though blocks load above it", async (context) => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    await using mounted = await reopenMidway(context);
+  /** Drops `XYZ` at the pointed word of a reopened, still loading document. */
+  async function dropMidway(mounted: Awaited<ReturnType<typeof reopenMidway>>) {
+    using input = loadingAtInput(mounted.editor.view);
     const data = new DataTransfer();
     data.setData("text/plain", "XYZ");
     const drop = new DragEvent("drop", {
@@ -189,22 +201,36 @@ describe("typing while a long document loads", () => {
     });
     const target = document.elementFromPoint(drop.clientX, drop.clientY)!;
     await act(() => target.dispatchEvent(drop));
-
+    expect(input.loading).toEqual({ drop: true });
+    expect(input.hit.drop).toBe(mounted.line);
     expect(mounted.editor.view.dom.hasAttribute("data-latex-loading")).toBe(false);
     await expect.poll(() => mounted.shown.source).toContain(`${mounted.line} XYZalpha`);
     expect(mounted.shown.source.match(/XYZ/g)).toHaveLength(1);
-    // The line stays under the pointer through the layout that follows.
+  }
+
+  it("drops text where the pointer is, though blocks load above it", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await reopenMidway(context);
+    await dropMidway(mounted);
+  });
+
+  it("keeps the pointed line in place through the layout after a drop", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await reopenMidway(context);
+    await dropMidway(mounted);
     expect(Math.abs((await settledTop(mounted, context)) - mounted.top)).toBeLessThan(2);
   });
 
   it("types where a click placed the caret, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await reopenMidway(context);
-    using input = loadingAtFirstInput(mounted.editor.view);
+    using input = loadingAtInput(mounted.editor.view);
     await batch([...click(mounted.point.x, mounted.point.y), ...typing("XYZ")]);
 
     await expect.poll(() => mounted.shown.source).toContain(`${mounted.line} XYZalpha`);
-    expect(input.loading).toBe(true);
+    // The press and the first key both meet the loading document; the key ends loading.
+    expect(input.loading).toEqual({ mousedown: true, keydown: true });
+    expect(input.hit.mousedown).toBe(mounted.line);
     expect(mounted.shown.source.match(/XYZ/g)).toHaveLength(1);
     expect(Math.abs((await settledTop(mounted, context)) - mounted.top)).toBeLessThan(2);
   });

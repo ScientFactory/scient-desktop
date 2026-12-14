@@ -1,3 +1,4 @@
+import { fieldNavigation } from "./latexFieldNavigation";
 import {
   useContext,
   useEffect,
@@ -17,6 +18,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { LatexFocusNow } from "./latexFocusNow";
 import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
 import {
   latexInlineFieldContent,
@@ -226,9 +228,10 @@ export function LatexInlineField(props: {
         ? current.current.owner.commands.redo()
         : current.current.owner.commands.undo();
     }
-    if (event.key === "Tab") {
+    const navigation = fieldNavigation("inline", event);
+    if (navigation === "next" || navigation === "previous") {
       event.preventDefault();
-      if (flushCell.current()) current.current.onTab(event.shiftKey ? -1 : 1);
+      if (flushCell.current()) current.current.onTab(navigation === "previous" ? -1 : 1);
       return true;
     }
     const removeEmpty = current.current.onRemoveEmpty;
@@ -251,18 +254,13 @@ export function LatexInlineField(props: {
       if (flushCell.current()) current.current.onExit(1);
       return true;
     }
-    // A tabular cell is one inline flow; Enter cannot create another table row accidentally.
-    if (event.key === "Enter") {
-      if (flushCell.current()) current.current.onTab(1);
-      return true;
-    }
     if (!command && !event.altKey && !event.shiftKey && view.state.selection.empty) {
       const { $from } = view.state.selection;
-      if (event.key === "ArrowLeft" && $from.parentOffset === 0) {
+      if (navigation === "start" && $from.parentOffset === 0) {
         if (flushCell.current()) current.current.onTab(-1);
         return true;
       }
-      if (event.key === "ArrowRight" && $from.parentOffset === $from.parent.content.size) {
+      if (navigation === "end" && $from.parentOffset === $from.parent.content.size) {
         if (flushCell.current()) current.current.onTab(1);
         return true;
       }
@@ -358,6 +356,7 @@ export function LatexInlineField(props: {
   const editor = useEditor({
     shouldRerenderOnTransaction: false,
     extensions: [
+      LatexFocusNow,
       LatexWritingKeys,
       LatexProseCompletion.configure({ context: readCompletionContext }),
       LatexStructuredSelection.configure({

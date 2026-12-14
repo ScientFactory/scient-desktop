@@ -199,5 +199,20 @@ Before.
     const caption = page.getByRole("textbox", { name: "Figure caption", exact: true });
     await expect.element(caption).toHaveFocus();
     await expect.element(caption).toHaveValue("q");
+    // Leaving for another control saves the caption's own bytes and keeps focus there.
+    const outside = document.createElement("input");
+    outside.setAttribute("aria-label", "Outside");
+    document.body.append(outside);
+    try {
+      await userEvent.click(outside);
+      await userEvent.keyboard("Mid");
+      await expect
+        .poll(() => mounted.shown.source)
+        .toContain(String.raw`\begin{figure}\includegraphics{f}\caption{q}\end{figure}`);
+      expect(outside.value).toBe("Mid");
+      await expect.element(caption).toHaveValue("q");
+    } finally {
+      outside.remove();
+    }
   });
 });

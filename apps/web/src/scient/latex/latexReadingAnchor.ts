@@ -6,6 +6,7 @@ import { isSourceHistoryAnnotation } from "./visualTyping";
 import { observeResize } from "~/lib/observeResize";
 import {
   pagedLayoutProgress,
+  pagedLayoutSettled,
   pagedPositionAtPoint,
   readLatexVisibleReadingTarget,
 } from "./latexPagedGeometry";
@@ -29,8 +30,12 @@ function changesTopLevel(transaction: Transaction): boolean {
  * Input that ends loading names the position it acts on: that line, rather
  * than the top one, stays where it is through the layout that follows.
  */
-export function anchorLatexReadingLine(view: EditorView, position: number): void {
-  view.dom.dispatchEvent(new CustomEvent(READING_LINE, { detail: position }));
+export function anchorLatexReadingLine(
+  view: EditorView,
+  position: number,
+  top: number | null,
+): void {
+  view.dom.dispatchEvent(new CustomEvent(READING_LINE, { detail: { position, top } }));
 }
 const READING_LINE = "scient-latex-reading-line";
 
@@ -101,6 +106,12 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
         view(view) {
           scroller = () => view.dom.closest<HTMLElement>(".scient-latex-visual-scroll");
           let own: number | null = null;
+          // While loading finishes, the browser and ProseMirror can scroll independently
+          // of our correction. Only a new reader action can replace the input's line.
+          let inputLine = false;
+          const releaseLine = () => {
+            inputLine = false;
+          };
           let frame = 0;
           const scale = () => {
             const width = view.dom.offsetWidth;
@@ -108,6 +119,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
           };
           const capture = (above = false) => {
             frame = 0;
+            inputLine = false;
             const scroll = scroller();
             anchor = null;
             if (!scroll || !view.dom.isConnected) return;
@@ -157,7 +169,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
           const correct = () => {
             const scroll = scroller();
             if (!scroll || !anchor) return;
-            if (Math.abs(scale() - anchor.scale) > 0.001) {
+            if (!inputLine && Math.abs(scale() - anchor.scale) > 0.001) {
               capture();
               return;
             }
@@ -175,7 +187,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             // Content above shrank so far that the browser clamped the offset to the new end.
             const clamped =
               scrolled < 0 && scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1;
-            if (Math.abs(scrolled) > 0.5 && !clamped) {
+            if (!inputLine && Math.abs(scrolled) > 0.5 && !clamped) {
               const drift = top - box.top - (anchor.offset - scrolled);
               if (scrolled > 0 && Math.abs(drift) > 0.5) {
                 scroll.scrollTop += drift;
@@ -226,8 +238,14 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               return;
             }
             own = null;
+            if (inputLine) {
+              queueCorrection();
+              return;
+            }
             cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => capture());
+            frame = requestAnimationFrame(() => {
+              if (!inputLine) capture();
+            });
           };
           // Any block changing size after layout, before it is painted.
           const observed = new Map<Element, () => void>();
@@ -255,10 +273,37 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               }
           };
           let observedScroll: HTMLElement | null = null;
+          let actions = new AbortController();
           const attach = () => {
             const scroll = scroller();
             if (scroll === observedScroll) return;
             observedScroll?.removeEventListener("scroll", scrolled);
+            actions.abort();
+            actions = new AbortController();
+            for (const type of [
+              "wheel",
+              "pointerdown",
+              "touchstart",
+              "scient-latex-reader-navigation",
+            ])
+              scroll?.addEventListener(type, releaseLine, {
+                capture: true,
+                passive: true,
+                signal: actions.signal,
+              });
+            scroll?.addEventListener(
+              "keydown",
+              (event) => {
+                if (
+                  pagedLayoutSettled(view) ||
+                  event.key.length > 1 ||
+                  event.ctrlKey ||
+                  event.metaKey
+                )
+                  releaseLine();
+              },
+              { capture: true, signal: actions.signal },
+            );
             observedScroll = scroll;
             scroll?.addEventListener("scroll", scrolled, { passive: true });
           };
@@ -274,6 +319,24 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               observer.start();
             }
           };
+          // Right after scrolling an opening slice into view, Chromium can hit the
+          // paragraph but report offset zero for every word until its next paint.
+          // Render the pointed block for both hit tests, before and after loading.
+          const revealTarget = (event: Event) => {
+            if (!view.dom.hasAttribute("data-latex-loading")) return;
+            let block = event.target instanceof Element ? event.target : null;
+            while (block && block !== view.dom && block.parentElement !== view.dom)
+              block = block.parentElement;
+            if (!block || block === view.dom || block.hasAttribute("data-latex-measure")) return;
+            const target = block;
+            unobserved(() => target.setAttribute("data-latex-measure", ""));
+            queueMicrotask(() => {
+              if (!disposed && target.parentElement === view.dom)
+                unobserved(() => target.removeAttribute("data-latex-measure"));
+            });
+          };
+          view.dom.addEventListener("drop", revealTarget, true);
+          view.dom.addEventListener("mousedown", revealTarget, true);
           const unmark = () => {
             const done = marked;
             marked = [];
@@ -357,7 +420,9 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             if (!pending) queueCorrection();
           };
           const readingLine = (event: Event) => {
-            const position = (event as CustomEvent<number>).detail;
+            const { position, top } = (
+              event as CustomEvent<{ position: number; top: number | null }>
+            ).detail;
             const scroll = scroller();
             if (!scroll) return;
             let block: globalThis.Node | null = null;
@@ -369,6 +434,8 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             while (block && block.parentNode !== view.dom) block = block.parentNode;
             if (!(block instanceof Element)) return;
             cancelAnimationFrame(frame);
+            frame = 0;
+            inputLine = true;
             anchor = {
               position,
               element: block,
@@ -376,9 +443,11 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               scrollTop: scroll.scrollTop,
               scale: scale(),
             };
-            const top = anchorTop();
-            if (top === null) anchor = null;
-            else anchor.offset = top - scroll.getBoundingClientRect().top;
+            const line = top ?? anchorTop();
+            if (line === null) {
+              anchor = null;
+              inputLine = false;
+            } else anchor.offset = line - scroll.getBoundingClientRect().top;
             // The input's own scroll is not the reader moving.
             own = scroll.scrollTop;
           };
@@ -406,7 +475,10 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               if (before === "append") return;
               const scroll = scroller();
               // ProseMirror scrolled the caret into view: that is the new position.
-              if (scroll && before !== null && scroll.scrollTop !== before) capture();
+              if (scroll && before !== null && scroll.scrollTop !== before) {
+                if (inputLine) correct();
+                else capture();
+              }
               // A mapped reading line is unaffected by prose edited below it.
               // Wrapping, page glue and asynchronous sizes are corrected by
               // layout/resize delivery, without a forced layout in this input.
@@ -414,6 +486,9 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             },
             destroy() {
               disposed = true;
+              view.dom.removeEventListener("drop", revealTarget, true);
+              view.dom.removeEventListener("mousedown", revealTarget, true);
+              actions.abort();
               cancelQuiet?.();
               cancelAnimationFrame(animation);
               cancelMeasure?.();

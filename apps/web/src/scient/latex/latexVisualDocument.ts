@@ -9841,9 +9841,15 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
   if (!removeCaption && !locked) fields.push([meta.captionRange, caption, true]);
   const patches: { from: number; to: number; value: string }[] = [];
   const removed: string[] = removeCaption ? ["caption"] : [];
+  let captionAdded = false;
   for (const [range, value, text] of fields) {
     if (range === null) {
-      if (value !== "") return locked ? null : undefined;
+      if (value === "") continue;
+      // A first caption is written after the graphic, its own bytes only.
+      const added = text ? addedFigureCaption(raw, value) : null;
+      if (!added) return locked ? null : undefined;
+      patches.push(added);
+      captionAdded = true;
       continue;
     }
     if (value === range.original) continue;
@@ -9862,7 +9868,39 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
   }
   const removals = removed.length ? removedCommandRanges(raw, removed) : [];
   if (removals === null) return null;
-  return applyPatches(raw, [...patches, ...removals.map((range) => ({ ...range, value: "" }))]);
+  const next = applyPatches(raw, [
+    ...patches,
+    ...removals.map((range) => ({ ...range, value: "" })),
+  ]);
+  // A caption added where none was is kept only when the figure reads back with it.
+  if (captionAdded) {
+    const read = parseFigurePreview(next)?.attrs;
+    if (read?.caption !== caption || read.path !== original.path || read.label !== original.label)
+      return null;
+  }
+  return next;
+}
+
+/**
+ * `\caption{text}` right after a figure's graphic: on a line of its own, indented like the
+ * graphic, when the graphic ends its line; null without one readable graphic.
+ */
+function addedFigureCaption(
+  raw: string,
+  caption: string,
+): { from: number; to: number; value: string } | null {
+  const graphic = commandFullRange(raw, "includegraphics");
+  if (!graphic) return null;
+  const value = `\\caption{${escapeText(caption)}}`;
+  const lineStart = raw.lastIndexOf("\n", graphic.from - 1) + 1;
+  const indent = raw.slice(lineStart, graphic.from);
+  const ownLine = /^[\t ]*$/u.test(indent) && /^[\t ]*\r?\n/u.test(raw.slice(graphic.to));
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  return {
+    from: graphic.to,
+    to: graphic.to,
+    value: ownLine ? `${eol}${indent}${value}` : value,
+  };
 }
 
 /**

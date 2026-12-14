@@ -37,7 +37,7 @@ export const LatexReferenceDialog = memo(
     source: string;
     mode?: "reference" | "citation";
     setupSource?: string;
-    onCancel?: () => void;
+    onCancel?: (outside: boolean) => void;
     environmentId?: EnvironmentId | undefined;
     cwd?: string | undefined;
     relativePath?: string | undefined;
@@ -49,17 +49,21 @@ export const LatexReferenceDialog = memo(
     const mode = props.mode ?? "reference";
     const [selected, setSelected] = useState<string[]>([]);
     const [form, setForm] = useState("automatic");
-    const pendingInsert = useRef<{ command: string; key: string } | null>(null);
     const previouslyOpen = useRef(props.open);
-    const finish = useEffectEvent(() => {
-      const insertion = pendingInsert.current;
-      pendingInsert.current = null;
+    const finished = useRef(false);
+    // In the task that closes the dialog, so the next keys reach the editor; a press
+    // elsewhere leaves focus with what was pressed.
+    const finishNow = (outside: boolean, insertion?: { command: string; key: string }) => {
+      if (finished.current) return;
+      finished.current = true;
       if (insertion) props.onInsert(insertion.command, insertion.key);
-      else props.onCancel?.();
-    });
-    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finishes the pending insert with the editor when the dialog closes
+      else props.onCancel?.(outside);
+    };
+    const finish = useEffectEvent(() => finishNow(false));
+    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finishes a close the editor made itself, and rearms when the dialog opens
     useEffect(() => {
       const closing = previouslyOpen.current && !props.open;
+      if (!previouslyOpen.current && props.open) finished.current = false;
       previouslyOpen.current = props.open;
       if (closing) finish();
     }, [props.open]);
@@ -116,7 +120,6 @@ export const LatexReferenceDialog = memo(
       if (!props.open) return;
       let cancelled = false;
       const controller = new AbortController();
-      pendingInsert.current = null;
       if (mode !== "citation" || !props.environmentId || !props.cwd || !paths.length) return;
       const environmentId = props.environmentId,
         cwd = props.cwd;
@@ -219,7 +222,7 @@ export const LatexReferenceDialog = memo(
         `${entry.title} ${entry.key} ${entry.detail}`.toLowerCase().includes(query.toLowerCase()),
       );
     const insert = (command: string, key: string) => {
-      pendingInsert.current = { command, key };
+      finishNow(false, { command, key });
       props.onOpenChange(false);
     };
     const validKeys = (value: string) =>
@@ -235,7 +238,15 @@ export const LatexReferenceDialog = memo(
             : (selectedChoice?.command ?? "ref");
     const keys = selected.join(",");
     return (
-      <Dialog modal={false} open={props.open} onOpenChange={props.onOpenChange}>
+      <Dialog
+        modal={false}
+        open={props.open}
+        onOpenChange={(open, details) => {
+          if (!open)
+            finishNow(details.reason === "outside-press" || details.reason === "focus-out");
+          props.onOpenChange(open);
+        }}
+      >
         <DialogPopup
           showBackdrop={false}
           className="w-[min(560px,calc(100vw-32px))]"

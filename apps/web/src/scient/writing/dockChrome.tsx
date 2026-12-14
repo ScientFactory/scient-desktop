@@ -230,6 +230,7 @@ export function DockMenu(props: {
           open={open}
           onOpenChangeComplete={(open) => {
             // Kept until the next opening: the popup reads finalFocus after this call.
+            if (closedByEscape.current) return;
             if (!open && focusOnEscape.current) {
               cancelled.current = false;
               focusOnEscape.current();
@@ -257,6 +258,17 @@ export function DockMenu(props: {
               cancelled.current &&
               Boolean(document.getElementById(ownerId)?.closest(".scient-latex-visual-workspace"));
             setOpen(open);
+            if (closedByEscape.current) {
+              cancelled.current = false;
+              if (focusOnEscape.current) focusOnEscape.current();
+              else
+                document.getElementById(ownerId)?.dispatchEvent(
+                  new CustomEvent("scient-writing-restore-selection", {
+                    bubbles: true,
+                    detail: "focus",
+                  }),
+                );
+            }
           }}
         >
           <Tooltip>
@@ -290,8 +302,8 @@ export function DockMenu(props: {
             data-keybinding-capture=""
             data-dock-command-scope={props.commandScope}
             data-writing-menu-owner={ownerId}
-            // Commands own focus. LaTeX Escape restores the editing surface after
-            // the popup has released focus. A menu opened by the closing press keeps
+            // Commands own focus. LaTeX Escape has already restored the editing
+            // surface in the key handler. A menu opened by the closing press keeps
             // focus (Base UI skips that check for a function, and taking focus back
             // closed it). Other dismissals use the trigger.
             finalFocus={() =>

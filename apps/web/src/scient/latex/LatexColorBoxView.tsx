@@ -1,5 +1,7 @@
 import { useContext, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import { moveFocus, selectingField } from "../writing/menuCommand";
 import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { LatexStatementTitle } from "./LatexStatementTitle";
 import { LatexBoxControls } from "./LatexBoxControls";
@@ -116,13 +118,12 @@ export function LatexColorBoxView({
           onOption={option}
           onTitle={() => {
             if (!editable) return;
-            setTitleEditing(true);
-            requestAnimationFrame(() => {
+            flushSync(() => setTitleEditing(true));
+            moveFocus(() => {
               const field = root.current?.querySelector<HTMLTextAreaElement>(
                 ".scient-latex-color-box-title textarea",
               );
-              field?.focus({ preventScroll: true });
-              field?.setSelectionRange(0, 0);
+              return field && selectingField(field, 0);
             });
           }}
         />

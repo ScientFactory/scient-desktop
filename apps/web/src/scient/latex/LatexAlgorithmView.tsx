@@ -84,6 +84,12 @@ export function LatexAlgorithmView({
             onFocus={() => setCaptionEditing(true)}
             onBlur={() => setCaptionEditing(false)}
             onValueChange={caption}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              const at = getPos();
+              if (typeof at === "number") enterLatexObjectBody(editor.view, at);
+            }}
             onRemoveEmpty={() => {
               caption("");
               setCaptionEditing(false);

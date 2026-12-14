@@ -1,3 +1,4 @@
+import { moveFocus } from "../writing/menuCommand";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -377,7 +378,7 @@ export function LatexReferencesPanel(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input DOM node in the commit that carries a focus request
   useLayoutEffect(() => {
     // In the opening command's task, so the next keys type into the search.
-    if (focusRequest > 0) input.current?.focus({ preventScroll: true });
+    if (focusRequest > 0) moveFocus(() => input.current, { preventScroll: true });
   }, [focusRequest]);
   // Once read, keep the leases through closing the panel so pending/error
   // reports continue to describe the same bibliography sessions.
@@ -555,6 +556,12 @@ export function LatexReferencesPanel(props: {
         <Input
           ref={input}
           aria-label={gt`Search bibliography entries`}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            props.onClose();
+          }}
           placeholder={gt`Search title, author, year or key…`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}

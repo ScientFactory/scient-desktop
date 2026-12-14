@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { useFocusOnOpen } from "../writing/menuCommand";
 import { AuthoringKeybindingsSettings } from "./AuthoringKeybindingsSettings";
 import type { KeyboardScope } from "./catalog";
 
@@ -27,9 +28,12 @@ export function WritingShortcutsDialog({
   onOpenChange,
   initialScope = "writing",
   environmentId,
+  onLeave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Returns focus itself, in the task that closes the dialog; `outside` when a press elsewhere closed it. */
+  onLeave?: (outside: boolean) => void;
   initialScope?: KeyboardScope | "writing";
   environmentId?: EnvironmentId | undefined;
 }) {
@@ -40,9 +44,21 @@ export function WritingShortcutsDialog({
   const appBindings = mergeWithDefaultKeybindings(environment?.serverConfig?.keybindings ?? []);
   const [scope, setScope] = useState<KeyboardScope | "writing">(initialScope);
   const [query, setQuery] = useState("");
+  // In the opening command's task, so the next keys type into the search.
+  const [, searchRef] = useFocusOnOpen<HTMLInputElement>(open && !!onLeave);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-4xl" data-keybinding-capture="">
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        onOpenChange(next);
+        if (!next) onLeave?.(details.reason === "outside-press" || details.reason === "focus-out");
+      }}
+    >
+      <DialogPopup
+        className="max-w-4xl"
+        data-keybinding-capture=""
+        {...(onLeave ? { initialFocus: false, finalFocus: false } : {})}
+      >
         <DialogHeader>
           <DialogTitle>
             <T>Writing shortcuts</T>
@@ -77,6 +93,7 @@ export function WritingShortcutsDialog({
               </SelectContent>
             </Select>
             <Input
+              ref={onLeave ? searchRef : undefined}
               aria-label={gt`Search shortcuts`}
               placeholder={gt`Search actions, LaTeX commands or keys`}
               value={query}

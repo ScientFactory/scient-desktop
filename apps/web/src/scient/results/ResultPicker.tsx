@@ -1,3 +1,4 @@
+import { useFocusOnOpen } from "../writing/menuCommand";
 import { CompareResultButton } from "./ResultComparison";
 import type {
   ComputeResultRevisionId,
@@ -61,8 +62,10 @@ export function ResultPicker(props: {
   readonly figures: (output: string) => boolean;
   readonly tables: (output: string) => boolean;
   readonly onPick: (choice: ResultChoice) => Promise<string | null>;
-  readonly onClose: () => void;
+  readonly onClose: (outside?: boolean) => void;
+  readonly focusSearchOnOpen?: boolean;
 }) {
+  const [, search] = useFocusOnOpen<HTMLInputElement>(!!props.focusSearchOnOpen);
   const list = useStableCallback(
     useAtomCommand(computeEnvironment.resultsList, { reportFailure: false }),
   );
@@ -163,8 +166,9 @@ export function ResultPicker(props: {
     <Dialog
       modal={false}
       open
-      onOpenChange={(open) => {
-        if (!open) props.onClose();
+      onOpenChange={(open, details) => {
+        if (!open)
+          props.onClose(details.reason === "outside-press" || details.reason === "focus-out");
       }}
     >
       <DialogPopup
@@ -172,6 +176,7 @@ export function ResultPicker(props: {
         className="w-[min(560px,calc(100vw-32px))]"
         padding="none"
         gap="none"
+        {...(props.focusSearchOnOpen ? { initialFocus: false } : {})}
         finalFocus={false}
       >
         <DialogHeader>
@@ -188,6 +193,7 @@ export function ResultPicker(props: {
         <DialogPanel>
           <div className="flex flex-col gap-2 px-4 pb-4">
             <Input
+              ref={props.focusSearchOnOpen ? search : undefined}
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
