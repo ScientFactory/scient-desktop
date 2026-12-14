@@ -120,6 +120,8 @@ const nativeThread = (id: string, cwd: string) => ({
   name: null,
   turns: [],
 });
+// Each pull owns a live subscription. Release it as soon as the matching projection
+// arrives, before the fixture replaces a run or tears down the server.
 const waitFor = Effect.fnUntraced(function* (
   threadId: ThreadId,
   predicate: (p: OrchestrationV2ThreadProjection) => boolean,
@@ -137,7 +139,7 @@ const waitFor = Effect.fnUntraced(function* (
     ),
   ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("15 seconds"));
   return Option.getOrThrow(found);
-});
+}, Effect.scoped);
 
 let nextNativeThreadId = 0;
 let nextNativeTurnId = 0;
@@ -798,19 +800,26 @@ it.live(
             assert.notInclude(fingerprint, "private-canary");
             assert.deepEqual(yield* sql`SELECT * FROM scient_model_context_windows`, []);
             profile = "B"; // Later defaults cannot retarget the captured running owner.
-            const usageCursor = yield* orchestrator.getThreadEventSequence(source);
-            const usagePull = yield* Stream.toPull(
-              orchestrator.streamStoredEventsFrom({ threadId: source, afterSequence: usageCursor }),
-            );
-            yield* p.usage(20_000);
-            yield* Stream.fromPull(Effect.succeed(usagePull)).pipe(
-              Stream.filter(
-                (event) =>
-                  event.event.type === "provider-turn.updated" &&
-                  event.event.payload.tokenUsage?.maxTokens === 20_000,
-              ),
-              Stream.runHead,
-              Effect.timeout("10 seconds"),
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const usageCursor = yield* orchestrator.getThreadEventSequence(source);
+                const usagePull = yield* Stream.toPull(
+                  orchestrator.streamStoredEventsFrom({
+                    threadId: source,
+                    afterSequence: usageCursor,
+                  }),
+                );
+                yield* p.usage(20_000);
+                yield* Stream.fromPull(Effect.succeed(usagePull)).pipe(
+                  Stream.filter(
+                    (event) =>
+                      event.event.type === "provider-turn.updated" &&
+                      event.event.payload.tokenUsage?.maxTokens === 20_000,
+                  ),
+                  Stream.runHead,
+                  Effect.timeout("10 seconds"),
+                );
+              }),
             );
             const key = yield* nativeModelWindowKey(selection, fingerprint);
             const rows = yield* sql<{
