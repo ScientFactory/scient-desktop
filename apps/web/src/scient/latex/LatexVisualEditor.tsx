@@ -9224,10 +9224,22 @@ function LatexVisualEditorReady(
     },
     onTransaction: ({ transaction, appendedTransactions, editor: updated }) => {
       trackLatexFieldHistory(transaction, updated.state.doc);
-      // Loading builds the accepted projection.
-      editRanges.current = isLatexVisualLoading(transaction)
-        ? latexEditsAccepted(updated.state.doc)
-        : latexEditsAfter(editRanges.current, [transaction, ...appendedTransactions]);
+      // The accepted source's own metadata repair is part of the published edit.
+      // Replaying the repaired caption can insert its surviving whitespace twice.
+      const repair = appendedTransactions.at(-1);
+      if (
+        accepted.current?.published &&
+        repair?.before === accepted.current.doc &&
+        repair.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id
+      ) {
+        accepted.current.doc = repair.doc;
+        editRanges.current = latexEditsAccepted(repair.doc);
+      } else {
+        // Loading builds the accepted projection.
+        editRanges.current = isLatexVisualLoading(transaction)
+          ? latexEditsAccepted(updated.state.doc)
+          : latexEditsAfter(editRanges.current, [transaction, ...appendedTransactions]);
+      }
       if (pendingTypingEvents.current.length)
         pendingTypingEvents.current = latexQueuedEditsAfter(pendingTypingEvents.current, [
           transaction,

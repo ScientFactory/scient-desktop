@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
+import { isLatexEmptyWrapper } from "./latexBeamer";
 
 /** Transaction meta: positions, in its document, of paragraphs a reprojection keeps pending. */
 export const LATEX_PENDING_AT = "scientLatexPendingAt";
@@ -86,6 +87,9 @@ function madeByEnter(tr: Transaction): number[] {
     emptyParagraph($caret.parent) &&
     had?.type.name === "paragraph" &&
     had.content.size > 0 &&
+    // Deleting a lone empty wrapper removes its command in place. The writer
+    // needs the paragraph to see which piece was selected.
+    !(had.childCount === 1 && isLatexEmptyWrapper(had.firstChild!)) &&
     holder &&
     holder.childCount > 1 &&
     !(holder.type.name === "listItem" && $caret.index(-1) === 0) &&

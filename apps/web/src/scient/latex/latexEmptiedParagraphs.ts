@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { isLatexEmptyWrapper } from "./latexBeamer";
 import type { LatexBlockOrigins } from "./latexBlockOrigins";
 
 const empty = (node: JSONContent | undefined) =>
@@ -40,7 +41,16 @@ export function latexWithoutEmptiedParagraphs(
     const old = counterpart(child, index, children, before);
     // A list item always has its first slot.
     const slot = item && index === 0;
-    if (children.length > 1 && !slot && empty(child) && old?.type === "paragraph" && !empty(old)) {
+    // An empty wrapper is an inline source piece. Leaving its place removes
+    // only the command, preserving the authored gaps on both sides.
+    if (
+      children.length > 1 &&
+      !slot &&
+      empty(child) &&
+      old?.type === "paragraph" &&
+      !empty(old) &&
+      !(old.content?.length === 1 && isLatexEmptyWrapper(old.content[0]!))
+    ) {
       changed = true;
       continue;
     }
