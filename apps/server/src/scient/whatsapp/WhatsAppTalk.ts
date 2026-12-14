@@ -85,19 +85,10 @@ const make = Effect.gen(function* () {
       ),
   });
   const scope = yield* Effect.scope;
-  let reviewing = false;
   const tick = Effect.gen(function* () {
     yield* bridge.tick;
-    if (!reviewing && bridge.reviewDue(yield* Clock.currentTimeMillis)) {
-      reviewing = true;
-      yield* bridge.review.pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            reviewing = false;
-          }),
-        ),
-        Effect.forkIn(scope),
-      );
+    if (bridge.reviewDue(yield* Clock.currentTimeMillis)) {
+      yield* bridge.review.pipe(Effect.forkIn(scope));
     }
     yield* Effect.sleep("3 seconds");
   });

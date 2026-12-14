@@ -1746,11 +1746,23 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       }),
     ),
   );
+  let reviewing = false;
   return {
     command,
-    review,
+    review: Effect.suspend(() => {
+      if (reviewing) return Effect.void;
+      reviewing = true;
+      return review.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            reviewing = false;
+          }),
+        ),
+      );
+    }),
     reviewDue: (now: number) =>
       !!(
+        !reviewing &&
         canReview &&
         !paused &&
         state?.memory &&
@@ -1760,6 +1772,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     // Wait behind in-flight reads, delivery and setup. Keep the conversation open for follow-ups.
     canRestart: lock(
       Effect.gen(function* () {
+        if (reviewing) return false;
         if (!state) return true;
         const now = yield* Clock.currentTimeMillis;
         return (

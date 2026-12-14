@@ -1783,6 +1783,7 @@ it.effect("a new request or disable invalidates the daily plan while replies kee
       yield* f.bridge.tick;
       const worker = yield* Effect.forkChild(f.bridge.review);
       yield* Deferred.await(f.memoryStart);
+      expect(yield* f.bridge.canRestart).toBe(false);
       const recovered = yield* f.build();
       yield* recovered.tick;
       expect(recovered.reviewDue(f.data.saved!.since + 86_400_002)).toBe(false);
@@ -1794,6 +1795,8 @@ it.effect("a new request or disable invalidates the daily plan while replies kee
       }
       yield* Deferred.succeed(f.finishReview, undefined);
       yield* Fiber.join(worker);
+      yield* TestClock.adjust("31 minutes");
+      expect(yield* f.bridge.canRestart).toBe(true);
       expect(f.data.dailyWrites).toBe(0);
     }
   }),
