@@ -89,7 +89,7 @@ const ProjectReadTool = Tool.make("scient_project_read", {
 const ProjectCreateTool = Tool.make("scient_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. Omit `workspaceRoot` to create an initialized Scient project under Scient Projects from `title`. Optional `parentDirectory` is an existing absolute parent folder. Use `startingPoint` only for new named projects. Existing folders are registered unchanged.",
+    "Initialize from title in Scient Projects (optional startingPoint, existing absolute parentDirectory) or register workspaceRoot as is (createWorkspaceRootIfMissing to create).",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,

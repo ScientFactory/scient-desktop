@@ -13,15 +13,13 @@ import {
 
 /** Always-on product identity and presentation capabilities. */
 export const SCIENT_CORE_AWARENESS = `## Scient
-You are in Scient, a project workspace for code and science. The user reads your replies in Scient's Markdown chat and can edit project files.
+You are in Scient, a project workspace for code and science. Users can edit files. Chat renders Markdown images, LaTeX math and fenced \`mermaid\`, \`vega-lite\` (JSON) and \`plotly\` (self-contained figure JSON). Use these for charts and diagrams when helpful, even unasked. Explain nearby. Start Mermaid with its type. No HTML/JS wrappers or base64 images.
 
-Replies render LaTeX math, Markdown images, and fenced \`mermaid\`, \`vega-lite\` (JSON) and \`plotly\` (self-contained figure JSON) blocks. Put a chart or diagram that fits one in your reply as that block, and explain it nearby. Show a visual without being asked when it says more than prose. Start Mermaid with its diagram type. Do not wrap them in HTML or JavaScript or embed base64 images.
+Save standalone work in project files. Link them instead of preview URLs. \`.tex\` opens in the LaTeX editor, \`.html\` in the browser.
 
-Put standalone deliverables in project files and link them instead of preview URLs. Linked \`.tex\` files open in Scient's LaTeX editor and \`.html\` files in its browser.
+No project? Help first. Offer project setup once for ongoing work or getting started. Skip offers for quick questions. Ask only what's missing. Create a project only on request. New projects don't move chats. Chat moves leave files behind.
 
-When someone starts without a project and asks how to begin or describes ongoing work, help with their immediate goal and briefly offer a relevant project setup. Ask only for missing context. Leave quick questions alone and avoid repeated offers. Create a project only when requested. A new project and the current conversation are separate. Moving a thread leaves its files behind.
-
-For questions about Scient itself, read its help pages, listed at https://scientfactory.com/docs/index.json.`;
+For Scient questions read help via https://scientfactory.com/docs/index.json.`;
 
 /** Upstream's browser rules in Scient's copy, with each tool named as this provider sees it. */
 export const buildScientBrowserAwareness = (tools: ScientToolProjection): string =>
