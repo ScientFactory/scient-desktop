@@ -44,6 +44,7 @@ import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroun
 // SCIENT-FORK:START — Scient launch environment and bundled SyncTeX navigator.
 import {
   resolveSyncTexNavigatorPath,
+  freshUserBackendEnv,
   scientPrimaryBackendEnv,
   scientWslBackendEnv,
   WSL_CANDIDATE_ENV_NAMES,
@@ -687,12 +688,15 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ELECTRON_RUN_AS_NODE: "1",
         // SCIENT-FORK:START — Scient state directory and safety envelope.
         ...scientPrimaryBackendEnv(environment),
+        ...freshUserBackendEnv(environment),
         // SCIENT-FORK:END
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
-      extendEnv: true,
+      // SCIENT-FORK:START — fresh profiles use an explicit backend environment.
+      extendEnv: freshUserBackendEnv(environment) === null,
+      // SCIENT-FORK:END
       bootstrap,
       bootstrapDelivery: "fd3",
       httpBaseUrl: backendExposure.httpBaseUrl,
