@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -11,8 +11,8 @@ import {
 } from "~/rightPanelStore";
 import { render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
-import { TooltipProvider } from "../../components/ui/tooltip";
-import { scientPodcastSurface } from "../rightPanel/surfaces";
+import { AppTooltipTiming } from "../presentation/AppTooltipTiming";
+import { scientPodcastSurface, scientRecordingsSurface } from "../rightPanel/surfaces";
 import { SidebarNavRail } from "./SidebarNavRail";
 
 const HIDDEN_ENTRIES_KEY = "t3code.hiddenNavigationEntries";
@@ -60,9 +60,9 @@ async function renderRail(hidden: readonly string[]) {
   navigate.mockClear();
   const screen = await render(
     <SidebarProvider>
-      <TooltipProvider>
+      <AppTooltipTiming>
         <SidebarNavRail collapsed={false} />
-      </TooltipProvider>
+      </AppTooltipTiming>
     </SidebarProvider>,
   );
   return {
@@ -74,28 +74,27 @@ async function renderRail(hidden: readonly string[]) {
   };
 }
 
-it("opens every project's podcasts in a full-width tab beside a new scratch chat", async () => {
+it.each([
+  { name: "Podcasts", surface: { ...scientPodcastSurface, collection: "all" } },
+  { name: "Sessions", surface: scientRecordingsSurface() },
+])("opens all $name in a full-width tab beside a scratch chat", async ({ name, surface }) => {
   scratch.available = true;
   await using _rail = await renderRail([]);
   const collections = page.getByRole("button", { name: "Collections" });
   await userEvent.hover(collections);
-  // The button is named by its label, so this text is the hover label alone.
-  await expect.element(page.getByText("Collections", { exact: true })).toBeVisible();
-  await userEvent.click(collections);
-  await userEvent.click(page.getByRole("menuitem", { name: "Podcasts" }));
+  const item = page.getByRole("menuitem", { name });
+  await expect.element(item).toBeVisible();
+  if (name === "Sessions") {
+    await userEvent.click(collections);
+    await commands.resetPointer();
+  }
+  await userEvent.click(item);
   const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("collection-thread"));
   await expect
     .poll(() => selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref))
-    .toEqual({ ...scientPodcastSurface, collection: "all" });
+    .toEqual(surface);
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).maximized,
   ).toBe(true);
   expect(navigate).not.toHaveBeenCalled();
-});
-
-it("keeps Sessions as its own page", async () => {
-  scratch.available = true;
-  await using _rail = await renderRail([]);
-  await userEvent.click(page.getByRole("button", { name: "Sessions" }));
-  expect(navigate).toHaveBeenCalledWith({ to: "/recordings" });
 });

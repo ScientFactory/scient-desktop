@@ -67,7 +67,6 @@ import {
   FileText,
   Files,
   Globe,
-  AudioLines,
   LayoutGrid,
   MessagesSquare,
   Plus,
@@ -557,24 +556,11 @@ function RightPanelEmptyState(props: {
   const [documentsMenuOpen, setDocumentsMenuOpen] = useState(false);
 
   const actions = [
-    ...(props.onAddRecordings
-      ? [
-          {
-            label: msg("Recordings"),
-            icon: AudioLines,
-            shortcut: "",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddRecordings,
-            badgeCount: 0,
-          },
-        ]
-      : []),
     {
       label: msg("Collections"),
       icon: LayoutGrid,
       shortcut: "S",
-      available: Boolean(props.sourcesAvailable || props.onAddPodcast),
+      available: Boolean(props.sourcesAvailable || props.onAddPodcast || props.onAddRecordings),
       disabledReason: messages(SURFACE_DISABLED_REASONS.sources),
       onClick: () => setCollectionsMenuOpen(true),
     },
@@ -807,6 +793,7 @@ function RightPanelEmptyState(props: {
                         <CollectionMenuItems
                           onLibrary={props.sourcesAvailable ? props.onAddSources : undefined}
                           onPodcasts={props.onAddPodcast}
+                          onSessions={props.onAddRecordings}
                         />
                       ) : (
                         <NewDocumentMenuItems
@@ -1747,24 +1734,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   };
 
   const addSurfaceActions = [
-    ...(props.onAddRecordings
-      ? [
-          {
-            label: msg("Recordings"),
-            icon: AudioLines,
-            shortcut: "",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddRecordings,
-            badgeCount: 0,
-          },
-        ]
-      : []),
     {
       label: msg("Collections"),
       icon: LayoutGrid,
       shortcut: "S",
-      available: Boolean(props.sourcesAvailable || props.onAddPodcast),
+      available: Boolean(props.sourcesAvailable || props.onAddPodcast || props.onAddRecordings),
       disabledReason: messages(SURFACE_DISABLED_REASONS.sources),
       onClick: () => setCollectionsSubmenuOpen(true),
     },
@@ -2425,6 +2399,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                                     props.sourcesAvailable ? props.onAddSources : undefined
                                   }
                                   onPodcasts={props.onAddPodcast}
+                                  onSessions={props.onAddRecordings}
                                 />
                               ) : (
                                 <NewDocumentMenuItems
