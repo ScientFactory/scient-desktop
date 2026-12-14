@@ -8272,6 +8272,7 @@ function LatexVisualEditorReady(
             source: applyDocumentSourcePatches(edit.source, edit.patches),
             offset: edit.patches[0]!.start,
             removed: edit.patches[0]!.expected ?? "",
+            caret: transaction.selection.from,
           }
         : null;
     return edit;
@@ -10502,6 +10503,7 @@ function LatexVisualEditorReady(
       { bytes, typed: typed?.edit ?? null, nodes },
       lastCut.current,
       LATEX_PASTE_MARKER,
+      state.selection.empty ? state.selection.from : null,
     );
     const edit = latexExactPasteEdit(
       pasted.bytes,

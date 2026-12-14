@@ -255,6 +255,24 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
   }
 });
 
+// A paste goes back where the cut was only while the caret stays where the cut left it.
+it.each([String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`])(
+  "pastes a cut %s at the next paragraph's start when the caret moved there",
+  async (piece) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const packages = "amsmath,hyperref,natbib,todonotes";
+    const editor = await mount(_fixture, `One ${piece}\n\nNext Yon.`, false, packages);
+    selectCommand(editor);
+    const transfer = clipboard(editor, "cut");
+    await expect.poll(() => source).toBe(document("One \n\nNext Yon.", packages));
+    editor.commands.setTextSelection(after(editor, "Next") - "Next".length);
+    clipboard(editor, "paste", transfer);
+    await expect.poll(() => source).toBe(document(`One \n\n${piece}Next Yon.`, packages));
+  },
+);
+
 // Text before and after the piece; `P` is an identical piece beside it, and the second is moved.
 // A third value is the whole text a cut leaves, when that is not the two joined.
 const SURROUNDINGS: [string, string, string?][] = [
@@ -265,7 +283,8 @@ const SURROUNDINGS: [string, string, string?][] = [
   ["One\n", "\nword", "One\nword"],
   ["One\n  ", "  \n  word", "One\n  word"],
   ["One.\n\n\n", "\n\n\nword", "One.\n\n\n\n\nword"],
-  // A comment after the piece stays where it is.
+  // A comment before or after the piece stays where it is.
+  ["One % kept\n", " word"],
   ["One ", " % note\nword"],
   [String.raw`One \textit{`, " word}"],
   ["One P ", " word"],

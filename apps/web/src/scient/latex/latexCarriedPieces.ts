@@ -125,29 +125,26 @@ export function latexCarriedPieceEdit(
   return { source, patches };
 }
 
-/** Where a cut left its piece: the source just after it, the offset, and the bytes it took. */
+/** Where a cut left its piece: the source after it, the offset, the bytes it took, the caret. */
 export interface LatexCutPlace {
   readonly source: string;
   readonly offset: number;
   readonly removed: string;
+  readonly caret: number;
 }
 
 /**
- * A paste at the caret a cut left goes where the piece was, with the line end it took, when
- * nothing a reader sees lies between: spaces, and the braces of the formatting around it.
+ * A paste of the cut piece while the caret is still where the cut left it, and nothing has
+ * changed since, puts back what the cut took. Any other paste goes where the caret is.
  */
 export function latexPasteAtCut(
   pasted: { bytes: string; typed: LatexSourceEdit | null; nodes: readonly JSONContent[] },
   cut: LatexCutPlace | null,
   marker: string,
+  caret: number | null,
 ) {
   const { typed } = pasted;
-  if (!typed || !cut || typed.source !== cut.source) return pasted;
-  const at = markerOffset(cut.source, typed, marker);
-  const between =
-    at === null ? "x" : cut.source.slice(Math.min(at, cut.offset), Math.max(at, cut.offset));
-  if (!/^[\s{}]*$/u.test(between.replace(/\\[A-Za-z@]+\*?(?=\{)/gu, ""))) return pasted;
-  // The line the piece stood alone on comes back whole.
+  if (!typed || !cut || typed.source !== cut.source || caret !== cut.caret) return pasted;
   if (cut.removed.trim() !== pasted.bytes) return pasted;
   return {
     bytes: cut.removed,
