@@ -790,8 +790,11 @@ relay also returns a label and a stable profile ID for the same access and proje
 controls as Scient profiles. Older connections without that ID can still open
 options. Settings never matches profiles by name, enumerates tabs or copies sign-ins.
 
-Connect Chrome verifies the managed Scient Agent executable and runs its relay
-installer with `--no-chrome`. The user loads the prepared extension in Chrome.
+Connect Chrome reuses a standalone extension with a sharing page, even if Chrome
+is closed. Registering a second host can disconnect the first installation.
+For a managed installation, Desktop verifies the active Scient Agent executable
+and runs its relay installer with `--no-chrome`. On Windows the installer looks
+up `reg.exe` in System32. The user loads the prepared extension in Chrome.
 
 Ordinary preview calls stay in Scient. For a shared sign-in or live tab, use
 `preview_status(browser=chrome)`. With an up-to-date relay, `preview_open(url, profileId)`
@@ -799,6 +802,11 @@ creates a tab in the selected profile. `preview_open(tabId)` borrows an existing
 tab. Both require current sharing, account authorization and exclusive ownership.
 `scient_preview_close` closes only a tab created on that connection and releases
 a borrowed tab in place.
+
+If setup fails after creation, Desktop asks the same connection to close its
+new tab while it still has control. If the connection is lost, the page can
+remain open. Turning off access or excluding the current project in Accounts
+ends live Desktop control immediately and leaves the page open.
 
 ## Agent tools
 

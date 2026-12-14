@@ -34,6 +34,7 @@ export async function sharedChrome(signal: AbortSignal, directories: readonly st
 type PageInfo = { url: string; title: string; userAgent: string };
 const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
   link: Connection,
+  disconnected: () => void,
   info: PageInfo,
   targetId: string,
   download: (item: ChromeDownload) => void,
@@ -72,7 +73,7 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
       setDownloadDirectory: () => {},
     },
     (message) => Queue.offerUnsafe(responses, message),
-    link.close,
+    disconnected,
   );
   link.onEvent = (type, event) => {
     if (type === "OMP.download" && event.targetId === targetId && event.download)
@@ -110,7 +111,9 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
           ),
           Effect.forever,
         );
-        yield* Effect.raceFirst(outgoing, incoming).pipe(Effect.ensuring(Effect.sync(link.close)));
+        yield* Effect.raceFirst(outgoing, incoming).pipe(
+          Effect.ensuring(Effect.sync(disconnected)),
+        );
       }).pipe(Effect.scoped, Effect.ignore),
     )
     .pipe(Effect.forkScoped);
@@ -129,7 +132,9 @@ export async function connectChrome(
   foreground: boolean,
   lifetime: AbortController,
   download: (item: ChromeDownload) => void,
+  stop?: AbortSignal,
 ) {
+  stop?.throwIfAborted();
   const scope = Scope.makeUnsafe();
   const signal = lifetime.signal;
   const link = new Connection(port, signal, () => lifetime.abort());
@@ -138,6 +143,23 @@ export async function connectChrome(
     Effect.runFork(Scope.close(scope, Exit.void));
   };
   signal.addEventListener("abort", dispose, { once: true });
+  // Until the caller has a handle, only this socket can clean up a created tab.
+  // An actual disconnect or revoked grant ends the loan without closing the page.
+  let pendingCreated = false;
+  let cleanup: Promise<unknown> | undefined;
+  const disconnected = () => {
+    if (signal.aborted || cleanup) return;
+    if (!pendingCreated) return lifetime.abort();
+    const timer = setTimeout(() => lifetime.abort(), 1000);
+    cleanup = link
+      .call("Scient.release", { close: true })
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer);
+        lifetime.abort();
+      });
+  };
+  stop?.addEventListener("abort", disconnected, { once: true });
   try {
     // Both commands return with the loan held by this socket. Never borrow a created tab again.
     const created = "url" in target;
@@ -151,11 +173,12 @@ export async function connectChrome(
           })
         : await link.call("Scient.borrow", { profileId, grant, targetId: target.targetId })
     ) as PageInfo & { targetId?: string };
+    pendingCreated = created;
     const targetId = created ? info.targetId : target.targetId;
     if (typeof targetId !== "string" || !targetId)
       throw new Error("Chrome did not return a tab. Check Chrome before trying again.");
     const url = await Effect.runPromise(
-      endpoint(link, info, targetId, download).pipe(Scope.provide(scope)),
+      endpoint(link, disconnected, info, targetId, download).pipe(Scope.provide(scope)),
       { signal },
     );
     const { chromium } = NodeModule.createRequire(import.meta.url)(
@@ -166,7 +189,7 @@ export async function connectChrome(
       isLocal: true,
       timeout: 10000,
     });
-    browser.on("disconnected", () => lifetime.abort());
+    browser.on("disconnected", disconnected);
     const pages = browser.contexts().flatMap((context) => context.pages());
     if (pages.length !== 1 || !pages[0]) throw new Error("Expected exactly one Chrome page.");
     const page = pages[0];
@@ -183,7 +206,10 @@ export async function connectChrome(
     page.on("framenavigated", () => {
       void arm().catch(() => lifetime.abort());
     });
+    stop?.throwIfAborted();
+    if (cleanup) await cleanup;
     signal.throwIfAborted();
+    pendingCreated = false;
     return {
       page,
       cdp,
@@ -198,7 +224,10 @@ export async function connectChrome(
       },
     };
   } catch (error) {
-    lifetime.abort();
+    disconnected();
+    await cleanup;
     throw error;
+  } finally {
+    stop?.removeEventListener("abort", disconnected);
   }
 }

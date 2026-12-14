@@ -58,6 +58,8 @@ export const PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS = 15_000;
 export interface PreviewAutomationInvokeInput {
   // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
   readonly scope: AgentInvocationContext.AgentInvocationScope;
+  /** Server-only. Accounts can end a Chrome loan even when no request is active. */
+  readonly chromeLifetime?: AbortController;
   // SCIENT-FORK:END
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
