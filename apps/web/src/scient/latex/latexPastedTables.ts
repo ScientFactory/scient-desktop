@@ -251,6 +251,7 @@ function tabSeparated(plain: string): PastedTable | "refused" | null {
  */
 function withLinks(table: PastedTable, body: HTMLElement): PastedTable | "refused" {
   const links: JSONContent[] = [];
+  // What each link shows, as the sheet's text has it: nothing for a link without words.
   const labels: string[] = [];
   let value = "";
   const visit = (node: Node) => {
@@ -258,10 +259,11 @@ function withLinks(table: PastedTable, body: HTMLElement): PastedTable | "refuse
     if (!(node instanceof Element)) return;
     if (node.tagName === "BR") value += "\n";
     const link = latexPastedLink(node);
-    if (link?.node && link.shown) {
+    // A link Visual keeps, or one without words, is its name and address, or its name alone.
+    if (link && (link.node || !link.shown)) {
       value += `${link.lead}${String.fromCharCode(0xe100 + links.length)}${link.trail}`;
-      links.push(link.node);
-      labels.push(link.label);
+      links.push(link.node ?? { type: "text", text: link.label });
+      labels.push(link.shown);
     } else node.childNodes.forEach(visit);
     if (LATEX_PASTED_BLOCK.test(node.tagName) && !value.endsWith("\n")) value += "\n";
   };
@@ -287,9 +289,12 @@ function withLinks(table: PastedTable, body: HTMLElement): PastedTable | "refuse
       const text = parts.map((part, at) =>
         at % 2 ? links[part.charCodeAt(0) - 0xe100]! : { type: "text", text: part },
       );
+      const linked = (part: string) => links[part.charCodeAt(0) - 0xe100]!;
       const source = parts
         .map((part, at) =>
-          at % 2 ? String(links[part.charCodeAt(0) - 0xe100]!.attrs!.raw) : escapeText(part),
+          at % 2
+            ? (linked(part).attrs?.raw ?? escapeText(String(linked(part).text)))
+            : escapeText(part),
         )
         .join("");
       return { source: tidy(source), text: tidyInline(text) };

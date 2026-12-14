@@ -1008,6 +1008,32 @@ it("keeps a table cell's link of any kind Visual can keep, and never refuses the
   ]);
 });
 
+// A spreadsheet's linked icon has no words in the sheet's text: its cell keeps the link's name.
+it.each([
+  [
+    '<a href="https://x.org/a"><svg aria-label="PDF"></svg></a>',
+    String.raw`\href{https://x.org/a}{PDF}`,
+  ],
+  ['<a href="https://x.org/a" title="Sheet"></a>', String.raw`\href{https://x.org/a}{Sheet}`],
+  ['<a href="https://x.org/a"></a>', String.raw`\href{https://x.org/a}{https://x.org/a}`],
+  ['<a href="javascript:void(0)" aria-label="Run"></a>', "Run"],
+])("keeps the spreadsheet cell link %s as %s", async (link, written) => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  expect(
+    await pastedBlocks(_fixture, "Alpha.", "\t42\nSouth\t33", `<pre>${link}\t42\nSouth\t33</pre>`),
+  ).toEqual([
+    "Alpha.",
+    {
+      rows: [
+        [written, "42"],
+        ["South", "33"],
+      ],
+    },
+  ]);
+});
+
 it("reads another editor's copy of a table as the table it is", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
