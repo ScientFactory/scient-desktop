@@ -126,6 +126,7 @@ export function windowsPackagingTier(paths) {
 
 export function needsWindowsPackaging(paths, context = null) {
   const exact = new Set([
+    ".github/actions/setup-ci-deps/action.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/windows-packaging.yml",
     ".cargo/config.toml",
@@ -258,6 +259,7 @@ function remoteServerWorkspaceDirs(rev, cwd) {
 }
 
 const REMOTE_SERVER_INPUTS = new Set([
+  ".github/actions/setup-ci-deps/action.yml",
   ".github/workflows/ci.yml",
   ".github/workflows/remote-server-packaging.yml",
   ".github/workflows/release.yml",
@@ -350,6 +352,7 @@ export function needsRemoteServerPackaging(paths, context = null) {
 export function needsLinuxPackaging(paths, context = null) {
   const exact = new Set([
     ".github/scripts/linux-packaging-probe.test.mjs",
+    ".github/actions/setup-ci-deps/action.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/linux-packaging.yml",
     ".github/workflows/release.yml",
