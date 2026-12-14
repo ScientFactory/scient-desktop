@@ -29,11 +29,14 @@ export function latexFrontMatterRegion(
   readonly maketitle: number;
 } {
   const titles = blocks.flatMap((block, index) => (kind(block) === "title" ? [index] : []));
-  const maketitle = titles.length === 1 ? titles[0]! : -1;
+  // Without a unique anchor there is no run of declarations to move.
+  // A negative slice end would search every block except the last one.
+  if (titles.length !== 1) return { start: -1, maketitle: -1 };
+  const maketitle = titles[0]!;
   let start = maketitle;
   while (start > 0 && ["documentCommand", "abstract"].includes(kind(blocks[start - 1]!))) start--;
   let run = start;
   while (run > 0 && !PROSE.has(blocks[run - 1]!.node.type ?? "")) run--;
-  const first = blocks.slice(Math.max(run, 0), start).findIndex(declaration);
+  const first = blocks.slice(run, start).findIndex(declaration);
   return { start: first < 0 ? start : run + first, maketitle };
 }

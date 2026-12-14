@@ -1365,6 +1365,15 @@ describe("where the title block is drawn", () => {
     );
   };
 
+  it.each(["", "\\maketitle\n\\maketitle\n"])(
+    "keeps later declarations in place without a unique title anchor (%s)",
+    (titles) => {
+      const source = document(`Preface.\n\n\\author{Jane}\n${titles}Body.`, "article");
+      expect(order(source)).toContain("author");
+      unchanged(source);
+    },
+  );
+
   it("draws the title before the abstracts and keywords declared with it, all editable", () => {
     for (const documentClass of ["amsart", "acmart", "revtex4-2", "sn-jnl"]) {
       const body =
