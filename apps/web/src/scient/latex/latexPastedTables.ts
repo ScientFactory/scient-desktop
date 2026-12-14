@@ -22,7 +22,6 @@ interface PastedTable {
   readonly cells: readonly (readonly string[])[];
   readonly text: readonly (readonly Inline[])[];
   readonly caption: string;
-  readonly captionText: Inline;
 }
 
 /** Stands for pasted table `n` while the HTML around it is read. */
@@ -165,7 +164,6 @@ function pastedTable(table: HTMLTableElement): PastedTable {
     cells: full(cells, ""),
     text: full(text, []),
     caption: caption.source,
-    captionText: caption.text,
   };
 }
 
@@ -187,12 +185,13 @@ function cellValue(cell: Element): { source: string; text: Inline } {
     const block = LATEX_PASTED_BLOCK.test(node.tagName);
     if (block) add(" ");
     const link = latexPastedLink(node);
-    if (link) {
+    if (link?.node) {
       add(link.lead);
       source += String(link.node.attrs!.raw);
       text.push(link.node);
       add(link.trail);
-    } else node.childNodes.forEach(visit);
+    } else if (link && !link.shown) add(`${link.lead}${link.label}${link.trail}`);
+    else node.childNodes.forEach(visit);
     if (block) add(" ");
   };
   cell.childNodes.forEach(visit);
@@ -243,7 +242,6 @@ function tabSeparated(plain: string): PastedTable | "refused" | null {
     cells: text.map((row) => row.map((cell) => escapeText(cell))),
     text: text.map((row) => row.map((cell) => (cell ? [{ type: "text", text: cell }] : []))),
     caption: "",
-    captionText: [],
   };
 }
 
@@ -260,7 +258,7 @@ function withLinks(table: PastedTable, body: HTMLElement): PastedTable | "refuse
     if (!(node instanceof Element)) return;
     if (node.tagName === "BR") value += "\n";
     const link = latexPastedLink(node);
-    if (link) {
+    if (link?.node && link.shown) {
       value += `${link.lead}${String.fromCharCode(0xe100 + links.length)}${link.trail}`;
       links.push(link.node);
       labels.push(link.label);
@@ -301,7 +299,6 @@ function withLinks(table: PastedTable, body: HTMLElement): PastedTable | "refuse
     cells: cells.map((row) => row.map((cell) => cell.source)),
     text: cells.map((row) => row.map((cell) => cell.text)),
     caption: "",
-    captionText: [],
   };
 }
 

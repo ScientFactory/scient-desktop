@@ -8574,10 +8574,11 @@ function LatexVisualEditorReady(
         }
         const html = event.clipboardData?.getData("text/html") ?? "";
         // A table goes where Insert › Table puts one, with the text around it; it wins over an
-        // image of itself.
+        // image of itself. Another editor's copy of a table is a table too.
         const { $from } = view.state.selection;
         const tables =
-          html.includes("data-pm-slice") || event.clipboardData?.getData("application/x-latex")
+          (html.includes("data-pm-slice") && !/<table[\s>]/iu.test(html)) ||
+          event.clipboardData?.getData("application/x-latex")
             ? null
             : latexPastedTableSlice(
                 html,

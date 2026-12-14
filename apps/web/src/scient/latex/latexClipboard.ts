@@ -190,6 +190,11 @@ export function latexPastedLinksHtml(html: string): string {
   });
   if (!links.length) return html;
   for (const { link, read } of links) {
+    // A link Visual cannot keep is its words; one without words, its name.
+    if (!read.node) {
+      if (!read.shown) link.replaceWith(`${read.lead}${read.label}${read.trail}`);
+      continue;
+    }
     const span = page.createElement("span");
     span.setAttribute("data-latex-command", "");
     for (const [name, value] of Object.entries(read.node.attrs!)) span.setAttribute(name, value);

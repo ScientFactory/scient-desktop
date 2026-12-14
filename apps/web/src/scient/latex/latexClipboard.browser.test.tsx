@@ -2,10 +2,15 @@ import { render as _fixtureRender, type Screen } from "../../../test/render";
 import { useState, type ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
-import { NodeSelection } from "@tiptap/pm/state";
+import { EditorState, NodeSelection } from "@tiptap/pm/state";
+import { EditorView } from "@tiptap/pm/view";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
+import {
+  scientMarkdownParser,
+  scientMarkdownSchema,
+} from "~/scient/markdownEditor/prosemirror/schema";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
@@ -868,6 +873,164 @@ it("keeps a pasted table's grid and links, and its neighbours' words apart, or w
       caption: "",
     },
   ]);
+});
+
+/** Pastes at the end of the first block; the saved blocks as text and tables, or null when refused. */
+async function pastedBlocks(_fixture: _Fixture, body: string, plain: string, html = "") {
+  const editor = await mount(_fixture, body);
+  const original = source;
+  editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize - 1);
+  const transfer = new DataTransfer();
+  transfer.setData("text/plain", plain);
+  if (html) transfer.setData("text/html", html);
+  clipboard(editor, "paste", transfer);
+  await expect
+    .poll(
+      () =>
+        source !== original ||
+        !!window.document.body.textContent?.includes("This edit is unavailable in Visual."),
+    )
+    .toBe(true);
+  const saved = source === original ? null : source;
+  await _cleanupFixture0(_fixture);
+  return (
+    saved &&
+    projectLatexVisualDocument(saved).content.content!.map((node) =>
+      node.attrs?.kind === "table"
+        ? { rows: node.attrs.rows }
+        : (node.content ?? []).map((child) => child.text ?? child.attrs?.raw).join(""),
+    )
+  );
+}
+
+// A link Visual can keep keeps its address; any other keeps its words, and a link without words its name.
+it.each([
+  ['<a href="tel:+12125550100">Contact</a>', String.raw`Alpha.\href{tel:+12125550100}{Contact}`],
+  ['<a href="ftp://x.org/f">Files</a>', String.raw`Alpha.\href{ftp://x.org/f}{Files}`],
+  [
+    '<a href="https://x.org/d.pdf"><svg aria-label="Download PDF"></svg></a>',
+    String.raw`Alpha.\href{https://x.org/d.pdf}{Download PDF}`,
+  ],
+  [
+    '<a href="https://x.org/r" title="Report"></a>',
+    String.raw`Alpha.\href{https://x.org/r}{Report}`,
+  ],
+  ['<a href="https://x.org/r"></a>', String.raw`Alpha.\href{https://x.org/r}{https://x.org/r}`],
+  [
+    '<a href="https://x.org/a b{c}">Spaced</a>',
+    String.raw`Alpha.\href{https://x.org/a\%20b\%7Bc\%7D}{Spaced}`,
+  ],
+  ['<a href="javascript:alert(1)">Run</a>', "Alpha.Run"],
+  ['<a href="#top">Top</a>', "Alpha.Top"],
+  ['<a href="docs/notes_{draft}.html">Notes</a>', "Alpha.Notes"],
+  ['<a href="notes.html">Notes</a>', String.raw`Alpha.\href{notes.html}{Notes}`],
+])("pastes the link %s as %s", async (html, saved) => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const plain = new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
+  expect(await pastedBlocks(_fixture, "Alpha.", plain, html)).toEqual([saved]);
+});
+
+it("keeps a table cell's link of any kind Visual can keep, and never refuses the table for one", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const html =
+    '<table><tr><td><a href="tel:+12125550100">Contact</a></td>' +
+    '<td><a href="https://x.org/d.pdf"><svg aria-label="Download PDF"></svg></a></td></tr>' +
+    '<tr><td><a href="javascript:void(0)">Run</a></td><td>4</td></tr></table>';
+  expect(await pastedBlocks(_fixture, "Alpha.", "Contact\t\nRun\t4", html)).toEqual([
+    "Alpha.",
+    {
+      rows: [
+        [
+          String.raw`\href{tel:+12125550100}{Contact}`,
+          String.raw`\href{https://x.org/d.pdf}{Download PDF}`,
+        ],
+        ["Run", "4"],
+      ],
+    },
+  ]);
+});
+
+it("reads another editor's copy of a table as the table it is", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  // The Markdown editor's own copy: ProseMirror's serializer, data-pm-slice on the table.
+  const markdown = scientMarkdownParser.parse(
+    "| A | B |\n| --- | --- |\n| North | 42 |\n| South | 33 |\n",
+  );
+  const host = window.document.createElement("div");
+  const view = new EditorView(host, {
+    state: EditorState.create({ schema: scientMarkdownSchema, doc: markdown }),
+  });
+  const copy = view.serializeForClipboard(markdown.slice(0, markdown.content.size));
+  view.destroy();
+  const html = copy.dom.innerHTML;
+  expect(html).toMatch(/^<table data-pm-slice=/u);
+  const rows = {
+    rows: [
+      ["A", "B"],
+      ["North", "42"],
+      ["South", "33"],
+    ],
+  };
+  expect(await pastedBlocks(_fixture, "Alpha.", copy.text, html)).toEqual(["Alpha.", rows]);
+  expect(
+    await pastedBlocks(_fixture, "\\begin{itemize}\n\\item One.\n\\end{itemize}", copy.text, html),
+  ).toMatchObject([expect.anything()]);
+  expect(source).toContain("\\item One.\n\n\\begin{table}");
+  expect(await pastedBlocks(_fixture, String.raw`\section{PrePost.}`, copy.text, html)).toBeNull();
+});
+
+it("refuses a table pasted into a cell or a caption, and keeps a pasted link there", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const body =
+    "\\begin{tabular}{|l|l|}\n\\hline\nPrePost & b \\\\\n\\hline\n\\end{tabular}\n\n" +
+    "\\begin{figure}\n\\centering\n\\includegraphics{a.png}\n\\caption{Pre $x$ PrePost.}\n\\end{figure}";
+  await mount(_fixture, body);
+  const table =
+    '<table><tr><td><a href="https://x.org">North</a></td><td>42</td></tr>' +
+    "<tr><td>South</td><td>33</td></tr></table>";
+  for (const cell of ["0-0", "caption"]) {
+    await expect
+      .poll(() => _fixture.host.querySelector(`[data-table-cell="${cell}"]`))
+      .not.toBeNull();
+    const field = _fixture.host.querySelector<HTMLElement & { editor: Editor }>(
+      `[data-table-cell="${cell}"]`,
+    )!.editor;
+    const paste = (plain: string, html: string) => {
+      let position = 0;
+      field.state.doc.descendants((node, offset) => {
+        if (node.isText && node.text!.includes("PrePost"))
+          position = offset + node.text!.indexOf("PrePost") + "Pre".length;
+      });
+      expect(position).toBeGreaterThan(0);
+      field.commands.setTextSelection(position);
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", plain);
+      if (html) transfer.setData("text/html", html);
+      field.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
+      );
+    };
+    const original = source;
+    const written = edits;
+    paste("North\t42\nSouth\t33", table);
+    await expect
+      .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+      .toBeVisible();
+    expect(source).toBe(original);
+    expect(edits).toBe(written);
+    paste("Contact", '<a href="tel:+12125550100">Contact</a>');
+    await expect
+      .poll(() => source)
+      .toBe(original.replace("PrePost", String.raw`Pre\href{tel:+12125550100}{Contact}Post`));
+  }
 });
 
 it("pastes a table at its place, on its logical grid, between the text around it", async () => {

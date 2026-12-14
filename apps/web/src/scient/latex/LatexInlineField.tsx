@@ -30,6 +30,9 @@ import { afterEditorPaint } from "./afterEditorPaint";
 import { createLatexFieldJournal } from "./latexFieldJournal";
 import { isSourceOwnedTyping } from "./visualTyping";
 import { LatexStructuredSelection } from "./latexStructuredSelection";
+import { latexFieldPastedHtml, latexFieldPasteHoldsTable } from "./latexInlineFieldPaste";
+import { useLatexActionNotice } from "./latexObjectAuthoring";
+import { useGT } from "gt-react";
 import {
   activateLatexEditingTarget,
   clearLatexEditingTarget,
@@ -84,6 +87,8 @@ export function LatexInlineField(props: {
     completionContext.current = context;
   });
   const { reportDraft } = useContext(LatexDraftContext);
+  const gt = useGT();
+  const notice = useLatexActionNotice();
   const id = useId();
   const [initialSource] = useState(() => restoredLatexFieldDraft(props.draftKey, props.source));
   const pending = useRef<string | null>(initialSource === props.source ? null : initialSource);
@@ -195,6 +200,13 @@ export function LatexInlineField(props: {
     }
     return false;
   });
+  // A table pasted into a cell or caption is refused, as where no table stands in the document.
+  const handleFieldPaste = useStableCallback((view: EditorView, event: ClipboardEvent) => {
+    if (!latexFieldPasteHoldsTable(view, event.clipboardData)) return false;
+    event.preventDefault();
+    notice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+    return true;
+  });
   const handleFieldFocus = useStableCallback((field: Editor) => {
     activateLatexEditingTarget(current.current.owner, field);
     current.current.onFocus();
@@ -285,6 +297,8 @@ export function LatexInlineField(props: {
         class: "scient-latex-inline-field-content",
       },
       handleKeyDown: (view, event) => handleFieldKeyDown(view, event),
+      handlePaste: (view, event) => handleFieldPaste(view, event),
+      transformPastedHTML: latexFieldPastedHtml,
     },
     onFocus: ({ editor: field }) => handleFieldFocus(field),
     onBlur: ({ editor: field, event }) => handleFieldBlur(field, event),

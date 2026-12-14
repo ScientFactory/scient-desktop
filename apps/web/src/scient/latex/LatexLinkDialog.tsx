@@ -3,6 +3,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle } from "~/components/ui/popover";
 import { T, useGT } from "gt-react";
+import { latexLinkAddress } from "./latexLinkTarget";
 
 export function LatexLinkDialog(props: {
   open: boolean;
@@ -17,7 +18,7 @@ export function LatexLinkDialog(props: {
   const addressInput = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(props.text);
   const [url, setUrl] = useState("");
-  const valid = /^(https?:\/\/|mailto:)/iu.test(url.trim()) && !/[{}\\\s]/u.test(url.trim());
+  const valid = latexLinkAddress(url) !== null;
   return (
     <Popover
       modal={false}

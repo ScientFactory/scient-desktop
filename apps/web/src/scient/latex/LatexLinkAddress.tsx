@@ -3,6 +3,7 @@ import { Input } from "~/components/ui/input";
 import { DockMenu, DockCommandItem } from "../writing/dockChrome";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { T, useGT } from "gt-react";
+import { latexLinkAddress } from "./latexLinkTarget";
 
 export function LatexLinkAddress(props: {
   value: string;
@@ -25,7 +26,7 @@ export function LatexLinkAddress(props: {
 function LinkAddressDraft(props: { value: string; onChange: (value: string) => void }) {
   const gt = useGT();
   const [draft, setDraft] = useState(props.value);
-  const valid = /^(https?:\/\/|mailto:)/iu.test(draft) && !/[{}\\\s]/u.test(draft);
+  const valid = latexLinkAddress(draft) === draft;
   return (
     <LatexContextMenuForm label={gt`Link address`} width="content">
       <Input
