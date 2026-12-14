@@ -15,6 +15,7 @@ type ModelStatus = {
   downloading: boolean;
   voices?: readonly PhononPodcastVoice[];
   runtimeReady?: boolean;
+  unsupported?: boolean;
   downloadedBytes?: number;
   totalBytes?: number;
 };

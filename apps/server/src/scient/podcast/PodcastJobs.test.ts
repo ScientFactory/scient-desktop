@@ -304,7 +304,30 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
       });
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe("A different transcript.");
       yield* test.fs.writeFileString(test.transcriptPath, test.command.transcript);
-      const started = yield* project.jobs.execute(publish);
+      const upload = {
+        action: "upload-local",
+        projectId: publish.projectId,
+        stem: publish.stem,
+        uploadId: "00000000-0000-4000-8000-000000000001",
+      } as const;
+      const finish = {
+        ...upload,
+        action: "publish-upload",
+        transcript: publish.transcript,
+        narrator: publish.narrator,
+        size: test.audio.length,
+      } as const;
+      yield* project.jobs.execute({ ...upload, offset: 0, chunk: test.audio.subarray(0, 4) });
+      expect(
+        yield* project.jobs
+          .execute({ ...upload, offset: 5, chunk: test.audio.subarray(4) })
+          .pipe(Effect.flip),
+      ).toMatchObject({ detail: expect.stringContaining("sequence") });
+      expect(yield* project.jobs.execute(finish).pipe(Effect.flip)).toMatchObject({
+        detail: expect.stringContaining("incomplete"),
+      });
+      yield* project.jobs.execute({ ...upload, offset: 4, chunk: test.audio.subarray(4) });
+      const started = yield* project.jobs.execute(finish);
       expect(yield* project.until("ready")).toMatchObject({ jobId: started?.jobId });
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
       const recorded = yield* test.fs.readFile(test.audioPath);

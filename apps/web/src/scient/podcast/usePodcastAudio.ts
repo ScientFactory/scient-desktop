@@ -61,6 +61,7 @@ import {
   isActivePodcastJob,
   isPodcastFileMovePending,
   lookUpPodcastEpisode,
+  pendingPodcastAudio,
   podcastEpisode,
   receivePodcastJobEvent,
   retainPodcastEpisode,
@@ -314,7 +315,12 @@ export function usePodcastAudio({
       : undefined;
   const entry = target?.episode;
   const state = useStore(entry?.store ?? emptyEpisode);
-  const staged = Boolean(state.server?.audioStaged);
+  const staged = Boolean(
+    state.server?.audioStaged ||
+    (state.pendingAudio &&
+      episode &&
+      pendingPodcastAudio(state, transcript ?? formatPodcastDocument(episode))),
+  );
   const hasProject = Boolean(projectId && root);
   const listingFailed = gt`Couldn’t check the Podcasts folder for saved audio.`;
   const client = root ? podcastJobClient(environmentId, root, listingFailed) : undefined;
@@ -407,7 +413,10 @@ export function usePodcastAudio({
     const moving = () => isPodcastFileMovePending(environmentId, projectId, next.stem);
     if (current.local || current.requesting || isActivePodcastJob(current.server) || moving())
       return false;
-    const saveOnly = (next === episode && staged) || current.server?.audioStaged;
+    const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
+    const pending = pendingPodcastAudio(current, contents);
+    const saveOnly =
+      (next === episode && staged) || current.server?.audioStaged || Boolean(pending);
     const requireSaved = (next === episode && savedScriptCwd === root) || Boolean(current.server);
     if (narratorIssue && !saveOnly) return false;
     // Script writing can outlast a change to the voice catalogue.
@@ -420,7 +429,6 @@ export function usePodcastAudio({
       nextEntry.store.setState({ checked: true, requestError: desktopVoiceHelp });
       return false;
     }
-    const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS) {
       nextEntry.store.setState({
         checked: true,
@@ -454,6 +462,11 @@ export function usePodcastAudio({
         );
       return start;
     };
+    if (pending && !current.server?.audioStaged) {
+      void submit(pending, gt`The project did not save the narration.`);
+      return true;
+    }
+    if (current.pendingAudio) nextEntry.store.setState({ pendingAudio: undefined });
     const runLocal = (localNarrator: LocalPodcastNarrator, alreadySaved = requireSaved) => {
       if (moving()) return;
       const controller = opening?.controller ?? new AbortController();

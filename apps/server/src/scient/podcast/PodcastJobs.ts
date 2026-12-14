@@ -945,7 +945,60 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // One incomplete upload per episode. The episode lock serializes replacement, append and
+  // handoff. An interrupted upload is superseded on retry or swept with other temporary files.
+  const upload = Effect.fn("PodcastJobs.upload")(
+    function* (
+      root: Root,
+      input: Extract<ProjectPodcastJobInput, { action: "upload-local" | "publish-upload" }>,
+    ) {
+      const { cwd } = root;
+      const { stem, uploadId } = input;
+      const directory = episodeDirectory(cwd, stem);
+      const name = digest([root.projectId, input.versionId, uploadId].join("\0")) + ".upload";
+      const file = path.join(directory, name);
+      yield* afterSweep;
+      if (input.action === "upload-local" && input.offset === 0) {
+        for (const other of yield* stagedNames(cwd, stem))
+          if (other.endsWith(".upload") && other !== name)
+            yield* fs.remove(path.join(directory, other));
+        yield* writePrivate(cwd, stem, name, input.chunk);
+        return null;
+      }
+      const { size } = yield* fs.stat(file);
+      if (input.action === "upload-local") {
+        if (
+          Number(size) !== input.offset ||
+          input.offset + input.chunk.length > MAX_PODCAST_AUDIO_BYTES
+        )
+          return yield* failure("The podcast upload is out of sequence. Retry saving.");
+        yield* fs.writeFile(file, input.chunk, { flag: "a" });
+        return null;
+      }
+      if (Number(size) !== input.size)
+        return yield* failure("The podcast upload is incomplete. Retry saving.");
+      const audio = yield* fs.readFile(file);
+      yield* fs.remove(file);
+      return yield* start(
+        root,
+        { ...input, audio, requireSaved: true },
+        Effect.succeed(input.narrator),
+        undefined,
+      );
+    },
+    Effect.mapError((cause) =>
+      isNarrationError(cause) ? cause : failure("Could not transfer the recording. Retry saving."),
+    ),
+  );
+
   const execute = Effect.fn("PodcastJobs.execute")(function* (input: ProjectPodcastJobInput) {
+    if (input.action === "upload-local" || input.action === "publish-upload") {
+      const root = yield* projectRoot(input.projectId);
+      return yield* upload(root, input).pipe(
+        Effect.uninterruptible,
+        episodeLock(episodeKey(root.cwd, input.stem)),
+      );
+    }
     if (input.action === "publish-local")
       return yield* startEpisode(
         input.projectId,

@@ -297,7 +297,11 @@ export function clientRpcRequiredScopes(
     "action" in input
   ) {
     if (input.action === "status") return [AuthFilesystemReadScope];
-    if (input.action === "publish-local")
+    if (
+      input.action === "publish-local" ||
+      input.action === "upload-local" ||
+      input.action === "publish-upload"
+    )
       return [AuthFilesystemReadScope, AuthFilesystemWriteScope];
     // Publishing audio already staged sends nothing to a narrator.
     if (input.action === "start")

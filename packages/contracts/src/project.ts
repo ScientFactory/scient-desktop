@@ -752,6 +752,7 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+export const PODCAST_UPLOAD_CHUNK_BYTES = 256 * 1024;
 export const MAX_PODCAST_AUDIO_BYTES = 48 * 1024 * 1024;
 export const MAX_PODCAST_SCRIPT_CHARACTERS = 80_000;
 // Allow for podcast metadata while keeping even UTF-8 Markdown within the workspace read limit.
@@ -815,6 +816,25 @@ export const ProjectPodcastJobInput = Schema.Union([
         (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= MAX_PODCAST_AUDIO_BYTES,
       ),
     ),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("upload-local"),
+    uploadId: Schema.String.check(Schema.isUUID()),
+    offset: NonNegativeInt.check(Schema.isLessThanOrEqualTo(MAX_PODCAST_AUDIO_BYTES)),
+    chunk: Schema.Uint8ArrayFromBase64.check(
+      Schema.makeFilter(
+        (chunk: Uint8Array) => chunk.length > 0 && chunk.length <= PODCAST_UPLOAD_CHUNK_BYTES,
+      ),
+    ),
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("publish-upload"),
+    uploadId: Schema.String.check(Schema.isUUID()),
+    size: PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_PODCAST_AUDIO_BYTES)),
+    transcript: PodcastTranscript,
+    narrator: DesktopPodcastRecording,
   }),
   Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("status") }),
   Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("cancel") }),

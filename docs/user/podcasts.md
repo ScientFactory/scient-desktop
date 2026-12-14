@@ -69,7 +69,9 @@ Use **Stop** during writing or narration. Saving finishes as a single step
 in the panel. If writing stopped before the script was ready, use **Retry
 script** or return to setup. When a completed script is available, **Retry
 audio** reuses it. When narration finished but the MP3 wasn't saved, **Retry
-saving** saves that recording without narrating again. If the temporary MP3
+saving** saves that recording without narrating again. If a desktop upload
+fails, keep Scient open and retry before generating another episode. Scient
+keeps the latest unsaved recording in memory. If the temporary MP3
 has expired, **Retry audio** generates a new recording and may incur charges
 from your selected provider. For an interrupted
 project job, reopen the saved script in the collection and follow the recovery

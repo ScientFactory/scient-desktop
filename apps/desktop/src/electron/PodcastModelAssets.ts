@@ -18,6 +18,7 @@ import {
   type PythonPodcastNarrator,
 } from "./PodcastPythonModelAssets.ts";
 import {
+  supportsPodcastPythonRuntime,
   hasPodcastPythonNarrator,
   installPodcastPythonNarrator,
   makePodcastPythonSessions,
@@ -174,8 +175,27 @@ export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path)
     return valid;
   }
 
+  // Only the owning asset's download or removal can reach this point. A
+  // crash bypasses the download's finally block and can leave gigabytes behind.
+  async function clearPartials(file: string) {
+    const directory = path.dirname(file);
+    const prefix = path.basename(file) + ".";
+    const names = await NodeFSP.readdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    for (const name of names) {
+      if (
+        name.startsWith(prefix) &&
+        /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.partial$/iu.test(name.slice(prefix.length))
+      )
+        await NodeFSP.rm(path.join(directory, name), { force: true });
+    }
+  }
+
   async function downloadAsset(asset: string) {
     const file = assetPath(asset);
+    await clearPartials(file);
     const temporary = file + "." + NodeCrypto.randomUUID() + ".partial";
     const expected = getAsset(asset)!;
     await Effect.runPromise(fileSystem.makeDirectory(path.dirname(file), { recursive: true }));
@@ -274,6 +294,7 @@ export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path)
       : undefined;
     const phonon = model === "phonon" || Boolean(phononVoice);
     if (model && (kokoro || phonon || python || pocket)) {
+      const unsupported = python && !supportsPodcastPythonRuntime(python);
       const files = python
         ? podcastPythonModelFiles[python]
         : pocket
@@ -319,7 +340,7 @@ export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path)
             installed,
             total,
             downloading,
-            ...(python ? { runtimeReady } : {}),
+            ...(python ? { runtimeReady, unsupported } : {}),
             ...(python || pocket ? { downloadedBytes, totalBytes } : {}),
             ...(voices ? { voices } : {}),
           },
@@ -349,6 +370,7 @@ export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path)
           for (const asset of assets) {
             const file = assetPath(asset);
             await Effect.runPromise(fileSystem.remove(file, { force: true }));
+            await clearPartials(file);
             validations.delete(file);
           }
           if (python) await removePodcastPythonNarrator(python);
@@ -362,6 +384,11 @@ export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path)
           removing.delete(group);
         }
       }
+      if (unsupported)
+        return Response.json(
+          { error: "This narrator is unavailable on this computer." },
+          { status: 409, headers: noStore },
+        );
       let download = installing.get(model);
       if (!download) {
         download = (async () => {
