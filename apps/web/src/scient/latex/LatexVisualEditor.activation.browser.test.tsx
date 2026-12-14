@@ -359,3 +359,28 @@ describe("Enter and Tab in a table cell", () => {
     expect(together.source).toBe(typed.source);
   });
 });
+
+describe("a command whose field cannot open", () => {
+  it("is not offered: a caption kept as source, a note across paragraphs", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(
+      document_(
+        "\\usepackage{graphicx}\n",
+        "One.\n\nTwo.\n\n\\begin{figure}\\includegraphics{f}\\caption{Beta% kept\nnext}\\end{figure}",
+      ),
+    );
+    await selectNode(mounted.editor);
+    await expect
+      .element(page.getByRole("button", { name: "Edit figure caption", exact: true }))
+      .toBeDisabled();
+    await act(() => {
+      mounted.editor.commands.setTextSelection({ from: 2, to: 8 });
+      mounted.editor.view.focus();
+    });
+    await userEvent.click(page.getByRole("button", { name: "Insert", exact: true }));
+    await userEvent.click(page.getByRole("menuitem", { name: "References" }));
+    await expect
+      .element(page.getByRole("menuitem", { name: /^Footnote/u }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
+});

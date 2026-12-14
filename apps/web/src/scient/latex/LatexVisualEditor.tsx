@@ -4757,6 +4757,7 @@ function LatexRichPreviewView({
           placement={String(node.attrs.figurePlacement ?? "")}
           captionPosition={captionPosition}
           hasCaption={hasCaption}
+          captionLocked={node.attrs.sourceMeta?.captionLocked === true}
           label={String(node.attrs.label ?? "")}
           draftKey={fieldDraft("label")}
           onReplace={(path) => updateAttributes({ path })}
@@ -10216,7 +10217,12 @@ function LatexVisualEditorReady(
     },
     {
       id: "footnote",
-      disabledReason: inlineInsertReason,
+      // Like Link, Footnote is offered only where its note can open.
+      disabledReason:
+        inlineInsertReason ??
+        (editor && !editor.state.selection.$from.sameParent(editor.state.selection.$to)
+          ? gt`Select text within one paragraph, or place the cursor in text, to add a footnote.`
+          : undefined),
       label: gt`Footnote`,
       description: gt`Add a note to this text`,
       group: "References",
