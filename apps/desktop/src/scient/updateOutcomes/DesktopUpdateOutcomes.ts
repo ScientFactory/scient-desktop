@@ -311,6 +311,9 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       Option.isNone(options.facts)
         ? Effect.undefined
         : begin("install", targetVersion).pipe(Effect.map((attempt) => attempt.ref)),
+    // A postponed action is neither an install failure nor a handoff. Discard its local
+    // correlation id so a later native error cannot be attributed to an abandoned attempt.
+    installDeferred: Ref.update(attempts, ({ install: _install, ...rest }) => rest),
     /** Before the installer takes over: the app may exit before anything else is recorded. */
     installHandoff: Ref.get(attempts).pipe(
       Effect.flatMap((current) =>

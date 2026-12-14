@@ -205,8 +205,6 @@ export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
   resolve: MessageResolver = m,
 ): string {
-  // SCIENT-FORK: a retained archive can have a pending macOS handoff or save failure.
-  if (state.status === "downloaded" && state.message) return state.message;
   if (state.status === "preparing") {
     return state.message ?? resolve(msg("Preparing update… You can keep working."));
   }
@@ -244,6 +242,8 @@ export function getDesktopUpdateButtonTooltip(
         msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
       );
     }
+    // SCIENT-FORK: preserve localized failure guidance above a native handoff notice.
+    if (state.errorContext === null && state.message) return state.message;
     // SCIENT-FORK: the click opens the restart card.
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null

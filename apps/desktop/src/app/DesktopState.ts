@@ -20,7 +20,9 @@ export class DesktopState extends Context.Service<
     readonly quitting: Ref.Ref<boolean>;
     // SCIENT-FORK: installed at IPC setup, before the app can accept updates.
     readonly updateOnQuit: Ref.Ref<
-      (confirmed: boolean) => Effect.Effect<"proceed" | "handled" | "cancel" | "confirm">
+      (
+        confirmed: boolean,
+      ) => Effect.Effect<"proceed" | "handled" | "cancel" | "confirm" | "unsaved">
     >;
     // SCIENT-FORK: running with no window by the person's choice; opens none on its own.
     readonly background: Ref.Ref<boolean>;
@@ -38,7 +40,7 @@ const make = Effect.all({
   quitting: Ref.make(false),
   // SCIENT-FORK:START — before setup, Quit proceeds normally.
   updateOnQuit: Ref.make<
-    (confirmed: boolean) => Effect.Effect<"proceed" | "handled" | "cancel" | "confirm">
+    (confirmed: boolean) => Effect.Effect<"proceed" | "handled" | "cancel" | "confirm" | "unsaved">
   >(() => Effect.succeed("proceed")),
   // SCIENT-FORK:END
   // SCIENT-FORK: running with no window by the person's choice.

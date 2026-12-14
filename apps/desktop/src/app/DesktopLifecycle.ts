@@ -204,14 +204,20 @@ function handleBeforeQuit(
       // The windowless period as Quit began: a window shown during the check must not hide it.
       const facts = yield* Effect.serviceOption(DesktopBackgroundFacts.DesktopBackgroundFacts);
       const snapshot = Option.isSome(facts) ? yield* facts.value.quitStarted : undefined;
-      const prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
+      let prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork(source));
+      let decision =
+        prompt === "cancelled" ? ("cancel" as const) : yield* onQuit(prompt === "confirmed");
+      if (decision === "confirm") {
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("update"));
+        decision = prompt === "confirmed" ? yield* onQuit(true) : "cancel";
+      }
+      if (decision === "unsaved") {
+        // Never discard edits based on permission to stop jobs alone.
+        prompt = yield* Effect.promise(() => confirmQuitStopsRunningWork("unsaved"));
+        decision = prompt === "confirmed" ? "proceed" : "cancel";
+      }
       if (Option.isSome(facts) && snapshot) yield* facts.value.quitDecided(snapshot, prompt);
-      if (prompt === "cancelled") return "cancel" as const;
-      const decision = yield* onQuit(prompt === "confirmed");
-      if (decision !== "confirm") return decision;
-      // A terminal or remote session can veto unattended restarts even with zero reported runs.
-      const choice = yield* Effect.promise(() => confirmQuitStopsRunningWork("unknown"));
-      return choice === "confirmed" ? yield* onQuit(true) : ("cancel" as const);
+      return decision;
     }),
   ).then(
     (proceed) => {

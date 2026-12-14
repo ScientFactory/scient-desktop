@@ -57,6 +57,7 @@ import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateCardTitle,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateReleaseHistoryUrl,
   isDesktopUpdateButtonDisabled,
@@ -363,7 +364,7 @@ function AboutVersionSection() {
     messages(manualUpdateGuidance)
   ) : action === "install" && updateState?.status === "downloaded" ? ( // SCIENT-FORK:START — distinguish a ready download from an offer.
     <>
-      {updateState.message ?? messages(msg("Update ready to install"))}
+      {getDesktopUpdateCardTitle(updateState, messages)}
       {offeredVersion && (
         <>
           {" "}

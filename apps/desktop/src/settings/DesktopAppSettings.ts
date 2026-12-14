@@ -383,6 +383,7 @@ function toDesktopSettingsDocument(
 
   // SCIENT-FORK:START — persist an opt-out so unrelated settings writes cannot re-enable updates.
   if (!settings.automaticUpdates) document.automaticUpdates = false;
+  // Keep an explicit background choice even when it matches today’s default.
   if (settings.keepRunningInBackground !== null) {
     document.keepRunningInBackground = settings.keepRunningInBackground;
   }

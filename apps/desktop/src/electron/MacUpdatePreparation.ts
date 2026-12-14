@@ -32,7 +32,10 @@ export class MacUpdatePreparation {
 
   // SCIENT-FORK: authorization alone does not prove that Squirrel can install on exit.
   get readyVersion(): string | null {
-    return this.#preparation?.status === "ready" ? this.#preparation.receipt.version : null;
+    return this.#preparation?.status === "ready" &&
+      this.#receipt?.nativeUpdateUrl === this.#preparation.receipt.nativeUpdateUrl
+      ? this.#preparation.receipt.version
+      : null;
   }
 
   recordDownloaded(raw: unknown): void {

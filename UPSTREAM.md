@@ -263,7 +263,8 @@ matches native `update-downloaded.updateURL` to the exact random loopback ZIP UR
 by the pinned electron-updater patch (`nativeUpdateUrl`). Never replace this receipt with
 MacUpdater's unversioned `squirrelDownloadedUpdate` boolean. Manual and idle preparation wait up to five minutes.
 Ordinary Quit waits at most five seconds for a new native preparation and never waits again
-for a pending one. Quit can take over an idle wait. Both saves still apply. Only a matching
+for a pending one. Quit can take over a manual or idle wait. Both saves still apply. A failed save requires
+explicit confirmation before continuing ordinary Quit without an install record. Only a matching
 native readiness event permits an install record. An unfinished preparation can still complete
 during shutdown. A retry rejoins that native operation. A terminal native error invalidates the
 download's install eligibility; retry refreshes the feed before reusing cached bytes and

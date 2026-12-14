@@ -330,7 +330,7 @@ export const make = ElectronUpdater.of({
         }),
     });
   }),
-  // SCIENT-FORK:START — don't wait again for an already authorized update on Quit.
+  // SCIENT-FORK:START — readiness requires the matching native receipt.
   readyNativeVersion: Effect.sync(() =>
     autoUpdater instanceof MacUpdater ? getMacPreparation().readyVersion : null,
   ),

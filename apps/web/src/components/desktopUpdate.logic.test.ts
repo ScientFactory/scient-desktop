@@ -39,6 +39,12 @@ describe("desktop update button state", () => {
     } as const;
     expect(getDesktopUpdateButtonTooltip(state)).toBe(state.message);
     expect(getDesktopUpdateCardTitle(state)).toBe(state.message);
+    expect(getDesktopUpdateCardTitle({ ...state, errorContext: "install" })).toContain(
+      "Install failed",
+    );
+    expect(getDesktopUpdateButtonTooltip({ ...state, notAppliedVersion: "1.1.0" })).toContain(
+      "did not apply",
+    );
   });
   // SCIENT-FORK:END
   it("keeps retry action available after a download error", () => {

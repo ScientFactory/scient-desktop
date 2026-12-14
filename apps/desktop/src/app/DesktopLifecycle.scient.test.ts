@@ -22,15 +22,16 @@ import { vi } from "vite-plus/test";
 
 const quitGuard = vi.hoisted(() => ({
   prompt: "none" as "none" | "confirmed" | "cancelled",
-  sources: [] as Array<"reported" | "read">,
+  sources: [] as Array<"reported" | "read" | "update" | "unsaved">,
+  second: "cancelled" as "confirmed" | "cancelled",
   /** While set, the check waits on it, as a person deciding in the dialog. */
   gate: undefined as Promise<void> | undefined,
 }));
 vi.mock("../scient/quitGuard/quitGuard.ts", () => ({
-  confirmQuitStopsRunningWork: async (source: "reported" | "read") => {
+  confirmQuitStopsRunningWork: async (source: "reported" | "read" | "update" | "unsaved") => {
     quitGuard.sources.push(source);
     await quitGuard.gate;
-    return quitGuard.prompt;
+    return source === "update" || source === "unsaved" ? quitGuard.second : quitGuard.prompt;
   },
 }));
 
@@ -218,11 +219,14 @@ describe("Scient DesktopLifecycle background running", () => {
     { platform: "linux", keepRunningInBackground: true, source: "read" },
     { platform: "darwin", keepRunningInBackground: null, source: "read" },
     { platform: "darwin", keepRunningInBackground: false, source: "reported", confirmed: true },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "confirmed" },
+    { platform: "darwin", keepRunningInBackground: false, source: "reported", second: "cancelled" },
   ] satisfies ReadonlyArray<{
     platform: NodeJS.Platform;
     keepRunningInBackground: boolean | null;
     source: "reported" | "read";
     confirmed?: boolean;
+    second?: "confirmed" | "cancelled";
   }>)("Quit reads running work only while background running is in effect: %o", (scenario) =>
     Effect.gen(function* () {
       const { platform, keepRunningInBackground, source } = scenario;
@@ -250,7 +254,9 @@ describe("Scient DesktopLifecycle background running", () => {
           }),
         ),
       );
-      quitGuard.prompt = confirmed ? "confirmed" : "cancelled";
+      const second = "second" in scenario ? scenario.second : undefined;
+      quitGuard.second = second ?? "cancelled";
+      quitGuard.prompt = second ? "none" : confirmed ? "confirmed" : "cancelled";
       quitGuard.sources.length = 0;
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -258,6 +264,7 @@ describe("Scient DesktopLifecycle background running", () => {
           yield* Ref.set((yield* DesktopState.DesktopState).updateOnQuit, (choice) =>
             Effect.sync(() => {
               hooks.push(choice);
+              if (second && !choice) return "confirm" as const;
               return "cancel" as const;
             }),
           );
@@ -270,8 +277,11 @@ describe("Scient DesktopLifecycle background running", () => {
         Effect.provide(layer),
         Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
       );
-      assert.deepEqual(quitGuard.sources, [source]);
-      assert.deepEqual(hooks, confirmed ? [true] : []);
+      assert.deepEqual(quitGuard.sources, second ? [source, "update"] : [source]);
+      assert.deepEqual(
+        hooks,
+        second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],
+      );
     }),
   );
 

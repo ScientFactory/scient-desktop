@@ -1,5 +1,6 @@
 // SCIENT-OWNED: use the production coordinator, clock and update pipeline with a fake installer.
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -89,7 +90,7 @@ it.effect.each(["ready", "busy", "off", "failed", "previous"] as const)(
         if (scenario === "off") yield* (yield* DesktopAppSettings).setAutomaticUpdates(false);
         const onQuit = yield* Ref.get(state.updateOnQuit);
         const outcome = yield* onQuit(false);
-        if (scenario === "failed") assert.equal(outcome, "cancel");
+        if (scenario === "failed") assert.equal(outcome, "unsaved");
         else if (scenario === "ready")
           assert.equal(
             outcome,
@@ -129,7 +130,7 @@ it.effect("keeps a prepared macOS update for the next confirmed Quit", () => {
       yield* Stream.runHead(changes);
 
       const onQuit = yield* Ref.get(state.updateOnQuit);
-      assert.equal(yield* onQuit(false), "cancel");
+      assert.equal(yield* onQuit(false), "confirm");
       assert.isTrue(yield* updates.canAutomaticallyInstall);
       assert.match((yield* updates.getState).message ?? "", /prepared/);
 
@@ -190,8 +191,10 @@ it.effect.each(["pending", "late-ready", "busy", "save-failed", "native-error"] 
         const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
         const fiber = yield* onQuit(false).pipe(Effect.forkScoped);
         yield* TestClock.adjust("6 seconds");
-        const blocked = scenario === "busy" || scenario === "save-failed";
-        assert.equal(yield* Fiber.join(fiber), blocked ? "cancel" : "proceed");
+        assert.equal(
+          yield* Fiber.join(fiber),
+          scenario === "busy" ? "confirm" : scenario === "save-failed" ? "unsaved" : "proceed",
+        );
         assert.equal(harness.installRecords.size, ready ? 1 : 0);
         assert.equal(Boolean(harness.updateInProgressMarker()), ready);
         assert.deepEqual(harness.relaunches, ready ? [false] : []);
@@ -285,3 +288,124 @@ it.effect("a removed archive never starts the idle warning or makes Quit downloa
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
+
+it.effect.each(["missing", "unsaved", "manual"] as const)(
+  "confirmed Quit with a %s native update",
+  (scenario) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        platform: "darwin",
+        authorizedNativeVersion: Effect.succeed("1.2.4"),
+        saveBeforeInstall: Effect.succeed(scenario !== "unsaved"),
+        prepareUpdate: () =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates;
+          yield* updates.configure;
+          yield* startAutomaticUpdates(Effect.succeed(false));
+          if (scenario !== "missing") {
+            const { changes } = yield* updates.subscribe;
+            harness.emit("update-downloaded", { version: "1.2.4" });
+            yield* Stream.runHead(changes);
+          }
+          const manual =
+            scenario === "manual"
+              ? yield* updates.installPrepared("1.2.4").pipe(Effect.forkChild)
+              : undefined;
+          if (manual) yield* Deferred.await(started);
+          const quit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+          assert.equal(yield* quit(true), scenario === "unsaved" ? "unsaved" : "proceed");
+          if (manual) assert.isFalse((yield* Fiber.join(manual)).accepted);
+          assert.equal(harness.installRecords.size, 0);
+          assert.isUndefined(harness.updateInProgressMarker());
+          assert.isFalse(yield* updates.isInstallActive);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+);
+
+it.effect.each(["win32", "linux"] as const)(
+  "Quit on %s skips a disabled update but asks about late work",
+  (platform) =>
+    Effect.gen(function* () {
+      for (const busy of [false, true]) {
+        let safe = true;
+        let disable = Effect.void;
+        const harness = makeHarness({
+          platform,
+          packageType: platform === "linux" ? "deb" : undefined,
+          saveBeforeInstall: Effect.gen(function* () {
+            if (busy) safe = false;
+            else yield* disable;
+            return true;
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates;
+            yield* updates.configure;
+            disable = (yield* DesktopAppSettings)
+              .setAutomaticUpdates(false)
+              .pipe(Effect.orDie, Effect.asVoid);
+            yield* startAutomaticUpdates(Effect.sync(() => safe));
+            const { changes } = yield* updates.subscribe;
+            harness.emit("update-downloaded", { version: "1.2.4" });
+            yield* Stream.runHead(changes);
+            const quit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+            assert.equal(yield* quit(false), busy ? "confirm" : "proceed");
+            if (busy) assert.equal(yield* quit(true), "proceed");
+            assert.equal(harness.quitAndInstalls(), 0);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }
+    }),
+);
+
+it.effect("Quit waits for an idle final save before taking over without a relaunch", () =>
+  Effect.gen(function* () {
+    const saving = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    let ready: string | null = null;
+    let saves = 0;
+    const harness = makeHarness({
+      idleSeconds: () => 1800,
+      prepareUpdate: (version) =>
+        Effect.sync(() => {
+          ready = version;
+        }),
+      authorizedNativeVersion: Effect.sync(() => ready),
+      readyNativeVersion: Effect.sync(() => ready),
+      lockBeforeInstall: Effect.gen(function* () {
+        if (++saves === 1) {
+          yield* Deferred.succeed(saving, undefined);
+          yield* Deferred.await(finish);
+        }
+        return true;
+      }),
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates;
+        yield* updates.configure;
+        yield* startAutomaticUpdates(Effect.succeed(true));
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        yield* TestClock.adjust("32 minutes");
+        yield* Deferred.await(saving);
+        const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+        const quit = yield* onQuit(false).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        assert.equal(harness.quitAndInstalls(), 0);
+        yield* Deferred.succeed(finish, undefined);
+        assert.equal(yield* Fiber.join(quit), "proceed");
+        assert.equal(saves, 2);
+        assert.deepEqual(harness.relaunches, [false]);
+        assert.equal(harness.installRecords.size, 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  }),
+);
