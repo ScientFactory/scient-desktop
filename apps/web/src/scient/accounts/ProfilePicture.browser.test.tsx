@@ -25,6 +25,15 @@ it("keeps Main legible at both profile sizes in each theme", async () => {
             color: theme === "dark" ? "#eee" : "#191919",
           }}
         >
+          <i
+            hidden
+            style={{
+              backgroundColor:
+                "color-mix(in oklab, var(--foreground) " +
+                (theme === "light" ? 8 : 20) +
+                "%, transparent)",
+            }}
+          />
           <ProfilePicture id={DEFAULT_BROWSER_PROFILE_ID} name="Main" size="sm" />
           <div style={{ width: 40 }}>Main</div>
           <ProfilePicture id={DEFAULT_BROWSER_PROFILE_ID} name="Main" />
@@ -43,9 +52,10 @@ it("keeps Main legible at both profile sizes in each theme", async () => {
       expect(mark.getBoundingClientRect().width).toBe(i ? 24 : 14);
       expect(mark.src).toContain(i ? "scient-symbol.svg" : "scient-symbol-strong.svg");
       expect(getComputedStyle(mark).filter).toBe("none");
-      expect(getComputedStyle(frame).backgroundColor).toBe(
-        theme === "light" ? "rgb(234, 234, 234)" : "rgb(51, 51, 51)",
-      );
+      const reference = frame.parentElement!.querySelector("i")!;
+      const expected = getComputedStyle(reference).backgroundColor;
+      expect(expected).not.toBe("rgba(0, 0, 0, 0)");
+      expect(getComputedStyle(frame).backgroundColor).toBe(expected);
     }
   }
   const dir = import.meta.env.VITE_AVATAR_DIR;
