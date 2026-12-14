@@ -90,6 +90,7 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     isInstallActive: Effect.succeed(false),
     // SCIENT-FORK: no automatic installation in this test.
     canAutomaticallyInstall: Effect.succeed(false),
+    finishPreparedNativeInstallOnQuit: () => Effect.succeed("none"),
     subscribe: Effect.die("unexpected subscribe"),
     emitState: Effect.void,
     disabledReason: Effect.succeedNone,

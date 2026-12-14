@@ -27,7 +27,7 @@ export function AutomaticUpdatesSetting() {
   return (
     <SettingsRow
       {...setting}
-      description={gt`Scient installs downloaded updates when you quit or restarts after 30 minutes of inactivity, once your work is saved.`}
+      description={gt`Scient installs downloaded updates when you quit or restarts after 30 minutes of inactivity, once your work is saved. On macOS, an update that has already been prepared installs the next time you quit, even if you turn this off.`}
       control={
         <Switch
           aria-label={setting.title}

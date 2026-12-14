@@ -53,6 +53,7 @@ export interface UpdatesHarnessOptions {
   readonly extractedAppImage?: boolean;
   // SCIENT-FORK: synthetic idle activity.
   readonly idleSeconds?: () => number;
+  readonly idleState?: () => ElectronPowerMonitor.ElectronIdleState;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -182,8 +183,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     // SCIENT-FORK:START — synthetic idle activity.
     getSystemIdleTime: Effect.sync(() => options.idleSeconds?.() ?? 0),
     getSystemIdleState: (seconds) =>
-      Effect.sync(() =>
-        (options.idleSeconds?.() ?? 0) >= seconds ? ("idle" as const) : ("active" as const),
+      Effect.sync(
+        () =>
+          options.idleState?.() ??
+          ((options.idleSeconds?.() ?? 0) >= seconds ? ("idle" as const) : ("active" as const)),
       ),
     // SCIENT-FORK:END
     onSimpleEvent: (eventName, listener) =>

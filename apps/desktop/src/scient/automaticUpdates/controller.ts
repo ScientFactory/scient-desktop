@@ -81,9 +81,10 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
   yield* powerMonitor.onSimpleEvent("unlock-screen", reset);
   const idle = Effect.gen(function* () {
     if (now.currentTimeMillisUnsafe() - awakeSince < IDLE_SECONDS * 1000) return false;
+    const systemIdleState = yield* powerMonitor.getSystemIdleState(IDLE_SECONDS);
     return (
       (yield* powerMonitor.getSystemIdleTime) >= IDLE_SECONDS &&
-      (yield* powerMonitor.getSystemIdleState(IDLE_SECONDS)) === "idle"
+      (systemIdleState === "idle" || systemIdleState === "locked")
     );
   }).pipe(Effect.catchCause(() => Effect.succeed(false)));
 
@@ -91,6 +92,9 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
     reset();
     if (yield* updates.isInstallActive) return "cancel" as const;
     if (yield* Ref.get(state.quitting)) return "proceed" as const;
+    const preparedNativeInstall = yield* updates.finishPreparedNativeInstallOnQuit(safe);
+    if (preparedNativeInstall === "proceed") return "proceed" as const;
+    if (preparedNativeInstall === "cancel") return "cancel" as const;
     const version = candidate(yield* updates.getState);
     if (
       !version ||
@@ -103,8 +107,7 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
       return (yield* updates.isInstallActive) ? ("cancel" as const) : ("proceed" as const);
     }
     const result = yield* updates.installPrepared(version, { automatic: { reason: "quit", safe } });
-    if (result.failed || (!result.accepted && (yield* updates.isInstallActive)))
-      return "cancel" as const;
+    if (result.failed || !result.accepted) return "cancel" as const;
     // Squirrel installs on ordinary exit. NSIS and AppImage initiate their own quit.
     return result.accepted && platform !== "darwin" ? ("handled" as const) : ("proceed" as const);
   });

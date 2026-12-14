@@ -25393,7 +25393,7 @@
   "c0e24f83184f1b3d": "date and time",
   "ffc41ddce3cdd9e0": "text",
   "d2daeed56702c46c": "other",
-  "35ef31703efe47c8": "Po zapisaniu pracy Scient instaluje pobrane aktualizacje przy zamykaniu lub uruchamia się ponownie po 30 minutach bezczynności.",
+  "d95a6f2d7e5a1c2b": "Po zapisaniu pracy Scient instaluje pobrane aktualizacje przy zamykaniu lub uruchamia się ponownie po 30 minutach bezczynności. W systemie macOS przygotowana aktualizacja zostanie zainstalowana przy następnym zamknięciu, nawet jeśli wyłączysz tę opcję.",
   "48284f1a2e5c7b8b": "Nie udało się zapisać ustawienia aktualizacji.",
   "8b5ff6866970281a": "Zaktualizuj Scient",
   "639e05a8b8118e2c": "Dostępne są inne aktualizacje",

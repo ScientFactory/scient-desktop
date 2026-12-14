@@ -1,6 +1,7 @@
 // SCIENT-OWNED: use the production coordinator, clock and update pipeline with a fake installer.
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -46,6 +47,25 @@ it.effect("only a downloaded version starts the idle countdown, and returning ca
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
 
+it.effect("a locked screen counts as idle after 30 minutes", () => {
+  const harness = makeHarness({
+    idleSeconds: () => 1800,
+    idleState: () => "locked",
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(Effect.succeed(true));
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+      yield* TestClock.adjust("32 minutes");
+      assert.deepEqual(harness.relaunches, [true]);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
+
 it.effect.each(["ready", "busy", "off", "failed", "previous"] as const)(
   "normal Quit with a %s update",
   (scenario) => {
@@ -81,6 +101,105 @@ it.effect.each(["ready", "busy", "off", "failed", "previous"] as const)(
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   },
 );
+
+it.effect("keeps a prepared macOS update for the next confirmed Quit", () => {
+  let nativeVersion: string | null = null;
+  let safe = true;
+  let preparations = 0;
+  const harness = makeHarness({
+    platform: "darwin",
+    prepareUpdate: () =>
+      Effect.sync(() => {
+        preparations++;
+        nativeVersion = "1.2.4";
+        if (preparations <= 2) safe = false;
+      }),
+    authorizedNativeVersion: Effect.sync(() => nativeVersion),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      const state = yield* DesktopState;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(Effect.sync(() => safe));
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+
+      const onQuit = yield* Ref.get(state.updateOnQuit);
+      assert.equal(yield* onQuit, "cancel");
+      assert.isTrue(yield* updates.canAutomaticallyInstall);
+      assert.match((yield* updates.getState).message ?? "", /prepared/);
+
+      yield* (yield* DesktopAppSettings).setAutomaticUpdates(false);
+      safe = true;
+      assert.equal(yield* onQuit, "cancel");
+      assert.equal(harness.installRecords.size, 0);
+      assert.isUndefined(harness.updateInProgressMarker());
+      assert.isFalse(yield* Ref.get(state.quitting));
+
+      safe = true;
+      assert.equal(yield* onQuit, "proceed");
+      assert.equal(harness.installRecords.size, 1);
+      assert.isDefined(harness.updateInProgressMarker());
+      assert.isTrue(yield* Ref.get(state.quitting));
+      assert.equal(harness.quitAndInstalls(), 0);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
+
+it.effect("releases a normal Quit when macOS preparation exceeds 45 seconds", () => {
+  let nativeVersion: string | null = null;
+  const harness = makeHarness({
+    platform: "darwin",
+    prepareUpdate: () =>
+      Effect.sync(() => {
+        nativeVersion = "1.2.4";
+      }).pipe(Effect.andThen(Effect.never)),
+    authorizedNativeVersion: Effect.sync(() => nativeVersion),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(Effect.succeed(true));
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+
+      const onQuit = yield* Ref.get((yield* DesktopState).updateOnQuit);
+      const fiber = yield* onQuit.pipe(Effect.forkScoped);
+      yield* TestClock.adjust("46 seconds");
+      assert.equal(yield* Fiber.join(fiber), "cancel");
+      assert.match((yield* updates.getState).message ?? "", /still being prepared/);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
+
+it.effect("keeps the longer preparation window for automatic idle installs", () => {
+  let nativeVersion: string | null = null;
+  const harness = makeHarness({
+    idleSeconds: () => 1800,
+    prepareUpdate: () =>
+      Effect.sync(() => {
+        nativeVersion = "1.2.4";
+      }).pipe(Effect.andThen(Effect.never)),
+    authorizedNativeVersion: Effect.sync(() => nativeVersion),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      yield* updates.configure;
+      yield* startAutomaticUpdates(Effect.succeed(true));
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+      yield* TestClock.adjust("32 minutes");
+      yield* TestClock.adjust("46 seconds");
+      assert.equal((yield* updates.getState).status, "preparing");
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
 
 it.effect("an ordinary Quit cannot tear down a manual install during the final save", () => {
   let finalSave = false;
