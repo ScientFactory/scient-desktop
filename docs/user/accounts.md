@@ -127,7 +127,7 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 | `scient_account_sign_in`         | Sign in through the browser, codes included.                    |
 | `scient_account_credentials`     | Write private credential files for readable accounts.           |
 | `scient_account_request`         | Make an HTTPS request with a hidden key.                        |
-| `scient_account_find_profile`    | Find a profile that can open a page.                            |
+| `scient_account_find_profile`    | Check which profiles can open a page, optionally by ID.         |
 | `scient_account_browser_session` | Give scripts a site's browser session.                          |
 | `scient_account_add`             | Ask you for a key, password or 2FA key, or to sign in.          |
 | `scient_account_check`           | Check an account without changing it.                           |
@@ -187,6 +187,37 @@ tab's profile menu), as long as it has a sign-in for the site; if it has none, M
 the profile for new tabs. The profile menu says why. If an agent's page then shows a sign-in,
 Scient signs in with the saved sign-in, or tries up to eight other Allowed profiles and moves the
 page to the first that gets in; if none does, the agent asks you.
+
+To check a page in specific profiles, ask the agent to try them in order, for example
+“Check the journal in University, then Lab. Leave my other profiles alone.” The agent can
+check up to eight Allowed profiles per call. A page can open for several accounts, so
+check the signed-in identity before making changes.
+
+## Use a tab already open in Chrome
+
+Scient uses its own browser by default. Once you share a Chrome profile, an
+agent can use an open tab there when the task needs its sign-in or work in
+progress. You don't need to ask for Chrome each time. You can still specify
+a browser and profile, for example “Use only my University Chrome tab.”
+
+1. Open **Settings → Accounts & secrets → Browser profiles → Manage Chrome** on the
+   computer running Scient Desktop. Open the Chrome profile you want to use.
+2. If the Scient Agent extension isn't installed, follow the setup steps shown
+   there, then choose **Refresh**. Each profile needs its own setup.
+3. Choose **Set up in Chrome**. Check which profile Chrome opened, give it a
+   recognizable name and choose **Allow access**.
+
+Agents can see titles and addresses of open web tabs in shared profiles, read
+and change pages, and transfer files using your sign-ins. Private windows and
+discarded tabs stay separate. Sharing is local to the computer running the
+Scient server. Its relay trusts processes on that computer. Scient's global
+agent access switch and project or task limits still apply.
+
+Using a tab normally brings it forward. Releasing it leaves it open. To take
+back a tab, cancel debugging in Chrome. To stop sharing a profile, choose
+**Manage in Chrome → Turn off access**. Sharing lasts until you turn it off.
+Share again to let an agent use a stopped tab. These controls apply to Scient
+Desktop. The standalone Agent relay retains its own access.
 
 ## Staying signed in
 

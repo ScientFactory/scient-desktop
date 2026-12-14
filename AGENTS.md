@@ -126,8 +126,10 @@ and reload.
 - `origin`: `ScientFactory/scient-desktop`. `upstream`: official `pingdotgg/t3code`,
   fetch-only with push URL `DISABLED`. No direct product commits to `main`.
 - Commit, push, open, merge or release only as the task authorizes. Check a PR's relationship
-  to current main before opening it. Don't rebase shared history automatically; report
-  conflicts rather than resolving them without authorization.
+  to current main before opening it. Don't rebase shared history automatically.
+- When updating a branch for the task, resolve routine merge conflicts without asking.
+  Preserve the intent of both changes and rerun the affected checks. Ask only when the
+  two changes require a decision the task and repository guidance don't settle.
 - Use GitHub's merge queue. Leave auto-merge off until merge is authorized and any
   required UI review is complete. Pin it to the reviewed, conflict-free head, for example with
   `gh pr merge <number> --merge --auto --match-head-commit <sha>`.

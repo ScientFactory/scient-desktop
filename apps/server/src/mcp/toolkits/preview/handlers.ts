@@ -3,6 +3,7 @@ import {
   authorizePreviewProfile,
   authorizePreviewTab,
   filterPreviewProfiles,
+  profileUnavailable,
   withPreviewAccounts,
   recordProfileUse,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
@@ -104,6 +105,14 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     Effect.map(scientInvocationForMcp),
   );
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  // SCIENT-FORK:START — Require the Accounts service even for shared Chrome profiles.
+  if (
+    (tabId?.startsWith("chrome:") ||
+      (input as { browser?: string } | undefined)?.browser === "chrome") &&
+    (yield* Effect.serviceOption(AccountsService))._tag === "None"
+  )
+    return yield* profileUnavailable();
+  // SCIENT-FORK:END
   let targetTabId = tabId;
   // SCIENT-FORK:START — Scient Accounts: recheck existing-tab profile access before every action.
   const request = (budgetMs = timeoutMs) =>
@@ -281,6 +290,18 @@ const handlers = {
   ),
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...rest }) => {
+    // SCIENT-FORK:START — Never redirect an existing Chrome tab while borrowing it.
+    if (
+      rest.tabId?.startsWith("chrome:") &&
+      (url !== undefined || target !== undefined || rest.profileId !== undefined)
+    )
+      return Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Borrow a Chrome tab with tabId alone. Use preview_navigate separately.",
+        }),
+      );
+    // SCIENT-FORK:END
     const input: PreviewAutomationOpenInput =
       target === undefined && url !== undefined ? { ...rest, url } : rest;
     const openThenTarget = Effect.fn("PreviewToolkit.openThenTarget")(function* (
@@ -314,6 +335,7 @@ const handlers = {
             openThenTarget({ ...input, profileId: profile.profileId }),
           ),
         );
+        if (opened.tabId?.startsWith("chrome:")) return yield* filterPreviewProfiles(scope, opened);
         const checked = yield* previewProfileFallback(scope, opened, {
           operation: "open",
           requestedUrl: input.url,
@@ -336,6 +358,7 @@ const handlers = {
         input,
         input.timeoutMs,
       );
+      if (status.tabId?.startsWith("chrome:")) return status;
       return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
         previewProfileFallback(scope, status, {
           operation: "navigate",

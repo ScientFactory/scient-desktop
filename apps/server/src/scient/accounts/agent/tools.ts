@@ -30,7 +30,7 @@ import { ScientOperation, type OperationDefinition } from "../../../mcp/ScientOp
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 
 import { AGENT_CONNECTOR_STATUSES } from "../../extensions/connectors/agentStatus.ts";
-import { ProfileResult } from "./profileClassification.ts";
+import { MAX_PROFILE_CHECKS, ProfileResult } from "./profileClassification.ts";
 
 const ResultFiles = Schema.Struct({ paths: Schema.Array(Schema.String), usage: Schema.String });
 const accountOperation = (id: string): OperationDefinition => ({
@@ -244,9 +244,16 @@ const check = metadata(
 const findProfile = metadata(
   Tool.make("scient_account_find_profile", {
     ...common,
-    description:
-      "Find an Allowed browser profile that can open a sign-in or gated URL, then continue with preview_open in the best profile. Skips profiles requiring approval.",
-    parameters: Schema.Struct({ url: Schema.String.check(Schema.isMaxLength(2048)) }),
+    description: `Try up to ${MAX_PROFILE_CHECKS} Allowed profiles. Optional ordered IDs in scient_accounts_list.`,
+    parameters: Schema.Struct({
+      url: Schema.String.check(Schema.isMaxLength(2048)),
+      profileIds: Schema.optional(
+        Schema.Array(BrowserProfileId).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(MAX_PROFILE_CHECKS),
+        ),
+      ),
+    }),
     success: Schema.Struct({
       profiles: Schema.Array(
         Schema.Struct({
@@ -254,10 +261,14 @@ const findProfile = metadata(
           name: Schema.String,
           email: Schema.optional(Schema.String),
           result: ProfileResult,
+          desktopMissed: Schema.optional(Schema.Boolean),
         }),
       ),
       best: Schema.optional(BrowserProfileId),
+      next: Schema.optional(Schema.String),
       skipped: Schema.optional(Schema.Array(Schema.String)),
+      profileWarning: Schema.optional(Schema.String),
+      uncheckedProfileIds: Schema.optional(Schema.Array(BrowserProfileId)),
     }),
   }),
   "find-profile",
