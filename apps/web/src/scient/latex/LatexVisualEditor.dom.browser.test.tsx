@@ -1567,6 +1567,40 @@ describe("writing editor source transactions", () => {
     expect(author().hasAttribute("data-local-draft")).toBe(false);
   });
 
+  // Round 7, decision 2: text typed after a bare command saves.
+  it("saves a place after \\today and a word after a logo", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    let finish: (() => boolean) | null = null;
+    await mount(
+      _fixture,
+      "\\maketitle\nBody.",
+      "\\title{A \\LaTeX}\n\\author{Ann}\n\\date{\\today}\n",
+      null,
+      (value) => {
+        finish = value;
+      },
+    );
+    const original = current;
+    const last = (name: string) =>
+      [
+        ..._fixture.container.querySelectorAll<HTMLTextAreaElement>(
+          `.scient-latex-title-preview textarea[aria-label='Document ${name}']`,
+        ),
+      ].at(-1)!;
+    await act(() => last("date").focus());
+    await fieldInput(last("date"), 0, 0, ", Paris");
+    await advance();
+    expect(current).toBe(original.replace("{\\today}", "{\\today, Paris}"));
+    await fieldInput(last("title"), 0, 0, " Guide");
+    await advance();
+    expect(current).toBe(
+      original.replace("{\\today}", "{\\today, Paris}").replace("\\LaTeX}", "\\LaTeX{} Guide}"),
+    );
+    expect(finish!()).toBe(true);
+  });
+
   // Round 7, decision 3: a refused edit does not stay on screen as a draft.
   it("shows the source again when a title field's edit is refused", async (testContext) => {
     await using _fixture = _createFixture(testContext);

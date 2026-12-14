@@ -193,6 +193,24 @@ describe("each declaration is one entry, edited in its own argument", () => {
   });
 });
 
+// Round 7, decision 2: text typed after a bare command saves, in every class and declaration.
+describe("typing after a bare command", () => {
+  const SINGLE = CASES.filter(([, , form]) => form === "single");
+  it.each(SINGLE)("%s %s", (documentClass, name) => {
+    const { source, declaration } = sample(documentClass, name, "single");
+    const declared = source.replace(declaration, `\\${name}{A \\LaTeX}`);
+    const type = (text: string) => {
+      const projection = projectLatexVisualDocument(declared);
+      const content = structuredClone(projection.content);
+      typeInTitleField(titleNode(content), name, (current) => current + text, { piece: "last" });
+      return applyLatexVisualDocumentChange(declared, projection, content)?.source;
+    };
+    expect(type(" Guide")).toBe(declared.replace("\\LaTeX}", "\\LaTeX{} Guide}"));
+    expect(type("X")).toBe(declared.replace("\\LaTeX}", "\\LaTeX{}X}"));
+    expect(type(", 2e")).toBe(declared.replace("\\LaTeX}", "\\LaTeX, 2e}"));
+  });
+});
+
 describe("the title block's entries", () => {
   const document = (documentClass: string, preamble: string, body: string) =>
     `\\documentclass{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;

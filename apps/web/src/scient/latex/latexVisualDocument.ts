@@ -3460,6 +3460,9 @@ function latexKeywordEnvironment(source: string) {
   if (end === 0) end = /^[\t ]*(?:\r?\n)?/u.exec(inner)![0].length;
   else if (hasLatexComment(inner.slice(inner.lastIndexOf("\n", end - 1) + 1, end)))
     end += /^[\t ]*\r?\n/u.exec(inner.slice(end))?.[0].length ?? 0;
+  // The spaces that end a last bare command (`\sep `) are the command's.
+  else if (/(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u.test(inner.slice(0, end)))
+    end += /^[\t ]*/u.exec(inner.slice(end))![0].length;
   const from = opening[0].length + Math.min(lead, end);
   const to = opening[0].length + end;
   return { from, to, value: source.slice(from, to), environment: opening[1]! };

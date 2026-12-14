@@ -134,13 +134,8 @@ function locks(
     const shown = reading.plain(value.slice(from, to));
     return shown !== null && !shown.includes("\n");
   };
-  // TeX skips the spaces after a bare command's name, and a letter typed right after it would
-  // join the name: the spaces, or else the one character that ends the name, belong to it.
-  const ending = (to: number) => {
-    const rest = value.slice(to, end);
-    const spaces = /^[\t\r\n ]*/u.exec(rest)![0].length;
-    return spaces ? spaces : rest && !/^[\\{}%$]/u.test(rest) ? 1 : 0;
-  };
+  // TeX skips the spaces after a bare command's name: they end the name, and are the command's.
+  const ending = (to: number) => /^[\t\r\n ]*/u.exec(value.slice(to, end))![0].length;
   for (let at = start; at < end;) {
     const character = value[at]!;
     if (character === "%") {
@@ -195,10 +190,15 @@ function locks(
       } else if (fixed !== null || own || !text(at, to)) {
         const after = bare ? ending(to) : 0;
         const shown = after && /\s/u.test(value[to]!) ? " " : value.slice(to, to + after);
+        // An empty group after the name only ends it, like the spaces: it is not shown.
+        const written =
+          groups.length === 1 && !options && groups[0]!.from === groups[0]!.to
+            ? value.slice(at, groups[0]!.from - 1)
+            : value.slice(at, to);
         lock(
           at,
           to + after,
-          fixed === null ? value.slice(at, to) + shown : fixed + (/\s/u.test(shown) ? "" : shown),
+          fixed === null ? written + shown : fixed + (/\s/u.test(shown) ? "" : shown),
           fixed === "\n" || fixed === ", ",
         );
         at = to + after;
@@ -446,8 +446,18 @@ function keptChanges(base: string, next: string, same: LatexKeptRuns) {
   return changes;
 }
 
-// A control word's name at the end of some source, not a line break's second backslash.
+// A control word's name at the end of some source, not a line break's second backslash, and
+// the same with the spaces that end it.
 const COMMAND_END = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u;
+const COMMAND_SPACED = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+[\t ]*(?:\r?\n[\t ]*)?$/u;
+
+/**
+ * Whether `after` standing right after `before` needs an empty group to end a command's name
+ * there: a letter would join the name, and a space would be skipped as the name's end.
+ */
+const endsCommand = (before: string, after: string) =>
+  (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
+  (COMMAND_SPACED.test(before) && /^\s/u.test(after));
 
 /**
  * The source patch of one text field's edit: each change the edit made is written where it
@@ -546,8 +556,11 @@ function runPatch(
     const from = at(change.first);
     const to = change.first < change.last ? units[change.last - 1]!.to : from;
     let text = reading.escape(next.slice(change.nextFrom, change.nextTo));
-    // A letter typed right after a command's name would join it: an empty group ends the name.
-    if (/^[^\s\\{}%$]/u.test(text) && COMMAND_END.test(value.slice(0, from))) text = `{}${text}`;
+    // A command keeps the end of its name: an empty group where the text after it would not.
+    const before = value.slice(0, from);
+    const after = value.slice(to);
+    if (endsCommand(before, text || after)) text = `{}${text}`;
+    else if (text && endsCommand(before + text, after)) text = `${text}{}`;
     return { from, to, text };
   });
   if (!patches.length) return { from: piece.from, to: piece.from, text: "" };

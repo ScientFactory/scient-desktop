@@ -165,12 +165,46 @@ describe("field boundaries", () => {
     expect(type("The \\LaTeX", "", "X", "title")).toBe("The \\LaTeX{}X");
   });
 
-  it("ends a command's name before a digit typed right after it", () => {
-    expect(type("The \\LaTeX", "", "2", "title")).toBe("The \\LaTeX{}2");
-    expect(latexFieldPieces("The \\LaTeX{}2", reading("title")).at(-1)).toEqual({
+  // Round 7, decision 2: a digit ends a command's name; only a letter or a space needs a group.
+  it("writes a digit right after a command's name as it is", () => {
+    expect(type("The \\LaTeX", "", "2", "title")).toBe("The \\LaTeX2");
+    expect(latexFieldPieces("The \\LaTeX2", reading("title")).at(-1)).toEqual({
       text: "2",
       editable: true,
     });
+  });
+});
+
+// Round 7, decision 2: the spaces or empty group that end a bare command's name are the
+// command's; the writer adds a group where typed text would join or be skipped as that end.
+describe("text beside a bare command", () => {
+  it("saves text typed after \\today, ending the name only where TeX needs it", () => {
+    expect(latexFieldPieces("\\today", reading("date"))).toEqual([
+      field(""),
+      locked("\\today"),
+      field(""),
+    ]);
+    expect(type("\\today", 2, ", Paris", "date")).toBe("\\today, Paris");
+    expect(type("\\today", 2, "X", "date")).toBe("\\today{}X");
+    expect(type("\\today", 2, " Paris", "date")).toBe("\\today{} Paris");
+  });
+
+  it("saves a word or one space typed after a logo", () => {
+    expect(type("A \\LaTeX", 2, " Guide", "title")).toBe("A \\LaTeX{} Guide");
+    expect(type("A \\LaTeX", 2, " ", "title")).toBe("A \\LaTeX{} ");
+  });
+
+  it("keeps a command's end when the text after it is cleared, and fills it again exactly", () => {
+    expect(type("ECG \\sep 68T07", "68T07", "", "keywords")).toBe("ECG \\sep ");
+    expect(type("ECG \\sep ", 2, "68T07", "keywords")).toBe("ECG \\sep 68T07");
+    expect(type("\\today{}, Paris", ", Paris", "", "date")).toBe("\\today{}");
+    expect(type("\\today, Paris", ", Paris", "", "date")).toBe("\\today");
+    expect(type("\\today", 2, ", Paris", "date")).toBe("\\today, Paris");
+  });
+
+  it("ends the name when a deletion leaves a letter or a space after it", () => {
+    expect(type("\\today, Paris", ", Paris", "Paris", "date")).toBe("\\today{}Paris");
+    expect(type("\\today, Paris", ", Paris", " Paris", "date")).toBe("\\today{} Paris");
   });
 });
 

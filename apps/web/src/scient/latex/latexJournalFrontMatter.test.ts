@@ -576,16 +576,18 @@ describe("author text", () => {
     );
   });
 
-  it("edits the words after a bare command and keeps the character that ends its name", () => {
+  // Round 7, decision 2: a bare command's name ends where TeX ends it; a letter typed right
+  // after it gets an empty group, as the command's.
+  it("edits the words after a bare command, whose name ends where TeX ends it", () => {
     bothEndings("\\title{\\revtex~4.2 Guide}\n\\author{A}\n\\maketitle", (body) => {
       const source = document(body, "revtex4-2");
       const pieces = (text: string) => [
         { text: "", editable: true },
-        { text: "\\revtex~", editable: false },
+        { text: "\\revtex", editable: false },
         { text, editable: true },
       ];
-      expect(titleEntries(title(source))[0]!.pieces).toEqual(pieces("4.2 Guide"));
-      const typed = (text: string) =>
+      expect(titleEntries(title(source))[0]!.pieces).toEqual(pieces("\u00a04.2 Guide"));
+      const typed = (text: (current: string) => string) =>
         edit(source, (doc) =>
           typeInTitleField(
             nodes(doc).find((item) => item.attrs?.kind === "title")!,
@@ -594,10 +596,12 @@ describe("author text", () => {
             { piece: 2 },
           ),
         );
-      expect(typed("4.2 Authors Guide")).toBe(
+      expect(typed((text) => text.replace("Guide", "Authors Guide"))).toBe(
         document(body.replace("4.2 Guide", "4.2 Authors Guide"), "revtex4-2"),
       );
-      expect(typed("X4.2 Guide")).toBe(document(body.replace("~4.2", "~X4.2"), "revtex4-2"));
+      expect(typed((text) => `X${text}`)).toBe(
+        document(body.replace("\\revtex~", "\\revtex{}X~"), "revtex4-2"),
+      );
     });
   });
 
