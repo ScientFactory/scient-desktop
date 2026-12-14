@@ -124,8 +124,6 @@ export function useWorkspaceFileRefresh(input: {
   const [reloadNotice, setReloadNotice] = useState<FileReloadNotice | null>(null);
   const [saveError, setSaveError] = useState<FileSaveErrorNotice | null>(null);
   const [saveResolution, setSaveResolution] = useState<FileSaveResolution | null>(null);
-  /** The path whose edits the reader chose to write over the file on disk, until one saves. */
-  const [overwriting, setOverwriting] = useState<string | null>(null);
   const saveResolutionRef = useRef<FileSaveResolution | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the save resolution for async save handlers to read
   useLayoutEffect(() => {
@@ -165,7 +163,6 @@ export function useWorkspaceFileRefresh(input: {
     setReloadNotice(null);
     setSaveError(null);
     setSaveResolution(null);
-    setOverwriting(null);
   }
   const observedPath = useRef(input.relativePath);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets observed-change and confirmed-save refs when the workspace path changes
@@ -227,12 +224,6 @@ export function useWorkspaceFileRefresh(input: {
 
   const handleSaveFailure = (path: string, error: unknown) => {
     if (path !== input.relativePath) return;
-    const failureMessage =
-      error instanceof Error && error.message.trim().length > 0
-        ? error.message
-        : m(msg("The workspace write failed."));
-    // A refused overwrite is a failed save: the choice comes back, and the reader is told.
-    const overwriteFailed = overwriting === path;
     if (
       publicationBlocked &&
       !(
@@ -250,29 +241,18 @@ export function useWorkspaceFileRefresh(input: {
       error.failure === "revision_conflict" &&
       error.currentRevision !== undefined
     ) {
-      setSaveError(overwriteFailed ? { relativePath: path, error, message: failureMessage } : null);
-      // The copy read last offers the choice: the newer one may never read as text, or a read of
-      // it may already have come. A choice made on an older copy is refused again by its revision.
+      setSaveError(null);
       const authoritative = file.authoritativeData;
       setReloadNotice({
         kind: "external-change",
         relativePath: path,
-        contents: authoritative?.contents ?? null,
-        revision: authoritative?.revision ?? error.currentRevision,
+        contents: authoritative?.revision === error.currentRevision ? authoritative.contents : null,
+        revision: error.currentRevision,
       });
       refreshAuthoritativeFile();
       return;
     }
     const kind = classifyMarkdownPersistenceFailure(error);
-    // Nothing was written when the save says so, so the overwrite can be chosen again.
-    const authoritative = file.authoritativeData;
-    if (overwriteFailed && kind === "transient" && authoritative !== null)
-      setReloadNotice({
-        kind: "external-change",
-        relativePath: path,
-        contents: authoritative.contents,
-        revision: authoritative.revision,
-      });
     setSaveError({
       relativePath: path,
       error,
@@ -287,12 +267,15 @@ export function useWorkspaceFileRefresh(input: {
               kind === "outcome_unknown"
             ? { attention: kind }
             : {}),
-      message: isPublicationAttention(error) ? error.message : failureMessage,
+      message: isPublicationAttention(error)
+        ? error.message
+        : error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : m(msg("The workspace write failed.")),
     });
   };
 
   const handleSaveConfirmed = useStableCallback((path: string) => {
-    setOverwriting((current) => (current === path ? null : current));
     setSaveError((current) =>
       current?.relativePath === path && current.attention === undefined ? null : current,
     );
@@ -373,7 +356,6 @@ export function useWorkspaceFileRefresh(input: {
       revision: reloadNotice.revision,
       action,
     });
-    setOverwriting(action === "retry" ? input.relativePath : null);
     if (action === "discard") {
       clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
       setReloadNotice(null);
