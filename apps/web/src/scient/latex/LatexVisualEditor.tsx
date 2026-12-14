@@ -7744,6 +7744,9 @@ function LatexVisualEditorReady(
     source: string;
   } | null>(null);
   const linkAnchor = useRef<HTMLDivElement>(null);
+  // With formatting collapsed, anchoring a link to the whole page can
+  // place the inputs beyond the bottom of the window.
+  const writingToolbar = useRef<HTMLDivElement>(null);
   const settingsSourceAfterClose = useRef(false);
   const insertionTarget = useRef<{ doc: ProseMirrorNode; selection: Selection } | null>(null);
   const [figureOpen, setFigureOpen] = useState(false);
@@ -12855,6 +12858,7 @@ function LatexVisualEditorReady(
                               </DialogPopup>
                             </Dialog>
                             <div
+                              ref={writingToolbar}
                               className="scient-latex-writing-toolbar"
                               onMouseDown={(event) => {
                                 if (
@@ -13001,7 +13005,7 @@ function LatexVisualEditorReady(
                             {linkDialog && (
                               <LatexLinkDialog
                                 anchor={linkAnchor}
-                                fallbackAnchor={workspaceRef}
+                                fallbackAnchor={writingToolbar}
                                 open={linkDialog.open}
                                 text={linkDialog.text}
                                 onClose={(restoreFocus) => {
