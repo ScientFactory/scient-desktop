@@ -8,13 +8,16 @@
 - Range: 163 official commits, 626 incoming paths, 294 same-path overlaps with Scient, 102 initially unmerged paths.
 - Literal integration merge: `a3a25677d7e43e23f072deff87b4ce03cd0e6757`, tree `535ce261fb7f823a0488f24605ac0d1491fd5ed5`; parents are the owned base and the frozen official target.
 - Owned-main catch-up: merge `69e3c3640bbc632adb3e7f24824cca7af301b5e5` of owned main `e7890d79101d14605bb7bf35cf5b6de55635217f`.
+- Second catch-up: merge `8b28981fa399689b61afd20dbd965469c61974f8` of owned main `0eadad12108421205f1117613bfa746ea899f7e6`.
 
 [Scient PR #1385](https://github.com/ScientFactory/scient-desktop/pull/1385) uses
 `codex/t3-sync-cf49ef199fa-20261214`. Only `origin` receives pushes. The official
 `pingdotgg/t3code` upstream push URL is `DISABLED`. The
 [first hosted provenance check](https://github.com/ScientFactory/scient-desktop/actions/runs/49276854789/job/151609139995)
 passed before the recorded boundary advanced. The main catch-up adds the nine files of
-Scient's WhatsApp analytics change without a shared path. It leaves the official boundary intact.
+Scient's WhatsApp analytics change without a shared path. The second adds #1387's workflow
+API alias and editor support. Neither changes the official boundary. The alignment diff
+against the new main matched the reviewed diff byte for byte before this record update.
 
 ## What users get
 
@@ -90,7 +93,9 @@ Scient's WhatsApp analytics change without a shared path. It leaves the official
   passed after correction. The desktop build passed six tasks with 22 startup chunks.
   After the catch-up, 55 WhatsApp and analytics checks passed. A Vite dependency reload
   interrupted browser imports. The unchanged rerun passed 68 checks across ten suites,
-  including voice, onboarding, shortcuts, CodeMirror and Vega. See the PR for final CI.
+  including voice, onboarding, shortcuts, CodeMirror and Vega. After the second catch-up,
+  all 95 checks across eight workflow suites passed, including the editor, runtime and store.
+  See the PR for final CI.
 - Independent high-effort Opus reviews covered both sides of the merge and the initial
   corrections. The workspace owner accepts documented agent visual review for routine
   alignment changes. [Screenshots and recordings](https://github.com/ScientFactory/scient-desktop/blob/eeb9dbb34b9e6b06f83d3f8c19cc89fdc7d9f53d/README.md)
