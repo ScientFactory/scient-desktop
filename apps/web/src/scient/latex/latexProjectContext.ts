@@ -327,7 +327,13 @@ function optionDeclaration(statement: string, certain: boolean): string {
  * is made outside every group, condition and definition; `body` when it stands in a definition's
  * body, which the reading does not run: a name it cannot read there adds nothing.
  */
-type LoadAt = (command: string, names: string | null, certain: boolean, body?: boolean) => string;
+type LoadAt = (
+  command: string,
+  names: string | null,
+  certain: boolean,
+  body?: boolean,
+  classOptions?: readonly string[],
+) => string;
 
 /** Keep `text` registered for `\\begin{document}` to read there; `maybe` when it may not run. */
 type DeferAt = (text: string, maybe: boolean) => void;
@@ -358,10 +364,12 @@ function readDeclarations(
   load: LoadAt = () => "",
   maybe = false,
   defer?: DeferAt,
+  classOptions?: readonly string[],
 ): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
   const deferred: string[] = [];
+  const selected = new Map<string, string>();
   let ownText = "";
   let cursor = 0;
   const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
@@ -395,7 +403,10 @@ function readDeclarations(
     // Registered at the file's own level, read at `\\begin{document}`; in the document's own
     // text a hook that may not run stays where it is.
     if (hook && hookEnd !== null && !(own && (maybe || depth > 0 || conditional > 0))) {
-      defer!(text.slice(token.index + hook[0].length + 1, hookEnd - 1), maybe || conditional > 0);
+      defer!(
+        text.slice(token.index + hook[0].length + 1, hookEnd - 1),
+        maybe || depth > 0 || conditional > 0,
+      );
       if (own) {
         ownText += text.slice(cursor, token.index);
         cursor = hookEnd;
@@ -435,6 +446,26 @@ function readDeclarations(
       const lineEnd = clean.slice(after).search(/[\r\n]/u);
       if (lineEnd < 0) break;
       stop = Math.min(stop, after + lineEnd);
+      continue;
+    }
+    if (name === "ProcessOptions" && classOptions && selected.size) {
+      // The starred form processes options in the order the document passed them.
+      const order = stickyAt(/\s*\*/uy, clean, after) ? classOptions : selected.keys();
+      for (const key of order) {
+        const body = selected.get(key);
+        if (body === undefined) continue;
+        selected.delete(key);
+        const read = readDeclarations(
+          body,
+          declared,
+          false,
+          project,
+          load,
+          depth > 0 || conditional > 0,
+          defer,
+        );
+        kept.push(`\\DeclareOption{${key}}{\n${read}}`);
+      }
       continue;
     }
     if (INPUTS.has(name)) {
@@ -507,7 +538,10 @@ function readDeclarations(
     const certain =
       !maybe && depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
     // Loads and inputs in its arguments, such as a definition's body, run only maybe.
-    if (!LOADS.has(name))
+    if (
+      !LOADS.has(name) &&
+      !(name === "DeclareOption" && certain && classOptions && !examItself && !star)
+    )
       for (const inner of statement.slice(token[0].length).matchAll(INNER_LOAD)) {
         const raw = inner[2] ?? inner[3];
         if (raw === undefined) continue;
@@ -518,8 +552,12 @@ function readDeclarations(
         } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
       }
     if (LOADS.has(name)) {
-      const names = /^\\[A-Za-z]+\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/u.exec(statement)?.[1] ?? null;
-      const inserted = load(name, names, certain, token.index < bodies);
+      const request = /^\\[A-Za-z]+\s*(?:\[([^\]]*)\]\s*)?\{([^{}]*)\}/u.exec(statement);
+      const options =
+        name === "documentclass" && certain && request && !/[\\{}]/u.test(request[1] ?? "")
+          ? (request[1] ?? "").split(",").map((value) => value.trim())
+          : undefined;
+      const inserted = load(name, request?.[2] ?? null, certain, token.index < bodies, options);
       if (own) {
         ownText += text.slice(cursor, end) + inserted;
         cursor = end;
@@ -542,7 +580,14 @@ function readDeclarations(
     // An exam label or setting the class may change, or changes in a way Visual cannot read,
     // stays unknown rather than leaving the class's default in place.
     if (name === "DeclareOption") {
-      // An option's hooks run at `\\begin{document}` when the option is given.
+      const option = /^\\DeclareOption\s*\{\s*([^{}\s]+)\s*\}\s*\{([^]*)\}$/u.exec(statement);
+      // An option registers hooks only when the class processes it.
+      if (option && certain && classOptions && !examItself) {
+        if (classOptions.includes(option[1]!)) selected.set(option[1]!, option[2]!);
+        kept.push(optionDeclaration(statement, true));
+        continue;
+      }
+      // Without a known option list a hook can invalidate a setting but cannot prove one.
       for (const at of statement.matchAll(
         /\\(?=AtBeginDocument|AtEndPreamble|AfterEndPreamble|AddToHook)/gu,
       )) {
@@ -559,7 +604,6 @@ function readDeclarations(
       // Which of the document's class options reach exam: an option the class declares does
       // what its code says, read like any other source (the exam setup applies it only when
       // the document passes it); the others go to exam only when the class passes them on.
-      const option = /^\\DeclareOption\s*\{\s*([^{}\s]+)\s*\}\s*\{([^]*)\}$/u.exec(statement);
       if (!examItself)
         kept.push(
           option && certain
@@ -732,7 +776,7 @@ export function visualProjectContext(
     .replace(/\.tex$/u, "");
   const loadIn =
     (owner: boolean): LoadAt =>
-    (command, names, certain, body = false) => {
+    (command, names, certain, body = false, classOptions) => {
       // A name read from a parameter exists only in a body, as does one from a macro there.
       if (names === null || names.includes("#")) return body || names !== null ? "" : unknown();
       const input = INPUTS.has(command);
@@ -776,6 +820,7 @@ export function visualProjectContext(
           loadIn(owner && certain && !input),
           !certain,
           deferIn(false),
+          classOptions,
         ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
         if (!inserted.endsWith("\n")) inserted += "\n";
       }

@@ -352,10 +352,19 @@ describe("text registered for the start of the document", () => {
     return context.setupSource;
   };
 
+  it("only registers an option hook when the class processes the option", () => {
+    const option = "\\DeclareOption{labels}{\\AtBeginDocument{\\noprintanswers}}";
+    const show = "\\AtBeginDocument{\\printanswers}";
+    const answers = (cls: string) => latexExamSetup(exam(cls + "\\LoadClass{exam}\n", ""))?.answers;
+    expect(answers(option + show)).toBe(true);
+    expect(answers(option + show + "\\ProcessOptions\\relax")).toBe(false);
+    expect(answers(option + "\\ProcessOptions\\relax" + show)).toBe(true);
+  });
+
   it("runs a class's begin-document hooks after the whole preamble (F4)", () => {
     // The re-check's probes: a hook in the class, and one in the main file before the setting
     // it overrides. TeX runs each at \\begin{document}.
-    // One in an option runs only when the option is given: answers are not drawn either way.
+    // The selected option explicitly turns answers off after the preamble.
     expect(
       latexExamSetup(
         exam(
@@ -363,7 +372,7 @@ describe("text registered for the start of the document", () => {
           "\\printanswers",
         ),
       )?.answers,
-    ).toBeNull();
+    ).toBe(false);
     for (const [local, preamble] of [
       ["\\AtBeginDocument{\\noprintanswers}\\LoadClass{exam}\n", "\\printanswers"],
       ["\\LoadClass{exam}\\AddToHook{begindocument/before}{\\noprintanswers}\n", "\\printanswers"],

@@ -279,7 +279,8 @@ nothing; a change it makes to an earlier declaration still withholds it. Text
 registered for `\begin{document}` (`\AtBeginDocument`, `\AddToHook{begindocument}`
 and its `/before` and `/end` forms, `\AtEndPreamble`, `\AfterEndPreamble`) is
 read there, after the whole preamble, in registration order, wherever it was
-registered; one in a class option, or in a condition, may not run. The result becomes
+registered. For a local class with literal options, a named option registers its hooks
+when the class processes that option. Conditional registrations remain uncertain. The result becomes
 `setupSource`. These files are mounted as declaration-only sessions; they are
 never written and never part of the routed edit graph. A title edit validates with
 the same `setupSource`.
