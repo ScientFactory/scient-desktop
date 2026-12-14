@@ -76,6 +76,12 @@ const EXAM_SETTINGS = [
 const EXAM_LABEL_NAME =
   /^(?:(?:question|part|subpart|subsubpart|choice|checkbox)(?:label|s?hook)|the(?:question|partno|subpart|subsubpart|choice))$/u;
 
+/** A statement that sets an exam setting or defines an exam label. */
+const EXAM_STATEMENT = new RegExp(
+  `^\\\\(?:${EXAM_SETTINGS.join("|")})(?![A-Za-z@])|^\\\\(?:newcommand|renewcommand|providecommand|[gex]?def)\\*?\\s*\\{?\\s*\\\\(?:${EXAM_LABEL_NAME.source.slice(1, -1)})(?![A-Za-z@])`,
+  "u",
+);
+
 /** The exam class's label macros, read when they print a counter between literal text. */
 const EXAM_LABEL =
   /^\\(?:re)?newcommand\*?\s*\{?\s*\\(?:questionlabel|partlabel|subpartlabel|subsubpartlabel|choicelabel|the(?:question|partno|subpart|subsubpart|choice))\s*\}?\s*\{(?:[^\\{}#%$&_^~]*\\the[a-z]+[^\\{}#%$&_^~]*|\\(?:arabic|alph|Alph|roman|Roman)\s*\{[a-z]+\})\}$/u;
@@ -252,6 +258,7 @@ function readDeclarations(
 ): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
+  const deferred: string[] = [];
   let ownText = "";
   let cursor = 0;
   const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
@@ -304,7 +311,8 @@ function readDeclarations(
       !PACKAGE_DECLARATIONS.has(name) &&
       !TOUCHES.has(name) &&
       !LOADS.has(name) &&
-      name !== "DeclareOption"
+      name !== "DeclareOption" &&
+      (name !== "AtBeginDocument" || own)
     )
       continue;
     // The command, an optional star, a defined name and its bracket and brace groups.
@@ -364,17 +372,28 @@ function readDeclarations(
     // stays unknown rather than leaving the class's default in place.
     if (name === "DeclareOption") {
       // Which of the document's class options reach exam: an option the class declares does
-      // what its code says; the others go to exam only when the class passes them on.
-      if (!examItself) {
-        kept.push(optionDeclaration(statement, certain));
-        // An option's code runs only when it is given; a label it may change is not proved.
-        for (const label of new Set(
-          [...statement.matchAll(/\\([A-Za-z@]+)/gu)]
-            .map((call) => call[1]!)
-            .filter((name) => EXAM_LABEL_NAME.test(name)),
-        ))
-          kept.push(`\\renewcommand{\\${label}}{\\relax}`);
-      }
+      // what its code says, read like any other source (the exam setup applies it only when
+      // the document passes it); the others go to exam only when the class passes them on.
+      const option = /^\\DeclareOption\s*\{\s*([^{}\s]+)\s*\}\s*\{([^]*)\}$/u.exec(statement);
+      if (!examItself)
+        kept.push(
+          option && certain
+            ? `\\DeclareOption{${option[1]}}{\n${readDeclarations(option[2]!, declared, false, project)}}`
+            : optionDeclaration(statement, certain),
+        );
+      continue;
+    }
+    if (name === "AtBeginDocument") {
+      // The exam settings and labels the document sets as it begins, read after the preamble;
+      // a hook that may not run is read in place, as uncertain.
+      const body = /^\\AtBeginDocument\s*\{([^]*)\}$/u.exec(statement)?.[1];
+      if (!certain || body === undefined) tokens.lastIndex = after;
+      else
+        deferred.push(
+          ...readDeclarations(body, declared, false, project)
+            .split("\n")
+            .filter((line) => EXAM_STATEMENT.test(line)),
+        );
       continue;
     }
     if (name === "PassOptionsToClass" && !certain) {
@@ -387,7 +406,9 @@ function readDeclarations(
       ? undefined
       : touched.find((key) => key.startsWith("c:") && EXAM_LABEL_NAME.test(key.slice(2)));
     if (examLabel) {
-      kept.push(`\\renewcommand{\\${examLabel.slice(2)}}{\\relax}`);
+      // Made for certain, it reads as TeX reads it (a hook that only sets lengths changes no
+      // label); otherwise the label is unknown.
+      kept.push(certain ? statement : `\\renewcommand{\\${examLabel.slice(2)}}{\\relax}`);
       continue;
     }
     if (!examItself && EXAM_SETTINGS.includes(name)) {
@@ -403,6 +424,7 @@ function readDeclarations(
     else kept.push(...invalidated.map(unknownDeclaration));
   }
   if (own) return ownText + text.slice(cursor);
+  kept.push(...deferred.filter(Boolean));
   return kept.join("\n") + (kept.length ? "\n" : "");
 }
 

@@ -1181,7 +1181,7 @@ tr[data-latex-longtable-band] {
     var(--scient-latex-list-suffix) " ";
 }
 .scient-latex-visual-document ol[data-latex-exam-label="checkbox"] > li::marker {
-  content: "\25EF  ";
+  content: var(--scient-latex-exam-symbol, "\25EF  ");
 }
 /* Numbers that are not proved (an unread counter value, a resumed list) are left out. */
 .scient-latex-visual-document
@@ -1192,6 +1192,63 @@ tr[data-latex-longtable-band] {
 /* A question format that prints the title: a titled question shows its title as written. */
 .scient-latex-visual-document ol[data-latex-exam-titles] > li[data-latex-exam-title]::marker {
   content: attr(data-latex-exam-title) " ";
+}
+/* An item whose opener stands where another label holds than where its list opens prints that
+   label, or none when it is not proved. */
+.scient-latex-visual-document ol[data-latex-exam-list] > li[data-latex-exam-item-label]::marker {
+  content: "";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="decimal"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, decimal)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="lower-alpha"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="upper-alpha"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="lower-roman"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="upper-roman"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="lower-greek"]::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-greek)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-label="checkbox"]::marker {
+  content: var(--scient-latex-exam-symbol, "\25EF  ");
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list]
+  > li[data-latex-exam-item-titles][data-latex-exam-title]::marker {
+  content: attr(data-latex-exam-title) " ";
+}
+/* Numbers not proved from an item on (a call or a branch that may step the counter). */
+.scient-latex-visual-document
+  ol:not([data-latex-exam-label="checkbox"])
+  > li[data-latex-item-numbers]:not([data-latex-item-label])::marker {
+  content: "";
 }
 /* Choices printed in one paragraph run on, each label before its text. */
 .scient-latex-visual-document
@@ -1232,6 +1289,31 @@ tr[data-latex-longtable-band] {
   ol[data-latex-exam-answers][data-latex-exam-label="checkbox"]
   > li[data-latex-exam-correct]::marker {
   content: "\221A  ";
+}
+/* An answer setting that holds at a correct choice's opener but not where its list opens. */
+.scient-latex-visual-document
+  ol:not([data-latex-exam-emphasis])
+  > li[data-latex-exam-correct][data-latex-exam-item-answers="true"] {
+  font-weight: bold;
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-answers]
+  > li[data-latex-exam-correct][data-latex-exam-item-answers]:not(
+    [data-latex-exam-item-answers="true"]
+  ) {
+  font-weight: normal;
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-label="checkbox"]
+  > li[data-latex-exam-correct][data-latex-exam-item-answers="true"]::marker {
+  content: "\221A  ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-answers][data-latex-exam-label="checkbox"]
+  > li[data-latex-exam-correct][data-latex-exam-item-answers]:not(
+    [data-latex-exam-item-answers="true"]
+  )::marker {
+  content: var(--scient-latex-exam-symbol, "\25EF  ");
 }
 .scient-latex-visual-document li p {
   margin: 0;

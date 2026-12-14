@@ -126,7 +126,9 @@ export function latexContinuedNumbering(
   // proved: no start is written for them.
   if (
     list.attrs?.latexListNumbers === "unknown" ||
-    items.slice(0, last + 1).some((item) => item.attrs?.latexCounterStep)
+    items
+      .slice(0, last + 1)
+      .some((item) => item.attrs?.latexCounterStep || item.attrs?.latexItemNumbers)
   ) {
     const content = [...after];
     content[tail] = { ...rest!, attrs: { ...rest!.attrs, ...lead } };

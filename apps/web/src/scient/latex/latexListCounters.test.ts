@@ -151,7 +151,12 @@ describe("counter commands in numbered lists", () => {
         "\\begin{enumerate}\n\\item A\n\n\\addtocounter{enumi}{\\value{x}}\n\\item B\n\\end{enumerate}",
       ),
     )!;
-    expect(inItem.attrs?.latexListNumbers).toBe("unknown");
+    // From where the change stands: A keeps its number, B's is withheld.
+    expect(inItem.attrs?.latexListNumbers).toBeUndefined();
+    expect(inItem.content!.map((item) => item.attrs?.latexItemNumbers ?? null)).toEqual([
+      null,
+      "unknown",
+    ]);
     // Text before the first item is not setup.
     expect(
       types(
@@ -264,7 +269,10 @@ describe("literal text and unproved branches", () => {
       );
       const list = projectLatexVisualDocument(source).content.content![0]!;
       expect(list.type, change).toBe("orderedList");
-      expect(list.attrs?.latexListNumbers, change).toBe("unknown");
+      expect(
+        list.content!.map((item) => item.attrs?.latexItemNumbers ?? null),
+        change,
+      ).toEqual([null, "unknown"]);
       expect(steps(list), change).toEqual([null, null]);
     }
   });

@@ -578,10 +578,22 @@ describe("exam questions, parts and choices", () => {
     expect(project("{local}", "\\LoadClass{exam}\n").label.style).toBe("decimal");
     // The flag `\printanswers` sets, as the class sets it directly.
     expect(project("{local}", "\\LoadClass{exam}\n\\printanswerstrue\n").muted).toEqual([false]);
-    // An option whose code may change a label leaves the class's default unproved.
+    // A passed option's code is read like the rest of the class; one not passed runs none.
     const labels =
       "\\DeclareOption{labels}{\\AtBeginDocument{\\renewcommand{\\questionlabel}{Q\\thequestion}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
-    expect(project("[labels]{local}", labels).label.style).toBeNull();
+    expect(project("[labels]{local}", labels).label).toMatchObject({
+      style: "decimal",
+      prefix: "Q",
+    });
+    expect(project("{local}", labels).label).toMatchObject({ style: "decimal", suffix: "." });
+    const formats =
+      "\\DeclareOption{labels}{\\AtBeginDocument{\\qformat{\\thequestiontitle\\hfill}\\checkboxchar{X}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
+    expect(project("[labels]{local}", formats).label).toMatchObject({ style: null, titles: true });
+    expect(project("{local}", formats).label.style).toBe("decimal");
+    // Code the option runs in a hook that may not run is not read.
+    const maybe =
+      "\\DeclareOption{labels}{\\ifdefined\\x\\AtBeginDocument{\\qformat{X\\hfill}}\\fi}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n";
+    expect(project("[labels]{local}", maybe).label.style).toBeNull();
   });
 
   it("draws no label a list's hook may change", () => {
@@ -763,10 +775,11 @@ Two.
     expect(muted(exam(solution, "", key))).toEqual([true]);
     expect(muted(exam(`\\answerkey\n${solution}`, "", key))).toEqual([false]);
     expect(muted(exam(`${solution}\n\\answerkey\n${solution}`, "", key))).toEqual([true, false]);
-    // In a condition or a group, a setting may or may not hold.
+    // In a condition, a setting may or may not hold.
     expect(muted(exam(solution, "", "\\ifdefined\\key\\printanswers\\fi\n"))).toEqual([false]);
     expect(muted(exam(`\\ifdefined\\key\\printanswers\\fi\n${solution}`))).toEqual([false]);
-    expect(muted(exam(`Text {\\printanswers} more.\n\n${solution}`))).toEqual([false]);
+    // In a group it holds to the group's end, as the class's switch is local.
+    expect(muted(exam(`Text {\\printanswers} more.\n\n${solution}`))).toEqual([true]);
     // A switch written as text is not a setting.
     expect(muted(exam(`\\verb|\\printanswers| % \\printanswers\n\n${solution}`))).toEqual([true]);
   });

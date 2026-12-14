@@ -151,8 +151,8 @@ const HOOKS: Readonly<Record<LatexExamListKind, string>> = {
 /** A document's own way of setting a correct choice apart. */
 const CHOICE_EMPHASIS = /\\CorrectChoiceEmphasis(?![A-Za-z@])/u;
 
-/** Commands that make every question print another label. */
-const QUESTION_FORMATS = /\\(?:qformat|bonusqformat)(?![A-Za-z@])/u;
+/** The class's question formats and their resets, read in order: the last one holds. */
+const QUESTION_FORMATS = /\\(no)?(bonus)?qformat(?![A-Za-z@])/gu;
 
 export interface LatexExamListPresentation {
   readonly kind: LatexExamListKind;
@@ -166,6 +166,8 @@ export interface LatexExamListPresentation {
   readonly emphasis?: false;
   /** The question format prints each titled question's title, which is all Visual shows of it. */
   readonly titles?: true;
+  /** The checkbox a `\checkboxchar` the document sets prints, as plain text. */
+  readonly symbol?: string;
 }
 
 export interface LatexExamSetup {
@@ -176,41 +178,100 @@ export interface LatexExamSetup {
   readonly answers: boolean | null;
   /** Commands the preamble defines that change whether answers print. */
   readonly answerMacros: readonly string[];
+  /**
+   * The preamble's label changes, in order: where the body's own changes continue. Null for a
+   * class Visual cannot read, whose labels stay unknown.
+   */
+  readonly labels: string | null;
+  /** The preamble's `\newif` flags and their values where it ends. */
+  readonly flags: Readonly<Record<string, boolean | null>>;
 }
 
 /**
- * A preamble definition of `\name`: its replacement text, undefined when there is none, or null
- * when it cannot be read or is not certain to run.
+ * The last definition of `\name` in `labels`: its replacement text, undefined when there is
+ * none, or null when it cannot be read or is not certain to run.
  */
 function definition(
-  preamble: string,
+  labels: string,
   name: string,
   nested: (index: number) => boolean,
 ): string | null | undefined {
   const pattern = new RegExp(
-    `\\\\(?:(?:renew|provide|new)command\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|g?def\\s*\\\\${name})(?![A-Za-z@])`,
+    `\\\\(?:(?:renew|provide|new)command\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|DeclareRobustCommand\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|[gex]?def\\s*\\\\${name}|(let)\\s*\\\\${name})(?![A-Za-z@])`,
     "gu",
   );
   let found: string | null | undefined;
-  for (const match of preamble.matchAll(pattern)) {
-    const body = latexSourceArgument(preamble, match.index + match[0].length);
+  for (const match of labels.matchAll(pattern)) {
+    const body = match[1] ? null : latexSourceArgument(labels, match.index + match[0].length);
     found = body && !nested(match.index) ? body.value.trim() : null;
   }
   return found;
 }
 
-/** How the document prints one kind of list's labels, from the class default and the preamble. */
+/** The question format in force: off, the format's text, or null when it is not proved. */
+function questionFormat(
+  labels: string,
+  nested: (index: number) => boolean,
+): { plain: string | null | false; bonus: boolean | null } {
+  let plain: string | null | false = false;
+  let bonus: boolean | null = false;
+  for (const match of labels.matchAll(QUESTION_FORMATS)) {
+    const at = match.index + match[0].length;
+    const argument = match[1]
+      ? undefined
+      : latexSourceArgument(labels, at + /^\s*/u.exec(labels.slice(at))![0].length);
+    const known = !nested(match.index) && argument !== null;
+    if (match[2]) bonus = known ? !match[1] : null;
+    else plain = !known ? null : match[1] ? false : argument!.value;
+  }
+  return { plain, bonus };
+}
+
+const presentations = new Map<string, Map<LatexExamListKind, LatexExamListPresentation>>();
+
+/**
+ * How one kind of list prints its labels where `labels` stands: the class default, changed by
+ * the preamble's and the body's label changes read in order (`LatexExamSettings.labels`). What
+ * Visual cannot follow prints no label.
+ */
+export function latexExamListLabels(
+  kind: LatexExamListKind,
+  labels: string | null,
+): LatexExamListPresentation {
+  if (labels === null) return { kind, style: null, prefix: "", suffix: "" };
+  let known = presentations.get(labels);
+  if (!known) {
+    if (presentations.size >= 32) presentations.delete(presentations.keys().next().value!);
+    known = new Map();
+    presentations.set(labels, known);
+  }
+  let read = known.get(kind);
+  if (!read) {
+    read = presentation(kind, labels, latexExamNested(labels));
+    if (CHOICE_EMPHASIS.test(labels)) read = { ...read, emphasis: false };
+    known.set(kind, read);
+  }
+  return read;
+}
+
+/** How the document prints one kind of list's labels, from the class default and its changes. */
 function presentation(
   kind: LatexExamListKind,
-  preamble: string,
+  labels: string,
   nested: (index: number) => boolean,
 ): LatexExamListPresentation {
   const rule = RULES[kind];
   const none = { kind, style: null, prefix: "", suffix: "" };
-  if (kind === "questions" && QUESTION_FORMATS.test(preamble))
-    return /\\thequestiontitle(?![A-Za-z@])/u.test(preamble) ? { ...none, titles: true } : none;
+  if (kind === "questions") {
+    const format = questionFormat(labels, nested);
+    if (format.plain === null || format.bonus !== false) return none;
+    if (format.plain !== false)
+      return /\\thequestiontitle(?![A-Za-z@])/u.test(format.plain)
+        ? { ...none, titles: true }
+        : none;
+  }
   // A list runs its hook as it starts; one that does more than set lengths may renumber it.
-  const hook = definition(preamble, HOOKS[kind], nested);
+  const hook = definition(labels, HOOKS[kind], nested);
   if (
     hook === null ||
     (hook !== undefined &&
@@ -219,15 +280,20 @@ function presentation(
       ))
   )
     return none;
-  const label = definition(preamble, rule.label, nested);
+  const label = definition(labels, rule.label, nested);
   if (!rule.counter) {
-    // A redefined checkbox symbol is read only when it is the class's own.
-    return label === undefined && !/\\checkboxchar(?![A-Za-z@])/u.test(preamble)
-      ? { kind, style: rule.style, prefix: "", suffix: "" }
+    // The checkbox prints the symbol `\checkboxchar` last set, read when it is plain text.
+    if (label !== undefined) return none;
+    const set = [...labels.matchAll(/\\checkboxchar(?![A-Za-z@])/gu)].at(-1);
+    if (!set) return { kind, style: rule.style, prefix: "", suffix: "" };
+    const at = set.index + set[0].length;
+    const symbol = latexSourceArgument(labels, at + /^\s*/u.exec(labels.slice(at))![0].length);
+    return symbol && !nested(set.index) && /^[^\\{}$%#&^_~]+$/u.test(symbol.value.trim())
+      ? { kind, style: rule.style, prefix: "", suffix: "", symbol: symbol.value.trim() }
       : none;
   }
   let style = rule.style;
-  const counter = definition(preamble, `the${rule.counter}`, nested);
+  const counter = definition(labels, `the${rule.counter}`, nested);
   if (counter !== undefined) {
     const read =
       counter === null
@@ -246,6 +312,30 @@ function presentation(
           "u",
         ).exec(label);
   return parts ? { kind, style, prefix: parts[1]!, suffix: parts[2]! } : none;
+}
+
+/**
+ * A preamble as it runs: a local class's option code stands where the option is declared when
+ * the document passes the option, and is not run otherwise; code for the start of the document
+ * runs after the rest of the preamble.
+ */
+function preambleAsRun(masked: string, passed: readonly string[]): string {
+  let text = "";
+  let at = 0;
+  let atBegin = "";
+  const nested = latexExamNested(masked);
+  for (const code of masked.matchAll(
+    /\\(?:DeclareOption\s*\{\s*([^{}\s]+)\s*\}|AtBeginDocument)\s*(?=\{)/gu,
+  )) {
+    if (code.index < at || nested(code.index)) continue;
+    const body = latexSourceArgument(masked, code.index + code[0].length);
+    if (!body) continue;
+    text += masked.slice(at, code.index);
+    if (code[1] === undefined) atBegin += `${body.value}\n`;
+    else text += `\\DeclareOption{${code[1]}}{}${passed.includes(code[1]) ? body.value : ""}`;
+    at = body.end;
+  }
+  return `${text}${masked.slice(at)}\n${atBegin}`;
 }
 
 /**
@@ -277,7 +367,9 @@ function classAnswers(masked: string, classLine: RegExpExecArray | null): boolea
     );
     const elsewhere = /\\DeclareOption\s*\*/u.test(masked);
     for (const option of listed(classLine[1])) {
-      if (declared.has(option) || elsewhere) return null;
+      // An option the class declares runs its code, read with the preamble.
+      if (declared.has(option)) continue;
+      if (elsewhere) return null;
       if (forwarded) given.push(option);
     }
   }
@@ -291,8 +383,10 @@ function classAnswers(masked: string, classLine: RegExpExecArray | null): boolea
  * exams whose file Visual cannot read keeps the lists but shows no label or points it would guess.
  */
 export function latexExamSetup(preamble: string): LatexExamSetup | null {
-  const masked = maskLatexSource(preamble, { literals: true });
-  const classLine = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{\s*([^{}]*?)\s*\}/u.exec(masked);
+  const written = maskLatexSource(preamble, { literals: true });
+  const classLine = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{\s*([^{}]*?)\s*\}/u.exec(written);
+  const passed = (classLine?.[1] ?? "").split(",").map((option) => option.trim());
+  const masked = preambleAsRun(written, classLine && classLine[2] !== "exam" ? passed : []);
   const loads = /\\LoadClass\s*(?:\[[^\]]*\])?\s*\{\s*exam\s*\}/u.test(masked);
   const unread =
     !!classLine &&
@@ -303,35 +397,35 @@ export function latexExamSetup(preamble: string): LatexExamSetup | null {
   if (classLine && classLine[2] !== "exam" && !loads && !unread) return null;
   // A document that defines the lists itself is not the class's.
   if (/\\(?:new|renew)environment\s*\*?\s*\{\s*questions\s*\}/u.test(masked)) return null;
-  const settings = latexExamSettingsAfter(
-    masked,
-    {
-      answers: unread ? null : classAnswers(masked, classLine),
-      pointsAsWritten: false,
-      labelsKnown: true,
-      answerMacros: [],
-    },
-    preamble,
-  );
+  const settings = latexExamSettingsAfter(masked, {
+    answers: unread ? null : classAnswers(masked, classLine),
+    pointsAsWritten: false,
+    labels: "",
+    answerMacros: [],
+  });
   const answers = settings.answers;
-  const nested = latexExamNested(masked, 0, preamble);
+  // A class Visual cannot read prints labels Visual does not know.
+  const labels = unread ? null : settings.labels;
   const lists = Object.fromEntries(
-    (Object.keys(RULES) as LatexExamListKind[]).map((kind) => [
-      kind,
-      {
-        ...(unread
-          ? { kind, style: null, prefix: "", suffix: "" }
-          : presentation(kind, masked, nested)),
-        ...(answers ? { answers: true as const } : {}),
-        ...(CHOICE_EMPHASIS.test(masked) ? { emphasis: false as const } : {}),
-      },
-    ]),
+    (Object.keys(RULES) as LatexExamListKind[]).map((kind) => {
+      const read = latexExamListLabels(kind, labels);
+      return [
+        kind,
+        {
+          ...read,
+          ...(answers ? { answers: true as const } : {}),
+          ...(read.emphasis === false ? { emphasis: false as const } : {}),
+        },
+      ];
+    }),
   ) as Record<LatexExamListKind, LatexExamListPresentation>;
   return {
     lists,
     defaultPoints: !unread && !settings.pointsAsWritten,
     answers,
     answerMacros: settings.answerMacros,
+    labels,
+    flags: settings.flags ?? {},
   };
 }
 
@@ -556,9 +650,47 @@ export function latexExamListAttributes(value: unknown): Record<string, string> 
     ...(typeof list.style === "string"
       ? {
           "data-latex-exam-label": list.style,
-          style: `--scient-latex-list-prefix: ${JSON.stringify(list.prefix ?? "")}; --scient-latex-list-suffix: ${JSON.stringify(list.suffix ?? "")}`,
+          style: labelStyle(list),
         }
       : {}),
+  };
+}
+
+function labelStyle(list: Partial<LatexExamListPresentation>): string {
+  return [
+    `--scient-latex-list-prefix: ${JSON.stringify(list.prefix ?? "")}`,
+    `--scient-latex-list-suffix: ${JSON.stringify(list.suffix ?? "")}`,
+    // The checkbox prints its own symbol, or the class's circle.
+    ...(list.style === "checkbox"
+      ? [`--scient-latex-exam-symbol: ${JSON.stringify(`${list.symbol ?? "\u25EF"}  `)}`]
+      : []),
+  ].join("; ");
+}
+
+/**
+ * HTML attributes for an item whose opener stands where another label or answer setting holds
+ * than where its list opens: the label it prints, or none, and whether its answer is marked.
+ */
+export function latexExamHereAttributes(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  const here = value as {
+    labels?: Partial<LatexExamListPresentation>;
+    answers?: boolean | null;
+  };
+  const labels = here.labels;
+  return {
+    ...(labels
+      ? {
+          "data-latex-exam-item-label": typeof labels.style === "string" ? labels.style : "none",
+          ...(labels.titles ? { "data-latex-exam-item-titles": "" } : {}),
+          ...(typeof labels.style === "string" ? { style: labelStyle(labels) } : {}),
+        }
+      : {}),
+    ...(here.answers === undefined
+      ? {}
+      : {
+          "data-latex-exam-item-answers": here.answers === null ? "unknown" : String(here.answers),
+        }),
   };
 }
 

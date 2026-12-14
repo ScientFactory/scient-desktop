@@ -430,15 +430,59 @@ it.each([
   expect((await drawn(editor, "Two")).weight).not.toBe("700");
 });
 
-it("withholds labels after a question format changes between two questions", async () => {
+// What Chromium computes for the class's question label, `1.`.
+const DECIMAL = '"" counter(list-item) ". "';
+
+it("draws each question's label from the format that holds at its opener", async () => {
   await using stack = new AsyncDisposableStack();
   const editor = await mount(
     stack,
     exam(
-      "\\question Alpha\n\n\\qformat{\\thequestiontitle\\hfill}\n\n\\titledquestion{Proof} Gamma",
+      "\\question Alpha\n\n\\qformat{\\thequestiontitle\\hfill}\n\n\\titledquestion{Proof} Gamma\n\\end{questions}\n\\begin{questions}\n\\titledquestion{Lemma} Delta\n\n\\noqformat\n\n\\titledquestion{Claim} Epsilon",
     ),
   );
-  expect((await drawn(editor, "Gamma")).marker).toBe('""');
+  expect((await drawn(editor, "Alpha")).marker).toBe(DECIMAL);
+  // The format is global: it holds into the next list, until the reset.
+  expect((await drawn(editor, "Gamma")).marker).toBe('"Proof "');
+  expect((await drawn(editor, "Delta")).marker).toBe('"Lemma "');
+  expect((await drawn(editor, "Epsilon")).marker).toBe(DECIMAL);
+});
+
+it("marks a correct choice by the answer setting at its own opener", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    examWith(
+      "\\printanswers\n",
+      "\\question Pick\n\\begin{choices}\n\\CorrectChoice One\n\n\\noprintanswers\n\n\\CorrectChoice Two\n\\end{choices}",
+    ),
+  );
+  expect((await drawn(editor, "One")).weight).toBe("700");
+  expect((await drawn(editor, "Two")).weight).not.toBe("700");
+});
+
+it("numbers the questions after a call that only sets math", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    examWith(
+      "\\newcommand{\\X}{\\mathbf{X}}\n\\newcommand{\\XX}{\\X\\X}\n",
+      "\\question Alpha $\\XX$\n\\question Gamma",
+    ),
+  );
+  expect((await drawn(editor, "Gamma")).marker).toBe(DECIMAL);
+});
+
+it.each([
+  ["", "400"],
+  ["\\blanktrue\n", "700"],
+])("reads a declared flag's test as the flag (%s)", async (set, weight) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    `\\documentclass{exam}\n\\newif\\ifblank\n\\begin{document}\n${set}\\ifblank{}\\printanswers\\fi\n\\begin{questions}\\question Pick.\\begin{choices}\\CorrectChoice Yes\\choice No\\end{choices}\\end{questions}\n\\end{document}\n`,
+  );
+  expect((await drawn(editor, "Yes")).weight).toBe(weight);
 });
 
 it("draws exam labels and withheld numbers inside a question, not enumerate levels", async () => {

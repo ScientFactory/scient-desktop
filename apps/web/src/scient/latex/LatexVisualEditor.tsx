@@ -428,6 +428,7 @@ import {
   latexExamItemAttributes,
   latexExamItemFromElement,
   latexExamListAttributes,
+  latexExamHereAttributes,
 } from "./latexExamLists";
 import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
@@ -657,6 +658,20 @@ const LatexSourceAttributes = Extension.create({
             keepOnSplit: false,
             renderHTML: (attributes: Record<string, unknown>) =>
               latexCounterStepAttributes(attributes.latexCounterStep),
+          },
+          // Labels and answers that hold at this item's opener but not where its list opens,
+          // and numbers not proved from this item on.
+          latexExamHere: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexExamHereAttributes(attributes.latexExamHere),
+          },
+          latexItemNumbers: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              attributes.latexItemNumbers ? { "data-latex-item-numbers": "unknown" } : {},
           },
         },
       },

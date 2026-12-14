@@ -6,6 +6,7 @@ import {
   type LatexExamListPresentation,
   type LatexExamSetup,
   latexExamItemOpening,
+  latexExamListLabels,
 } from "./latexExamLists";
 import { maskLatexSource } from "./latexSourceSyntax";
 
@@ -24,50 +25,58 @@ function holdsBlocks(node: JSONContent): boolean {
   );
 }
 
+/** What a list of `kind` draws where `at` holds: its labels, and whether answers print. */
+function shown(
+  kind: LatexExamListKind,
+  at: LatexExamSettings,
+): { labels: LatexExamListPresentation; answers: boolean | null } {
+  // Inside a conditional opened earlier, what prints is not proved.
+  return (at.openConditionals ?? 0) > 0
+    ? { labels: { kind, style: null, prefix: "", suffix: "" }, answers: null }
+    : { labels: latexExamListLabels(kind, at.labels), answers: at.answers };
+}
+
 /**
- * The document's blocks with each exam solution, choice list and points drawn the way the
- * settings in force where it stands say: a setting in the body holds for what follows it, to
- * the end of the environment it stands in. What an unproved setting would change is left out:
- * a solution is not muted, a correct choice not marked, points stay as written and labels go.
+ * The blocks with each exam solution, list, item and points drawn by the settings in force where
+ * it stands, read in source order. What an unproved setting would change is left out: no solution
+ * muted, no choice marked, points as written, no labels. `own` is the document's own text, which
+ * says which names are conditionals.
  */
 export function latexExamBodySettings<Block extends { readonly node: JSONContent }>(
   blocks: readonly Block[],
   exam: LatexExamSetup,
+  own: () => string,
 ): Block[] {
   let state: LatexExamSettings = {
     answers: exam.answers,
     pointsAsWritten: !exam.defaultPoints,
-    labelsKnown: true,
+    labels: exam.labels,
     answerMacros: exam.answerMacros,
+    flags: exam.flags,
   };
   const visit = (node: JSONContent, kind: LatexExamListKind | null): JSONContent => {
     if (!holdsBlocks(node)) {
       const source = leafSource(node);
       if (source)
-        state = latexExamSettingsAfter(maskLatexSource(source, { literals: true }), state, source);
+        state = latexExamSettingsAfter(maskLatexSource(source, { literals: true }), state, own);
       return node;
     }
     let next = node;
     const list = node.attrs?.latexExamList as LatexExamListPresentation | undefined;
-    // Inside a conditional opened earlier, what prints is not proved.
-    const unsure = (state.openConditionals ?? 0) > 0;
-    const listAt = (at: LatexExamSettings, labelsKnown: boolean) => {
-      const { answers: _answers, ...rest } = list!;
-      return withAttribute(next, "latexExamList", {
-        ...(labelsKnown
-          ? rest
-          : { ...rest, style: null, prefix: "", suffix: "", emphasis: false, titles: undefined }),
-        ...(at.answers === true ? { answers: true } : {}),
+    // The list draws what holds where it opens; an item after a change draws what holds at
+    // its own opener, as the class reads it there.
+    const opened = list ? shown(list.kind, state) : null;
+    if (list && opened)
+      next = withAttribute(next, "latexExamList", {
+        ...opened.labels,
+        ...(opened.answers === true ? { answers: true } : {}),
       });
-    };
-    if (list)
-      next = listAt(unsure ? { ...state, answers: null } : state, state.labelsKnown && !unsure);
     const layout = node.attrs?.layout as { printsWithAnswers?: true; hidden?: true } | undefined;
     if (layout?.printsWithAnswers) {
       const { hidden: _hidden, ...rest } = layout;
       next = withAttribute(next, "layout", {
         ...rest,
-        ...(state.answers === false && !unsure ? { hidden: true } : {}),
+        ...(shown("questions", state).answers === false ? { hidden: true } : {}),
       });
     }
     const item = node.attrs?.latexExamItem as { points?: string } | undefined;
@@ -83,24 +92,35 @@ export function latexExamBodySettings<Block extends { readonly node: JSONContent
     // Items share their list's group; every other environment is a group of its own.
     const group = node.type !== "listItem" && node.attrs?.environment !== "sourceColumns";
     const before = state;
-    // The class reads answers and labels at each item's opener: a change between two openers
-    // of one list leaves what the list draws for them unproved, so it is withheld.
-    let answersChanged = false;
-    let labelsChanged = false;
-    const content = node.content!.map((child, index) => {
-      if (list && index > 0) {
-        const opened = (state.openConditionals ?? 0) !== (before.openConditionals ?? 0);
-        answersChanged ||= opened || state.answers !== before.answers;
-        labelsChanged ||= opened || state.labelsKnown !== before.labelsKnown;
+    const content = node.content!.map((child) => {
+      if (list && opened && child.type === "listItem") {
+        const here = shown(list.kind, state);
+        const labels = JSON.stringify(here.labels) !== JSON.stringify(opened.labels);
+        if (labels || here.answers !== opened.answers)
+          child = withAttribute(child, "latexExamHere", {
+            ...(labels ? { labels: here.labels } : {}),
+            ...(here.answers !== opened.answers ? { answers: here.answers } : {}),
+          });
       }
       return visit(child, list?.kind ?? kind);
     });
-    if (answersChanged || labelsChanged)
-      next = listAt(
-        answersChanged || unsure ? { ...before, answers: null } : before,
-        !labelsChanged && before.labelsKnown && !unsure,
-      );
-    if (group) state = { ...before, answerMacros: state.answerMacros };
+    if (group) {
+      // A question format is global: it holds past the end of the group it stands in.
+      const globals = (state.globals ?? "").slice((before.globals ?? "").length);
+      state = {
+        ...before,
+        answerMacros: state.answerMacros,
+        labels: before.labels === null ? null : before.labels + globals,
+        globals: state.globals ?? "",
+        // A flag's local value ends with the group; one left unknown stays unknown.
+        flags: Object.fromEntries(
+          Object.entries(state.flags ?? {}).map(([name, value]) => [
+            name,
+            value === null ? null : (before.flags?.[name] ?? null),
+          ]),
+        ),
+      };
+    }
     return content.some((child, index) => child !== node.content![index])
       ? { ...next, content }
       : next;

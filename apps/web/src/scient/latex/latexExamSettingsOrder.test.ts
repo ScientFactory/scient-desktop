@@ -1,0 +1,265 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
+import { visualProjectContext } from "./latexProjectContext";
+
+/**
+ * Exam settings and calls read once, in source order: each holds from where it stands. Every
+ * case puts one setting in one place and reads what the items before and after it draw, and
+ * what a later list draws.
+ */
+
+type Place = "preamble" | "before" | "between" | "group" | "passed" | "unpassed";
+
+const PLACES: readonly Place[] = ["preamble", "before", "between", "group", "passed", "unpassed"];
+
+/** Two lists of two items; `setting` stands at `place`. */
+function document(
+  place: Place,
+  setting: string,
+  items: readonly [string, string],
+  next: string,
+  kind: string,
+) {
+  const list = (first: string, second: string, between = "") =>
+    `\\begin{${kind}}\n${first}\n${between}${second}\n\\end{${kind}}`;
+  const body = [
+    place === "before" ? `${setting}\n` : "",
+    kind === "questions"
+      ? list(
+          ...items,
+          place === "between"
+            ? `\n${setting}\n\n`
+            : place === "group"
+              ? `\nText {${setting}} more.\n\n`
+              : "",
+        )
+      : `\\begin{questions}\n\\question Pick\n${list(...items, place === "between" ? `\n${setting}\n\n` : place === "group" ? `\nText {${setting}} more.\n\n` : "")}\n\\end{questions}`,
+    "",
+    kind === "questions"
+      ? list(next, next.replace(/One|Three/u, "Four"))
+      : `\\begin{questions}\n\\question Again\n${list(next, next)}\n\\end{questions}`,
+  ].join("\n");
+  const option = place === "passed" || place === "unpassed";
+  const main = `\\documentclass${place === "passed" ? "[labels]" : ""}{${option ? "local" : "exam"}}\n${place === "preamble" ? `${setting}\n` : ""}\\begin{document}\n${body}\n\\end{document}\n`;
+  if (!option) return projectLatexVisualDocument(main).content;
+  const files = new Map<string, VisualProjectFile>(
+    Object.entries({
+      "main.tex": main,
+      "local.cls": `\\DeclareOption{labels}{\\AtBeginDocument{${setting}}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n`,
+    }).map(([path, contents]) => [path, { contents, revision: path, truncated: false }]),
+  );
+  const absent = { has: (path: string) => !files.has(path) };
+  const assembled = assembleVisualProject("main.tex", files, { absent });
+  const context = visualProjectContext("main.tex", assembled, files, { absent });
+  return projectLatexVisualDocument(assembled.source, 0, context.setupSource).content;
+}
+
+/** The lists of `kind` and, for each item, what it draws: its label and whether it is marked. */
+function drawn(content: JSONContent, kind: string): string[] {
+  const found: string[] = [];
+  const walk = (node: JSONContent) => {
+    const list = node.attrs?.latexExamList;
+    if (list?.kind === kind)
+      for (const item of node.content ?? []) {
+        const here = item.attrs?.latexExamHere ?? {};
+        const labels = here.labels ?? list;
+        const marked = "answers" in here ? here.answers === true : list.answers === true;
+        const label =
+          item.attrs?.latexItemNumbers || node.attrs?.latexListNumbers
+            ? "withheld"
+            : labels.titles && item.attrs?.latexExamItem?.title
+              ? `title ${item.attrs.latexExamItem.title}`
+              : labels.style === null
+                ? "none"
+                : `${labels.prefix}${labels.symbol ?? labels.style}${labels.suffix}`;
+        found.push(kind === "choices" ? (marked ? "bold" : "plain") : label);
+      }
+    for (const child of node.content ?? []) walk(child);
+  };
+  walk(content);
+  return found;
+}
+
+describe("exam settings read in source order", () => {
+  const questions = ["\\titledquestion{One} Alpha", "\\titledquestion{Two} Beta"] as const;
+  it.each([
+    // A question format is global: past its group and into the next list.
+    ["\\qformat{\\thequestiontitle\\hfill}", "decimal.", "title", true],
+    // A label definition ends with its group, so with the list it stands in.
+    ["\\renewcommand{\\questionlabel}{Q\\thequestion}", "decimal.", "Qdecimal", false],
+  ] as const)("%s", (setting, plain, set, global) => {
+    // [setting, the class default, what the setting draws, whether it outlives its group]
+    const titled = (label: string, name: string) => (label === "title" ? `title ${name}` : label);
+    const expected: Record<Place, string[]> = {
+      preamble: [titled(set, "One"), titled(set, "Two"), titled(set, "Three"), titled(set, "Four")],
+      before: [titled(set, "One"), titled(set, "Two"), titled(set, "Three"), titled(set, "Four")],
+      between: [
+        plain,
+        titled(set, "Two"),
+        ...(global ? [titled(set, "Three"), titled(set, "Four")] : [plain, plain]),
+      ],
+      group: global
+        ? [plain, titled(set, "Two"), titled(set, "Three"), titled(set, "Four")]
+        : [plain, plain, plain, plain],
+      passed: [titled(set, "One"), titled(set, "Two"), titled(set, "Three"), titled(set, "Four")],
+      unpassed: [plain, plain, plain, plain],
+    };
+    for (const place of PLACES)
+      expect(
+        drawn(
+          document(place, setting, questions, "\\titledquestion{Three} Gamma", "questions"),
+          "questions",
+        ),
+        place,
+      ).toEqual(expected[place]);
+  });
+
+  it("returns to the default from where a reset stands", () => {
+    const content = projectLatexVisualDocument(
+      "\\documentclass{exam}\n\\qformat{\\thequestiontitle\\hfill}\n\\begin{document}\n\\begin{questions}\n\\titledquestion{One} Alpha\n\n\\noqformat\n\n\\titledquestion{Two} Beta\n\\end{questions}\n\\begin{questions}\n\\titledquestion{Three} Gamma\n\\end{questions}\n\\end{document}\n",
+    ).content;
+    expect(drawn(content, "questions")).toEqual(["title One", "decimal.", "decimal."]);
+  });
+
+  it.each(PLACES)("marks a checkbox with the symbol set %s", (place) => {
+    const shown = drawn(
+      document(
+        place,
+        "\\checkboxchar{X}",
+        ["\\choice One", "\\choice Two"],
+        "\\choice Three",
+        "checkboxes",
+      ),
+      "checkboxes",
+    );
+    const [symbol, circle] = ["X", "checkbox"];
+    expect(shown).toEqual(
+      {
+        preamble: [symbol, symbol, symbol, symbol],
+        before: [symbol, symbol, symbol, symbol],
+        between: [circle, symbol, circle, circle],
+        group: [circle, circle, circle, circle],
+        passed: [symbol, symbol, symbol, symbol],
+        unpassed: [circle, circle, circle, circle],
+      }[place],
+    );
+  });
+
+  it.each(["preamble", "before", "between", "group"] as const)(
+    "marks correct choices from where answers stop printing (%s)",
+    (place) => {
+      expect(drawn(withAnswers(place), "choices"), place).toEqual(
+        {
+          preamble: ["plain", "plain", "plain", "plain"],
+          before: ["plain", "plain", "plain", "plain"],
+          between: ["bold", "plain", "bold", "bold"],
+          group: ["bold", "bold", "bold", "bold"],
+        }[place],
+      );
+    },
+  );
+
+  it("withholds numbers only from a call that may step the counter", () => {
+    const numbers = (preamble: string, call: string) =>
+      drawn(
+        projectLatexVisualDocument(
+          `\\documentclass{exam}\n${preamble}\\begin{document}\n\\begin{questions}\n\\question Alpha\n\\question Beta ${call}\n\\question Gamma\n\\end{questions}\n\\end{document}\n`,
+        ).content,
+        "questions",
+      );
+    const math = "\\newcommand{\\X}{\\mathbf{X}}\n\\newcommand{\\XX}{\\X\\X}\n";
+    expect(numbers(math, "$\\XX$")).toEqual(["decimal.", "decimal.", "decimal."]);
+    const skip =
+      "\\newcommand{\\skip}{\\stepcounter{question}}\n\\newcommand{\\twice}{\\skip\\skip}\n";
+    expect(numbers(skip, "\\twice")).toEqual(["decimal.", "decimal.", "withheld"]);
+    expect(numbers(skip, "{\\twice}")).toEqual(["decimal.", "decimal.", "withheld"]);
+    // A cycle, or a definition Visual does not read, is not proved inert.
+    expect(numbers("\\newcommand{\\a}{\\b}\n\\newcommand{\\b}{\\a}\n", "$\\a$")).toEqual([
+      "decimal.",
+      "decimal.",
+      "withheld",
+    ]);
+    expect(numbers("\\DeclareMathOperator{\\var}{Var}\n", "$\\var$")).toEqual([
+      "decimal.",
+      "decimal.",
+      "decimal.",
+    ]);
+  });
+});
+
+describe("a flag the document declares", () => {
+  /** One choice list after `before`; with `cls`, the class is a local one holding `cls`. */
+  const exam = (preamble: string, before: string, cls?: string) => {
+    const main = `\\documentclass{${cls === undefined ? "exam" : "local"}}\n${preamble}\\begin{document}\n${before}\\begin{questions}\\question Pick.\\begin{choices}\\CorrectChoice Yes\\choice No\\end{choices}\\end{questions}\n\\end{document}\n`;
+    if (cls === undefined) return projectLatexVisualDocument(main).content;
+    const all = new Map<string, VisualProjectFile>(
+      Object.entries({ "main.tex": main, "local.cls": cls }).map(([path, contents]) => [
+        path,
+        { contents, revision: path, truncated: false },
+      ]),
+    );
+    const absent = { has: (path: string) => !all.has(path) };
+    const assembled = assembleVisualProject("main.tex", all, { absent });
+    const context = visualProjectContext("main.tex", assembled, all, { absent });
+    return projectLatexVisualDocument(assembled.source, 0, context.setupSource).content;
+  };
+  /** Whether the choice list marks its correct choice, then any item's own settings. */
+  const answers = (content: JSONContent) => {
+    const found: unknown[] = [];
+    const walk = (node: JSONContent) => {
+      const list = node.attrs?.latexExamList;
+      if (list?.kind === "choices") {
+        found.push(list.answers ?? false);
+        for (const item of node.content ?? [])
+          if (item.attrs?.latexExamHere) found.push(item.attrs.latexExamHere);
+      }
+      for (const child of node.content ?? []) walk(child);
+    };
+    walk(content);
+    return found;
+  };
+
+  it.each(["blank", "bool", "toggle", "draft"])(
+    "reads \\if%s{} as the flag's test: false until set",
+    (flag) => {
+      const declared = `\\newif\\if${flag}\n`;
+      const test = `\\if${flag}{}\\printanswers\\fi\n`;
+      expect(answers(exam(declared, test))).toEqual([false]);
+      // Set by a plain statement before the list, the switch runs.
+      expect(answers(exam(declared, `\\${flag}true\n${test}`))).toEqual([true]);
+      // Set where TeX may not run it, the switch is not proved: nothing is marked.
+      const maybe = `\\ifodd\\value{page}\\${flag}true\\fi\n${test}`;
+      expect(answers(exam(declared, maybe))).toEqual([false]);
+      // Set in a definition, it holds wherever that is used.
+      const later = `\\newcommand{\\on}{\\${flag}true}\n`;
+      expect(answers(exam(declared + later, `\\on\n${test}`))).toEqual([false]);
+    },
+  );
+
+  it("reads a flag a local class declares", () => {
+    const cls = "\\LoadClass{exam}\n\\newif\\ifblank\n";
+    expect(answers(exam("", "\\ifblank{}\\printanswers\\fi\n", cls))).toEqual([false]);
+    expect(answers(exam("", "\\blanktrue\n\\ifblank{}\\printanswers\\fi\n", cls))).toEqual([true]);
+  });
+});
+
+/** The same lists with answers printing from the class option. */
+function withAnswers(place: "preamble" | "before" | "between" | "group"): JSONContent {
+  const source = projectSourceWithAnswers(place);
+  return projectLatexVisualDocument(source).content;
+}
+
+function projectSourceWithAnswers(place: "preamble" | "before" | "between" | "group"): string {
+  const list = (between = "") =>
+    `\\begin{questions}\n\\question Pick\n\\begin{choices}\n\\CorrectChoice One\n${between}\\CorrectChoice Two\n\\end{choices}\n\\end{questions}`;
+  const setting = "\\noprintanswers";
+  const between =
+    place === "between"
+      ? `\n${setting}\n\n`
+      : place === "group"
+        ? `\nText {${setting}} more.\n\n`
+        : "";
+  return `\\documentclass[answers]{exam}\n${place === "preamble" ? `${setting}\n` : ""}\\begin{document}\n${place === "before" ? `${setting}\n` : ""}${list(between)}\n\n\\begin{questions}\n\\question Again\n\\begin{choices}\n\\CorrectChoice Three\n\\CorrectChoice Three\n\\end{choices}\n\\end{questions}\n\\end{document}\n`;
+}

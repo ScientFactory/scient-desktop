@@ -177,7 +177,13 @@ xifthen (`\ifthenelse`, `\ifdef`, `\ifbool`, …; the list is `ARGUMENT_TESTS`)
 followed by a brace group: it reads its branches as arguments and no `\fi` closes
 it. One the project's own text (every file it has) declares with `\newif`, defines
 or lets is a condition again; a local package doing so leaves a `\newif` or
-`\let` of the name in the setup, so readers of the setup see it. A literal `\iffalse` branch is
+`\let` of the name in the setup, so readers of the setup see it. The exam
+settings scan and the list reader take the document's own text (setup preamble
+and body) from one source built once per projection. The exam scan follows a
+`\newif` flag's value in source order: false from its declaration, then each plain
+`\footrue` or `\foofalse` where TeX certainly runs it; a test of a known flag runs
+one branch and skips the other. A flag set in a definition, a condition, a group or
+globally is unknown from there on. A literal `\iffalse` branch is
 skipped and a literal `\iftrue` branch read; any other condition leaves its
 includes in place. The file of an include kept in place (a group, a box, an
 argument, a condition, several candidates) is assembled on its
@@ -688,7 +694,15 @@ identity: a reorder, a copy and a paste carry it, and a level change (Tab,
 Shift-Tab) replaces only its command. A local class gives exam the options it
 names or passes on; one it handles itself, and a label, counter or list hook
 it changes in a way Visual cannot read, leave that presentation out rather
-than fall back to the default.
+than fall back to the default. A passed option's declarations, and those in
+`\AtBeginDocument`, are read; an option the document does not pass changes
+nothing. Label and format settings (`latexExamSettings.ts`) are read once, in
+source order, each holding from where it stands: `\qformat` and `\gdef` past their
+group, other definitions and `\checkboxchar` to its end, and `\noqformat` or
+`\noprintanswers` back to the default. An item whose opener stands where other
+settings hold than where its list opens carries `latexExamHere` (its labels and
+answers); a change Visual cannot read makes only what it affects unknown, from
+its place on. Hooks that set only lengths, glue or penalties pass through.
 Each list numbers from 1 on the CSS `list-item` counter, questions included, as
 the class restarts its counters in each environment. An item opening with a
 formula or box gets an empty first line that writes nothing. Item bytes are
@@ -711,7 +725,12 @@ an item's body, nested lists included. The next numbered item gets
 `latexCounterStep`, an inline `counter-set` or `counter-increment`;
 `\item[label]` passes the change on. A deeper level's counter changes nothing:
 TeX resets it when that list opens. A value that is not a plain integer leaves
-the list's numbers out (`latexListNumbers: "unknown"`), never guessed. Steps are
+the list's numbers out (`latexListNumbers: "unknown"`), never guessed; one in an
+item, or a call of the document's own command whose replacement text (followed
+through its own definitions, to a depth bound) may step or set a counter, change a
+label or open a condition, withholds the numbers from the next item on
+(`latexItemNumbers: "unknown"`) until a readable `\setcounter`. A call that only
+sets math or text numbers as before. Steps are
 presentation and take no part in node signatures. A list with steps is not
 converted.
 

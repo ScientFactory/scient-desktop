@@ -11,6 +11,7 @@ import {
   latexClassCommand,
   latexDocumentOwnNames,
   latexOpensConditional,
+  latexOwnCommandMayChangeState,
 } from "./latexDocumentOwnCommands";
 import {
   latexClassColumns,
@@ -1671,21 +1672,32 @@ function documentDefines(name: string, setup: LatexVisualSetup | undefined): boo
   return latexDocumentDefines(name) || (!!setup && preambleLiteralDefinitions(setup).has(name));
 }
 
+const DEFINED_NAME =
+  /\\(?:(?:renew|provide|new)command|DeclareRobustCommand|[gex]?def|let)\*?\s*\{?\s*\\[A-Za-z@]+/gu;
+
 /**
- * Whether `source` calls a command the document defines whose reading Visual cannot prove free
- * of counter changes: one it cannot read, or one that calls another of the document's own.
+ * Whether `source` calls a command the document defines that may step or set a counter, change
+ * a label or open a condition, followed through the document's own definitions.
  */
-function callsUnprovedOwnCommand(source: string, setup: LatexVisualSetup): boolean {
-  const calls = (text: string) =>
-    [...maskLatexSource(text, { literals: true }).matchAll(/\\([A-Za-z@]+)/gu)]
-      .map((call) => call[1]!)
-      .filter((name) => documentDefines(name, setup));
-  return calls(source).some((name) => {
-    const definition = latexDocumentDefines(name)
-      ? latexDocumentDefinition(name)
-      : (preambleLiteralDefinitions(setup).get(name) ?? null);
-    return !definition || calls(definition.body).length > 0;
-  });
+function callsStatefulOwnCommand(source: string, setup: LatexVisualSetup): boolean {
+  const definitionOf = (name: string) => {
+    if (!documentDefines(name, setup)) return undefined;
+    const definition =
+      latexDocumentDefinition(name) ??
+      (latexDocumentDefines(name) ? null : preambleLiteralDefinitions(setup).get(name));
+    if (definition) return definition;
+    // A math operator only prints its name.
+    const operator = new RegExp(
+      `\\\\DeclareMathOperator\\*?\\s*\\{?\\s*\\\\${name}(?![A-Za-z@])`,
+      "u",
+    );
+    return operator.test(setup.math.packages.preamble) ? { body: "" } : null;
+  };
+  // Naming a command in a definition does not run it.
+  const calls = maskLatexSource(source, { literals: true }).replace(DEFINED_NAME, "");
+  return [...calls.matchAll(/\\([A-Za-z@]+)/gu)].some((call) =>
+    latexOwnCommandMayChangeState(call[1]!, definitionOf),
+  );
 }
 
 // Commands a reader other than `parseInline` knows by name: sectioning, floats, lists,
@@ -2234,7 +2246,7 @@ function parseList(
   // not proved.
   let conditionals = 0;
   const hidden: number[] = [];
-  const ownText = () => `${setup.math.packages.preamble}\n${source}`;
+  const own = ownText(setup, source);
   for (let cursor = 0; cursor < body.length; cursor++) {
     const word =
       scan[cursor] === "\\" ? /^\\([A-Za-z@]+)/u.exec(scan.slice(cursor, cursor + 96)) : null;
@@ -2242,7 +2254,7 @@ function parseList(
       word &&
       (word[1] === "fi" ||
         word[1] === "newif" ||
-        latexOpensConditional(word[1]!, body, cursor + word[0].length, ownText))
+        latexOpensConditional(word[1]!, body, cursor + word[0].length, own))
     ) {
       cursor += word[0].length - 1;
       if (word[1] === "fi") conditionals = Math.max(0, conditionals - 1);
@@ -2302,12 +2314,14 @@ function parseList(
       ? { name: latexEnumerateCounter() ?? "", css: "list-item" }
       : null;
   const leading =
-    hidden[0]! < matches[0]!.index || (counter && callsUnprovedOwnCommand(lead, setup))
+    hidden[0]! < matches[0]!.index || (counter && callsStatefulOwnCommand(lead, setup))
       ? "unknown"
       : counter?.name
         ? latexCounterChange(lead, counter.name)
         : null;
-  let numbersKnown = leading !== "unknown";
+  // Numbers are withheld from where an unread change stands, until a readable `\setcounter`.
+  const leadKnown = leading !== "unknown";
+  let numbersKnown = leadKnown;
   let carried = leading === "unknown" ? null : leading;
   const items: JSONContent[] = [];
   const itemRanges: LatexListItemSource[] = [];
@@ -2350,18 +2364,25 @@ function parseList(
     if (step) carried = null;
     const own =
       hidden.some((at) => at >= start && at < end) ||
-      (counter && callsUnprovedOwnCommand(item, setup))
+      (counter && callsStatefulOwnCommand(item, setup))
         ? "unknown"
         : counter?.name
           ? latexCounterChange(item, counter.name)
           : null;
-    if (own === "unknown") numbersKnown = false;
-    else carried = latexCounterChangeThen(carried, own);
+    const withheld = leadKnown && !numbersKnown && label === null;
+    if (own === "unknown") {
+      numbersKnown = false;
+      carried = null;
+    } else {
+      carried = latexCounterChangeThen(carried, own);
+      if (carried?.set !== null && carried?.set !== undefined) numbersKnown = true;
+    }
     items.push({
       type: "listItem",
       attrs: {
         ...(examItem ? { latexExamItem: examItem } : {}),
         ...(step ? { latexCounterStep: step } : {}),
+        ...(withheld ? { latexItemNumbers: "unknown" } : {}),
         sourceMeta: {
           from: range.from,
           // The item's authored bytes (marker, body, comments, line end) travel
@@ -2389,7 +2410,7 @@ function parseList(
       ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
       // A counter value Visual cannot read leaves the list's numbers out, and so does resuming a
       // list Visual does not read here: its start is not proved.
-      ...(!numbersKnown
+      ...(!leadKnown
         ? { latexListNumbers: "unknown" }
         : options.resume
           ? { latexListNumbers: "resumed" }
@@ -7503,12 +7524,38 @@ function classifyBlock(
   );
 }
 
+// The document's own text, read once for a whole projection: its setup's preamble and its body.
+let documentOwnText: (() => string) | null = null;
+
+/** The text that says which names the document declares itself, wherever they stand. */
+function ownText(setup: LatexVisualSetup, source: string): () => string {
+  return documentOwnText ?? (() => `${setup.math.packages.preamble}\n${source}`);
+}
+
 export function projectLatexVisualDocument(
   source: string,
   depth = 0,
   root: string | LatexVisualSetup = source,
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
+  if (documentOwnText) return projectWithSettings(source, depth, root, setup);
+  let text: string | undefined;
+  const body = literalSettingsBody(source, typeof root === "string" ? root : null);
+  documentOwnText = () =>
+    (text ??= `${setup.math.packages.preamble}\n${maskLatexSource(body, { literals: true })}`);
+  try {
+    return projectWithSettings(source, depth, root, setup);
+  } finally {
+    documentOwnText = null;
+  }
+}
+
+function projectWithSettings(
+  source: string,
+  depth: number,
+  root: string | LatexVisualSetup,
+  setup: LatexVisualSetup,
+): LatexVisualDocument {
   return withLatexBeamerSetup(setup.beamer, () =>
     withDocumentDefinitions(source, setup, () =>
       withLatexLiteralSettings(
@@ -7977,7 +8024,11 @@ function projectWithSetup(
     blocks.splice(0, blocks.length, ...composed);
   }
   if (depth === 0 && setup.exam)
-    blocks.splice(0, blocks.length, ...latexExamBodySettings(blocks, setup.exam));
+    blocks.splice(
+      0,
+      blocks.length,
+      ...latexExamBodySettings(blocks, setup.exam, ownText(setup, source)),
+    );
   return {
     source,
     setup,
