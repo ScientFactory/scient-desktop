@@ -94,9 +94,8 @@ export function ProjectStartOptions(props: {
       if (picked) props.onLocation(picked);
     } catch {
       setEditing(true);
-    } finally {
-      setPicking(false);
     }
+    setPicking(false);
   };
   const apply = () => {
     if (directory.trim()) {

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { initializeScientProject, inspectScientProject } from "@scientfactory/project-init";
+import { inspectScientProject } from "@scientfactory/project-init";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -91,11 +91,41 @@ it.effect(
           if (text.includes(id))
             yield* fs.writeFileString(record, text.replace(',"guidanceVersion":2', ""));
         }
-        const old = path.join(base, "template");
-        yield* fs.makeDirectory(old);
-        yield* Effect.promise(() => initializeScientProject({ root: old, title: "WhatsApp" }));
+        // The upgrade recognizes the exact shipped v1 file, regardless of today's project starter.
         const project = path.join(root, "PROJECT.md");
-        yield* fs.copyFile(path.join(old, "PROJECT.md"), project);
+        yield* fs.writeFileString(
+          project,
+          `# WhatsApp
+
+<!--
+This is a starting point for the project's living context, not a finished specification.
+Build it gradually from the user's conversations, relevant project materials, and confirmed decisions.
+Use real, supported information; do not guess or fill sections for completeness. Leave unknowns open, and distinguish assumptions from established facts when useful.
+Keep it concise and useful. The structure is flexible: sections may be added, removed, renamed, or rearranged.
+Remove guidance comments as they are replaced by meaningful project content.
+-->
+
+## Purpose
+
+<!-- Why does this project exist? What is it trying to create, understand, or accomplish? -->
+
+## Current focus
+
+<!-- What matters most at the present stage? -->
+
+## Context
+
+<!-- Add only useful materials, references, decisions, constraints, and working assumptions. -->
+
+## Open questions
+
+<!-- What remains unresolved, uncertain, or likely to change? -->
+
+## Continuation notes
+
+<!-- Add only durable information needed to continue well. Do not turn this into a running activity log. -->
+`,
+        );
         yield* fs.writeFileString(path.join(root, "LESSONS.md"), "My lessons");
         yield* fs.remove(path.join(root, "MEMORY.md"));
         yield* home.upgrade("phone-a", unrelated.id);
