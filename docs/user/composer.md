@@ -88,7 +88,7 @@ environment's upload support and limit. On web and desktop, an environment on
 this computer, or one you reach directly over Tailscale, takes files up to
 2 GiB each. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
-the agent a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments)
+the agent a file path; only [Antigravity](./providers-antigravity.md#models-files-and-permissions)
 sends supported videos to Gemini models as video.
 
 Attaching a file makes it available to the agent; it does not guarantee that
@@ -139,7 +139,7 @@ requires an active turn that supports steering. If that shortcut sends the oppos
 action for your draft, move focus outside the composer to steer the queued message. Change
 `thread.steerQueuedMessage` in **Settings → Shortcuts** to use another shortcut. To make
 `Cmd+Enter` or `Ctrl+Enter` steer the oldest queued message when the composer is empty, add
-this rule to your [keybindings file](keybindings.md#edit-the-configuration-file):
+this rule to your [keybindings file](keybindings.md#edit-the-json-directly):
 
 ```json
 {
@@ -423,15 +423,16 @@ and use **Attach again** or remove the missing file before sending.
 
 ## Read replies aloud
 
-Choose a speech provider in **Settings → Voice → Read aloud**, then use **Read aloud**
+Choose a speech provider under **Read aloud** in **Settings → Voice & Transcription**
+on desktop or **Settings → Voice** on mobile. Use **Read aloud**
 beside a completed assistant reply. Select it again to stop playback. Leaving the
 thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
 reading. Code blocks are skipped by default.
 
 The paragraph and the word being read are highlighted, and the thread scrolls along until
 you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, OpenRouter and local
-models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB) in
-**Settings → Voice → Read aloud**. With it, your environment lines the reply's words up with the
+models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB)
+in the **Read aloud** settings. With it, your environment lines the reply's words up with the
 audio, and reading picked up at a word starts right on it rather than at its sentence. Words not
 written in the Latin alphabet are still estimated.
 
@@ -467,8 +468,9 @@ On mobile, **Background playback** allows speech to continue while the app is in
 ## Voice input on web and desktop
 
 Use the composer's microphone or `mod+shift+d` to dictate into your draft. Audio
-is transcribed on an environment you choose in **Settings → Voice**, or on the Mac
-with Apple Speech in the macOS desktop app; nothing is sent until you choose one.
+is transcribed on the selected environment. In the desktop app, configure it in
+**Settings → Voice & Transcription**. The macOS app also offers Apple Speech.
+Nothing is sent until you choose a transcription option.
 See [Voice input](./voice-input.md).
 
 ## Voice input on mobile

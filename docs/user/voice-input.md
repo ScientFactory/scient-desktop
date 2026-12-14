@@ -12,7 +12,7 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 
 ## Choose where audio goes
 
-On web and desktop, open **Settings → Voice & Transcription → Dictate with**.
+In the desktop app, open **Settings → Voice & Transcription → Dictate with**.
 **Automatic** uses a local model. You can also choose an installed speech model,
 a signed-in ChatGPT account or a configured cloud engine. ChatGPT and cloud
 engines send audio to their provider. Check the selection before you dictate.
@@ -51,7 +51,7 @@ until you choose another.
 
 ## Set up a model
 
-In **Settings → Voice → Transcription**, download a model and choose **Use model** if it
+In the desktop app, open **Settings → Voice & Transcription**, download a model and choose **Use model** if it
 isn’t already selected. **Test model** lets you try it without sending a message.
 If you use the composer microphone before a model is installed, it offers to download one.
 The recommendation uses your Voice language, or your system’s preferred languages with **Auto-detect**.

@@ -36,7 +36,7 @@ To run a prompt regularly, [schedule a task](project-settings.md#schedule-a-task
 
 ## Finish setup
 
-Voice dictation is optional. To set it up, open **Settings → Voice**, choose a
+For optional dictation in the desktop app, open **Settings → Voice & Transcription**, choose a
 speech model, and follow the download or permission step shown there. See
 [Voice dictation](voice-dictation.md).
 

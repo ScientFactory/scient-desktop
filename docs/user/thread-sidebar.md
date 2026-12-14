@@ -121,7 +121,7 @@ a notification with **Undo** for five seconds. Undo restores the thread's previo
 state, including its pinned position, and reopens an archived thread you were
 viewing. Discarding an unsent draft from the sidebar works the same way: Undo brings
 back its text and attachments. `mod+z` triggers the most recent Undo, even from the composer; see
-[Keybindings](./keybindings.md#commands-with-special-behavior).
+[Keybindings](./keybindings.md#commands).
 
 On web and desktop, you can also drag files from your computer onto any thread row:
 the thread opens and the files are attached in its composer, ready for
