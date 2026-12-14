@@ -168,8 +168,14 @@ it.each([
 
 /** A trusted key's down and up events, as Chromium receives them from the keyboard. */
 const key = (name: string, code: string, keyCode: number, text?: string) => [
-  { type: "keyDown", key: name, code, windowsVirtualKeyCode: keyCode, ...(text ? { text } : {}) },
-  { type: "keyUp", key: name, code, windowsVirtualKeyCode: keyCode },
+  {
+    type: "keyDown" as const,
+    key: name,
+    code,
+    windowsVirtualKeyCode: keyCode,
+    ...(text ? { text } : {}),
+  },
+  { type: "keyUp" as const, key: name, code, windowsVirtualKeyCode: keyCode },
 ];
 
 it.each([

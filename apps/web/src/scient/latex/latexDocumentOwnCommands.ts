@@ -3,6 +3,7 @@ export {
   latexDocumentOwnNames,
   latexOpensConditional,
 } from "@scientfactory/scient-document/latex";
+import { maskLatexSource } from "./latexSourceSyntax";
 
 /** A class declaration, unless the document defines that name itself. */
 export function latexClassCommand<T extends { readonly name: string }>(

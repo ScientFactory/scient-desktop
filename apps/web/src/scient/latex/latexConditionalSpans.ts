@@ -21,7 +21,7 @@ export function latexConditionalEnd(source: string, at: number, own: () => strin
     } else if (name === "fi") {
       if (--depth === 0)
         return after + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(after))![0].length;
-    } else if (latexOpensConditional(name, masked.slice(after), own)) depth++;
+    } else if (latexOpensConditional(name, masked, after, own)) depth++;
   }
   return null;
 }
@@ -40,7 +40,7 @@ export function latexLeadConditionals(
   let cursor = 0;
   for (const word of masked.matchAll(/\\([A-Za-z@]+)/gu)) {
     if (word.index < cursor) continue;
-    if (!latexOpensConditional(word[1]!, masked.slice(word.index + word[0].length), own)) continue;
+    if (!latexOpensConditional(word[1]!, masked, word.index + word[0].length, own)) continue;
     const end = latexConditionalEnd(lead, word.index, own);
     if (end === null) return null;
     rest += lead.slice(cursor, word.index);

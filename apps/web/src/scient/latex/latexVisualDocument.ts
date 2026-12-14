@@ -2039,8 +2039,7 @@ function conditionalPieceAt(
 ): InlinePiece | null {
   const call = LATEX_CONTROL_WORD.exec(source.slice(at));
   const own = setup ? ownText(setup, source) : (documentOwnText ?? (() => source));
-  if (!call || !latexOpensConditional(call[1]!, source.slice(at + call[0].length), own))
-    return null;
+  if (!call || !latexOpensConditional(call[1]!, source, at + call[0].length, own)) return null;
   const end = latexConditionalEnd(source, at, own);
   return end === null
     ? null
