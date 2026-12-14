@@ -45,6 +45,7 @@ import {
   ScientSourcesDuplicateReason,
   ScientSourcesLibraryCopies,
   ScientSourcesMergeUndoState,
+  NestedLibraryChange,
   ScientSourcesPinRepairAction,
   ScientSourcesMergeDifferences,
   ScientSourcesPossibleDuplicateKind,
@@ -120,6 +121,7 @@ export const ScientSourceAgentSummary = Schema.Struct({
   studyDesign: Schema.optionalKey(ScientSourceStudyDesign),
   topics: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Library mode: whether this project pins it, and a pin this library lacks (snapshot). */
+  libraryIds: Schema.optionalKey(Schema.Array(NonEmptyString)),
   pinned: Schema.optionalKey(Schema.Boolean),
   fromSnapshot: Schema.optionalKey(Schema.Boolean),
   /** A snapshot pin whose identifier or title the Library holds: why not linked, and those sources. */
@@ -142,7 +144,22 @@ const ScientAgentCitationStyle = Schema.NullOr(
   }),
 );
 
+const destination = {
+  libraryId: Schema.optionalKey(NonEmptyString),
+  projectId: Schema.optionalKey(NonEmptyString),
+};
 export const ScientSourcesListResult = Schema.Struct({
+  libraries: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: NonEmptyString,
+        parent: NonEmptyString,
+        name: NonEmptyString,
+        folder: Schema.optionalKey(Schema.NullOr(NonEmptyString)),
+        bibliography: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  ),
   records: Schema.Array(ScientSourceAgentSummary).pipe(Schema.check(Schema.isMaxLength(50))),
   total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   nextOffset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -319,15 +336,17 @@ const sourcesListTool = (mode: SourcesBackendMode) =>
     description:
       mode === "project"
         ? `List a page of this project's Library; total is its size. Use it before literature or citation work and web search; never edit .scient/sources directly.${LIST_FILTERS}`
-        : "List Library sources (scope library: the whole Library). libraryCopies gives backup, restore and join status. total counts normal list matches. Use before literature or citation work and web search. Never edit .scient files directly. query matches citation key, title, authors, year, journal, identifiers and tags. tags all match. collectionId includes subcollections. Use savedSearchId from scient_sources_collections. Alternate views: libraryCopies, inTrash (removed), citationStyles (CSL by journal/name, project style), duplicates (pairs at offset, merges at mergeOffset, allMerges includes nonundoable), mergeId (one receipt), recentChanges (bulk edits, merges, imports, joins, restores and Trash, newest first). Pass duplicates.revision as revision. Undo unfinished bulk edit parts' batchIds in reverse array order.",
+        : "List before research or web search. Direct pins by default. libraries gives sublibrary IDs. Use libraryId, registered projectId, includeSublibraries or scope library (all). Never edit .scient. query matches key, citation fields, IDs and tags. tags all match. collectionId includes descendants. savedSearchId from scient_sources_collections. Views include inTrash, citationStyles, libraryCopies (backup/restore/join), duplicates (mergeOffset, allMerges, pass revision), mergeId receipt and recentChanges. Undo bulk batchIds newest first.",
     parameters:
       mode === "project"
         ? Schema.Struct(listParameters)
         : Schema.Struct({
+            ...destination,
             ...listParameters,
             readingStatus: Schema.optionalKey(ReadingStatus),
             starred: Schema.optionalKey(Schema.Boolean),
             scope: Scope,
+            includeSublibraries: Schema.optionalKey(Schema.Boolean),
             duplicates: Schema.optionalKey(Schema.Boolean),
             mergeOffset: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
             allMerges: Schema.optionalKey(Schema.Boolean),
@@ -356,6 +375,7 @@ const sourceGetTool = (mode: SourcesBackendMode) =>
       mode === "project"
         ? Schema.Struct({ sourceId: NonEmptyString, uses: Schema.optionalKey(Schema.Boolean) })
         : Schema.Struct({
+            ...destination,
             sourceId: NonEmptyString,
             citationKey: Schema.optionalKey(CitationKey),
             uses: Schema.optionalKey(Schema.Boolean),
@@ -439,7 +459,7 @@ const ScientSourceLibraryUpdateToolResult = Schema.Struct({
 });
 
 const UPDATE_DESCRIPTION =
-  "Replace one Source's metadata and tags after the user explicitly asks. metadata is the full record, not a patch: keep the fields you are not changing. Pass its current revision; if stale, re-read and redo. Never replace from a read with abstractTruncated; tell the user. Credited to the agent; attachments are kept; changed identifiers clear the identifier check. A new citationKey is renamed in project documents (citationKeyRenamedIn); tell the user about citationKeyRenameSkipped files.";
+  "Only on explicit request replace full metadata and tags. Keep untouched fields and attachments. Pass current revision, reread if stale. Never replace if abstractTruncated. Changed IDs clear verification. Key changes rewrite project citations. Report citationKeyRenameSkipped.";
 
 const updateParameters = {
   sourceId: NonEmptyString,
@@ -465,6 +485,7 @@ const ScientSourceMetadataUpdateTool = Tool.make("scient_sources_update", {
 const ScientSourceLibraryMetadataUpdateTool = Tool.make("scient_sources_update", {
   description: `${UPDATE_DESCRIPTION} readingStatus and starred mark the person's reading; without metadata they change only that, at no new revision.`,
   parameters: Schema.Struct({
+    ...destination,
     ...updateParameters,
     metadata: Schema.optionalKey(ScientSourceEditableMetadata),
     readingStatus: Schema.optionalKey(ReadingStatus),
@@ -566,7 +587,7 @@ const ScientSourceRevertTool = Tool.make("scient_sources_revert", {
 
 const ScientSourceCheckTool = Tool.make("scient_sources_check", {
   description:
-    "Check a saved identifier at its registry before citing. Saves changed checks as you. registry gives found, not-found, mismatch (other title), unavailable (keeps prior result) or none. editorialStatus flags retractions, withdrawals, concerns and corrections. Refresh updates unedited fields from the saved identifier or, without one, the PDF. It lists changedFields.",
+    "Verify identifier at registry before citing. Saves changes. unavailable keeps prior result. Report editorialStatus notices. Refresh fills unedited fields from ID or PDF and lists changedFields.",
   parameters: Schema.Struct({
     sourceId: NonEmptyString,
     refresh: Schema.optionalKey(Schema.Boolean),
@@ -601,6 +622,7 @@ const ScientSourceCheckTool = Tool.make("scient_sources_check", {
   .annotate(ScientOperation, sourceOperation("sources.check", true));
 
 export const ScientSourceAddInput = Schema.Struct({
+  ...destination,
   type: Schema.optionalKey(ScientSourceType),
   customType: Schema.optionalKey(NullableText),
   title: Schema.optionalKey(NullableText),
@@ -682,7 +704,7 @@ export const ScientSourceAddResult = Schema.Struct({
 
 const ScientSourceAddTool = Tool.make("scient_sources_add", {
   description:
-    "Add sources to this project's Library after the user explicitly asks; list existing sources first. Repeats add nothing. Several works by DOI, PMID, arXiv ID or ISBN: identifierList (outcome batch, see results). A project PDF: pdfRelativePath (citation fields optional). From PubMed, Semantic Scholar or OpenAlex pass only the identifier (scheme pmid, s2 for a paperId or CorpusId:N, openalex for a W ID). Identifiers are checked at their registry: identifier-not-found and identifier-mismatch (see resolved) add nothing; found metadata replaces your fields (verified); unreachable adds supplied citation fields (unchecked), or returns unavailable for identifiers alone; no identifier is unverified. editorialStatus flags retractions and corrections: tell the user.",
+    "Add on explicit request after listing. Repeats skipped. identifierList batches DOI, PMID, arXiv or ISBN. pdfRelativePath for project PDFs. Pass only ID for PubMed (pmid), Semantic Scholar (s2 paperId or CorpusId:N), OpenAlex (openalex W ID). Registry matches replace fields. Missing or mismatched IDs add nothing. Offline adds supplied metadata unchecked or returns unavailable. Report editorialStatus notices.",
   parameters: ScientSourceAddInput,
   success: ScientSourceAddResult,
   failure: ScientSourcesToolError,
@@ -746,8 +768,9 @@ const ScientSourceDetachPdfTool = Tool.make("scient_sources_detach_pdf", {
 
 const ScientSourcesBibliographyTool = Tool.make("scient_sources_bibliography", {
   description:
-    "Write references.bib and references.json from the Library and report state. Cite by citationKey (Markdown `bibliography: references.bib`, LaTeX `\\bibliography{references}`). Keeps hand edits and unmanaged files. changes lists added, changed and removed keys. Report kept paths. importEdited imports new hand-edited entries. replaceEdited restores Library text only when the user asks. citationStyle sets the style for references and Word export (ID via scient_sources_list citationStyles, null clears).",
+    "Sync direct pins to references.bib and references.json. Cite by citationKey and name references.bib in documents. Report kept files and changes. importEdited adds edited entries. replaceEdited overwrites only on request. citationStyle sets Word and references style by citationStyles ID or null to clear.",
   parameters: Schema.Struct({
+    ...destination,
     replaceEdited: Schema.optionalKey(Schema.Array(ScientManagedBibliographyFileName)),
     importEdited: Schema.optionalKey(Schema.Array(ScientManagedBibliographyFileName)),
     citationStyle: Schema.optionalKey(
@@ -794,7 +817,12 @@ const sourcesSearchTool = (mode: SourcesBackendMode) =>
     parameters:
       mode === "project"
         ? Schema.Struct(searchParameters)
-        : Schema.Struct({ ...searchParameters, scope: Scope }),
+        : Schema.Struct({
+            ...destination,
+            ...searchParameters,
+            scope: Scope,
+            includeSublibraries: Schema.optionalKey(Schema.Boolean),
+          }),
     success: Schema.Struct({
       hits: Schema.Array(
         Schema.Struct({
@@ -885,7 +913,12 @@ const sourceQuoteCheckTool = (mode: SourcesBackendMode) =>
     parameters:
       mode === "project"
         ? Schema.Struct(quoteCheckParameters)
-        : Schema.Struct({ ...quoteCheckParameters, scope: Scope }),
+        : Schema.Struct({
+            ...destination,
+            ...quoteCheckParameters,
+            scope: Scope,
+            includeSublibraries: Schema.optionalKey(Schema.Boolean),
+          }),
     success: Schema.Struct({
       results: Schema.Array(
         Schema.Struct({
@@ -1037,7 +1070,11 @@ const zoteroImportTool = (mode: SourcesBackendMode) =>
     parameters:
       mode === "project"
         ? Schema.Struct(zoteroImportParameters)
-        : Schema.Struct({ ...zoteroImportParameters, ...pinParameter }),
+        : Schema.Struct({
+            ...destination,
+            ...zoteroImportParameters,
+            ...pinParameter,
+          }),
     success: ScientSourcesZoteroImportResult,
     failure: ScientSourcesToolError,
     dependencies,
@@ -1155,7 +1192,7 @@ const organizeTool = <P extends Schema.Top, S extends Schema.Top>(
 ) =>
   Tool.make("scient_sources_organize", {
     description,
-    parameters: Schema.Struct({ change }),
+    parameters: Schema.Struct({ ...destination, change }),
     success,
     failure: ScientSourcesToolError,
     dependencies,
@@ -1183,6 +1220,8 @@ const DistinctPair = Schema.Array(NonEmptyString).pipe(
 
 /** Library mode adds pins and merges to the same action list. */
 export const ScientSourcesLibraryOrganizeAction = Schema.Union([
+  NestedLibraryChange.members[0],
+  NestedLibraryChange.members[2],
   ...ScientSourcesOrganizeAction.members,
   Schema.Struct({
     action: Schema.Literal("pin"),
@@ -1227,7 +1266,9 @@ export type ScientSourcesLibraryOrganizeAction = typeof ScientSourcesLibraryOrga
 
 export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
   ...ScientSourcesOrganizeResult.fields,
+  libraryId: Schema.optionalKey(NonEmptyString),
   outcome: Schema.Literals([
+    "library-edited",
     ...ScientSourcesOrganizeResult.fields.outcome.literals,
     "pinned",
     "unpinned",
@@ -1319,14 +1360,14 @@ export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
 });
 
 const ScientSourcesLibraryOrganizeTool = organizeTool(
-  "Back up, restore, put back or join the whole Library. Manage collections, saved searches, pins, merges and packages. Act after the user asks. Give absolute folders. scient_sources_list libraryCopies shows progress. back-up-library copies to a dated folder in inFolder. Next start applies restore-library (backup fromFolder) or put-back-library (folder from recentChanges kept.path). cancel-restore takes libraryCopies.restore.restoreId. add-from-library adds missing sources from fromFolder. undo-join takes joinId (recentChanges join id or libraryCopies.join.joinId). Collections can overlap and keep records intact. create-collection reuses names (existing). parentCollectionId nests or moves it (move-collection, null for top level). delete-collection keeps sources (restore-collection undoes). save-search replaces filters by name. unknownSourceIds were skipped. pin adds a source here. note sets its project note. citationKey selects among pins. For note replacement, pass the prior note as noteBase. If stale, reconcile with pin.note. merge combines duplicates (undo-merge takes mergeId). mark-distinct rules out pairs (clear-distinct undoes). move-back moves this project's sources back. dismiss-move-summary clears the move notice. restore-pre-move restores the sealed pre-move copy anywhere. abandon true ends a partial restore, keeping restored data. export-package includes pins, project notes, reviews, records, PDFs and highlights. It leaves personal notes and saved searches here. Use relativePath or a dated folder in inFolder here, outside .scient and existing packages. import-package reads relativePath. list-package-imports shows dates, counts, canUndo, kept and left. undo-import uses importId, removes unchanged project additions and keeps Library papers (retainedSourceIds). With libraryMatch, link-pin (sourceId, librarySourceId) only if the user confirms the same work (unlink-pin undoes). keep-pin-separate records no match (clear-pin-separate undoes).",
+  "Act only on request. edit-library takes parent (. for root), optional id to edit and project-relative folder. pin adds here. note sets project note under citationKey. Pass prior noteBase and reconcile stale pin.note. move-papers removes direct originals. Collections overlap. parentCollectionId nests, null moves to root. Deletion keeps sources. save-search replaces by name. Check unknownSourceIds. merge duplicates, undo by mergeId. Confirm libraryMatch with user before link-pin. keep-pin-separate rejects match. move-back restores project storage. restore-pre-move uses sealed copy, abandon keeps partial data. export-package includes pins, notes, reviews, records, PDFs and highlights, excludes personal notes and searches. Use relativePath or dated inFolder outside .scient and packages. undo-import by importId removes unchanged additions only. Whole Library uses absolute folders. Check scient_sources_list libraryCopies. back-up-library creates dated copy. restore-library fromFolder or put-back-library from recentChanges kept.path apply next start. cancel-restore by restoreId. add-from-library adds missing sources. undo-join by joinId from recentChanges or libraryCopies.join.",
   ScientSourcesLibraryOrganizeAction,
   ScientSourcesLibraryOrganizeResult,
 );
 
 const ScientSourcesBulkUpdateTool = Tool.make("scient_sources_bulk_update", {
   description:
-    "Change up to 500 sources after the user asks. Add/remove tags (case-insensitive) or collection memberships, set type (other needs customType), or fill collections with {themes: [{name, parent?, sourceIds}]} (creates missing collections and parents). Tag and type edits make agent-credited revisions per source. Per-source outcomes. Other sources continue after failures. Undo with change {undoBatchId: undo.batchId}. Later edits stay (conflicts). Retry same undo (skips finished parts). Remove per source via scient_sources_remove.",
+    "On request edit tags, collections, type (other needs customType) or themes for up to 500 sources. Check per-source failures. Undo via change {undoBatchId: undo.batchId}. Retry same ID. Conflicting later edits stay. Delete via scient_sources_remove.",
   parameters: Schema.Struct({ change: ScientSourcesBulkRequestChange }),
   success: ScientSourcesBulkResult,
   failure: ScientSourcesToolError,
@@ -1387,11 +1428,11 @@ const importFileParameters = {
 const importFileTool = (mode: SourcesBackendMode) =>
   Tool.make("scient_sources_import_file", {
     description:
-      "Import project references after the user asks (.bib BibTeX/BibLaTeX, .ris, CSL-JSON .json or EndNote .xml). Keeps identifiers, tags, notes and keys (one source per work, even with several keys). Skips existing entries. Identifiers stay unchecked. Up to 500 new entries per call. Repeat while remaining > 0. Report unreadable, notKept and citationKeysTaken.",
+      "On request import .bib, .ris, CSL-JSON or EndNote XML, with notes, tags and keys. Existing sources skipped. IDs unchecked. Repeat while remaining > 0. Report unreadable, notKept and citationKeysTaken.",
     parameters:
       mode === "project"
         ? Schema.Struct(importFileParameters)
-        : Schema.Struct({ ...importFileParameters, ...pinParameter }),
+        : Schema.Struct({ ...destination, ...importFileParameters, ...pinParameter }),
     success: ScientSourcesImportFileResult,
     failure: ScientSourcesToolError,
     dependencies,
@@ -1409,6 +1450,7 @@ const ScientSourcesExportTool = Tool.make("scient_sources_export", {
   description:
     "Export citations by key (all or sourceIds) to a project .bib, .ris, CSL-JSON .json or EndNote .xml. includeNotes adds notes. overwrite permits replacement. Report notKept. Whole-Library backup uses scient_sources_organize back-up-library.",
   parameters: Schema.Struct({
+    ...destination,
     relativePath: Schema.String.pipe(Schema.check(Schema.isMaxLength(4_096))),
     format: FileFormat,
     sourceIds: Schema.optionalKey(
@@ -1436,8 +1478,9 @@ const ScientSourcesExportTool = Tool.make("scient_sources_export", {
 
 const ScientSourceSavePageTool = Tool.make("scient_sources_save_page", {
   description:
-    "Save a web page after the user asks, keeping a passage in its Library note. Pass meta tags (citation_*, dc.*, prism.*, og:*), e.g. from preview_evaluate. Checks stated DOI, PMID or arXiv ID and uses registry metadata if titles agree. A mismatch saves the page. Repeat saves add only new passages. PDFs use scient_paper_get or scient_sources_add.",
+    "On request save page and passage in Library note. Supply citation_*, dc.*, prism.*, og:* tags. Matching titles use registry data. Repeats add new passages only. PDFs use scient_paper_get or scient_sources_add.",
   parameters: Schema.Struct({
+    ...destination,
     url: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(4_096))),
     title: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)))),
     passage: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(20_000)))),
@@ -1475,6 +1518,7 @@ const sourcesCiteTool = (mode: SourcesBackendMode) =>
   Tool.make("scient_sources_cite", {
     description: `Get the citation for Library sources (IDs or citation keys): [@a; @b] in Markdown, \\cite{a,b} in LaTeX.${mode === "project" ? "" : " Each is pinned here first and cited by this project's key."} Each is checked first (identifier resolves to the same work, no retraction or notice); problems never block, but tell the user. Keys resolve from references.bib, kept current here; the document must name it.`,
     parameters: Schema.Struct({
+      ...destination,
       sources: Schema.Array(NonEmptyString).pipe(
         Schema.check(Schema.isMinLength(1), Schema.isMaxLength(20)),
       ),

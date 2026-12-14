@@ -1,4 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Rewrites project documents beside the Promise-based Sources store.
+import {
+  libraryDocumentsRoot,
+  nestedLocation,
+  readNestedLibraries,
+} from "@scientfactory/scient-sources/project-files";
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -35,6 +40,7 @@ import {
   SKIPPED_DIRECTORIES,
   type ResolveIdentifierBatch,
 } from "../references/ReferenceCheck.ts";
+import { createProjectCitationContext, isManagedBibliography } from "./documentCitationContext.ts";
 import { renameCitationKeyInDocument } from "./citationKeyRename.ts";
 import {
   syncManagedBibliography,
@@ -76,7 +82,15 @@ export interface CitationKeyRenameScan {
  * Hidden folders are reported, except .git and .scient; links are never followed.
  */
 export async function scanCitationKeyRenameDocuments(root: string): Promise<CitationKeyRenameScan> {
-  const base = await canonicalizeScientSourceRoot(root);
+  const storage = await canonicalizeScientSourceRoot(root);
+  const base = await libraryDocumentsRoot(storage);
+  if (!base) return { paths: [], skipped: [] };
+  const owner = nestedLocation(storage)?.owner ?? storage;
+  const boundaries = new Set(
+    (await readNestedLibraries(owner)).flatMap((n) =>
+      n.folder ? [NodePath.join(owner, n.folder).normalize().toLowerCase()] : [],
+    ),
+  );
   const paths: string[] = [];
   const skipped: CitationKeyRenameSkip[] = [];
   const queue = [""];
@@ -95,6 +109,15 @@ export async function scanCitationKeyRenameDocuments(root: string): Promise<Cita
       if (entry.name === ".git" || entry.name === ".scient") continue;
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
+        const path = NodePath.join(base, relative);
+        if (
+          boundaries.has(path.normalize().toLowerCase()) ||
+          (await NodeFSP.lstat(NodePath.join(path, ".scient/project.json")).then(
+            () => true,
+            (e: NodeJS.ErrnoException) => e.code !== "ENOENT",
+          ))
+        )
+          continue;
         if (entry.name.startsWith(".")) {
           skipped.push({ path: relative, reason: "Not searched: a hidden folder." });
         } else if (!SKIPPED_DIRECTORIES.has(entry.name)) queue.push(relative);
@@ -125,6 +148,7 @@ async function renameInDocument(
   kind: "markdown" | "latex",
   from: string,
   to: string,
+  owns: (text: string) => Promise<boolean>,
 ): Promise<"renamed" | "unchanged" | string> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const stats = await NodeFSP.lstat(absolutePath).catch(() => null);
@@ -138,6 +162,8 @@ async function renameInDocument(
     if (!text.includes(from)) return "unchanged";
     const next = renameCitationKeyInDocument(kind, text, from, to);
     if (next === text) return "unchanged";
+    if (!(await owns(text)))
+      return "Check this document’s separate bibliography before renaming the citation.";
     const published = await publishScientProjectFile({
       filePath: absolutePath,
       expected: text,
@@ -167,14 +193,29 @@ export async function renameCitationKeyInProject(
   readonly skipped: ReadonlyArray<CitationKeyRenameSkip>;
 }> {
   if (from === to) return { renamedIn: [], skipped: [] };
-  const base = await canonicalizeScientSourceRoot(root);
-  const { paths, skipped } = scan ?? (await scanCitationKeyRenameDocuments(base));
+  const base = await libraryDocumentsRoot(await canonicalizeScientSourceRoot(root));
+  if (!base) return { renamedIn: [], skipped: [] };
+  const { paths, skipped } = scan ?? (await scanCitationKeyRenameDocuments(root));
+  const loc = nestedLocation(root);
+  const nodes = await readNestedLibraries(loc?.owner ?? root);
+  const managed = !loc || !!nodes.find((n) => n.id === loc.id)?.bibliography;
+  const context = nodes.length
+    ? createProjectCitationContext({
+        root: base,
+        latexPaths: paths.filter((path) => documentKind(path) === "latex"),
+        works: [],
+      })
+    : null;
   const renamedIn: string[] = [];
   const notRenamed = [...skipped];
   for (const relativePath of paths) {
     const kind = documentKind(relativePath)!;
     const absolutePath = NodePath.join(base, ...relativePath.split("/"));
-    const outcome = await renameInDocument(absolutePath, kind, from, to).catch((error: unknown) =>
+    const outcome = await renameInDocument(absolutePath, kind, from, to, async (text) => {
+      if (!context) return true;
+      const doc = await context.document(relativePath, kind, text);
+      return doc.bibliographyPaths.every((path) => managed && isManagedBibliography(path));
+    }).catch((error: unknown) =>
       isPublicationError(error)
         ? `The file could not be written; its previous text is kept in ${NodePath.basename(error.recoveryPath)}.`
         : "The file could not be written.",

@@ -4,7 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
+import { scientProjectRootFor } from "./projectFiles.ts";
 import * as Schema from "effect/Schema";
 
 import { assessSourceMetadataDuplicate } from "./duplicates.ts";
@@ -450,7 +450,7 @@ async function projectInstanceId(
   projectRoot: string,
   mode: "read" | "write",
 ): Promise<string | null> {
-  const { projectId } = await readScientProjectIdentity(projectRoot);
+  const { projectId } = await scientProjectRootFor(projectRoot);
   if (mode === "write") {
     return (await registerScientLibraryInstance({ library, projectId, projectRoot })).instanceId;
   }

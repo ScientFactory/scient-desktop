@@ -1,4 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads project documents beside the Promise-based Sources store.
+import {
+  libraryDocumentsRoot,
+  nestedLocation,
+  nestedStorage,
+  readNestedLibraries,
+} from "@scientfactory/scient-sources/project-files";
 import * as NodePath from "node:path";
 
 import {
@@ -52,8 +58,9 @@ async function findSourceUses(
       complete: true,
     };
   }
-  const base = await canonicalizeScientSourceRoot(root);
-  const scan = await scanCitationKeyRenameDocuments(base);
+  const storage = await canonicalizeScientSourceRoot(root);
+  const base = (await libraryDocumentsRoot(storage)) ?? storage;
+  const scan = await scanCitationKeyRenameDocuments(storage);
   const project = createProjectCitationContext({
     root: base,
     latexPaths: scan.paths.filter((path) => referenceDocumentKind(path) === "latex"),
@@ -220,8 +227,9 @@ async function resolveCitationKeys(
       `The document path must be a relative project path ending in ${DOCUMENT_EXTENSIONS.join(", ")}.`,
     );
   }
-  const base = await canonicalizeScientSourceRoot(root);
-  const scan = kind === "latex" ? await scanCitationKeyRenameDocuments(base) : null;
+  const storage = await canonicalizeScientSourceRoot(root);
+  const base = (await libraryDocumentsRoot(storage)) ?? storage;
+  const scan = kind === "latex" ? await scanCitationKeyRenameDocuments(storage) : null;
   const project = createProjectCitationContext({
     root: base,
     latexPaths:
@@ -254,12 +262,17 @@ export async function listCitationKeys(input: {
   readonly path: string;
   readonly keys: ReadonlyArray<string>;
 }): Promise<ScientSourceCitationKeys> {
-  return resolveCitationKeys(
-    input.root,
-    input.path,
-    input.keys,
-    await libraryWorks(input.root, input.library),
-  );
+  let { root, path } = input;
+  if (!nestedLocation(root)) {
+    const match = (await readNestedLibraries(root))
+      .filter((n) => n.folder && path.trim().startsWith(n.folder + "/"))
+      .toSorted((a, b) => b.folder!.length - a.folder!.length)[0];
+    if (match?.folder) {
+      root = nestedStorage(root, match.id);
+      path = path.trim().slice(match.folder.length + 1);
+    }
+  }
+  return resolveCitationKeys(root, path, input.keys, await libraryWorks(root, input.library));
 }
 
 /** A project that keeps its own sources: each record's own key. */

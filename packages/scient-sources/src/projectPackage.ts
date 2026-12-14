@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
+import { scientProjectRootFor } from "./projectFiles.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -247,7 +247,7 @@ export async function exportScientProjectPackage(input: {
   readonly title?: string;
 }): Promise<ScientProjectPackageExport> {
   const root = await NodeFSP.realpath(input.projectRoot);
-  const { projectId } = await readScientProjectIdentity(root);
+  const { projectId } = await scientProjectRootFor(root);
   const destination = NodePath.resolve(root, input.relativePath);
   const inside = NodePath.relative(root, destination).split(NodePath.sep).join("/");
   const outside = !inside || inside.startsWith("..") || NodePath.isAbsolute(inside);
@@ -928,7 +928,7 @@ export async function importScientProjectPackage(input: {
   readonly afterTargetCheck?: (sourceId: string) => Promise<void>;
 }): Promise<ScientProjectPackageImport> {
   const root = await NodeFSP.realpath(input.projectRoot);
-  const { projectId } = await readScientProjectIdentity(root);
+  const { projectId } = await scientProjectRootFor(root);
   const folder = await NodeFSP.realpath(input.folder).catch(() => input.folder);
   if (!(await insidePackage(folder, MANIFEST_FILE))) return { outcome: "not-a-package" };
   const manifest = await readScientProjectPackageManifest(folder);

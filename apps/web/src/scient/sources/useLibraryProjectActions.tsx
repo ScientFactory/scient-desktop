@@ -35,6 +35,7 @@ import {
 } from "./libraryLabels";
 
 type ProjectRemoval = {
+  readonly pinned?: boolean | undefined;
   readonly citationKey?: string | undefined;
   readonly alsoCitedAs?: ReadonlyArray<string> | undefined;
   readonly fromSnapshot?: boolean | undefined;
@@ -160,6 +161,7 @@ export function useLibraryProjectActions(
   };
   // A snapshot is only kept for this project; cancellation or failure keeps the selection.
   const removeFromProject = (records: ReadonlyArray<ProjectRemoval>): Promise<boolean> => {
+    if (records.some((r) => r.pinned === false)) return Promise.resolve(false);
     pendingRemovalRef.current?.request.resolve(false);
     pendingRemovalRef.current = null;
     setSnapshotRemoval(null);

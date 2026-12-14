@@ -238,7 +238,7 @@ export function SourcesBulkBar(props: {
   const m = useMessages();
   const gt = useGT();
   const { organize, library } = props;
-  const addToProject = library?.listed === "library" ? library.onAddToProject : undefined;
+  const addToProject = library?.onAddToProject;
   const removeFromProject = library?.listed === "project" ? library.onRemoveFromProject : undefined;
   const { progress } = organize;
   const [removing, setRemoving] = useState(false);
@@ -446,7 +446,7 @@ export function SourcesBulkBar(props: {
               </MenuPopup>
             </Menu>
           ) : null}
-          {removeFromProject ? (
+          {removeFromProject && !notInProject.length ? (
             <ScientTooltip content={m(LIBRARY_LABELS.removeFromProject)}>
               <Button
                 type="button"

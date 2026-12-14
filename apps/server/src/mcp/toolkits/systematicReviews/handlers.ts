@@ -130,13 +130,15 @@ const projectReviewView = Effect.fn("ScientSystematicReviewsToolkit.projectView"
 
 export const readSystematicReviewsForInvocation = Effect.fn("ScientSystematicReviewsToolkit.read")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly reviewId?: string;
     readonly stage?: ScientReviewStage;
     readonly limit?: number;
     readonly includeDecisions?: boolean;
     readonly differencesOf?: { readonly conflictId: string; readonly offset?: number };
   }) {
-    const store = yield* resolveScientSourcesStore();
+    const store = yield* resolveScientSourcesStore("read", input);
     const { root } = store;
     if (!input.reviewId) {
       const listed = yield* attempt(() =>
@@ -227,8 +229,12 @@ export const readSystematicReviewsForInvocation = Effect.fn("ScientSystematicRev
 
 export const updateSystematicReviewForInvocation = Effect.fn(
   "ScientSystematicReviewsToolkit.update",
-)(function* (input: { readonly change: ScientSystematicReviewAction }) {
-  const store = yield* resolveScientSourcesStore("write");
+)(function* (input: {
+  readonly libraryId?: string;
+  readonly projectId?: string;
+  readonly change: ScientSystematicReviewAction;
+}) {
+  const store = yield* resolveScientSourcesStore("write", input);
   if (store.kind === "library") {
     return yield* attempt(() =>
       changeScientLibraryReview({
@@ -252,12 +258,16 @@ export const ScientSystematicReviewsToolkitHandlersLive = ScientSystematicReview
 /** Library mode's update: the same changes, plus the pick between a review's versions. */
 const updateLibrarySystematicReviewForInvocation = Effect.fn(
   "ScientSystematicReviewsToolkit.updateLibrary",
-)(function* (input: { readonly change: ScientSystematicReviewLibraryAction }) {
+)(function* (input: {
+  readonly libraryId?: string;
+  readonly projectId?: string;
+  readonly change: ScientSystematicReviewLibraryAction;
+}) {
   const { change } = input;
   if (change.action !== "resolve-conflict" && change.action !== "dismiss-combine-report") {
-    return yield* updateSystematicReviewForInvocation({ change });
+    return yield* updateSystematicReviewForInvocation({ ...input, change });
   }
-  const store = yield* resolveScientSourcesStore("write");
+  const store = yield* resolveScientSourcesStore("write", input);
   if (store.kind !== "library") {
     return yield* new ScientSourcesToolError({
       code: "not-found",

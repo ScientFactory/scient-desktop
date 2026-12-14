@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { nestedStorage, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -390,6 +391,7 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
   relative: string,
   retrieval: ScientSourceAttachmentRetrieval | undefined,
   requester: PaperRequester,
+  libraryId?: string,
 ) {
   const resolveIdentifier = yield* keyedIdentifierLookup();
   const observer = yield* makeSourceImportAnalytics(actorOf(requester));
@@ -403,6 +405,10 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
   );
   return yield* Effect.tryPromise({
     try: async () => {
+      if (libraryId && !library) return failed;
+      const target = libraryId
+        ? (await scientProjectRootFor(nestedStorage(root, libraryId))).root
+        : root;
       const added = await addPaperToLibrary(
         {
           root,
@@ -425,13 +431,15 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
       // the Library either way, so a pin that fails does not undo the add.
       if (library && added.outcome !== "not-added") {
         await pinScientLibrarySource({
-          projectRoot: library.root,
+          projectRoot: target,
           library: library.library,
           sourceId: added.sourceId,
           actor: actorOf(requester),
         })
-          .then(() => syncProjectBibliography(library, actorOf(requester)))
-          .catch(() => undefined);
+          .then(() => syncProjectBibliography({ ...library, root: target }, actorOf(requester)))
+          .catch((error) => {
+            if (libraryId) throw error;
+          });
       }
       return added;
     },
@@ -509,7 +517,7 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     return;
   }
   // Another request may have asked meanwhile to file this paper.
-  const { itemId, doi, url, source, library } = queue.items.get(item.itemId) ?? item;
+  const { itemId, doi, url, source, library, libraryId } = queue.items.get(item.itemId) ?? item;
   const filer = queue.filers.get(itemId) ?? requester;
   const base = {
     itemId,
@@ -517,6 +525,7 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     ...(url ? { url } : {}),
     ...(source ? { source } : {}),
     ...(library ? { library } : {}),
+    ...(libraryId ? { libraryId } : {}),
     title: ("paper" in fetched ? fetched.paper?.title : undefined) ?? item.title,
   };
   const known = base.title === undefined ? (({ title: _, ...rest }) => rest)(base) : base;
@@ -546,7 +555,7 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
       : undefined;
     const added =
       !source && library
-        ? yield* intoLibrary(queue.root, fetched.paper, saved, retrieval, filer)
+        ? yield* intoLibrary(queue.root, fetched.paper, saved, retrieval, filer, libraryId)
         : undefined;
     const sourceId =
       attached && attached.outcome !== "stale"
@@ -660,8 +669,9 @@ const ensureRunning = Effect.fn("Papers.queue.run")(function* (queue: Queue) {
 });
 
 const sameAsked = (a: PaperAsked, b: PaperAsked) =>
-  (a.doi !== undefined && a.doi.toLowerCase() === b.doi?.toLowerCase()) ||
-  (a.doi === undefined && b.doi === undefined && a.url !== undefined && a.url === b.url);
+  a.libraryId === b.libraryId &&
+  ((a.doi !== undefined && a.doi.toLowerCase() === b.doi?.toLowerCase()) ||
+    (a.doi === undefined && b.doi === undefined && a.url !== undefined && a.url === b.url));
 
 /** Adds papers to the project's queue and returns them; a paper already queued is not repeated. */
 export const requestPapers = Effect.fn("Papers.queue.request")(function* (

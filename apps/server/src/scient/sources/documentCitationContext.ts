@@ -291,6 +291,7 @@ function combine(
 
 /** A document read in its bibliography contexts. */
 export interface DocumentCitationContext {
+  readonly bibliographyPaths: readonly string[];
   readonly resolve: (key: string) => CitationKeyResolution;
   /** Bibliographies of its contexts that were not read in full. */
   readonly problems: ReadonlyArray<{ readonly path: string; readonly reason: string }>;
@@ -521,6 +522,7 @@ export function createProjectCitationContext(input: {
       }
       const resolved = new Map<string, CitationKeyResolution>();
       return {
+        bibliographyPaths: found.flat().map((b) => b.path),
         resolve: (key) => {
           const comparable = citationKeyComparisonValue(key);
           const known = resolved.get(comparable);

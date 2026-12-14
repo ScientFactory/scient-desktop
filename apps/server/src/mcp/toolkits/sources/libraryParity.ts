@@ -132,6 +132,12 @@ export const LIBRARY_ORGANIZE_ACTION_PARITY: Record<
   | readonly [OrganizeAction, ...OrganizeAction[]]
   | { readonly kind: "exempt" | "gap"; readonly reason: string }
 > = {
+  "promote-library": {
+    kind: "exempt",
+    reason: "The UI registers the initialized folder with the environment.",
+  },
+  "move-papers": ["move-papers"],
+  "edit-library": ["edit-library"],
   pin: ["pin"],
   unpin: ["unpin"],
   // The panel's batch of the tool's pin and unpin.

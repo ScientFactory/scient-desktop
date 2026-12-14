@@ -1840,3 +1840,215 @@ describe("Library routes on the library backend", () => {
       }),
   );
 });
+
+it.effect("nested libraries share the source, keep separate notes and isolate citation scans", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const root = yield* storeFor(f, "write");
+    yield* Effect.promise(async () => {
+      const record = await libraryRecord(f, "nested-shared", { title: "Shared reading" });
+      for (const name of ["Cardiology", "Neurology"]) {
+        await NodeFSP.mkdir(NodePath.join(f.root, name));
+        await organizeLibrarySources(root, {
+          change: { action: "edit-library", parent: ".", name, folder: name, bibliography: true },
+        });
+        const tree = await libraryOverview(root, { scope: "project", background: false });
+        const child = tree.libraries!.find((l) => l.name === name)!;
+        const target = { ...root, root: child.root };
+        await organizeLibrarySources(target, {
+          change: { action: "pin", sourceId: record.sourceId, note: name },
+        });
+        expect((await readScientProjectPins(child.root))[0]?.note).toBe(name);
+        expect(
+          await NodeFSP.readFile(NodePath.join(f.root, name, "references.bib"), "utf8"),
+        ).toContain("Shared reading");
+        await NodeFSP.writeFile(NodePath.join(f.root, name, "paper.md"), "[@same]");
+      }
+      const all = await libraryOverview(root, { scope: "project", background: false });
+      expect(all.records).toHaveLength(1);
+      expect(all.records[0]?.pinned).toBe(false);
+      expect(all.records[0]?.citationKey).toBeUndefined();
+      expect(await readScientProjectPins(f.root)).toHaveLength(0);
+      const { scanCitationKeyRenameDocuments, renameCitationKeyInProject } =
+        await import("./LibraryCitation.ts");
+      expect((await scanCitationKeyRenameDocuments(f.root)).paths).not.toContain(
+        "Neurology/paper.md",
+      );
+      const foreign = NodePath.join(f.root, "Cardiology/foreign.md");
+      const text = "---\nbibliography: private.bib\n---\n[@same]";
+      await NodeFSP.writeFile(foreign, text);
+      await renameCitationKeyInProject(
+        all.libraries!.find((l) => l.name === "Cardiology")!.root,
+        "same",
+        "newKey",
+      );
+      expect(await NodeFSP.readFile(foreign, "utf8")).toBe(text);
+      expect(
+        await NodeFSP.readFile(NodePath.join(f.root, "Cardiology/paper.md"), "utf8"),
+      ).toContain("newKey");
+      expect(await NodeFSP.readFile(NodePath.join(f.root, "Neurology/paper.md"), "utf8")).toBe(
+        "[@same]",
+      );
+    });
+  }),
+);
+
+it.effect("moves a paper and note, protects the destination from stale Undo and promotes it", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const root = yield* storeFor(f, "write");
+    yield* Effect.promise(async () => {
+      const record = await libraryRecord(f, "nested-transfer", { title: "Presentation" });
+      await NodeFSP.mkdir(NodePath.join(f.root, "Course"));
+      await organizeLibrarySources(root, {
+        change: { action: "edit-library", name: "Course", parent: ".", folder: "Course" },
+      });
+      const child = (
+        await libraryOverview(root, { scope: "project", background: false })
+      ).libraries!.find((l) => l.name === "Course")!;
+      await organizeLibrarySources(root, {
+        change: { action: "pin", sourceId: record.sourceId, note: "Keep this" },
+      });
+      await organizeLibrarySources(root, {
+        change: { action: "move-papers", destination: child.id, sourceIds: [record.sourceId] },
+      });
+      expect(await readScientProjectPins(root.root)).toEqual([]);
+      const target = { ...root, root: child.root };
+      const [p] = await readScientProjectPins(child.root);
+      expect(p?.note).toBe("Keep this");
+      const undo = await organizeLibrarySources(target, {
+        change: {
+          action: "change-pins",
+          changes: [
+            {
+              action: "unpin",
+              citationKey: p!.citationKey,
+              expectedSourceId: p!.sourceId,
+              expectedPinnedAt: "stale",
+            },
+          ],
+        },
+      });
+      expect(undo).toMatchObject({ pinChanges: [{ outcome: "stale" }] });
+      await expect(
+        NodeFSP.access(NodePath.join(f.root, "Course", "references.bib")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await organizeLibrarySources(root, {
+        change: {
+          action: "edit-library",
+          id: child.id,
+          parent: ".",
+          name: "Course",
+          bibliography: true,
+        },
+      });
+      await NodeFSP.access(NodePath.join(f.root, "Course/references.bib"));
+      await organizeLibrarySources(root, { change: { action: "promote-library", id: child.id } });
+      expect(await readScientProjectPins(NodePath.join(f.root, "Course"))).toEqual([p]);
+      expect(
+        (await libraryOverview(root, { scope: "project", background: false })).libraries,
+      ).toBeUndefined();
+    });
+  }),
+);
+
+it.effect("rejects escaping folders, cycles and overlapping projects", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const store = yield* storeFor(f, "write");
+    yield* Effect.promise(async () => {
+      await project(f.root, "Other");
+      for (const folder of ["Other", "../outside", ".scient", "/tmp"]) {
+        await expect(
+          organizeLibrarySources(store, {
+            change: { action: "edit-library", name: "Test", parent: ".", folder },
+          }),
+        ).rejects.toThrow();
+      }
+      await organizeLibrarySources(store, {
+        change: { action: "edit-library", name: "Test", parent: "." },
+      });
+      const child = (
+        await libraryOverview(store, { scope: "project", background: false })
+      ).libraries!.find((l) => l.name === "Test")!;
+      await expect(
+        organizeLibrarySources(store, {
+          change: { action: "edit-library", id: child.id, name: "Test", parent: child.id },
+        }),
+      ).rejects.toThrow();
+    });
+  }),
+);
+
+it.effect("keeps descendants independent across reparent, unlink and removal", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const root = yield* storeFor(f, "write");
+    const create = (name: string, parent: string) =>
+      organizeLibrarySources(root, { change: { action: "edit-library", name, parent } });
+    const first = yield* Effect.promise(() => create("Year", "."));
+    if (first.outcome !== "library-edited") throw new Error("Year missing");
+    const second = yield* Effect.promise(() => create("Module", first.libraryId));
+    if (second.outcome !== "library-edited") throw new Error("Module missing");
+    const overview = () => libraryOverview(root, { scope: "project", background: false });
+    const tree = yield* Effect.promise(overview);
+    const year = yield* storeFor(f, "read", tree.libraries!.find((n) => n.name === "Year")!.root);
+    const child = yield* storeFor(
+      f,
+      "write",
+      tree.libraries!.find((n) => n.name === "Module")!.root,
+    );
+    yield* Effect.promise(async () => {
+      const paper = await libraryRecord(f, "module", { title: "Anatomy" });
+      const changed = await organizeLibrarySources(child, {
+        change: {
+          action: "change-pins",
+          withUndo: true,
+          changes: [{ action: "pin", sourceId: paper.sourceId }],
+        },
+      });
+      if (!("pinChanges" in changed)) throw new Error("Expected a pin receipt");
+      const pin = changed.pinChanges![0]!.pin!;
+      expect(pin.pinnedAt).toBeTruthy();
+      expect(
+        (await libraryOverview(year, { scope: "project", background: false })).records,
+      ).toHaveLength(1);
+      expect((await overview()).records).toHaveLength(1);
+      const edit = {
+        action: "edit-library" as const,
+        id: second.libraryId,
+        parent: ".",
+        name: "Module",
+      };
+      await NodeFSP.mkdir(NodePath.join(f.root, "Module"));
+      await organizeLibrarySources(root, { change: { ...edit, folder: "Module" } });
+      expect(
+        (await libraryOverview(year, { scope: "project", background: false })).records,
+      ).toHaveLength(0);
+      await organizeLibrarySources(root, { change: { ...edit, folder: null } });
+      const item = (await overview()).libraries!.find((n) => n.name === "Module");
+      expect(item?.folder).toBeUndefined();
+      expect(item?.root).toBe(child.root);
+      await expect(
+        organizeLibrarySources(root, { change: { ...edit, remove: true } }),
+      ).rejects.toThrow();
+      await organizeLibrarySources(child, {
+        change: {
+          action: "change-pins",
+          changes: [
+            {
+              action: "unpin",
+              expectedSourceId: paper.sourceId,
+              expectedPinnedAt: pin.pinnedAt!,
+              citationKey: pin.citationKey,
+            },
+          ],
+        },
+      });
+      await organizeLibrarySources(root, { change: { ...edit, remove: true } });
+      await expect(
+        organizeLibrarySources(child, { change: { action: "pin", sourceId: paper.sourceId } }),
+      ).rejects.toThrow();
+    });
+  }),
+);

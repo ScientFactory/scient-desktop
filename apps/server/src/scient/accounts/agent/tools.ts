@@ -624,6 +624,7 @@ const paperGet = metadata(
     parameters: Schema.Struct({
       doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
       url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
+      libraryId: PaperAsked.fields.libraryId,
       addToLibrary: Schema.optional(AddToLibrary),
       sourceId: Schema.optional(LibrarySourceId),
     }),
@@ -670,6 +671,7 @@ const paperQueue = metadata(
         Schema.Struct({
           doi: PaperAsked.fields.doi,
           url: PaperAsked.fields.url,
+          libraryId: PaperAsked.fields.libraryId,
           addToLibrary: Schema.optional(AddToLibrary),
           sourceId: Schema.optional(LibrarySourceId),
         }),

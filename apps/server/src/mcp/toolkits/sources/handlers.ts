@@ -1,4 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Idempotent Scient source operation IDs use the existing synchronous content fingerprint.
+import {
+  nestedStorage,
+  readNestedLibraries,
+  nestedLocation,
+  scientProjectRootFor,
+} from "@scientfactory/scient-sources/project-files";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -73,6 +79,11 @@ import {
 import type { ScientProjectCitationStyle, ScientSourceLibraryMatch } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import { ProjectId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { ProjectService } from "../../../project/ProjectService.ts";
+import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
+import { verifiedFor } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import * as Option from "effect/Option";
 
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
@@ -179,6 +190,7 @@ import {
   readLibraryCopies,
 } from "../../../scient/sources/LibraryRestoreRuns.ts";
 import {
+  organizeLibrarySources,
   bothInLibrary,
   exportLibrarySources,
   libraryDuplicates,
@@ -402,12 +414,78 @@ const requireSourcesWrite = Effect.gen(function* () {
   }
 });
 
+async function branchPapers(store: ScientSourcesLibraryStore) {
+  const loc = nestedLocation(store.root);
+  const owner = loc?.owner ?? store.root;
+  const nodes = await readNestedLibraries(owner);
+  const ids = new Set([loc?.id ?? "."]);
+  for (let size = -1; size !== ids.size;) {
+    size = ids.size;
+    for (const n of nodes) if (ids.has(n.parent)) ids.add(n.id);
+  }
+  const works = new Map<string, Awaited<ReturnType<typeof listProjectPinnedWorks>>[number]>();
+  const memberships = new Map<string, string[]>();
+  for (const id of ids) {
+    const child = { ...store, root: nestedStorage(owner, id) };
+    for (const work of distinctPinnedWorks(await listProjectPinnedWorks(child, "agent"))) {
+      const key = work.record.sourceId;
+      if (!works.has(key)) works.set(key, work);
+      memberships.set(key, [...(memberships.get(key) ?? []), id]);
+    }
+  }
+  return { works: [...works.values()], memberships };
+}
+interface Destination {
+  readonly libraryId?: string;
+  readonly projectId?: string;
+}
+const decodeProjectId = Schema.decodeOption(ProjectId);
+const resolveDestination = Effect.fn("ScientSourcesToolkit.destination")(function* (
+  input: Destination,
+  access: "read" | "write",
+) {
+  let project = yield* resolveScientSourcesProject();
+  if (input.projectId && input.projectId !== project.projectId) {
+    const projects = yield* Effect.serviceOption(ProjectService);
+    const id = decodeProjectId(input.projectId);
+    if (Option.isNone(projects) || Option.isNone(id) || (yield* ScientSourcesOutsideCall))
+      return yield* toolError("project-required", "Choose a registered project.");
+    const found = yield* projects.value
+      .getById(id.value)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(found)) return yield* toolError("project-required", "Unknown project.");
+    const resolver = yield* WorkspaceBindingResolver;
+    const invocation = yield* AgentInvocationContext;
+    const resolved = yield* resolver
+      .resolveWorkspaceRoot(
+        found.value.workspaceRoot,
+        access === "read" ? { readOnly: true } : undefined,
+      )
+      .pipe(Effect.option);
+    if (
+      Option.isNone(resolved) ||
+      resolved.value.binding.hostProjectId !== id.value ||
+      !verifiedFor(resolved.value.binding, invocation.environmentId)
+    )
+      return yield* toolError("project-changed", "Check this project's folder.");
+    project = { root: resolved.value.binding.canonicalRoot, projectId: id.value };
+  }
+  const id = input.libraryId;
+  if (!id || id === ".") return project;
+  const child = yield* attempt(async () => {
+    if (!(await readNestedLibraries(project.root)).some((n) => n.id === id))
+      throw new Error("Unknown library");
+    return scientProjectRootFor(nestedStorage(project.root, id));
+  });
+  return { ...project, root: child.root };
+});
 /** Resolves only the access this operation needs; a broad grant never turns a read into a write. */
 export const resolveScientSourcesStore = Effect.fn("ScientSourcesToolkit.resolveStore")(function* (
   access: "read" | "write" = "read",
+  input: Destination = {},
 ) {
-  const project = yield* resolveScientSourcesProject();
   if (access === "write") yield* requireSourcesWrite;
+  const project = yield* resolveDestination(input, access);
   return yield* resolveScientSourcesStoreFor(project, access, "agent").pipe(
     // The move goes on; the message names its progress so the agent can say so and retry.
     Effect.catchTags({
@@ -607,6 +685,8 @@ const agentCitationStyle = (style: ScientProjectCitationStyle) =>
 
 export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.list")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly query?: string;
     readonly tags?: ReadonlyArray<string>;
     readonly collectionId?: string;
@@ -619,6 +699,7 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
     readonly citationStyles?: string;
     readonly offset?: number;
     readonly limit?: number;
+    readonly includeSublibraries?: boolean;
     readonly scope?: "project" | "library";
     readonly readingStatus?: ScientSourceReadingStatus;
     readonly starred?: boolean;
@@ -648,7 +729,7 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
       input.citationStyles === undefined;
     const store = wholeLibrary
       ? yield* resolveWholeLibrary("read")
-      : yield* resolveScientSourcesStore();
+      : yield* resolveScientSourcesStore("read", input);
     const root = store.store;
     /** The project's own Library view: its pins, keys and notes. */
     const library = store.kind === "library" ? store : null;
@@ -766,9 +847,14 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
         : input.inTrash
           ? new Map<string, Awaited<ReturnType<typeof readScientSourcesRemovedByPerson>>[number]>()
           : null;
+    const branch =
+      listsPins && library && input.includeSublibraries
+        ? yield* attempt(() => branchPapers(library))
+        : null;
     const pinnedWorks =
       listsPins && library
-        ? distinctPinnedWorks(yield* attempt(() => listProjectPinnedWorks(library, "agent")))
+        ? (branch?.works ??
+          distinctPinnedWorks(yield* attempt(() => listProjectPinnedWorks(library, "agent"))))
         : null;
     const records = trash
       ? [...trash.values()].map((entry) => entry.record)
@@ -842,12 +928,22 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
         : new Map<string, ScientSourceLibraryMatch>();
     const pinOf = (sourceId: string) => (pins ? pins.get(sourceId) : undefined);
     const citationKeyOf = (record: (typeof page)[number]) =>
-      pinOf(record.sourceId)?.citationKey ?? record.citationKey;
+      branch &&
+      library &&
+      !branch.memberships.get(record.sourceId)?.includes(nestedLocation(library.root)?.id ?? ".")
+        ? undefined
+        : (pinOf(record.sourceId)?.citationKey ?? record.citationKey);
+    const libraries = library
+      ? yield* attempt(() =>
+          readNestedLibraries(nestedLocation(library.root)?.owner ?? library.root),
+        )
+      : [];
     return {
+      ...(libraries.length ? { libraries } : {}),
       records: page.map((record) => ({
         sourceId: record.sourceId,
         revision: record.revision,
-        ...(citationKeyOf(record) ? { citationKey: citationKeyOf(record) } : {}),
+        ...(citationKeyOf(record) ? { citationKey: citationKeyOf(record)! } : {}),
         type: record.type,
         title: record.title,
         creator: creatorName(record),
@@ -875,8 +971,15 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
           ? { topics: record.categories.topics.map((topic) => topic.name) }
           : {}),
         ...(library
-          ? { pinned: pinnedWorks !== null || pinOf(record.sourceId) !== undefined }
+          ? {
+              pinned: branch
+                ? (branch.memberships
+                    .get(record.sourceId)
+                    ?.includes(nestedLocation(library.root)?.id ?? ".") ?? false)
+                : pinnedWorks !== null || pinOf(record.sourceId) !== undefined,
+            }
           : {}),
+        ...(branch ? { libraryIds: branch.memberships.get(record.sourceId) ?? [] } : {}),
         ...(fromSnapshot.has(record.sourceId) ? { fromSnapshot: true } : {}),
         ...(matches.has(record.sourceId) ? { libraryMatch: matches.get(record.sourceId)! } : {}),
         ...(store.kind === "project" ? null : scientSourceReadingState(record)),
@@ -957,6 +1060,8 @@ type LibraryOrganizeChange = Exclude<
 const isLibraryOrganizeChange = (
   change: ScientSourcesLibraryOrganizeAction,
 ): change is LibraryOrganizeChange =>
+  change.action === "move-papers" ||
+  change.action === "edit-library" ||
   change.action === "pin" ||
   change.action === "unpin" ||
   change.action === "merge" ||
@@ -1100,7 +1205,11 @@ const changeLibraryCopies = Effect.fn("ScientSourcesToolkit.libraryCopies")(func
 /** Library mode's organize: collections and saved searches, plus pins and merges. */
 export const organizeLibrarySourcesForInvocation = Effect.fn(
   "ScientSourcesToolkit.organizeLibrary",
-)(function* (input: { readonly change: ScientSourcesLibraryOrganizeAction }) {
+)(function* (input: {
+  readonly libraryId?: string;
+  readonly projectId?: string;
+  readonly change: ScientSourcesLibraryOrganizeAction;
+}) {
   const { change } = input;
   if (isLibraryCopyChange(change)) return yield* changeLibraryCopies(change);
   if (!isLibraryOrganizeChange(change)) {
@@ -1108,12 +1217,19 @@ export const organizeLibrarySourcesForInvocation = Effect.fn(
   }
   const store = yield* resolveScientSourcesStore(
     change.action === "list-package-imports" ? "read" : "write",
+    input,
   );
   if (store.kind !== "library") {
     // Served from its own folder: not moved yet or already moved back, so nothing to move back.
     if (change.action === "move-back") return { outcome: "not-moved" as const };
     if (change.action === "restore-pre-move") return yield* restorePreMove(store.root, change);
     return yield* toolError("operation-failed", "Pins and merges need the personal Library.");
+  }
+  if (change.action === "edit-library" || change.action === "move-papers") {
+    const result = yield* attempt(() => organizeLibrarySources(store, { change }, "agent"));
+    if (result.outcome !== "library-edited")
+      return yield* toolError("operation-failed", "Could not update library.");
+    return { outcome: "library-edited" as const, libraryId: result.libraryId };
   }
   return yield* changeLibraryPinsOrMerges(store, change);
 });
@@ -1132,7 +1248,7 @@ const restorePreMove = (
 
 const changeLibraryPinsOrMerges = Effect.fn("ScientSourcesToolkit.pinsAndMerges")(function* (
   store: ScientSourcesLibraryStore,
-  change: LibraryOrganizeChange,
+  change: Exclude<LibraryOrganizeChange, { readonly action: "edit-library" | "move-papers" }>,
 ) {
   switch (change.action) {
     case "pin": {
@@ -1379,11 +1495,13 @@ export const bulkUpdateScientSourcesForInvocation = Effect.fn("ScientSourcesTool
 
 export const getScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.get")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly sourceId: string;
     readonly citationKey?: string;
     readonly uses?: boolean;
   }) {
-    const store = yield* resolveScientSourcesStore();
+    const store = yield* resolveScientSourcesStore("read", input);
     const root = store.store;
     const works =
       store.kind === "library"
@@ -1620,6 +1738,8 @@ export const updateScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.u
  */
 const updateLibrarySourceForInvocation = Effect.fn("ScientSourcesToolkit.updateInLibrary")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly sourceId: string;
     readonly expectedRevision: number;
     readonly metadata?: ScientSourceEditableMetadata;
@@ -1631,7 +1751,7 @@ const updateLibrarySourceForInvocation = Effect.fn("ScientSourcesToolkit.updateI
     if (metadata === undefined && readingStatus === undefined && starred === undefined) {
       return yield* toolError("operation-failed", "Give metadata, readingStatus or starred.");
     }
-    const store = yield* resolveScientSourcesStore("write");
+    const store = yield* resolveScientSourcesStore("write", input);
     if (store.kind !== "library") {
       if (metadata === undefined) {
         return yield* toolError("operation-failed", "Reading state needs the personal Library.");
@@ -1865,11 +1985,17 @@ export const revertScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.r
   },
 );
 
-const IDENTIFIER_LIST_OPTIONS = new Set(["identifierList", "enrich", "allowPossibleMetadataMatch"]);
+const IDENTIFIER_LIST_OPTIONS = new Set([
+  "libraryId",
+  "projectId",
+  "identifierList",
+  "enrich",
+  "allowPossibleMetadataMatch",
+]);
 
 const addScientSourcesByIdentifierForInvocation = Effect.fn("ScientSourcesToolkit.addByIdentifier")(
   function* (input: ScientSourceAddInputType, identifierList: ReadonlyArray<string>) {
-    const store = yield* resolveScientSourcesStore("write");
+    const store = yield* resolveScientSourcesStore("write", input);
     const root = store.store;
     const extra = Object.keys(input).find((field) => !IDENTIFIER_LIST_OPTIONS.has(field));
     if (extra) {
@@ -1925,7 +2051,7 @@ export const addScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.add"
   if (input.identifierList) {
     return yield* addScientSourcesByIdentifierForInvocation(input, input.identifierList);
   }
-  const store = yield* resolveScientSourcesStore("write");
+  const store = yield* resolveScientSourcesStore("write", input);
   const root = store.store;
   const fromFields = candidateFromAgentInput(input);
   // Bare identifiers select and add as the identifier list does, with no type to invent.
@@ -1941,7 +2067,12 @@ export const addScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.add"
     : fromFields.validationIssues;
   const pdfRelativePath = input.pdfRelativePath;
   const resolvedPdf = pdfRelativePath
-    ? yield* attempt(() => resolveScientSourceInputPdf(store.root, pdfRelativePath))
+    ? yield* attempt(() =>
+        resolveScientSourceInputPdf(
+          nestedLocation(store.root)?.owner ?? store.root,
+          pdfRelativePath,
+        ),
+      )
     : null;
   const preparedPdf = resolvedPdf
     ? yield* attempt(() =>
@@ -2157,7 +2288,10 @@ export const attachScientSourcePdfForInvocation = Effect.fn("ScientSourcesToolki
     const store = yield* resolveScientSourcesStore("write");
     const sourceId = yield* sourceIdIn(store, input.sourceId);
     const resolvedPdf = yield* attempt(() =>
-      resolveScientSourceInputPdf(store.root, input.pdfRelativePath),
+      resolveScientSourceInputPdf(
+        nestedLocation(store.root)?.owner ?? store.root,
+        input.pdfRelativePath,
+      ),
     );
     const result = yield* attempt(() =>
       attachSourcePdf({
@@ -2201,11 +2335,13 @@ export const detachScientSourcePdfForInvocation = Effect.fn("ScientSourcesToolki
 
 export const syncScientBibliographyForInvocation = Effect.fn("ScientSourcesToolkit.bibliography")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly replaceEdited?: ReadonlyArray<"references.bib" | "references.json">;
     readonly importEdited?: ReadonlyArray<"references.bib" | "references.json">;
     readonly citationStyle?: string | null;
   }) {
-    const store = yield* resolveScientSourcesStore("write");
+    const store = yield* resolveScientSourcesStore("write", input);
     // The citation style is a project file, whichever store holds the sources.
     const { root } = store;
     const { citationStyle: styleId, ...files } = input;
@@ -2252,19 +2388,28 @@ export const syncScientBibliographyForInvocation = Effect.fn("ScientSourcesToolk
 );
 
 /** With scope project on the Library, the Library IDs this project cites; null for the whole store. */
-const projectSourceIds = (store: ScientSourcesStore, scope: "project" | "library" | undefined) =>
-  scope === "project" && store.kind === "library"
-    ? attempt(() => projectPinsByLibraryId(store)).pipe(Effect.map((pins) => [...pins.keys()]))
-    : Effect.succeed(null);
+const projectSourceIds = (
+  store: ScientSourcesStore,
+  scope: "project" | "library" | undefined,
+  include?: boolean,
+) =>
+  include && scope !== "library" && store.kind === "library"
+    ? attempt(async () => [...(await branchPapers(store)).memberships.keys()])
+    : scope === "project" && store.kind === "library"
+      ? attempt(() => projectPinsByLibraryId(store)).pipe(Effect.map((pins) => [...pins.keys()]))
+      : Effect.succeed(null);
 
 const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.search")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly query: string;
     readonly sourceIds?: ReadonlyArray<string>;
     readonly limit?: number;
+    readonly includeSublibraries?: boolean;
     readonly scope?: "project" | "library";
   }) {
-    const store = yield* resolveScientSourcesStore();
+    const store = yield* resolveScientSourcesStore("read", input);
     if (store.kind === "library" && !store.exists) {
       return {
         status: { pdfs: 0, searchable: 0, pending: 0, withoutText: 0, unreadable: 0 },
@@ -2274,7 +2419,7 @@ const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.search"
     const named = input.sourceIds
       ? yield* Effect.forEach(input.sourceIds, (sourceId) => sourceIdIn(store, sourceId))
       : undefined;
-    const here = yield* projectSourceIds(store, input.scope);
+    const here = yield* projectSourceIds(store, input.scope, input.includeSublibraries);
     const sourceIds = here ? (named?.filter((sourceId) => here.includes(sourceId)) ?? here) : named;
     const persist = yield* storesFullText(store);
     const { hits, status } = yield* attempt(() =>
@@ -2337,10 +2482,13 @@ const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readTe
 
 const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesToolkit.checkQuotes")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly quotes: ReadonlyArray<{ readonly quote: string; readonly sourceId?: string }>;
+    readonly includeSublibraries?: boolean;
     readonly scope?: "project" | "library";
   }) {
-    const store = yield* resolveScientSourcesStore();
+    const store = yield* resolveScientSourcesStore("read", input);
     if (store.kind === "library" && !store.exists) {
       return {
         results: input.quotes.slice(0, 25).map(() => ({ outcome: "not-indexed" as const })),
@@ -2354,7 +2502,7 @@ const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesToolkit.che
           ),
     );
     const persist = yield* storesFullText(store);
-    const sourceIds = yield* projectSourceIds(store, input.scope);
+    const sourceIds = yield* projectSourceIds(store, input.scope, input.includeSublibraries);
     const results = yield* attempt(() =>
       checkSourceQuotes({
         root: store.store,
@@ -2369,12 +2517,14 @@ const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesToolkit.che
 
 const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePage")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly url: string;
     readonly title?: string;
     readonly passage?: string;
     readonly meta?: ReadonlyArray<{ readonly name: string; readonly content: string }>;
   }) {
-    const store = yield* resolveScientSourcesStore("write");
+    const store = yield* resolveScientSourcesStore("write", input);
     const root = store.store;
     const resolveIdentifier = yield* keyedIdentifierLookup();
     const observeImport = yield* makeSourceImportAnalytics("agent");
@@ -2404,18 +2554,23 @@ const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePa
 
 export const importScientSourcesFileForInvocation = Effect.fn("ScientSourcesToolkit.importFile")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly relativePath: string;
     readonly format?: BibliographyFormat;
     /** Library mode: false brings the entries into the library without pinning them here. */
     readonly pin?: boolean;
   }) {
-    const store = yield* resolveScientSourcesStore("write");
+    const store = yield* resolveScientSourcesStore("write", input);
     const { root } = store;
     const observeImport = yield* makeSourceImportAnalytics("agent");
     const resolveIdentifier = yield* keyedIdentifierLookup();
     const { operation, report } = yield* Effect.tryPromise({
       try: async () => {
-        const file = await resolveProjectBibliographyFile(root, input.relativePath);
+        const file = await resolveProjectBibliographyFile(
+          nestedLocation(root)?.owner ?? root,
+          input.relativePath,
+        );
         return importBibliographyFile(
           {
             root: store.store,
@@ -2504,13 +2659,15 @@ export const importScientSourcesFileForInvocation = Effect.fn("ScientSourcesTool
 
 export const exportScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.export")(
   function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
     readonly relativePath: string;
     readonly format: BibliographyFormat;
     readonly sourceIds?: ReadonlyArray<string>;
     readonly includeNotes?: boolean;
     readonly overwrite?: boolean;
   }) {
-    const store = yield* resolveScientSourcesStore("write");
+    const store = yield* resolveScientSourcesStore("write", input);
     const { root } = store;
     const sourceIds = input.sourceIds
       ? yield* Effect.forEach(input.sourceIds, (sourceId) => sourceIdIn(store, sourceId))
@@ -2552,10 +2709,12 @@ export const exportScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
 );
 
 const citeScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.cite")(function* (input: {
+  readonly libraryId?: string;
+  readonly projectId?: string;
   readonly sources: ReadonlyArray<string>;
   readonly format?: "markdown" | "latex";
 }) {
-  const store = yield* resolveScientSourcesStore("write");
+  const store = yield* resolveScientSourcesStore("write", input);
   const resolveIdentifiers = yield* keyedBatchLookup(yield* ReferenceIdentifierLookup);
   if (store.kind === "library") {
     return yield* attempt(() =>

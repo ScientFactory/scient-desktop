@@ -9,6 +9,7 @@ import { LIBRARY_LABELS } from "./libraryLabels";
 
 type SourceRecord = ScientSourcesOverviewResult["records"][number];
 type SourceContextAction =
+  | "file"
   | "view"
   | "edit"
   | "open-pdf"
@@ -31,6 +32,7 @@ export async function showSourceRowMenu(input: {
   readonly canChangeProject: boolean;
   /** False once the panel unmounted or moved to another project while the menu was open. */
   readonly isCurrent: () => boolean;
+  readonly onFile?: () => void;
   readonly onView: () => void;
   readonly onEdit: () => void;
   readonly onOpenPdf: (input: {
@@ -59,7 +61,7 @@ export async function showSourceRowMenu(input: {
         ]
       : [];
   const addItems: Item[] =
-    listed === "library" && record.pinned === false
+    listed && record.pinned === false
       ? [
           {
             id: "add-to-project",
@@ -70,7 +72,7 @@ export async function showSourceRowMenu(input: {
       : [];
   // In "This project" a source can leave the project and stay in the Library.
   const removeFromProjectItems: Item[] =
-    listed === "project"
+    listed === "project" && record.pinned !== false
       ? [
           {
             id: "remove-from-project",
@@ -94,6 +96,9 @@ export async function showSourceRowMenu(input: {
   // A source only in the Library offers joining the project first: it is what most need next.
   const items: Item[] = [
     ...addItems,
+    ...(input.onFile
+      ? [{ id: "file" as const, label: m(msg("Add to libraries…")), disabled: input.busy }]
+      : []),
     { id: "view", label: m(msg("View source details")) },
     {
       id: "edit",
@@ -118,6 +123,9 @@ export async function showSourceRowMenu(input: {
   });
   if (!input.isCurrent()) return;
   switch (action) {
+    case "file":
+      input.onFile?.();
+      break;
     case "view":
       input.onView();
       break;

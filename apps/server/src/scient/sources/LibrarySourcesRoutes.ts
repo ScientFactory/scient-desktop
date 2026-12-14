@@ -1,4 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The list revision is a digest of its parts.
+import { transferPapers, promoteLibrary } from "./NestedLibraryOperations.ts";
+import { updateNestedLibrary } from "@scientfactory/scient-sources/project-pins";
+import {
+  nestedLocation,
+  nestedStorage,
+  readNestedLibraries,
+} from "@scientfactory/scient-sources/project-files";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -300,10 +307,42 @@ export async function libraryOverview(
   const inspected = store.exists
     ? await inspectScientLibrarySources(store.library)
     : { records: [], activeOperation: null };
-  const works = distinctPinnedWorks(await listProjectPinnedWorks(store, ACTOR));
+  const recordsById = new Map(inspected.records.map((r) => [r.sourceId, r]));
+  const direct = distinctPinnedWorks(await listProjectPinnedWorks(store, ACTOR, recordsById));
+  const here = nestedLocation(store.root);
+  const owner = here?.owner ?? store.root;
+  const nodes = await readNestedLibraries(owner);
+  const branch = new Set([here?.id ?? "."]);
+  for (let size = -1; size !== branch.size;) {
+    size = branch.size;
+    for (const node of nodes) if (branch.has(node.parent)) branch.add(node.id);
+  }
+  const libraries = [];
+  const aggregate = new Map(direct.map((w) => [w.record.sourceId, w]));
+  if (nodes.length) {
+    for (const node of [{ id: ".", name: ".", parent: "" }, ...nodes]) {
+      const root = nestedStorage(owner, node.id);
+      const items =
+        root === store.root
+          ? direct
+          : distinctPinnedWorks(
+              await listProjectPinnedWorks({ ...store, root, access: "read" }, ACTOR, recordsById),
+            );
+      libraries.push({
+        ...node,
+        parent: node.parent || ".",
+        root,
+        sourceIds: items.map((w) => w.record.sourceId),
+      });
+      if (branch.has(node.id))
+        for (const work of items)
+          if (!aggregate.has(work.record.sourceId)) aggregate.set(work.record.sourceId, work);
+    }
+  }
+  const works = [...aggregate.values()];
   // The works already hold each pinned record under its key here: no second resolution.
   const pins = new Map(
-    works.flatMap((work) =>
+    direct.flatMap((work) =>
       work.from === "library"
         ? [
             [
@@ -320,14 +359,17 @@ export async function libraryOverview(
         : [],
     ),
   );
+  const directIds = new Set(direct.map((w) => w.record.sourceId));
   const scoped =
     input.scope === "project"
       ? works.map((work) => ({
-          record: work.record,
-          pinned: true,
-          projectNote: work.projectNote,
+          record: directIds.has(work.record.sourceId)
+            ? work.record
+            : withoutProjectKey(work.record),
+          pinned: directIds.has(work.record.sourceId),
+          projectNote: directIds.has(work.record.sourceId) ? work.projectNote : null,
           fromSnapshot: work.from === "snapshot",
-          alsoCitedAs: work.alsoCitedAs,
+          alsoCitedAs: directIds.has(work.record.sourceId) ? work.alsoCitedAs : [],
         }))
       : inspected.records.map((record) => pinnedEntry(record, pins.get(record.sourceId)));
   // A filter on reading state lists only library records; a snapshot has none.
@@ -365,6 +407,7 @@ export async function libraryOverview(
   const revision =
     "recordsRevision" in inspected && inspected.recordsRevision
       ? overviewRevision({
+          libraries,
           input,
           recordsRevision: inspected.recordsRevision,
           listed,
@@ -398,6 +441,7 @@ export async function libraryOverview(
   const unchanged = revision !== undefined && revision === input.knownRevision;
   return {
     ...status,
+    ...(nodes.length ? { libraries } : {}),
     ...(unchanged ? { unchanged: true as const } : {}),
     records: unchanged ? [] : listed.map((entry) => overviewRow(entry, categories)),
     // Only the sources that have one: the list looks each source up and takes a missing entry
@@ -422,7 +466,14 @@ const OVERVIEW_ROWS_FORMAT = 1;
  * listed entry's place in this project, the categories, collections and notices, and the filter.
  * Equal digests mean an equal answer apart from the operation status, which is always sent.
  */
+function withoutProjectKey({
+  citationKey: _key,
+  ...record
+}: ScientSourceRecord): ScientSourceRecord {
+  return record;
+}
 function overviewRevision(parts: {
+  readonly libraries: unknown;
   readonly input: {
     readonly scope: ScientSourcesScope;
     readonly readingStatus?: ScientSourceReadingStatus;
@@ -448,6 +499,7 @@ function overviewRevision(parts: {
   const { scope, readingStatus, starred } = parts.input;
   hash.update(JSON.stringify([OVERVIEW_ROWS_FORMAT, scope, readingStatus, starred]));
   hash.update(parts.recordsRevision);
+  hash.update(JSON.stringify(parts.libraries));
   for (const entry of parts.listed) {
     // A project's rows also take values from its pins (and snapshots are pins alone), so there
     // the whole record counts; an All Library row is its record file's, stamped above.
@@ -1356,6 +1408,9 @@ export async function bulkUpdateLibrarySources(
 export const isLibraryOrganizeAction = (
   change: ScientSourcesOrganizeAction | ScientSourcesLibraryOrganizeAction,
 ): change is ScientSourcesLibraryOrganizeAction =>
+  change.action === "move-papers" ||
+  change.action === "promote-library" ||
+  change.action === "edit-library" ||
   change.action === "pin" ||
   change.action === "unpin" ||
   change.action === "change-pins" ||
@@ -1397,6 +1452,7 @@ const pinSummary = (pin: ScientProjectPin) => ({
 export async function organizeLibrarySources(
   store: Store,
   input: { readonly change: ScientSourcesOrganizeAction | ScientSourcesLibraryOrganizeAction },
+  actor: ScientSourceActor = ACTOR,
 ) {
   const { change } = input;
   if (!isLibraryOrganizeAction(change)) {
@@ -1412,6 +1468,30 @@ export async function organizeLibrarySources(
     return organizeSources({ root: store.library, change: resolved, actor: ACTOR });
   }
   switch (change.action) {
+    case "move-papers":
+      await transferPapers(store, change, actor);
+      return { outcome: "library-edited" as const, libraryId: change.destination };
+    case "promote-library":
+      return {
+        outcome: "library-edited" as const,
+        libraryId: change.id,
+        promotedFolder: await promoteLibrary(store, change.id),
+      };
+    case "edit-library": {
+      if (
+        change.remove &&
+        change.id &&
+        (await listScientLibraryReviewIds(nestedStorage(store.root, change.id))).length
+      )
+        throw new Error("This library still contains reviews.");
+      const libraryId = await updateNestedLibrary(store.root, change);
+      if (change.bibliography && !change.remove)
+        await syncProjectBibliography(
+          { ...store, root: nestedStorage(store.root, libraryId) },
+          actor,
+        );
+      return { outcome: "library-edited" as const, libraryId };
+    }
     case "pin": {
       const pinned = await pinScientLibrarySource({
         projectRoot: store.root,
@@ -1587,7 +1667,15 @@ async function changeLibraryPins(
   // A refusal's reason stays on the server, as a failed request's does.
   const pinChanges = results.map((result) =>
     "pin" in result
-      ? { outcome: result.outcome, pin: pinSummary(result.pin) }
+      ? {
+          outcome: result.outcome,
+          pin: {
+            ...pinSummary(result.pin),
+            ...(change.withUndo && result.outcome === "pinned"
+              ? { pinnedAt: result.pin.pinnedAt }
+              : {}),
+          },
+        }
       : { outcome: result.outcome },
   );
   const changed = results.some(

@@ -791,3 +791,40 @@ describe("Sources tools on the library backend", () => {
     expect(libraryCopyFolder("~ada/Backups", home)).toBe("~ada/Backups");
   });
 });
+
+it.effect(
+  "a parent agent can discover, file and read a course paper without adding it to the parent",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* Effect.promise(setup);
+      const paper = yield* Effect.promise(() =>
+        libraryRecord(f, "shared-study", { title: "Clinical reasoning" }),
+      );
+      const created = yield* run(
+        organizeLibrarySourcesForInvocation({
+          change: { action: "edit-library", parent: ".", name: "Clinical skills" },
+        }),
+        f,
+      );
+      if (created.outcome !== "library-edited") throw new Error("Missing library");
+      const libraryId = created.libraryId;
+      yield* run(
+        organizeLibrarySourcesForInvocation({
+          libraryId,
+          change: { action: "pin", sourceId: paper.sourceId, note: "For practice" },
+        }),
+        f,
+      );
+      const parent = yield* run(listScientSourcesForInvocation({}), f);
+      expect(parent).toMatchObject({
+        total: 0,
+        libraries: [{ id: libraryId, name: "Clinical skills" }],
+      });
+      const all = yield* run(listScientSourcesForInvocation({ includeSublibraries: true }), f);
+      expect(all.records).toMatchObject([
+        { sourceId: paper.sourceId, libraryIds: [libraryId], pinned: false },
+      ]);
+      const course = yield* run(listScientSourcesForInvocation({ libraryId }), f);
+      expect(course.records.map((record) => record.sourceId)).toEqual([paper.sourceId]);
+    }),
+);

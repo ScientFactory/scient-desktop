@@ -1,3 +1,4 @@
+import { nestedStorage } from "@scientfactory/scient-sources/project-files";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,7 +41,10 @@ import {
   scientLibraryLocation,
   scientLibraryRootFor,
 } from "@scientfactory/scient-sources/library-root";
-import { readScientProjectPins } from "@scientfactory/scient-sources/project-pins";
+import {
+  updateNestedLibrary,
+  readScientProjectPins,
+} from "@scientfactory/scient-sources/project-pins";
 import { sourceAttachmentAbsolutePath } from "@scientfactory/scient-sources/store";
 import { ServerConfig } from "../../config.ts";
 import {
@@ -720,4 +724,44 @@ it.effect("keeps the credit of a named source when a Library request joins it", 
       ]);
     }),
   ),
+);
+
+it.effect(
+  "on the library backend, files a paper on a library record pinned only in the selected sublibrary",
+  () =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-state-" });
+        yield* Effect.promise(() => initializeScientProject({ root }));
+        const libraryId = yield* Effect.promise(() =>
+          updateNestedLibrary(root, { name: "Course", parent: "." }),
+        );
+        yield* requestPapers(
+          root,
+          [{ libraryId, doi: "10.1/preprint", library: true }],
+          agent,
+        ).pipe(
+          Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+          Effect.provideService(ScientSourcesBackend, "library"),
+        );
+        yield* settled(root);
+
+        const library = scientLibraryLocation(scientLibraryRootFor(stateDir));
+        const records = yield* Effect.promise(() => listScientSourceRecords(library));
+        expect(records).toMatchObject([
+          { title: "The registry's title", origin: { actor: "agent", intake: "paper" } },
+        ]);
+        const pdf = sourceAttachmentAbsolutePath(library, records[0]!.attachments[0]!);
+        expect(pdf.startsWith(path.join(library.root, "files"))).toBe(true);
+        expect(yield* fs.exists(pdf)).toBe(true);
+        expect(yield* Effect.promise(() => readScientProjectPins(root))).toEqual([]);
+        expect(
+          yield* Effect.promise(() => readScientProjectPins(nestedStorage(root, libraryId))),
+        ).toMatchObject([{ sourceId: records[0]!.sourceId }]);
+        expect(yield* fs.exists(path.join(root, ".scient", "sources", "records"))).toBe(false);
+      }).pipe(Effect.provideService(SourceIdentifierLookup, foundInRegistry)),
+    ),
 );

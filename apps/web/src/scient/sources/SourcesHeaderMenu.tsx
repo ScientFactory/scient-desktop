@@ -50,6 +50,7 @@ import {
  * research, output, records, then one submenu for backup and recovery.
  */
 export function SourcesHeaderMenu(props: {
+  readonly onLibraries?: () => void;
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly totalCount: number;
@@ -112,6 +113,11 @@ export function SourcesHeaderMenu(props: {
           {exporter.exporting ? <LoaderCircle className="animate-spin" /> : <MoreHorizontal />}
         </MenuTrigger>
         <MenuPopup align="end" side="bottom" className="min-w-48">
+          {props.onLibraries && (
+            <MenuItem onClick={props.onLibraries}>
+              <T>Libraries…</T>
+            </MenuItem>
+          )}
           <MenuItem onClick={() => setCheckingReferences(true)}>
             <ListChecks />
             <T>Check references</T>
