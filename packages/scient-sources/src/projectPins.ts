@@ -1,13 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Pins are a file in the project folder.
 // @effect-diagnostics globalDate:off -- Project files use interoperable ISO timestamps.
+import * as NodeCrypto from "node:crypto";
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import * as Schema from "effect/Schema";
 
 import { keepScientDisplacedCopies, scientValuesChangedBy } from "./projectDisplacedCopies.ts";
 
+import { listScientLibraryReviewIds } from "./libraryReviews.ts";
 import { assignCitationKey, citationKeyComparisonValue } from "./citationKeys.ts";
 import {
   readScientLibraryAliases,
@@ -58,7 +61,15 @@ import {
   type ScientProjectNoteChange,
   type ScientProjectNoteVersion,
 } from "./projectNoteHistory.ts";
-import { scientProjectRootFor } from "./projectFiles.ts";
+import {
+  assertScientProjectDirectory,
+  linkedLibraryFolder,
+  nestedLocation,
+  nestedStorage,
+  readNestedLibraries,
+  validateLibraries,
+  scientProjectRootFor,
+} from "./projectFiles.ts";
 import { isSettled } from "./folderIndex.ts";
 import {
   listScientSourceRecords,
@@ -295,10 +306,17 @@ export function withScientProjectPinsLock<A>(
 ): Promise<A> {
   return scientSourceStoreInternals.withOperationLock(`${projectRoot}:pins-write`, async () => {
     const directory = NodePath.join(projectRoot, ...SCIENT_PROJECT_LIBRARY_PATH);
-    await NodeFSP.mkdir(directory, { recursive: true });
+    await assertScientProjectDirectory(projectRoot, directory, { create: true });
     await ignoreRuntimeLock(directory);
     const lockPath = NodePath.join(await NodeFSP.realpath(directory), SCIENT_PROJECT_PINS_LOCK);
-    return withScientFileLock(lockPath, run, options);
+    return withScientFileLock(
+      lockPath,
+      async () => {
+        if (nestedLocation(projectRoot)) await scientProjectRootFor(projectRoot);
+        return run();
+      },
+      options,
+    );
   });
 }
 
@@ -587,6 +605,128 @@ export async function pinScientLibrarySource(input: {
   });
 }
 
+/** Serialize the whole selection. The owner lock also freezes folder and bibliography routing.
+ * Callbacks may read the pins but must not acquire another pins lock. */
+export async function moveScientProjectPins(input: {
+  from: string;
+  to: string;
+  library: ScientLibraryLocation;
+  actor: ScientSourceActor;
+  sourceIds: readonly string[];
+  checkCitations: () => Promise<void>;
+  sync: (root: string) => Promise<void>;
+}) {
+  const { root: from } = await scientProjectRootFor(input.from);
+  const { root: to, projectId } = await scientProjectRootFor(input.to);
+  const owner = nestedLocation(from)?.owner ?? from;
+  if (from === to || (nestedLocation(to)?.owner ?? to) !== owner)
+    throw new Error("Choose another library in this project.");
+  await registerScientLibraryInstance({ library: input.library, projectRoot: to, projectId });
+  const roots = [owner, ...[from, to].filter((root) => root !== owner).sort()];
+  const lock = (index: number): Promise<void> => {
+    const root = roots[index];
+    return root ? withScientProjectPinsLock(root, () => lock(index + 1)) : move();
+  };
+  async function move() {
+    const { library, actor } = input;
+    const source = await readPinsDocument(from);
+    const target = await readPinsDocument(to);
+    const works = await listScientProjectPinnedWorks({ projectRoot: from, library });
+    const resolutions = await resolvePinsRead(library, to, target.pins);
+    const used = takenKeys(target, target.pins);
+    const candidates = new Map<string, StoredPin[]>();
+    for (const [i, stored] of target.pins.entries()) {
+      const r = resolutions[i];
+      for (const id of new Set([
+        stored.pin.sourceId,
+        ...(r?.kind === "resolved" ? [r.sourceId] : []),
+      ])) {
+        const items = candidates.get(id) ?? [];
+        items.push(stored);
+        candidates.set(id, items);
+      }
+    }
+    const byId = Map.groupBy(works, (w) => w.record.sourceId);
+    const byKey = new Map(
+      source.pins.map((stored) => [citationKeyComparisonValue(stored.pin.citationKey), stored]),
+    );
+    const remove = new Set<StoredPin>();
+    const additions: StoredPin[] = [];
+    for (const id of new Set(input.sourceIds)) {
+      const matches = byId.get(id) ?? [];
+      const work = matches[0];
+      if (!work || matches.length !== 1 || work.from !== "library")
+        throw new Error(
+          "Move one direct membership per paper. Shared keys and snapshots must be resolved first.",
+        );
+      const stored = byKey.get(citationKeyComparisonValue(work.citationKey));
+      if (!stored || stored.pin.sourceId !== work.projectSourceId)
+        throw new Error("Source changed while moving.");
+      remove.add(stored);
+      const existing = candidates.get(id) ?? [];
+      if (existing.length) {
+        if (existing.length !== 1 || (existing[0]?.pin.note ?? null) !== work.projectNote)
+          throw new Error("Resolve different destination notes first.");
+        const destination = existing[0]!;
+        if (
+          Object.entries(stored.extra).some(
+            ([k, v]) => !NodeUtil.isDeepStrictEqual(destination.extra[k], v),
+          ) ||
+          Object.entries(stored.workExtra).some(
+            ([k, v]) => !NodeUtil.isDeepStrictEqual(destination.workExtra[k], v),
+          )
+        )
+          throw new Error("The source has additional pin data. Keep both memberships.");
+        continue;
+      }
+      const record = await readScientSourceRecord(library, id);
+      if (!record) throw new Error("Source no longer available.");
+      // Keep a custom project key unless another pin already owns it here.
+      const pin = {
+        ...stored.pin,
+        sourceId: record.sourceId,
+        citationKey: citationKeyFor({ ...record, citationKey: work.citationKey }, used),
+        work: scientPinWorkFromRecord(record, stored.pin.work),
+      };
+      used.add(citationKeyComparisonValue(pin.citationKey));
+      additions.push({ ...stored, pin });
+    }
+    const next = { ...target, pins: [...target.pins, ...additions], text: null };
+    if (additions.length) await writePinsDocument(to, target, next.pins);
+    let removed = false;
+    try {
+      await input.sync(to);
+      // Checkpoint the existing note for recovery. Omitting next avoids
+      // recording a clear, even if the final citation check aborts the move.
+      for (const { pin } of remove)
+        if (pin.note !== undefined) {
+          const { next: _keep, ...kept } = noteChange(pin, undefined, actor, undefined);
+          await recordScientProjectNoteChange(from, kept);
+        }
+      // External editors do not take the pins lock. Check again just before publishing.
+      await input.checkCitations();
+      await writePinsDocument(
+        from,
+        source,
+        source.pins.filter((p) => !remove.has(p)),
+      );
+      removed = true;
+      await input.sync(from);
+    } catch (error) {
+      // Restore the source first. A failed restore must leave the destination intact.
+      if (removed) await writePinsDocument(from, { ...source, text: null }, source.pins);
+      if (additions.length) await writePinsDocument(to, next, target.pins);
+      await Promise.all([
+        ...(removed ? [input.sync(from)] : []),
+        ...(additions.length ? [input.sync(to)] : []),
+      ]);
+      throw error;
+    }
+  }
+  await input.checkCitations();
+  await lock(0);
+}
+
 export type ScientCitationKeyBinding = {
   readonly citationKey: string;
   /** added: it cites the source here from now on; cited: it did already; taken: another source. */
@@ -807,7 +947,12 @@ export type ScientPinChange =
       /** The note the writer saw on the pin; needed to replace or clear one. */
       readonly noteBase?: string | null;
     }
-  | { readonly action: "unpin"; readonly citationKey: string };
+  | {
+      readonly action: "unpin";
+      readonly citationKey: string;
+      readonly expectedSourceId?: string;
+      readonly expectedPinnedAt?: string;
+    };
 
 /**
  * Pins and unpins in order, reading and writing `pins.json` once. A note sent
@@ -821,6 +966,12 @@ export async function changeScientProjectPins(input: {
   readonly actor: ScientSourceActor;
 }): Promise<ReadonlyArray<ScientPinChangeResult>> {
   const { root } = await scientProjectRootFor(input.projectRoot);
+  if (input.changes.some((c) => c.action === "pin"))
+    await registerScientLibraryInstance({
+      library: input.library,
+      projectRoot: root,
+      projectId: (await scientProjectRootFor(root)).projectId,
+    });
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     let changed = false;
@@ -898,6 +1049,15 @@ export async function changeScientProjectPins(input: {
         const found = pins.firstWithKey(change.citationKey);
         if (!found) {
           results.push({ outcome: "not-pinned" });
+          continue;
+        }
+        if (
+          change.expectedSourceId !== undefined &&
+          (found.pin.sourceId !== change.expectedSourceId ||
+            found.pin.pinnedAt !== change.expectedPinnedAt ||
+            found.pin.note !== undefined)
+        ) {
+          results.push({ outcome: "stale", pin: found.pin });
           continue;
         }
         if (found.pin.note !== undefined) {
@@ -1277,6 +1437,7 @@ function recordFromSnapshot(pin: ScientProjectPin): ScientSourceRecord {
  * Writes nothing. Personal notes are left out; the project note travels beside the record.
  */
 export async function listScientProjectPinnedWorks(input: {
+  readonly recordsById?: ReadonlyMap<string, ScientSourceRecord> | undefined;
   readonly projectRoot: string;
   readonly library: ScientLibraryLocation | null;
 }): Promise<ReadonlyArray<ScientProjectPinnedWork>> {
@@ -1292,7 +1453,8 @@ export async function listScientProjectPinnedWorks(input: {
       })
     : [];
   const records = library
-    ? new Map((await listScientSourceRecords(library)).map((record) => [record.sourceId, record]))
+    ? (input.recordsById ??
+      new Map((await listScientSourceRecords(library)).map((record) => [record.sourceId, record])))
     : new Map<string, ScientSourceRecord>();
   const aliases = library ? await readScientLibraryAliases(library) : new Map();
   const unmerged = scientUnmergedSourceIds(aliases);
@@ -1497,3 +1659,88 @@ export const scientProjectPinsInternals = {
     );
   },
 };
+
+/** The owner lock is held. Take reviews before pins, matching projectSourceLink. */
+export function withNestedLibraryFiles<A>(storage: string, run: () => Promise<A>) {
+  return scientSourceStoreInternals.withOperationLock(`${storage}:reviews-write`, () =>
+    withScientProjectPinsLock(storage, run),
+  );
+}
+
+export async function updateNestedLibrary(
+  owner: string,
+  change: {
+    readonly id?: string;
+    readonly parent: string;
+    readonly name: string;
+    readonly folder?: string | null;
+    readonly bibliography?: boolean;
+    readonly remove?: boolean;
+  },
+) {
+  const { root } = await scientProjectRootFor(owner);
+  if (nestedLocation(root)) throw new Error("Use the owning project.");
+  await assertScientProjectDirectory(root, NodePath.join(root, ".scient/library"), {
+    create: true,
+  });
+  return withScientProjectPinsLock(root, async () => {
+    const nodes = await readNestedLibraries(root);
+    const id = change.id ?? NodeCrypto.randomUUID();
+    const existing = nodes.find((n) => n.id === id);
+    if (change.id !== undefined && !existing) throw new Error("Library no longer exists.");
+    const node = {
+      id,
+      name: change.name.trim(),
+      parent: change.parent,
+      ...(change.folder
+        ? { folder: change.folder }
+        : change.folder === undefined && existing?.folder
+          ? { folder: existing.folder }
+          : {}),
+      ...(change.bibliography !== undefined || existing?.bibliography !== undefined
+        ? { bibliography: change.bibliography ?? existing?.bibliography ?? false }
+        : {}),
+    };
+    if (change.remove && nodes.some((n) => n.parent === id))
+      throw new Error("Move or delete child libraries first.");
+    if (!change.remove && change.folder === null && node.bibliography)
+      throw new Error("Turn off bibliography management before unlinking this folder.");
+    const next = nodes.filter((n) => n.id !== id);
+    if (!change.remove) next.push(node);
+    validateLibraries(next);
+    const storage = nestedStorage(root, id);
+    if (change.remove) {
+      return withNestedLibraryFiles(storage, async () => {
+        if ((await listScientLibraryReviewIds(storage)).length)
+          throw new Error("This library still contains reviews.");
+        if ((await readScientProjectPins(storage)).length)
+          throw new Error("Remove the papers before deleting this library.");
+        await detachPromotedLibrary(root, id);
+        return id;
+      });
+    } else {
+      if (node.folder) await linkedLibraryFolder(root, node);
+      await assertScientProjectDirectory(root, storage, { create: true });
+      if (!existing)
+        await atomicWriteJson(NodePath.join(storage, "identity.json"), { version: 1, id }, 1024);
+    }
+    await atomicWriteJson(
+      NodePath.join(root, ".scient/library/libraries.json"),
+      { version: 1, libraries: next },
+      4194304,
+    );
+    return id;
+  });
+}
+
+/** Caller holds the project and promoted library's locks and has published its new copy. */
+export async function detachPromotedLibrary(owner: string, id: string) {
+  const nodes = await readNestedLibraries(owner);
+  const libraries = nodes.filter((n) => n.id !== id);
+  validateLibraries(libraries);
+  await atomicWriteJson(
+    NodePath.join(owner, ".scient/library/libraries.json"),
+    { version: 1, libraries },
+    4194304,
+  );
+}

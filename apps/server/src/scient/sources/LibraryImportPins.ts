@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Library imports pin into a checkout found through the Promise-based store.
 import * as NodeFSP from "node:fs/promises";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
+import { scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import type { ScientSourceActor } from "@scientfactory/scient-sources";
 import {
   listScientLibraryInstances,
@@ -21,7 +21,7 @@ export async function libraryImportPinInstance(
   library: ScientLibraryLocation,
   projectRoot: string,
 ): Promise<string> {
-  const { projectId } = await readScientProjectIdentity(projectRoot);
+  const { projectId } = await scientProjectRootFor(projectRoot);
   return (await registerScientLibraryInstance({ library, projectId, projectRoot })).instanceId;
 }
 
@@ -34,7 +34,7 @@ async function pinInstanceRoot(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!instance) return null;
-  const identity = await readScientProjectIdentity(instance.path).catch(() => null);
+  const identity = await scientProjectRootFor(instance.path).catch(() => null);
   return identity?.projectId === instance.projectId
     ? await NodeFSP.realpath(instance.path).catch(() => null)
     : null;

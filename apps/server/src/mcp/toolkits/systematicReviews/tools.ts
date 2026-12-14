@@ -95,10 +95,14 @@ const readParameters = {
   includeDecisions: Schema.optionalKey(Schema.Boolean),
 };
 
+const libraryTarget = {
+  libraryId: Schema.optionalKey(Schema.String),
+  projectId: Schema.optionalKey(Schema.String),
+};
 const reviewsReadTool = <P extends Schema.Struct.Fields>(description: string, parameters: P) =>
   Tool.make("scient_sources_systematic_reviews", {
     description,
-    parameters: Schema.Struct(parameters),
+    parameters: Schema.Struct({ ...parameters, ...libraryTarget }),
     success: ScientSystematicReviewsReadResult,
     failure: ScientSourcesToolError,
     dependencies,
@@ -150,7 +154,7 @@ const reviewUpdateTool = <A extends Schema.Top, R extends Schema.Top>(
 ) =>
   Tool.make("scient_sources_systematic_review_update", {
     description,
-    parameters: Schema.Struct({ change }),
+    parameters: Schema.Struct({ change, ...libraryTarget }),
     success,
     failure: ScientSourcesToolError,
     dependencies,

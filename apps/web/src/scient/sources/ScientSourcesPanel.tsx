@@ -1,3 +1,11 @@
+import {
+  filePapers,
+  LibraryGroups,
+  LibraryNavigator,
+  branches,
+  type LibraryTarget,
+  type NavigatorProps,
+} from "./NestedLibraries";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useOpenPodcast } from "~/scient/podcast/podcastEntryPoint";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -262,7 +270,7 @@ function zoteroCollectionLabels(
     .sort((left, right) => left.label.localeCompare(right.label));
 }
 
-export function ScientSourcesPanel(props: {
+export function ScientSourcesPanel(original: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly root: string;
@@ -283,6 +291,43 @@ export function ScientSourcesPanel(props: {
   }));
   const gt = useGT();
   const openPodcast = useOpenPodcast();
+  const [chosen, setChosen] = useState<{ context: string; target: LibraryTarget } | null>(null);
+  const context = original.environmentId + "|" + original.root;
+  const target =
+    chosen?.context === context
+      ? chosen.target
+      : { root: original.root, owner: original.root, title: original.projectTitle };
+  const props = {
+    ...original,
+    root: target.root,
+    projectTitle: target.title,
+    scratch: original.scratch && target.owner === original.root,
+  };
+  const libraryAnchor = useRef<HTMLSpanElement>(null);
+  const [navigator, setNavigator] = useState(false);
+  const [filing, setFiling] = useState<readonly string[]>([]);
+  const [drag, setDrag] = useState<string[]>([]);
+  const prefKey = "scient.library.views." + original.environmentId;
+  const [preferences, storePreferences] = useState<
+    Record<string, { direct: boolean; group: boolean }>
+  >(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem(prefKey) ?? "{}") ?? {};
+    } catch {
+      return {};
+    }
+  });
+  const setPreferences = (next: typeof preferences) => {
+    storePreferences(next);
+    try {
+      window.localStorage.setItem(prefKey, JSON.stringify(next));
+    } catch {
+      /* Private browsing. */
+    }
+  };
+  const pref = preferences[props.root] ?? { direct: false, group: false };
+  const [pinNavigator, setPinNavigator] = useState(false);
+  const [pendingDetail, setPendingDetail] = useState<string | null>(null);
   const sources = useScientSources({
     environmentId: props.environmentId,
     root: props.root,
@@ -354,13 +399,13 @@ export function ScientSourcesPanel(props: {
     useAccountCommand(accountsState.listPapers, props.environmentId),
   );
   const { data: accounts } = useAccounts(props.environmentId);
-  const paperQueue = accounts?.paperQueues?.find((item) => item.root === props.root);
+  const paperQueue = accounts?.paperQueues?.find((item) => item.root === target.owner);
   const papersSaved = paperQueue?.saved;
   const refreshOverview = sources.refreshOverview;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a project's Sources picks up the paper list on the server that a restart interrupted
   useEffect(() => {
-    void listPapers({ root: props.root });
-  }, [listPapers, props.root]);
+    void listPapers({ root: target.owner });
+  }, [listPapers, target.owner]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server attaches queued papers to sources; this keeps the loaded list in step with it
   useEffect(() => {
     if (papersSaved) void refreshOverview();
@@ -445,6 +490,9 @@ export function ScientSourcesPanel(props: {
   const [previousPanelContext, setPreviousPanelContext] = useState({ context: panelContext });
   if (previousPanelContext.context !== panelContext) {
     setPreviousPanelContext({ context: panelContext });
+    setFiling([]);
+    setDrag([]);
+    setNavigator(false);
     setShowingReviews(false);
     setShowingDuplicates(null);
     setSelectedSourceId(null);
@@ -546,8 +594,73 @@ export function ScientSourcesPanel(props: {
   );
   // This project's sources are in the personal Library only when the overview has scopes.
   const scopes = sources.overview?.scopes;
+  const libraries = (
+    sources.overview?.libraries ?? [
+      { id: ".", name: ".", parent: ".", root: target.owner, sourceIds: [] },
+    ]
+  ).map((n) => (n.id === "." ? { ...n, name: target.title } : n));
+  const active = libraries.find((n) => n.root === target.root);
+  const branch = branches(libraries, active?.id ?? ".");
+  const aggregate = branch.length > 1 && scopes?.listed === "project";
+  const directIds = aggregate && pref.direct ? new Set(active?.sourceIds) : null;
+  const membership = new Map<string, string[]>();
+  if (aggregate && !directIds)
+    for (const { node } of branch)
+      for (const id of node.sourceIds) {
+        const names = membership.get(id) ?? [];
+        names.push(node.name);
+        membership.set(id, names);
+      }
+  const choose = (next: LibraryTarget) => {
+    setChosen({ context, target: next });
+    setPendingDetail(next.root === props.root ? null : (next.source ?? null));
+    setNavigator(false);
+    if (next.root === props.root) {
+      if (next.source) setSelectedSourceId(next.source);
+      void sources.selectScope("project");
+    }
+  };
+  if (
+    pendingDetail &&
+    sources.overview?.records.some((r) => r.sourceId === pendingDetail) &&
+    previousPanelContext.context === panelContext
+  ) {
+    setSelectedSourceId(pendingDetail);
+    setPendingDetail(null);
+  }
+  const nav: NavigatorProps = {
+    environmentId: props.environmentId,
+    target,
+    nodes: libraries,
+    direct: pref.direct,
+    group: pref.group,
+    pinned: pinNavigator,
+    write: canPin,
+    select: choose,
+    toggleDirect: () =>
+      setPreferences({ ...preferences, [props.root]: { direct: !pref.direct, group: false } }),
+    toggleGroup: () =>
+      setPreferences({ ...preferences, [props.root]: { direct: false, group: !pref.group } }),
+    togglePin: () => setPinNavigator(!pinNavigator),
+    refresh: async () => sources.refreshOverview(),
+    selection: drag.length
+      ? drag
+      : filing.length
+        ? filing
+        : selectedSourceId
+          ? [selectedSourceId]
+          : [...organize.selection],
+    dragging: drag.length > 0,
+    stop: () => {
+      setDrag([]);
+      setFiling([]);
+      setNavigator(false);
+    },
+  };
   const readingFilter = scopes ? organize.reading : {};
-  const sourceSearchIndex = indexScientSourceSummaries(sources.overview?.records ?? []);
+  const sourceSearchIndex = indexScientSourceSummaries(
+    sources.overview?.records.filter((r) => !directIds || directIds.has(r.sourceId)) ?? [],
+  );
   // Filtering 20,000 rows takes longer than a keystroke should wait: the box shows the letter at
   // once and the list follows.
   const listQuery = useDeferredValue(sourceQuery);
@@ -567,6 +680,7 @@ export function ScientSourcesPanel(props: {
   // oxlint-disable-next-line react/purity -- Last added's headings read the clock whenever the list is derived; one that lags past midnight until the next render is harmless
   const sourceSections = scientSourceSections(filteredSourceRecords, sourceSort, Date.now(), m);
   const listFilterActive =
+    directIds !== null ||
     packageSources !== null ||
     organize.filterActive ||
     (scopes ? organize.readingFilterActive : false);
@@ -700,6 +814,23 @@ export function ScientSourcesPanel(props: {
           setImportReceipt(receipt);
         }
         if (!outcome || importRevealRequest.current !== request) return;
+        if (canPin && scopes && importedSourceIds(outcome).length) {
+          const ids = importedSourceIds(outcome);
+          toastManager.add({
+            type: "success",
+            title: gt`Import complete`,
+            actionProps: {
+              children: gt`Add to other libraries…`,
+              onClick: () => {
+                if (panelContextRef.current === requestedContext) {
+                  setSelectedSourceId(null);
+                  setFiling(ids);
+                  setNavigator(true);
+                }
+              },
+            },
+          });
+        }
         setRecentlyAddedSourceIds(rememberRecentSourceAdds(libraryKey, importedSourceIds(outcome)));
         const sourceId = options.reveal ? importedSourceIdToReveal(outcome) : null;
         if (sourceId) {
@@ -862,11 +993,24 @@ export function ScientSourcesPanel(props: {
   const showSourceContextMenuAt = (
     record: SourceRecord,
     anchorPoint: { readonly x: number; readonly y: number },
+    group?: typeof active,
   ) =>
     void showSourceRowMenu({
       record,
       anchorPoint,
-      listed: scopes?.listed,
+      listed: group && group.root !== target.root ? undefined : scopes?.listed,
+      ...(canPin && scopes && !record.fromSnapshot
+        ? {
+            onFile: () => {
+              setFiling(
+                organize.selection.has(record.sourceId)
+                  ? [...organize.selection]
+                  : [record.sourceId],
+              );
+              setNavigator(true);
+            },
+          }
+        : {}),
       selected: organize.selection.has(record.sourceId),
       busy: sources.busy,
       canChange,
@@ -874,6 +1018,7 @@ export function ScientSourcesPanel(props: {
       canChangeProject: canPin,
       isCurrent: () => panelMounted.current && panelContextRef.current === panelContext,
       onView: () => {
+        if (group) return choose({ ...target, root: group.root, source: record.sourceId });
         setEditingSource(false);
         openSourceDetails(record.sourceId);
       },
@@ -897,6 +1042,19 @@ export function ScientSourcesPanel(props: {
         }),
     });
   const sourceRow: SourceRowContext = {
+    ...(canPin && scopes
+      ? {
+          drag: (id: string) =>
+            setDrag(organize.selection.has(id) ? [...organize.selection] : [id]),
+          stopDrag: () => setDrag([]),
+        }
+      : {}),
+    membership: (id) => {
+      const names = membership.get(id);
+      return names?.length
+        ? " · " + names.slice(0, 2).join(", ") + (names.length > 2 ? " +" + (names.length - 2) : "")
+        : "";
+    },
     environmentId: props.environmentId,
     root: props.root,
     listed: scopes?.listed,
@@ -937,7 +1095,7 @@ export function ScientSourcesPanel(props: {
           body: (
             <PaperQueueBand
               environmentId={props.environmentId}
-              root={props.root}
+              root={target.owner}
               threadId={props.threadId}
             />
           ),
@@ -1035,6 +1193,18 @@ export function ScientSourcesPanel(props: {
     </div>
   );
 
+  const backToProject =
+    target.root !== original.root ? (
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() =>
+          choose({ root: original.root, owner: original.root, title: original.projectTitle })
+        }
+      >
+        <T>Back to project library</T>
+      </Button>
+    ) : null;
   if (sources.overview === null) {
     if (sources.overviewError) {
       return (
@@ -1043,14 +1213,17 @@ export function ScientSourcesPanel(props: {
           title={gt`The Library could not be loaded`}
           description={sources.overviewError}
           action={
-            <Button
-              variant="outline"
-              disabled={sources.overviewLoading}
-              onClick={() => void sources.reloadOverview()}
-            >
-              <RefreshCw />
-              <T>Try again</T>
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {backToProject}
+              <Button
+                variant="outline"
+                disabled={sources.overviewLoading}
+                onClick={() => void sources.reloadOverview()}
+              >
+                <RefreshCw />
+                <T>Try again</T>
+              </Button>
+            </div>
           }
         />
       );
@@ -1078,7 +1251,8 @@ export function ScientSourcesPanel(props: {
               gt`Use Project package to carry this project’s sources, PDFs and highlights.`)
         }
         action={
-          conflicting ? null : (
+          backToProject ??
+          (conflicting ? null : (
             <Button
               disabled={settingUpProject}
               onClick={() => {
@@ -1106,7 +1280,7 @@ export function ScientSourcesPanel(props: {
               {settingUpProject ? <LoaderCircle className="animate-spin" /> : null}
               <T>Set up Scient project</T>
             </Button>
-          )
+          ))
         }
       />
     );
@@ -1526,6 +1700,25 @@ export function ScientSourcesPanel(props: {
         <SourcesNameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
         {/* Each view that can remove a source this Library lacks mounts its question. */}
         <SnapshotRemovalDialog actions={libraryActions} />
+        {libraries.length > 1 && (
+          <div className="flex items-center gap-1 overflow-x-auto px-3 py-1">
+            <LibraryNavigator key={panelContext} config={nav} />
+            {libraries
+              .filter((n) => n.root !== props.root && n.sourceIds.includes(selectedRecord.sourceId))
+              .map((n) => (
+                <Button
+                  key={n.id}
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    choose({ ...target, root: n.root, source: selectedRecord.sourceId })
+                  }
+                >
+                  {n.name}
+                </Button>
+              ))}
+          </div>
+        )}
         <SourceDetails
           key={selectedRecord.sourceId}
           record={selectedRecord}
@@ -1666,7 +1859,7 @@ export function ScientSourcesPanel(props: {
               (identifier) => identifier.scheme.toLowerCase() === "doi",
             )?.value;
             const result = await getPaper({
-              root: props.root,
+              root: target.owner,
               sourceId: selectedRecord.sourceId,
               expectedRevision: selectedRecord.revision,
               ...(doi ? { doi } : {}),
@@ -1699,14 +1892,31 @@ export function ScientSourcesPanel(props: {
             />
           }
           uses={
-            // A source not pinned here has no place in this project's documents.
-            selectedRecord.pinned === false ? undefined : (
+            aggregate && !directIds ? (
+              branch
+                .filter(({ node }) => node.sourceIds.includes(selectedRecord.sourceId))
+                .map(({ node, path }) => (
+                  <ProjectSourceUses
+                    key={node.id}
+                    environmentId={props.environmentId}
+                    root={node.root}
+                    libraryName={path}
+                    sourceId={selectedRecord.sourceId}
+                    version={libraryVersion}
+                    {...(props.onOpenFile && target.owner === original.root
+                      ? { onOpenFile: props.onOpenFile }
+                      : {})}
+                  />
+                ))
+            ) : selectedRecord.pinned === false ? undefined : (
               <ProjectSourceUses
                 environmentId={props.environmentId}
                 root={props.root}
                 sourceId={selectedRecord.sourceId}
                 version={libraryVersion}
-                {...(props.onOpenFile ? { onOpenFile: props.onOpenFile } : {})}
+                {...(props.onOpenFile && target.owner === original.root
+                  ? { onOpenFile: props.onOpenFile }
+                  : {})}
               />
             )
           }
@@ -1804,7 +2014,7 @@ export function ScientSourcesPanel(props: {
       query={sourceQuery}
       metadataMatchCount={filteredSourceRecords.length}
       sourceIds={
-        listFilterActive
+        listFilterActive || (libraries.length > 1 && scopes?.listed === "project")
           ? filterScientSourceSearchIndex(
               sourceSearchIndex,
               "",
@@ -1842,7 +2052,7 @@ export function ScientSourcesPanel(props: {
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative @container/library flex min-h-0 flex-1 flex-col"
       onDragOver={(event) => {
         if (!canChange || !event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -1904,394 +2114,489 @@ export function ScientSourcesPanel(props: {
           if (file) importReferenceFile(file);
         }}
       />
-      <PanelHeader
-        {...(scopes && !props.scratch
-          ? {
-              start: (
-                // Full labels first: the row wraps before they shorten, and only a panel narrower
-                // than the switch itself shortens them.
-                <ToggleGroup
-                  className="max-w-full shrink-0 *:min-w-0 *:shrink *:aria-busy:cursor-progress"
-                  aria-label={gt`Source scope`}
-                  value={[sources.requestedScope ?? scopes.listed]}
-                  onValueChange={(values) => {
-                    const scope = values[0];
-                    if (scope === "project" || scope === "library") selectScope(scope);
-                  }}
-                >
-                  <ScientTooltip content={props.projectTitle}>
-                    <Toggle value="project" aria-busy={pendingScope === "project" || undefined}>
-                      <span className="truncate">{m(LIBRARY_LABELS.scopes.project)}</span>
-                    </Toggle>
-                  </ScientTooltip>
-                  <Toggle value="library" aria-busy={pendingScope === "library" || undefined}>
-                    <span className="truncate">{m(LIBRARY_LABELS.scopes.library)}</span>
-                  </Toggle>
-                </ToggleGroup>
-              ),
-            }
-          : {})}
-        {...(elsewhere ? { description: libraryElsewhereLabel(elsewhere, m) } : {})}
-        action={
-          // Labels give way first; a row still too narrow wraps, so ⋯ is never pushed off.
-          <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
-            {scopes && sources.overview.records.length > 0 ? <AskLibraryButton /> : null}
-            {openPodcast && organize.selection.size > 0 && (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() =>
-                  openPodcast({
-                    library: (sources.overview?.records ?? [])
-                      .filter((record) => organize.selection.has(record.sourceId))
-                      .map((record) => ({
-                        id: record.sourceId,
-                        title: record.title || record.sourceId,
-                      })),
-                  })
-                }
-              >
-                <PodcastIcon />
-                <T>Make a podcast</T>
-              </Button>
-            )}
-            <UniversityCrest environmentId={props.environmentId} threadId={props.threadId} />
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={!canChange || sources.importing || sources.checkingZotero}
-                    aria-label={gt`Import sources`}
-                  >
-                    {sources.importing || sources.checkingZotero ? (
-                      <LoaderCircle className="animate-spin" />
-                    ) : (
-                      <Download />
-                    )}
-                    <span className="@max-[28rem]:hidden">
-                      <T>Import sources</T>
-                    </span>
-                  </Button>
-                }
-              />
-              <MenuPopup align="end" side="bottom" className="min-w-44">
-                <MenuItem onClick={() => localFileInput.current?.click()}>
-                  <FileUp />
-                  <T>Import PDF files</T>
-                </MenuItem>
-                <MenuItem onClick={() => referenceFileInput.current?.click()}>
-                  <FileText />
-                  <T>Import a reference file</T>
-                </MenuItem>
-                <MenuItem
-                  onClick={() => {
-                    setSelectedSourceId(null);
-                    sources.clearOperationSummary();
-                    void sources.openZoteroLibrary();
-                  }}
-                >
-                  <ZoteroMark />
-                  <T>Import from Zotero</T>
-                </MenuItem>
-                <MenuItem onClick={() => setAddingByIdentifier(result.begin())}>
-                  <Hash />
-                  <T>Add by identifier</T>
-                </MenuItem>
-                {scopes && canChange && !props.scratch ? (
-                  <ImportPackageSubmenu
-                    environmentId={props.environmentId}
-                    root={props.root}
-                    onImported={sources.refreshOverview}
-                    onShowSources={showPackageSources}
-                  />
-                ) : null}
-              </MenuPopup>
-            </Menu>
-            {activityButton}
-            <SourcesHeaderMenu
-              environmentId={props.environmentId}
-              root={props.root}
-              totalCount={sources.overview?.records.length ?? 0}
-              exportScope={
-                organize.selection.size > 0
-                  ? { kind: "selected", sourceIds: [...organize.selection] }
-                  : listQuery.trim() || listFilterActive
-                    ? {
-                        kind: "shown",
-                        sourceIds: filteredSourceRecords.map((record) => record.sourceId),
-                      }
-                    : null
-              }
-              trashedCount={sources.overview.trashedCount ?? 0}
-              {...(sources.overview.unfinishedDeletions
-                ? { unfinishedDeletions: sources.overview.unfinishedDeletions }
-                : {})}
-              onTrashChanged={sources.refreshOverview}
-              missingPdfCount={canChange ? missingPdfs.length : 0}
-              onGetMissingPdfs={() => void requestPapers({ root: props.root, papers: missingPdfs })}
-              onOpenReviews={() => setShowingReviews(true)}
-              {...(scopes
-                ? {
-                    onOpenDuplicates: () => setShowingDuplicates("pairs"),
-                    onOpenRecentChanges: () => setShowingRecentChanges(true),
-                  }
-                : {})}
-              {...(scopes && canChange && pickBackupFolder
-                ? {
-                    onBackUp: () =>
-                      void pickBackupFolder()
-                        .catch(() => null)
-                        .then((folder) =>
-                          folder ? backup.start(folder, result.begin()) : undefined,
-                        ),
-                    onRestore: () =>
-                      void pickBackupFolder()
-                        .catch(() => null)
-                        .then((folder) =>
-                          folder ? backup.restoreFrom(folder, result.begin()) : undefined,
-                        ),
-                    onAddFromLibrary: () =>
-                      void pickBackupFolder()
-                        .catch(() => null)
-                        .then((folder) =>
-                          folder ? backup.addFrom(folder, result.begin()) : undefined,
-                        ),
-                  }
-                : {})}
-              onOpenSource={setSelectedSourceId}
-              {...(props.onOpenFile ? { onOpenFile: props.onOpenFile } : {})}
-              {...(move.canMoveBack ? { onMoveBack: () => void move.moveBack() } : {})}
-              canChangeProject={Boolean(scopes && canChange && !props.scratch)}
-              canRecoverPreMove={Boolean(
-                scopes && canChange && !props.scratch && sources.overview.preMoveCopy,
-              )}
-              {...(hasZoteroSources && canChange
-                ? { onRefreshZotero: () => void zoteroSync.startRefresh() }
-                : {})}
-            />
-          </div>
-        }
+      <span
+        className="pointer-events-none absolute start-3 top-8 size-px"
+        aria-hidden
+        ref={libraryAnchor}
       />
-      {showingRecentChanges ? (
-        <RecentChangesDialog
-          environmentId={props.environmentId}
-          root={props.root}
-          canChange={canChange}
-          onUndoBulkEdit={organize.undoBulkEdit}
-          onShowSources={(sourceIds) =>
-            showPackageSources(sourceIds, m(RECENT_CHANGES_LABELS.importedSources))
-          }
-          onShowPackageSources={(sourceIds) => showPackageSources(sourceIds)}
-          onChanged={sources.refreshOverview}
-          onImportRest={sources.importZoteroRun}
-          onAddFromLibrary={(folder) => backup.addFrom(folder, result.begin())}
-          onPutBackLibrary={(folder) => backup.putBack(folder, result.begin())}
-          onShowDifferences={setShowingJoinDifferences}
-          onClose={() => setShowingRecentChanges(false)}
-        />
-      ) : null}
-      {showingJoinDifferences ? (
-        <JoinDifferencesDialog
-          environmentId={props.environmentId}
-          root={props.root}
-          joinId={showingJoinDifferences}
-          canChange={canChange}
-          onChanged={sources.refreshOverview}
-          onClose={() => setShowingJoinDifferences(null)}
-        />
-      ) : null}
-      <ZoteroRefreshDialog
-        state={zoteroSync.refresh}
-        resolving={zoteroSync.resolving}
-        onClose={zoteroSync.closeRefresh}
-        onCheckAgain={() => void zoteroSync.startRefresh()}
-        onResolve={(sourceId, field, side) =>
-          void zoteroSync.resolveConflict(sourceId, field, side)
-        }
-      />
-      {addingByIdentifier !== null ? (
-        <AddByIdentifier
-          environmentId={props.environmentId}
-          root={props.root}
-          {...(scopes?.listed === "library" ? { pin: false as const } : {})}
-          onClose={() => setAddingByIdentifier(null)}
-          onAdded={(results) => identifiersAdded(addingByIdentifier, results)}
-          onOpenSource={(sourceId) => {
-            setEditingSource(false);
-            setSelectedSourceId(sourceId);
+      {(navigator || (drag.length > 0 && !(aggregate && pref.group))) && !pinNavigator && (
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) nav.stop();
           }}
-        />
-      ) : null}
-      <div className={`${SOURCES_COLUMN} flex shrink-0 flex-col`}>
-        {scopes && packageSources ? (
-          <div className="mx-3 mt-2 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted-foreground">{shownSourcesLabel}</span>
-            <Button variant="ghost" size="xs" onClick={() => setPackageSources(null)}>
-              <T>Show all</T>
+        >
+          <PopoverPopup
+            anchor={libraryAnchor}
+            align="start"
+            initialFocus={drag.length ? false : undefined}
+            className="w-72"
+          >
+            <LibraryNavigator inline config={nav} />
+            <Button size="xs" variant="ghost" onClick={nav.stop}>
+              <T>Close</T>
             </Button>
+          </PopoverPopup>
+        </Popover>
+      )}
+      {pinNavigator && (
+        <div className="max-h-[45%] shrink-0 overflow-y-auto border-b p-2 @min-[52rem]/library:absolute @min-[52rem]/library:inset-y-0 @min-[52rem]/library:start-0 @min-[52rem]/library:w-64 @min-[52rem]/library:max-h-none @min-[52rem]/library:border-e @min-[52rem]/library:border-b-0">
+          <LibraryNavigator inline key={panelContext} config={nav} />
+        </div>
+      )}
+      <div
+        className={
+          pinNavigator
+            ? "flex min-h-0 min-w-0 flex-1 flex-col @min-[52rem]/library:ms-64"
+            : "contents"
+        }
+      >
+        {sources.overviewError ? backToProject : null}
+        {sources.overview.libraryBackend && sources.overview.issues.length > 0 ? (
+          <div
+            role="status"
+            className="max-h-24 shrink-0 overflow-auto border-b px-3 py-2 text-xs text-muted-foreground"
+          >
+            {sources.overview.issues.map((issue) => (
+              <p key={issue.path + issue.message}>{issue.message}</p>
+            ))}
           </div>
         ) : null}
-        {shownResult ? <div className="mx-3 mt-2">{resultSlot}</div> : null}
-        {sources.overview.records.length > 0 &&
-        (organize.selection.size > 0 || organize.progress) ? (
-          <SourcesBulkBar
-            organize={organize}
-            records={sources.overview.records}
-            visibleSourceIds={filteredSourceRecords.map((record) => record.sourceId)}
-            onRequestName={setNameRequest}
-            onRemove={async (records) => {
-              // A few removals at a time; the list is read again once, after the last.
-              const settled = await settleInBatches(records, (record) =>
-                sources.removeSource(record.sourceId, record.revision, { refresh: false }),
-              );
-              const removed: string[] = [];
-              let alsoElsewhere = 0;
-              let changed = 0;
-              const failures: unknown[] = [];
-              settled.forEach((answer, index) => {
-                if (answer.status === "rejected") failures.push(answer.reason);
-                else if (answer.value.outcome !== "removed") changed += 1;
-                else {
-                  removed.push(records[index]!.sourceId);
-                  if (answer.value.alsoPinnedIn) alsoElsewhere += 1;
-                }
-              });
-              await sources.reloadOverview();
-              announceSourcesMovedToTrash({
-                environmentId: props.environmentId,
-                root: props.root,
-                sourceIds: removed,
-                notRemoved: changed,
-                ...(failures.length > 0
-                  ? {
-                      failed: {
-                        count: failures.length,
-                        reason: sourcesErrorMessage(failures[0]),
-                      },
-                    }
-                  : {}),
-                ...(alsoElsewhere > 0 ? { alsoElsewhere } : {}),
-                onRestored: sources.refreshOverview,
-              });
-            }}
-            {...(scopes
-              ? {
-                  library: {
-                    listed: scopes.listed,
-                    ...(canSetReading
+        <PanelHeader
+          {...(scopes && !props.scratch
+            ? {
+                start:
+                  libraries.length > 1 || target.owner !== original.root ? (
+                    <div className="flex min-w-0 items-center gap-1">
+                      <LibraryNavigator key={panelContext} config={nav} />
+                      <Button
+                        variant={scopes.listed === "library" ? "secondary" : "ghost"}
+                        size="xs"
+                        onClick={() => selectScope("library")}
+                      >
+                        {m(LIBRARY_LABELS.scopes.library)}
+                      </Button>
+                    </div>
+                  ) : (
+                    // Full labels first: the row wraps before they shorten, and only a panel narrower
+                    // than the switch itself shortens them.
+                    <ToggleGroup
+                      className="max-w-full shrink-0 *:min-w-0 *:shrink *:aria-busy:cursor-progress"
+                      aria-label={gt`Source scope`}
+                      value={[sources.requestedScope ?? scopes.listed]}
+                      onValueChange={(values) => {
+                        const scope = values[0];
+                        if (scope === "project" || scope === "library") selectScope(scope);
+                      }}
+                    >
+                      <ScientTooltip content={props.projectTitle}>
+                        <Toggle value="project" aria-busy={pendingScope === "project" || undefined}>
+                          <span className="truncate">{m(LIBRARY_LABELS.scopes.project)}</span>
+                        </Toggle>
+                      </ScientTooltip>
+                      <Toggle value="library" aria-busy={pendingScope === "library" || undefined}>
+                        <span className="truncate">{m(LIBRARY_LABELS.scopes.library)}</span>
+                      </Toggle>
+                    </ToggleGroup>
+                  ),
+              }
+            : {})}
+          {...(elsewhere ? { description: libraryElsewhereLabel(elsewhere, m) } : {})}
+          action={
+            // Labels give way first; a row still too narrow wraps, so ⋯ is never pushed off.
+            <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
+              {scopes && sources.overview.records.length > 0 ? <AskLibraryButton /> : null}
+              {openPodcast && organize.selection.size > 0 && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    openPodcast({
+                      library: (sources.overview?.records ?? [])
+                        .filter((record) => organize.selection.has(record.sourceId))
+                        .map((record) => ({
+                          id: record.sourceId,
+                          title: record.title || record.sourceId,
+                        })),
+                    })
+                  }
+                >
+                  <PodcastIcon />
+                  <T>Make a podcast</T>
+                </Button>
+              )}
+              <UniversityCrest environmentId={props.environmentId} threadId={props.threadId} />
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!canChange || sources.importing || sources.checkingZotero}
+                      aria-label={gt`Import sources`}
+                    >
+                      {sources.importing || sources.checkingZotero ? (
+                        <LoaderCircle className="animate-spin" />
+                      ) : (
+                        <Download />
+                      )}
+                      <span className="@max-[28rem]:hidden">
+                        <T>Import sources</T>
+                      </span>
+                    </Button>
+                  }
+                />
+                <MenuPopup align="end" side="bottom" className="min-w-44">
+                  <MenuItem onClick={() => localFileInput.current?.click()}>
+                    <FileUp />
+                    <T>Import PDF files</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => referenceFileInput.current?.click()}>
+                    <FileText />
+                    <T>Import a reference file</T>
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      setSelectedSourceId(null);
+                      sources.clearOperationSummary();
+                      void sources.openZoteroLibrary();
+                    }}
+                  >
+                    <ZoteroMark />
+                    <T>Import from Zotero</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => setAddingByIdentifier(result.begin())}>
+                    <Hash />
+                    <T>Add by identifier</T>
+                  </MenuItem>
+                  {scopes && canChange && !props.scratch ? (
+                    <ImportPackageSubmenu
+                      projectRoot={target.owner}
+                      environmentId={props.environmentId}
+                      root={props.root}
+                      onImported={sources.refreshOverview}
+                      onShowSources={showPackageSources}
+                    />
+                  ) : null}
+                </MenuPopup>
+              </Menu>
+              {activityButton}
+              <SourcesHeaderMenu
+                hasSublibraries={libraries.length > 1}
+                projectRoot={target.owner}
+                {...(scopes ? { onLibraries: () => setNavigator(true) } : {})}
+                environmentId={props.environmentId}
+                root={props.root}
+                totalCount={sources.overview?.records.length ?? 0}
+                exportScope={
+                  organize.selection.size > 0
+                    ? { kind: "selected", sourceIds: [...organize.selection] }
+                    : aggregate ||
+                        scopes?.listed === "library" ||
+                        listQuery.trim() ||
+                        listFilterActive
                       ? {
-                          onSetReadingState: (
-                            sourceIds: ReadonlyArray<string>,
-                            change: ReadingStateChange,
-                          ) => setReadingState(sourceIds, change, true),
+                          kind: "shown",
+                          sourceIds: filteredSourceRecords.map((record) => record.sourceId),
                         }
-                      : {}),
-                    ...(canPin
-                      ? { onAddToProject: addToProject, onRemoveFromProject: removeFromProject }
-                      : {}),
-                  },
+                      : null
                 }
-              : {})}
+                trashedCount={sources.overview.trashedCount ?? 0}
+                {...(sources.overview.unfinishedDeletions
+                  ? { unfinishedDeletions: sources.overview.unfinishedDeletions }
+                  : {})}
+                onTrashChanged={sources.refreshOverview}
+                missingPdfCount={canChange ? missingPdfs.length : 0}
+                onGetMissingPdfs={() =>
+                  void requestPapers({ root: target.owner, papers: missingPdfs })
+                }
+                onOpenReviews={() => setShowingReviews(true)}
+                {...(scopes
+                  ? {
+                      onOpenDuplicates: () => setShowingDuplicates("pairs"),
+                      onOpenRecentChanges: () => setShowingRecentChanges(true),
+                    }
+                  : {})}
+                {...(scopes && canChange && pickBackupFolder
+                  ? {
+                      onBackUp: () =>
+                        void pickBackupFolder()
+                          .catch(() => null)
+                          .then((folder) =>
+                            folder ? backup.start(folder, result.begin()) : undefined,
+                          ),
+                      onRestore: () =>
+                        void pickBackupFolder()
+                          .catch(() => null)
+                          .then((folder) =>
+                            folder ? backup.restoreFrom(folder, result.begin()) : undefined,
+                          ),
+                      onAddFromLibrary: () =>
+                        void pickBackupFolder()
+                          .catch(() => null)
+                          .then((folder) =>
+                            folder ? backup.addFrom(folder, result.begin()) : undefined,
+                          ),
+                    }
+                  : {})}
+                onOpenSource={setSelectedSourceId}
+                {...(props.onOpenFile && target.owner === original.root
+                  ? { onOpenFile: props.onOpenFile }
+                  : {})}
+                {...(move.canMoveBack ? { onMoveBack: () => void move.moveBack() } : {})}
+                canChangeProject={Boolean(scopes && canChange && !props.scratch)}
+                canRecoverPreMove={Boolean(
+                  scopes && canChange && !props.scratch && sources.overview.preMoveCopy,
+                )}
+                {...(hasZoteroSources && canChange
+                  ? { onRefreshZotero: () => void zoteroSync.startRefresh() }
+                  : {})}
+              />
+            </div>
+          }
+        />
+        {showingRecentChanges ? (
+          <RecentChangesDialog
+            environmentId={props.environmentId}
+            root={props.root}
+            canChange={canChange}
+            onUndoBulkEdit={organize.undoBulkEdit}
+            onShowSources={(sourceIds) =>
+              showPackageSources(sourceIds, m(RECENT_CHANGES_LABELS.importedSources))
+            }
+            onShowPackageSources={(sourceIds) => showPackageSources(sourceIds)}
+            onChanged={sources.refreshOverview}
+            onImportRest={sources.importZoteroRun}
+            onAddFromLibrary={(folder) => backup.addFrom(folder, result.begin())}
+            onPutBackLibrary={(folder) => backup.putBack(folder, result.begin())}
+            onShowDifferences={setShowingJoinDifferences}
+            onClose={() => setShowingRecentChanges(false)}
           />
-        ) : sources.overview.records.length > 0 ? (
-          <CollectionSearchBar
-            label={scopes?.listed === "library" ? gt`Search Library` : gt`Search project sources`}
-            placeholder={gt`Search sources`}
-            clearLabel={gt`Clear source search`}
-            value={sourceQuery}
-            onChange={setSourceQuery}
-          >
-            <SourcesFilterMenu
+        ) : null}
+        {showingJoinDifferences ? (
+          <JoinDifferencesDialog
+            environmentId={props.environmentId}
+            root={props.root}
+            joinId={showingJoinDifferences}
+            canChange={canChange}
+            onChanged={sources.refreshOverview}
+            onClose={() => setShowingJoinDifferences(null)}
+          />
+        ) : null}
+        <ZoteroRefreshDialog
+          state={zoteroSync.refresh}
+          resolving={zoteroSync.resolving}
+          onClose={zoteroSync.closeRefresh}
+          onCheckAgain={() => void zoteroSync.startRefresh()}
+          onResolve={(sourceId, field, side) =>
+            void zoteroSync.resolveConflict(sourceId, field, side)
+          }
+        />
+        {addingByIdentifier !== null ? (
+          <AddByIdentifier
+            environmentId={props.environmentId}
+            root={props.root}
+            {...(scopes?.listed === "library" ? { pin: false as const } : {})}
+            onClose={() => setAddingByIdentifier(null)}
+            onAdded={(results) => identifiersAdded(addingByIdentifier, results)}
+            onOpenSource={(sourceId) => {
+              setEditingSource(false);
+              setSelectedSourceId(sourceId);
+            }}
+          />
+        ) : null}
+        <div className={`${SOURCES_COLUMN} flex shrink-0 flex-col`}>
+          {scopes && packageSources ? (
+            <div className="mx-3 mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">{shownSourcesLabel}</span>
+              <Button variant="ghost" size="xs" onClick={() => setPackageSources(null)}>
+                <T>Show all</T>
+              </Button>
+            </div>
+          ) : null}
+          {shownResult ? <div className="mx-3 mt-2">{resultSlot}</div> : null}
+          {sources.overview.records.length > 0 &&
+          (organize.selection.size > 0 || organize.progress) ? (
+            <SourcesBulkBar
               organize={organize}
               records={sources.overview.records}
-              query={sourceQuery}
+              visibleSourceIds={filteredSourceRecords.map((record) => record.sourceId)}
               onRequestName={setNameRequest}
-              {...(sources.overview.scopes
+              onRemove={async (records) => {
+                // A few removals at a time; the list is read again once, after the last.
+                const settled = await settleInBatches(records, (record) =>
+                  sources.removeSource(record.sourceId, record.revision, { refresh: false }),
+                );
+                const removed: string[] = [];
+                let alsoElsewhere = 0;
+                let changed = 0;
+                const failures: unknown[] = [];
+                settled.forEach((answer, index) => {
+                  if (answer.status === "rejected") failures.push(answer.reason);
+                  else if (answer.value.outcome !== "removed") changed += 1;
+                  else {
+                    removed.push(records[index]!.sourceId);
+                    if (answer.value.alsoPinnedIn) alsoElsewhere += 1;
+                  }
+                });
+                await sources.reloadOverview();
+                announceSourcesMovedToTrash({
+                  environmentId: props.environmentId,
+                  root: props.root,
+                  sourceIds: removed,
+                  notRemoved: changed,
+                  ...(failures.length > 0
+                    ? {
+                        failed: {
+                          count: failures.length,
+                          reason: sourcesErrorMessage(failures[0]),
+                        },
+                      }
+                    : {}),
+                  ...(alsoElsewhere > 0 ? { alsoElsewhere } : {}),
+                  onRestored: sources.refreshOverview,
+                });
+              }}
+              {...(scopes
                 ? {
-                    scopes: sources.overview.scopes,
+                    library: {
+                      listed: scopes.listed,
+                      ...(canSetReading
+                        ? {
+                            onSetReadingState: (
+                              sourceIds: ReadonlyArray<string>,
+                              change: ReadingStateChange,
+                            ) => setReadingState(sourceIds, change, true),
+                          }
+                        : {}),
+                      ...(canPin
+                        ? { onAddToProject: addToProject, onRemoveFromProject: removeFromProject }
+                        : {}),
+                    },
                   }
                 : {})}
             />
-            <Select
-              value={sourceSort}
-              items={sourceSortItems}
-              onValueChange={(value) => {
-                if (SCIENT_SOURCE_SORT_OPTIONS.some((option) => option.value === value)) {
-                  setSourceSort(value as ScientSourceSort);
-                }
-              }}
+          ) : sources.overview.records.length > 0 ? (
+            <CollectionSearchBar
+              label={scopes?.listed === "library" ? gt`Search Library` : gt`Search project sources`}
+              placeholder={gt`Search sources`}
+              clearLabel={gt`Clear source search`}
+              value={sourceQuery}
+              onChange={setSourceQuery}
             >
-              <SelectTrigger
-                size="compact"
-                variant="ghost"
-                className="w-auto shrink-0 cursor-pointer"
-                aria-label={gt`Sort sources`}
-              >
-                <ArrowDownUp className="size-3.5" aria-hidden="true" />
-                <SelectValue className="max-w-20 @max-[20rem]:hidden" />
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {sourceSortItems.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            <ScientTooltip content={viewLabel}>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="shrink-0"
-                aria-label={viewLabel}
-                onClick={() => {
-                  setViewAnchor(topSourceId.current);
-                  setSourceView(nextView);
-                  writeLocalStorageValue(SOURCE_VIEW_KEY, nextView, "list", SourceViewSchema);
+              <SourcesFilterMenu
+                organize={organize}
+                records={sources.overview.records}
+                query={sourceQuery}
+                onRequestName={setNameRequest}
+                {...(sources.overview.scopes
+                  ? {
+                      scopes: sources.overview.scopes,
+                    }
+                  : {})}
+              />
+              <Select
+                value={sourceSort}
+                items={sourceSortItems}
+                onValueChange={(value) => {
+                  if (SCIENT_SOURCE_SORT_OPTIONS.some((option) => option.value === value)) {
+                    setSourceSort(value as ScientSourceSort);
+                  }
                 }}
               >
-                {nextView === "cards" ? <LayoutGrid /> : <ListIcon />}
-              </Button>
-            </ScientTooltip>
-          </CollectionSearchBar>
-        ) : null}
-        {sources.overview.records.length > 0 &&
-        organize.selection.size === 0 &&
-        !organize.progress ? (
-          <SourcesActiveFilters
-            organize={organize}
-            matchCount={filteredSourceRecords.length}
-            onRequestName={setNameRequest}
-          />
-        ) : null}
-      </div>
-      <SourcesNameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
-      <SnapshotRemovalDialog actions={libraryActions} />
-      <div
-        aria-busy={pendingScope !== null}
-        className="flex min-h-0 flex-1 flex-col transition-opacity aria-busy:opacity-60 aria-busy:delay-150"
-      >
-        {sources.overview.records.length === 0 ? (
-          <CenteredState
-            icon={<BookOpen />}
-            title={empty}
-            {...(scopes?.listed === "project" && scopes.library > 0
-              ? {
-                  action: (
-                    <Button size="sm" variant="outline" onClick={() => selectScope("library")}>
-                      <T>Choose from Library</T>
-                    </Button>
-                  ),
-                }
-              : {})}
-          />
-        ) : sourceView === "cards" ? (
-          <SourceCards {...viewProps} />
-        ) : (
-          <SourcesList {...viewProps} virtualized={scopes !== undefined} />
-        )}
+                <SelectTrigger
+                  size="compact"
+                  variant="ghost"
+                  className="w-auto shrink-0 cursor-pointer"
+                  aria-label={gt`Sort sources`}
+                >
+                  <ArrowDownUp className="size-3.5" aria-hidden="true" />
+                  <SelectValue className="max-w-20 @max-[20rem]:hidden" />
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {sourceSortItems.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <ScientTooltip content={viewLabel}>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="shrink-0"
+                  aria-label={viewLabel}
+                  onClick={() => {
+                    setViewAnchor(topSourceId.current);
+                    setSourceView(nextView);
+                    writeLocalStorageValue(SOURCE_VIEW_KEY, nextView, "list", SourceViewSchema);
+                  }}
+                >
+                  {nextView === "cards" ? <LayoutGrid /> : <ListIcon />}
+                </Button>
+              </ScientTooltip>
+            </CollectionSearchBar>
+          ) : null}
+          {sources.overview.records.length > 0 &&
+          organize.selection.size === 0 &&
+          !organize.progress ? (
+            <SourcesActiveFilters
+              organize={organize}
+              matchCount={filteredSourceRecords.length}
+              onRequestName={setNameRequest}
+            />
+          ) : null}
+        </div>
+        <SourcesNameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
+        <SnapshotRemovalDialog actions={libraryActions} />
+        <div
+          aria-busy={pendingScope !== null}
+          className="flex min-h-0 flex-1 flex-col transition-opacity aria-busy:opacity-60 aria-busy:delay-150"
+        >
+          {sources.overview.records.length === 0 ? (
+            <CenteredState
+              icon={<BookOpen />}
+              title={empty}
+              {...(scopes?.listed === "project" && scopes.library > 0
+                ? {
+                    action: (
+                      <Button size="sm" variant="outline" onClick={() => selectScope("library")}>
+                        <T>Choose from Library</T>
+                      </Button>
+                    ),
+                  }
+                : {})}
+            />
+          ) : aggregate && pref.group ? (
+            <LibraryGroups
+              drop={(root) => {
+                if (!drag.length) return;
+                void filePapers(props.environmentId, [root], drag, nav.refresh, {
+                  added: gt`Added to library`,
+                  undo: gt`Undo`,
+                  failed: gt`Check library memberships`,
+                  unchanged: gt`Changed papers were kept.`,
+                }).catch((error) =>
+                  toastManager.add({ type: "error", title: sourcesErrorMessage(error) }),
+                );
+                setDrag([]);
+              }}
+              menu={showSourceContextMenuAt}
+              dragging={!!drag.length}
+              nodes={branch.map((t) => ({ ...t.node, name: t.path }))}
+              cards={sourceView === "cards"}
+              records={filteredSourceRecords}
+              row={sourceRow}
+              footer={fullTextFooter}
+              open={(node, source) => choose({ ...target, root: node.root, source })}
+            />
+          ) : sourceView === "cards" ? (
+            <SourceCards {...viewProps} />
+          ) : (
+            <SourcesList {...viewProps} virtualized={scopes !== undefined} />
+          )}
+        </div>
       </div>
     </div>
   );

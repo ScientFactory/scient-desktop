@@ -55,6 +55,7 @@ import * as Multipart from "effect/http/Multipart";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import { AssetCreateUrlResult } from "./assets.ts";
+import { isTrimmedUnadvertised } from "./scientToolSchemas.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const NonEmptyString = Schema.Trimmed.check(Schema.isNonEmpty());
@@ -428,7 +429,12 @@ const PinAction = Schema.Struct({
   /** The note the writer saw on an existing pin; replacing or clearing one needs it. */
   noteBase: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
-const UnpinAction = Schema.Struct({ action: Schema.Literal("unpin"), citationKey: NonEmptyString });
+const UnpinAction = Schema.Struct({
+  action: Schema.Literal("unpin"),
+  citationKey: NonEmptyString,
+  expectedSourceId: Schema.optionalKey(NonEmptyString),
+  expectedPinnedAt: Schema.optionalKey(NonEmptyString),
+});
 
 const DistinctPair = Schema.Tuple([NonEmptyString, NonEmptyString]);
 
@@ -450,12 +456,32 @@ export const ScientSourcesPinRepairAction = Schema.Union([
 export type ScientSourcesPinRepairAction = typeof ScientSourcesPinRepairAction.Type;
 
 /** Pins and merges act on the personal library; a project server refuses them. */
+const LibraryField = Schema.String.check(isTrimmedUnadvertised(), Schema.isNonEmpty());
+export const NestedLibraryChange = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("move-papers"),
+    destination: LibraryField,
+    sourceIds: Schema.Array(LibraryField).check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
+  }),
+  Schema.Struct({ action: Schema.Literal("promote-library"), id: LibraryField }),
+  Schema.Struct({
+    action: Schema.Literal("edit-library"),
+    id: Schema.optionalKey(LibraryField),
+    parent: LibraryField,
+    name: LibraryField,
+    folder: Schema.optionalKey(Schema.NullOr(LibraryField)),
+    bibliography: Schema.optionalKey(Schema.Boolean),
+    remove: Schema.optionalKey(Schema.Boolean),
+  }),
+]);
 export const ScientSourcesLibraryOrganizeAction = Schema.Union([
+  ...NestedLibraryChange.members,
   PinAction,
   UnpinAction,
   /** Many pins and unpins in one request, each answered in `pinChanges` in order. */
   Schema.Struct({
     action: Schema.Literal("change-pins"),
+    withUndo: Schema.optionalKey(Schema.Boolean),
     changes: Schema.Array(Schema.Union([PinAction, UnpinAction])).pipe(
       Schema.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)),
     ),
@@ -640,6 +666,7 @@ export const ScientProjectPackageImports = Schema.Array(
 );
 
 const PinSummary = Schema.Struct({
+  pinnedAt: Schema.optionalKey(NonEmptyString),
   citationKey: NonEmptyString,
   sourceId: NonEmptyString,
   note: Schema.optionalKey(Schema.String),
@@ -647,8 +674,11 @@ const PinSummary = Schema.Struct({
 
 export const ScientSourcesOrganizeResult = Schema.Struct({
   ...ScientSourcesOrganizeResultFields.fields,
+  libraryId: Schema.optionalKey(NonEmptyString),
+  promotedFolder: Schema.optionalKey(NonEmptyString),
   outcome: Schema.Literals([
     ...ScientSourcesOrganizeResultFields.fields.outcome.literals,
+    "library-edited",
     "pinned",
     "unpinned",
     "not-pinned",
@@ -1411,6 +1441,19 @@ export type ScientSourcesOverviewRecord = typeof ScientSourcesOverviewRecord.Typ
 
 export const ScientSourcesOverviewResult = Schema.Struct({
   ...ScientSourcesStoreOverview.fields,
+  libraries: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: NonEmptyString,
+        parent: NonEmptyString,
+        name: NonEmptyString,
+        root: NonEmptyString,
+        folder: Schema.optionalKey(NonEmptyString),
+        bibliography: Schema.optionalKey(Schema.Boolean),
+        sourceIds: Schema.Array(NonEmptyString),
+      }),
+    ),
+  ),
   /** Library servers: changes whenever the records, diagnostics, collections or notices would. */
   revision: Schema.optionalKey(NonEmptyString),
   /**

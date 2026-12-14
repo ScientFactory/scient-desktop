@@ -620,10 +620,11 @@ const paperGet = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Fetch a paper's PDF by DOI or link (find a DOI/link for a title first) and save it in the project from open access or the user's university access, preferring the published version. Returns its path or why it can't arrive yet. Adds to the Library by default when permitted. Use scient_papers_queue for many papers.",
+      "Save a PDF by DOI/link (look up titles first) via open or university access, preferring published. Returns project path or reason. Adds to the Library by default when permitted. For citations pass the libraryId managing the document's references.bib. Batch: scient_papers_queue.",
     parameters: Schema.Struct({
       doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
       url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
+      libraryId: PaperAsked.fields.libraryId,
       addToLibrary: Schema.optional(AddToLibrary),
       sourceId: Schema.optional(LibrarySourceId),
     }),
@@ -670,6 +671,7 @@ const paperQueue = metadata(
         Schema.Struct({
           doi: PaperAsked.fields.doi,
           url: PaperAsked.fields.url,
+          libraryId: PaperAsked.fields.libraryId,
           addToLibrary: Schema.optional(AddToLibrary),
           sourceId: Schema.optional(LibrarySourceId),
         }),

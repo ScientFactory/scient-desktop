@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Moves are keyed by the project folder's real path.
+import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -256,6 +257,10 @@ export async function moveProjectBackIntoProject(input: {
   readonly library: ScientLibraryLocation;
   readonly actor: ScientSourceActor;
 }): Promise<ScientLibraryMoveBackResult> {
+  if (nestedLocation(input.root) || (await readNestedLibraries(input.root)).length)
+    throw new Error(
+      "Move back cannot represent separate sublibraries. Keep this project in My Library.",
+    );
   const key = await canonicalRoot(input.root);
   for (let running = runs.get(key); running; running = runs.get(key)) await running.settled;
   return track(key, "move-back", (onProgress) =>

@@ -1492,6 +1492,7 @@ export type PaperItemState = typeof PaperItemState.Type;
 
 /** A paper to fetch: by DOI or link, attached to its source when it came from one. */
 export const PaperAsked = Schema.Struct({
+  libraryId: Schema.optional(TrimmedNonEmptyString),
   doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
   url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
   title: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))),
