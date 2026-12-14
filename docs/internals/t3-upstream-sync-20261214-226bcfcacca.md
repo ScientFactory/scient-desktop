@@ -45,6 +45,13 @@ This alignment authorizes no release, signing, deployment, telemetry change or u
   and got no frozen row. The progress batch now freezes the old content immediately before
   the write in the same SQLite transaction. The regression now gets the original version.
   The full path uses the same freeze statement.
+- **Concurrent handoffs.** A second review found that command and dynamic-tool updates
+  still froze direct handoffs during preparation. With a capture immediately after
+  preparation, the receiving agent saw replacement output. Freeze direct handoffs after
+  fork copies in the same transaction, before the event insert whose row ID the projection
+  reads. Inherited ranges use the frozen fork copy. Replay still expands ranges where no
+  such copy exists. The regression now resolves both handoffs to the original command
+  output and checks that the live item changed.
 - **Provider lifecycle.** Carry forward Scient's committed answers, Stop ownership, plan
   consumption and provider-specific cancellation. When a stream ends without a terminal
   event, Scient already finalizes an abandoned committed root turn as failed. The two new
@@ -90,7 +97,10 @@ This alignment authorizes no release, signing, deployment, telemetry change or u
 - Focused runs passed for 180 orchestration tests, 95 ACP and Antigravity tests, 52 draft
   tests, 27 fork and related tests, four update browser cases and 97 tests covering
   session release, execution stories, migrations, awake policy and usage. These runs overlap.
-  Desktop build passed all six tasks and the startup check. See the PR for final CI.
+  Desktop build passed all six tasks and the startup check. The full changed-file run
+  passed its non-test steps but Vite reloaded browser tests during dependency optimization.
+  Rerunning all 126 selected web and browser files with the cache warm passed 1,359 tests.
+  See the PR for final CI.
 - [Live desktop comparison and recording](https://github.com/ScientFactory/scient-desktop/blob/9a3650e4201887bb32760bcd370ba81d2ab003f2/README.md).
   The owner accepts the documented agent review for routine alignments. Compared isolated
   macOS Electron apps with synthetic threads. Checked archive search, empty state, clearing,

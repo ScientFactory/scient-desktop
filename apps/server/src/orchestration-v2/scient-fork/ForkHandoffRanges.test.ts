@@ -377,14 +377,15 @@ const sameAcrossModes = <A, E>(run: (mode: Mode) => Effect.Effect<A, E, never>) 
     return results;
   });
 
-it.effect("freezes a fork created while a progress update is being prepared", () =>
+it.effect("freezes a fork and a handoff captured after preparing a progress update", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const item = {
       ...base(sourceId, "tool", 0),
-      type: "dynamic_tool" as const,
-      toolName: "example",
-      input: { revision: 1 },
+      type: "command_execution" as const,
+      input: "inspect",
+      output: "original",
+      exitCode: 0,
     };
     for (const id of [sourceId, forkId]) {
       yield* commit({
@@ -396,42 +397,56 @@ it.effect("freezes a fork created while a progress update is being prepared", ()
       });
     }
     yield* commit(itemEvent(sourceId, item, "before"));
-    const events = yield* EventStore.EventStoreV2;
-    const update = itemEvent(sourceId, { ...item, input: { revision: 2 } }, "after");
-    // Publish the fork reference after preparation starts, before the atomic batch.
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const context = yield* Effect.context<Layer.Success<typeof TestLayer>>();
+    const update = itemEvent(sourceId, { ...item, output: "replacement" }, "after");
+    // Capture both views after projection preparation and before the coordinated batch.
+    const capture = Effect.gen(function* () {
+      yield* writeForkHistory(sql, forkId, [forkHistoryEntry(sourceId, item.id, item)]).pipe(
+        sql.withTransaction,
+      );
+      yield* prepare(sourceId, "direct");
+      yield* prepare(forkId, "inherited");
+    }).pipe(Effect.provide(context), Effect.orDie);
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       yield* sink.write({ events: [update] });
     }).pipe(
       Effect.provide(EventSink.layer),
-      Effect.provideService(EventStore.EventStoreV2, {
-        ...events,
-        prepareProgressInsert: (...args) =>
-          events.prepareProgressInsert!(...args).pipe(
-            Effect.tap(() =>
-              writeForkHistory(sql, forkId, [forkHistoryEntry(sourceId, item.id, item)]).pipe(
-                sql.withTransaction,
-                Effect.orDie,
-              ),
-            ),
-          ),
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        ...store,
+        prepareProgress: (...args) =>
+          store.prepareProgress!(...args).pipe(Effect.tap(() => capture)),
       }),
     );
+    for (const id of [sourceId, forkId]) {
+      const { contextHandoffs } = yield* store.getThreadRecords(id, ["contextHandoffs"]);
+      const resolved = yield* store.resolveContextHistory({
+        handoffs: contextHandoffs,
+        coverage: "Earlier conversation",
+        budget: 4_000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      assert.deepEqual(
+        resolved.messages.map((message) => message.text),
+        ["Command: inspect\nExit code: 0\noriginal"],
+      );
+    }
     const frozen = yield* sql<{
-      revision: number;
-    }>`SELECT json_extract(item_json, '$.input.revision') AS revision
+      output: string;
+    }>`SELECT json_extract(item_json, '$.output') AS output
       FROM scient_fork_frozen_items WHERE thread_id = ${forkId}`;
     assert.deepEqual(
-      frozen.map((row) => row.revision),
-      [1],
+      frozen.map((row) => row.output),
+      ["original"],
     );
     const live = yield* sql<{
-      revision: number;
-    }>`SELECT json_extract(payload_json, '$.input.revision') AS revision
+      output: string;
+    }>`SELECT json_extract(payload_json, '$.output') AS output
       FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
     assert.deepEqual(
-      live.map((row) => row.revision),
-      [2],
+      live.map((row) => row.output),
+      ["replacement"],
     );
   }).pipe(Effect.provide(TestLayer)),
 );

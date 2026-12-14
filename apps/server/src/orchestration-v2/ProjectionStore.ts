@@ -3429,8 +3429,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             }
             case "turn-item.updated": {
               // SCIENT-FORK:START — freeze referenced versions before canonical replacement.
-              if (writes.length > 0) yield* sql.batch(writes.splice(0));
-              yield* freezeContextHistory(sql, event);
+              // Encoded progress prepares SQL only. EventSink freezes it inside the atomic batch.
+              if (encoded === undefined) {
+                if (writes.length > 0) yield* sql.batch(writes.splice(0));
+                yield* freezeContextHistory(sql, event);
+              }
               // SCIENT-FORK:END
               const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);

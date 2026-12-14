@@ -11,6 +11,7 @@ import {
 } from "./scient-fork/NativeModelContextWindow.ts";
 import { writeForkHistory, type ForkHistoryEntry } from "./scient-fork/ForkHistory.ts";
 import { writeConversationFork } from "./scient-fork/ConversationForkRecords.ts";
+import { prepareContextHistoryFreeze } from "./scient-fork/ContextHistorySource.ts";
 import { freezeShownHistory, prepareHistoryFreeze } from "./scient-fork/ForkHistoryFreeze.ts";
 import {
   pendingStartOwnerIsCurrent,
@@ -771,6 +772,11 @@ const layerBase: Layer.Layer<
                   // SCIENT-FORK: freeze the prior version in the same atomic batch as its rewrite.
                   const freeze = prepareHistoryFreeze(sql, write.event);
                   if (freeze) statements.push(freeze);
+                  // Fork ranges now have their copy. Freeze direct handoffs before the event
+                  // insert so the projection can still read that insert's last_insert_rowid().
+                  if (write.event.type === "turn-item.updated") {
+                    statements.push(...prepareContextHistoryFreeze(sql, write.event));
+                  }
                   statements.push(...write.prefix);
                   rows.push(statements.length);
                   statements.push(write.insert);
