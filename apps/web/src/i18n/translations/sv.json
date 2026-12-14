@@ -32311,5 +32311,49 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "Narration är av. Välj en berättare för att generera ljud."
+  "51b3ee019738cdbf": "Narration är av. Välj en berättare för att generera ljud.",
+  "ad1d8c8fddea75a1": "Det gick inte att uppdatera biblioteken",
+  "80a3e328aef0b6a7": "Tillagt i biblioteken",
+  "d45bc455df0e8109": "Kontrollera vilka bibliotek artiklarna tillhör",
+  "27f46916d4209c2f": "Ändrade artiklar behölls.",
+  "b063522a9e5f7792": "Det gick inte att initiera projektet.",
+  "8314d2c3429840fd": "Mappen är nu ett projekt. Öppna den med Lägg till projekt.",
+  "47d6ff1f1ce9259b": "Skapa projekt",
+  "0fa1e26638e7be57": "Flytta artiklar",
+  "b4664f6265b19c49": "Biblioteksnamn",
+  "03999b7f648a5b8a": "Projektmapp (valfritt)",
+  "e076e904b422d5ce": "Sök efter bibliotek",
+  "9ae56e284156fbb8": ["Lägg till i ", ["name"]],
+  "9a4d7d950c4c2b18": "Fäst biblioteksnavigeringen",
+  "5d0961676634dd2b": "Vill du göra den länkade mappen till ett eget projekt? Läslistan, anteckningarna och översikterna kommer att tillhöra det nya projektet.",
+  "dff08ac418898fd8": [
+    "Vill du flytta de markerade artiklarna och deras anteckningar från ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " till ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    "? De tas bort från den ursprungliga referenslistan. Artiklar med olösta hänvisningar kan inte flyttas."
+  ],
+  "657129892438f840": "Överordnat bibliotek",
+  "95ab931c734c0a14": "Hantera referenslistan i den här mappen",
+  "ce36b994ee3e7dea": "Gör om till projekt…",
+  "6a2e2e7200617bcf": "Ta bort tomt bibliotek",
+  "337acd12e4af9e0f": "Lägg till i markerade bibliotek",
+  "044a338a800fc30c": "Flytta i stället…",
+  "ed70da4d4f228ca3": "Inkludera underbibliotek",
+  "d148ca1653f39ac2": "Gruppera efter bibliotek",
+  "f9c9a4da84e8cf2f": "Nytt underbibliotek",
+  "5db58e03052fae3a": "Importen är klar",
+  "d775d50e9642d931": "Lägg till i andra bibliotek…",
+  "edc5e4dcfb337f2c": "Tillagt i biblioteket",
+  "fdb15d5fee7e7a7e": "Tillbaka till projektbiblioteket",
+  "86c4b6c7d87756c8": "Bibliotek…",
+  "117c09ed180ece6d": "Lägg till i bibliotek…"
 }

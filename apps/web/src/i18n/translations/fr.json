@@ -33116,5 +33116,49 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "Choisissez un narrateur pour générer de l'audio."
+  "51b3ee019738cdbf": "Choisissez un narrateur pour générer de l'audio.",
+  "ad1d8c8fddea75a1": "Impossible de mettre à jour les bibliothèques",
+  "80a3e328aef0b6a7": "Ajout aux bibliothèques effectué",
+  "d45bc455df0e8109": "Vérifiez les bibliothèques contenant les articles",
+  "27f46916d4209c2f": "Les articles modifiés ont été conservés.",
+  "b063522a9e5f7792": "Impossible d’initialiser ce projet.",
+  "8314d2c3429840fd": "Ce dossier est désormais un projet. Ouvrez-le avec « Ajouter un projet ».",
+  "47d6ff1f1ce9259b": "Créer un projet",
+  "0fa1e26638e7be57": "Déplacer les articles",
+  "b4664f6265b19c49": "Nom de la bibliothèque",
+  "03999b7f648a5b8a": "Dossier du projet (facultatif)",
+  "e076e904b422d5ce": "Rechercher des bibliothèques",
+  "9ae56e284156fbb8": ["Ajouter à ", ["name"]],
+  "9a4d7d950c4c2b18": "Épingler le navigateur de bibliothèques",
+  "5d0961676634dd2b": "Configurer le dossier lié comme projet distinct ? Sa liste de lecture, ses notes et ses revues appartiendront au nouveau projet.",
+  "dff08ac418898fd8": [
+    "Déplacer les articles sélectionnés et leurs notes de ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " vers ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    " ? Ils seront retirés de la bibliographie d’origine. Les articles dont les citations ne sont pas résolues ne peuvent pas être déplacés."
+  ],
+  "657129892438f840": "Bibliothèque parente",
+  "95ab931c734c0a14": "Gérer la bibliographie dans ce dossier",
+  "ce36b994ee3e7dea": "Convertir en projet…",
+  "6a2e2e7200617bcf": "Supprimer la bibliothèque vide",
+  "337acd12e4af9e0f": "Ajouter aux bibliothèques sélectionnées",
+  "044a338a800fc30c": "Déplacer à la place…",
+  "ed70da4d4f228ca3": "Inclure les sous-bibliothèques",
+  "d148ca1653f39ac2": "Regrouper par bibliothèque",
+  "f9c9a4da84e8cf2f": "Nouvelle sous-bibliothèque",
+  "5db58e03052fae3a": "Importation terminée",
+  "d775d50e9642d931": "Ajouter à d’autres bibliothèques…",
+  "edc5e4dcfb337f2c": "Ajout à la bibliothèque effectué",
+  "fdb15d5fee7e7a7e": "Retour à la bibliothèque du projet",
+  "86c4b6c7d87756c8": "Bibliothèques…",
+  "117c09ed180ece6d": "Ajouter aux bibliothèques…"
 }

@@ -1192,6 +1192,18 @@ export function ScientSourcesPanel(original: {
     </div>
   );
 
+  const backToProject =
+    target.root !== original.root ? (
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() =>
+          choose({ root: original.root, owner: original.root, title: original.projectTitle })
+        }
+      >
+        <T>Back to project library</T>
+      </Button>
+    ) : null;
   if (sources.overview === null) {
     if (sources.overviewError) {
       return (
@@ -1200,14 +1212,17 @@ export function ScientSourcesPanel(original: {
           title={gt`The Library could not be loaded`}
           description={sources.overviewError}
           action={
-            <Button
-              variant="outline"
-              disabled={sources.overviewLoading}
-              onClick={() => void sources.reloadOverview()}
-            >
-              <RefreshCw />
-              <T>Try again</T>
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {backToProject}
+              <Button
+                variant="outline"
+                disabled={sources.overviewLoading}
+                onClick={() => void sources.reloadOverview()}
+              >
+                <RefreshCw />
+                <T>Try again</T>
+              </Button>
+            </div>
           }
         />
       );
@@ -1235,7 +1250,8 @@ export function ScientSourcesPanel(original: {
               gt`Use Project package to carry this project’s sources, PDFs and highlights.`)
         }
         action={
-          conflicting ? null : (
+          backToProject ??
+          (conflicting ? null : (
             <Button
               disabled={settingUpProject}
               onClick={() => {
@@ -1263,7 +1279,7 @@ export function ScientSourcesPanel(original: {
               {settingUpProject ? <LoaderCircle className="animate-spin" /> : null}
               <T>Set up Scient project</T>
             </Button>
-          )
+          ))
         }
       />
     );
@@ -2108,6 +2124,7 @@ export function ScientSourcesPanel(original: {
             : "contents"
         }
       >
+        {sources.overviewError ? backToProject : null}
         <PanelHeader
           {...(scopes && !props.scratch
             ? {
@@ -2227,6 +2244,7 @@ export function ScientSourcesPanel(original: {
               </Menu>
               {activityButton}
               <SourcesHeaderMenu
+                projectRoot={target.owner}
                 {...(scopes ? { onLibraries: () => setNavigator(true) } : {})}
                 environmentId={props.environmentId}
                 root={props.root}

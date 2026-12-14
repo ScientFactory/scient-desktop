@@ -37297,5 +37297,50 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "Narration is off. Choose a narrator to generate audio."
+  "51b3ee019738cdbf": "Narration is off. Choose a narrator to generate audio.",
+  "ad1d8c8fddea75a1": "Could not update libraries",
+  "80a3e328aef0b6a7": "Added to libraries",
+  "d45bc455df0e8109": "Check library memberships",
+  "27f46916d4209c2f": "Changed papers were kept.",
+  "b063522a9e5f7792": "Could not initialize this project.",
+  "8314d2c3429840fd": "The folder is now a project. Open it with Add project.",
+  "47d6ff1f1ce9259b": "Create project",
+  "0fa1e26638e7be57": "Move papers",
+  "b4664f6265b19c49": "Library name",
+  "03999b7f648a5b8a": "Project folder (optional)",
+  "e076e904b422d5ce": "Search libraries",
+  "9ae56e284156fbb8": ["Add to ", ["name"]],
+  "9a4d7d950c4c2b18": "Pin library navigator",
+  "5d0961676634dd2b": "Set up the linked folder as a separate project? Its reading list, notes and reviews will belong to the new project.",
+  "dff08ac418898fd8": [
+    "Move the selected papers and their notes from ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " to",
+    " ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    "? This removes them from the original bibliography. Papers with unresolved citations cannot move."
+  ],
+  "657129892438f840": "Parent library",
+  "95ab931c734c0a14": "Manage bibliography in this folder",
+  "ce36b994ee3e7dea": "Convert to project…",
+  "6a2e2e7200617bcf": "Delete empty library",
+  "337acd12e4af9e0f": "Add to selected libraries",
+  "044a338a800fc30c": "Move instead…",
+  "ed70da4d4f228ca3": "Include sublibraries",
+  "d148ca1653f39ac2": "Group by library",
+  "f9c9a4da84e8cf2f": "New sublibrary",
+  "5db58e03052fae3a": "Import complete",
+  "d775d50e9642d931": "Add to other libraries…",
+  "edc5e4dcfb337f2c": "Added to library",
+  "fdb15d5fee7e7a7e": "Back to project library",
+  "86c4b6c7d87756c8": "Libraries…",
+  "117c09ed180ece6d": "Add to libraries…"
 }

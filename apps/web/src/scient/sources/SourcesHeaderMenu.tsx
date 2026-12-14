@@ -53,6 +53,7 @@ export function SourcesHeaderMenu(props: {
   readonly onLibraries?: () => void;
   readonly environmentId: EnvironmentId;
   readonly root: string;
+  readonly projectRoot?: string;
   readonly totalCount: number;
   readonly exportScope: SourcesExportScope | null;
   readonly trashedCount: number;
@@ -248,7 +249,7 @@ export function SourcesHeaderMenu(props: {
       ) : null}
       {pickingStyle ? (
         <CitationStylePicker
-          project={{ environmentId: props.environmentId, root: props.root }}
+          project={{ environmentId: props.environmentId, root: props.projectRoot ?? props.root }}
           onClose={() => setPickingStyle(false)}
         />
       ) : null}

@@ -32932,5 +32932,49 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "La narración está apagada. escoge un narrator para generar audio."
+  "51b3ee019738cdbf": "La narración está apagada. escoge un narrator para generar audio.",
+  "ad1d8c8fddea75a1": "No se pudieron actualizar las bibliotecas",
+  "80a3e328aef0b6a7": "Se añadió a las bibliotecas",
+  "d45bc455df0e8109": "Revisa en qué bibliotecas están los artículos",
+  "27f46916d4209c2f": "Se conservaron los artículos modificados.",
+  "b063522a9e5f7792": "No se pudo inicializar este proyecto.",
+  "8314d2c3429840fd": "La carpeta ahora es un proyecto. Ábrela con Añadir proyecto.",
+  "47d6ff1f1ce9259b": "Crear proyecto",
+  "0fa1e26638e7be57": "Mover artículos",
+  "b4664f6265b19c49": "Nombre de la biblioteca",
+  "03999b7f648a5b8a": "Carpeta del proyecto (opcional)",
+  "e076e904b422d5ce": "Buscar bibliotecas",
+  "9ae56e284156fbb8": ["Añadir a ", ["name"]],
+  "9a4d7d950c4c2b18": "Fijar el navegador de bibliotecas",
+  "5d0961676634dd2b": "¿Configurar la carpeta vinculada como proyecto independiente? Su lista de lectura, notas y revisiones pertenecerán al nuevo proyecto.",
+  "dff08ac418898fd8": [
+    "¿Mover los artículos seleccionados y sus notas de ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " a ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    "? Se eliminarán de la bibliografía original. No se pueden mover artículos con citas sin resolver."
+  ],
+  "657129892438f840": "Biblioteca principal",
+  "95ab931c734c0a14": "Gestionar la bibliografía en esta carpeta",
+  "ce36b994ee3e7dea": "Convertir en proyecto…",
+  "6a2e2e7200617bcf": "Eliminar biblioteca vacía",
+  "337acd12e4af9e0f": "Añadir a las bibliotecas seleccionadas",
+  "044a338a800fc30c": "Mover en su lugar…",
+  "ed70da4d4f228ca3": "Incluir subbibliotecas",
+  "d148ca1653f39ac2": "Agrupar por biblioteca",
+  "f9c9a4da84e8cf2f": "Nueva subbiblioteca",
+  "5db58e03052fae3a": "Importación completada",
+  "d775d50e9642d931": "Añadir a otras bibliotecas…",
+  "edc5e4dcfb337f2c": "Se añadió a la biblioteca",
+  "fdb15d5fee7e7a7e": "Volver a la biblioteca del proyecto",
+  "86c4b6c7d87756c8": "Bibliotecas…",
+  "117c09ed180ece6d": "Añadir a bibliotecas…"
 }

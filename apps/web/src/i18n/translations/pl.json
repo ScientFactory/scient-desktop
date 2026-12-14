@@ -36556,5 +36556,49 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "Wybierz narrator do generowania dźwięku."
+  "51b3ee019738cdbf": "Wybierz narrator do generowania dźwięku.",
+  "ad1d8c8fddea75a1": "Nie udało się zaktualizować bibliotek",
+  "80a3e328aef0b6a7": "Dodano do bibliotek",
+  "d45bc455df0e8109": "Sprawdź, do których bibliotek należą publikacje",
+  "27f46916d4209c2f": "Zachowano zmienione publikacje.",
+  "b063522a9e5f7792": "Nie udało się zainicjować projektu.",
+  "8314d2c3429840fd": "Folder jest teraz projektem. Otwórz go przez opcję Dodaj projekt.",
+  "47d6ff1f1ce9259b": "Utwórz projekt",
+  "0fa1e26638e7be57": "Przenieś publikacje",
+  "b4664f6265b19c49": "Nazwa biblioteki",
+  "03999b7f648a5b8a": "Folder projektu (opcjonalnie)",
+  "e076e904b422d5ce": "Szukaj bibliotek",
+  "9ae56e284156fbb8": ["Dodaj do ", ["name"]],
+  "9a4d7d950c4c2b18": "Przypnij nawigator bibliotek",
+  "5d0961676634dd2b": "Utworzyć osobny projekt z połączonego folderu? Lista lektur, notatki i przeglądy będą należeć do nowego projektu.",
+  "dff08ac418898fd8": [
+    "Przenieść wybrane publikacje i ich notatki z ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " do ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    "? Zostaną usunięte z pierwotnej bibliografii. Nie można przenieść publikacji z nierozpoznanymi cytowaniami."
+  ],
+  "657129892438f840": "Biblioteka nadrzędna",
+  "95ab931c734c0a14": "Zarządzaj bibliografią w tym folderze",
+  "ce36b994ee3e7dea": "Przekształć w projekt…",
+  "6a2e2e7200617bcf": "Usuń pustą bibliotekę",
+  "337acd12e4af9e0f": "Dodaj do wybranych bibliotek",
+  "044a338a800fc30c": "Zamiast tego przenieś…",
+  "ed70da4d4f228ca3": "Uwzględnij biblioteki podrzędne",
+  "d148ca1653f39ac2": "Grupuj według biblioteki",
+  "f9c9a4da84e8cf2f": "Nowa biblioteka podrzędna",
+  "5db58e03052fae3a": "Import zakończony",
+  "d775d50e9642d931": "Dodaj do innych bibliotek…",
+  "edc5e4dcfb337f2c": "Dodano do biblioteki",
+  "fdb15d5fee7e7a7e": "Wróć do biblioteki projektu",
+  "86c4b6c7d87756c8": "Biblioteki…",
+  "117c09ed180ece6d": "Dodaj do bibliotek…"
 }

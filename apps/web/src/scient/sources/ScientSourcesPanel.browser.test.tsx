@@ -10,6 +10,7 @@ import type {
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { filePapers, LibraryNavigator, type NavigatorProps } from "./NestedLibraries";
 import { ScientSourcesPanel } from "./ScientSourcesPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -338,4 +339,111 @@ it("shows a shared paper once, groups it by library and opens a child", async ()
     .element(screen.getByRole("button", { name: "Cardiology", exact: true }))
     .toBeVisible();
   await expect.element(screen.getByText("Existing study")).toBeVisible();
+  const read = mocks.read.getMockImplementation()!;
+  mocks.read.mockImplementation(async (...args) => {
+    if (args[1] === "/project/Neurology") throw new Error("Library no longer exists.");
+    return read(...args);
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Cardiology", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: /^Neurology 1$/u }).last());
+  const back = screen.getByRole("button", { name: "Back to project library" });
+  await expect.element(back).toBeVisible();
+  await capture("recovery");
+  await userEvent.click(back);
+  await expect.element(screen.getByRole("button", { name: "Medicine", exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Existing study").first()).toBeVisible();
+});
+
+it("reports partial filing once and only undoes new pins", async () => {
+  setup();
+  mocks.organize
+    .mockReset()
+    .mockResolvedValueOnce({
+      pinChanges: [
+        { outcome: "pinned", pin: { sourceId: "paper", citationKey: "Study", pinnedAt: "t1" } },
+      ],
+    })
+    .mockRejectedValueOnce(new Error("Missing library"))
+    .mockResolvedValueOnce({ pinChanges: [] });
+  const refresh = vi.fn(async () => {});
+  await filePapers("environment-1" as EnvironmentId, ["/a", "/b"], ["paper"], refresh, {
+    added: "Added",
+    failed: "Check memberships",
+    undo: "Undo",
+    unchanged: "Kept",
+  });
+  expect(mocks.toast).toHaveBeenCalledTimes(1);
+  const toast = mocks.toast.mock.calls[0]![0];
+  expect(toast).toMatchObject({ type: "error", title: "Check memberships" });
+  await toast.actionProps.onClick();
+  expect(mocks.organize).toHaveBeenLastCalledWith("environment-1", {
+    root: "/a",
+    change: {
+      action: "change-pins",
+      changes: [
+        {
+          action: "unpin",
+          citationKey: "Study",
+          expectedSourceId: "paper",
+          expectedPinnedAt: "t1",
+        },
+      ],
+    },
+  });
+});
+
+it("confirms both endpoints before a move and asks before converting a linked library", async () => {
+  setup();
+  mocks.organize.mockReset().mockResolvedValue({});
+  const config: NavigatorProps = {
+    environmentId: "environment-1" as EnvironmentId,
+    target: { owner: "/project", root: "/project", title: "Medicine" },
+    nodes: [
+      { id: ".", parent: ".", root: "/project", name: "Medicine", sourceIds: ["paper"] },
+      {
+        id: "course",
+        parent: ".",
+        root: "/child",
+        name: "Course",
+        folder: "Course",
+        sourceIds: [],
+      },
+    ],
+    direct: false,
+    group: false,
+    pinned: true,
+    write: true,
+    dragging: false,
+    selection: ["paper"],
+    refresh: vi.fn(async () => {}),
+    stop: vi.fn(),
+    select: vi.fn(),
+    toggleDirect: vi.fn(),
+    toggleGroup: vi.fn(),
+    togglePin: vi.fn(),
+  };
+  await using screen = await render(<LibraryNavigator config={config} inline />, { router: false });
+  const click = (name: string) =>
+    userEvent.click(screen.getByRole("button", { name, exact: true }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Add to Course" }));
+  await click("Move instead…");
+  expect(screen.container.textContent).toContain("from Medicine to Course");
+  expect(mocks.organize).not.toHaveBeenCalled();
+  await click("Move papers");
+  expect(mocks.organize).toHaveBeenCalledWith("environment-1", {
+    root: "/project",
+    change: { action: "move-papers", destination: "course", sourceIds: ["paper"] },
+  });
+  await click("Edit Course");
+  await click("Convert to project…");
+  expect(mocks.organize).toHaveBeenCalledTimes(1);
+  await click("Create project");
+  expect(mocks.organize).toHaveBeenLastCalledWith("environment-1", {
+    root: "/project",
+    change: { action: "promote-library", id: "course" },
+  });
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" })),
+  );
+  expect(config.select).not.toHaveBeenCalled();
 });

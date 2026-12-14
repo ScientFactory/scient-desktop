@@ -33400,5 +33400,49 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "Narration ist abgeschaltet. Wählen Sie einen Narrator, um Audio zu generieren."
+  "51b3ee019738cdbf": "Narration ist abgeschaltet. Wählen Sie einen Narrator, um Audio zu generieren.",
+  "ad1d8c8fddea75a1": "Bibliotheken konnten nicht aktualisiert werden",
+  "80a3e328aef0b6a7": "Zu Bibliotheken hinzugefügt",
+  "d45bc455df0e8109": "Zuordnung zu Bibliotheken prüfen",
+  "27f46916d4209c2f": "Geänderte Publikationen wurden beibehalten.",
+  "b063522a9e5f7792": "Dieses Projekt konnte nicht initialisiert werden.",
+  "8314d2c3429840fd": "Der Ordner ist jetzt ein Projekt. Öffne ihn über „Projekt hinzufügen“.",
+  "47d6ff1f1ce9259b": "Projekt erstellen",
+  "0fa1e26638e7be57": "Publikationen verschieben",
+  "b4664f6265b19c49": "Bibliotheksname",
+  "03999b7f648a5b8a": "Projektordner (optional)",
+  "e076e904b422d5ce": "Bibliotheken durchsuchen",
+  "9ae56e284156fbb8": ["Zu ", ["name"], " hinzufügen"],
+  "9a4d7d950c4c2b18": "Bibliotheksnavigation anheften",
+  "5d0961676634dd2b": "Den verknüpften Ordner als eigenes Projekt einrichten? Leseliste, Notizen und Reviews gehören dann zum neuen Projekt.",
+  "dff08ac418898fd8": [
+    "Ausgewählte Publikationen und Notizen von ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " nach ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    " verschieben? Sie werden aus dem ursprünglichen Literaturverzeichnis entfernt. Publikationen mit ungeklärten Zitaten lassen sich nicht verschieben."
+  ],
+  "657129892438f840": "Übergeordnete Bibliothek",
+  "95ab931c734c0a14": "Literaturverzeichnis in diesem Ordner verwalten",
+  "ce36b994ee3e7dea": "In Projekt umwandeln…",
+  "6a2e2e7200617bcf": "Leere Bibliothek löschen",
+  "337acd12e4af9e0f": "Zu ausgewählten Bibliotheken hinzufügen",
+  "044a338a800fc30c": "Stattdessen verschieben…",
+  "ed70da4d4f228ca3": "Unterbibliotheken einbeziehen",
+  "d148ca1653f39ac2": "Nach Bibliothek gruppieren",
+  "f9c9a4da84e8cf2f": "Neue Unterbibliothek",
+  "5db58e03052fae3a": "Import abgeschlossen",
+  "d775d50e9642d931": "Zu anderen Bibliotheken hinzufügen…",
+  "edc5e4dcfb337f2c": "Zur Bibliothek hinzugefügt",
+  "fdb15d5fee7e7a7e": "Zurück zur Projektbibliothek",
+  "86c4b6c7d87756c8": "Bibliotheken…",
+  "117c09ed180ece6d": "Zu Bibliotheken hinzufügen…"
 }

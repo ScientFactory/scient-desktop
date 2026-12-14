@@ -4,7 +4,7 @@ import type {
   EnvironmentId,
   ScientSourcesOverviewResult,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { ChevronDown, ChevronRight, Folder, Pin, Plus, Pencil } from "lucide-react";
 import { projectEnvironment } from "../../state/projects";
 import { newProjectId } from "../../lib/utils";
@@ -58,6 +58,7 @@ export async function filePapers(
     root: string;
     changes: Extract<ScientSourcesOrganizeRequest["change"], { action: "change-pins" }>["changes"];
   }[] = [];
+  let partial = false;
   try {
     for (const root of roots) {
       const result = await organizeScientSources(environmentId, {
@@ -88,11 +89,14 @@ export async function filePapers(
       )
         throw new Error(messages.failed);
     }
+  } catch (error) {
+    if (!undo.length) throw error;
+    partial = true;
   } finally {
     if (undo.length)
       toastManager.add({
-        type: "success",
-        title: messages.added,
+        type: partial ? "error" : "success",
+        title: partial ? messages.failed : messages.added,
         actionProps: {
           children: messages.undo,
           onClick: async () => {
@@ -283,9 +287,8 @@ export function LibraryNavigator({
         title: gt`Could not update libraries`,
         description: sourcesErrorMessage(error),
       });
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const save = (remove = false) =>
     run(async () => {
@@ -380,8 +383,9 @@ export function LibraryNavigator({
         </T>
       ) : (
         <T>
-          Move the selected papers and their notes from {active?.name} to {destination?.name}? This
-          removes them from the original bibliography. Papers with unresolved citations cannot move.
+          Move the selected papers and their notes from <Var name="from">{active?.name}</Var> to{" "}
+          <Var name="to">{destination?.name}</Var>? This removes them from the original
+          bibliography. Papers with unresolved citations cannot move.
         </T>
       )}
       <div className="flex gap-1">

@@ -32910,5 +32910,49 @@
       }
     ]
   ],
-  "51b3ee019738cdbf": "Escolha um narrador para gerar áudio."
+  "51b3ee019738cdbf": "Escolha um narrador para gerar áudio.",
+  "ad1d8c8fddea75a1": "Não foi possível atualizar as bibliotecas",
+  "80a3e328aef0b6a7": "Adicionado às bibliotecas",
+  "d45bc455df0e8109": "Confira em quais bibliotecas estão os artigos",
+  "27f46916d4209c2f": "Os artigos alterados foram mantidos.",
+  "b063522a9e5f7792": "Não foi possível inicializar este projeto.",
+  "8314d2c3429840fd": "A pasta agora é um projeto. Abra-a com Adicionar projeto.",
+  "47d6ff1f1ce9259b": "Criar projeto",
+  "0fa1e26638e7be57": "Mover artigos",
+  "b4664f6265b19c49": "Nome da biblioteca",
+  "03999b7f648a5b8a": "Pasta do projeto (opcional)",
+  "e076e904b422d5ce": "Pesquisar bibliotecas",
+  "9ae56e284156fbb8": ["Adicionar a ", ["name"]],
+  "9a4d7d950c4c2b18": "Fixar o navegador de bibliotecas",
+  "5d0961676634dd2b": "Configurar a pasta vinculada como um projeto separado? A lista de leitura, as notas e as revisões pertencerão ao novo projeto.",
+  "dff08ac418898fd8": [
+    "Mover os artigos selecionados e suas notas de ",
+    {
+      "i": 1,
+      "k": "from",
+      "v": "v"
+    },
+    " para ",
+    {
+      "i": 2,
+      "k": "to",
+      "v": "v"
+    },
+    "? Eles serão removidos da bibliografia original. Não é possível mover artigos com citações não resolvidas."
+  ],
+  "657129892438f840": "Biblioteca superior",
+  "95ab931c734c0a14": "Gerenciar bibliografia nesta pasta",
+  "ce36b994ee3e7dea": "Converter em projeto…",
+  "6a2e2e7200617bcf": "Excluir biblioteca vazia",
+  "337acd12e4af9e0f": "Adicionar às bibliotecas selecionadas",
+  "044a338a800fc30c": "Mover em vez de adicionar…",
+  "ed70da4d4f228ca3": "Incluir sub-bibliotecas",
+  "d148ca1653f39ac2": "Agrupar por biblioteca",
+  "f9c9a4da84e8cf2f": "Nova sub-biblioteca",
+  "5db58e03052fae3a": "Importação concluída",
+  "d775d50e9642d931": "Adicionar a outras bibliotecas…",
+  "edc5e4dcfb337f2c": "Adicionado à biblioteca",
+  "fdb15d5fee7e7a7e": "Voltar à biblioteca do projeto",
+  "86c4b6c7d87756c8": "Bibliotecas…",
+  "117c09ed180ece6d": "Adicionar às bibliotecas…"
 }
