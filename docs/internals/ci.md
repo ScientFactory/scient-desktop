@@ -62,7 +62,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   budgets the same way. Both suites split by the durations of recent main runs (see
   [Shard weights](#shard-weights)). Transcription tests use static Linux FFmpeg and ffprobe from
   the same ffmpeg-static release. Verify both compressed downloads against their pinned SHA-256
-  values even on a cache hit. When updating the pair, update both digests and the cache key.
+  values even on a cache hit. The cache key includes both digests, so changing either selects a new cache.
   Chromium is installed explicitly for the server browser integration tests. Exactly one shard writes the thread transfer budget
   report; a presence-gated upload keeps a single `thread-transfer-results` artifact, the exact name
   [`thread-transfer-report.yml`](../../.github/workflows/thread-transfer-report.yml) resolves when
