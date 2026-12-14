@@ -80,8 +80,9 @@ export interface WorkspaceFileSessionLease {
   readonly flush: () => Promise<boolean>;
   readonly setSuspended: (suspended: boolean) => void;
   readonly syncConfirmedFileRevision: (revision: string, source: string) => void;
-  readonly discardPending: (revision: string) => void;
-  readonly retryPending: (revision: string) => void;
+  /** `id` names one choice: a choice is applied at most once, whichever view sends it. */
+  readonly discardPending: (revision: string, id?: number) => void;
+  readonly retryPending: (revision: string, id?: number) => void;
   /** A read found the file gone. */
   readonly checkMissing: () => void;
   readonly observePublicationAttention: (
@@ -147,6 +148,7 @@ interface SessionEntry<A, E> {
   /** A restored refusal waits for a choice; later views are told as well. */
   restoredRefusal: boolean;
   resolutionFingerprint: string | null;
+  usedResolutionIds: Set<number>;
   generation: number;
 }
 
@@ -304,8 +306,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
           record.lastObservedRevision = revision;
           currentEntry.coordinator.syncConfirmedFileRevision(revision, source);
         }),
-      discardPending: (revision) => ifActive(() => this.resolve(currentEntry, "discard", revision)),
-      retryPending: (revision) => ifActive(() => this.resolve(currentEntry, "retry", revision)),
+      discardPending: (revision, id) =>
+        ifActive(() => this.resolve(currentEntry, "discard", revision, id)),
+      retryPending: (revision, id) =>
+        ifActive(() => this.resolve(currentEntry, "retry", revision, id)),
       checkMissing: () => ifActive(() => currentEntry.coordinator.checkMissing()),
       observePublicationAttention: (attention) =>
         ifActive(() => currentEntry.coordinator.observePublicationAttention(attention)),
@@ -412,6 +416,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       lastFailure: null,
       restoredRefusal: false,
       resolutionFingerprint: null,
+      usedResolutionIds: new Set(),
       generation: 0,
     };
     entry.coordinator = new FileSaveCoordinator({
@@ -526,8 +531,14 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     entry: SessionEntry<A, E>,
     action: FileSaveResolutionAction,
     revision: string,
+    id: number | undefined,
   ): void {
     const fingerprint = `${action}\0${revision}`;
+    // A choice is used once, even when it was refused: a view made later must not send it again.
+    if (id !== undefined) {
+      if (entry.usedResolutionIds.has(id)) return;
+      entry.usedResolutionIds.add(id);
+    }
     if (entry.coordinator.choiceBlocked) return;
     if (entry.resolutionFingerprint === fingerprint) return;
     entry.resolutionFingerprint = fingerprint;

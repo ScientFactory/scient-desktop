@@ -324,8 +324,9 @@ function createFileSaveSession({
     noteMutationFailure: (error: unknown, mutationId: string) =>
       leaseRef.current?.noteMutationFailure(error, mutationId),
     resolve: (resolution: FileSaveResolution) => {
-      if (resolution.action === "discard") leaseRef.current?.discardPending(resolution.revision);
-      else leaseRef.current?.retryPending(resolution.revision);
+      if (resolution.action === "discard")
+        leaseRef.current?.discardPending(resolution.revision, resolution.id);
+      else leaseRef.current?.retryPending(resolution.revision, resolution.id);
     },
     setup: () => {
       const initialAttention = readAttention();

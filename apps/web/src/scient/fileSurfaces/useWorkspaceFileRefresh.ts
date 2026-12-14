@@ -74,7 +74,11 @@ export function useSessionFileWatch(
   return { refresh, unavailable };
 }
 
+/** Every choice gets its own id, so a choice is never mistaken for a later one. */
+let lastSaveResolutionId = 0;
+
 export interface FileSaveResolution {
+  /** Unique within the page: the session applies each id at most once. */
   readonly id: number;
   readonly relativePath: string;
   readonly contents: string;
@@ -386,7 +390,7 @@ export function useWorkspaceFileRefresh(input: {
       return;
     }
     setSaveResolution({
-      id: (saveResolution?.id ?? 0) + 1,
+      id: ++lastSaveResolutionId,
       relativePath: input.relativePath,
       contents: authoritative.contents,
       revision: authoritative.revision,
@@ -423,7 +427,7 @@ export function useWorkspaceFileRefresh(input: {
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
     setSaveResolution({
-      id: (saveResolution?.id ?? 0) + 1,
+      id: ++lastSaveResolutionId,
       relativePath: input.relativePath,
       contents: reloadNotice.contents,
       revision: reloadNotice.revision,
