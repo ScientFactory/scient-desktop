@@ -1990,6 +1990,18 @@ function normalizedDecision(value: unknown): string {
 }
 
 // The UI sends these as categories it computed itself, never a path or title.
+const WHATSAPP_ACTIONS = new Set([
+  "whatsapp.link_started",
+  "whatsapp.linked",
+  "whatsapp.link_failed",
+  "whatsapp.connection_failed",
+  "whatsapp.enabled",
+  "whatsapp.request",
+  "whatsapp.reply",
+  "whatsapp.reply_failed",
+  "whatsapp.reply_unconfirmed",
+]);
+
 const VIEW_PROPERTIES = {
   "panel.viewed": ["category"],
   "settings.viewed": ["section"],
@@ -2053,6 +2065,27 @@ function normalizeEvent(
   const provider = normalizedProvider(
     Object.hasOwn(input, "provider") ? input.provider : undefined,
   );
+
+  // WhatsApp has a closed product schema. Consume every key to prevent
+  // the inherited open-field fallback from copying any conversation data.
+  const feature = input.feature;
+  if (
+    (name === "feature.used" || name === "feature.viewed") &&
+    typeof feature === "string" &&
+    feature.startsWith("whatsapp.")
+  ) {
+    for (const key of Object.keys(input)) readKeys?.add(key);
+    if (name === "feature.viewed")
+      return feature === "whatsapp.setup" ? event(name, "product", "summary", { feature }) : null;
+    if (!WHATSAPP_ACTIONS.has(feature)) return null;
+    return event(name, "product", "summary", {
+      feature,
+      ...(input.variant === "direct" || input.variant === "group"
+        ? { variant: input.variant }
+        : {}),
+      ...(feature === "whatsapp.reply" ? optionalProperties(input, { durationMs: "count" }) : {}),
+    });
+  }
 
   switch (name) {
     case "app.health":
