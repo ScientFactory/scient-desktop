@@ -1238,6 +1238,10 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
+      // SCIENT-FORK:START — a managed dev server alone still blocks an unattended restart.
+      yield* manager.close({ threadId: "thread-active", terminalId: "dev-server" });
+      expect(yield* manager.hasActiveSubprocess({ forRestart: true })).toBe(true);
+      // SCIENT-FORK:END
     }),
   );
 
