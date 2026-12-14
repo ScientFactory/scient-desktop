@@ -168,7 +168,11 @@ export function LatexTextField({
         : fieldId === undefined
           ? publish.current(entry.text)
           : publish.current(entry.text, fieldId);
-    if (!commit || commit(change)) return;
+    if (!commit) {
+      change();
+      return;
+    }
+    if (commit(change)) return;
     // A refused edit is not kept on screen: the field shows what the source holds.
     publication.cancel();
     cancelJournal.current?.();
