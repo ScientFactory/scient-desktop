@@ -179,6 +179,11 @@
       "purpose": "Provide analysis, compute, and execution services to the shared server layer."
     },
     {
+      "path": "apps/server/src/project/ThreadWorkspaceService.ts",
+      "anchor": "withoutComputeWorkspaceOwners",
+      "purpose": "Keep Scratch in place while a Compute session owns it or a nested folder during project conversion."
+    },
+    {
       "path": "apps/server/src/storageCleanup.ts",
       "anchor": "withoutComputeWorkspaceOwners",
       "purpose": "Keep automatic worktree cleanup from removing a workspace while Compute still owns a runtime rooted there."

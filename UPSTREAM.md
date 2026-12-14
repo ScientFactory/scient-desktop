@@ -2242,30 +2242,25 @@ scratch folders. Other Git failures remain closed, and failed admission is retri
 request. Clients gate on the advertised root, including remote/mobile entry points. The dev runner selects persistent scratch storage outside the
 checkout without moving its existing profile; that selected parent must also be
 outside Git.
-Thread deletion retains scratch files. Moving a started scratch conversation and
-its files into another project remains unsupported. The owner approved both as
-temporary limits, with two planned follow-ups: an explicit option to delete the
-conversation's scratch files when deleting it, and moving a started conversation
-with its files into an existing or newly created project. Neither capability is
-implemented by this alignment. Cleanup must preserve files shared by another
-conversation; relocation must preserve conversation history, attachments,
-workspace authority, and provider continuation or explicitly restart the session
-when continuation cannot survive the move.
+Thread deletion retains scratch files. **Move to project** changes the
+conversation's workspace and leaves files in place. **Turn into project**
+with a destination moves the Scratch folder, its conversations and their
+scheduled tasks into a new Scient project. Preserve the workspace lease,
+Compute and terminal checks, recovery paths and session detachment on
+upstream updates. Older clients without a destination keep in-place promotion.
 
-`pingdotgg/t3code#14527` "start a new project from just a name", merged in the same
-commit, remains off through `createProjectFromNameEnabled`. Scient already
-creates a project from any typed path through the palette's "Create & Add", and that
-path then runs Scient project initialization (`PROJECT.md`, `AGENTS.md`,
-`.scient/project.json`). Upstream's path slugs the name into a `projects` folder
-under the data directory, writes its own README and icon, runs `git init`, and never
-calls that initializer, so enabling it would give users two different "new project"
-behaviors with Scient-managed projects from only one of them.
+Scient enables `createProjectFromNameEnabled` and advertises
+`scientProjectsRoot` and `scientProjectTransfers`. Desktop and agent calls
+use the same [project setup](docs/internals/scient-project-initialization.md).
+Keep the user's visible name, default to `~/Scient Projects` and run the
+Scient initializer. The upstream Git scaffold from `pingdotgg/t3code#14527`
+still has its own contract and stays off for Scient projects.
 
 Scient's first-run Getting Started flow is isolated under
 `apps/web/src/scient/onboarding`. It reuses canonical provider, project, and
 permission state and owns only local presentation and optional
-preference records. The inherited-host seams are limited to the empty chat
-route, one General settings row, and the generated route entry. Preserve those
+preference records. The mounts include the empty chat, draft composer, project palette,
+settings and route entries. Preserve those
 mounts through upstream reconciliation;
 `scient-onboarding-seams.json` is the machine-readable inventory. See
 [Scient getting started](docs/internals/scient-onboarding.md).
