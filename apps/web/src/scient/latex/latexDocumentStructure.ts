@@ -108,6 +108,14 @@ export function latexTitleDeclarations(source: string, own?: ReadonlySet<string>
   return latexTitleDeclarationList(source, own).last;
 }
 
+/** `\maketitle` with the option a class gives it (KOMA's `\maketitle[3]`): one command. */
+export const LATEX_MAKETITLE = /^\\maketitle(?![A-Za-z@])(?:[\t ]*\[[^\]\n]*\])?/u;
+
+/** Whether a block's source is `\maketitle`, with its option or not. */
+export function isLatexMaketitle(source: string): boolean {
+  return LATEX_MAKETITLE.exec(source.trim())?.[0] === source.trim();
+}
+
 /**
  * Every title-block declaration before `\maketitle`, in source order, and the
  * last one of each name. Several authors (authblk) and affiliation, email and

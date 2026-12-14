@@ -96,7 +96,9 @@ import {
 } from "./latexContentLayouts";
 import {
   isLatexFrontMatterDeclaration,
+  isLatexMaketitle,
   isLatexTitleBlockCommand,
+  LATEX_MAKETITLE,
   latexCounterLabel,
   latexDocumentCommand,
   latexLetterCommand,
@@ -2946,8 +2948,11 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   const columnBreak = /^\\columnbreak\b(?:[\t ]*\[4\])?/u.exec(body.slice(from));
   if (columnBreak && !/^\s*\[/u.test(body.slice(from + columnBreak[0].length)))
     return from + columnBreak[0].length;
+  // A command's option and star are the command's own (`\maketitle[3]`, memoir's
+  // `\tableofcontents*`).
   const standalone =
-    /^\\(?:maketitle|tableofcontents|listoffigures|listoftables|newpage|clearpage|par|smallskip|medskip|bigskip|vfill|hfill)\b/u.exec(
+    LATEX_MAKETITLE.exec(body.slice(from)) ??
+    /^\\(?:(?:tableofcontents|listoffigures|listoftables)(?![A-Za-z@])\*?|(?:newpage|clearpage|par|smallskip|medskip|bigskip|vfill|hfill)\b)/u.exec(
       body.slice(from),
     );
   if (standalone) return from + standalone[0].length;
@@ -3668,7 +3673,7 @@ function parseDocumentFrontMatter(
         editable: true,
       },
     };
-  if (source.trim() === "\\maketitle") {
+  if (isLatexMaketitle(source)) {
     return {
       type: "latexRichPreview",
       attrs: {
@@ -3679,10 +3684,11 @@ function parseDocumentFrontMatter(
       },
     };
   }
-  if (/^\\(?:tableofcontents|listoffigures|listoftables)$/u.test(source.trim())) {
+  const toc = /^\\(tableofcontents|listoffigures|listoftables)\*?$/u.exec(source.trim());
+  if (toc) {
     return {
       type: "latexRichPreview",
-      attrs: { kind: "toc", environment: source.trim().slice(1), raw: source, editable: true },
+      attrs: { kind: "toc", environment: toc[1], raw: source, editable: true },
     };
   }
   if (/^\\(?:newpage|clearpage|cleardoublepage)$/u.test(source.trim())) {
@@ -7941,7 +7947,7 @@ function projectWithSetup(
       ) {
         flush();
         composed.push(block);
-        titleArea = block.node.attrs?.kind === "title" && block.source.trim() !== "\\maketitle";
+        titleArea = block.node.attrs?.kind === "title" && !isLatexMaketitle(block.source);
       } else if (titleArea) {
         composed.push(block);
         titleArea = block.node.attrs?.environment !== "maketitle";

@@ -675,6 +675,27 @@ describe("abstract and keyword forms", () => {
   });
 });
 
+describe("block-ending commands", () => {
+  it("keeps a command's option and star with the command, never as prose", () => {
+    const text = (source: string) =>
+      blocks(source)
+        .filter((node) => node.type === "paragraph")
+        .map((node) => (node.content ?? []).map((child) => child.text ?? "").join(""));
+    const koma = document("\\title{T}\n\\maketitle[3]\nBody.", "scrartcl");
+    expect(text(koma)).toEqual(["Body."]);
+    expect(blocks(koma).find((node) => node.attrs?.kind === "title")?.attrs?.title).toBe("T");
+    expect(
+      edit(koma, (doc) => {
+        const run = nodes(doc).find((node) => node.text === "Body.")!;
+        run.text = "Body text.";
+      }),
+    ).toBe(document("\\title{T}\n\\maketitle[3]\nBody text.", "scrartcl"));
+    const memoir = document("\\tableofcontents*\nBody.", "memoir");
+    expect(text(memoir)).toEqual(["Body."]);
+    expect(blocks(memoir)[0]?.attrs).toMatchObject({ kind: "toc", environment: "tableofcontents" });
+  });
+});
+
 describe("the document's own commands", () => {
   // A title-block name the document defines itself is its own command, not the class's.
   it("never reads a name the document defines as a class line", () => {

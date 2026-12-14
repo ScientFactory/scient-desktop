@@ -19,6 +19,7 @@ import { Selection, TextSelection } from "@tiptap/pm/state";
 import { openFieldNow } from "../writing/menuCommand";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
+import { isLatexMaketitle } from "./latexDocumentStructure";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
 import type { LatexFieldPiece } from "./latexFieldPieces";
 import { LatexFieldPiecesView } from "./LatexFieldPiecesView";
@@ -82,7 +83,7 @@ export function LatexTitleView({
       current.attrs.kind !== "title" ||
       current.attrs.sourceMeta?.titleEditable === false ||
       // A title block drawn at its declarations keeps them; `\maketitle` would need them.
-      String(current.attrs.raw ?? "").trim() !== "\\maketitle"
+      !isLatexMaketitle(String(current.attrs.raw ?? ""))
     )
       return;
     // Settle a just-cleared field before removing its block, so Undo restores
