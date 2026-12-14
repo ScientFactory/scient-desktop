@@ -348,6 +348,24 @@ describe("resolveLatexDocument", () => {
     ]);
   });
 
+  it("joins a commented file name without choosing the spaced file as a child", async () => {
+    const root = await workspace({
+      "main.tex":
+        "\\documentclass{book}\n\\begin{document}\n\\input{c% } ignored\r\n  name}\n\\end{document}\n",
+      "cname.tex": "Right.\n",
+      "c name.tex": "Wrong.\n",
+    });
+    expect(
+      await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "cname.tex" }),
+    ).toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex", complete: true });
+    expect(
+      await resolveLatexDocument({ workspaceRoot: root, sourceRelativePath: "c name.tex" }),
+    ).not.toMatchObject({ _tag: "resolved", rootRelativePath: "main.tex" });
+    expect(
+      parseLatexDependencyDirectives("\\import{di% ignore\nr/}{c% ignore\nname}").directives,
+    ).toEqual([{ command: "import", directory: "dir/", target: "cname" }]);
+  });
+
   it("reads a run of spaces in a name as one, and proves no parent beside a file spelled so", async () => {
     // The review's probe (N3): TeX reads `\input{a  name}` as a name.tex.
     const files = {

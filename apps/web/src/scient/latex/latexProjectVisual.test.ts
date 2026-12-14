@@ -1010,6 +1010,20 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.source).toContain("\\input a%\nb");
   });
 
+  it("joins a commented file name without selecting its spaced neighbour", () => {
+    for (const line of ["\n", "\r\n"]) {
+      const root = document(`\\input{c% } ignored${line}  name}`);
+      const result = assemble("main.tex", {
+        "main.tex": root,
+        "cname.tex": "Right.\n",
+        "c name.tex": "Wrong.\n",
+      }).assembled;
+      expect(result.paths).toContain("cname.tex");
+      expect(result.paths).not.toContain("c name.tex");
+      expect(result.source).toContain("Right.");
+    }
+  });
+
   it("reads a run of spaces in a name as one, and chooses no file spelled with the run", () => {
     // The review's probe (N3): `\input{a  name}` reads a name.tex; a  name.tex beside it is
     // another file, and with both there neither is shown or saved.

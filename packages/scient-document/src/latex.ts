@@ -353,6 +353,16 @@ export function latexSpacesEnd(source: string, at: number, to = source.length): 
 }
 
 /**
+ * The spelling inside a braced path, before whitespace folding. TeX discards a
+ * comment, the line ending and indentation on the next line. Use the original
+ * source here, as a comment masked with spaces would select a different file.
+ * Callers reject nonliteral paths (including a backslash before a percent sign).
+ */
+export function latexFileSpelling(raw: string): string {
+  return raw.replace(/%[^\r\n]*(?:\r\n?|\n)[ \t]*/gu, "");
+}
+
+/**
  * A file name as TeX reads it from an include's argument: each run of spaces, tabs and line ends
  * is one space token, and none is left at either end.
  */

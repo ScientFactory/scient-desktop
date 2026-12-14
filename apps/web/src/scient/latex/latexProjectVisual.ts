@@ -13,6 +13,7 @@ import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
   latexDocumentBoundary,
   latexFileName,
+  latexFileSpelling,
   latexLoopEnd,
   latexSpacesEnd,
   latexUncertainLiterals,
@@ -105,7 +106,7 @@ const INCLUDE_PATTERN =
   /\\(?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom)(?![A-Za-z@])/u;
 // An include in a definition's body, with the name it is given.
 const BODY_INCLUDE =
-  /(?<!\\string\s*)\\((?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom))(?![A-Za-z@])\s*\*?\s*((?:\{[^{}]*\}\s*){1,2}|[^\s{}%]*)/gu;
+  /(?<!\\string\s*)\\((?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom))(?![A-Za-z@])\s*\*?\s*((?:\{[^{}]*\}\s*){1,2}|[^\s{}%]*)/dgu;
 const INCLUDE_COMMANDS = new Set([
   "input",
   "include",
@@ -444,7 +445,7 @@ export function assembleVisualProject(
         continue;
       }
       if (DEFINITION_COMMANDS.has(name)) {
-        skipTo = definition(name, clean, after, end, [...stack, path]);
+        skipTo = definition(name, source, clean, after, end, [...stack, path]);
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
@@ -502,11 +503,18 @@ export function assembleVisualProject(
       const star = imported ? (next(/\s*\*/uy, after)?.[0].length ?? 0) : 0;
       const bare =
         name === "input" && !next(/\s*\{/uy, after) ? bareFileName(source, after, end) : null;
-      const args = imported
-        ? next(/\s*\{([^{}]*)\}\s*\{([^{}]+)\}/uy, after + star)
+      const braced = imported
+        ? next(/\s*\{([^{}]*)\}\s*\{([^{}]+)\}/duy, after + star)
         : bare
-          ? [source.slice(after, after + bare.length), bare.name]
-          : next(/\s*\{([^{}]+)\}/uy, after);
+          ? null
+          : next(/\s*\{([^{}]+)\}/duy, after);
+      const args = bare
+        ? [source.slice(after, after + bare.length), bare.name]
+        : braced?.map((value, index) => {
+            if (!index) return value;
+            const [from, to] = braced.indices![index]!;
+            return latexFileSpelling(source.slice(from, to));
+          });
       // A macro in the path, or a bare `\input` where TeX's primitive and LaTeX's lookup
       // differ: an import's search list or a second directory.
       if (
@@ -645,6 +653,7 @@ export function assembleVisualProject(
    */
   const definition = (
     command: string,
+    source: string,
     clean: string,
     after: number,
     end: number,
@@ -673,7 +682,11 @@ export function assembleVisualProject(
     if (bodyEnd === null) return bodyFrom;
     for (const call of clean.slice(bodyFrom, bodyEnd).matchAll(BODY_INCLUDE)) {
       result.incomplete = true;
-      const named = call[2]!.replace(/\\jobname(?![A-Za-z@])\s*/gu, jobname);
+      const [from, to] = call.indices![2]!;
+      const named = latexFileSpelling(source.slice(bodyFrom + from, bodyFrom + to)).replace(
+        /\\jobname(?![A-Za-z@])\s*/gu,
+        jobname,
+      );
       if (/[#\\]/u.test(named)) continue;
       const literal = /^(?:input|include)$/u.test(call[1]!)
         ? /^\{([^{}]*)\}\s*$/u.exec(named)

@@ -12,7 +12,11 @@ import type {
   ScientLatexRootEvidenceKind,
 } from "@t3tools/contracts";
 
-import { latexFileName, latexOpensConditional } from "@scientfactory/scient-document/latex";
+import {
+  latexFileName,
+  latexFileSpelling,
+  latexOpensConditional,
+} from "@scientfactory/scient-document/latex";
 
 import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
 
@@ -221,7 +225,7 @@ export function parseLatexDependencyDirectives(source: string): {
     return depth > 0;
   };
   const pattern =
-    /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\}|input[ \t]+([^\s{}\\%~"]+)(?=[\s{}]|$))/gu;
+    /\\(?:(input|include|subfile)\s*\{([^{}]+)\}|(import|subimport)\s*\{([^{}]+)\}\s*\{([^{}]+)\}|input[ \t]+([^\s{}\\%~"]+)(?=[\s{}]|$))/dgu;
   for (const match of visible.matchAll(pattern)) {
     if (matchedCommands.length >= MAX_DEPENDENCY_DIRECTIVES_PER_SOURCE) {
       incompleteReasons.add("scan-limit");
@@ -235,8 +239,12 @@ export function parseLatexDependencyDirectives(source: string): {
     const imported = match[3] as LatexDependencyDirective["command"] | undefined;
     const command = simple ?? imported;
     if (command === undefined) continue;
-    const directory = imported === undefined ? null : latexFileName(match[4] ?? "");
-    const written = (bare ?? (simple === undefined ? (match[5] ?? "") : (match[2] ?? ""))).trim();
+    const spelling = (index: number) => {
+      const [from, to] = match.indices![index]!;
+      return latexFileSpelling(source.slice(sourceOffset(from), sourceOffset(to)));
+    };
+    const directory = imported === undefined ? null : latexFileName(spelling(4));
+    const written = (bare ?? spelling(simple === undefined ? 5 : 2)).trim();
     const target = latexFileName(written);
     matchedCommands.push({ from: match.index, to: match.index + match[0].length });
     const end = match.index + match[0].length;

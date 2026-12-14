@@ -18,6 +18,7 @@ export {
   latexVerbatimArgumentEnd,
   latexSpacesEnd,
   latexFileName,
+  latexFileSpelling,
   type LatexSourceRange,
   type LatexSourceArgument,
 } from "@scientfactory/scient-document/latex";
