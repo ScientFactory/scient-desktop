@@ -559,3 +559,57 @@ it.each(
     expect($from.node(-1).type.name).not.toBe("listItem");
   },
 );
+
+/** Selects `text`, or puts the caret before it when `whole` is false. */
+function select(editor: Editor, text: string, whole: boolean) {
+  let from = -1;
+  editor.state.doc.descendants((node, position) => {
+    if (from >= 0 || !node.isText) return from < 0;
+    const at = node.text!.indexOf(text);
+    if (at >= 0) from = position + at;
+    return false;
+  });
+  expect(from, text).toBeGreaterThan(0);
+  editor.view.dispatch(
+    editor.state.tr.setSelection(
+      TextSelection.create(editor.state.doc, from, whole ? from + text.length : from),
+    ),
+  );
+}
+
+/** Presses `key` through the editor's own key handling, in the caller's task. */
+const press = (editor: Editor, key: string) =>
+  editor.view.someProp("handleKeyDown", (handle) =>
+    handle(editor.view, new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
+  );
+
+const items = "\\begin{enumerate}\n\\item First\n\\item Second words\n\\end{enumerate}";
+it.each([
+  ["lifting an item", items, "Second", false, "Backspace"],
+  ["sinking an item", items, "Second", false, "Tab"],
+  ["joining two paragraphs", "First\n\nSecond words", "Second", false, "Backspace"],
+  ["splitting a paragraph", "First\n\nSecond words", " words", false, "Enter"],
+])(
+  "%s in a theorem right after unwritten typing writes what it writes after a save",
+  async (_case, body, at, whole, key) => {
+    const file = (text: string) =>
+      doc(`\\begin{theorem}\n${text}\n\\end{theorem}`, "\\newtheorem{theorem}{Theorem}\n");
+    let saved = "";
+    {
+      await using stack = new AsyncDisposableStack();
+      const { editor } = await mount(stack, file(body.replace("First", "FirstX")));
+      select(editor, at, whole);
+      expect(press(editor, key)).toBe(true);
+      await vi.waitFor(() => expect(latest).not.toBe(file(body.replace("First", "FirstX"))));
+      saved = latest;
+    }
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, file(body));
+    // The typing and the key run in one task: the typing is still unwritten when the key comes.
+    caretAfter(editor, "First");
+    editor.view.dispatch(editor.state.tr.insertText("X"));
+    select(editor, at, whole);
+    expect(press(editor, key)).toBe(true);
+    await vi.waitFor(() => expect(latest).toBe(saved));
+  },
+);

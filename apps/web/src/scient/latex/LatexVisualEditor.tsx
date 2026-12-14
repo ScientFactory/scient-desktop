@@ -7775,8 +7775,13 @@ function LatexVisualEditorReady(
         withoutLatexPendingParagraphs(visualDocumentJson(node), node);
       const content = written(document);
       const baseline = canvas ? written(canvas) : undefined;
+      // Typing flushed just before a structural key leaves the canvas behind its repair.
+      const lagging =
+        repair?.snapshotId === currentSnapshot.current.id &&
+        repair.document === canvas &&
+        repair.projection === projection.current;
       const reconciled = baseline
-        ? reconcileVisualPendingContent(content, baseline, projection.current.content)
+        ? reconcileVisualPendingContent(content, baseline, projection.current.content, lagging)
         : content;
       return reconciled
         ? rebindVisualTypingContent(reconciled, projection.current.content, baseline)

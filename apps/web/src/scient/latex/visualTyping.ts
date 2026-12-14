@@ -332,15 +332,32 @@ export function rebindVisualTypingContent(
   };
 }
 
+/** `attrs` with each one still as `stale` had it taken from `fresh`. */
+function repairedAttrs(
+  attrs: Record<string, unknown> | undefined,
+  stale: Record<string, unknown> | undefined,
+  fresh: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const result = { ...attrs };
+  for (const key of new Set([...Object.keys(stale ?? {}), ...Object.keys(fresh ?? {})])) {
+    if (JSON.stringify(result[key]) !== JSON.stringify(stale?.[key])) continue;
+    if (fresh && key in fresh) result[key] = fresh[key];
+    else delete result[key];
+  }
+  return result;
+}
+
 /**
  * Carry only changes authored after the canvas baseline into a canonical
  * native projection. Repeated appearances may have changed behind untouched
- * canvas blocks; those are not requests to revert the native source.
+ * canvas blocks; those are not requests to revert the native source. With `lagging`, the canvas
+ * is known to be behind `native` by an accepted repair not yet applied to it.
  */
 export function reconcileVisualPendingContent(
   content: JSONContent,
   before: JSONContent,
   native: JSONContent,
+  lagging = false,
 ): JSONContent | null {
   const original = before.content ?? [];
   const current = native.content ?? [];
@@ -374,7 +391,20 @@ export function reconcileVisualPendingContent(
     const unchanged =
       node === previous || latexVisualNodeSignature(node) === latexVisualNodeSignature(previous);
     if (!unchanged) {
-      if (latexVisualNodeSignature(previous) !== latexVisualNodeSignature(canonical)) return null;
+      if (latexVisualNodeSignature(previous) === latexVisualNodeSignature(canonical)) continue;
+      // A canvas behind its accepted projection differs from it only by that projection's attrs:
+      // the edited block takes them where the edit left them as they were.
+      if (
+        !lagging ||
+        latexVisualNodeSignature({ ...previous, attrs: canonical.attrs }) !==
+          latexVisualNodeSignature(canonical)
+      )
+        return null;
+      children ??= proposed.slice();
+      children[index] = {
+        ...node,
+        attrs: repairedAttrs(node.attrs, previous.attrs, canonical.attrs),
+      };
       continue;
     }
     if (node === canonical) continue;

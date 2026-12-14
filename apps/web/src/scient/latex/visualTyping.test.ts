@@ -308,7 +308,23 @@ describe("reopened typing ownership", () => {
     const next = structuredClone(before);
     next.content![1]!.content![0]!.text = "B First words";
     expect(reconcileVisualPendingContent(next, before, native.content)).toBeNull();
+    expect(reconcileVisualPendingContent(next, before, native.content, true)).toBeNull();
     expect(next.content![1]!.content![0]!.text).toBe("B First words");
+  });
+
+  it("an edited block on a canvas behind its accepted repair takes the repair's attributes", () => {
+    const file = (body: string) =>
+      `\\documentclass{article}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n\\begin{theorem}\n${body}\n\\end{theorem}\n\\end{document}\n`;
+    // The canvas shows the typed X, but its theorem still carries the source from before it.
+    const before = structuredClone(projectLatexVisualDocument(file("First\n\nSecond")).content);
+    before.content![0]!.content![0]!.content![0]!.text = "FirstX";
+    const native = projectLatexVisualDocument(file("FirstX\n\nSecond"));
+    const next = structuredClone(before);
+    next.content![0]!.content![1]!.content![0]!.text = "Second!";
+    expect(reconcileVisualPendingContent(next, before, native.content)).toBeNull();
+    const reconciled = reconcileVisualPendingContent(next, before, native.content, true)!;
+    expect(reconciled.content![0]!.attrs?.raw).toBe(native.content.content![0]!.attrs?.raw);
+    expect(reconciled.content![0]!.content![1]!.content![0]!.text).toBe("Second!");
   });
 });
 
