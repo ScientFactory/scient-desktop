@@ -759,7 +759,9 @@ export function visualProjectContext(
   }
   // Local packages, classes and the files they input are read where TeX finds them: in a
   // directory it reads from.
+  // Package and class loads run once. An input runs again as soon as its earlier read ends.
   const packages = new Set<string>();
+  const active = new Set<string>([root]);
   // Names asked for, found or not: the class and every package and input name count.
   let asked = 0;
   // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
@@ -807,8 +809,14 @@ export function visualProjectContext(
           inserted += unknown();
           continue;
         }
-        if (path === null || packages.has(path)) continue;
-        packages.add(path);
+        if (path === null || (!input && packages.has(path))) continue;
+        if (active.has(path)) {
+          inserted += unknown();
+          continue;
+        }
+        if (!input) packages.add(path);
+        paths.add(path);
+        active.add(path);
         // A package TeX loads for certain may be saved with the document; a file it inputs not.
         if (owner && certain && !input) owned.add(path);
         // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
@@ -823,6 +831,7 @@ export function visualProjectContext(
           deferIn(false),
           classOptions,
         ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
+        active.delete(path);
         if (!inserted.endsWith("\n")) inserted += "\n";
       }
       return inserted;
@@ -843,8 +852,8 @@ export function visualProjectContext(
   let others = "";
   for (const path of options.others ?? document.paths) {
     const file = files.get(path);
-    if (path === root || shown.has(path) || packages.has(path) || !file || file.truncated) continue;
-    packages.add(path);
+    if (path === root || shown.has(path) || paths.has(path) || !file || file.truncated) continue;
+    paths.add(path);
     others += readDeclarations(file.contents, declared, false, project, loadIn(false), true);
   }
   // What runs at `\\begin{document}`, after the whole preamble, as TeX runs it.
@@ -867,7 +876,7 @@ export function visualProjectContext(
   const own = new Set(document.paths);
   return {
     setupSource: setupPreamble + others + begin + document.source.slice(preambleEnd),
-    paths: [...paths, ...packages].filter((path) => !own.has(path)),
+    paths: [...paths].filter((path) => !own.has(path)),
     missing: [...missing].filter((path) => !own.has(path)),
     absent: [...absent].filter((path) => !own.has(path)),
     owned: [...owned],

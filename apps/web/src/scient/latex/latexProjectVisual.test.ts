@@ -1948,6 +1948,28 @@ describe("a project's includes, found as Visual asks for them", () => {
     ).not.toBe("Fact");
   });
 
+  it("replays each input in order, loads a package once and stops recursive inputs (N5)", () => {
+    const read = (load: string, path: string, definitions = "\\def\\claimname{Right}") =>
+      discover({
+        "main.tex": article("\\usepackage{notes}", "\\begin{fact}Body.\\end{fact}"),
+        "notes.sty":
+          load + "\\newtheorem{fact}{\\claimname}\\renewcommand{\\claimname}{Bogus}" + load,
+        [path]: definitions,
+      }).context;
+    const input = read("\\input{defs}", "defs.tex");
+    expect(input.paths).toEqual(["notes.sty", "defs.tex"]);
+    expect(latexEnvironmentDeclarations(input.setupSource).environments.get("fact")?.title).toBe(
+      "Right",
+    );
+    const once = read("\\RequirePackage{defs}", "defs.sty");
+    expect(latexEnvironmentDeclarations(once.setupSource).environments.get("fact")?.title).toBe(
+      "Bogus",
+    );
+    const cycle = read("\\input{defs}", "defs.tex", "\\input{defs}");
+    expect(cycle.uncertain).toBe(true);
+    expect(cycle.paths).toEqual(["notes.sty", "defs.tex"]);
+  });
+
   it("keeps an include a file hook or substitution names in source, and follows the rest", () => {
     for (const notes of [
       "\\makeatletter\\declare@file@substitution{a.tex}{b.tex}\n",
