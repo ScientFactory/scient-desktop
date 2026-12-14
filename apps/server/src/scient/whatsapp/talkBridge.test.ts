@@ -67,6 +67,11 @@ const fixture = Effect.gen(function* () {
     madeGroups: 0,
     madeProjects: 0,
     failedSuggestion: false,
+    failReview: false,
+    dailyPlans: [] as (string | undefined)[],
+    dailyWrites: 0,
+    dailyFailure: false,
+    dailyPause: false,
     unavailable: "",
     changedPeer: undefined as OrchestrationV2ThreadShell | undefined,
     home: undefined as
@@ -116,7 +121,10 @@ const fixture = Effect.gen(function* () {
           () => new WhatsAppError({ message: "changed" }),
         ),
       ),
-    create: (_target, key) => select(key),
+    create: (target, key) => {
+      if (data.home) assistants.set(key, shell(key, { projectId: target.projectId }));
+      return select(key);
+    },
     stop: () =>
       Effect.sync(() => {
         data.stops++;
@@ -133,6 +141,9 @@ const fixture = Effect.gen(function* () {
         });
         return RunId.make(key);
       }),
+    delegationStatus: () => Effect.succeed(new Map()),
+    memoryRequests: (_target, ids) =>
+      Effect.succeed(new Map(ids.map((id) => [id, calls.find((c) => c.key === id)?.text]))),
     followUpContext: (_target, runId, pending) =>
       Effect.succeed({
         request: calls.find((c) => c.key === runId)?.text,
@@ -206,8 +217,52 @@ const fixture = Effect.gen(function* () {
         ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
         : Effect.succeed({ bytes: new Uint8Array([1]), filename: "note", mimeType: "audio/ogg" }),
   };
+  const reviews: string[][] = [];
+  const writes: string[] = [];
+  const memoryStart = yield* Deferred.make<void>();
+  const finishReview = yield* Deferred.make<void>();
   const build = () =>
     makeBridge({
+      maintenance: {
+        prepare: (_root, _model, digest) =>
+          Effect.gen(function* () {
+            data.dailyPlans.push(digest);
+            yield* Deferred.succeed(memoryStart, undefined);
+            if (data.dailyPause) yield* Deferred.await(finishReview);
+            if (data.dailyFailure) return yield* new WhatsAppError({ message: "unavailable" });
+            return { updates: [], writes: [], digest: "fingerprint" };
+          }),
+        publish: () =>
+          Effect.sync(() => {
+            data.dailyWrites++;
+          }),
+      },
+      memory: {
+        read: () => Effect.succeed([]),
+        context: () => Effect.succeed("Scoped notes"),
+        command: (_id, cmd) =>
+          Effect.succeed({
+            message: "Private notes",
+            change:
+              cmd.action === "memory" || cmd.value === "missing"
+                ? undefined
+                : cmd.action === "forget"
+                  ? ("forgotten" as const)
+                  : ("saved" as const),
+          }),
+        review: (_id, requests) =>
+          Effect.gen(function* () {
+            reviews.push(requests.map((r) => r.request));
+            yield* Deferred.succeed(memoryStart, undefined);
+            yield* Deferred.await(finishReview);
+            if (data.failReview) return yield* Effect.die("Review failed");
+            return [];
+          }),
+        write: (id) =>
+          Effect.sync(() => {
+            writes.push(id);
+          }),
+      },
       updates: (_ids, after, limit) =>
         Effect.succeed(data.updates.filter((u) => u.at > after).slice(0, limit)),
       followUp: (_shell, _cwd, previous, text) =>
@@ -223,6 +278,7 @@ const fixture = Effect.gen(function* () {
       outbox: (_root, path) =>
         Effect.succeed(path === "outbox/file.pdf" ? "/test/" + path : undefined),
       home: {
+        upgrade: () => Effect.void,
         lookup: () =>
           data.failedSuggestion
             ? Effect.fail(new WhatsAppError({ message: "stale" }))
@@ -298,7 +354,23 @@ const fixture = Effect.gen(function* () {
     });
     yield* TestClock.adjust("2 seconds");
   });
-  return { data, calls, sent, bridge, test, enable, setup, add, build, started, setupGroup };
+  return {
+    reviews,
+    writes,
+    memoryStart,
+    finishReview,
+    data,
+    calls,
+    sent,
+    bridge,
+    test,
+    enable,
+    setup,
+    add,
+    build,
+    started,
+    setupGroup,
+  };
 });
 
 it.effect("a single-use code expires and cannot enable a different chat or link", () =>
@@ -980,11 +1052,11 @@ it.effect("does not start another task with an orphaned clarification", () =>
     f.add("@scient Share the plot", { chat: family });
     yield* f.bridge.tick;
     f.data.unavailable = f.calls[0]!.threadId;
-    f.add("The latest", { chat: group, quotedId: "s2" });
+    f.add("The latest", { chat: self, quotedId: "s2" });
     yield* f.bridge.tick;
     expect(f.calls).toHaveLength(1);
     expect(f.sent.at(-1)).toMatchObject({
-      chat: group,
+      chat: self,
       text: expect.stringContaining("That conversation changed"),
     });
   }),
@@ -1068,13 +1140,13 @@ it.effect("explains disabled mentions once when the owner answers a pending ques
     f.add("@scient Share the plot", { chat: family });
     yield* f.bridge.tick;
     yield* f.bridge.command({ action: "turnOffOption", chat: group, option: "anywhere" });
-    f.add("The latest", { chat: group, quotedId: "s2" });
+    f.add("The latest", { chat: self, quotedId: "s2" });
     yield* f.bridge.tick;
     yield* f.bridge.tick;
     expect(f.calls).toHaveLength(1);
     expect(f.sent).toHaveLength(3);
     expect(f.sent.at(-1)).toMatchObject({
-      chat: group,
+      chat: self,
       text: expect.stringContaining("Turn on @scient anywhere"),
     });
   }),
@@ -1246,27 +1318,29 @@ it.effect("acknowledges once, then quotes the original on reconnect even the nex
     });
   }),
 );
-it.effect("sends a question home, then returns the result and file to the original request", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    yield* f.setupGroup;
-    f.data.ready = true;
-    f.data.result = "[[ask-owner]]\nWhich dataset?";
-    f.add("@scient Share the plot", { chat: family });
-    yield* f.bridge.tick;
-    expect(f.sent.at(-1)).toMatchObject({
-      chat: group,
-      text: expect.stringContaining("Which dataset?"),
-    });
-    f.data.result = "**Here**\n[[file:outbox/file.pdf]]";
-    f.add("The latest", { chat: group, quotedId: "s2" });
-    yield* f.bridge.tick;
-    expect(f.calls[1]?.threadId).toBe(f.calls[0]?.threadId);
-    expect(f.sent.slice(-2)).toEqual([
-      { chat: family, text: "✦ *Scient*\n*Here*", reply: "m0" },
-      { chat: family, text: "file /test/outbox/file.pdf", reply: "m0" },
-    ]);
-  }),
+it.effect(
+  "sends a question only to Message Yourself, then returns the result and file to the original request",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setupGroup;
+      f.data.ready = true;
+      f.data.result = "[[ask-owner]]\nWhich dataset?";
+      f.add("@scient Share the plot", { chat: family });
+      yield* f.bridge.tick;
+      expect(f.sent.at(-1)).toMatchObject({
+        chat: self,
+        text: expect.stringContaining("Which dataset?"),
+      });
+      f.data.result = "**Here**\n[[file:outbox/file.pdf]]";
+      f.add("The latest", { chat: self, quotedId: "s2" });
+      yield* f.bridge.tick;
+      expect(f.calls[1]?.threadId).toBe(f.calls[0]?.threadId);
+      expect(f.sent.slice(-2)).toEqual([
+        { chat: family, text: "✦ *Scient*\n*Here*", reply: "m0" },
+        { chat: family, text: "file /test/outbox/file.pdf", reply: "m0" },
+      ]);
+    }),
 );
 it.effect("handles timely offline requests, targeted cancellation and a deleted home group", () =>
   Effect.gen(function* () {
@@ -1428,4 +1502,421 @@ it.effect("records a request and one final reply without conversation data or po
       ["feature.used", { feature: "whatsapp.reply", variant: "direct", durationMs: 2000 }],
     ]);
   }),
+);
+
+const setupWithMemory = (maintenance = false) =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.home = {
+      projectId: f.data.shell.projectId,
+      threadId: f.data.shell.id,
+      workspaceRoot: "/test",
+    };
+    yield* f.test(group, true);
+    yield* f.bridge.command({
+      action: "enable",
+      chat: group,
+      anywhere: true,
+      memory: true,
+      maintenance,
+      code: f.sent[0]!.text.match(/\d{6}/u)![0],
+      threadIds: ["a"],
+      reviews: [reviewOf(f.data.shell)],
+      notify: true,
+    });
+    yield* TestClock.adjust("2 seconds");
+    f.data.ready = true;
+    return f;
+  });
+
+const setupMemory = setupWithMemory();
+
+it.effect(
+  "reviews new owner turns after inactivity even across restart, without sending or repeating",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupMemory;
+      f.add("One", { chat: group });
+      f.add("Two", { chat: group });
+      f.add("Summarize", { chat: group, quotedId: "file" });
+      yield* f.bridge.tick;
+      expect(f.data.saved?.pendingReviews).toHaveLength(2);
+      expect(JSON.stringify(f.data.saved)).not.toContain("Summarize");
+      const count = f.sent.length;
+      const again = yield* f.build();
+      yield* TestClock.adjust("14 minutes");
+      yield* again.tick;
+      yield* again.review;
+      expect(f.reviews).toEqual([]);
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.succeed(f.finishReview, undefined);
+      yield* again.review;
+      yield* again.review;
+      expect(f.reviews).toEqual([["One", "Two"]]);
+      expect(f.writes).toHaveLength(1);
+      expect(f.sent).toHaveLength(count);
+      expect(f.data.saved?.pendingReviews).toEqual([]);
+    }),
+);
+it.effect("forget invalidates an in-flight review without blocking replies or exposing notes", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.add("Private preference", { chat: group });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("16 minutes");
+    const worker = yield* Effect.forkChild(f.bridge.review);
+    yield* Deferred.await(f.memoryStart);
+    f.add("/forget all", { chat: group, at: 962000 });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({
+      chat: self,
+      text: expect.stringContaining("Private notes"),
+    });
+    yield* Deferred.succeed(f.finishReview, undefined);
+    yield* Fiber.join(worker);
+    expect(f.writes).toHaveLength(0);
+    expect(f.data.saved?.pendingReviews).toEqual([]);
+  }),
+);
+it.effect("asks privately even from the home group and delivers the final answer there", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.result = "[[ask-owner]]\nWhich one?";
+    f.add("Share the graph", { chat: group });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)?.chat).toBe(self);
+    expect(f.sent.at(-1)?.text).toContain("For Chat " + group);
+    f.data.result = "The plot";
+    f.add("Last", { chat: self, quotedId: "s2" });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: group, reply: "m0" });
+    expect(f.data.saved?.pendingReviews).toHaveLength(0);
+  }),
+);
+
+it.effect(
+  "finds an older chat beyond the recent eight and sends directory results only to the owner",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setupGroup;
+      for (let i = 0; i < 12; i++)
+        f.add("@scient test", { chat: String(4545000 + i) + "@g.us", at: 2000 + i });
+      yield* f.bridge.tick;
+      f.add("What did we do in Chat 4545011@g.us?", { chat: group, at: 3000 });
+      f.add("/chats 4545011", { chat: group, at: 3001 });
+      yield* f.bridge.tick;
+      expect(f.calls.at(-1)).toMatchObject({ context: expect.stringContaining("4545011@g.us") });
+      expect(f.sent.at(-1)).toMatchObject({
+        chat: self,
+        text: expect.stringContaining("4545011@g.us"),
+      });
+      expect(f.sent.at(-1)?.text).not.toContain("4545000@g.us");
+      expect(f.data.saved?.peers).toHaveLength(12);
+    }),
+);
+it.effect(
+  "leaves private notes out of a shared home thread and stops background writes on disable",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupMemory;
+      f.add("@scient hello", { chat: self });
+      yield* f.bridge.tick;
+      expect(f.calls[0]).toMatchObject({ context: expect.not.stringContaining("Scoped notes") });
+      expect(f.data.saved?.pendingReviews).toEqual([]);
+      f.add("Home", { chat: group });
+      yield* f.bridge.tick;
+      expect(f.calls[1]).toMatchObject({ context: expect.stringContaining("Scoped notes") });
+      yield* TestClock.adjust("16 minutes");
+      const worker = yield* Effect.forkChild(f.bridge.review);
+      yield* Deferred.await(f.memoryStart);
+      yield* f.bridge.disable;
+      yield* Deferred.succeed(f.finishReview, undefined);
+      yield* Fiber.join(worker);
+      expect(f.writes).toHaveLength(0);
+      expect(f.data.saved).toBeUndefined();
+    }),
+);
+
+it.effect(
+  "passes ordinary requests through and handles explicit commands on replies privately",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupMemory;
+      f.add("Remember that the date changed and update my calendar", { chat: group });
+      f.add("תזכור שהפגישה זזה ותעדכן את היומן", { chat: group });
+      yield* f.bridge.tick;
+      expect(f.calls).toHaveLength(2);
+      f.add("/memory", { chat: group, quotedId: "s2" });
+      yield* f.bridge.tick;
+      expect(f.sent.at(-1)).toMatchObject({
+        chat: self,
+        text: expect.stringContaining("Private notes"),
+      });
+      expect(f.calls).toHaveLength(2);
+    }),
+);
+
+it.effect("never opens an empty conversation to list, remove or reject notes", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    for (const command of ["/memory", "/forget all", "/remember", "/lesson password 123456"])
+      f.add("@scient " + command, { chat: dm });
+    yield* f.bridge.tick;
+    expect(f.data.saved?.peers).toEqual([]);
+    expect(f.sent.slice(1).map((s) => s.chat)).toEqual([self, self, self, self]);
+    expect(f.calls).toHaveLength(0);
+    f.add("@scient /remember Short answers", { chat: dm });
+    yield* f.bridge.tick;
+    expect(f.data.saved?.peers).toHaveLength(1);
+  }),
+);
+
+it.effect("waits from each thread's last delivery and honors updated peer permissions", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    yield* Deferred.succeed(f.finishReview, undefined);
+    f.add("First", { chat: group });
+    f.add("@scient Other", { chat: dm });
+    yield* f.bridge.tick;
+    const peer = f.data.saved!.peers![0]!;
+    f.data.changedPeer = shell(peer.threadId, { projectId: peer.projectId, runtimeMode: "auto" });
+    yield* TestClock.adjust("8 minutes");
+    f.add("Second", { chat: group, at: 482000 });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("7 minutes");
+    yield* f.bridge.review;
+    expect(f.reviews).toEqual([["Other"]]);
+    yield* TestClock.adjust("8 minutes");
+    yield* f.bridge.review;
+    expect(f.reviews).toEqual([["Other"], ["First", "Second"]]);
+    expect(f.writes).toHaveLength(2);
+    yield* f.bridge.command({ action: "turnOffOption", chat: group, option: "anywhere" });
+    f.add("Again", { chat: group, at: 1382000 });
+    yield* f.bridge.tick;
+    expect(f.calls.at(-1)).toMatchObject({
+      context: expect.not.stringContaining("Recent WhatsApp threads"),
+    });
+  }),
+);
+
+it.effect("discards a changed provider mid-review without delaying the next chat", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.add("@scient Other", { chat: dm });
+    yield* f.bridge.tick;
+    f.add("Home", { chat: group });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("15 minutes");
+    const worker = yield* Effect.forkChild(f.bridge.review);
+    yield* Deferred.await(f.memoryStart);
+    expect(f.reviews).toEqual([["Other"]]);
+    const peer = f.data.saved!.peers![0]!;
+    f.data.changedPeer = shell(peer.threadId, {
+      projectId: peer.projectId,
+      providerInstanceId: ProviderInstanceId.make("other"),
+    });
+    yield* Deferred.succeed(f.finishReview, undefined);
+    yield* Fiber.join(worker);
+    expect(f.writes).toHaveLength(0);
+    yield* f.bridge.review;
+    expect(f.writes).toHaveLength(1);
+    expect(f.data.saved?.pendingReviews).toEqual([]);
+  }),
+);
+
+it.effect("keeps a review failure visible across sync until the next successful review", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.failReview = true;
+    yield* Deferred.succeed(f.finishReview, undefined);
+    f.add("First", { chat: group });
+    yield* f.bridge.tick;
+    for (const delay of ["15 minutes", "15 minutes", "30 minutes"] as const) {
+      yield* TestClock.adjust(delay);
+      yield* f.bridge.review;
+    }
+    yield* f.bridge.tick;
+    expect(f.reviews).toHaveLength(3);
+    expect(f.data.saved?.pendingReviews).toEqual([]);
+    expect((yield* f.bridge.command({ action: "inspect" })).problem).toContain("review");
+    f.data.failReview = false;
+    f.add("Another", { chat: group, at: 3602000 });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("15 minutes");
+    yield* f.bridge.review;
+    expect((yield* f.bridge.command({ action: "inspect" })).problem).toBeUndefined();
+  }),
+);
+
+it.effect(
+  "only runs an opted-in daily review, persists its checkpoint and catches up once after restart",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupWithMemory(true);
+      const off = yield* setupMemory;
+      expect((yield* f.bridge.command({ action: "inspect" })).maintenance).toBe(true);
+      yield* TestClock.adjust("23 hours");
+      yield* f.bridge.tick;
+      yield* f.bridge.review;
+      expect(f.data.dailyPlans).toEqual([]);
+      const sent = f.sent.length;
+      yield* TestClock.adjust("1 hour");
+      yield* off.bridge.tick;
+      yield* off.bridge.review;
+      expect(off.data.dailyPlans).toEqual([]);
+      expect(f.bridge.reviewDue(86_404_000)).toBe(true);
+      yield* f.bridge.review;
+      yield* f.bridge.review;
+      expect(f.data.dailyPlans).toEqual([undefined]);
+      expect(f.data.dailyWrites).toBe(1);
+      const again = yield* f.build();
+      yield* TestClock.adjust("4 days");
+      yield* again.review;
+      expect(f.data.dailyWrites).toBe(1);
+      yield* again.tick;
+      yield* again.review;
+      yield* again.review;
+      expect(f.data.dailyPlans).toEqual([undefined, "fingerprint"]);
+      expect(f.data.dailyWrites).toBe(2);
+      expect(f.sent).toHaveLength(sent);
+      expect(f.calls).toEqual([]);
+    }),
+);
+it.effect("a new request or disable invalidates the daily plan while replies keep flowing", () =>
+  Effect.gen(function* () {
+    for (const disable of [false, true]) {
+      const f = yield* setupWithMemory(true);
+      f.data.dailyPause = true;
+      yield* TestClock.adjust("24 hours");
+      yield* f.bridge.tick;
+      const worker = yield* Effect.forkChild(f.bridge.review);
+      yield* Deferred.await(f.memoryStart);
+      expect(yield* f.bridge.canRestart).toBe(false);
+      const recovered = yield* f.build();
+      yield* recovered.tick;
+      expect(recovered.reviewDue(f.data.saved!.since + 86_400_002)).toBe(false);
+      if (disable) yield* f.bridge.disable;
+      else {
+        f.add("/forget all", { chat: group, at: f.data.saved!.since + 86_400_001 });
+        yield* f.bridge.tick;
+        expect(f.sent.at(-1)?.text).toContain("Private notes");
+      }
+      yield* Deferred.succeed(f.finishReview, undefined);
+      yield* Fiber.join(worker);
+      yield* TestClock.adjust("31 minutes");
+      expect(yield* f.bridge.canRestart).toBe(true);
+      expect(f.data.dailyWrites).toBe(0);
+    }
+  }),
+);
+it.effect("backs off a failed daily review through restart, with no WhatsApp alerts", () =>
+  Effect.gen(function* () {
+    const f = yield* setupWithMemory(true);
+    const count = f.sent.length;
+    f.data.dailyFailure = true;
+    yield* TestClock.adjust("1 day");
+    yield* f.bridge.tick;
+    yield* f.bridge.review;
+    const again = yield* f.build();
+    yield* again.tick;
+    yield* again.review;
+    expect(f.data.dailyPlans).toHaveLength(1);
+    expect((yield* again.command({ action: "inspect" })).problem).toContain("Daily review");
+    f.data.dailyFailure = false;
+    yield* TestClock.adjust("1 day");
+    yield* again.review;
+    expect(f.data.dailyWrites).toBe(1);
+    expect(f.sent).toHaveLength(count);
+  }),
+);
+
+it.effect(
+  "explains manual-only recall in Message Yourself without exposing private notes to the group",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupMemory;
+      for (const action of ["remember", "lesson", "followup"]) {
+        f.add("@scient /" + action + " Private text");
+        yield* f.bridge.tick;
+        expect(f.sent.at(-1)).toMatchObject({
+          chat: self,
+          text: expect.stringContaining("Saved privately"),
+        });
+        expect(f.sent.at(-1)?.text).toContain("automatic recall is off");
+        expect(f.sent.at(-1)?.text).toContain("@scient /memory");
+      }
+      for (const command of ["/memory", "/forget all"]) {
+        f.add("@scient " + command);
+        yield* f.bridge.tick;
+        expect(f.sent.at(-1)).toMatchObject({
+          chat: self,
+          text: expect.stringContaining("Private notes"),
+        });
+      }
+      f.add("/remember Shared text", { chat: group });
+      yield* f.bridge.tick;
+      expect(f.sent.at(-1)?.text).not.toContain("automatic recall is off");
+      expect(f.calls).toHaveLength(0);
+      expect(f.data.saved?.pendingReviews).toEqual([]);
+    }),
+);
+
+it.effect("an unmatched forget command leaves queued reviews intact", () =>
+  Effect.gen(function* () {
+    const f = yield* setupWithMemory(true);
+    f.add("Remember this request", { chat: group });
+    yield* f.bridge.tick;
+    const pending = f.data.saved?.pendingReviews;
+    const daily = f.data.saved?.maintenance;
+    expect(pending).toHaveLength(1);
+    f.add("/forget missing", { chat: group });
+    yield* f.bridge.tick;
+    expect(f.data.saved?.pendingReviews).toBe(pending);
+    expect(f.data.saved?.maintenance).toBe(daily);
+  }),
+);
+
+it.effect(
+  "keeps the last digest without a failure or paid replay when desktop activity interrupts daily review",
+  () =>
+    Effect.gen(function* () {
+      for (const pending of [false, true]) {
+        const g = yield* setupWithMemory(true);
+        const state = g.data.saved!;
+        g.data.saved = {
+          ...state,
+          maintenance: { next: state.maintenance!.next, digest: "fingerprint" },
+        };
+        g.data.dailyPause = true;
+        const bridge = yield* g.build();
+        yield* TestClock.adjust("1 day");
+        yield* bridge.tick;
+        const worker = yield* Effect.forkChild(bridge.review);
+        yield* Deferred.await(g.memoryStart);
+        const reserved = g.data.saved?.maintenance;
+        g.data.shell = shell(
+          "a",
+          pending
+            ? {
+                pendingRuntimeRequest: {
+                  id: "approval",
+                } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+              }
+            : { activeRunId: RunId.make("desktop") },
+        );
+        yield* Deferred.succeed(g.finishReview, undefined);
+        yield* Fiber.join(worker);
+        expect(g.data.dailyWrites).toBe(0);
+        expect((yield* bridge.command({ action: "inspect" })).problem).toBeUndefined();
+        expect(g.data.saved?.maintenance).toEqual(reserved);
+        g.data.shell = shell("a");
+        yield* bridge.review;
+        expect(g.data.dailyPlans).toEqual(["fingerprint"]);
+        yield* TestClock.adjust("1 day");
+        yield* bridge.review;
+        expect(g.data.dailyPlans).toEqual(["fingerprint", "fingerprint"]);
+        expect(g.data.dailyWrites).toBe(1);
+      }
+    }),
 );

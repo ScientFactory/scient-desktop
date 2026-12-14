@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { inspectScientProject } from "@scientfactory/project-init";
+import { initializeScientProject, inspectScientProject } from "@scientfactory/project-init";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -69,6 +69,10 @@ it.effect(
           "initialized",
         );
         const file = path.join(root, "AGENTS.md");
+        for (const name of ["MEMORY.md", "LESSONS.md", "FOLLOWUPS.md"])
+          assert.isTrue(yield* fs.exists(path.join(root, name)));
+        assert.include(yield* fs.readFileString(path.join(root, "PROJECT.md")), "from your phone");
+        assert.include(yield* fs.readFileString(file), "scient_project_list");
         assert.include(yield* fs.readFileString(file), "scient_thread_send");
         assert.equal(yield* fs.readFileString(path.join(root, "CLAUDE.md")), "@AGENTS.md\n");
         yield* fs.writeFileString(file, "Personal preferences");
@@ -80,6 +84,33 @@ it.effect(
         assert.notEqual(yield* again.ensure("phone-b"), id);
         const config = yield* ServerConfig.ServerConfig;
         const managed = path.join(config.baseDir, "projects");
+        const bindings = path.join(config.stateDir, "whatsapp-assistants");
+        for (const name of yield* fs.readDirectory(bindings)) {
+          const record = path.join(bindings, name);
+          const text = yield* fs.readFileString(record);
+          if (text.includes(id))
+            yield* fs.writeFileString(record, text.replace(',"guidanceVersion":2', ""));
+        }
+        const old = path.join(base, "template");
+        yield* fs.makeDirectory(old);
+        yield* Effect.promise(() => initializeScientProject({ root: old, title: "WhatsApp" }));
+        const project = path.join(root, "PROJECT.md");
+        yield* fs.copyFile(path.join(old, "PROJECT.md"), project);
+        yield* fs.writeFileString(path.join(root, "LESSONS.md"), "My lessons");
+        yield* fs.remove(path.join(root, "MEMORY.md"));
+        yield* home.upgrade("phone-a", unrelated.id);
+        assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
+        yield* home.upgrade("phone-a", id);
+        assert.include(yield* fs.readFileString(project), "from your phone");
+        assert.equal(yield* fs.readFileString(file), "Personal preferences");
+        assert.equal(yield* fs.readFileString(path.join(root, "LESSONS.md")), "My lessons");
+        assert.include(
+          yield* fs.readFileString(path.join(root, "AGENTS.suggested.md")),
+          "scient_project_list",
+        );
+        yield* fs.remove(path.join(root, "MEMORY.md"));
+        yield* home.upgrade("phone-a", id);
+        assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
         const before = yield* fs.readDirectory(managed);
         const failure = new ProjectInvalidError({ projectId: id, detail: "test failure" });
         for (const commit of [false, true]) {
