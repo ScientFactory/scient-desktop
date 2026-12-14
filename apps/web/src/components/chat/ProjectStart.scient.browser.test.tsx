@@ -305,6 +305,8 @@ it("returns an otherwise empty Scratch workspace to Start and imports a local ZI
   const pickProjectZip = vi.fn(async () => "/tmp/My course.zip");
   using _bridge = stubGlobal("desktopBridge", {
     getWslState: async () => null,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
     localDriveFolder: async () => null,
     pickProjectZip,
   });
@@ -314,6 +316,7 @@ it("returns an otherwise empty Scratch workspace to Start and imports a local ZI
   using _create = answerRpc(WS_METHODS.projectsCreateNew, create);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "Import ZIP", exact: true })).toBeVisible();
+  await page.viewport(390, 790);
   await page.getByRole("button", { name: "Google Drive", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "Choose a synced folder" })).toBeVisible();
   await page.getByRole("button", { name: "Import a downloaded ZIP" }).click();
