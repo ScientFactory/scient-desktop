@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
+import { titleEntries, typedPiece, typeInTitleField } from "./latexTitleBlock.testkit";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
@@ -60,7 +60,7 @@ const typeInLine =
     const pieces = line.attrs!.pieces as LatexFrontMatterEntry["pieces"];
     expect(pieces.filter((piece) => piece.editable)).toHaveLength(1);
     line.attrs!.pieces = pieces.map((piece) =>
-      piece.editable ? { ...piece, text: text(piece.text) } : piece,
+      piece.editable ? typedPiece(piece, text(piece.text)) : piece,
     );
     line.attrs!.body = (line.attrs!.pieces as LatexFrontMatterEntry["pieces"])
       .map((piece) => piece.text)
@@ -84,7 +84,9 @@ const editEntry =
           : entry.pieces.findIndex((item) => item.editable && item.text === piece);
       return {
         ...entry,
-        pieces: entry.pieces.map((item, where) => (where === place ? { ...item, text } : item)),
+        pieces: entry.pieces.map((item, where) =>
+          where === place ? typedPiece(item, text) : item,
+        ),
       };
     });
   };
@@ -665,7 +667,7 @@ describe("abstract and keyword forms", () => {
     const typeAt = (piece: number, text: string) => (doc: JSONContent) => {
       const line = nodes(doc).find((node) => node.attrs?.environment === "keywords")!;
       const pieces = (line.attrs!.pieces as LatexFrontMatterEntry["pieces"]).map((item, index) =>
-        index === piece ? { ...item, text } : item,
+        index === piece ? typedPiece(item, text) : item,
       );
       line.attrs!.pieces = pieces;
       line.attrs!.body = pieces.map((item) => item.text).join("");

@@ -10769,8 +10769,13 @@ function examNestedListAttributes(list: JSONContent): { attrs?: Record<string, u
 /** A declaration's pieces as TeX prints them: typed spacing is not the text. */
 function shownPieces(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
+  // A field may show spaces at its edges that TeX does not print beside the pieces around it.
   if (value.every((item) => typeof item?.text === "string"))
-    return latexFieldPrintedText(value as LatexFieldPiece[]);
+    return latexFieldPrintedText(
+      (value as LatexFieldPiece[]).map((piece) =>
+        piece.editable ? { ...piece, text: piece.text.replace(/\s+/gu, " ").trim() } : piece,
+      ),
+    );
   return value.map((item) =>
     Array.isArray(item?.pieces) ? { ...item, pieces: shownPieces(item.pieces) } : item,
   );
@@ -10859,20 +10864,23 @@ function roundTripSignature(node: JSONContent): string {
                         typeof item === "string" &&
                         latexTableInlineContent(item)
                       ? richCaptionSignature(latexTableInlineContent(item)!)
-                      : ["title", "author", "date", "caption", "body"].includes(key) &&
-                          typeof item === "string"
-                        ? value.attrs?.kind === "simple" &&
-                          (value.attrs.environment === "alltt" ||
-                            LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(String(value.attrs.environment)))
-                          ? value.attrs?.sourceMeta?.literal === true && key === "body"
-                            ? item.replace(/\r\n/gu, "\n")
-                            : key === "caption"
-                              ? prose(item).trim()
-                              : item
-                          : prose(item).trim()
-                        : key === "frontMatter" || key === "pieces"
-                          ? shownPieces(item)
-                          : item,
+                      : // A line drawn as pieces is its pieces.
+                        key === "body" && Array.isArray(value.attrs?.pieces)
+                        ? null
+                        : ["title", "author", "date", "caption", "body"].includes(key) &&
+                            typeof item === "string"
+                          ? value.attrs?.kind === "simple" &&
+                            (value.attrs.environment === "alltt" ||
+                              LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(String(value.attrs.environment)))
+                            ? value.attrs?.sourceMeta?.literal === true && key === "body"
+                              ? item.replace(/\r\n/gu, "\n")
+                              : key === "caption"
+                                ? prose(item).trim()
+                                : item
+                            : prose(item).trim()
+                          : key === "frontMatter" || key === "pieces"
+                            ? shownPieces(item)
+                            : item,
               ]),
             ),
           }
@@ -11231,8 +11239,12 @@ function updateTitleMetadata(
       : []) as LatexFrontMatterEntry[];
   const before = entries(previous);
   const after = entries(node);
+  // A field's text is what changes; the input that made it travels with the changed one only.
+  const typed = (entry: LatexFrontMatterEntry | undefined) =>
+    entry &&
+    JSON.stringify({ ...entry, pieces: entry.pieces.map(({ edit: _, ...piece }) => piece) });
   const changedEntries = after.flatMap((entry, at) =>
-    JSON.stringify(entry) === JSON.stringify(before[at]) ? [] : [at],
+    typed(entry) === typed(before[at]) ? [] : [at],
   );
   const adds = (["title", "author", "date"] as const).filter(
     (name) => node.attrs?.[name] !== previous.attrs?.[name],

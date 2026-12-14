@@ -5,6 +5,7 @@ import {
   latexFieldPrintedText,
   type LatexFieldPiece,
 } from "./latexFieldPieces";
+import { typedPiece } from "./latexTitleBlock.testkit";
 import { escapeText, metadataText } from "./latexVisualDocument";
 
 // A declared field is its text runs and, between them, locked pieces shown as written or as
@@ -39,7 +40,7 @@ function type(
       ? shown
       : before.findIndex((piece) => piece.editable && piece.text === shown);
   expect(before[at]?.editable, `${value} has a field showing "${shown}"`).toBe(true);
-  const after = before.map((piece, index) => (index === at ? { ...piece, text: next } : piece));
+  const after = before.map((piece, index) => (index === at ? typedPiece(piece, next) : piece));
   const edit = latexFieldPiecesEdit(value, read, before, after);
   if (!edit) return null;
   const written = value.slice(0, edit.from) + edit.text + value.slice(edit.to);
@@ -170,6 +171,78 @@ describe("field boundaries", () => {
       text: "2",
       editable: true,
     });
+  });
+});
+
+// Round 7, decision 1: an edit is the input's changes, placed through the units its field showed.
+describe("an input's own changes", () => {
+  /**
+   * Writes one input to the text field at `index`: the field showed `base`, and `same` are the
+   * runs of it the new text `next` keeps. The argument after the write, or null.
+   */
+  function input(
+    value: string,
+    index: number,
+    base: string,
+    next: string,
+    same: readonly (readonly [number, number, number])[],
+    field = "author",
+  ) {
+    const read = reading(field);
+    const before = latexFieldPieces(value, read);
+    const after = before.map((piece, at) =>
+      at === index ? { ...piece, text: next, edit: { base, same } } : piece,
+    );
+    const edit = latexFieldPiecesEdit(value, read, before, after);
+    return edit && value.slice(0, edit.from) + edit.text + value.slice(edit.to);
+  }
+
+  it("deletes the text that was selected, not an equal spelling of it", () => {
+    const value = 'M\u00fcller, M\\"uller';
+    expect(latexFieldPieces(value, reading("author"))).toEqual([field("M\u00fcller, M\u00fcller")]);
+    expect(input(value, 0, "M\u00fcller, M\u00fcller", "M\u00fcller", [[8, 0, 6]])).toBe(
+      'M\\"uller',
+    );
+  });
+
+  it("writes two changes of one input each where it stands, keeping what lies between", () => {
+    const value = 'A M\\"uller\nStudy';
+    const shown = "A M\u00fcller Study";
+    expect(input(value, 0, shown, `X${shown}Y`, [[0, 1, shown.length]], "title")).toBe(
+      `X${value}Y`,
+    );
+  });
+
+  it("types after a space it saved without writing the space again", () => {
+    const value = "Ann\\\\Bob";
+    const spaced = input(value, 0, "Ann", "Ann ", [[0, 0, 3]])!;
+    expect(spaced).toBe("Ann \\\\Bob");
+    // The source reads Ann; the field still shows the space it typed.
+    expect(latexFieldPieces(spaced, reading("author"))[0]).toEqual(field("Ann"));
+    expect(input(spaced, 0, "Ann ", "Ann Lee", [[0, 0, 4]])).toBe("Ann Lee\\\\Bob");
+    expect(input("Ann \\and Bo", 0, "Ann ", "Ann Lee ", [[0, 0, 4]])).toBe("Ann Lee \\and Bo");
+  });
+
+  it("types after a space it saved at a line's start, after a comment", () => {
+    const value = "%% one\n%% two\nkey";
+    const read = reading("keywords");
+    expect(latexFieldPieces(value, read)).toEqual([
+      field(""),
+      locked(""),
+      field(""),
+      locked(""),
+      field("key"),
+    ]);
+    const spaced = input(value, 2, "", " ", [], "keywords")!;
+    expect(spaced).toBe("%% one\n %% two\nkey");
+    expect(input(spaced, 2, " ", " Study", [[0, 0, 1]], "keywords")).toBe(
+      "%% one\n Study%% two\nkey",
+    );
+  });
+
+  it("writes a field the input did not describe whole, keeping its braces paired", () => {
+    expect(input("{A}nn\\\\Bo", 0, "Ann", "Eve", [])).toBe("Eve\\\\Bo");
+    expect(input("{A}nn\\\\Bo", 0, "Ann", "Annie", [[0, 0, 3]])).toBe("{A}nnie\\\\Bo");
   });
 });
 

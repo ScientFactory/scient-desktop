@@ -1514,6 +1514,59 @@ describe("writing editor source transactions", () => {
     expect(block.querySelector("textarea[aria-label='Document author']")).toBeNull();
   });
 
+  // Round 7, decision 1: a field's edit is its input's changes, placed where each stands.
+  it("deletes the selected spelling and keeps both edits of one input where they stand", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const preamble = '\\title{A M\\"uller\nStudy}\n\\author{M\u00fcller, M\\"uller}\n';
+    await mount(_fixture, "\\maketitle\nBody.", preamble);
+    const original = current;
+    const field = (name: string) =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        `.scient-latex-title-preview textarea[aria-label='Document ${name}']`,
+      )!;
+    await fieldInput(field("author"), 0, 8, "");
+    await advance();
+    expect(current).toBe(original.replace("{M\u00fcller, M", "{M"));
+    const title = field("title");
+    await fieldInput(title, 0, 0, "X");
+    await fieldInput(title, title.value.length, title.value.length, "Y");
+    await advance();
+    expect(current).toBe(
+      original
+        .replace("{M\u00fcller, M", "{M")
+        .replace("{A M", "{XA M")
+        .replace("Study}", "StudyY}"),
+    );
+  });
+
+  it("types on after a space it saved, without writing the space again", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture, "\\maketitle\nBody.", "\\title{T}\n\\author{Ann\\\\Bob}\n");
+    const original = current;
+    const author = () =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        ".scient-latex-title-preview textarea[aria-label='Document author']",
+      )!;
+    await fieldInput(author(), 3, 3, " ");
+    await advance();
+    expect(current).toBe(original.replace("{Ann", "{Ann "));
+    expect(author().value).toBe("Ann ");
+    for (const [at, letter] of [
+      [4, "L"],
+      [5, "e"],
+      [6, "e"],
+    ] as const)
+      await fieldInput(author(), at, at, letter);
+    await advance();
+    expect(current).toBe(original.replace("{Ann", "{Ann Lee"));
+    expect(author().value).toBe("Ann Lee");
+    expect(author().hasAttribute("data-local-draft")).toBe(false);
+  });
+
   // Round 7, decision 3: a refused edit does not stay on screen as a draft.
   it("shows the source again when a title field's edit is refused", async (testContext) => {
     await using _fixture = _createFixture(testContext);

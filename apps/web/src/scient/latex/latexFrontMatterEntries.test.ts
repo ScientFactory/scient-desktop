@@ -40,6 +40,21 @@ function type(
   return change;
 }
 
+/** One input to a projection's entry: it showed `base`, and kept the runs `same` of it. */
+function input(
+  source: string,
+  projection: LatexVisualDocument,
+  name: string,
+  nth: number,
+  base: string,
+  next: string,
+  same: readonly (readonly [number, number, number])[],
+) {
+  const content = structuredClone(projection.content);
+  typeInTitleField(titleNode(content), name, next, { nth, edit: { base, same } });
+  return applyLatexVisualDocumentChange(source, projection, content);
+}
+
 /** The source with the `nth` occurrence of `from` replaced. */
 function replaceNth(source: string, from: string, to: string, nth: number) {
   let at = -1;
@@ -153,6 +168,23 @@ describe("each declaration is one entry, edited in its own argument", () => {
         ),
       );
     }
+    // Two changes of one input: each is written where it stands.
+    const kept = (length: number) => (length ? [[0, 0, length] as const] : []);
+    const both = input(source, projection, name, nth, text, `X${text}Y`, text ? [[0, 1, 3]] : []);
+    expect(both?.source, "two changes").toBe(write(`X${text}Y`));
+    // A space saved at the end, then typing after it: the space is written once.
+    const spaced = input(source, projection, name, nth, text, `${text} `, kept(text.length));
+    expect(spaced?.source, "a space").toBe(write(`${text} `));
+    const typedOn = input(
+      spaced!.source,
+      spaced!.projection,
+      name,
+      nth,
+      `${text} `,
+      `${text} Lee`,
+      kept(text.length + 1),
+    );
+    expect(typedOn?.source, "after the space").toBe(write(`${text} Lee`));
     // Filling a cleared or empty declaration: the same entry again.
     if (form === "empty") return;
     const cleared = type(source, projection, name, "", nth)!;
