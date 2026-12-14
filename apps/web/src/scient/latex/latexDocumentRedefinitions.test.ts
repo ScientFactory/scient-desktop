@@ -5,6 +5,7 @@ import { LATEX_FRONT_MATTER_FIELD_NAMES } from "./latexFrontMatterFields";
 import { LATEX_LITERAL_BLOCK_ENVIRONMENTS } from "./latexLiteral";
 import { latexDocumentNames, latexRunPlace } from "./latexDocumentRedefinitions";
 import { assembleVisualProject } from "./latexProjectVisual";
+import { titleEntries } from "./latexTitleBlock.testkit";
 import { LATEX_INLINE_MARKS } from "./latexTextFormatting";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -221,22 +222,24 @@ describe("a built-in reader draws a name only where its meaning is the built-in 
       "\\maketitle",
       "\\renewcommand{\\today}{March 2025}\n\\title{Study}\n\\author{Ada}\n\\date{\\today}\n",
     );
-    const title = projectLatexVisualDocument(source).blocks[0]!.node.attrs!;
-    const date = (title.frontMatter as { name: string; pieces: unknown[] }[]).find(
-      (entry) => entry.name === "date",
-    );
-    expect([date?.pieces, title.sourceMeta.dateEditable]).toEqual([
-      [{ text: "\\today", editable: false }],
-      false,
+    const title = projectLatexVisualDocument(source).blocks[0]!.node;
+    const date = titleEntries(title).find((entry) => entry.name === "date");
+    expect(date?.pieces).toEqual([
+      { text: "", editable: true },
+      { text: "\\today", editable: false },
+      { text: "", editable: true },
     ]);
+    // No additional editable date field beside the locked declaration.
+    expect(title.attrs?.date).toBeNull();
     // A fixed print a hook or patch changes: the set names it where no definition scan does.
     for (const change of ["\\AddToHook{cmd/LaTeX/after}{2e}", "\\apptocmd{\\LaTeX}{2e}{}{}"]) {
       const hooked = projectLatexVisualDocument(
         document("\\maketitle", `${change}\n\\title{About \\LaTeX}\n`),
-      ).blocks[0]!.node.attrs!;
-      expect(hooked.titlePieces, change).toEqual([
-        { text: "About", editable: true },
-        { text: " \\LaTeX", editable: false },
+      ).blocks[0]!.node;
+      expect(titleEntries(hooked).find((entry) => entry.name === "title")?.pieces, change).toEqual([
+        { text: "About ", editable: true },
+        { text: "\\LaTeX", editable: false },
+        { text: "", editable: true },
       ]);
     }
   });

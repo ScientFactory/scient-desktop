@@ -2981,13 +2981,16 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   // A command's option and star are the command's own (`\maketitle[3]`, memoir's
   // `\tableofcontents*`), also past a line end or comment.
   const attaching = latexAttachingCommandEnd(body, from);
-  if (attaching !== null) return attaching;
+  if (attaching !== null) {
+    const name = LATEX_CONTROL_WORD.exec(body.slice(from, attaching))?.[1];
+    if (name && builtInAt(body, from, name)) return attaching;
+  }
   // An empty group right after the name only ends it: it is the command's too.
   const standalone =
     /^\\(?:newpage|clearpage|par|smallskip|medskip|bigskip|vfill|hfill)(?![A-Za-z@])(?:\{\})?/u.exec(
       body.slice(from),
     );
-  if (standalone && builtInAt(body, from, standalone[0].slice(1)))
+  if (standalone && builtInAt(body, from, standalone[0].slice(1).replace(/\{\}$/u, "")))
     return from + standalone[0].length;
   const own = documentOwnNames(body, setup);
   const documentCommand = latexClassCommand(
