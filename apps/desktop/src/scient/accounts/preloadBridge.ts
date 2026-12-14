@@ -12,6 +12,9 @@ export function makeDesktopAccountsBridge(
   return {
     originBoundFill: true,
     importBrowserPasswords: (input) => ipc.invoke(Channels.IMPORT_BROWSER_PASSWORDS, input),
+    existingChromeExtension: () => ipc.invoke(Channels.EXISTING_CHROME_EXTENSION),
+    prepareChromeExtension: () => ipc.invoke(Channels.PREPARE_CHROME_EXTENSION),
+    revealChromeExtension: () => ipc.invoke(Channels.REVEAL_CHROME_EXTENSION),
     chromeProfiles: () => ipc.invoke(Channels.CHROME_PROFILES),
     openChromeSettings: (id) => ipc.invoke(Channels.OPEN_CHROME_SETTINGS, id),
     sourceProfiles: () => ipc.invoke(Channels.SOURCE_PROFILES),

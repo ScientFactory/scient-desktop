@@ -18,6 +18,7 @@ type Data = Record<string, unknown>;
 
 export interface ChromeProfile {
   grant: string;
+  canCreate?: boolean;
   id: string;
   name: string;
   tabs: { targetId: string; title: string; url: string; windowId: number; active: boolean }[];
@@ -118,10 +119,12 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
   return "ws://127.0.0.1:" + server.address.port + "/" + secret;
 });
 
-export async function borrowChrome(
+export type ChromeTarget = { targetId: string } | { url: string };
+
+export async function connectChrome(
   port: number,
   profileId: string,
-  targetId: string,
+  target: ChromeTarget,
   grant: string,
   foreground: boolean,
   lifetime: AbortController,
@@ -136,7 +139,21 @@ export async function borrowChrome(
   };
   signal.addEventListener("abort", dispose, { once: true });
   try {
-    const info = (await link.call("Scient.borrow", { profileId, targetId, grant })) as PageInfo;
+    // Both commands return with the loan held by this socket. Never borrow a created tab again.
+    const created = "url" in target;
+    const info = (
+      created
+        ? await link.call("Scient.create", {
+            profileId,
+            grant,
+            url: target.url,
+            active: foreground,
+          })
+        : await link.call("Scient.borrow", { profileId, grant, targetId: target.targetId })
+    ) as PageInfo & { targetId?: string };
+    const targetId = created ? info.targetId : target.targetId;
+    if (typeof targetId !== "string" || !targetId)
+      throw new Error("Chrome did not return a tab. Check Chrome before trying again.");
     const url = await Effect.runPromise(
       endpoint(link, info, targetId, download).pipe(Scope.provide(scope)),
       { signal },
@@ -155,7 +172,7 @@ export async function borrowChrome(
     const page = pages[0];
     page.on("close", () => lifetime.abort());
     const cdp = await page.context().newCDPSession(page);
-    if (foreground) await cdp.send("Page.bringToFront");
+    if (foreground && !created) await cdp.send("Page.bringToFront");
     const arm = () =>
       link.call("OMP.armDownloads", {
         armed: true,
@@ -170,9 +187,11 @@ export async function borrowChrome(
     return {
       page,
       cdp,
-      release: async () => {
+      targetId,
+      title: info.title,
+      release: async (close: boolean) => {
         try {
-          await link.call("Scient.release");
+          await link.call("Scient.release", created && close ? { close: true } : {});
         } finally {
           lifetime.abort();
         }

@@ -44,8 +44,7 @@ const PreviewListTool = Tool.make("scient_preview_list", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const PreviewCloseTool = Tool.make("scient_preview_close", {
   ...shared,
-  description:
-    "Close one preview tab this thread owns. Use it on a tab you opened for your own check when you finish.",
+  description: "Close a tab you opened when done. Borrowed Chrome tabs stay open and are released.",
   parameters: Schema.Struct({ tabId: PreviewTabId }),
   success: Schema.Struct({}),
 })

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Local Playwright tab and WebSocket lifetimes.
 import type * as Preview from "@t3tools/contracts";
 import { PreviewAutomationActInputs } from "@t3tools/contracts";
+import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -9,34 +10,41 @@ import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewA
 import { SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
 import {
-  borrowChrome,
+  connectChrome,
+  type ChromeTarget,
   type sharedChrome,
   type ChromeProfile,
   type ChromeDownload,
 } from "./ChromeRelay.ts";
 
+export function isChromeProfileId(id: unknown): id is string {
+  return typeof id === "string" && /^chrome-[0-9a-f]{32}$/.test(id);
+}
+
 export function targetsChrome(request: Request) {
+  const input = request.input as { browser?: string; profileId?: string } | undefined;
   return (
     request.tabId?.startsWith("chrome:") === true ||
-    (request.operation === "status" &&
-      (request.input as { browser?: string } | undefined)?.browser === "chrome")
+    (request.operation === "status" && input?.browser === "chrome") ||
+    (request.operation === "open" && isChromeProfileId(input?.profileId))
   );
 }
 
 type Status = Preview.PreviewAutomationStatus;
 type Download = NonNullable<Status["downloads"]>[number];
-type Selection = {
+type ProfileChoice = {
   owner: string;
   port: number;
   grant: string;
   profile: Pick<ChromeProfile, "id" | "name">;
-  tab: ChromeProfile["tabs"][number];
   expires: number;
 };
-type Loan = Awaited<ReturnType<typeof borrowChrome>> & {
+type Selection = ProfileChoice & { tab: ChromeProfile["tabs"][number] };
+type Listing = ProfileChoice & { listingId: string; canCreate: boolean };
+type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   owner: string;
-  targetId: string;
-  profile: Selection["profile"];
+  created: boolean;
+  profile: ProfileChoice["profile"];
   control: SessionControl;
   lifetime: AbortController;
   downloads: Download[];
@@ -64,6 +72,9 @@ function status(tabId: string, loan: Loan): Status {
     url,
     title: null,
     loading: false,
+    accountsNote: loan.created
+      ? "This task created the tab. scient_preview_close closes it."
+      : "Borrowed tab. scient_preview_close releases it and keeps it open.",
     profiles: [profile],
     tabs: [{ tabId, url, profileId: profile.id, owner: "agent", ownedByCaller: true }],
     control: { owner: "agent", ownedByCaller: true, generation: loan.control.generation },
@@ -231,7 +242,7 @@ async function act(loan: Loan, request: Request, deadline: number) {
       break;
     }
     default:
-      throw new Error("This operation is unavailable on borrowed Chrome tabs.");
+      throw new Error("This operation is unavailable on shared Chrome tabs.");
   }
   return {};
 }
@@ -268,24 +279,30 @@ async function runWithPicker(loan: Loan, request: Request, deadline: number) {
 
 export class ChromeTabs {
   private readonly choices = new Map<string, Selection>();
+  private readonly profiles = new Map<string, Listing>();
   private readonly loans = new Map<string, Loan>();
   private readonly list: (signal: AbortSignal) => ReturnType<typeof sharedChrome>;
-  private readonly borrow: typeof borrowChrome;
+  private readonly connect: typeof connectChrome;
   constructor(
     list: (signal: AbortSignal) => ReturnType<typeof sharedChrome>,
-    borrow = borrowChrome,
+    connect = connectChrome,
   ) {
     this.list = list;
-    this.borrow = borrow;
+    this.connect = connect;
   }
 
   private async inventory(owner: string, signal: AbortSignal): Promise<Status> {
     const entries = await this.list(signal);
-    const profiles: Selection["profile"][] = [];
+    signal.throwIfAborted();
+    const profiles: ProfileChoice["profile"][] = [];
     const tabs: NonNullable<Status["tabs"]>[number][] = [];
     for (const [key, value] of this.choices)
       if (value.owner === owner || value.expires <= performance.now()) this.choices.delete(key);
+    for (const [key, value] of this.profiles)
+      if (value.owner === owner || value.expires <= performance.now()) this.profiles.delete(key);
     let ambiguous = false;
+    let supportsCreate = false;
+    let needsUpdate = false;
     const active = new Set<string>();
     for (const [id, loan] of this.loans) {
       if (loan.owner !== owner) continue;
@@ -301,7 +318,7 @@ export class ChromeTabs {
     }
     for (const {
       port,
-      profile: { id, name, grant, tabs: pages },
+      profile: { id, name, grant, tabs: pages, canCreate },
     } of entries) {
       if (entries.filter((entry) => entry.profile.id === id).length !== 1) {
         ambiguous = true;
@@ -309,6 +326,19 @@ export class ChromeTabs {
       }
       const profile = { id, name };
       if (!profiles.some((p) => p.id === id)) profiles.push(profile);
+      if (isChromeProfileId(id)) {
+        supportsCreate ||= canCreate === true;
+        needsUpdate ||= canCreate !== true;
+        this.profiles.set(owner + ":" + id, {
+          owner,
+          port,
+          profile,
+          grant,
+          canCreate: canCreate === true,
+          listingId: NodeCrypto.randomUUID(),
+          expires: performance.now() + 600000,
+        });
+      }
       for (const tab of pages) {
         if (active.has(id + ":" + tab.targetId)) continue;
         const tabId = "chrome:pick:" + NodeCrypto.randomBytes(24).toString("base64url");
@@ -335,9 +365,15 @@ export class ChromeTabs {
       notes.push(
         "Multiple relays reported the same profile. Quit the extra Scient Agent relay and list tabs again.",
       );
+    if (supportsCreate)
+      notes.push(
+        "For a fresh tab use preview_open(url, profileId) with the exact profile id, even with no tabs. scient_preview_close closes tabs you create.",
+      );
+    if (needsUpdate)
+      notes.push("Update Scient Agent and the Chrome extension to create tabs in older profiles.");
     if (profiles.length)
       notes.push(
-        "Respect the user's browser and profile choice. Preserve unsaved work. Only navigate away if the task requires it. Use owned tabIds directly. For other tabs, pass only tabId to preview_open within two minutes to bring the tab forward. Pass its returned tabId to every action. scient_preview_close releases it and keeps it open.",
+        "Respect the user's browser and profile choice. Preserve unsaved work. Use owned tabIds directly. Borrow an existing tab with preview_open(tabId) within two minutes. scient_preview_close leaves borrowed tabs open. Pass the returned tabId to every action.",
       );
     if (!notes.length)
       notes.push(
@@ -356,6 +392,100 @@ export class ChromeTabs {
     };
   }
 
+  private async current(selection: ProfileChoice, signal: AbortSignal) {
+    const matches = (await this.list(signal)).filter(
+      (row) => row.profile.id === selection.profile.id,
+    );
+    signal.throwIfAborted();
+    const [match] = matches;
+    if (
+      matches.length !== 1 ||
+      !match ||
+      match.port !== selection.port ||
+      !selection.grant ||
+      match.profile.grant !== selection.grant
+    )
+      throw new Error("Chrome sharing changed. List shared tabs again.");
+    return match.profile;
+  }
+
+  private async attach(
+    selection: ProfileChoice,
+    target: ChromeTarget,
+    foreground: boolean,
+    stop: AbortSignal,
+  ) {
+    const { owner, port, profile } = selection;
+    stop.throwIfAborted();
+    const lifetime = new AbortController();
+    const cancel = () => lifetime.abort();
+    stop.addEventListener("abort", cancel, { once: true });
+    try {
+      const started = Date.now();
+      const downloads: Download[] = [];
+      const lease = await this.connect(
+        port,
+        profile.id,
+        target,
+        selection.grant,
+        foreground,
+        lifetime,
+        (item) => {
+          void recordDownload(item, started, downloads);
+        },
+      );
+      lifetime.signal.throwIfAborted();
+      const id = "chrome:tab:" + NodeCrypto.randomBytes(24).toString("base64url");
+      const loan: Loan = {
+        ...lease,
+        created: "url" in target,
+        profile,
+        owner,
+        downloads,
+        control: new SessionControl(owner),
+        lifetime,
+        idle: setTimeout(cancel, 600000),
+      };
+      loan.idle.unref();
+      lifetime.signal.addEventListener(
+        "abort",
+        () => {
+          this.loans.delete(id);
+          clearTimeout(loan.idle);
+          void loan.control.close();
+        },
+        { once: true },
+      );
+      loan.page.on("dialog", (dialog) => {
+        loan.dialog = dialog;
+      });
+      loan.cdp.on("Page.javascriptDialogClosed", () => {
+        delete loan.dialog;
+      });
+      loan.page.on("framenavigated", (frame) => {
+        if (frame === loan.page.mainFrame()) {
+          Page.invalidateRefs(loan.page);
+          delete loan.dialog;
+          delete loan.chooser;
+        }
+      });
+      this.loans.set(id, loan);
+      const opened = status(id, loan);
+      return {
+        ...opened,
+        title: lease.title,
+        accountsNote:
+          "Use this tabId for every Chrome action. Idle access ends after ten minutes. " +
+          opened.accountsNote,
+      };
+    } catch (error) {
+      cancel();
+      throw error;
+    } finally {
+      stop.removeEventListener("abort", cancel);
+    }
+  }
+
   async invoke(request: Request, signal: AbortSignal) {
     const { operation, tabId } = request;
     const owner = ownerOf(request);
@@ -363,28 +493,74 @@ export class ChromeTabs {
     const deadline = performance.now() + timeout;
     const stop = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
     stop.throwIfAborted();
-    if (!tabId && operation === "status") return this.inventory(owner, stop);
-    if (!tabId) throw new Error("Choose a shared Chrome tab first.");
+    if (!tabId) {
+      const input = request.input as Preview.PreviewAutomationOpenInput & {
+        chromeListing?: string;
+      };
+      const id = input?.profileId;
+      if (operation === "status" && id === undefined) return this.inventory(owner, stop);
+      if (!isChromeProfileId(id) || (operation !== "status" && operation !== "open"))
+        throw new Error("Choose a shared Chrome tab first.");
+      const key = owner + ":" + id;
+      const listing = this.profiles.get(key);
+      if (
+        !listing ||
+        listing.expires <= performance.now() ||
+        (operation === "open" && input.chromeListing !== listing.listingId)
+      )
+        throw new Error("List shared profiles with preview_status(browser=chrome) again.");
+      if (!listing.canCreate)
+        throw new Error(
+          "Update Scient Agent and the Chrome extension to create tabs in this profile.",
+        );
+      // The internal preflight binds the Accounts decision to the original listing, even across Ask.
+      if (operation === "status")
+        return {
+          available: true,
+          visible: false,
+          tabId: null,
+          url: null,
+          title: null,
+          loading: false,
+          profiles: [listing.profile],
+          chromeListing: listing.listingId,
+        };
+      if (!input.url) throw new Error("Pass a URL for a new Chrome tab.");
+      const url = normalizePreviewUrl(input.url);
+      const current = await this.current(listing, stop);
+      if (this.profiles.get(key) !== listing || current.canCreate !== true)
+        throw new Error("Chrome sharing changed. List shared tabs again.");
+      return this.attach(listing, { url }, input.open !== false, stop);
+    }
     const selection = this.choices.get(tabId);
     if (selection && selection.owner === owner && selection.expires > performance.now()) {
-      const { tab, profile, port } = selection;
+      const { tab, profile } = selection;
       if (operation === "close") {
         this.choices.delete(tabId);
         return {};
       }
-      if (operation === "status") {
-        const entries = await this.list(stop);
-        const matches = entries.filter((entry) => entry.profile.id === profile.id);
-        const current =
-          matches.length === 1 &&
-          matches[0]?.port === port &&
-          matches[0].profile.grant === selection.grant
-            ? matches[0].profile.tabs.find((row) => row.targetId === tab.targetId)
-            : undefined;
-        if (!current || current.url !== tab.url) {
-          this.choices.delete(tabId);
+      if (operation !== "status" && operation !== "open")
+        throw new Error("Borrow this tab with preview_open first.");
+      const input = request.input as Preview.PreviewAutomationOpenInput;
+      if (
+        operation === "open" &&
+        (input.url ||
+          input.reuseExistingTab === false ||
+          (input.profileId !== undefined && input.profileId !== profile.id))
+      )
+        throw new Error("Borrow a Chrome tab by tabId alone.");
+      try {
+        const current = await this.current(selection, stop);
+        if (
+          this.choices.get(tabId) !== selection ||
+          current.tabs.find((row) => row.targetId === tab.targetId)?.url !== tab.url
+        )
           throw new Error("Chrome sharing or this page changed. List shared tabs again.");
-        }
+      } catch (error) {
+        this.choices.delete(tabId);
+        throw error;
+      }
+      if (operation === "status") {
         return {
           available: true,
           visible: false,
@@ -396,77 +572,8 @@ export class ChromeTabs {
           tabs: [{ tabId, url: tab.url, profileId: profile.id }],
         };
       }
-      if (operation !== "open") throw new Error("Borrow this tab with preview_open first.");
-      const input = request.input as Preview.PreviewAutomationOpenInput;
-      if (
-        input.url ||
-        input.reuseExistingTab === false ||
-        (input.profileId !== undefined && input.profileId !== profile.id)
-      )
-        throw new Error("Borrow a Chrome tab by tabId alone.");
       this.choices.delete(tabId);
-      const lifetime = new AbortController();
-      const cancel = () => lifetime.abort();
-      stop.addEventListener("abort", cancel, { once: true });
-      try {
-        const started = Date.now();
-        const downloads: Download[] = [];
-        const lease = await this.borrow(
-          port,
-          profile.id,
-          tab.targetId,
-          selection.grant,
-          input.open !== false,
-          lifetime,
-          (item) => {
-            void recordDownload(item, started, downloads);
-          },
-        );
-        lifetime.signal.throwIfAborted();
-        const id = "chrome:tab:" + NodeCrypto.randomBytes(24).toString("base64url");
-        const loan: Loan = {
-          ...lease,
-          targetId: tab.targetId,
-          profile,
-          owner,
-          downloads,
-          control: new SessionControl(owner),
-          lifetime,
-          idle: setTimeout(cancel, 600000),
-        };
-        loan.idle.unref();
-        lifetime.signal.addEventListener(
-          "abort",
-          () => {
-            this.loans.delete(id);
-            clearTimeout(loan.idle);
-            void loan.control.close();
-          },
-          { once: true },
-        );
-        loan.page.on("dialog", (dialog) => {
-          loan.dialog = dialog;
-        });
-        loan.cdp.on("Page.javascriptDialogClosed", () => {
-          delete loan.dialog;
-        });
-        loan.page.on("framenavigated", (frame) => {
-          if (frame === loan.page.mainFrame()) {
-            Page.invalidateRefs(loan.page);
-            delete loan.dialog;
-            delete loan.chooser;
-          }
-        });
-        this.loans.set(id, loan);
-        return {
-          ...status(id, loan),
-          title: tab.title,
-          accountsNote:
-            "Use this returned tabId for every Chrome action. Release with scient_preview_close. Idle access ends after ten minutes.",
-        };
-      } finally {
-        stop.removeEventListener("abort", cancel);
-      }
+      return this.attach(selection, { targetId: tab.targetId }, input.open !== false, stop);
     }
     const loan = this.loans.get(tabId);
     if (!loan || loan.owner !== owner)
@@ -475,14 +582,23 @@ export class ChromeTabs {
     if (operation === "close") {
       this.loans.delete(tabId);
       void loan.control.close();
-      await loan.release();
+      const cancel = () => loan.lifetime.abort();
+      stop.addEventListener("abort", cancel, { once: true });
+      try {
+        await loan.release(loan.created);
+      } finally {
+        stop.removeEventListener("abort", cancel);
+        cancel();
+      }
       return {};
     }
     // A prompt can block the input queue. The owner must still be able to
     // show the tab, read the prompt and answer it without waiting for input.
     if (operation === "open") {
-      if ((request.input as Preview.PreviewAutomationOpenInput).open !== false)
-        await loan.cdp.send("Page.bringToFront");
+      const input = request.input as Preview.PreviewAutomationOpenInput;
+      if (input.url || (input.profileId !== undefined && input.profileId !== loan.profile.id))
+        throw new Error("Show an existing Chrome tab with tabId alone.");
+      if (input.open !== false) await loan.cdp.send("Page.bringToFront");
       return status(tabId, loan);
     }
     if (operation === "dialog") return act(loan, request, deadline);

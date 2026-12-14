@@ -1,3 +1,6 @@
+export const EXISTING_CHROME_EXTENSION = "scient:accounts:existing-chrome-extension";
+export const PREPARE_CHROME_EXTENSION = "scient:accounts:prepare-chrome-extension";
+export const REVEAL_CHROME_EXTENSION = "scient:accounts:reveal-chrome-extension";
 export const CHROME_PROFILES = "scient:accounts:chrome-profiles";
 export const OPEN_CHROME_SETTINGS = "scient:accounts:open-chrome-settings";
 export const SOURCE_PROFILES = "scient:accounts:source-profiles";

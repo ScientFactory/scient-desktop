@@ -12,16 +12,19 @@ async function connectedProfiles(directories: readonly string[], signal: AbortSi
       if (typeof id !== "string" || !validId.test(id)) return [];
       if (name !== null && (typeof name !== "string" || !name.trim() || name.length > 48))
         return [];
-      return [{ id, name, port }];
+      const profileId = "profileId" in row ? row.profileId : undefined;
+      if (profileId !== undefined && (typeof profileId !== "string" || !validId.test(profileId)))
+        return [];
+      return [{ id, name, port, ...(name && profileId ? { profileId } : {}) }];
     });
   });
 }
 
 export async function chromeProfiles(directories: readonly string[], signal: AbortSignal) {
   const rows = await connectedProfiles(directories, signal);
-  return [...new Map(rows.map(({ id, name }) => [id, { id, name }])).values()].sort((a, b) =>
-    a.id.localeCompare(b.id),
-  );
+  return [
+    ...new Map(rows.map(({ port: _port, ...profile }) => [profile.id, profile])).values(),
+  ].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 // The renderer can only select a current relay-issued handle. Chrome owns the grant.
