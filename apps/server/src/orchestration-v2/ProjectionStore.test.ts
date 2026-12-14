@@ -16245,6 +16245,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.delegatedFrom")),
         );
 
+        // SCIENT-FORK:START — section grouping must also stay index-only.
+        assert.isFalse(
+          bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.sectionId")),
+        );
+        // SCIENT-FORK:END
+
         const awarenessTrace = traceSqlStatements();
         yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(awarenessTrace.tracer));
         const awarenessQuery = awarenessTrace.statements.find((statement) =>

@@ -4,7 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Rebuild 098's active shell index so ProjectionStore.listActiveShellIndex reads
+  // Rebuild 102's active shell index so ProjectionStore.listActiveShellIndex reads
   // $.delegatedFrom.* directly from the index instead of seeking and parsing every payload.
   yield* sql`DROP INDEX IF EXISTS orchestration_v2_projection_threads_active_shell_idx`;
   yield* sql`
@@ -25,6 +25,9 @@ export default Effect.gen(function* () {
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.pinnedAt') END,
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.pinOrderKey') END,
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END,
+      -- SCIENT-FORK:START keep section grouping covered by the active shell index.
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.sectionId') END,
+      -- SCIENT-FORK:END
       CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END
     )
     WHERE deleted_at IS NULL AND archived_at IS NULL
