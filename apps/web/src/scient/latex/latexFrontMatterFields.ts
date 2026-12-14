@@ -55,6 +55,8 @@ const CLASSES: Readonly<Record<string, ClassFields>> = {
   svjour3: { titleBlock: "subtitle institute email", ownPlace: "keywords" },
   "sn-jnl": { titleBlock: "affil email", ownPlace: "keywords" },
   IEEEtran: { titleBlock: "", keywordEnvironments: "IEEEkeywords" },
+  // beamer.cls's \maketitle prints its title page (beamerbasetitle.sty).
+  beamer: { titleBlock: "subtitle institute titlegraphic" },
 };
 
 const words = (text = "") => new Set(text.split(" ").filter(Boolean));

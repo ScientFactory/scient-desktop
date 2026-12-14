@@ -56,6 +56,7 @@ const AFFILIATION: Record<string, string | undefined> = {
   acmart: "affiliation",
   llncs: "institute",
   "sn-jnl": "affil",
+  beamer: "institute",
 };
 const CLASSES = [
   "article",
@@ -66,6 +67,7 @@ const CLASSES = [
   "acmart",
   "llncs",
   "sn-jnl",
+  "beamer",
   "scrartcl",
 ];
 const FORMS = ["single", "repeated", "empty", "preamble and body equal"] as const;
@@ -193,6 +195,26 @@ describe("the title block's entries", () => {
     expect(author!.pieces).toEqual([{ text: "Bob", editable: true }]);
     expect(type(source, projection, "author", "BobX", 0)?.source).toBe(
       source.replace("{Bob}", "{BobX}"),
+    );
+  });
+
+  it("draws Beamer's subtitle, institute and title graphic with a standalone \\maketitle", () => {
+    const source = document(
+      "beamer",
+      "\\title{T}\n\\subtitle{Sub}\n\\author{Ann}\n\\institute{University}\n\\titlegraphic{Logo}\n\\subject{Physics}\n",
+      "\\maketitle\nBody.",
+    );
+    const projection = projectLatexVisualDocument(source);
+    // `\subject` is the PDF's metadata and prints nowhere.
+    expect(shown(projection)).toEqual([
+      "title:T",
+      "subtitle:Sub",
+      "author:Ann",
+      "institute:University",
+      "titlegraphic:Logo",
+    ]);
+    expect(type(source, projection, "institute", "College", 0)?.source).toBe(
+      source.replace("{University}", "{College}"),
     );
   });
 

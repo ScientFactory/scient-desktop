@@ -6,7 +6,7 @@ export function latexDocumentCommand(source: string, from = 0) {
   const generated = latexGeneratedListCommand(source, from);
   if (generated) return generated;
   const match =
-    /^\\(?:(author)\*|(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|curraddr|urladdr|dedicatory|subjclass|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle)(?![A-Za-z@*]))/u.exec(
+    /^\\(?:(author)\*|(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|curraddr|urladdr|dedicatory|subjclass|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle|titlegraphic|subject)(?![A-Za-z@*]))/u.exec(
       source.slice(from),
     );
   if (!match) return null;
@@ -85,6 +85,9 @@ function latexGeneratedListCommand(source: string, from: number) {
 const AUTHOR_BLOCK_OPTIONS = new Set([
   "title",
   "author",
+  // Beamer's short forms: `\subtitle[…]{…}`, `\date[…]{…}`.
+  "subtitle",
+  "date",
   "affil",
   "institute",
   "email",
@@ -184,6 +187,7 @@ const TITLE_BLOCK_COMMANDS = new Set([
   "urladdr",
   "dedicatory",
   "subjclass",
+  "titlegraphic",
 ]);
 
 /** Declarations read as front-matter fields: title-block lines, keywords and CCS concepts. */
@@ -210,6 +214,8 @@ export const LATEX_RUNNING_FRONT_MATTER = new Set([
   "shorttitle",
   "received",
   "CCSXML",
+  // Beamer's `\subject` is the PDF's metadata: it prints nowhere.
+  "subject",
 ]);
 
 export function latexCounterLabel(value: number, style: string): string {
