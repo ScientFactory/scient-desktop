@@ -151,6 +151,7 @@ Middle words.
     for (const load of [
       "\\input{style.sty}",
       "\\input{layout.cls}",
+      "\\IfFileExists{styles/base.sty}{\\input{styles/base.sty}}{\\input{base.sty}}",
       "\\newcommand*{\\styles}{../../shared}\n\\input{\\styles/base.sty}",
     ]) {
       const source = document("Some words here.", load + "\n");
@@ -179,6 +180,9 @@ Middle words.
       "\\newcommand{\\dir}{\\input{more}}\\input{\\dir/base.sty}",
       "\\def\\readit{\\input{base.sty}}",
       "\\input{base.sty.tex}",
+      "\\IfFileExists{styles/base.sty}{\\input{styles/base.sty}}{\\input{fallback.tex}}",
+      "\\def\\readit{\\IfFileExists{base.sty}{\\input{base.sty}}{}}",
+      "\\renewcommand{\\IfFileExists}[3]{}\\IfFileExists{base.sty}{\\input{base.sty}}{}",
       "\\include{base.sty}",
     ])
       expect(kinds(document("Words.", preamble + "\n")), preamble).toEqual(["latexRawBlock"]);

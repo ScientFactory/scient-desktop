@@ -669,6 +669,32 @@ const SYNTAX_CHANGE =
 const UNREAD_INPUT =
   /\\(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)(?![A-Za-z@])/gu;
 
+function targets(site: Site, name: string): boolean {
+  return site.target && "pattern" in site.target
+    ? site.target.pattern.test(name)
+    : definedNames(site).includes(name);
+}
+
+/** Direct inputs in a file test. Check each path independently, whichever file exists. */
+function fileTestInputs(reading: Reading): Map<number, number> {
+  const [preamble] = reading.segments;
+  const inputs = new Map<number, number>();
+  if (
+    !preamble.includes("\\IfFileExists") ||
+    reading.sites.some((site) => targets(site, "IfFileExists"))
+  )
+    return inputs;
+  for (const test of preamble.matchAll(/\\IfFileExists\s*\{[^{}]*\}/gu)) {
+    const yes = latexSourceArgument(preamble, test.index + test[0].length);
+    const no = yes && latexSourceArgument(preamble, yes.end);
+    if (!yes || !no) continue;
+    for (const branch of [yes, no])
+      if (/^\s*\\input\s*\{[^{}]*\}\s*$/u.test(branch.value))
+        inputs.set(branch.from + branch.value.indexOf("\\input"), test.index);
+  }
+  return inputs;
+}
+
 /**
  * A package or class read directly in the preamble is subject to the same boundary as
  * `\usepackage` or `\documentclass`. Accept a directory macro only when the text proves
@@ -679,14 +705,10 @@ function packageInput(reading: Reading, at: number): boolean {
   const path = /^\\input\s*\{\s*(?:\\([A-Za-z]+)\/)?[A-Za-z0-9_./-]+\.(?:sty|cls)\s*\}/u.exec(
     preamble.slice(at),
   );
-  if (!path) return false;
+  if (!path || reading.sites.some((site) => targets(site, "input"))) return false;
   const directory = path[1];
   if (!directory) return true;
-  const writes = reading.sites.filter((site) =>
-    site.target && "pattern" in site.target
-      ? site.target.pattern.test(directory)
-      : definedNames(site).includes(directory),
-  );
+  const writes = reading.sites.filter((site) => targets(site, directory));
   const first = writes[0];
   if (
     writes.length !== 1 ||
@@ -767,17 +789,18 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
         .filter((site) => !CREATING.test(site.form))
         .map((site) => ({ at: site.at, local: false })),
     ];
+    const tests = segment === 0 && effects.length ? fileTestInputs(reading) : null;
     const places = placesOf(
       reading,
       segment,
-      effects.map((effect) => effect.at),
+      effects.map((effect) => tests?.get(effect.at) ?? effect.at),
     );
     for (const effect of effects) {
       const holder = holderOf(segment, effect.at);
       if (holder) carry(holder);
       else if (
         segment === 0 &&
-        places.get(effect.at) === "standing" &&
+        places.get(tests?.get(effect.at) ?? effect.at) === "standing" &&
         packageInput(reading, effect.at)
       )
         continue;
