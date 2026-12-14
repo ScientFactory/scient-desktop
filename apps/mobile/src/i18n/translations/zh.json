@@ -9975,5 +9975,25 @@
   "86542df2932ed704": "滑到底会触发第一个按钮。点按“稍后处理”可选择时间。",
   "a244ed9424fae977": "重置滑动操作",
   "2e7e31ce49484ffa": ["打开会话。向左滑动可显示以下操作：", ["actions"], "。"],
-  "21b356f469c39669": "未读"
+  "21b356f469c39669": "未读",
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ]
 }

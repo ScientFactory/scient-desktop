@@ -18,6 +18,7 @@ import {
 } from "../provider/omp/OmpCaptureReplay.testFixtures.ts";
 import { makeOmpRedaction, type OmpRpcProcess } from "../provider/omp/OmpRpcProcess.ts";
 import { ompTarget } from "../provider/omp/OmpTarget.ts";
+import { scientAgentTarget } from "../provider/scient/ScientAgentTarget.ts";
 
 const toJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -167,6 +168,58 @@ describe("Oh My Pi text generation", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
+
+it.effect(
+  "preserves plain multiline openings and continuations from the chosen Scient Agent model",
+  () =>
+    Effect.gen(function* () {
+      const selection = createModelSelection(
+        ProviderInstanceId.make("scient-work"),
+        "anthropic/podcast-writer",
+      );
+      for (const [prompt, reply] of [
+        [
+          "Write TITLE and PLAN lines, then the opening.",
+          "TITLE: Field Notes\nPLAN: 1. Methods | 2. Findings\n\nHost 1: Welcome.",
+        ],
+        ["Write only the continuation.", "Host 2: Here are the results.\n\nHost 1: Let’s compare."],
+      ] as const) {
+        const requests: string[] = [];
+        const models: Array<readonly [string, string]> = [];
+        const process: OmpRpcProcess = {
+          ...makeClient([
+            {
+              _tag: "Event",
+              event: { type: "message_end", message: { role: "assistant", content: reply } },
+            },
+            { _tag: "Event", event: { type: "agent_end", isTerminal: true, messages: [] } },
+          ]),
+          setModel: (provider, model) =>
+            Effect.sync(() => {
+              models.push([provider, model]);
+              return response("set_model");
+            }),
+          prompt: ({ message }) =>
+            Effect.sync(() => {
+              requests.push(message);
+              return response("prompt", { agentInvoked: true });
+            }),
+        };
+        const service = yield* makeOmpTextGeneration(scientAgentTarget, settings, {}, () =>
+          Effect.succeed(process),
+        );
+        expect(
+          yield* service.generatePodcastText({
+            cwd: ".",
+            prompt,
+            modelSelection: selection,
+          }),
+        ).toEqual({ reply });
+        expect(requests).toEqual([prompt]);
+        expect(models).toEqual([["anthropic", "podcast-writer"]]);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 type Frame = Record<string, unknown>;
 

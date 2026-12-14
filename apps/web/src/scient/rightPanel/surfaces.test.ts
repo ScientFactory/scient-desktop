@@ -7,6 +7,8 @@ import {
   scientEnvironmentFileSurface,
   scientGeneratedPdfSurface,
   scientOverleafReviewSurface,
+  scientRecordingsSurface,
+  scientSourcesSurface,
   scientRightPanelSurfaceTitle,
   scientSkillSurface,
   scientSourcePdfSurface,
@@ -54,6 +56,41 @@ describe("Scient right-panel surfaces", () => {
     pageCount: 1,
   });
   if (generatedPdf._tag !== "generated-pdf") throw new Error("expected generated PDF fixture");
+
+  it("restores a Recordings tab with its project filter", () => {
+    const surface = scientRecordingsSurface("course-project");
+    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
+    expect(normalizeScientRightPanelSurface({ ...surface, projectId: "" })).toBeNull();
+  });
+
+  it("restores the Sessions tab for every project", () => {
+    const surface = scientRecordingsSurface();
+    expect(surface).toEqual({ id: "scient:recordings", kind: "scient", module: "recordings" });
+    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
+    expect(normalizeScientRightPanelSurface({ ...surface, projectId: 7 })).toBeNull();
+  });
+
+  it("builds stable Sources and source-PDF descriptors", () => {
+    expect(scientSourcesSurface()).toEqual({
+      id: "scient:sources",
+      kind: "scient",
+      module: "sources",
+    });
+    expect(
+      scientSourcePdfSurface({
+        sourceId: "source 1",
+        attachmentId: "pdf 1",
+        fileName: "Paper.pdf",
+      }),
+    ).toEqual({
+      id: "scient:source-pdf:source%201:pdf%201",
+      kind: "scient",
+      module: "source-pdf",
+      sourceId: "source 1",
+      attachmentId: "pdf 1",
+      fileName: "Paper.pdf",
+    });
+  });
 
   it("keeps one stable Compute surface per project root", () => {
     expect(scientComputeSurface({ cwd: "/research/Study 1" })).toEqual({
