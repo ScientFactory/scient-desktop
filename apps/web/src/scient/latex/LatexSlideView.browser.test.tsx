@@ -639,6 +639,29 @@ it("types over a selection across a wrapper's right edge where Backspace leaves 
   }
 });
 
+// A word deletion or a cut that empties a wrapper leaves its piece as Backspace does.
+it.each(["burst", "saves"] as const)(
+  "keeps a wrapper a word deletion or a cut emptied (%s)",
+  async (speed) => {
+    for (const wrapper of ["\\colorbox{red}", "\\only<+->"])
+      for (const [name, keys] of [
+        ["word", "{Alt>}{Backspace}{/Alt}"],
+        ["cut", "{ControlOrMeta>}x{/ControlOrMeta}"],
+      ] as const) {
+        await using _fixture = _createFixture();
+        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+        const input = overlayDeck(`A ${wrapper}{AX} tail`);
+        const editor = await mount(_fixture, input);
+        const word = textRange(editor, "AX");
+        await select(editor, name === "word" ? word.to : word);
+        await pressKeys(editor, [keys, "Z"], speed);
+        await expect
+          .poll(() => source, { message: wrapper + name })
+          .toBe(input.replace("{AX}", "{Z}"));
+      }
+  },
+);
+
 // An empty wrapper in the source prints or counts: it opens as a locked piece showing its
 // source, writes back unchanged, and is selected and removed like every locked piece.
 it("shows an empty wrapper as a piece and removes it like one", async () => {
