@@ -26,7 +26,7 @@ export function LatexLinkAddress(props: {
 function LinkAddressDraft(props: { value: string; onChange: (value: string) => void }) {
   const gt = useGT();
   const [draft, setDraft] = useState(props.value);
-  const valid = latexLinkAddress(draft) === draft;
+  const valid = latexLinkAddress(draft, true) === draft;
   return (
     <LatexContextMenuForm label={gt`Link address`} width="content">
       <Input

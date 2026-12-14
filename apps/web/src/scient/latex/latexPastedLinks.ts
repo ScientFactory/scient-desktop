@@ -17,8 +17,8 @@ function wordsOf(node: Node): string {
 }
 
 /**
- * A pasted link as Insert › Link writes it, the spaces at its ends outside it, when its address
- * passes `latexLinkAddress`; else (`node` null) its words alone. A link without words is named by
+ * A pasted link as Insert › Link writes it, the spaces at its ends outside it, when its address,
+ * made absolute, passes `latexLinkAddress`; else (`node` null) its words alone. A link without words is named by
  * its label, title or address. Null for an element that is no link.
  */
 export function latexPastedLink(link: Element): {
@@ -30,12 +30,20 @@ export function latexPastedLink(link: Element): {
 } | null {
   const href = link.tagName === "A" ? (link.getAttribute("href")?.trim() ?? "") : "";
   if (!href) return null;
-  // An absolute address reads the same without line breaks and with spaces and braces encoded.
+  // A relative address points nowhere from a LaTeX file: it is made absolute against the page
+  // the clipboard names, or the link keeps its words.
   const absolute = /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(href);
-  const address = latexLinkAddress(
-    absolute ? href.replace(/[\t\n\r]/gu, "").replace(/[ {}]/gu, encodeURIComponent) : href,
-    true,
-  );
+  const page = link.ownerDocument.querySelector("base[href]")?.getAttribute("href") ?? "";
+  const resolved = absolute
+    ? href
+    : !href.startsWith("#") && /^https?:\/\//iu.test(page) && URL.canParse(href, page)
+      ? new URL(href, page).href
+      : null;
+  // An absolute address reads the same without line breaks and with spaces and braces encoded.
+  const address =
+    resolved === null
+      ? null
+      : latexLinkAddress(resolved.replace(/[\t\n\r]/gu, "").replace(/[ {}]/gu, encodeURIComponent));
   const words = [...link.childNodes].map(wordsOf).join("");
   const shown = words.replace(/\s+/gu, " ").trim();
   const named = [

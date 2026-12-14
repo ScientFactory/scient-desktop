@@ -125,6 +125,20 @@ describe("a link over formatted text keeps the formatting", () => {
   });
 });
 
+describe("an address typed in Insert › Link", () => {
+  it.each(["notes.html", "../pub.pdf#figure"])("%s is written as typed", async (address) => {
+    await using stack = new AsyncDisposableStack();
+    const preamble = "\\usepackage{hyperref}\n";
+    const { editor } = await mount(stack, doc("Visit now.", preamble));
+    caretAfter(editor, "Visit ");
+    await link(address, "Notes");
+    const written = address.replace("#", "\\#");
+    await vi.waitFor(() =>
+      expect(latest).toBe(doc(`Visit \\href{${written}}{Notes}now.`, preamble)),
+    );
+  });
+});
+
 describe("an address with a fragment or a percent escape", () => {
   it.each(["https://example.org/a#page", "https://example.org/a%20b"])(
     "%s is written as \\url where url is loaded, with no package added",

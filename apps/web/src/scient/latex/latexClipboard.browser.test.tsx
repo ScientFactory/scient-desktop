@@ -909,7 +909,7 @@ it("keeps a pasted table's grid and links, and its neighbours' words apart, or w
   ]);
   // A quoted cell left open in spreadsheet text is refused, not turned into paragraphs.
   expect(await pasted("Alpha.", 'Site\tCount\n"New\tYork\t42\nBoston\t23')).toBeNull();
-  // A linked image keeps its alt text and address; a relative address is kept as written.
+  // A linked image keeps its alt text and address; a relative address, its words alone.
   expect(
     await pasted(
       "Alpha.",
@@ -921,7 +921,7 @@ it("keeps a pasted table's grid and links, and its neighbours' words apart, or w
     "Alpha.",
     {
       rows: [
-        [String.raw`\href{https://x.org}{missing}`, String.raw`\href{notes.html}{Notes}`],
+        [String.raw`\href{https://x.org}{missing}`, "Notes"],
         ["A", "B"],
       ],
       caption: "",
@@ -976,8 +976,14 @@ it.each([
   ],
   ['<a href="javascript:alert(1)">Run</a>', "Alpha.Run"],
   ['<a href="#top">Top</a>', "Alpha.Top"],
+  // A relative address is made absolute against the page the clipboard names, or kept as words.
   ['<a href="docs/notes_{draft}.html">Notes</a>', "Alpha.Notes"],
-  ['<a href="notes.html">Notes</a>', String.raw`Alpha.\href{notes.html}{Notes}`],
+  ['<a href="notes.html">Notes</a>', "Alpha.Notes"],
+  [
+    '<base href="https://x.org/docs/page.html"><a href="../pub.pdf#figure">Report</a>',
+    String.raw`Alpha.\href{https://x.org/pub.pdf\#figure}{Report}`,
+  ],
+  ['<base href="https://x.org/docs/"><a href="#top">Top</a>', "Alpha.Top"],
 ])("pastes the link %s as %s", async (html, saved) => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

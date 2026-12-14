@@ -20,7 +20,7 @@ export function LatexLinkDialog(props: {
   const [, addressRef] = useFocusOnOpen<HTMLInputElement>(props.open);
   const [text, setText] = useState(props.text);
   const [url, setUrl] = useState("");
-  const valid = latexLinkAddress(url) !== null;
+  const valid = latexLinkAddress(url, true) !== null;
   return (
     <Popover
       modal={false}
@@ -50,6 +50,7 @@ export function LatexLinkDialog(props: {
           </PopoverTitle>
           <form
             className="grid gap-2"
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               if (valid) props.onInsert(text || url.trim(), url.trim());
