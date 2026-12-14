@@ -45,6 +45,8 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+// SCIENT-FORK: automatic update idle detector.
+import { ElectronPowerMonitor } from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
@@ -270,6 +272,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.die("Unexpected HTTP request in bootstrap fixture")),
       ),
+      // SCIENT-FORK: automatic update idle detector.
+      Layer.mock(ElectronPowerMonitor, {}),
       Layer.mock(ElectronWindow.ElectronWindow, {}),
       Layer.mock(ElectronMenu.ElectronMenu, {}),
       Layer.mock(ElectronTheme.ElectronTheme, {}),

@@ -50,6 +50,8 @@ import { AboutVersionTitle as CopyableVersionTitle } from "./AboutVersionTitle";
 // SCIENT-FORK:END
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+// SCIENT-FORK: local automatic installation.
+import { AutomaticUpdatesSetting } from "../../scient/desktopUpdate/AutomaticUpdatesSetting";
 // SCIENT-FORK: Scient keeps running in the background.
 import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
@@ -322,10 +324,12 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
+  // SCIENT-FORK:START — describe the immediate restart.
   const actionLabel: Record<string, string> = {
     download: gt`Download`,
     install: gt`Restart to update`,
   };
+  // SCIENT-FORK:END
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -357,8 +361,17 @@ function AboutVersionSection() {
     </>
   ) : updateState?.enabled === false && disabledReason === null ? (
     messages(manualUpdateGuidance)
+  ) : action === "install" && updateState?.status === "downloaded" ? ( // SCIENT-FORK:START — distinguish a ready download from an offer.
+    <>
+      {messages(msg("Update ready to install"))}
+      {offeredVersion && (
+        <>
+          {" "}
+          · <bdi>{offeredVersion}</bdi>
+        </>
+      )}
+    </>
   ) : action === "download" || action === "install" ? (
-    // SCIENT-FORK:START
     offeredVersion ? (
       gt`Version ${{ version: offeredVersion }} is available.`
     ) : (
@@ -2621,6 +2634,9 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        {/* SCIENT-FORK:START — local automatic installation. */}
+        {isElectron && <AutomaticUpdatesSetting />}
+        {/* SCIENT-FORK:END */}
         <MobileAppSettingsRow />
         {/* SCIENT-FORK:START — opens the version list of the What's new window. */}
         <SettingsRow

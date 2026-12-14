@@ -10,7 +10,20 @@ Packaged Scient releases check their selected update track shortly after
 startup, every hour while the app is open, and shortly after the computer wakes
 from sleep. When a release is available, Scient
 downloads it in the background; the update control stays quiet meanwhile, and
-its tooltip shows the download. Installing is your choice:
+its tooltip shows the download.
+
+**Automatically install updates** is on by default in **Settings → About**.
+When an update is ready and work can be saved, quitting Scient installs it
+and leaves the app closed. Closing a window while Scient keeps running in
+the background is different from choosing **Quit**.
+
+Scient can also restart after 30 minutes without activity on your computer.
+Move the pointer or press a key during the 30-second notice to postpone it.
+Scient waits if it detects running or queued work, an active remote session
+or a recent WhatsApp conversation, or if it cannot check the local server.
+
+Turn the setting off to keep background downloads and choose when to install.
+You can always restart manually:
 
 1. When the download is ready, the update control shows **Update**. Its tooltip
    says **Restart and update to** that version.
@@ -47,10 +60,8 @@ Without the icon rail, on a narrow sidebar, **Import conversation** and
 control or the update circle is showing. Widening the sidebar brings their
 icons back into the footer row.
 
-Scient installs an update only after you choose **Restart now** or
-**Restart to update**, or run an update of everything that includes this app (below).
-Quitting Scient before that consent does not install a downloaded archive.
-Restarting interrupts running agent turns and terminal commands, so let them finish first.
+Choosing **Restart now** or **Restart to update** can interrupt running agent
+turns and terminal commands, so let them finish first.
 Threads, settings, and project files remain in their existing locations.
 
 On macOS, choosing **Restart now** first saves open workspaces and prepares the
@@ -72,9 +83,9 @@ A terminal native verification failure requires downloading
 the archive again, then choosing **Restart now** again.
 A preparation wait ends after five minutes; retrying waits for that same
 authorized update rather than starting a competing native operation. On macOS,
-native preparation itself arms installation on quit: after you have authorized
-it, quitting normally can apply that update even if automatic restart did not
-finish. Changing tracks or replacing an already-authorized native update waits
+native preparation arms installation on quit. Once preparation starts,
+quitting can apply that update even if you postpone the restart or turn off
+automatic installation afterwards. Changing tracks or replacing an already-authorized native update waits
 until that operation ends or you restart Scient.
 
 If the app restarts on its old version, Scient tells you the update did not

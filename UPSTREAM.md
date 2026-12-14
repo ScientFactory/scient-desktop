@@ -248,14 +248,17 @@ call live in `apps/web/src/scient/desktopUpdate/updateReadyNotice.tsx`; callers 
 `SCIENT-FORK` markers. Upstream's `showDesktopUpdateDownloadedToast` and
 `getDesktopUpdateInstallConfirmationMessage` stay in place but unused by these
 callers; do not reintroduce the confirmation during alignment. A managed policy's feed stays the
-update source on every channel. Install-on-quit and early native (Squirrel.Mac) preparation stay
-off. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+update source on every channel. Keep electron-updater's own install-on-quit off.
+Scient owns automatic installs in `apps/desktop/src/scient/automaticUpdates`. The per-machine
+preference defaults on. After the quit guard or a 30-minute idle period and cancellable
+notice, require a fresh backend preflight and use the same version-bound save barriers.
+Quit must stay closed. Only idle and requested restarts ask the installer to reopen. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.
-Keep native preparation behind explicit consent unless a qualified native adapter separates
-staging from commit. Outer `update-downloaded` proves only the archive download.
-After explicit consent, `MacUpdatePreparation.ts` uses Electron's public updater API and
+Only begin native preparation after a manual request or an eligible automatic
+install has saved work and rechecked the preference and activity. Outer `update-downloaded` proves only the archive download.
+After authorization, `MacUpdatePreparation.ts` uses Electron's public updater API and
 matches native `update-downloaded.updateURL` to the exact random loopback ZIP URL emitted
 by the pinned electron-updater patch (`nativeUpdateUrl`). Never replace this receipt with
 MacUpdater's unversioned `squirrelDownloadedUpdate` boolean. Preparation waits five minutes;

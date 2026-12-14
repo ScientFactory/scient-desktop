@@ -1,5 +1,10 @@
 // SCIENT-OWNED: Quit asks first when it would stop this computer's running jobs.
-import { COMPUTE_ACTIVE_WORK_PATH, ComputeActiveWork } from "@t3tools/contracts";
+import {
+  AUTOMATIC_UPDATE_PATH,
+  AutomaticUpdateReadiness,
+  COMPUTE_ACTIVE_WORK_PATH,
+  ComputeActiveWork,
+} from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -24,16 +29,15 @@ class RunningWorkStatusError extends Schema.TaggedError<RunningWorkStatusError>(
 ) {}
 
 /** The primary's count, with one fresh session when the cached one has expired. */
-const readPrimaryCount = Effect.fn("scient.quitGuard.readPrimaryCount")(function* (
+const readPrimary = Effect.fn("scient.quitGuard.readPrimary")(function* (
   httpBaseUrl: URL,
+  path: string,
 ) {
   const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
   const http = yield* HttpClient.HttpClient;
   const request = (token: string) =>
     http.execute(
-      HttpClientRequest.get(new URL(COMPUTE_ACTIVE_WORK_PATH, httpBaseUrl)).pipe(
-        HttpClientRequest.bearerToken(token),
-      ),
+      HttpClientRequest.get(new URL(path, httpBaseUrl)).pipe(HttpClientRequest.bearerToken(token)),
     );
   let response = yield* request(yield* auth.getBearerToken);
   if (response.status === 401) {
@@ -43,7 +47,39 @@ const readPrimaryCount = Effect.fn("scient.quitGuard.readPrimaryCount")(function
   if (response.status < 200 || response.status >= 300) {
     return yield* new RunningWorkStatusError({ status: response.status });
   }
-  return (yield* HttpClientResponse.schemaBodyJson(ComputeActiveWork)(response)).count;
+  return response;
+});
+
+const readPrimaryCount = Effect.fn("scient.quitGuard.readPrimaryCount")(function* (url: URL) {
+  return (yield* HttpClientResponse.schemaBodyJson(ComputeActiveWork)(
+    yield* readPrimary(url, COMPUTE_ACTIVE_WORK_PATH),
+  )).count;
+});
+
+/** A second backend has no desktop bearer token. Never infer idle from missing data. */
+export const makeRestartCheck = Effect.gen(function* () {
+  const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const context = yield* Effect.context<
+    DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth | HttpClient.HttpClient
+  >();
+  return Effect.gen(function* () {
+    const instances = yield* pool.list;
+    const primary = instances.find((entry) => entry.id === PRIMARY_INSTANCE_ID);
+    if (!primary || !(yield* primary.snapshot).ready) return false;
+    for (const entry of instances) {
+      if (entry === primary) continue;
+      const status = yield* entry.snapshot;
+      if (status.ready || status.desiredRunning) return false;
+    }
+    const config = yield* primary.currentConfig;
+    if (Option.isNone(config)) return false;
+    const response = yield* readPrimary(config.value.httpBaseUrl, AUTOMATIC_UPDATE_PATH);
+    return (yield* HttpClientResponse.schemaBodyJson(AutomaticUpdateReadiness)(response)).safe;
+  }).pipe(
+    Effect.provide(context),
+    Effect.timeout(READ_DEADLINE),
+    Effect.catchCause(() => Effect.succeed(false)),
+  );
 });
 
 /**
