@@ -59,6 +59,9 @@ confirmation paths; they can prevent an immediate flush.
 - A clean document adopts a change from elsewhere. With unsaved local edits,
   changes merge if they can. Otherwise the person's text is saved, the other
   version goes to history, and a small line offers **Use the other version**.
+  `flushNow({ stopOnConflict: true })` is the exception for a caller that must not
+  overwrite, such as LaTeX build preparation: that flush ends unsaved on the
+  conflict, then the session goes on as above.
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
   counts as keeping it. This restored-draft choice is distinct from the

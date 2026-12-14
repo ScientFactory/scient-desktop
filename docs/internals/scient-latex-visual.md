@@ -129,41 +129,49 @@ Paths resolve as TeX resolves them inside the project folder:
 `include` names, so every `include` is followed.
 
 An include is followed only when its file is proved by plain reading: a literal
-path, a lookup the assembler knows exactly, no search path it does not apply, no
-group, condition or loop around it, and exactly one existing candidate. Every
-candidate must be known (read, `absent` or `unreadable`) before that is decided;
-unknown ones are asked for and the include waits. Nothing about TeX's macros is
-modelled: a path with a macro in it stays in place.
+path, a lookup the assembler knows exactly, no group, condition or loop around it,
+and exactly one existing candidate. The literal file decides; a search path is not
+applied and no file of another name stands in for it. Every candidate must be known
+(read, `absent` or `unreadable`) before that is decided; unknown ones are asked for
+and the include waits. Nothing about TeX's macros is modelled: a path with a macro
+in it stays in place.
 
 A bare `\input name` goes to TeX's primitive, which searches only where TeX runs.
 Inside an import or a subfile's second directory LaTeX's `\input` would search
 more, so there the bare form stays in place.
 
 `assembleLatexProject` in `latexProjectContext.ts` decides once per project
-whether includes are followed at all. The project is plain when every local
-package and class it loads (nested loads included) was read, and nothing in them,
-the root preamble or the files read on the way sets `changesIncludes`:
-`\input@path` anywhere, an include command defined, let or patched (`\patchcmd`,
-`\pretocmd`, `\NewCommandCopy` and similar), a hook on file loading, or a load
-whose name is a macro. In the document's own files a `\fi`, `\else` or `\or` with
-nothing open counts too; a package's own unbalanced conditions do not. For a
-subfile opened on its own, the main document's preamble and packages are checked the
-same way. A project that is not plain is assembled again with `locked`, which keeps
-every include in place. Until every local package is read (`context.missing` is
-empty) the project is assembled `locked` too, so nothing is followed or owned on a
-guess. Packages installed with TeX are outside the check.
+whether includes are followed at all. The project is plain when no TeX-family file
+of the workspace changes an include command and no file read closes a condition
+Visual did not see open. The first fact is `includeCommands` on the root
+resolution: the server index runs `latexRedefinesIncludes` from
+`@scientfactory/scient-document/latex` over every `.tex`, `.sty`, `.cls`, `.def`,
+`.cfg` and `.clo` file it reads, and answers `unknown` when a file was unreadable,
+symlinked or past its bounds. The client runs the same scan over the text it
+holds, drafts included. The scan masks comments only and reads anywhere in a file,
+so it says too much on purpose: an include command defined, let to something else,
+patched (`\patchcmd`, `\pretocmd`, `\robustify` and similar) or hooked, or any hook
+on file loading. `\let\oldinput\input` alone saves the command and changes
+nothing. Without the fact (a direct call) the files given are the whole project and
+a truncated one counts as a change. A `\fi`, `\else` or `\or` with nothing open in
+the document's own files, or a `\let` to one of them, sets `changesIncludes`; for a
+subfile opened on its own, so does a main document that cannot be read, is
+truncated or unsettled. A project that is not plain is assembled again with
+`locked`, which keeps every include in place, and the requests of the plain reading
+are kept, so the answer stays the same once they arrive. Packages installed with
+TeX are outside the check.
 
-Files a local package reads itself are collected in `packageInputs`
-(`PACKAGE_INPUT` in `latexProjectContext.ts`) and checked the same way, at any
-depth. A literal name that resolves to no project file is outside the project. A
-name built at run time keeps its literal pieces in `builtPackageInputs`, a bare
-extension dropped, so `\jobname.pyg` names nothing. An include whose file a package
-reads, or whose path contains those pieces in order, stays in place (option
-`held`): it has two owners.
+Local packages are read only for their declarations: a package still pending, or one
+that cannot be read, never holds an include back or blocks preparation. Text a
+package reads itself is not followed, owned or saved; an include whose file a
+package also reads opens as the document's own. Preparation counts an include
+command in a package's own text as `incomplete`.
 
-Conditions are read by `latexOpensConditional` in `latexDocumentOwnCommands.ts`
-and `latexLoopEnd` in `latexSourceSyntax.ts`, shared by the assembler, the package
-filter, the exam settings scan and environment declarations. Every `\if…` name but
+Conditions are read by `latexOpensConditional` in
+`packages/scient-document/src/latex.ts` and `latexLoopEnd` in `latexSourceSyntax.ts`,
+shared by the assembler, the package filter, the exam settings scan and environment
+declarations; the server index uses the first too. A name or brace after a comment
+is read past it. Every `\if…` name but
 `\iff` opens a condition, except a documented argument test of ifthen, etoolbox or
 xifthen (`\ifthenelse`, `\ifdef`, `\ifbool`, …; the list is `ARGUMENT_TESTS`)
 followed by a brace group: it reads its branches as arguments and no `\fi` closes
@@ -172,7 +180,7 @@ or lets is a condition again; a local package doing so leaves a `\newif` or
 `\let` of the name in the setup, so readers of the setup see it. A literal `\iffalse` branch is
 skipped and a literal `\iftrue` branch read; any other condition leaves its
 includes in place. The file of an include kept in place (a group, a box, an
-argument, a condition, several candidates, a package's file) is assembled on its
+argument, a condition, several candidates) is assembled on its
 own for the check (`settle`), never shown: if it sets `changesIncludes` the project
 is not plain; if it cannot be read, is `unsettled` (reads text Visual does not
 follow, or ends the document) or has errors, every later include stays in place.
@@ -263,7 +271,9 @@ document reads has unsaved work outside that set.
 The client assembler is bounded rather than a TeX evaluator. In particular, its
 `filecontents` opacity has known gaps.
 The server dependency index uses a separate reader, so its more conservative
-interpretation does not repair client preparation or projection.
+interpretation does not repair client preparation or projection. It shares two
+decisions with the client: which `\if…` opens a condition (`latexOpensConditional`)
+and whether a file changes an include command (`latexRedefinesIncludes`).
 
 An edit request carries a `LatexEditorSourceSnapshot` and explicit patches in
 original source coordinates. `source` is the projected document's exact input;
@@ -2013,10 +2023,14 @@ stops preparation before anything is written. Only proved files are saved: those
 whose text the assembly shows, project packages and classes, and a subfile's main
 document. A dirty file the document reads without proving it, such as an include
 kept in place with more than one candidate, blocks preparation before any write.
-Disk is read again before and after the saves: every file must still be at its
-revision and every path looked for must still be missing, or the attempt starts
-over. A conflict, failed save, unfinished field or unsaved generic include blocks
-preparation. Unresolved includes also make
+Preparation is not an automatic save. Every file it reads keeps the revision it was
+first read at; immediately before the first write disk is read again, and every
+file must still be at that revision and every path looked for still missing. If one
+moved, preparation stops as not prepared: it never assembles again with the newer
+text and never writes an edit computed from older bytes. Its flushes pass
+`stopOnConflict`, so a save that meets a change on disk ends unsaved instead of
+keeping the local text over it. After the saves disk is read once more. A conflict,
+failed save, unfinished field or unsaved generic include blocks preparation. Unresolved includes also make
 independently pending workspace input relevant because the dependency set cannot
 be proven complete. Explicit linked bibliography setup remains an incomplete
 ownership boundary: pending/attention-needed bibliography sessions block rather
