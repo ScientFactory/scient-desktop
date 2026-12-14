@@ -721,3 +721,28 @@ it("draws exam labels and withheld numbers inside a question, not enumerate leve
   expect((await drawn(editor, "Two")).marker).toBe('""');
   expect((await drawn(editor, "Three")).marker).toMatch(/upper-alpha/u);
 });
+
+const ARTICLE_COUNTERS = ["enumi", "enumii", "enumiii", "enumiv"];
+
+it.each([1, 2, 3, 4])(
+  "draws no number the reader withholds in a list at depth %i",
+  async (depth) => {
+    await using stack = new AsyncDisposableStack();
+    const inner = `\\begin{enumerate}\n\\item A \\iftrue\\stepcounter{${ARTICLE_COUNTERS[depth - 1]}}\\fi\n\\item B\n\\end{enumerate}`;
+    let body = inner;
+    for (let level = depth - 1; level > 0; level--)
+      body = `\\begin{enumerate}\n\\item Outer${level}\n${body}\n\\end{enumerate}`;
+    const editor = await mount(
+      stack,
+      `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
+    );
+    const item = await vi.waitFor(() => {
+      const found = [...editor.view.dom.querySelectorAll("li")].find(
+        (li) => li.querySelector(":scope > p")?.textContent === "B",
+      );
+      expect(found?.getAttribute("data-latex-item-numbers")).toBe("unknown");
+      return found!;
+    });
+    expect(getComputedStyle(item, "::marker").content).toBe('""');
+  },
+);
