@@ -2,15 +2,14 @@ import { Extension } from "@tiptap/core";
 import type { ResolvedPos } from "@tiptap/pm/model";
 
 /**
- * The spaces around the caret when Enter splits a paragraph between printed text, as a range
- * of the document; null elsewhere. TeX prints neither a line's last spaces nor a new item's or
- * paragraph's first, so they belong to the split, not to either part.
+ * The spaces after the caret when Enter splits a paragraph between printed text, as a range of
+ * the document; null elsewhere. TeX prints no new item's or paragraph's first spaces, so they
+ * belong to the split, not to the new part. Spaces before the caret stay the first part's end.
  */
-export function latexEnterSpaces($from: ResolvedPos): { from: number; to: number } | null {
+function latexEnterSpaces($from: ResolvedPos): { from: number; to: number } | null {
   const paragraph = $from.parent;
   if (paragraph.type.name !== "paragraph") return null;
   const start = $from.start();
-  let before = $from.pos;
   let after = $from.pos;
   const spaceAt = (pos: number) => {
     const $pos = paragraph.resolve(pos - start);
@@ -18,11 +17,10 @@ export function latexEnterSpaces($from: ResolvedPos): { from: number; to: number
     if (!node?.isText || node.marks.length) return false;
     return /^[ \t]$/u.test(paragraph.textBetween(pos - start, pos - start + 1));
   };
-  while (before > start && spaceAt(before - 1)) before--;
   while (after < $from.end() && spaceAt(after)) after++;
   // At an edge Enter does what it always does: nothing printed is on that side.
-  if (before === after || before === start || after === $from.end()) return null;
-  return { from: before, to: after };
+  if ($from.pos === after || $from.pos === start || after === $from.end()) return null;
+  return { from: $from.pos, to: after };
 }
 
 /** Enter between words in an item or a top-level paragraph takes the spaces at the split. */
