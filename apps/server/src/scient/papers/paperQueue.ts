@@ -430,16 +430,29 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
       // A paper added from a project is pinned there, as any other intake is. The source is in
       // the Library either way, so a pin that fails does not undo the add.
       if (library && added.outcome !== "not-added") {
-        await pinScientLibrarySource({
-          projectRoot: target,
-          library: library.library,
-          sourceId: added.sourceId,
-          actor: actorOf(requester),
-        })
-          .then(() => syncProjectBibliography({ ...library, root: target }, actorOf(requester)))
-          .catch((error) => {
-            if (libraryId) throw error;
+        try {
+          const result = await pinScientLibrarySource({
+            projectRoot: target,
+            library: library.library,
+            sourceId: added.sourceId,
+            actor: actorOf(requester),
           });
+          if (result.outcome === "not-found") throw new Error("Missing paper");
+        } catch {
+          return {
+            ...added,
+            filingWarning:
+              "Saved in the Library. Check the selected library before trying to file this paper again.",
+          };
+        }
+        try {
+          await syncProjectBibliography({ ...library, root: target }, actorOf(requester));
+        } catch {
+          return {
+            ...added,
+            filingWarning: "Paper filed. The bibliography could not be updated. Sync it again.",
+          };
+        }
       }
       return added;
     },
@@ -568,7 +581,9 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
         ? `This source changed meanwhile; attach ${saved} from there.`
         : added?.outcome === "not-added"
           ? `The PDF is in ${saved}, but it is not in the Library. ${added.message}`
-          : undefined;
+          : added && "filingWarning" in added && typeof added.filingWarning === "string"
+            ? added.filingWarning
+            : undefined;
     return {
       ...known,
       state: "saved",
