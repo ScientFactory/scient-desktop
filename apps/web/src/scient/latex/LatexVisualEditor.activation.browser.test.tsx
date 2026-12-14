@@ -351,6 +351,26 @@ describe("Enter and Tab in a table cell", () => {
     return { states: [...keys.states], source: mounted.shown.source };
   }
 
+  it("keep the block typing goes to rendered, the cell's and not the caret's", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(
+      document_("", "Before.\n\n\\begin{tabular}{l}\na\n\\end{tabular}"),
+    );
+    const marked = () => document.querySelector("[data-latex-caret]");
+    await act(() => {
+      mounted.editor.commands.setTextSelection(2);
+      mounted.editor.view.focus();
+    });
+    expect(marked()?.textContent).toBe("Before.");
+    const cell = document.querySelector<HTMLElement & { editor?: Editor }>(
+      '[data-table-cell="0-0"]',
+    )!;
+    await act(() => cell.editor!.view.focus());
+    expect(marked()?.contains(cell)).toBe(true);
+    await act(() => mounted.editor.view.focus());
+    expect(marked()?.textContent).toBe("Before.");
+  });
+
   it("reach the next cell, and a new row's, in the task of the key", async () => {
     const typed = await move(false);
     const together = await move(true);
