@@ -9,9 +9,9 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
-import { AppTooltipTiming } from "../presentation/AppTooltipTiming";
+import { APP_HOVER_DELAY_MS, AppTooltipTiming } from "../presentation/AppTooltipTiming";
 import { scientPodcastSurface, scientRecordingsSurface } from "../rightPanel/surfaces";
 import { SidebarNavRail } from "./SidebarNavRail";
 
@@ -81,9 +81,15 @@ it.each([
   scratch.available = true;
   await using _rail = await renderRail([]);
   const collections = page.getByRole("button", { name: "Collections" });
-  await userEvent.hover(collections);
   const item = page.getByRole("menuitem", { name });
-  await expect.element(item).toBeVisible();
+  {
+    using _clock = fakeTimers();
+    await userEvent.hover(collections);
+    await act(() => vi.advanceTimersByTimeAsync(APP_HOVER_DELAY_MS));
+    await expect.element(item).toBeVisible();
+    // A quick click stays open in Base UI even without our pinning behavior.
+    if (name === "Sessions") await act(() => vi.advanceTimersByTimeAsync(600));
+  }
   if (name === "Sessions") {
     await userEvent.click(collections);
     await commands.resetPointer();
@@ -97,4 +103,12 @@ it.each([
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).maximized,
   ).toBe(true);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+it("keeps Sessions accessible without a scratch folder", async () => {
+  scratch.available = false;
+  await using _rail = await renderRail([]);
+  await userEvent.click(page.getByRole("button", { name: "Collections" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Sessions" }));
+  expect(navigate).toHaveBeenCalledWith({ to: "/recordings" });
 });

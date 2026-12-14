@@ -68,9 +68,10 @@ Open **Collections → Sessions** in the sidebar to see all your sessions. In a
 project chat, choose **+ → Collections → Sessions** in the side panel to see
 just that project's sessions.
 
-Choose **Record** in Sessions or **Record a lesson** from a project's sidebar menu. Pick the project, session type, language and
-microphone, then choose **Start recording**. Scient remembers the type and
-language for next time. Choose Hebrew explicitly for a Hebrew lesson.
+Choose **Record** in Sessions or **Record a lesson** from a project's sidebar menu.
+Pick the project, session type, language and microphone, then choose **Start recording**.
+Scient remembers the type and language for next time. Choose Hebrew explicitly for a
+Hebrew lesson.
 
 - Live captions use the recording engine for the selected language. They are a preview.
 - Scient saves the audio to the project every second and recovers it after an interruption.
