@@ -1729,6 +1729,12 @@ export const isLatexEmptyWrapper = (node: {
     WRAPPER_MARKS.has(typeof mark.type === "string" ? mark.type : mark.type.name),
   );
 
+/** The wrappers `node` stands in, each with its number: one key per wrapper in the source. */
+export const latexWrapperKeys = (node: JSONContent) =>
+  (node.marks ?? [])
+    .filter((mark) => WRAPPER_MARKS.has(mark.type))
+    .map((mark) => JSON.stringify(mark));
+
 /** `node` without its wrappers' numbers: equal wrappers are matched by their place. */
 export function latexWithoutWrapperRuns(node: JSONContent): JSONContent {
   if (!node.marks?.some((mark) => WRAPPER_MARKS.has(mark.type) && mark.attrs?.run !== undefined))

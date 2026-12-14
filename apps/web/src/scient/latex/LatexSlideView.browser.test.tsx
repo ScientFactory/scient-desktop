@@ -505,7 +505,8 @@ it.each(["burst", "saves"] as const)(
   },
 );
 
-// Re-check R25, R27 and R28: a wrapper is a place, and stays one while it is empty.
+// Re-check R25-R28: a wrapper is a place, and stays one while it is empty. Typing over a
+// selection is that selection deleted, then the key typed.
 const TABLE_WRAPPERS = [
   "\\colorbox{red}",
   "\\textcolor{red}",
@@ -564,6 +565,43 @@ it.each(
   }
 });
 
+// Typing over a selection that crosses one edge of a wrapper: the wrapper keeps the rest of its
+// text, and the key goes where it goes after Backspace on that selection.
+it.each(
+  TABLE_WRAPPERS.flatMap((wrapper) =>
+    Object.keys(TABLE_PLACES).flatMap((place) =>
+      (["burst", "saves"] as const).map((speed) => [wrapper, place, speed] as const),
+    ),
+  ),
+)("types over a selection across an edge of %s %s (%s)", async (wrapper, place, speed) => {
+  const input = overlayDeck(TABLE_PLACES[place as keyof typeof TABLE_PLACES](wrapper));
+  for (const edge of ["left", "right"] as const) {
+    const saved: string[] = [];
+    for (const keys of [["Z"], ["{Backspace}", "Z"]]) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const editor = await mount(_fixture, input);
+      const word = textRange(editor, "AX");
+      // One letter outside the wrapper and one inside: across a paragraph's end when alone.
+      const outside = place === "alone" ? 3 : 1;
+      await select(
+        editor,
+        edge === "left"
+          ? { from: word.from - outside, to: word.from + 1 }
+          : { from: word.from + 1, to: word.to + outside },
+      );
+      await pressKeys(editor, keys, speed);
+      const kept = `${wrapper}{${edge === "left" ? "X" : "A"}}`;
+      await expect
+        .poll(() => source.includes(kept) && source.includes("Z"), { message: edge })
+        .toBe(true);
+      saved.push(source);
+    }
+    expect(saved[0], edge).toBe(saved[1]);
+    expect(saved[0], edge).not.toBe(input);
+  }
+});
+
 // Re-check R25 and R27 as written.
 it.each(["burst", "saves"] as const)("keeps an emptied wrapper's identity (%s)", async (speed) => {
   for (const [body, word, keys, expected] of [
@@ -582,6 +620,22 @@ it.each(["burst", "saves"] as const)("keeps an emptied wrapper's identity (%s)",
     await select(editor, textRange(editor, word));
     await pressKeys(editor, keys, speed);
     await expect.poll(() => source, { message: body }).toBe(overlayDeck(expected));
+  }
+});
+
+// Re-check R26 as written.
+it("types over a selection across a wrapper's right edge where Backspace leaves the key", async () => {
+  for (const wrapper of ["\\colorbox{red}", "\\only<2>"]) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`Before ${wrapper}{High} after`);
+    const editor = await mount(_fixture, input);
+    const word = textRange(editor, "h a");
+    await select(editor, { from: word.from, to: word.from + 2 });
+    await userEvent.keyboard("W");
+    await expect
+      .poll(() => source, { message: wrapper })
+      .toBe(overlayDeck(`Before ${wrapper}{Hig}Wafter`));
   }
 });
 

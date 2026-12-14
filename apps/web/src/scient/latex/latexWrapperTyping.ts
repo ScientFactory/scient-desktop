@@ -40,6 +40,16 @@ function wrapperMarks(doc: ProseMirrorNode, from: number, to: number, names: rea
   );
 }
 
+/** Whether some inline node in `from`..`to` carries one of the wrapper marks `names`. */
+function touchesWrapper(doc: ProseMirrorNode, from: number, to: number, names: readonly string[]) {
+  let found = false;
+  doc.nodesBetween(from, to, (node) => {
+    if (node.isInline && node.marks.some((mark) => names.includes(mark.type.name))) found = true;
+    return !found && !node.isInline;
+  });
+  return found;
+}
+
 /**
  * The marks of the piece a deletion of `from`..`to` leaves when it empties a wrapper: every mark
  * the deleted text shares, when no neighbour carries one of its wrappers. Null otherwise.
@@ -143,7 +153,11 @@ function typeText(
     replaceInside(view, state, from, to, text, marks);
     return true;
   }
-  return false;
+  if (!touchesWrapper(state.doc, from, to, names)) return false;
+  // Across a wrapper's edge: the selection deleted, then the key typed as after that deletion,
+  // so the wrapper keeps its text outside the selection.
+  view.dispatch(state.tr.delete(from, to).insertText(text, from).setMeta(key, null));
+  return true;
 }
 
 /**
@@ -210,6 +224,14 @@ export function latexWrapperTypingPlugin(names: readonly string[]) {
       },
       handleTextInput: (view, from, to, text) => typeText(view, from, to, text, names),
       handleDOMEvents: {
+        // A key is typed here before the browser edits the page, which would lose the marks.
+        beforeinput(view, event) {
+          if (event.inputType !== "insertText" || event.isComposing || !event.data) return false;
+          const { from, to } = view.state.selection;
+          if (!typeText(view, from, to, event.data, names)) return false;
+          event.preventDefault();
+          return true;
+        },
         // Focus leaving a wrapper the editor emptied removes its piece.
         blur(view) {
           const run = key.getState(view.state);

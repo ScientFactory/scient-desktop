@@ -1037,7 +1037,7 @@ describe("locked overlays survive every edit", () => {
     fidelity(inFrame("First\n\n\\begin{onlyenv}<2>One\\end{onlyenv}\n\nLast"), ["One", "Two"]);
   });
 
-  it("keeps two equal wrappers side by side as two and refuses an edit across both", () => {
+  it("keeps two equal wrappers side by side as two through an edit across both", () => {
     const source = inFrame("\\only<+->{AX}\\only<+->{YB}");
     const schema = getSchema([
       Node.create({ name: "doc", topNode: true, content: "paragraph" }),
@@ -1052,8 +1052,13 @@ describe("locked overlays survive every edit", () => {
         const doc = schema.nodeFromJSON({ type: "doc", content: [paragraph] });
         paragraph.content = change(EditorState.create({ doc })).doc.firstChild!.toJSON().content;
       });
-    expect(edit((state) => state.tr.delete(2, 4))).toBeNull();
-    expect(edit((state) => state.tr.insertText("W", 2, 4))).toBeNull();
+    // Each wrapper keeps the text the deletion left it; a key typed there goes between them.
+    expect(edit((state) => state.tr.delete(2, 4))).toBe(
+      source.replace("{AX}\\only<+->{YB}", "{A}\\only<+->{B}"),
+    );
+    expect(edit((state) => state.tr.insertText("W", 2, 4))).toBe(
+      source.replace("{AX}\\only<+->{YB}", "{A}W\\only<+->{B}"),
+    );
     expect(edit((state) => state.tr.insertText("W", 1, 2))).toBe(source.replace("AX", "WX"));
     fidelity(source, ["YB", "ZB"]);
   });
@@ -1072,6 +1077,25 @@ describe("locked overlays survive every edit", () => {
         }),
         pair,
       ).toBe(source.replace("{AX}", "{AX}Q"));
+    }
+  });
+
+  // Re-check R26: deleting across one edge of a wrapper keeps the wrapper's kept text in it.
+  it("saves a deletion across one edge of a wrapper around the text it keeps", () => {
+    for (const wrapper of ["\\only<2>", "\\uncover<2>", "\\alert", "\\colorbox{red}"]) {
+      const source = inFrame(`Before ${wrapper}{High} after`);
+      const edit = (texts: readonly string[]) =>
+        editSlide(source, (nodes) => {
+          const paragraph = firstParagraph(nodes);
+          paragraph.content = paragraph.content!.map((node, index) => ({
+            ...node,
+            text: texts[index]!,
+          }));
+        });
+      expect(edit(["Before ", "Hig", "after"]), wrapper).toBe(
+        inFrame(`Before ${wrapper}{Hig}after`),
+      );
+      expect(edit(["Befor", "igh", " after"]), wrapper).toBe(inFrame(`Befor${wrapper}{igh} after`));
     }
   });
 

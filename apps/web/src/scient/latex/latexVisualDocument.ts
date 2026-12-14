@@ -159,6 +159,7 @@ import {
   isLatexEmptyWrapper,
   latexEmptyWrapperNode,
   latexWithoutWrapperRuns,
+  latexWrapperKeys,
   LATEX_SOURCE_PIECE,
   latexBeamerSetup,
   latexInlineWrapper,
@@ -12549,6 +12550,19 @@ function minimallyPatchedBlock(
     commandPart = true;
   }
   if (commandPart) onCommandPart?.();
+  if (prefix < oldUnits.length - suffix) {
+    // A change across a wrapper's edge rewrites that whole wrapper, with its kept text in it.
+    const [first, last] = [prefix, oldUnits.length - suffix - 1].map((index) =>
+      latexWrapperKeys(oldUnits[index]!.node),
+    );
+    const crossed = [...first!, ...last!].filter(
+      (key) => !first!.includes(key) || !last!.includes(key),
+    );
+    const inside = (unit?: InlineSourceUnit) =>
+      !!unit && latexWrapperKeys(unit.node).some((key) => crossed.includes(key));
+    while (prefix > 0 && inside(oldUnits[prefix - 1])) prefix--;
+    while (suffix > 0 && inside(oldUnits[oldUnits.length - suffix])) suffix--;
+  }
   const oldEnd = oldUnits.length - suffix;
   /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
   const patchedAround = (
