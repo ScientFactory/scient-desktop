@@ -56,6 +56,7 @@ import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { markdownQuote } from "../annotations/quoteFormat";
 import type { LibraryCitationCandidate } from "../sources/libraryCitations";
 import type { ScientMarkdownCitationOpenRequest } from "./prosemirror/citationOpenRequest";
+import { useFormattingRowVisible } from "../writing/formattingRowPreference";
 
 const EMPTY_LIBRARY_CITATIONS: ReadonlyArray<LibraryCitationCandidate> = [];
 
@@ -138,7 +139,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
   const previousThemeRef = useRef(props.resolvedTheme);
   const previousWorkspaceResourceIndexKeyRef = useRef(props.workspaceResourceIndexKey);
 
-  const [chromeExpanded, setChromeExpanded] = useState(false);
+  const [chromeExpanded, setChromeExpanded] = useFormattingRowVisible();
   const [pendingEditorOwner] = useState(() => ({}));
   const retainedInput = useSyncExternalStore(
     props.persistence.subscribe,
@@ -177,8 +178,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
   });
   const onUserSourceChange = useStableCallback((source: string) => {
     if (!activeViewRef.current) return;
-    // First real edit reveals the formatting controls.
-    setChromeExpanded(true);
     const lease = bindingsRef.current.persistence;
     const accepted = lease.change(source, appliedVersionRef.current);
     const snapshot = lease.getSnapshot();

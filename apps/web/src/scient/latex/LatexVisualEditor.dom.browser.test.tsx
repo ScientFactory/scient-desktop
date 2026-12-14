@@ -50,6 +50,16 @@ import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { reloadKeyboardPreferences } from "../keyboard/preferences";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
+import { readBrowserClientSettings } from "../../clientPersistenceStorage";
+import {
+  __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
+  updateClientSettings,
+} from "../../hooks/useSettings";
+
+/** The formatting row's saved choice: a client setting, the desktop app's settings file. */
+const savedRowChoice = () => readBrowserClientSettings()?.formattingRowVisible ?? null;
+
 const advance = async (ms = 320) => await act(() => vi.advanceTimersByTimeAsync(ms));
 const settleTyping = async (published: () => Promise<void>) => {
   await advance();
@@ -101,6 +111,9 @@ describe("writing editor source transactions", () => {
     clearVisualDraft("synthetic-editor-test");
     clearTypingDraft("synthetic-editor-test");
     localStorage.clear();
+    __resetClientSettingsPersistenceForTests();
+    // Most cases drive the writing row's menus; the row case below starts from the default.
+    await updateClientSettings({ formattingRowVisible: true });
     reloadKeyboardPreferences();
     _fixture.container = document.createElement("div");
     // The application bounds this surface; auto height feeds pagination back into its observer.
@@ -138,12 +151,12 @@ describe("writing editor source transactions", () => {
   }
   // Find & Replace is in the writing row's Document menu, named and keyed as in Markdown.
   async function openFindAndReplace(_fixture: _Fixture, _headerSlot: HTMLElement) {
+    const row = _fixture.container.querySelector('[role="toolbar"][aria-label="Writing tools"]')!;
     await act(() =>
-      _fixture.container
-        .querySelector<HTMLButtonElement>(
-          '[role="toolbar"][aria-label="Writing tools"] button[aria-label="Document"]',
-        )!
-        .click(),
+      (
+        row.querySelector<HTMLButtonElement>('button[aria-label="Document"]') ??
+        row.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!
+      ).click(),
     );
     const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (element) => element.textContent?.trim().startsWith("Find & Replace"),
@@ -2046,6 +2059,91 @@ describe("writing editor source transactions", () => {
     await act(() => editor(_fixture).commands.redo());
     await advance();
     expect(current).toBe(split);
+  });
+
+  it("starts with the writing row hidden, remembers the toggle, and runs Insert from / at any width", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    // No saved client settings, as after a fresh install.
+    localStorage.clear();
+    __resetClientSettingsPersistenceForTests();
+    await ensureClientSettingsHydrated();
+
+    await mount(_fixture);
+    const row = _fixture.container.querySelector<HTMLElement>(
+      '[role="toolbar"][aria-label="Writing tools"]',
+    )!;
+    const toggle = (label: string) =>
+      row.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
+
+    await act(() => toggle("Show formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).not.toBeNull();
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(true));
+
+    await act(() => toggle("Hide formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
+    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
+
+    const menu = () => document.body.querySelector('[role="menu"][data-latex-insert-menu]');
+    // "/" in a new empty paragraph after "Hello" opens Insert, wherever its button is.
+    const slash = async () => {
+      await act(async () => {
+        editor(_fixture).commands.setTextSelection(6);
+        editor(_fixture).commands.splitBlock();
+      });
+      const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+      await act(() => editor(_fixture).view.dom.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(menu()).not.toBeNull());
+    };
+    const closed = async () => {
+      await advance();
+      await vi.waitFor(() => expect(menu()).toBeNull());
+      expect(toggle("Show formatting tools")).not.toBeNull();
+      expect(savedRowChoice()).toBe(false);
+    };
+    let pageBreaks = 0;
+    for (const width of [800, 400]) {
+      _fixture.container.style.width = `${width}px`;
+      await advance();
+
+      await slash();
+      await act(() =>
+        menu()!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        ),
+      );
+      await closed();
+
+      await slash();
+      const item = [...menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) =>
+        element.textContent?.includes("Page break"),
+      )!;
+      await act(() => item.click());
+      await closed();
+      pageBreaks += 1;
+      expect(current.split("\\newpage").length - 1).toBe(pageBreaks);
+
+      // The explicit toggle still shows and hides the row afterwards.
+      await act(() => toggle("Show formatting tools")!.click());
+      expect(toggle("Hide formatting tools")).not.toBeNull();
+      await act(() => toggle("Hide formatting tools")!.click());
+      expect(toggle("Show formatting tools")).not.toBeNull();
+      await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
+    }
+
+    // A refused storage write still shows and hides the row for this session.
+    const refused = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await act(() => toggle("Show formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).not.toBeNull();
+    await act(() => toggle("Hide formatting tools")!.click());
+    expect(row.querySelector('button[aria-label="Text"]')).toBeNull();
+    refused.mockRestore();
   });
 
   it("does not write on mount; spaces, Enter and undo save real source", async (testContext) => {

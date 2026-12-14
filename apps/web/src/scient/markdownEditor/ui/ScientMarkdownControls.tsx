@@ -55,6 +55,7 @@ import {
   useState,
   useSyncExternalStore,
   type FormEvent,
+  type RefObject,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -79,6 +80,7 @@ import {
 } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import type { MessageResolver } from "~/i18n/messages";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { WritingShortcutsDialog } from "../../keyboard/WritingShortcutsDialog";
 import { WritingCommandIcon } from "../../writing/commandIcons";
@@ -879,6 +881,7 @@ function LinkEditorTrigger({
       <PopoverTrigger
         handle={handle}
         id={triggerId}
+        nativeButton={false}
         render={
           <span
             className="pointer-events-none inline-block h-7 w-0 overflow-hidden"
@@ -921,26 +924,37 @@ function LinkEditorPopup({
   active,
   controller,
   handle,
+  documentArea,
 }: {
   readonly active: boolean;
   readonly controller: ScientMarkdownEditorView;
   readonly handle: LinkEditorHandle;
+  readonly documentArea: HTMLElement | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [href, setHref] = useState("");
+  const [open, setOpen] = useState(false);
+  // Remove acts on the text the editor opened on, so it shows while that is a link, even after
+  // an undo that only moves the caret away.
+  const [onLink, setOnLink] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFromEditorRef = useRef(false);
-  const returnFocusRef = useRef<HTMLElement | true | false>(false);
+  const returnFocusRef = useRef(false);
 
   const closeToEditor = () => {
     controller.focus();
     returnFocusRef.current = false;
     handle.close();
   };
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  useFollowPopupTarget(controller, open, true);
+  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, popupRef);
+  const lost = usePopupTargetLost(controller, open);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (lost) return;
     if (controller.setLink(href)) {
       setHref("");
       closeToEditor();
@@ -948,6 +962,7 @@ function LinkEditorPopup({
   };
 
   const remove = () => {
+    if (lost) return;
     controller.removeLink();
     setHref("");
     closeToEditor();
@@ -957,26 +972,34 @@ function LinkEditorPopup({
     <Popover
       handle={handle}
       onOpenChange={(nextOpen, details) => {
+        setOpen(nextOpen);
         if (nextOpen) {
           openedFromEditorRef.current = details.reason === "imperative-action";
           returnFocusRef.current = false;
           setHref(controller.currentLink()?.href ?? "");
+          setOnLink(active);
           return;
         }
         if (details.reason === "outside-press" || details.reason === "focus-out") {
           returnFocusRef.current = false;
         } else if (details.reason === "escape-key") {
-          returnFocusRef.current = openedFromEditorRef.current
-            ? (controller.view?.dom ?? false)
-            : true;
+          // Back to the text without scrolling it, as the editor focuses itself.
+          if (openedFromEditorRef.current) controller.focus();
+          returnFocusRef.current = !openedFromEditorRef.current;
         } else if (details.reason === "trigger-press") {
           returnFocusRef.current = true;
         }
       }}
     >
+      {/* Whichever control opened it, the editor sits at the caret or selection, inside the
+          document area. */}
       <PopoverPopup
+        ref={popupRef}
         align="center"
-        className="w-72 max-w-[calc(100vw-1rem)]"
+        anchor={caretAnchor}
+        collisionBoundary={documentArea ?? undefined}
+        collisionAvoidance={{ fallbackAxisSide: "none" }}
+        className="w-72 max-w-[min(calc(100vw-1rem),var(--available-width))]"
         padding="none"
         side="bottom"
         data-keybinding-capture=""
@@ -991,10 +1014,11 @@ function LinkEditorPopup({
           <form className="flex flex-col gap-2" onSubmit={submit}>
             <div className="flex items-center justify-between px-1">
               <PopoverTitle size="compact">{messages(WRITING_COMMAND_LABELS.link)}</PopoverTitle>
-              {active ? (
+              {onLink ? (
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                  className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline disabled:pointer-events-none disabled:opacity-64"
+                  disabled={lost}
                   onClick={remove}
                 >
                   <Trash2 className="size-3" />
@@ -1015,7 +1039,7 @@ function LinkEditorPopup({
               <Button size="xs" type="button" variant="ghost" onClick={closeToEditor}>
                 <T>Cancel</T>
               </Button>
-              <Button disabled={!href.trim()} size="xs" type="submit">
+              <Button disabled={lost || !href.trim()} size="xs" type="submit">
                 <T context="button, applies the link">Apply</T>
               </Button>
             </div>
@@ -1196,7 +1220,6 @@ function SelectionToolbar({
   linkEditorHandle,
   linkEditorTriggerId,
   snapshot,
-  linkOpenRequest,
   wikiLinkCandidates,
   recentWikiLinkPaths,
   onWikiLinkSelected,
@@ -1205,7 +1228,6 @@ function SelectionToolbar({
   readonly linkEditorHandle: LinkEditorHandle;
   readonly linkEditorTriggerId: string;
   readonly snapshot: ScientMarkdownEditorSnapshot;
-  readonly linkOpenRequest: number;
   readonly wikiLinkCandidates: ReadonlyArray<ScientMarkdownWikiLinkCandidate>;
   readonly recentWikiLinkPaths: ReadonlyArray<string>;
   readonly onWikiLinkSelected: (path: string) => void;
@@ -1364,7 +1386,6 @@ function SelectionToolbar({
         controller={controller}
         active={active.has("link")}
         handle={linkEditorHandle}
-        openRequest={linkOpenRequest}
         shortcut={scientMarkdownShortcut("link")}
         triggerId={linkEditorTriggerId}
       />
@@ -1441,17 +1462,11 @@ export function ScientMarkdownControls({
   );
   const active = new Set(snapshot.activeMarks);
   const undoShortcut = scientMarkdownShortcut("undo");
-  const mathPanel = useSyncExternalStore(
-    controller.mathInput.subscribe,
-    controller.mathInput.getSnapshot,
-    controller.mathInput.getSnapshot,
-  );
   const redoShortcut = scientMarkdownShortcut("redo");
   const [linkEditorHandle] = useState(createLinkEditorHandle);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const dockLinkEditorTriggerId = `scient-markdown-link-dock-${useId()}`;
   const openLinkEditor = () => linkEditorHandle.open(dockLinkEditorTriggerId);
-  const mathMenuAnchor = useRef<HTMLSpanElement>(null);
   const selectionLinkEditorTriggerId = `scient-markdown-link-selection-${useId()}`;
   const slashItems =
     snapshot.slashQuery === null
@@ -1462,18 +1477,31 @@ export function ScientMarkdownControls({
           messages,
         );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the toolbar chrome when a link-edit request targets an empty selection
-  useEffect(() => {
-    if (snapshot.linkEditRequest !== 0 && snapshot.selectionEmpty) {
-      onExpandedChange(true);
-    }
-  }, [onExpandedChange, snapshot.linkEditRequest, snapshot.selectionEmpty]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the toolbar chrome when the math panel is opened by keyboard
-  useEffect(() => {
-    // A keyboard-opened palette must also work when formatting chrome is closed.
-    if (mathPanel.open && snapshot.editable) onExpandedChange(true);
-  }, [mathPanel.open, onExpandedChange, snapshot.editable]);
+  // The math palette opens below the Math button while the row shows it. Otherwise it, like the
+  // link editor, opens at the caret and stays inside the document area.
+  const [mathButton, setMathButton] = useState<HTMLSpanElement | null>(null);
+  const [documentArea, setDocumentArea] = useState<HTMLElement | null>(null);
+  const mathPaletteOpen = useSyncExternalStore(
+    controller.mathInput.subscribe,
+    () => controller.mathInput.getSnapshot().open,
+    () => controller.mathInput.getSnapshot().open,
+  );
+  // The palette follows its text from open to close, under the Math button or at the caret.
+  useFollowPopupTarget(controller, mathPaletteOpen);
+  const mathPopupRef = useRef<HTMLDivElement | null>(null);
+  const mathCaretAnchor = useCaretPopupAnchor(
+    controller,
+    documentArea,
+    mathPaletteOpen && !mathButton,
+    mathPopupRef,
+  );
+  const mathTargetLost = usePopupTargetLost(controller, mathPaletteOpen);
+  const findDocumentArea = (element: HTMLSpanElement | null) => {
+    const area = element
+      ?.closest(".scient-markdown-rich-pane")
+      ?.querySelector<HTMLElement>(".scient-markdown-document-shell");
+    if (area) setDocumentArea(area);
+  };
 
   // Overflow order: direction goes first, then insert, history (undo covers
   // it), lists, and style; core inline formatting is pinned. A table's tools
@@ -1551,15 +1579,6 @@ export function ScientMarkdownControls({
           bar: (
             <>
               <InsertBlockMenu controller={controller} openLinkEditor={openLinkEditor} />
-              {/* Where the link editor opens from: Link is in Insert, Cmd+K anywhere. */}
-              <LinkEditorTrigger
-                controller={controller}
-                handle={linkEditorHandle}
-                openRequest={snapshot.selectionEmpty ? snapshot.linkEditRequest : 0}
-                shortcut={scientMarkdownShortcut("link")}
-                triggerId={dockLinkEditorTriggerId}
-                anchorOnly
-              />
               <DockDivider />
             </>
           ),
@@ -1580,7 +1599,7 @@ export function ScientMarkdownControls({
           priority: 90,
           estimatedWidth: 60,
           bar: (
-            <span ref={mathMenuAnchor} className="inline-flex">
+            <span ref={setMathButton} className="inline-flex">
               <DockMenu
                 label={gt`Math`}
                 // The word alone: "Math" says what it is.
@@ -1618,6 +1637,23 @@ export function ScientMarkdownControls({
         overflowButtonIcon={<FileText className="size-4" />}
         expanded={expanded}
         onExpandedChange={onExpandedChange}
+        anchors={
+          snapshot.editable ? (
+            <>
+              {/* What Insert's Link and Cmd+K open the link editor through, with or without
+                  selected text. */}
+              <LinkEditorTrigger
+                controller={controller}
+                handle={linkEditorHandle}
+                openRequest={snapshot.linkEditRequest}
+                shortcut={scientMarkdownShortcut("link")}
+                triggerId={dockLinkEditorTriggerId}
+                anchorOnly
+              />
+              <span ref={findDocumentArea} className="inline-block h-7 w-0" aria-hidden="true" />
+            </>
+          ) : undefined
+        }
         groups={dockGroups}
         overflowItems={
           <>
@@ -1653,7 +1689,6 @@ export function ScientMarkdownControls({
         linkEditorHandle={linkEditorHandle}
         linkEditorTriggerId={selectionLinkEditorTriggerId}
         snapshot={snapshot}
-        linkOpenRequest={snapshot.selectionEmpty ? 0 : snapshot.linkEditRequest}
         wikiLinkCandidates={wikiLinkCandidates}
         recentWikiLinkPaths={recentWikiLinkPaths}
         onWikiLinkSelected={onWikiLinkSelected}
@@ -1663,9 +1698,17 @@ export function ScientMarkdownControls({
         active={active.has("link")}
         controller={controller}
         handle={linkEditorHandle}
+        documentArea={documentArea}
       />
       {snapshot.editable ? (
-        <MathInputTools controller={controller.mathInput} anchor={mathMenuAnchor} />
+        <MathInputTools
+          controller={controller.mathInput}
+          anchor={mathButton ?? mathCaretAnchor}
+          popupRef={mathPopupRef}
+          atCaret={!mathButton}
+          boundary={mathButton ? undefined : (documentArea ?? undefined)}
+          targetLost={mathTargetLost}
+        />
       ) : null}
 
       {snapshot.editable && snapshot.citationItems.length > 0 ? (
@@ -1742,6 +1785,97 @@ function LibraryCitationMenu(props: {
       ))}
     </div>
   );
+}
+
+/** Popover's side offset and collision padding, with a little to spare. */
+const CARET_POPUP_GAP = 12;
+/** A taller popup, such as the maths palette, scrolls within any height down to this. */
+const CARET_POPUP_MIN_HEIGHT = 160;
+
+/**
+ * While `open`, a caret popup follows the text it opened on through edits: one session from open
+ * to close. Once an edit changes that text, the popup stays, unable to act. With `link`, a caret
+ * in or beside a link follows that whole link.
+ */
+function useFollowPopupTarget(controller: ScientMarkdownEditorView, open: boolean, link = false) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the editor's followed popup target from the popup's open to its close
+  useLayoutEffect(() => {
+    if (!open) return;
+    controller.followPopupTarget(true, link);
+    return () => controller.followPopupTarget(false);
+  }, [controller, link, open]);
+}
+
+/**
+ * A caret popup sits beside its followed text when it fits in the document area, else pinned
+ * inside the area at the nearest edge: never hidden or outside the panel while it holds focus.
+ */
+function useCaretPopupAnchor(
+  controller: ScientMarkdownEditorView,
+  area: HTMLElement | null,
+  open: boolean,
+  popupRef: RefObject<HTMLDivElement | null>,
+) {
+  const [anchor, setAnchor] = useState<{
+    readonly contextElement: Element;
+    readonly getBoundingClientRect: () => DOMRect;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the editor's document and the document area's size while a caret popup is open, placing it before paint
+  useLayoutEffect(() => {
+    const dom = controller.view?.dom;
+    if (!open || !dom) return;
+    const last: { rect: DOMRect | null } = { rect: null };
+    const target = () => {
+      last.rect = controller.popupTargetRect() ?? last.rect;
+      return last.rect;
+    };
+    // A new anchor object makes the positioner measure again.
+    const place = () =>
+      setAnchor({
+        contextElement: dom,
+        getBoundingClientRect: () => caretPopupRect(controller, area, popupRef.current, target),
+      });
+    place();
+    const unsubscribe = controller.subscribe(place);
+    const stopObserving = area ? observeResize(area, place) : () => {};
+    return () => {
+      unsubscribe();
+      stopObserving();
+    };
+  }, [area, controller, open, popupRef]);
+  return open ? (anchor ?? undefined) : undefined;
+}
+
+/** Whether an open caret popup's text was lost, so its actions are disabled. */
+function usePopupTargetLost(controller: ScientMarkdownEditorView, open: boolean): boolean {
+  const lost = () => open && controller.popupTargetLost();
+  return useSyncExternalStore(controller.subscribe, lost, lost);
+}
+
+/** The box a caret popup is placed against; see `useCaretPopupAnchor`. */
+function caretPopupRect(
+  controller: ScientMarkdownEditorView,
+  area: HTMLElement | null,
+  popup: HTMLElement | null,
+  followed: () => DOMRect | null,
+): DOMRect {
+  const box = area?.getBoundingClientRect();
+  const top = Math.max(box?.top ?? 0, 0);
+  const bottom = Math.min(box?.bottom ?? window.innerHeight, window.innerHeight);
+  const left = Math.max(box?.left ?? 0, 0);
+  const right = Math.min(box?.right ?? window.innerWidth, window.innerWidth);
+  const target = followed() ?? controller.caretRect() ?? new DOMRect(left, top, 0, 0);
+  const room =
+    Math.min(popup?.getBoundingClientRect().height ?? 0, CARET_POPUP_MIN_HEIGHT) + CARET_POPUP_GAP;
+  if (
+    target.top >= top &&
+    target.bottom <= bottom &&
+    (bottom - target.bottom >= room || target.top - top >= room)
+  )
+    return target;
+  // A line just inside the area: Popover would hide an anchor on or past its edge.
+  const x = Math.min(Math.max(target.left + target.width / 2, left + 1), right - 1);
+  return new DOMRect(x, target.top + target.bottom < top + bottom ? top + 1 : bottom - 1, 0, 0);
 }
 
 function measureSelectionToolbarAnchor(

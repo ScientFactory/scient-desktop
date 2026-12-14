@@ -83,4 +83,35 @@ describe("incremental rich external updates", () => {
       expect(session.session.draftSource).toBe(disk);
     },
   );
+  // An outside word inserted inside a run the person had just typed was deleted by undo and
+  // restored by redo. The rewritten block keeps no undo step that could span it.
+  it("never undoes an outside insertion inside a typed run", () => {
+    const session = new ScientProseMirrorSession({ source: "Take now.\n", revision: "r0" });
+    session.applyTransaction(session.state.tr.insertText("red blue ", 6), "user");
+    const local = session.session.draftSource;
+    apply(session, local, "Take red green blue now.\n");
+    const history = [session.session.draftSource];
+    undo(session.state, (tr) => session.applyTransaction(tr, "user"));
+    history.push(session.session.draftSource);
+    redo(session.state, (tr) => session.applyTransaction(tr, "user"));
+    history.push(session.session.draftSource);
+    undo(session.state, (tr) => session.applyTransaction(tr, "user"));
+    history.push(session.session.draftSource);
+    expect(history).toEqual(Array.from({ length: 4 }, () => "Take red green blue now.\n"));
+  });
+  // Typing over a selection after an outside insertion beside it replaced the insertion too.
+  it.each([
+    [6, 12],
+    [12, 6],
+  ])("never types over an outside insertion beside the selection %i–%i", (anchor, head) => {
+    const base = "Look TARGET.\n";
+    const session = new ScientProseMirrorSession({ source: base, revision: "r0" });
+    session.applyTransaction(
+      session.state.tr.setSelection(TextSelection.create(session.state.doc, anchor, head)),
+      "user",
+    );
+    apply(session, base, "Look TARGET EXTRA.\n");
+    session.applyTransaction(session.state.tr.insertText("X"), "user");
+    expect(session.session.draftSource).toBe("Look TARGET EXTRA.X\n");
+  });
 });
