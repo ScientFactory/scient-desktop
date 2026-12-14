@@ -220,6 +220,7 @@ const make = Effect.gen(function* () {
   const linkedAccount = yield* Ref.make("");
   /** When the running connection last came up; undefined while it is down. */
   const connectedAt = yield* Ref.make<number | undefined>(undefined);
+  const outageReported = yield* Ref.make(false);
   /** Talk's sent ids, read from `talkSentPath` on first use. */
   const talkSent = yield* Ref.make<ReadonlyArray<string> | undefined>(undefined);
 
@@ -406,6 +407,7 @@ const make = Effect.gen(function* () {
       const now = event.ts ?? (yield* Clock.currentTimeMillis);
       switch (event.event) {
         case "connected":
+          yield* Ref.set(outageReported, false);
           disconnectedSince = undefined;
           yield* Ref.set(connectedAt, now);
           yield* setConnection("connected", now);
@@ -485,8 +487,6 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-      // Count a failed sync cycle once, not every disconnection callback.
-      yield* usage("connection_failed");
       let removed = result?.removed === true;
       let restricted = result?.restricted === true;
       let restrictedUntil = result?.restrictedUntil;
@@ -514,6 +514,9 @@ const make = Effect.gen(function* () {
         backoff = BACKOFF_FIRST_MS;
         continue;
       }
+      // Reconnect retries belong to one outage until a connection succeeds.
+      // Phone removal and account restrictions have their own state above.
+      if (!(yield* Ref.getAndSet(outageReported, true))) yield* usage("connection_failed");
       yield* setConnection("connecting");
       backoff = now - startedAt >= HEALTHY_RUN_MS ? BACKOFF_FIRST_MS : backoff;
       yield* Effect.logInfo("whatsapp: connection stopped; restarting", {

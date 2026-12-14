@@ -229,6 +229,8 @@ export const scientFeatureUsageLayer = HttpRouter.middleware(
 /**
  * Scient tools that do work. Like T3's handoff tools, a successful call is recorded too; read,
  * list and status tools are recorded only when they fail, because agents call them in loops.
+ * Explicit WhatsApp reads are an exception so adoption is measurable; background sync
+ * and status polls do not pass through this set.
  */
 export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   // Explicit agent calls only. The background sync and status loop never pass here.
