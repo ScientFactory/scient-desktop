@@ -435,11 +435,25 @@ export const accountAgentOperations = {
   scient_account_find_profile: Effect.fn("AccountsAgent.findProfile")(function* (
     input: ToolInput<"scient_account_find_profile">,
   ) {
-    return yield* findProfiles(
+    const found = yield* findProfiles(
       yield* accountSessionScope(),
       yield* AgentInvocationContext,
       input.url,
+      { profileIds: input.profileIds },
     );
+    if (!found.best) {
+      return {
+        ...found,
+        next:
+          found.uncheckedProfileIds || found.skipped
+            ? "Check IDs and access in scient_accounts_list. For an Ask profile, use preview_open with its profileId and reuseExistingTab false to request approval."
+            : "Check scient_accounts_list for a matching sign-in. If the user wants to sign in, use scient_account_sign_in. Otherwise check the URL and access with the user.",
+      };
+    }
+    return {
+      ...found,
+      next: "To continue, call preview_open with the same URL, profileId set to best and reuseExistingTab false. Verify the signed-in identity before acting.",
+    };
   }),
   scient_account_browser_session: Effect.fn("AccountsAgent.browserSession")(function* (
     input: ToolInput<"scient_account_browser_session">,

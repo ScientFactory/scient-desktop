@@ -307,6 +307,11 @@ export interface DesktopAccountsBridge {
     readonly refused?: string;
     readonly skipped: number;
   } | null>;
+  /** Local Chrome extensions only. No browser titles, URLs or credentials cross this bridge. */
+  readonly chromeProfiles?: () => Promise<
+    ReadonlyArray<{ readonly id: string; readonly name: string | null }>
+  >;
+  readonly openChromeSettings?: (id: string) => Promise<boolean>;
   readonly sourceProfiles: () => Promise<ReadonlyArray<DesktopSourceProfileDetails>>;
   /** The site's icon as an image data URI, from the site itself and cached on disk; null if none. */
   readonly siteIcon?: (site: string) => Promise<string | null>;

@@ -1688,8 +1688,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     // SCIENT-FORK:START — Scient Accounts: browser profile search follows its owner.
     to: "/settings/accounts",
     targetId: "accounts-browser-profiles",
+    searchTerms: [msg("Browsing"), msg("Chrome tabs sharing")],
     // SCIENT-FORK:END
-    searchTerms: [msg("Browsing")],
   },
   {
     id: "browser-default-profile",

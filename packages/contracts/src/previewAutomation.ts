@@ -155,6 +155,11 @@ export const PreviewAutomationStatus = Schema.Struct({
       Schema.Struct({
         tabId: PreviewTabId,
         url: Schema.NullOr(Schema.String),
+        // SCIENT-FORK:START — Distinguish matching tabs in different Chrome windows.
+        title: Schema.optional(Schema.String),
+        windowId: Schema.optional(Schema.Int),
+        active: Schema.optional(Schema.Boolean),
+        // SCIENT-FORK:END
         openerTabId: Schema.optional(PreviewTabId),
         owner: Schema.optional(PreviewAutomationTabOwner),
         ownedByCaller: Schema.optional(Schema.Boolean),
