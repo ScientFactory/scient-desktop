@@ -553,10 +553,10 @@ Type `/` for commands or `$` to add a skill from the selected environment and
 provider. On mobile, both are also available before starting a thread on
 **New task**.
 
-The slash menu also includes skills unless you turn off **Settings → Chat →
-Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
+On web and desktop, type `$` to find skills even when they are hidden from
+the slash menu. See [Choose and manage skills](#choose-and-manage-skills).
 
-After you add or change skills, plugins, or MCP servers, use **Restart agent
+If a provider has not picked up a change to skills, plugins or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
@@ -792,7 +792,7 @@ leaving the screen, or an audio interruption preserves the existing draft and at
 discarding the new recording. Scient deletes the local audio after transcription or cancellation
 and sends only the normal message text.
 
-## Commands and skills
+## Choose and manage skills
 
 When an agent provides an artifact-template card, **Use template** adds its
 skill prompt to your existing draft. Review or edit it before sending; the
@@ -815,23 +815,23 @@ same `$name` skill token to your message. The original skill name remains search
 also reports that skill as a native slash command, Scient hides the duplicate native entry and keeps
 the `/skill:Skill Name` label.
 
-Scient-managed skills are available from **Settings → Skills** on supported providers. **Agent may
-use** lets the agent select a skill when the request clearly matches it. **Only with $name** keeps the
-skill available only when you add its exact `$name` token. Skills provide instructions; they do not
-add tools or permissions. Changes apply to the next message.
+Open [Settings → Extensions](extensions.md#choose-when-an-agent-can-use-a-skill)
+and choose **Installed → Skills** to manage active Scient skills. **Agent access**
+lets the agent choose a matching skill. **$name only** requires you to add it to
+your message. Turn the switch off to deactivate it. Skills give instructions
+without granting tools or permissions. Changes apply to the next message.
 
-Project skills live at `.scient/skills/<name>/SKILL.md` inside an initialized Scient project. A
-new valid project skill is available automatically on the next message and only in that project.
-Use **Settings → Skills → Project skills** or the project's **Skills** settings to choose **Agent
-access**, **$name only**, or **Deactivated**. Agents can create these ordinary project files when
-asked; your access choice remains controlled in Settings.
+Project skills live at `.scient/skills/<name>/SKILL.md` in an initialized Scient
+project. New valid skills are available automatically from the next message
+in that project. You can ask an agent to create one and
+[manage its use](project-settings.md#manage-project-skills) yourself.
 
 A skill token runs the skill wherever it sits in your message. Scient sends it to each provider in
 the form that provider runs, so the text before and after the token is kept. Skills that only you may
 start, and never the agent on its own, work the same way. A skill you switched off in the provider's
 settings does not appear in either menu.
 
-Use **Settings → Skills → External skills** to inspect provider-owned skills.
+Look under **Agent skills** in **Settings → Extensions → Installed → Skills** for provider-owned skills.
 Where a switch is available, it changes the provider's own setting and can also
 affect that provider outside Scient. Codex, Grok, and ordinary personal Claude
 and Droid skills support switching; other entries remain read-only when Scient

@@ -204,6 +204,24 @@ with Claude.
 On **Installed**, the **Works with** filter shows only what a chosen agent can
 use.
 
+## Choose when an agent can use a skill
+
+A skill gives the agent instructions for a task. A connector gives it tools
+to work with a service. For example, a skill can tell an agent how to review
+your notes. If the notes are in Google Drive, the agent also needs access to
+the files. You can attach them or [connect the service](#add-a-connected-service).
+
+Open **Settings → Extensions** and select **Skills**. Use **Discover** to
+find a built-in skill and turn it on. Under **Installed**, look for active
+built-in skills under **Scient skills**, your own under **Your skills**, and
+provider-managed ones under **Agent skills**. For instructions that belong
+to one project, see [Project skills](project-settings.md#manage-project-skills).
+
+For a Scient skill, choose **Agent access** to let an agent use it when it
+fits your request. Choose **$name only** to decide each time. Type `$` in
+your message and select the skill by name. Switch a skill off to deactivate
+it. To turn a built-in skill back on, find it in **Discover**.
+
 ## Your skills
 
 A skill is guidance an agent follows for one kind of work: how your lab writes
@@ -248,7 +266,7 @@ its settings.
 To install a plugin bundle, choose **Add your own** and pick the bundle's folder
 on the computer running the environment, or paste its path. A bundle
 contains only skills and connected-service definitions; nothing in it runs as a
-program. Its skills appear in **Settings → Skills**, turned off until you turn
+program. Its skills appear in **Extensions → Discover → Skills**, turned off until you turn
 them on, and its services appear under **Connected services**, waiting for you
 to sign in. A bundle's page has an On/Off switch and **Uninstall**.
 

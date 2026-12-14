@@ -85,6 +85,22 @@ to override its environment defaults. Worktree directories keep their original n
 If generation fails, or a custom name is invalid or already taken, the temporary
 branch name remains.
 
+## Schedule a task
+
+To repeat a prompt on web or desktop, open **Settings → Scheduled tasks**
+and choose **New task**. Check **Runs on**, choose the project and workspace,
+and give the task a name. Pick a model and a schedule, then choose **Create task**.
+
+For example, try this prompt with a weekly schedule in a project that has
+a folder called `Notes`.
+
+> Review the notes added or changed in the last seven days. List open
+> questions and link to the note behind each one. Leave the files unchanged.
+
+Use **Run now** to try the prompt. It runs the task immediately, including
+any actions you requested. It skips the [gate script](#skip-a-scheduled-run-when-there-is-nothing-to-do).
+For work with several stages or an approval step, see [Workflows](workflows.md).
+
 ## Scheduled tasks on mobile
 
 Open **Settings → Scheduled tasks** to create scheduled tasks or manage existing
@@ -298,11 +314,12 @@ working. Current logs, message attachments, and browser profiles are kept.
 
 ## Manage project skills
 
-Open **Settings → Skills → Project skills**, then select the project. Valid skills from the selected
-checkout's `.scient/skills` directory appear there. Choose **Agent access** to let the agent select a
-matching skill, **$name only** to require explicit selection in the composer, or **Deactivated** to
-hide it from future turns. These choices apply to the same Scient project across its worktrees;
-each worktree still uses the skill files in its own checkout.
+Open **Settings → Extensions → Installed → Skills**. Under **Project skills**,
+select the project to see valid skills in the checkout's `.scient/skills`
+directory. Choose **Agent access** to let the agent select a matching skill
+or **$name only** to require explicit selection in the composer. Switch it off
+to hide it from future turns. These choices apply across the project's
+worktrees. Each worktree uses the skill files in its own checkout.
 
 Project skills are project-owned instructions, not installed add-ons. Scient
 validates them before use but does not rewrite them or grant them extra tools
