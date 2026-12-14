@@ -1352,6 +1352,16 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   return {
     command,
     tick,
+    // Wait behind in-flight reads, delivery and setup. Keep the conversation open for follow-ups.
+    canRestart: lock(
+      Effect.gen(function* () {
+        if (!state) return true;
+        const now = yield* Clock.currentTimeMillis;
+        return (
+          !state.jobs.length && !state.sent.some((receipt) => now - (receipt.at ?? 0) < 30 * 60_000)
+        );
+      }),
+    ),
     disable: pause.pipe(Effect.andThen(lock(clear))),
   };
 });

@@ -35,6 +35,11 @@ it("matches the native receipt to its exact generation and version before instal
   nativeReady(native, selected.nativeUpdateUrl);
   await prepared;
   expect(() => preparation.quitAndInstall("1.2.5")).toThrow("not natively ready");
+  // SCIENT-FORK:START — use the existing native receipt fixture to check ordinary quit.
+  expect(() => preparation.quitAndInstall("1.2.5", false)).toThrow("not natively ready");
+  preparation.quitAndInstall(selected.version, false);
+  expect(native.quitAndInstall).not.toHaveBeenCalled();
+  // SCIENT-FORK:END
   preparation.quitAndInstall(selected.version);
   expect(native.quitAndInstall).toHaveBeenCalledOnce();
   expect(native.listenerCount("update-downloaded")).toBe(0);

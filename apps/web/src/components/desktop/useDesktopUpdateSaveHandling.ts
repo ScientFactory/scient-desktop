@@ -23,6 +23,30 @@ async function flushComposerDraftsInTurn(): Promise<void> {
 }
 
 export function useDesktopUpdateSaveHandling(): void {
+  // SCIENT-FORK:START — desktop idle restart warning. Any input cancels the countdown.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the desktop countdown
+  useEffect(() => {
+    let id: string | undefined;
+    const unsubscribe = window.desktopBridge?.onUpdateNotice?.((visible) => {
+      if (id) toastManager.close(id);
+      id = visible
+        ? toastManager.add({
+            title: m(
+              msg(
+                "Scient will restart in 30 seconds to update. Move the pointer or press a key to postpone.",
+              ),
+            ),
+            type: "info",
+            timeout: 0,
+          })
+        : undefined;
+    });
+    return () => {
+      unsubscribe?.();
+      if (id) toastManager.close(id);
+    };
+  }, []);
+  // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the native all-window save request subscription for this renderer's lifetime
   useEffect(
     () =>
