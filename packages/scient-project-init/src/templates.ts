@@ -1,7 +1,52 @@
-export function renderProjectTemplate(title: string): string {
-  return `# ${title}\n\n<!--\nThis is a starting point for the project's living context, not a finished specification.\nBuild it gradually from the user's conversations, relevant project materials, and confirmed decisions.\nUse real, supported information; do not guess or fill sections for completeness. Leave unknowns open, and distinguish assumptions from established facts when useful.\nKeep it concise and useful. The structure is flexible: sections may be added, removed, renamed, or rearranged.\nRemove guidance comments as they are replaced by meaningful project content.\n-->\n\n## Purpose\n\n<!-- Why does this project exist? What is it trying to create, understand, or accomplish? -->\n\n## Current focus\n\n<!-- What matters most at the present stage? -->\n\n## Context\n\n<!-- Add only useful materials, references, decisions, constraints, and working assumptions. -->\n\n## Open questions\n\n<!-- What remains unresolved, uncertain, or likely to change? -->\n\n## Continuation notes\n\n<!-- Add only durable information needed to continue well. Do not turn this into a running activity log. -->\n`;
+export function renderProjectTemplate(
+  title: string,
+  startingPoint?: "blank" | "study" | "research",
+): string {
+  const purpose =
+    startingPoint === "study" ? "Study" : startingPoint === "research" ? "Research" : "";
+  return `# ${title}
+
+*Start with what you know. You and your agent can update this overview as the project develops.*
+
+## Purpose
+
+${purpose ? purpose + "\n\n" : ""}*What do you want to accomplish?*
+
+## Current focus
+
+*What matters most right now?*
+
+## Context
+
+*Which materials, decisions or constraints matter for this work?*
+
+## Open questions
+
+*What still needs to be figured out?*
+
+## Continuation notes
+
+*What would help you pick up where you left off?*
+`;
 }
 
 export function renderAgentsTemplate(): string {
-  return `# Agent guidance\n\n<!--\nThis is starting guidance for agents working on an evolving project.\nDevelop it with the user as durable project needs become clear.\nKeep it concise and remove, replace, or reorganize guidance when that improves the project.\n-->\n\n- Read \`PROJECT.md\` before substantial work and use it to understand the project's current context and direction.\n- Follow explicit user instructions and established project decisions. When genuine ambiguity remains, understand the intended outcome and use first-principles reasoning to avoid unsupported assumptions, not to override instructions or overcomplicate routine work.\n- Adapt to the project's actual goals, terminology, materials, and working style. Do not impose a domain, methodology, workflow, or output format.\n- Do not invent facts, sources, results, decisions, or requirements. Make consequential assumptions and uncertainty explicit.\n- Preserve user-authored context and instructions. Do not rewrite them merely to match a template or preferred structure.\n- Actively develop \`PROJECT.md\` and this file as you learn through conversation and relevant project materials. Record confirmed project context and clear, ongoing user guidance without waiting for a separate request. Replace placeholders and remove irrelevant template content; preserve useful user-authored context.\n- Ask focused questions as context develops when useful project background or agent guidance is missing, even if the immediate task can proceed. Gather it gradually; do not require an onboarding questionnaire.\n- Keep both files slim and current. do not update them automatically after every task. Update them when useful, durable context becomes clear. Record information that will help future work, not activity history or one-task directions; clarify scope before treating ambiguous preferences as lasting guidance.\n`;
+  return `# Agent guidance
+
+These instructions are a starting point. Develop them with the user as the project takes shape. Keep them concise and revise or remove guidance when it no longer fits.
+
+## Working on this project
+
+- Read \`PROJECT.md\` before substantial work to understand the project's context and direction.
+- Follow explicit user instructions and established project decisions. When something is unclear, reason from the intended outcome and avoid unsupported assumptions.
+- Adapt to the project's goals, terminology, materials and working style. Do not impose a domain, methodology, workflow or output format.
+- Do not invent facts, sources, results, decisions or requirements. Make consequential assumptions and uncertainty explicit.
+
+## Keeping the project up to date
+
+- Preserve user-authored context and instructions. Only change the structure when it helps the work.
+- Actively develop \`PROJECT.md\` and this file from conversations and project materials. Record confirmed context and clear ongoing guidance without waiting for a separate request. Replace prompts as real information becomes available.
+- Ask focused questions as useful background or guidance becomes relevant. Gather it gradually, even when the immediate task can proceed.
+- Keep both files concise. Update them when something will matter for future work. Leave out activity logs and one-time requests. Clarify ambiguous preferences before treating them as lasting guidance.
+`;
 }
