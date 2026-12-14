@@ -500,6 +500,17 @@ A concise introduction.
     );
   });
 
+  it("keeps a last row written with &, even empty, and no row for space after the last \\\\", () => {
+    const rows = (body: string) =>
+      projectLatexVisualDocument(document(`\\begin{tabular}{ll}\n${body}\n\\end{tabular}`))
+        .blocks[0]!.node.attrs?.rows;
+    expect(rows("a & b \\\\\n & ")).toEqual([
+      ["a", "b"],
+      ["", ""],
+    ]);
+    expect(rows("a & b \\\\\n")).toEqual([["a", "b"]]);
+  });
+
   it("edits simple table cells while preserving the surrounding tabularx source", () => {
     const source = document(`\\begin{table}[htbp]
 \\centering

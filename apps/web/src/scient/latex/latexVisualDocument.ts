@@ -4868,7 +4868,8 @@ function parseTablePreview(
             terminated: row.to < body.source.length,
           };
         })
-        .filter((row) => row.terminated || row.rows.some(Boolean));
+        // Space after the last \\ is no row; a last row written with & is one, empty or not.
+        .filter((row) => row.terminated || row.rows.length > 1 || row.rows.some(Boolean));
   // A plain grid with a cell the field cannot hold, or with a short row, opens
   // with only those cells locked.
   // A defined letter can stand for several columns: rows are as wide as the
