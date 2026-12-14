@@ -13,8 +13,19 @@ interface Atom {
 }
 
 interface Model {
+  readonly lastOffset: number;
   at(offset: number): Atom;
   offsetOf(atom: Atom): number;
+}
+
+/**
+ * Whether the field's top is a multi-line display itself (multline, gather): spelled by offsets
+ * it gives only its rows' atoms, so its whole spelling must be read from the top.
+ */
+export function mathFieldTopIsDisplay(math: MathfieldElement): boolean {
+  const root = (math as unknown as { _mathfield?: { model?: { root?: Atom } } })._mathfield?.model
+    ?.root;
+  return Boolean(root && root.type !== "root");
 }
 
 /** Tokens before and after an input's range; null when its place cannot be proved. */
@@ -36,6 +47,20 @@ export function mathInputPlace(
   spell: (from: number, to?: number) => string,
   keys: (spelling: string) => readonly string[],
 ): MathInputPlace | null {
+  // A place MathLive's internals cannot give is not proved: the input falls back, never throws.
+  try {
+    return readPlace(math, inputType, spell, keys);
+  } catch {
+    return null;
+  }
+}
+
+function readPlace(
+  math: MathfieldElement,
+  inputType: string,
+  spell: (from: number, to?: number) => string,
+  keys: (spelling: string) => readonly string[],
+): MathInputPlace | null {
   const model = (math as unknown as { _mathfield?: { model?: Model } })._mathfield?.model;
   if (!model) return null;
   const isRoot = (atom: Atom | null | undefined) => !atom || atom.type === "root";
@@ -48,11 +73,11 @@ export function mathInputPlace(
     const from = before(atom);
     return from < 0 ? null : [from, model.offsetOf(atom)];
   };
-  // Each branch of `parent` as [its first atom's offset, its last atom's offset], in order.
-  const branches = (parent: Atom) => {
-    const end = model.offsetOf(parent);
+  // Each branch of `parent`, whose atoms lie before `end`, as [its first atom's offset, its last
+  // atom's offset], in order.
+  const branches = (parent: Atom, start: number, end: number) => {
     const firsts: number[] = [];
-    for (let offset = before(parent) + 1; offset < end; offset++) {
+    for (let offset = start; offset < end; offset++) {
       const atom = model.at(offset);
       if (atom.parent === parent && atom.type === "first") firsts.push(offset);
     }
@@ -63,12 +88,16 @@ export function mathInputPlace(
     const parent = model.at(offset).parent;
     if (isRoot(parent)) return keys(spell(0, offset));
     if (depth > 64) return null;
-    const outer = around(parent!);
-    const ranges = branches(parent!);
+    // A multi-line display (multline, gather) is itself the field's top: its rows and cells are
+    // the branches of the whole spelling.
+    const top = !parent!.parent;
+    const outer: [number, number] | null = top ? [-1, model.lastOffset + 1] : around(parent!);
+    if (!outer) return null;
+    const ranges = branches(parent!, outer[0] + 1, outer[1]);
     const index = ranges.findIndex(([from, to]) => from <= offset && offset <= to);
-    if (!outer || index < 0) return null;
-    const prefix = tokensBefore(outer[0], depth + 1);
-    const whole = keys(spell(outer[0], outer[1]));
+    if (index < 0) return null;
+    const prefix = top ? [] : tokensBefore(outer[0], depth + 1);
+    const whole = keys(top ? spell(0) : spell(outer[0], outer[1]));
     const starts = contentStarts(
       whole,
       ranges.map(([from, to]) => keys(spell(from, to))),

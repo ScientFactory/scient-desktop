@@ -64,7 +64,7 @@ import {
   type MathFieldInput,
   type MathFieldKept,
 } from "./latexMathFieldEdit";
-import { mathInputPlace } from "./mathFieldInputPlace";
+import { mathFieldTopIsDisplay, mathInputPlace } from "./mathFieldInputPlace";
 import {
   latexSelectionCommand,
   runLatexSelectionCommand,
@@ -243,7 +243,9 @@ export const LatexMathField = forwardRef<
   const edits = useRef<MathFieldKept | null>(null);
   const fieldSource = (math: MathfieldElement, from = 0, to?: number) =>
     mathTextFormattingSource(
-      math.getValue(from, to ?? math.lastOffset, "latex-without-placeholders"),
+      from === 0 && to === undefined && mathFieldTopIsDisplay(math)
+        ? math.getValue("latex-without-placeholders")
+        : math.getValue(from, to ?? math.lastOffset, "latex-without-placeholders"),
       initialMacros.current,
       completionContext.current.source,
       currentConfiguration.current.value,

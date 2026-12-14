@@ -2,7 +2,9 @@
  * The field publishes MathLive's spelling of the whole formula. Only the tokens the user changed
  * reach the source; MathLive's other spacing and brace choices never do.
  */
+import type { MathfieldElement } from "mathlive";
 import { describe, expect, it } from "vite-plus/test";
+import { mathInputPlace } from "./mathFieldInputPlace";
 import {
   latexMathTokenKeys,
   mathFieldKeptAfter,
@@ -179,5 +181,34 @@ describe("mapping a field edit onto the authored formula", () => {
   it("refuses an edit inside a construct MathLive spelled differently", () => {
     // `\frac12` has no authored brace to anchor the edited denominator to.
     expect(narrowMathFieldEdit(r`\frac12`, r`\frac{1}{2}`, r`\frac{1}{3}`)).toBeNull();
+  });
+});
+
+// Re-check R30: a place MathLive's internals cannot give is not proved, and nothing throws.
+describe("placing an input whose structure cannot be read", () => {
+  const fail = () => {
+    throw new TypeError("Cannot read properties of undefined (reading 'branch')");
+  };
+  it.for([
+    ["the offset's atom", { at: fail }],
+    [
+      "an atom's parent",
+      {
+        at: () => ({
+          type: "mord",
+          get parent() {
+            return fail();
+          },
+        }),
+      },
+    ],
+  ] as const)("gives no place when reading %s throws", ([, broken]) => {
+    const model = { lastOffset: 3, offsetOf: () => 1, ...broken };
+    const math = {
+      _mathfield: { model },
+      selection: { ranges: [[3, 3]] },
+      position: 3,
+    } as unknown as MathfieldElement;
+    expect(mathInputPlace(math, "insertText", () => "a+b", latexMathTokenKeys)).toBeNull();
   });
 });

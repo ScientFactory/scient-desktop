@@ -157,6 +157,45 @@ describe("an edit in the mounted math field", () => {
     expect(_fixture.source).toBe(original.replace(formula, saved));
   });
 
+  // Re-check R30: an input in a multi-line display is placed in its row and cell.
+  it.each([
+    ["multline", "a = b + c \\\\ + d + 1", "+1", "a = b + c \\\\ + d + 1+1"],
+    ["multline", "a = b + c \\\\ + d + 1", "{Backspace}", "a = b + c \\\\ + d +"],
+    // align and gather show as a block in the formula: the caret goes into its last cell.
+    ["gather", "a + 1 \\\\ b + 1", "{ArrowLeft}+1", "a + 1 \\\\ b + 1+1"],
+    ["align", "a &= b + b \\\\ c &= b + b", "{ArrowLeft}+b", "a &= b + b \\\\ c &= b + b+b"],
+    [
+      "equation",
+      "f = \\begin{cases} 1 & y \\\\ 0 & y + y \\end{cases}",
+      "{ArrowLeft}+y",
+      "f = \\begin{cases} 1 & y \\\\ 0 & y + y+y \\end{cases}",
+    ],
+    [
+      "equation",
+      "\\begin{pmatrix} d & d \\\\ c & d + d \\end{pmatrix}",
+      "{ArrowLeft}+d",
+      "\\begin{pmatrix} d & d \\\\ c & d + d+d \\end{pmatrix}",
+    ],
+  ])("saves keys in the last row of %s %s: %s", async (environment, formula, keys, saved) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const display = (body: string) => `\\begin{${environment}}${body}\\end{${environment}}`;
+    // No error from MathLive's internals escapes an input handler.
+    const errors: string[] = [];
+    const uncaught = (event: ErrorEvent) => errors.push(event.message);
+    window.addEventListener("error", uncaught);
+    _fixture.cleanup.defer(() => window.removeEventListener("error", uncaught));
+    await mount(_fixture, `Before.\n\n${display(formula)}\n\nAfter.`);
+    const original = _fixture.source;
+    await typeAtEnd(_fixture, keys);
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock();
+      expect(_fixture.source).not.toBe(original);
+    });
+    expect(_fixture.source).toBe(original.replace(display(formula), display(saved)));
+    expect(errors.filter((message) => !message.includes("ResizeObserver"))).toEqual([]);
+  });
+
   // Re-check R4: two edits before one publication change only their own tokens.
   it.each([
     [
