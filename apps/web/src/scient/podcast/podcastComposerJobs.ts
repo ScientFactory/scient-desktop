@@ -8,6 +8,8 @@ import type { useThreadPodcastDraft } from "./threadPodcastDraft";
 type EpisodeDraft = ReturnType<typeof useThreadPodcastDraft>;
 type Work = {
   episode?: PodcastVersion;
+  /** Desktop rendering can stop after saving the script but before creating a server job. */
+  savedScriptCwd?: string;
   submitted: Pick<EpisodeDraft, "language" | "twoHosts" | "narration">;
   writing?: AbortController;
   reviewFirst?: boolean;

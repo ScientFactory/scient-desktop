@@ -167,6 +167,7 @@ export function usePodcastAudio({
   draftHosts = 1,
   transcript,
   savedScriptCwd,
+  onScriptSaved,
   browseNarrators = false,
   onSaved,
 }: {
@@ -180,6 +181,7 @@ export function usePodcastAudio({
   transcript?: string | undefined;
   /** The workspace where the transcript already lives at this episode's relative output path. */
   savedScriptCwd?: string | undefined;
+  onScriptSaved?: (versionId: string, cwd: string) => void;
   browseNarrators?: boolean;
   onSaved?: (versionId: string | undefined, path: string) => void;
 }) {
@@ -327,7 +329,8 @@ export function usePodcastAudio({
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS)
       throw new Error(gt`The script and its settings exceed the podcast file limit.`);
     const path = { cwd: root, relativePath: `Podcasts/${stem}.md` };
-    const options = { signal, reportFailure: false };
+    signal.throwIfAborted();
+    // Let an already dispatched create report success even if Stop races with the write.
     const saved = requireSaved
       ? undefined
       : await runAtomCommand(
@@ -337,13 +340,13 @@ export function usePodcastAudio({
             environmentId,
             input: { ...path, contents, createOnly: true },
           },
-          options,
+          { reportFailure: false },
         );
-    signal.throwIfAborted();
     if (saved?._tag === "Success") {
       client.refresh();
       return;
     }
+    signal.throwIfAborted();
     const existing = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.readFileOrdered,
@@ -351,7 +354,7 @@ export function usePodcastAudio({
         environmentId,
         input: path,
       },
-      options,
+      { signal, reportFailure: false },
     );
     signal.throwIfAborted();
     if (
@@ -466,6 +469,8 @@ export function usePodcastAudio({
           : Promise.resolve(contents);
         const saved = finalTranscript.then(async (complete) => {
           await saveLocalScript(next.stem, complete, controller.signal, alreadySaved);
+          if (versionId && root) onScriptSaved?.(versionId, root);
+          controller.signal.throwIfAborted();
           return complete;
         });
         if (!opening) await saved;

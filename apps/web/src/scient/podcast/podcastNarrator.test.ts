@@ -121,7 +121,32 @@ describe("podcast narrator availability", () => {
         desktop.podcastSpeechModel,
         true,
       ),
-    ).toBe(desktop.podcastNarrationEngine);
+    ).toBe(desktop.podcastNarrationEngine ?? "local");
+  });
+
+  it("honors legacy FP32 on desktop even when server Phonon is available", () => {
+    const local = { installed: [], kokoro: ["fp32"], phonon: true, language: "en" } as const;
+    const legacy = { podcastSpeechModel: "fp32" } as const;
+    expect(resolvePodcastNarrator(legacy, environmentId, phonon, undefined, local)).toEqual({
+      kind: "kokoro",
+      model: "fp32",
+      installed: true,
+    });
+    expect(
+      resolvePodcastNarrator(legacy, environmentId, phonon, undefined, {
+        ...local,
+        kokoro: [],
+      }),
+    ).toEqual({ kind: "kokoro", model: "fp32", installed: false });
+    expect(
+      resolvePodcastNarrator(
+        { ...legacy, podcastNarrationEngine: "auto" },
+        environmentId,
+        phonon,
+        undefined,
+        local,
+      ).kind,
+    ).toBe("phonon");
   });
 
   it("requires the configured cloud key in the active environment", () => {

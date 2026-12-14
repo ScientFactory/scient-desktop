@@ -50,11 +50,11 @@ export function podcastNarrationEngineForPlatform(
   model: NarrationPreference["podcastSpeechModel"],
   desktop: boolean,
 ) {
+  // Before the engine preference existed, choosing FP32 selected desktop Kokoro.
+  if (engine === undefined && model === "fp32") return desktop ? "local" : "auto";
   if (
     !desktop &&
-    (engine === "local" ||
-      DesktopPodcastNarrator.literals.some((narrator) => narrator === engine) ||
-      (engine === undefined && model === "fp32"))
+    (engine === "local" || DesktopPodcastNarrator.literals.some((narrator) => narrator === engine))
   )
     return "auto";
   return engine;

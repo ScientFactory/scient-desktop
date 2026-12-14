@@ -408,8 +408,11 @@ function DownloadableModelCard({
   const isActive = (settings: ClientSettings) =>
     preference.podcastNarrationEngine === "local"
       ? settings.podcastSpeechModel === model.value &&
-        (settings.podcastNarrationEngine === "local" ||
-          (!settings.podcastNarrationEngine && model.value === "fp32"))
+        podcastNarrationEngineForPlatform(
+          settings.podcastNarrationEngine,
+          settings.podcastSpeechModel,
+          true,
+        ) === "local"
       : settings.podcastNarrationEngine === model.value;
   const active = useClientSettings(isActive);
   const setup = usePodcastModelSetup(model.value, async () => {
@@ -657,7 +660,7 @@ function NarrationEngineSelect({
   const selected =
     engine === "cloud"
       ? "cloud:" + (cloud?.environmentId === environmentId ? (cloud?.engineId ?? "") : "")
-      : engine === "local" || (!engine && model === "fp32")
+      : engine === "local"
         ? "kokoro:" + model
         : !engine
           ? "auto"

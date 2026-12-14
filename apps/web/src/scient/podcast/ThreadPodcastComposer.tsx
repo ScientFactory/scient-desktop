@@ -143,6 +143,12 @@ export function ThreadPodcastComposer({
     language: episode?.settings.language ?? language,
     draftHosts: twoHosts ? 2 : 1,
     browseNarrators: true,
+    savedScriptCwd: work?.savedScriptCwd,
+    onScriptSaved: (versionId, cwd) => {
+      const current = jobs.getState()[key];
+      if (current?.episode?.scriptVersionId === versionId && current.savedScriptCwd !== cwd)
+        jobs.setState({ [key]: { ...current, savedScriptCwd: cwd } });
+    },
     onSaved: (versionId, path) => completeThreadPodcast(key, versionId, path),
   });
   const speech = podcastSpeechProvider(audio.narrator);
