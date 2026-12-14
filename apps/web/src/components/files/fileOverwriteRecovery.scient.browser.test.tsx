@@ -755,4 +755,28 @@ describe("an overwrite the server refuses (D3)", () => {
     await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
   });
+
+  it.each([
+    ["the read arrives before the click (0.5 s and later)", true],
+    ["the click comes before the read (about 30 ms)", false],
+  ])(
+    "trigger B, %s: the newer file is never overwritten without a choice made after reading it",
+    async (_order, readFirst) => {
+      await using fixture = await conflicted();
+      await fixture.click("Use my edits");
+      await fixture.outside(text("again"), readFirst);
+      if (readFirst) {
+        // The confirmation was for the older copy: the notice for the newer one replaces it.
+        await vi.waitFor(() => expect(fixture.button("Overwrite disk")).toBeNull());
+        expect(fixture.visible(notice)).toBe(true);
+      } else {
+        await fixture.click("Overwrite disk");
+        await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+        await fixture.read();
+      }
+      expect(fixture.disk).toEqual(text("again"));
+      await savesWithTwoClicks(fixture, "base mine");
+      expect(fixture.requests.at(-1)?.expectedRevision).toBe(revisionOf(text("again")));
+    },
+  );
 });

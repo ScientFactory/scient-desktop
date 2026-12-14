@@ -227,15 +227,21 @@ export function useWorkspaceFileRefresh(input: {
     setNoticeSource(authoritative);
     if (authoritative !== null)
       setReloadNotice((current) =>
-        current !== null &&
-        current.relativePath === input.relativePath &&
-        !(current.kind === "confirm-overwrite" && current.contents !== null)
-          ? {
-              ...current,
-              contents: authoritative.contents,
-              revision: authoritative.revision,
-            }
-          : current,
+        current === null || current.relativePath !== input.relativePath
+          ? current
+          : current.kind === "confirm-overwrite" &&
+              current.contents !== null &&
+              current.revision === authoritative.revision
+            ? current
+            : {
+                ...current,
+                // A confirmation shown for an older copy is not offered over the newer one.
+                ...(current.kind === "confirm-overwrite"
+                  ? { kind: "external-change" as const }
+                  : {}),
+                contents: authoritative.contents,
+                revision: authoritative.revision,
+              },
       );
   }
   // The wait ends when a read settles readable, also when it returns the same file as before.

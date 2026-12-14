@@ -154,21 +154,27 @@ describe("workspace refresh ownership", () => {
       revision: "r1",
     });
 
-    // Confirmation freezes the exact snapshot even if another read completes.
+    // A newer read ends that confirmation: the choice is made again over the newer snapshot.
     mocks.file = {
       ...mocks.file,
       authoritativeData: file("Newer external", "r2"),
     };
     await render(_fixture, { sourcePending: true });
     result = await render(_fixture, { sourcePending: true });
-    expect(result.reloadNotice).toMatchObject({ contents: "External", revision: "r1" });
+    expect(result.reloadNotice).toMatchObject({
+      kind: "external-change",
+      contents: "Newer external",
+      revision: "r2",
+    });
 
+    await act(() => result.requestOverwrite());
+    result = await render(_fixture, { sourcePending: true });
     await act(() => result.resolveReloadNotice("retry"));
     result = await render(_fixture, { sourcePending: true });
     expect(result.saveResolution).toMatchObject({
       action: "retry",
-      contents: "External",
-      revision: "r1",
+      contents: "Newer external",
+      revision: "r2",
     });
     await act(() => result.handleSaveResolutionApplied());
     result = await render(_fixture, { sourcePending: true });
