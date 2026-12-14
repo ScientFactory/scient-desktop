@@ -143,6 +143,11 @@ export function codexReplayPreamble(input: {
   readonly sentPrompt?: string;
   readonly startRequestId?: number;
   readonly cwd?: string;
+  /** The turn policy the adapter sends when the turn runs under another runtime mode. */
+  readonly turnPolicy?: Pick<
+    typeof CodexClient.V2TurnStartParams.Type,
+    "approvalPolicy" | "sandboxPolicy"
+  >;
 }): Array<CodexReplay.CodexAppServerReplayEntry> {
   return [
     {
@@ -248,6 +253,7 @@ export function codexReplayPreamble(input: {
           approvalPolicy: "never",
           approvalsReviewer: "user",
           sandboxPolicy: { type: "dangerFullAccess" },
+          ...input.turnPolicy,
           summary: "auto",
           collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
           additionalContext: {

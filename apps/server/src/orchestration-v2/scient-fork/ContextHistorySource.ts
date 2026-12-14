@@ -334,8 +334,17 @@ export const freezeContextHistory = Effect.fn("ContextHistory.freeze")(function*
 ) {
   if (event.type !== "turn-item.updated") return;
   yield* expandRangesShowing(sql, event.threadId, event.payload.id);
+  yield* sql.batch(prepareContextHistoryFreeze(sql, event));
+});
+
+/** Freeze direct handoff references. Inherited ranges read the fork's frozen copy. */
+export function prepareContextHistoryFreeze(
+  sql: SqlClient.SqlClient,
+  event: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>,
+) {
   const bodyId = `before:${event.id}`;
-  yield* sql`
+  return [
+    sql`
     INSERT OR IGNORE INTO scient_handoff_frozen_items (body_id, item_json)
     SELECT ${bodyId}, item.payload_json FROM orchestration_v2_projection_turn_items AS item
     WHERE item.turn_item_id = ${event.payload.id} AND item.thread_id = ${event.threadId}
@@ -345,14 +354,15 @@ export const freezeContextHistory = Effect.fn("ContextHistory.freeze")(function*
             SELECT 1 FROM scient_fork_frozen_items AS frozen
             WHERE frozen.thread_id = history.view_thread_id AND frozen.position = history.fork_position)
           AND EXISTS (SELECT 1 FROM scient_handoff_projection_sources AS projected WHERE projected.source_id = history.source_id))
-  `;
-  yield* sql`
+  `,
+    sql`
     UPDATE scient_handoff_history SET body_id = ${bodyId}
     WHERE source_thread_id = ${event.threadId} AND source_item_id = ${event.payload.id}
       AND body_id IS NULL AND EXISTS (SELECT 1 FROM scient_handoff_frozen_items WHERE body_id = ${bodyId})
       AND EXISTS (SELECT 1 FROM scient_handoff_projection_sources AS projected WHERE projected.source_id = scient_handoff_history.source_id)
-  `;
-});
+  `,
+  ];
+}
 
 /** Membership and kept bodies survive rebuild. Only the replay cursor resets:
  * a source cannot freeze an item until its capture event has been replayed. */

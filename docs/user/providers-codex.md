@@ -193,6 +193,12 @@ from your computer before repeating the task. Connecting to Scient through a
 relay or tunnel does not by itself expose that page. Scient's built-in browser
 preview uses its own browser session.
 
+## Let Codex work longer
+
+Choose **Persistent** under **Reasoning** in the model picker to let Codex work
+longer on a task. This can use up your limits faster. Choose another level to
+turn it off. Only models and accounts that offer Persistent show it.
+
 ## Use Daybreak
 
 Models with cyber access programs show a Cyber Access option in the model

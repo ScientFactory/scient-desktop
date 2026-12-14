@@ -565,6 +565,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
         },
       }),
       {
+        enableGlobalVirtualStore: false,
         supportedArchitectures: {
           os: ["linux"],
           cpu: ["x64"],
@@ -594,6 +595,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
         overrides: {},
       }),
       {
+        enableGlobalVirtualStore: false,
         supportedArchitectures: {
           os: ["darwin"],
           cpu: ["arm64"],

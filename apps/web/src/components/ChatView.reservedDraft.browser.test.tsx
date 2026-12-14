@@ -34,11 +34,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // A load of a draft's reserved thread before the server creates it answers 404, which reads as
 // deleted and leaves the new thread unloaded until a retry up to 30 seconds later.
 it("an open new-thread draft does not load its reserved thread before the server lists it", async () => {
