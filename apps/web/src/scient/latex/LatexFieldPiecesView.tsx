@@ -1,15 +1,13 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ComponentPropsWithoutRef,
-} from "react";
+import { useLayoutEffect, useRef, type ComponentProps, type ComponentPropsWithoutRef } from "react";
 import type { LatexFieldPiece } from "./latexFieldPieces";
 import { LatexTextField, replaceLatexFieldDraft } from "./LatexTextField";
 
-// Two texts a field can show for the same run: they differ only in how many spaces stand.
-const spacing = (text: string) => text.replace(/\s+/gu, " ").trim();
+// Chromium's insertText emits input without beforeinput. Give the field's input history
+// the selection before the replacement, including any earlier unpublished typing.
+function insertText(field: HTMLTextAreaElement, text: string) {
+  field.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: text }));
+  document.execCommand("insertText", false, text);
+}
 
 type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & {
   pieces: readonly LatexFieldPiece[];
@@ -39,17 +37,6 @@ export function LatexFieldPiecesView({
 }: Props) {
   // The declaration's data attributes also mark the whole line, which carries its type size.
   const data = Object.fromEntries(Object.entries(field).filter(([key]) => key.startsWith("data-")));
-  // What each field last published, kept on screen while the source still reads as it: the
-  // next input is placed against the text the field showed, not against TeX's spacing of it.
-  const [published, setPublished] = useState<{
-    count: number;
-    texts: ReadonlyMap<number, string>;
-  }>({ count: pieces.length, texts: new Map() });
-  const shown = (index: number) => {
-    const text = published.count === pieces.length ? published.texts.get(index) : undefined;
-    const piece = pieces[index]!;
-    return text !== undefined && spacing(text) === spacing(piece.text) ? text : piece.text;
-  };
   // A typed line break, once written, splits its field: the text after it is the field after
   // the break's own piece, and the caret moves there.
   const line = useRef<HTMLSpanElement>(null);
@@ -57,8 +44,8 @@ export function LatexFieldPiecesView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the caret into the field a written line break made, once its pieces are drawn
   useLayoutEffect(() => {
     const broken = split.current;
-    if (!broken || broken.count === pieces.length) return;
     split.current = null;
+    if (!broken || broken.count >= pieces.length || pieces[broken.index + 1]?.text !== "\n") return;
     const fields = line.current?.querySelectorAll<HTMLTextAreaElement>("textarea");
     const at = (index: number) =>
       [...(fields ?? [])].find((item) => item.dataset.frontMatterPiece === String(index));
@@ -83,13 +70,13 @@ export function LatexFieldPiecesView({
             rows={1}
             disabled={disabled}
             draftKey={draftKey ? `${draftKey}:${index}` : undefined}
-            value={shown(index)}
+            value={piece.text}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing) field.onKeyDown?.(event);
               else {
                 event.preventDefault();
                 if (breaks && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey)
-                  document.execCommand("insertText", false, "\n");
+                  insertText(event.currentTarget, "\n");
               }
             }}
             // Pasted lines are one line: each line end is a space.
@@ -97,7 +84,7 @@ export function LatexFieldPiecesView({
               const text = event.clipboardData.getData("text/plain");
               if (!/[\r\n]/u.test(text)) return field.onPaste?.(event);
               event.preventDefault();
-              document.execCommand("insertText", false, text.replace(/[\t ]*\r?\n[\t ]*/gu, " "));
+              insertText(event.currentTarget, text.replace(/[\t ]*(?:\r\n?|\n)[\t ]*/gu, " "));
             }}
             onValueChange={(text, _fieldId, kept) => {
               if (text.includes("\n")) {
@@ -112,14 +99,7 @@ export function LatexFieldPiecesView({
               }
               // The text the field showed, and what this input kept of it; without the runs,
               // the field is written whole.
-              const edit = { base: shown(index), same: kept ?? [] };
-              setPublished((previous) => ({
-                count: pieces.length,
-                texts: new Map(previous.count === pieces.length ? previous.texts : []).set(
-                  index,
-                  text,
-                ),
-              }));
+              const edit = { base: piece.text, same: kept ?? [] };
               onPiecesChange(
                 pieces.map((item, at) => (at === index ? { ...item, text, edit } : item)),
               );

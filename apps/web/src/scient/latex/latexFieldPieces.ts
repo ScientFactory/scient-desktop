@@ -145,7 +145,17 @@ function locks(
     return shown !== null && !shown.includes("\n");
   };
   // TeX skips the spaces after a bare command's name: they end the name, and are the command's.
-  const ending = (to: number) => /^[\t\r\n ]*/u.exec(value.slice(to, end))![0].length;
+  const ending = (to: number) => {
+    const gap = /^[\t\r\n ]*/u.exec(value.slice(to, end))![0];
+    // A cleared run between two separators still owns the space before the second one.
+    if (gap.length < 2 || !gap.endsWith(" ")) return gap.length;
+    const next = value.slice(to + gap.length, end);
+    const name = /^\\(and|sep)(?![A-Za-z@])/u.exec(next)?.[1];
+    const fixed = name && fixedPrint(name, [], reading);
+    return /^\\\\(?![[*])/u.test(next) || fixed === "\n" || fixed === ", "
+      ? gap.length - 1
+      : gap.length;
+  };
   for (let at = start; at < end;) {
     const character = value[at]!;
     if (character === "%") {
@@ -164,7 +174,7 @@ function locks(
       // A line break, with its star and spacing, is one piece; only a plain one is drawn.
       const to = at + /^\\\\\*?(?:\[[^\]]*\])?/u.exec(value.slice(at, end))![0].length;
       // The spaces that start the next line print nothing.
-      const spaces = /^[\t\r\n ]*/u.exec(value.slice(to, end))![0].length;
+      const spaces = ending(to);
       if (to === at + 2) lock(at, to + spaces, "\n", true);
       else lock(at, to + spaces, value.slice(at, to) + (spaces ? " " : ""));
       at = to + spaces;
@@ -249,17 +259,20 @@ function runEnd(value: string, piece: Pick<LatexFieldPieceRange, "from" | "to" |
   return piece.to - trail;
 }
 
+/** After a comment, indentation is hidden but a further line end is still a space. */
+function runStart(value: string, piece: Pick<LatexFieldPieceRange, "from" | "to">) {
+  return value[piece.from - 1] === "\n"
+    ? piece.from + /^[\t ]*/u.exec(value.slice(piece.from, piece.to))![0].length
+    : piece.from;
+}
+
 /** What a run of text shows: plain text, without the spaces the pieces beside it remove. */
 function runText(
   value: string,
   piece: Pick<LatexFieldPieceRange, "from" | "to" | "unskipped">,
   plain: (source: string) => string | null,
 ) {
-  // TeX skips the indentation at a line's start, after a comment.
-  const start =
-    value[piece.from - 1] === "\n"
-      ? piece.from + /^[\t ]*/u.exec(value.slice(piece.from, piece.to))![0].length
-      : piece.from;
+  const start = runStart(value, piece);
   const end = runEnd(value, piece);
   return plain(value.slice(Math.min(start, end), end));
 }
@@ -354,19 +367,19 @@ interface Unit {
 function runUnits(value: string, piece: LatexFieldPieceRange, reading: LatexFieldReading) {
   const units: Unit[] = [];
   const ends = runEnd(value, piece);
-  // TeX skips the indentation at a line's start, after a comment.
-  let skip = value[piece.from - 1] === "\n";
+  const start = runStart(value, piece);
+  let skip = false;
   let owned = false;
   for (let at = piece.from; at < piece.to;) {
     const rest = value.slice(at, piece.to);
-    const spaces = /^[\t\r\n ]+/u.exec(rest)?.[0].length ?? 0;
+    const spaces = at < start ? start - at : (/^[\t\r\n ]+/u.exec(rest)?.[0].length ?? 0);
     if (spaces) {
       // Spaces a piece beside the run removes show nothing.
       const removed = at >= ends;
       units.push({
         from: at,
         to: at + spaces,
-        text: skip || removed ? "" : " ",
+        text: at < start || skip || removed ? "" : " ",
         spaces: true,
         removed,
         owned,
@@ -431,6 +444,75 @@ function liveStarts(units: readonly Unit[], live: string, strict = false): numbe
   return from(0, 0);
 }
 
+/**
+ * Live spaces sit before the whitespace a break removes or after a comment's indentation.
+ * Give them their own bytes and leave the original whitespace outside the edit.
+ */
+function liveUnits(
+  value: string,
+  units: readonly Unit[],
+  base: string,
+  prior?: LatexFieldPieceEdit,
+) {
+  const starts = liveStarts(units, base, true);
+  if (!starts) return null;
+  const mapped: Unit[] = [];
+  const positions: number[] = [];
+  for (const [index, unit] of units.entries()) {
+    const start = starts[index]!;
+    const end = starts[index + 1]!;
+    const length = end - start;
+    if (!unit.spaces || unit.owned || length === unit.text.length) {
+      mapped.push(unit);
+      positions.push(start);
+      continue;
+    }
+    const extra = unit.to - unit.from - length;
+    if (extra < 0) return null;
+    // A printed space can represent many source bytes. If the previous input kept
+    // exactly one such space, that is where the original line ending still stands.
+    let expanded = -1;
+    if (unit.text && extra) {
+      if (prior && latexKeptRunsHold(prior.same, prior.base, base)) {
+        for (const [, to, count] of prior.same) {
+          const left = Math.max(to, start);
+          const right = Math.min(to + count, end);
+          if (left >= right) continue;
+          if (expanded >= 0 || right !== left + 1) {
+            expanded = -1;
+            break;
+          }
+          expanded = left;
+        }
+      }
+      if (expanded < 0) {
+        // It can still be kept or replaced whole. Never guess a cut inside it.
+        mapped.push(unit);
+        positions.push(start);
+        continue;
+      }
+    }
+    let from = !unit.text && !unit.removed ? unit.from + extra : unit.from;
+    if (from > unit.from) {
+      mapped.push({ ...unit, to: from });
+      positions.push(start);
+    }
+    for (let at = start; at < end; at++) {
+      const to = from + 1 + (at === expanded ? extra : 0);
+      if (at !== expanded && value[from] !== base[at]) return null;
+      mapped.push({ ...unit, from, to, removed: false, text: base[at]! });
+      positions.push(at);
+      from = to;
+    }
+    if (from < unit.to) {
+      mapped.push({ ...unit, from });
+      positions.push(end);
+    }
+  }
+  positions.push(base.length);
+  return { units: mapped, starts: positions };
+}
+
 /** A run's change: live `[from, to)` of the old text became `[nextFrom, nextTo)` of the new. */
 interface RunChange {
   from: number;
@@ -481,12 +563,15 @@ function runPatch(
   next: string,
   same: LatexKeptRuns,
   reading: LatexFieldReading,
+  prior?: LatexFieldPieceEdit,
 ): { readonly from: number; readonly to: number; readonly text: string } | null {
-  const units = runUnits(value, piece, reading);
-  if (!units) return null;
+  const read = runUnits(value, piece, reading);
+  const live = read && liveUnits(value, read, base, prior);
+  if (!live) return null;
+  const { units, starts } = live;
   // A typed line break is written as `\\` where the declaration takes one, and as a space
   // elsewhere; `{}` keeps text that starts the next line from reading as the break's option.
-  const breaks = latexFieldTakesBreaks(reading.field) && !keyedField(value, reading);
+  const breaks = latexFieldTakesBreaks(reading.field);
   const lines = (typed: string) =>
     typed
       .split("\n")
@@ -494,9 +579,20 @@ function runPatch(
         index && breaks && /^[[*]/u.test(line) ? `{}${reading.escape(line)}` : reading.escape(line),
       )
       .join(breaks ? "\\\\" : " ");
-  const starts = liveStarts(units, base);
   const found = keptChanges(base, next, same);
-  if (!starts || !found) return null;
+  if (!found) return null;
+  const opens: number[] = [];
+  const groups: [number, number][] = [];
+  for (const [index, unit] of units.entries()) {
+    const brace = value.slice(unit.from, unit.to);
+    if (brace === "{") opens.push(index);
+    if (brace === "}") {
+      const open = opens.pop();
+      if (open === undefined) return null;
+      groups.push([open, index]);
+    }
+  }
+  if (opens.length) return null;
   const ends = (index: number) => starts[index + 1]!;
   const changes: RunChange[] = [];
   for (const change of found) {
@@ -523,35 +619,18 @@ function runPatch(
       // Spaces that end a command go with it.
       while (units[last]?.owned && last > first && !units[last - 1]!.spaces) last++;
     }
-    // A brace stays with its partner: a rewrite that takes one takes the other.
-    for (let depth = 0, index = first; index < last; index++) {
-      const brace = value.slice(units[index]!.from, units[index]!.to);
-      if (brace === "{") depth++;
-      else if (brace === "}" && --depth < 0) {
-        let open = first - 1;
-        for (let inner = 0; open >= 0; open--) {
-          const before = value.slice(units[open]!.from, units[open]!.to);
-          if (before === "}") inner++;
-          else if (before === "{" && inner-- === 0) break;
-        }
-        if (open < 0) return null;
+    // Include the other brace only if the selection takes the entire group. Otherwise
+    // the part outside the selection must keep its exact source, including accents.
+    for (const [open, close] of groups) {
+      if (open < first && first <= close && close < last && starts[open] === change.from)
         first = open;
-        depth = 0;
-        index = first - 1;
-      }
-      if (index === last - 1 && depth > 0) {
-        let close = last;
-        for (let inner = depth; close < units.length; close++) {
-          const after = value.slice(units[close]!.from, units[close]!.to);
-          if (after === "{") inner++;
-          else if (after === "}" && --inner === 0) break;
-        }
-        if (close >= units.length) return null;
+      if (first <= open && open < last && last <= close && ends(close) === change.to)
         last = close + 1;
-      }
     }
     const from = Math.min(change.from, first < last ? starts[first]! : change.from);
     const to = Math.max(change.to, first < last ? ends(last - 1) : change.to);
+    if ((from < change.from && units[first]?.spaces) || (to > change.to && units[last - 1]?.spaces))
+      return null;
     const widened = {
       from,
       to,
@@ -575,10 +654,17 @@ function runPatch(
     const from = at(change.first);
     const to = change.first < change.last ? units[change.last - 1]!.to : from;
     let text = lines(next.slice(change.nextFrom, change.nextTo));
+    // Close any kept prefix and reopen any kept suffix across the replacement.
+    for (const [open, close] of groups) {
+      if (open < change.first && change.first <= close && close < change.last) text = "}" + text;
+      if (change.first <= open && open < change.last && change.last <= close) text += "{";
+    }
     // A command keeps the end of its name: an empty group where the text after it would not.
     const before = value.slice(0, from);
     const after = value.slice(to);
-    if (endsCommand(before, text || after)) text = `{}${text}`;
+    // On clear, retained separator whitespace already ends a command.
+    if ((text || !units[change.last]?.removed) && endsCommand(before, text || after))
+      text = "{}" + text;
     else if (text && endsCommand(before + text, after)) text = `${text}{}`;
     return { from, to, text };
   });
@@ -618,8 +704,15 @@ export function latexFieldPiecesEdit(
   if (
     after.length !== before.length ||
     read.length !== before.length ||
-    !read.every((piece, index) => same(piece, before[index])) ||
-    latexFieldPrintedText(read) !== latexFieldPrintedText(before) ||
+    !read.every((piece, index) => {
+      const shown = before[index]!;
+      if (!same(piece, shown)) return false;
+      if (piece.text === shown.text) return true;
+      // A previous accepted field can still show its own spaces, even beside a comment.
+      // Prove the match for that field alone so spaces cannot move across a lock.
+      const units = runUnits(value, piece, reading);
+      return units && liveStarts(units, shown.text, true);
+    }) ||
     changed.length !== 1 ||
     !read[at]!.editable ||
     !after[at]!.editable
@@ -634,16 +727,16 @@ export function latexFieldPiecesEdit(
     next,
     edit?.same ?? [],
     reading,
+    before[at]?.edit,
   );
   if (!patch) return null;
   // Written, the argument shows the same pieces, and the field what was typed: where a line
   // break was typed, a field on each side of the break's own piece.
   const written = value.slice(0, patch.from) + patch.text + value.slice(patch.to);
   const again = latexFieldPieceRanges(written, reading);
-  const typed =
-    latexFieldTakesBreaks(reading.field) && !keyedField(value, reading)
-      ? next.split("\n")
-      : [next.replaceAll("\n", " ")];
+  const typed = latexFieldTakesBreaks(reading.field)
+    ? next.split("\n")
+    : [next.replaceAll("\n", " ")];
   const added = (typed.length - 1) * 2;
   return again.length === read.length + added &&
     again.every((piece, index) => {

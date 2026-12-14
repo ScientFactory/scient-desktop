@@ -289,6 +289,89 @@ describe("an input's own changes", () => {
     );
   });
 
+  it("keeps the spelling inside a brace when a selection crosses its edge", () => {
+    expect(
+      input('{M\\"uller} Smith', 0, "Müller Smith", "MülleSmith", [
+        [0, 0, 5],
+        [7, 5, 5],
+      ]),
+    ).toBe('{M\\"ulle}Smith');
+    expect(
+      input('Ann {M\\"uller}', 0, "Ann Müller", "Annüller", [
+        [0, 0, 3],
+        [5, 3, 5],
+      ]),
+    ).toBe('Ann{\\"uller}');
+  });
+
+  it("keeps the original whitespace after a live space before a break", () => {
+    for (const gap of [" ", "\n", "\r\n  "]) {
+      const original = "Ann" + gap + "\\\\Bob";
+      const spaced = input(original, 0, "Ann", "Ann ", [[0, 0, 3]])!;
+      expect(spaced).toBe("Ann " + gap + "\\\\Bob");
+      const read = reading("author");
+      const live = latexFieldPieces(spaced, read);
+      live[0] = field("Ann ");
+      const cleared = live.map((piece, at) => (at === 0 ? typedPiece(piece, "Ann") : piece));
+      expect(latexFieldPiecesEdit(spaced, read, live, cleared)).toEqual({
+        from: 3,
+        to: 4,
+        text: "",
+      });
+      expect(input(spaced, 0, "Ann ", "Ann Lee", [[0, 0, 4]])).toBe("Ann Lee" + gap + "\\\\Bob");
+    }
+  });
+
+  it("deletes an extra live space without replacing the printed line end it touches", () => {
+    const read = reading("title");
+    const original = "Ann\r\n  Lee";
+    const base = "Ann Lee";
+    for (const [at, offset] of [
+      [3, 3],
+      [4, 7],
+    ] as const) {
+      const value = original.slice(0, offset) + " " + original.slice(offset);
+      const live = {
+        ...field("Ann  Lee"),
+        edit: {
+          base,
+          same: [
+            [0, 0, at],
+            [at, at + 1, base.length - at],
+          ] as const,
+        },
+      };
+      const next = {
+        ...field(base),
+        edit: {
+          base: live.text,
+          same: [
+            [0, 0, at],
+            [at + 1, at, base.length - at],
+          ] as const,
+        },
+      };
+      expect(latexFieldPiecesEdit(value, read, [live], [next])).toEqual({
+        from: offset,
+        to: offset + 1,
+        text: "",
+      });
+      // Without the previous input's kept space there is no proved byte to remove.
+      expect(latexFieldPiecesEdit(value, read, [field(live.text)], [next])).toBeNull();
+    }
+  });
+
+  it("refills the same place between line breaks or spaced separators", () => {
+    for (const [value, name, text] of [
+      ["ECG \\sep test \\sep Study", "keywords", "test"],
+      ["Lab\\\\\nPittsburgh, USA \\\\mail", "author", "Pittsburgh, USA"],
+    ] as const) {
+      const clear = type(value, 2, "", name)!;
+      expect(clear).toBe(value.replace(text, ""));
+      expect(type(clear, 2, text, name)).toBe(value);
+    }
+  });
+
   it("writes a field the input did not describe whole, keeping its braces paired", () => {
     expect(input("{A}nn\\\\Bo", 0, "Ann", "Eve", [])).toBe("Eve\\\\Bo");
     expect(input("{A}nn\\\\Bo", 0, "Ann", "Annie", [[0, 0, 3]])).toBe("{A}nnie\\\\Bo");

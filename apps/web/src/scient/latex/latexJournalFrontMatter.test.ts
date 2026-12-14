@@ -676,6 +676,27 @@ describe("abstract and keyword forms", () => {
       line.attrs!.pieces = pieces;
       line.attrs!.body = pieces.map((item) => item.text).join("");
     };
+    bothEndings("\\begin{keyword}\n%% a\n\n%% b\n\\end{keyword}", (body) => {
+      const source = document(body, "elsarticle");
+      const eol = body.includes("\r\n") ? "\r\n" : "\n";
+      for (const text of ["Study", "", " Study"]) {
+        const replacement = text === " Study" ? eol + "Study" : text;
+        expect(edit(source, typeAt(2, text))).toBe(
+          source.replace(eol + "%% b", replacement + "%% b"),
+        );
+      }
+    });
+    bothEndings("\\begin{keyword}\nECG \\sep test \\sep Study\n\\end{keyword}", (body) => {
+      const source = document(body, "elsarticle");
+      for (const [index, text] of [
+        [0, "ECG"],
+        [2, "test"],
+      ] as const) {
+        const clear = edit(source, typeAt(index, ""))!;
+        expect(clear).toBe(source.replace(text, ""));
+        expect(edit(clear, typeAt(index, text))).toBe(source);
+      }
+    });
     bothEndings("\\begin{IEEEkeywords}\nfault detection\n\\end{IEEEkeywords}\nBody.", (body) => {
       const source = document(body, "IEEEtran");
       const cleared = edit(source, typeAt(0, ""))!;
@@ -1013,8 +1034,21 @@ describe("split title declarations", () => {
     ]);
   });
 
+  it("keeps the complete starred author across a comment", () => {
+    bothEndings("\\author% note\n*[1]{Ann}", (preamble) => {
+      const source = document("\\maketitle\nBody.", "sn-jnl", preamble);
+      expect(entries(source)[0]!.text).toBe("Ann");
+      expect(edit(source, editEntry(0, "Anne"))).toBe(source.replace("{Ann}", "{Anne}"));
+      const unread = preamble.replace("[1]", "[1\n\n2]");
+      expect(entries(document("\\maketitle", "sn-jnl", unread))[0]!.pieces).toEqual([
+        { text: unread, editable: false },
+      ]);
+    });
+  });
+
   it("draws a declaration inside a group locked, and reads nothing in a macro body", () => {
     for (const [preamble, raw] of [
+      ["\\title{T}{\\author{Hidden}}", "\\author{Hidden}"],
       ["{\\title{Long Title}}", "\\title{Long Title}"],
       ["\\title{T}\n{\\author{Hidden}}", "\\author{Hidden}"],
       ["\\title{T}\n\\begingroup\\author{Hidden}\\endgroup", "\\author{Hidden}"],
@@ -1041,6 +1075,10 @@ describe("split title declarations", () => {
         ).toBeNull();
       }
     for (const preamble of [
+      "\\title{T}\n\\NewDocumentCommand{\\x}{m}% note\n{\\author{#1}}",
+      "\\title{T}\n\\newenvironment{example}{}% note\n{\\author{A}}",
+      "\\title{T}\n\\newcommand{\\x}% note\n{\\author{A}}",
+      "\\title{T}\n\\newcommand{\\x}[1]% note\n{\\author{#1}}",
       "\\title{T}\n\\newcommand{\\x}{\\author{A}}",
       "\\title{T}\n\\newcommand{\\x}\n  {\\author{A}}",
       "\\title{T}\n\\def\\x{\\author{A}}",

@@ -1,3 +1,4 @@
+import { latexDefinitionEnd } from "@scientfactory/scient-document/latex";
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { latexSourceArgument, latexSpacesEnd, latexWithoutComments } from "./latexSourceSyntax";
 
@@ -6,18 +7,20 @@ export function latexDocumentCommand(source: string, from = 0) {
   const generated = latexGeneratedListCommand(source, from);
   if (generated) return generated;
   const match =
-    /^\\(?:(author)\*|(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|curraddr|urladdr|dedicatory|subjclass|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle|titlegraphic|subject)(?![A-Za-z@*]))/u.exec(
+    /^\\(title|author|date|pagenumbering|appendix|bibliographystyle|hypersetup|thispagestyle|affil|institute|email|orcid|address|affiliation|noaffiliation|subtitle|thanks|altaffiliation|collaboration|homepage|ead|curraddr|urladdr|dedicatory|subjclass|keywords|ccsdesc|tnotetext|cortext|fntext|authornote|received|preprint|titlerunning|authorrunning|shorttitle|titlegraphic|subject)(?![A-Za-z@])/u.exec(
       source.slice(from),
     );
   if (!match) return null;
-  const name = (match[1] ?? match[2])!;
+  const name = match[1]!;
   let end = from + match[0].length;
+  if (name !== "author" && source[end] === "*") return null;
   // A switch has no text argument.
   if (name === "appendix" || name === "noaffiliation") {
     if (source.startsWith("{}", end)) end += 2;
     return { name, from: end, to: end, end, value: "", option: null, switch: true };
   }
   end = latexSpacesEnd(source, end);
+  if (name === "author" && source[end] === "*") end = latexSpacesEnd(source, end + 1);
   let option: string | null = null;
   if (source[end] === "[" && AUTHOR_BLOCK_OPTIONS.has(name)) {
     // `\title[Short]{…}`, authblk's `\author[1]{…}` and `\affil[1]{…}`.
@@ -192,6 +195,10 @@ type LatexDeclaration = NonNullable<ReturnType<typeof latexDocumentCommand>>;
 function unreadDeclarationEnd(source: string, from: number, name: string) {
   let end = from + name.length + 1;
   let at = latexSpacesEnd(source, end);
+  if (source[at] === "*") {
+    end = at + 1;
+    at = latexSpacesEnd(source, end);
+  }
   if (source[at] === "[") {
     const option = latexSourceArgument(source, at, "[", "]");
     if (!option) return end;
@@ -205,8 +212,8 @@ function unreadDeclarationEnd(source: string, from: number, name: string) {
 
 /**
  * Whether the brace at `at` opens a group of its own, not an argument: no command name or
- * parameter stands right before it, nor an option or argument on its line. On a new line it
- * still continues a definition's arguments.
+ * parameter stands right before it, nor an option or argument on its line. Known declarations
+ * and definitions have already been read to their ends.
  */
 function opensGroup(source: string, at: number) {
   let before = at - 1;
@@ -217,12 +224,7 @@ function opensGroup(source: string, at: number) {
   if (/#\d$/u.test(source.slice(before - 1, before + 1))) return false;
   if (/\\(?:[A-Za-z@]+\*?|.)$/u.test(source.slice(Math.max(0, before - 63), before + 1)))
     return false;
-  if (!/[}\]]/u.test(source[before]!)) return true;
-  if (!lineStart) return false;
-  const line = source.slice(source.lastIndexOf("\n", before) + 1, before + 1);
-  return !/\\(?:(?:re)?newcommand|providecommand|(?:New|Renew|Provide|Declare)DocumentCommand|(?:re)?newenvironment|[gex]?def)(?![A-Za-z@])/u.test(
-    line,
-  );
+  return lineStart || !/[}\]]/u.test(source[before]!);
 }
 
 /**
@@ -242,6 +244,8 @@ export function latexTitleDeclarationList(
   // Open groups: an argument's braces, a brace group, and `\begingroup`'s.
   const groups: ("argument" | "brace" | "group")[] = [];
   let body = false;
+  // After a complete declaration or definition the next brace starts its own group.
+  let groupAt = -1;
   const locked = (name: string, from: number, end: number, reason: string) => {
     if (body) {
       if (["title", "author", "date"].includes(name)) unread.add(name);
@@ -256,7 +260,8 @@ export function latexTitleDeclarationList(
       const end = source.indexOf("\n", at);
       if (end < 0) break;
       at = end;
-    } else if (character === "{") groups.push(opensGroup(source, at) ? "brace" : "argument");
+    } else if (character === "{")
+      groups.push(at === groupAt || opensGroup(source, at) ? "brace" : "argument");
     else if (character === "}") {
       if (groups.at(-1) !== "group") groups.pop();
     } else if (character === "\\") {
@@ -279,6 +284,16 @@ export function latexTitleDeclarationList(
         at++;
         continue;
       }
+      if (word) {
+        // Read past the whole definition, including comments and optional arguments.
+        const end = at + 1 + word.length;
+        const definition = latexDefinitionEnd(source, end, word);
+        if (definition > end) {
+          groupAt = latexSpacesEnd(source, definition);
+          at = definition - 1;
+          continue;
+        }
+      }
       const command = latexClassCommand(latexDocumentCommand(source, at), own);
       if (command && FRONT_MATTER_DECLARATIONS.has(command.name)) {
         if (groups.length) locked(command.name, at, command.end, "grouped");
@@ -288,6 +303,7 @@ export function latexTitleDeclarationList(
           // Repeated declarations are the author's: each one is kept.
           all.push(command);
         }
+        groupAt = latexSpacesEnd(source, command.end);
         at = command.end - 1;
       } else if (!command && word && FRONT_MATTER_DECLARATIONS.has(word) && !own.has(word)) {
         const end = unreadDeclarationEnd(source, at, word);

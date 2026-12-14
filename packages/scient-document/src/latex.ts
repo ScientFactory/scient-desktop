@@ -63,7 +63,7 @@ interface LatexLexicalFacts {
 }
 
 /** Definition arguments contain source to execute later, not active environments. */
-function definitionEnd(source: string, at: number, command: string): number {
+export function latexDefinitionEnd(source: string, at: number, command: string): number {
   if (
     !/^(?:(?:new|renew|provide)command|DeclareRobustCommand|DeclareMathOperator|(?:new|renew)environment|(?:New|Renew|Provide|Declare)DocumentCommand|[gex]?def)$/u.test(
       command,
@@ -136,7 +136,7 @@ function lexicalFacts(
         end = at + token[0].length;
       commands.push({ name, from: at, to: end, depth });
       if (at >= definitionTo) {
-        const to = definitionEnd(source, end, name);
+        const to = latexDefinitionEnd(source, end, name);
         if (to > end) definitionTo = to;
       }
       // At the top level, url and hyperref read `\url{…}` as typed: `%` and `#` there are

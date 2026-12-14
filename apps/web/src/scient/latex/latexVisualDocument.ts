@@ -3518,7 +3518,9 @@ function latexKeywordEnvironment(source: string) {
   const inner = source.slice(opening[0].length, source.length - closing.length);
   if (inner.includes(closing) || inner.includes(`\\begin{${opening[1]}}`)) return null;
   // An empty list has an empty field after its opening line; a comment keeps its line end.
-  const lead = /^\s*/u.exec(inner)![0].length;
+  let lead = /^\s*/u.exec(inner)![0].length;
+  // After clearing the first keyword, the space before the separator still follows it.
+  if (inner[lead - 1] === " " && /^\\sep(?![A-Za-z@])/u.test(inner.slice(lead))) lead--;
   let end = inner.trimEnd().length;
   if (end === 0) end = /^[\t ]*(?:\r?\n)?/u.exec(inner)![0].length;
   else if (hasLatexComment(inner.slice(inner.lastIndexOf("\n", end - 1) + 1, end)))
@@ -6274,9 +6276,10 @@ function patchPageLayoutStructure(
   next: JSONContent,
   setup: LatexVisualSetup,
   rootSource: string | null,
+  previous?: JSONContent,
 ): string | null {
   if (next.attrs?.layout?.kind === "environment")
-    return patchEnvironmentContainer(raw, next, setup, rootSource);
+    return patchEnvironmentContainer(raw, next, setup, rootSource, previous);
   if (isLatexSlideLayout(next.attrs?.layout?.kind))
     return patchLatexBeamerBlock(raw, next, setup.beamer, beamerHooks(0, setup, rootSource));
   if (
@@ -6717,6 +6720,7 @@ function patchEnvironmentContainer(
   next: JSONContent,
   setup: LatexVisualSetup,
   rootSource: string | null,
+  previous?: JSONContent,
 ): string | null {
   const range = latexEnvironmentContainer(raw, setup.environmentDefinitions, setup.exam);
   // Whether a solution prints is read from the whole document, which a block in a list is
@@ -6730,14 +6734,28 @@ function patchEnvironmentContainer(
   )
     return null;
   const body = raw.slice(range.from, range.to);
-  const changed = withFrontmatterBody(range.environment === "frontmatter", 0, () =>
-    applyLatexVisualDocumentChange(
+  const changed = withFrontmatterBody(range.environment === "frontmatter", 0, () => {
+    const parsed = projectLatexVisualDocument(body, 0, setup);
+    // Frontmatter fields may still show accepted spaces that TeX collapses. Use the
+    // accepted content of this exact container so the next edit changes just one field.
+    const live =
+      range.environment === "frontmatter" &&
+      previous?.attrs?.raw === raw &&
+      previous.attrs.sourceId === next.attrs?.sourceId &&
+      previous.content
+        ? { type: "doc", content: previous.content }
+        : null;
+    const before =
+      live && roundTripSignature(live) === roundTripSignature(parsed.content)
+        ? adoptLatexVisualContent(body, live, parsed)
+        : parsed;
+    return applyLatexVisualDocumentChange(
       body,
-      projectLatexVisualDocument(body, 0, setup),
+      before,
       { type: "doc", content: next.content ?? [] },
       { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
-    ),
-  );
+    );
+  });
   return changed ? raw.slice(0, range.from) + changed.source + raw.slice(range.to) : null;
 }
 
@@ -11179,6 +11197,9 @@ function adoptLatexNode(
 ): JSONContent {
   if (value === native) return value;
   if (!native) return value;
+  // A nested title (e.g. Elsevier frontmatter) is adopted again with its container.
+  // Keep the accepted split fields instead of reinstating the single multiline draft.
+  if (value.attrs?.kind === "title" && brokenTitleBlock(value, native)) return native;
   // Subsequent field transactions count from this save. Keep the cell ranges and
   // retained bytes together so the next edit cannot patch the original value again.
   if (
@@ -15039,6 +15060,7 @@ function planLatexVisualDocumentChange(
           node,
           setup,
           context?.setupSource ?? (source.includes("\\begin{document}") ? source : null),
+          previousBlock?.node,
         );
       if (previousBlock?.node.type === "latexScientific" && node.type === "latexScientific")
         return patchScientificStructure(

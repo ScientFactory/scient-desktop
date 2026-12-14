@@ -1614,6 +1614,180 @@ describe("writing editor source transactions", () => {
     expect(finish!()).toBe(true);
   });
 
+  const shiftEnter = (field: HTMLTextAreaElement, at: number) =>
+    act(() => {
+      field.focus();
+      field.setSelectionRange(at, at);
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  it("keeps the accent and source line end through paste and Shift+Enter", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture, "\\maketitle\nBody.", '\\title{M\\"uller\nStudy}\n');
+    const original = current;
+    const title = _fixture.container.querySelector<HTMLTextAreaElement>(
+      "textarea[aria-label='Document title']",
+    )!;
+    await act(() => {
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+      const data = new DataTransfer();
+      data.setData("text/plain", " X\r\nY");
+      title.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await advance();
+    const pasted = original.replace("Study}", "Study X Y}");
+    expect(current).toBe(pasted);
+    await shiftEnter(title, 6);
+    await advance();
+    expect(current).toBe(pasted.replace("uller", "uller\\\\"));
+  });
+
+  it("removes only the space typed before an existing line end and break", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture, "\\maketitle\nBody.", "\\author{Ann\n\\\\Bob}\n");
+    const original = current;
+    const author = () =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        "textarea[aria-label='Document author']",
+      )!;
+    await fieldInput(author(), 3, 3, " ");
+    await advance();
+    expect(current).toBe(original.replace("{Ann", "{Ann "));
+    expect(author().value).toBe("Ann ");
+    await fieldInput(author(), 3, 4, "");
+    await advance();
+    expect(current).toBe(original);
+    expect(author().value).toBe("Ann");
+    await fieldInput(author(), 3, 3, " ");
+    await advance();
+    await fieldInput(author(), 4, 4, "Lee");
+    await advance();
+    expect(current).toBe(original.replace("{Ann", "{Ann Lee"));
+  });
+
+  it.for(["undo", "refusal"] as const)(
+    "removes a saved space after %s before typing on",
+    async (action, testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+      await mount(_fixture, "\\maketitle\nBody.", "\\author{Ann\\\\Bob}\n");
+      const original = current;
+      const author = () =>
+        _fixture.container.querySelector<HTMLTextAreaElement>(
+          "textarea[aria-label='Document author']",
+        )!;
+      if (action === "refusal") refuseResult = () => true;
+      await fieldInput(author(), 3, 3, " ");
+      await advance();
+      refuseResult = null;
+      if (action === "undo") {
+        expect(current).toBe(original.replace("{Ann", "{Ann "));
+        await act(() => editor(_fixture).commands.undo());
+        await advance();
+      }
+      expect(current).toBe(original);
+      expect(author().value).toBe("Ann");
+      await fieldInput(author(), 3, 3, " Lee");
+      await advance();
+      expect(current).toBe(original.replace("{Ann", "{Ann Lee"));
+    },
+  );
+
+  it("edits a keyword gap between comments and refills the middle keyword", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "elsarticle";
+    await mount(
+      _fixture,
+      "\\begin{frontmatter}\n\\title{T}\n\\begin{keyword}\n%% a\n\n%% b\nECG \\sep test \\sep Study\n\\end{keyword}\n\\end{frontmatter}\nBody.",
+    );
+    const original = current;
+    const fields = () => [
+      ..._fixture.container.querySelectorAll<HTMLTextAreaElement>(
+        ".scient-latex-keywords textarea",
+      ),
+    ];
+    expect(fields().map((field) => field.value)).toEqual(["", " ", "ECG", "test", "Study"]);
+    await fieldInput(fields()[1]!, 0, 1, "");
+    await advance();
+    expect(current).toBe(original.replace("\n\n%% b", "\n%% b"));
+    await fieldInput(fields()[1]!, 0, 0, " ");
+    await advance();
+    expect(current).toBe(original.replace("\n\n%% b", "\n %% b"));
+    await fieldInput(fields()[1]!, 1, 1, "Method");
+    await advance();
+    const changed = original.replace("\n\n%% b", "\n Method%% b");
+    expect(current).toBe(changed);
+    await fieldInput(fields()[3]!, 0, 4, "");
+    await advance();
+    expect(current).toBe(changed.replace("test ", " "));
+    await fieldInput(fields()[3]!, 0, 0, "test");
+    await advance();
+    expect(current).toBe(changed);
+  });
+
+  it("splits only an accepted keyed affiliation and continues in its second run", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "elsarticle";
+    let finish: (() => boolean) | null = null;
+    await mount(
+      _fixture,
+      "\\begin{frontmatter}\n\\title{T}\n\\affiliation{city={New York},country={USA}}\n\\end{frontmatter}\nBody.",
+      "",
+      null,
+      (value) => {
+        finish = value;
+      },
+    );
+    const original = current;
+    const fields = () => [
+      ..._fixture.container.querySelectorAll<HTMLTextAreaElement>(
+        "textarea[aria-label='Document affiliation']",
+      ),
+    ];
+    refuseResult = () => true;
+    await shiftEnter(fields()[0]!, 3);
+    await advance();
+    expect(current).toBe(original);
+    expect(fields().map((field) => field.value)).toEqual(["New York", "USA"]);
+    refuseResult = null;
+    await shiftEnter(fields()[0]!, 3);
+    await advance();
+    expect(current).toBe(original.replace("New York", "New\\\\ York"));
+    expect(fields().map((field) => field.value)).toEqual(["New", "York", "USA"]);
+    expect(document.activeElement).toBe(fields()[1]);
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(original);
+    expect(fields().map((field) => field.value)).toEqual(["New York", "USA"]);
+    await act(() => editor(_fixture).commands.redo());
+    await advance();
+    expect(current).toBe(original.replace("New York", "New\\\\ York"));
+    expect(fields().map((field) => field.value)).toEqual(["New", "York", "USA"]);
+    await fieldInput(fields()[1]!, 0, 0, "X");
+    await advance();
+    expect(current).toBe(original.replace("New York", "New\\\\ XYork"));
+    expect(finish!()).toBe(true);
+  });
+
   // Round 7, decision 4: Shift+Enter in a title or byline writes a line break; a pasted line
   // end is a space; elsewhere Shift+Enter does nothing.
   it("writes Shift+Enter in a title as a break and types on in the line after it", async (testContext) => {
@@ -1636,19 +1810,6 @@ describe("writing editor source transactions", () => {
         `.scient-latex-title-preview textarea[aria-label='Document ${name}']`,
       ),
     ];
-    const shiftEnter = (field: HTMLTextAreaElement, at: number) =>
-      act(() => {
-        field.focus();
-        field.setSelectionRange(at, at);
-        field.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Enter",
-            shiftKey: true,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      });
     await shiftEnter(fields("title")[0]!, 4);
     await advance();
     expect(current).toBe(original.replace("{Long title}", "{Long\\\\ title}"));
