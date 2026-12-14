@@ -5,6 +5,22 @@ export interface BuiltInSkillSource {
   readonly files: Readonly<Record<string, string>>;
 }
 
+const scientGuide = `---
+name: scient-guide
+description: How do I use Scient? What could Scient or its agents help me do here? Use for guidance on Scient and discovering useful features. Skip when the user simply wants a task done.
+---
+
+# Scient Guide
+
+Start with the user’s goal and what you know about their work. Match the detail to their experience. Answer a specific question directly.
+
+Check which relevant tools, skills, connectors and resources are available here. Verify product details in the relevant pages listed in the [Scient Help index](https://scientfactory.com/docs/index.json). Distinguish what works now from what needs setup or could be built.
+
+Consider how the user could work more effectively with AI agents, including approaches they may not have thought of and opportunities to improve their workspace and agent readiness.
+
+When the user wants ideas, suggest the most useful next step. Show how it would help with their own work and offer to demonstrate it.
+`;
+
 const workspaceReadinessReview = `---
 name: workspace-readiness-review
 description: Review reproducibility and onboarding; can another researcher or agent understand this workspace, rerun its work and verify its outputs? Use improve-workspace-readiness to apply the findings. Ordinary project orientation, proofreading and release checks are other tasks.
@@ -773,6 +789,27 @@ For chat-only requests, give the notes in chat and create no file. Otherwise sav
   "category": "Document creation",
   "categoryDescription": "Create polished documents and reliable final outputs.",
   "displayOrder": 200,
+  "supportedScopes": ["user"],
+  "defaultInvocationPolicy": "automatic",
+  "origin": {
+    "kind": "scient"
+  }
+}
+`,
+    }),
+  }),
+  Object.freeze({
+    directoryName: "scient-guide",
+    defaultActive: true,
+    files: Object.freeze({
+      "SKILL.md": scientGuide,
+      "scient.skill.json": `{
+  "apiVersion": "scient.skills/v1alpha1",
+  "id": "scient.guide",
+  "version": "0.1.0",
+  "category": "Planning and learning",
+  "categoryDescription": "Think a plan through, get expert input and learn new methods.",
+  "displayOrder": 195,
   "supportedScopes": ["user"],
   "defaultInvocationPolicy": "automatic",
   "origin": {
