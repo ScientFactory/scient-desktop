@@ -229,6 +229,7 @@ export const WhatsAppTalkCommand = Schema.Union([
     chat: NonEmptyText,
     code: NonEmptyText.check(Schema.isMaxLength(6)),
     memory: Schema.optionalKey(Schema.Boolean),
+    maintenance: Schema.optionalKey(Schema.Boolean),
     assistant: Schema.optionalKey(
       // Older clients promised approval prompts. Require the mode shown at verification.
       Schema.Struct({
@@ -260,6 +261,7 @@ export const WhatsAppTalkStatus = Schema.Struct({
     ),
   ),
   memory: Schema.optionalKey(Schema.Boolean),
+  maintenance: Schema.optionalKey(Schema.Boolean),
   suggestedThreadId: Schema.optionalKey(NonEmptyText),
   homeProjectId: Schema.optionalKey(NonEmptyText),
   anywhere: Schema.optionalKey(Schema.Boolean),

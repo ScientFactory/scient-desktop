@@ -342,6 +342,7 @@ it.effect(
         "WhatsApp test message",
       );
       assert.equal((yield* router.followUpContext(target, notice, true)).request, undefined);
+      assert.equal((yield* router.delegationStatus(target, [run, lastRun])).size, 0);
       const excerpts = yield* router.memoryRequests(target, [run, lastRun, notice]);
       assert.equal(excerpts.get(lastRun), "Another reply");
       assert.equal(excerpts.get(run), "WhatsApp test message");

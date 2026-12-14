@@ -31,6 +31,7 @@ import {
   PendingReview,
   type TalkMemory,
 } from "./talkMemory.ts";
+import { day, Maintenance, type TalkMaintenance } from "./talkMaintenance.ts";
 import type { TalkUpdates } from "./talkUpdates.ts";
 import type { TalkHome } from "./talkHome.ts";
 import { Destination, destination, matches, reviewOf, type TalkThreads } from "./talkThreads.ts";
@@ -98,6 +99,7 @@ export const TalkState = Schema.Struct({
   anywhere: Schema.optionalKey(Schema.Boolean),
   anywhereSince: Schema.optionalKey(Schema.Number),
   memory: Schema.optionalKey(Schema.Boolean),
+  maintenance: Schema.optional(Maintenance),
   pendingReviews: Schema.optionalKey(Schema.Array(PendingReview)),
   peers: Schema.optionalKey(Schema.Array(Peer)),
   updatesSince: Schema.optionalKey(Schema.Number),
@@ -246,6 +248,7 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
 
 export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   memory?: TalkMemory;
+  maintenance?: TalkMaintenance;
   updates?: TalkUpdates["updates"];
   outbox?: Effect.Success<typeof makeOutbox>;
   followUp?: Effect.Success<typeof makeFollowUp>;
@@ -294,6 +297,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     | undefined;
   let lastTest = -Infinity;
   let warning: string | undefined;
+  let lastActivity = 0;
   let reviewWarning: string | undefined;
   let retryReviewAfter = 0;
   const save = (value: TalkState | undefined) =>
@@ -380,10 +384,16 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       : yield* threads.list(
           config?.routes.map((r) => r.threadId) ?? (previous?.threadId ? [previous.threadId] : []),
         );
-    const problem = warning ?? config?.problem ?? reviewWarning;
+    const problem =
+      warning ??
+      config?.problem ??
+      reviewWarning ??
+      (config?.maintenance?.failed
+        ? "Daily review couldn’t update the workspace. Check the shared notes and model in Scient."
+        : undefined);
     return {
       enabled: config !== undefined,
-      ...(config ? { memory: !!config.memory } : {}),
+      ...(config ? { memory: !!config.memory, maintenance: !!config.maintenance } : {}),
       conversations: config ? conversations(config) : [],
       ...(previous ? { homeProjectId: previous.projectId } : {}),
       ...(!config && previous && available[0]?.projectId === previous.projectId
@@ -582,6 +592,12 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ...(unchanged ? { checkpoint: unchanged.checkpoint } : {}),
       ...resolved,
       memory,
+      maintenance:
+        memory && input.maintenance
+          ? unchanged?.maintenance
+            ? { ...unchanged.maintenance }
+            : { next: verifiedAt + day }
+          : undefined,
       pendingReviews: memory
         ? (account?.pendingReviews?.filter((row) => kept.has(row.threadId)) ?? [])
         : [],
@@ -753,6 +769,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       seen: [...config.seen, receipt(config, message.chat, message.id)].slice(-2048),
     };
     const { body } = input;
+    lastActivity = observedAt;
     if (input.late) {
       yield* save(next);
       if (observedAt - lastLateNotice >= maxAge) {
@@ -902,6 +919,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           const forget = noteCommand.action === "forget";
           next = {
             ...next,
+            maintenance: next.maintenance ? { ...next.maintenance } : undefined,
             pendingReviews: (next.pendingReviews ?? []).flatMap((r) =>
               r.threadId !== route.threadId || r.chat !== chat ? [r] : forget ? [] : [{ ...r }],
             ),
@@ -1381,13 +1399,117 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       (row) => (row.retryAt ?? 0) <= now && (latest.get(row.threadId) ?? now) <= now - 900_000,
     );
   };
+  const dailyDue = (config: TalkState, now: number) =>
+    !!options.maintenance &&
+    !!config.maintenance &&
+    config.maintenance.next <= now &&
+    now >= retryReviewAfter &&
+    now - lastActivity >= 900_000 &&
+    !config.jobs.length &&
+    !config.pendingReviews?.length;
+
+  const maintain = Effect.fn("WhatsApp.maintain")(function* (snapshot: TalkState, now: number) {
+    const daily = options.maintenance;
+    const memory = options.memory;
+    const main = snapshot.routes[0];
+    const schedule = snapshot.maintenance;
+    if (!daily || !memory || !schedule || !main || main.worktree) return;
+    const activity = lastActivity;
+    // Record the next eligible time before invoking a paid provider. A crash
+    // or interruption during generation must not replay the call at startup.
+    const reservation = { ...schedule, next: now + day };
+    let expected = schedule;
+    // A reconfiguration, note edit or new request invalidates an in-flight plan.
+    const current = () =>
+      state?.maintenance === expected &&
+      !paused &&
+      lastActivity === activity &&
+      state.anywhere === snapshot.anywhere &&
+      state.chat === snapshot.chat &&
+      state.self === snapshot.self &&
+      state.storeId === snapshot.storeId &&
+      !state.jobs.length;
+    const plan = yield* Effect.gen(function* () {
+      const binding = yield* options.home.lookup(snapshot.self);
+      if (binding?.projectId !== main.projectId) return;
+      const shell = yield* threads.current(main);
+      if (!current() || shell.activeRunId || shell.pendingRuntimeRequest) return "busy" as const;
+      const reserved = yield* lock(
+        Effect.gen(function* () {
+          if (!state || !canReview || !current()) return false;
+          yield* save({ ...state, maintenance: reservation });
+          expected = reservation;
+          return true;
+        }),
+      );
+      if (!reserved) return "busy" as const;
+      const scopes = allRoutes(snapshot).flatMap((route) => {
+        if (route.projectId !== main.projectId || route.worktree) return [];
+        const chat = "chat" in route && typeof route.chat === "string" ? route.chat : snapshot.chat;
+        return [
+          { route, chat, id: memoryKey(snapshot.self, main.projectId, route.threadId, chat) },
+        ];
+      });
+      const result = yield* daily.prepare(
+        binding.workspaceRoot,
+        shell.modelSelection,
+        schedule.digest,
+        scopes,
+        memory,
+        threads,
+      );
+      return { result, root: binding.workspaceRoot, model: shell.modelSelection?.model };
+    }).pipe(
+      Effect.timeout("90 seconds"),
+      Effect.catchCause(() => Effect.undefined),
+    );
+    if (!current()) return;
+    if (plan === "busy") {
+      lastActivity = now;
+      return;
+    }
+    yield* lock(
+      Effect.gen(function* () {
+        if (!state || !current() || !canReview) return;
+        const ok =
+          plan &&
+          (yield* Effect.gen(function* () {
+            const binding = yield* options.home.lookup(snapshot.self);
+            const shell = yield* threads.current(main);
+            if (
+              !current() ||
+              shell.activeRunId ||
+              shell.pendingRuntimeRequest ||
+              binding?.projectId !== main.projectId ||
+              binding.workspaceRoot !== plan.root ||
+              shell.modelSelection?.model !== plan.model
+            )
+              return false;
+            yield* daily.publish(plan.result, memory);
+            return true;
+          }).pipe(Effect.orElseSucceed(() => false)));
+        if (!current()) return;
+        yield* save({
+          ...state,
+          maintenance: {
+            next: now + day,
+            ...(ok && plan ? { digest: plan.result.digest } : { failed: true }),
+          },
+        });
+      }),
+    );
+  });
+
   const review = Effect.gen(function* () {
     const memory = options.memory;
     const snapshot = state;
     if (!memory || !snapshot?.memory || !canReview || paused) return;
     const now = yield* Clock.currentTimeMillis;
     const first = due(snapshot, now);
-    if (!first) return;
+    if (!first) {
+      if (dailyDue(snapshot, now)) yield* maintain(snapshot, now);
+      return;
+    }
     const batch = (snapshot.pendingReviews ?? [])
       .filter(
         (r) =>
@@ -1401,6 +1523,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     const same = () =>
       !paused &&
       state?.memory &&
+      !!snapshot.maintenance === !!state.maintenance &&
       snapshot.self === state.self &&
       snapshot.storeId === state.storeId &&
       snapshot.chat === state.chat &&
@@ -1445,7 +1568,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       });
       if (!requests.length || !same()) return;
       const id = memoryKey(snapshot.self, route.projectId, route.threadId, first.chat);
-      const notes = yield* memory.review(id, requests, shell.modelSelection, binding.workspaceRoot);
+      const notes = yield* memory.review(
+        id,
+        requests,
+        shell.modelSelection,
+        binding.workspaceRoot,
+        !!snapshot.maintenance,
+      );
       return { id, notes };
     }).pipe(
       Effect.timeout("60 seconds"),
@@ -1621,7 +1750,12 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     command,
     review,
     reviewDue: (now: number) =>
-      !!(canReview && !paused && state?.memory && state.pendingReviews?.length && due(state, now)),
+      !!(
+        canReview &&
+        !paused &&
+        state?.memory &&
+        (dailyDue(state, now) || (state.pendingReviews?.length && due(state, now)))
+      ),
     tick,
     // Wait behind in-flight reads, delivery and setup. Keep the conversation open for follow-ups.
     canRestart: lock(

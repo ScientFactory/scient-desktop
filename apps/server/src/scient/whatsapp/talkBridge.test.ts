@@ -68,6 +68,10 @@ const fixture = Effect.gen(function* () {
     madeProjects: 0,
     failedSuggestion: false,
     failReview: false,
+    dailyPlans: [] as (string | undefined)[],
+    dailyWrites: 0,
+    dailyFailure: false,
+    dailyPause: false,
     unavailable: "",
     changedPeer: undefined as OrchestrationV2ThreadShell | undefined,
     home: undefined as
@@ -137,6 +141,7 @@ const fixture = Effect.gen(function* () {
         });
         return RunId.make(key);
       }),
+    delegationStatus: () => Effect.succeed(new Map()),
     memoryRequests: (_target, ids) =>
       Effect.succeed(new Map(ids.map((id) => [id, calls.find((c) => c.key === id)?.text]))),
     followUpContext: (_target, runId, pending) =>
@@ -218,7 +223,22 @@ const fixture = Effect.gen(function* () {
   const finishReview = yield* Deferred.make<void>();
   const build = () =>
     makeBridge({
+      maintenance: {
+        prepare: (_root, _model, digest) =>
+          Effect.gen(function* () {
+            data.dailyPlans.push(digest);
+            yield* Deferred.succeed(memoryStart, undefined);
+            if (data.dailyPause) yield* Deferred.await(finishReview);
+            if (data.dailyFailure) return yield* new WhatsAppError({ message: "unavailable" });
+            return { updates: [], writes: [], digest: "fingerprint" };
+          }),
+        publish: () =>
+          Effect.sync(() => {
+            data.dailyWrites++;
+          }),
+      },
       memory: {
+        read: () => Effect.succeed([]),
         context: () => Effect.succeed("Scoped notes"),
         command: () => Effect.succeed("Private notes"),
         review: (_id, requests) =>
@@ -1475,28 +1495,32 @@ it.effect("records a request and one final reply without conversation data or po
   }),
 );
 
-const setupMemory = Effect.gen(function* () {
-  const f = yield* fixture;
-  f.data.home = {
-    projectId: f.data.shell.projectId,
-    threadId: f.data.shell.id,
-    workspaceRoot: "/test",
-  };
-  yield* f.test(group, true);
-  yield* f.bridge.command({
-    action: "enable",
-    chat: group,
-    anywhere: true,
-    memory: true,
-    code: f.sent[0]!.text.match(/\d{6}/u)![0],
-    threadIds: ["a"],
-    reviews: [reviewOf(f.data.shell)],
-    notify: true,
+const setupWithMemory = (maintenance = false) =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.home = {
+      projectId: f.data.shell.projectId,
+      threadId: f.data.shell.id,
+      workspaceRoot: "/test",
+    };
+    yield* f.test(group, true);
+    yield* f.bridge.command({
+      action: "enable",
+      chat: group,
+      anywhere: true,
+      memory: true,
+      maintenance,
+      code: f.sent[0]!.text.match(/\d{6}/u)![0],
+      threadIds: ["a"],
+      reviews: [reviewOf(f.data.shell)],
+      notify: true,
+    });
+    yield* TestClock.adjust("2 seconds");
+    f.data.ready = true;
+    return f;
   });
-  yield* TestClock.adjust("2 seconds");
-  f.data.ready = true;
-  return f;
-});
+
+const setupMemory = setupWithMemory();
 
 it.effect(
   "reviews new owner turns after inactivity even across restart, without sending or repeating",
@@ -1713,5 +1737,84 @@ it.effect("keeps a review failure visible across sync until the next successful 
     yield* TestClock.adjust("15 minutes");
     yield* f.bridge.review;
     expect((yield* f.bridge.command({ action: "inspect" })).problem).toBeUndefined();
+  }),
+);
+
+it.effect(
+  "only runs an opted-in daily review, persists its checkpoint and catches up once after restart",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupWithMemory(true);
+      const off = yield* setupMemory;
+      expect((yield* f.bridge.command({ action: "inspect" })).maintenance).toBe(true);
+      yield* TestClock.adjust("23 hours");
+      yield* f.bridge.tick;
+      yield* f.bridge.review;
+      expect(f.data.dailyPlans).toEqual([]);
+      const sent = f.sent.length;
+      yield* TestClock.adjust("1 hour");
+      yield* off.bridge.tick;
+      yield* off.bridge.review;
+      expect(off.data.dailyPlans).toEqual([]);
+      expect(f.bridge.reviewDue(86_404_000)).toBe(true);
+      yield* f.bridge.review;
+      yield* f.bridge.review;
+      expect(f.data.dailyPlans).toEqual([undefined]);
+      expect(f.data.dailyWrites).toBe(1);
+      const again = yield* f.build();
+      yield* TestClock.adjust("4 days");
+      yield* again.review;
+      expect(f.data.dailyWrites).toBe(1);
+      yield* again.tick;
+      yield* again.review;
+      yield* again.review;
+      expect(f.data.dailyPlans).toEqual([undefined, "fingerprint"]);
+      expect(f.data.dailyWrites).toBe(2);
+      expect(f.sent).toHaveLength(sent);
+      expect(f.calls).toEqual([]);
+    }),
+);
+it.effect("a new request or disable invalidates the daily plan while replies keep flowing", () =>
+  Effect.gen(function* () {
+    for (const disable of [false, true]) {
+      const f = yield* setupWithMemory(true);
+      f.data.dailyPause = true;
+      yield* TestClock.adjust("24 hours");
+      yield* f.bridge.tick;
+      const worker = yield* Effect.forkChild(f.bridge.review);
+      yield* Deferred.await(f.memoryStart);
+      const recovered = yield* f.build();
+      yield* recovered.tick;
+      expect(recovered.reviewDue(f.data.saved!.since + 86_400_002)).toBe(false);
+      if (disable) yield* f.bridge.disable;
+      else {
+        f.add("/forget all", { chat: group, at: f.data.saved!.since + 86_400_001 });
+        yield* f.bridge.tick;
+        expect(f.sent.at(-1)?.text).toContain("Private notes");
+      }
+      yield* Deferred.succeed(f.finishReview, undefined);
+      yield* Fiber.join(worker);
+      expect(f.data.dailyWrites).toBe(0);
+    }
+  }),
+);
+it.effect("backs off a failed daily review through restart, with no WhatsApp alerts", () =>
+  Effect.gen(function* () {
+    const f = yield* setupWithMemory(true);
+    const count = f.sent.length;
+    f.data.dailyFailure = true;
+    yield* TestClock.adjust("1 day");
+    yield* f.bridge.tick;
+    yield* f.bridge.review;
+    const again = yield* f.build();
+    yield* again.tick;
+    yield* again.review;
+    expect(f.data.dailyPlans).toHaveLength(1);
+    expect((yield* again.command({ action: "inspect" })).problem).toContain("Daily review");
+    f.data.dailyFailure = false;
+    yield* TestClock.adjust("1 day");
+    yield* again.review;
+    expect(f.data.dailyWrites).toBe(1);
+    expect(f.sent).toHaveLength(count);
   }),
 );

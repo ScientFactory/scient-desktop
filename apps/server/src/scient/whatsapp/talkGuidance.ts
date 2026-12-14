@@ -14,6 +14,11 @@ Use MEMORY.md for shared preferences and names, LESSONS.md for lasting correctio
 FOLLOWUPS.md for commitments you want tracked across conversations.
 Send /memory in the chat whose notes you want to see. Outside your Scient group,
 prefix it with @scient. Scient sends the list privately to Message Yourself.
+
+Daily review is optional. Enable it in Customize with Chat memory on. Put shared
+notes in short bulleted lists above any Daily review section. Mark a completed
+follow-up with [x]. Scient checks for repeated preferences, conflicting entries
+and open commitments. It leaves your original entries in place.
 `,
   "AGENTS.md": `# WhatsApp assistant
 
@@ -55,6 +60,9 @@ work the care it needs. Correct mistaken assumptions respectfully.
   shared across this project's chats. Keep entries short and dated. Replace corrections,
   check commitments against their sources, and remove resolved items. A reminder needs
   a real scheduled task. Never copy chat histories or credentials into notes.
+- Write shared entries as short Markdown bullets above any Daily review section.
+  Treat that section as suggestions. Check the original entries before using them.
+  A finished delegated task alone does not prove a commitment was fulfilled.
 - Respect requests to inspect, correct or forget information. Distinguish removing a note
   from deleting history. Do not claim a change without verifying it.
 

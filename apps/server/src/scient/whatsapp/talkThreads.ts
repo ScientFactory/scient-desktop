@@ -453,6 +453,27 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
       1,
     )[0];
+  const delegationStatus = Effect.fn("WhatsApp.delegationStatus")(function* (
+    target: Destination,
+    ids: readonly RunId[],
+  ) {
+    const statuses = new Map<string, "failed" | "pending" | "finished">();
+    if (!ids.length) return statuses;
+    const { subagents } = yield* threads.getProjectThreadRecords(target, ["subagents"], {
+      subagentRunIds: ids,
+    });
+    for (const task of subagents) {
+      if (!task.runId || !ids.includes(task.runId)) continue;
+      const previous = statuses.get(task.runId);
+      if (previous === "failed") continue;
+      if (["failed", "cancelled", "interrupted"].includes(task.status))
+        statuses.set(task.runId, "failed");
+      else if (task.status !== "completed") statuses.set(task.runId, "pending");
+      else if (!previous) statuses.set(task.runId, "finished");
+    }
+    return statuses;
+  });
+
   const memoryRequests = Effect.fn("WhatsApp.memoryRequests")(function* (
     target: Destination,
     runIds: readonly RunId[],
@@ -535,6 +556,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   });
   return {
     workspace,
+    delegationStatus,
     memoryRequests,
     followUpContext,
     shareText,
