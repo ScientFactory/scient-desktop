@@ -265,11 +265,20 @@ export async function listCitationKeys(input: {
   let { root, path } = input;
   if (!nestedLocation(root)) {
     const match = (await readNestedLibraries(root))
-      .filter((n) => n.folder && path.trim().startsWith(n.folder + "/"))
+      .filter(
+        (n) =>
+          n.bibliography &&
+          n.folder &&
+          path
+            .trim()
+            .normalize()
+            .toLowerCase()
+            .startsWith(n.folder.normalize().toLowerCase() + "/"),
+      )
       .toSorted((a, b) => b.folder!.length - a.folder!.length)[0];
     if (match?.folder) {
       root = nestedStorage(root, match.id);
-      path = path.trim().slice(match.folder.length + 1);
+      path = path.trim().split("/").slice(match.folder.split("/").length).join("/");
     }
   }
   return resolveCitationKeys(root, path, input.keys, await libraryWorks(root, input.library));

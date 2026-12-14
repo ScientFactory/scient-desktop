@@ -22,6 +22,7 @@ import {
   scientLibraryRootFor,
 } from "@scientfactory/scient-sources/library-root";
 import {
+  moveScientProjectPins,
   pinScientLibrarySource,
   readScientProjectPins,
   refreshScientProjectPinSnapshots,
@@ -2049,6 +2050,122 @@ it.effect("keeps descendants independent across reparent, unlink and removal", (
       await expect(
         organizeLibrarySources(child, { change: { action: "pin", sourceId: paper.sourceId } }),
       ).rejects.toThrow();
+    });
+  }),
+);
+
+it.effect(
+  "keeps inherited citations in scope and leaves both sets of pins intact on a late conflict",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* Effect.promise(setup);
+      const root = yield* storeFor(f, "write");
+      yield* Effect.promise(async () => {
+        const folder = NodePath.join(f.root, "Course");
+        await NodeFSP.mkdir(folder);
+        await organizeLibrarySources(root, {
+          change: { action: "edit-library", parent: ".", name: "Course", folder: "Course" },
+        });
+        const child = (
+          await libraryOverview(root, { scope: "project", background: false })
+        ).libraries!.find((l) => l.name === "Course")!;
+        const first = await libraryRecord(f, "moves-first", { title: "First" });
+        const last = await libraryRecord(f, "moves-last", { title: "Last" });
+        const sourceIds = [first.sourceId, last.sourceId];
+        for (const sourceId of sourceIds)
+          await organizeLibrarySources(root, {
+            change: { action: "pin", sourceId, note: "Original" },
+          });
+        const before = await readScientProjectPins(f.root);
+        const key = before.find((p) => p.sourceId === first.sourceId)!.citationKey;
+        const path = NodePath.join(folder, "chapter.md");
+        await NodeFSP.writeFile(path, "---\nbibliography: ../references.bib\n---\n[@" + key + "]");
+        const move = () =>
+          organizeLibrarySources(root, {
+            change: { action: "move-papers", sourceIds, destination: child.id },
+          });
+        const { renameCitationKeyInProject, scanCitationKeyRenameDocuments } =
+          await import("./LibraryCitation.ts");
+        expect((await scanCitationKeyRenameDocuments(child.root)).paths).toEqual([]);
+        expect((await scanCitationKeyRenameDocuments(root.root)).paths).toContain(
+          "Course/chapter.md",
+        );
+        await expect(move()).rejects.toThrow(/cited/);
+        await renameCitationKeyInProject(f.root, key, "newKey");
+        expect(await NodeFSP.readFile(path, "utf8")).toContain("[@newKey]");
+        await NodeFSP.unlink(path);
+        await expect(
+          moveScientProjectPins({
+            from: root.root,
+            to: child.root,
+            library: root.library,
+            actor: "user",
+            sourceIds,
+            checkCitations: async () => {},
+            sync: async (path) => {
+              if (path === root.root && !(await readScientProjectPins(root.root)).length)
+                throw new Error("Sync failed");
+            },
+          }),
+        ).rejects.toThrow("Sync failed");
+        expect(await readScientProjectPins(child.root)).toEqual([]);
+        expect(await readScientProjectPins(f.root)).toEqual(before);
+        await organizeLibrarySources(
+          { ...root, root: child.root },
+          { change: { action: "pin", sourceId: last.sourceId, note: "Different" } },
+        );
+        const dest = await readScientProjectPins(child.root);
+        await expect(move()).rejects.toThrow(/destination notes/);
+        expect(await readScientProjectPins(child.root)).toEqual(dest);
+        expect(await readScientProjectPins(f.root)).toEqual(before);
+        await NodeFSP.writeFile(NodePath.join(f.root, ".scient/library/libraries.json"), "{");
+        const overview = await libraryOverview(root, { scope: "project", background: false });
+        expect(overview.records).toHaveLength(2);
+        expect(overview.issues).toHaveLength(1);
+      });
+    }),
+);
+
+it.effect("can retry promotion through a project alias after registration fails", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const root = yield* storeFor(f, "write");
+    yield* Effect.promise(async () => {
+      const folder = NodePath.join(f.root, "Course");
+      await NodeFSP.mkdir(folder);
+      await organizeLibrarySources(root, {
+        change: {
+          action: "edit-library",
+          parent: ".",
+          name: "Course",
+          folder: "Course",
+          bibliography: true,
+        },
+      });
+      const child = (
+        await libraryOverview(root, { scope: "project", background: false })
+      ).libraries!.find((l) => l.name === "Course")!;
+      const record = await libraryRecord(f, "retry", { title: "Retry" });
+      await organizeLibrarySources(
+        { ...root, root: child.root },
+        { change: { action: "pin", sourceId: record.sourceId } },
+      );
+      const { promoteLibrary } = await import("./NestedLibraryOperations.ts");
+      const alias = NodePath.join(f.root, "alias");
+      await NodeFSP.symlink(f.root, alias, "junction");
+      const promote = () => promoteLibrary({ ...root, root: alias }, child.id);
+      const registry = NodePath.join(root.library.root, "instances.json");
+      await NodeFSP.rename(registry, registry + ".old");
+      await NodeFSP.mkdir(registry);
+      await expect(promote()).rejects.toThrow(/instances.json/);
+      await NodeFSP.rmdir(registry);
+      await NodeFSP.rename(registry + ".old", registry);
+      await expect(
+        NodeFSP.access(NodePath.join(folder, ".scient/project.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      const pins = await readScientProjectPins(child.root);
+      await promote();
+      expect(await readScientProjectPins(folder)).toEqual(pins);
     });
   }),
 );

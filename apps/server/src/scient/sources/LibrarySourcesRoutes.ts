@@ -311,7 +311,15 @@ export async function libraryOverview(
   const direct = distinctPinnedWorks(await listProjectPinnedWorks(store, ACTOR, recordsById));
   const here = nestedLocation(store.root);
   const owner = here?.owner ?? store.root;
-  const nodes = await readNestedLibraries(owner);
+  const issues: { path: string; message: string }[] = [];
+  const nodes = await readNestedLibraries(owner).catch((error: unknown) => {
+    if (here) throw error;
+    issues.push({
+      path: ".scient/library/libraries.json",
+      message: "Cannot read sublibraries. Showing direct project papers only.",
+    });
+    return [];
+  });
   const branch = new Set([here?.id ?? "."]);
   for (let size = -1; size !== branch.size;) {
     size = branch.size;
@@ -407,7 +415,7 @@ export async function libraryOverview(
   const revision =
     "recordsRevision" in inspected && inspected.recordsRevision
       ? overviewRevision({
-          libraries,
+          libraries: issues.length ? issues : libraries,
           input,
           recordsRevision: inspected.recordsRevision,
           listed,
@@ -423,7 +431,7 @@ export async function libraryOverview(
       : undefined;
   const status = {
     projectState: "initialized" as const,
-    issues: [],
+    issues,
     activeOperation: inspected.activeOperation,
     ...("unreadableRecords" in inspected && inspected.unreadableRecords
       ? { unreadableRecords: inspected.unreadableRecords }

@@ -603,6 +603,109 @@ export async function pinScientLibrarySource(input: {
   });
 }
 
+/** Serialize the whole selection. The owner lock also freezes folder and bibliography routing.
+ * Callbacks may read the pins but must not acquire another pins lock. */
+export async function moveScientProjectPins(input: {
+  from: string;
+  to: string;
+  library: ScientLibraryLocation;
+  actor: ScientSourceActor;
+  sourceIds: readonly string[];
+  checkCitations: () => Promise<void>;
+  sync: (root: string) => Promise<void>;
+}) {
+  const { root: from } = await scientProjectRootFor(input.from);
+  const { root: to, projectId } = await scientProjectRootFor(input.to);
+  const owner = nestedLocation(from)?.owner ?? from;
+  if (from === to || (nestedLocation(to)?.owner ?? to) !== owner)
+    throw new Error("Choose another library in this project.");
+  await registerScientLibraryInstance({ library: input.library, projectRoot: to, projectId });
+  const roots = [owner, ...[from, to].filter((root) => root !== owner).sort()];
+  const lock = (index: number): Promise<void> => {
+    const root = roots[index];
+    return root ? withScientProjectPinsLock(root, () => lock(index + 1)) : move();
+  };
+  async function move() {
+    const { library, actor } = input;
+    const source = await readPinsDocument(from);
+    const target = await readPinsDocument(to);
+    const works = await listScientProjectPinnedWorks({ projectRoot: from, library });
+    const resolutions = await resolvePinsRead(library, to, target.pins);
+    const remove = new Set<StoredPin>();
+    const additions: StoredPin[] = [];
+    for (const id of new Set(input.sourceIds)) {
+      const matches = works.filter((w) => w.record.sourceId === id);
+      const work = matches[0];
+      if (!work || matches.length !== 1 || work.from !== "library")
+        throw new Error(
+          "Move one direct membership per paper. Shared keys and snapshots must be resolved first.",
+        );
+      const stored = findPin(source.pins, work.citationKey);
+      if (!stored || stored.pin.sourceId !== work.projectSourceId)
+        throw new Error("Source changed while moving.");
+      remove.add(stored);
+      const existing = target.pins.filter(({ pin }, i) => {
+        const resolution = resolutions[i];
+        return (
+          pin.sourceId === id || (resolution?.kind === "resolved" && resolution.sourceId === id)
+        );
+      });
+      if (existing.length) {
+        if (existing.length !== 1 || (existing[0]?.pin.note ?? null) !== work.projectNote)
+          throw new Error("Resolve different destination notes first.");
+        continue;
+      }
+      const record = await readScientSourceRecord(library, id);
+      if (!record) throw new Error("Source no longer available.");
+      const pin = newPinFor(
+        record,
+        takenKeys(target, [...target.pins, ...additions]),
+        actor,
+        normalizePinNote(work.projectNote),
+      );
+      additions.push({ pin, extra: {}, workExtra: {} });
+    }
+    await input.checkCitations();
+    for (const { pin } of additions)
+      if (pin.note !== undefined)
+        await recordScientProjectNoteChange(to, {
+          ...noteChange(pin, pin.note, actor, undefined),
+          current: null,
+          newPin: true,
+        });
+    const next = { ...target, pins: [...target.pins, ...additions], text: null };
+    if (additions.length) await writePinsDocument(to, target, next.pins);
+    let removed = false;
+    try {
+      await input.sync(to);
+      for (const { pin } of remove)
+        if (pin.note !== undefined) {
+          const { next: _keep, ...kept } = noteChange(pin, undefined, actor, undefined);
+          await recordScientProjectNoteChange(from, kept);
+        }
+      // External editors do not take the pins lock. Check again just before publishing.
+      await input.checkCitations();
+      await writePinsDocument(
+        from,
+        source,
+        source.pins.filter((p) => !remove.has(p)),
+      );
+      removed = true;
+      await input.sync(from);
+    } catch (error) {
+      // Restore the source first. A failed restore must leave the destination intact.
+      if (removed) await writePinsDocument(from, { ...source, text: null }, source.pins);
+      if (additions.length) await writePinsDocument(to, next, target.pins);
+      await Promise.all([
+        ...(removed ? [input.sync(from)] : []),
+        ...(additions.length ? [input.sync(to)] : []),
+      ]);
+      throw error;
+    }
+  }
+  await lock(0);
+}
+
 export type ScientCitationKeyBinding = {
   readonly citationKey: string;
   /** added: it cites the source here from now on; cited: it did already; taken: another source. */

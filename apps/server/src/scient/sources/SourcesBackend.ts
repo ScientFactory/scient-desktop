@@ -122,8 +122,15 @@ export const resolveScientSourcesStoreFor = Effect.fn("ScientSourcesBackend.reso
 ) {
   const nested = nestedLocation(project.root);
   if (nested) {
-    const target = yield* Effect.promise(() => scientProjectRootFor(project.root));
-    const owner = yield* Effect.promise(() => readScientProjectIdentity(nested.owner));
+    const [target, owner] = yield* Effect.tryPromise({
+      try: () =>
+        Promise.all([scientProjectRootFor(project.root), readScientProjectIdentity(nested.owner)]),
+      catch: (cause) =>
+        new ScientLibraryRecoveryError({
+          message: "This library is unavailable. Refresh the project and check its libraries.",
+          cause,
+        }),
+    });
     const store = yield* resolveOwnerStore(
       { root: nested.owner, projectId: owner.projectId },
       access,
@@ -131,7 +138,10 @@ export const resolveScientSourcesStoreFor = Effect.fn("ScientSourcesBackend.reso
       wait,
     );
     if (store.kind !== "library")
-      return yield* Effect.die(new Error("Nested libraries require the personal Library."));
+      return yield* new ScientLibraryRecoveryError({
+        message: "Nested libraries require the personal Library.",
+        cause: null,
+      });
     return { ...store, root: target.root };
   }
   return yield* resolveOwnerStore(project, access, actor, wait);

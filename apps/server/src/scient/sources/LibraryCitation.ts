@@ -88,7 +88,7 @@ export async function scanCitationKeyRenameDocuments(root: string): Promise<Cita
   const owner = nestedLocation(storage)?.owner ?? storage;
   const boundaries = new Set(
     (await readNestedLibraries(owner)).flatMap((n) =>
-      n.folder ? [NodePath.join(owner, n.folder).normalize().toLowerCase()] : [],
+      n.bibliography && n.folder ? [NodePath.join(owner, n.folder).normalize().toLowerCase()] : [],
     ),
   );
   const paths: string[] = [];

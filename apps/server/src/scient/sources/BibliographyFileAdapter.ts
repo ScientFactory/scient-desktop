@@ -637,7 +637,7 @@ export async function writeProjectBibliographyFile(input: {
   }
   const storage = await canonicalizeScientSourceRoot(input.root);
   const owner = nestedLocation(storage)?.owner ?? storage;
-  const canonicalRoot = (await libraryDocumentsRoot(storage)) ?? owner;
+  const canonicalRoot = (await libraryDocumentsRoot(storage, "export")) ?? owner;
   const normalized = NodePath.posix.normalize(requested);
   if (normalized === ".." || normalized.startsWith("../")) {
     throw new Error("The export path must stay inside the project, outside .scient.");
