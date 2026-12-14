@@ -14319,6 +14319,14 @@ function planLatexVisualDocumentChange(
   },
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
+  // Reopening the entire document must read the new offsets. A nested fragment still
+  // needs the enclosing document's definitions, even if its own text has changed.
+  const reopen = (changed: string, root: string | LatexVisualSetup) => {
+    const read = () => projectLatexVisualDocument(changed, 0, root);
+    return latexDocumentNamesInForce()?.body === documentBody(source)
+      ? withUpdatedLatexDocumentNames(null, read)
+      : read();
+  };
   // Only the blocks that changed can have wrappers whose runs moved.
   nextContent = latexWrapperRuns(
     nextContent,
@@ -14494,9 +14502,8 @@ function planLatexVisualDocumentChange(
     if (changedSource === null) return null;
     // Declarations other files make stay in force; the edited preamble is the document's own.
     // An environment's body (Elsevier's frontmatter) reads with its document's setup.
-    const projected = projectLatexVisualDocument(
+    const projected = reopen(
       changedSource,
-      0,
       context?.setupSource && context.setupSource !== source
         ? context.setupSource
         : latexDocumentBoundary(changedSource)
@@ -15200,13 +15207,7 @@ function planLatexVisualDocumentChange(
         projection: local,
       };
   }
-  // Reopening the entire document must read the new offsets. A nested fragment still
-  // needs the enclosing document's definitions, even if its own text has changed.
-  const reopen = () => projectLatexVisualDocument(changedSource, 0, setupSource ?? setup);
-  const projected =
-    latexDocumentNamesInForce()?.body === documentBody(source)
-      ? withUpdatedLatexDocumentNames(null, reopen)
-      : reopen();
+  const projected = reopen(changedSource, setupSource ?? setup);
   if (roundTripSignature(projected.content) !== roundTripSignature(nextContent)) {
     const oldBlock = oldChanged[0];
     const newBlock = newChanged[0];

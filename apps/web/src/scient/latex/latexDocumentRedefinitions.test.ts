@@ -232,6 +232,21 @@ Middle words.
     ).toBe(source.replace("See ", "Compare "));
   });
 
+  it("rechecks a body title edit using the new positions of later label calls", () => {
+    const source = document(
+      "\\title{Short}\n\\maketitle\n\nSee \\figurename~1.\n\n\\renewcommand{\\figurename}{Supplementary Fig.}",
+      "\\renewcommand{\\figurename}{Fig.}\n",
+    );
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    const title = content.content?.find((node) => node.attrs?.kind === "title");
+    expect(title?.attrs?.title).toBe("Short");
+    title!.attrs!.title = "Shorter";
+    const result = applyLatexVisualDocumentChange(source, projection, content);
+    expect(result?.source).toBe(source.replace("Short", "Shorter"));
+    expect(result?.edit.patches).toHaveLength(1);
+  });
+
   it("reads a counter format set as a body statement from where it stands", () => {
     const projection = projectLatexVisualDocument(
       document(String.raw`\section{One}
