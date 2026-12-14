@@ -3,6 +3,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
+import { isLatexEmptyWrapper } from "./latexBeamer";
 import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import type { LatexOwnedSourcePatch, LatexSourceEdit } from "./latexSourceEditPlan";
@@ -28,6 +29,9 @@ export function latexCarriedPiece(transaction: Transaction): LatexCarriedPiece |
   const node = transaction.docs[0]!.nodeAt(removal.from);
   if (node?.type.name !== "latexInlineCommand" || removal.to !== removal.from + node.nodeSize)
     return null;
+  // An empty wrapper's piece has no bytes of its own: its command is its marks', and the
+  // ordinary writer removes it.
+  if (isLatexEmptyWrapper(node)) return null;
   if (!insertion) return { from: removal.from, to: removal.to, at: null };
   if (
     !(insertion instanceof ReplaceStep) ||
