@@ -598,11 +598,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          yield* cliSession.ensureThread({
+          const cliThread = yield* cliSession.ensureThread({
             threadId: cliThreadId,
             modelSelection,
             runtimePolicy: cliPolicy,
           });
+          // SCIENT-FORK: Intel upgrades use this stored marker to recognize ACP sessions.
+          expect(cliThread.nativeMetadata?.itemIdentityVersion).toBe(2);
+          expect(cliThread.nativeThreadRef?.strength).toBe("strong");
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",

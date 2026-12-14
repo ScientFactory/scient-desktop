@@ -390,7 +390,7 @@ export const AntigravityDriver: ScientProviderDriver<
       platform === "darwin" &&
       arch === "x64" &&
       !settings.binaryPath.trim() &&
-      (yield* serverSettings.getSettings.pipe(
+      (yield* serverSettings.hasLegacyAntigravityHistory(instanceId).pipe(
         Effect.mapError(
           (cause) =>
             new ProviderDriverError({
@@ -400,7 +400,7 @@ export const AntigravityDriver: ScientProviderDriver<
               cause,
             }),
         ),
-      )).legacyIntelAntigravityInstances?.includes(instanceId) === true;
+      ));
     // SCIENT-FORK:END
     if (
       usesLegacyAntigravityBackend({

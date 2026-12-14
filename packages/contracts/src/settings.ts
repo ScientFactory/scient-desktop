@@ -1785,8 +1785,6 @@ export const ServerSettings = Schema.Struct({
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // SCIENT-FORK:START — Scient shipped "Continue threads after restarts" off. Turning it on for
   // everyone happens once; a choice made after that is kept.
-  /** Recorded once on Intel Macs. An empty list means the transition already ran. */
-  legacyIntelAntigravityInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   continueThreadsAfterServerUpdateTurnedOn: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

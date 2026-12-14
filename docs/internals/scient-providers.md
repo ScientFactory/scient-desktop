@@ -572,10 +572,11 @@ tolerantly without weakening non-array validation or editing generated schemas.
 
 The default driver uses the CLI's built-in ACP on supported hosts. Explicit paths to
 `agy`, `agy.exe` or the old managed `antigravity` binary keep their stream-json transport.
-Unsupported hosts retain that fallback. On Intel Macs the first trusted settings load
-records Antigravity instance IDs from existing sessions, including the default ID
-for old rows. Those instances retain stream-json with an empty path. Persisting even
-an empty list prevents later ACP conversations from changing transport on restart.
+Unsupported hosts retain that fallback. On Intel Macs, the latest bound V2 provider thread
+determines the transport. ACP assigns item identity version 2 to new threads. The
+stream-json adapter writes a metadata object without that version. Where V2 has
+no native binding, a V1 version-2 cursor with a conversation ID selects stream-json.
+The lookup works even if settings are missing or awaiting repair.
 Add a new instance to use ACP alongside an old one. There is no cursor conversion.
 
 `LegacyAntigravityDriver` and [`AgySession.ts`][agy-session] preserve the existing subscription,
