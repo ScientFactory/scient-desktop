@@ -59,6 +59,32 @@ function bothEndings(body: string, run: (body: string, eol: string) => void) {
   run(crlf(body), "\r\n");
 }
 
+it.each([
+  "newpage",
+  "clearpage",
+  "par",
+  "smallskip",
+  "medskip",
+  "bigskip",
+  "hfill",
+  "vfill",
+  "appendix",
+])("keeps a bare \\%s separate when punctuation before prose is deleted", (name) => {
+  bothEndings(document(`\\${name}.Body.`), (source) => {
+    const changed = edit(
+      source,
+      (paragraph) => {
+        const run = nodes(paragraph).find((item) => item.text === ".Body.");
+        expect(run).toBeDefined();
+        run!.text = "Body.";
+      },
+      1,
+    );
+    expect(changed).toBe(source.replace(".Body.", "{}Body."));
+    expect(blocks(changed!)[1]?.content?.[0]?.text).toBe("Body.");
+  });
+});
+
 describe("headings", () => {
   it("opens headings with short titles, spacing and labels as editable headings", () => {
     for (const body of [

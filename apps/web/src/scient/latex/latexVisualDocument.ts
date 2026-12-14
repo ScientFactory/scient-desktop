@@ -3757,7 +3757,7 @@ function parseDocumentFrontMatter(
       attrs: { kind: "toc", environment: toc[1], raw: source, editable: true },
     };
   }
-  if (/^\\(?:newpage|clearpage|cleardoublepage)$/u.test(source.trim())) {
+  if (/^\\(?:newpage|clearpage|cleardoublepage)(?:\{\})?$/u.test(source.trim())) {
     return {
       type: "latexRichPreview",
       attrs: { kind: "pagebreak", raw: source, editable: true },
@@ -7557,7 +7557,7 @@ function classifyBlock(
   depth: number,
   setup = visualSetup(source),
 ): JSONContent | null {
-  if (source.trim() === "\\par") return { type: "paragraph", content: [] };
+  if (/^\\par(?:\{\})?$/u.test(source.trim())) return { type: "paragraph", content: [] };
   const length = /^\\(vspace\*?|rule)\s*/u.exec(source);
   if (length) {
     const first = latexSourceArgument(source, length[0].length);
@@ -7828,9 +7828,9 @@ function projectWithSetup(
     // empty paragraphs (including those inserted by Enter) as editable nodes.
     const previous = blocks.at(-1);
     if (
-      raw.trim() === "\\par" &&
+      /^\\par(?:\{\})?$/u.test(raw.trim()) &&
       previous &&
-      previous.source.trim() !== "\\par" &&
+      !/^\\par(?:\{\})?$/u.test(previous.source.trim()) &&
       /^[\t ]*(?:\r?\n[\t ]*)?$/u.test(source.slice(previous.to, from))
     ) {
       cursor = rawEnd;
@@ -14245,13 +14245,16 @@ export function applyLatexVisualDocumentChange(
           )
             return null;
           const ended =
-            change.edit.source === source ? endedMaketitles(source, projection, patches) : patches;
+            change.edit.source === source
+              ? protectBlockCommandEnds(source, projection, patches)
+              : patches;
           if (ended === change.edit.patches) return change;
-          return {
-            ...change,
-            source: applyDocumentSourcePatches(change.edit.source, ended),
-            edit: { ...change.edit, patches: ended },
-          };
+          const edit = { ...change.edit, patches: ended };
+          if (ended === patches) return { ...change, edit };
+          // The inserted delimiter moves every subsequent source range. Prove
+          // the new spelling and carry its projection into the next keystroke.
+          const guarded = projectLatexSourceEdit(edit, nextContent, declarations ?? undefined);
+          return guarded ? { ...change, ...guarded } : null;
         },
       ),
     ),
@@ -14259,10 +14262,10 @@ export function applyLatexVisualDocumentChange(
 }
 
 /**
- * Text written after `\maketitle` or a contents list never becomes its star or option: where
- * the edit puts a `*` or `[` where TeX would attach it, an empty group ends the command first.
+ * End a command with an empty group if edited prose would turn into part of
+ * its name, or if a star or option would attach to a title or contents command.
  */
-function endedMaketitles(
+function protectBlockCommandEnds(
   source: string,
   projection: LatexVisualDocument,
   patches: readonly LatexOwnedSourcePatch[],
@@ -14270,9 +14273,12 @@ function endedMaketitles(
   let next = patches;
   for (const block of projection.blocks) {
     const at = block.from + block.source.length - block.source.trimStart().length;
-    const commandEnd = latexAttachingCommandEnd(source, at);
+    const attaching = latexAttachingCommandEnd(source, at);
+    const word = attaching === null && /^\\[A-Za-z@]+$/u.test(block.source.trim());
+    const commandEnd = word ? at + block.source.trim().length : attaching;
     if (commandEnd === null || next.some((patch) => patch.start < commandEnd && patch.end > at))
       continue;
+    if (word && !next.some((patch) => patch.start === commandEnd)) continue;
     const ordered = next.toSorted((left, right) => left.start - right.start);
     // Where an original offset lands; text inserted at the command's end follows it.
     const shift = (offset: number) =>
@@ -14281,7 +14287,12 @@ function endedMaketitles(
         .reduce((sum, patch) => sum + patch.replacement.length - (patch.end - patch.start), 0);
     const result = applyDocumentSourcePatches(source, next);
     const end = commandEnd + shift(commandEnd);
-    if (latexAttachingCommandEnd(result, at + shift(at)) === end) continue;
+    if (
+      word
+        ? !/[A-Za-z@]/u.test(result.charAt(end))
+        : latexAttachingCommandEnd(result, at + shift(at)) === end
+    )
+      continue;
     const attached = latexSpacesEnd(result, end);
     // The patch whose text holds the attached character, or ends just before it, gets the group.
     let delta = 0;

@@ -2061,6 +2061,25 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(split);
   });
 
+  it("does not join a page break to prose on deletion or the next edit", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture, "\\newpage.Body.");
+    const from = textPosition(_fixture, ".Body.");
+    const original = current;
+    const first = nextWriteReceipt(_fixture, (source) => source !== original);
+    await deleteRange(_fixture, from, from + 1);
+    await settleTyping(first);
+    expect(current).toBe(tex("\\newpage{}Body."));
+    const end = textPosition(_fixture, "Body.") + 4;
+    const second = nextWriteReceipt(_fixture, (source) => source.includes(" text"));
+    await act(() => editor(_fixture).commands.setTextSelection(end));
+    await typeAtCaret(_fixture, " text");
+    await settleTyping(second);
+    expect(current).toBe(tex("\\newpage{}Body text."));
+  });
+
   it("starts with the writing row hidden, remembers the toggle, and runs Insert from / at any width", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
