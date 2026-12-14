@@ -236,7 +236,7 @@ export const makeRunningForkTextCapture = <EOwner, EAppend, ESequence>(deps: {
   /** Commits after queued provider snapshots of `threadIds`, then publishes. */
   readonly commitAndPublishFor: (
     threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Success<ReturnType<typeof makeCommitPublication>>;
+  ) => Effect.Success<ReturnType<typeof makeCommitPublication>>["commitAndPublish"];
   readonly readOwner: (owner: ProviderTextSnapshotOwner) => Effect.Effect<unknown, EOwner>;
   /** Normalizes, appends and applies the events inside the transaction. */
   readonly appendAndApply: (

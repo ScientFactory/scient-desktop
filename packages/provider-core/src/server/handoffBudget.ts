@@ -361,7 +361,7 @@ export function historySelectionOrder(
   messages: ReadonlyArray<{ readonly kind: string }>,
 ): Array<number> {
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
-  // tool activity, except the latest activity item, which holds the newest outcome.
+  // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: { readonly kind: string }) => CONVERSATION_KINDS.has(message.kind);
   const newestFirst = Array.from(
     { length: messages.length },
@@ -374,6 +374,7 @@ export function historySelectionOrder(
         messages.findLastIndex((message) => message.kind === "assistant_message"),
         messages.findIndex((message) => message.kind === "user_message"),
         messages.findLastIndex((message) => !isTurn(message)),
+        messages.findLastIndex((message) => message.kind === "file_change"),
         ...newestFirst.filter((index) => isTurn(messages[index]!)),
         ...newestFirst,
       ].filter((index) => index >= 0),

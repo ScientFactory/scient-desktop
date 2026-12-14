@@ -45,7 +45,7 @@ it("applies remembered, explicit and cleared model options to the draft target, 
   store.setPrompt(draftId, "Keep the authored draft");
   store.setPrompt(serverTarget, "Keep the server composer");
   const serverBefore = useComposerDraftStore.getState().getComposerDraft(serverTarget);
-  const remembered = [{ id: "reasoning", value: "high" }];
+  const remembered = [{ id: "reasoningEffort", value: "high" }];
   useComposerDraftStore.setState({
     stickyOptionsByModelByProvider: { [instanceId]: { [model]: remembered } },
   });
@@ -58,7 +58,27 @@ it("applies remembered, explicit and cleared model options to the draft target, 
     status: "ready",
     auth: { status: "authenticated" },
     checkedAt: "2026-10-20T00:00:00Z",
-    models: [{ slug: model, name: model, isCustom: false, capabilities: {}, isDefault: true }],
+    models: [
+      {
+        slug: model,
+        name: model,
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+        isDefault: true,
+      },
+    ],
     slashCommands: [],
     skills: [],
   };
@@ -91,7 +111,9 @@ it("applies remembered, explicit and cleared model options to the draft target, 
         </button>
         <button
           onClick={() =>
-            onProviderModelSelectStable(instanceId, model, [{ id: "reasoning", value: "low" }])
+            onProviderModelSelectStable(instanceId, model, [
+              { id: "reasoningEffort", value: "low" },
+            ])
           }
         >
           Explicit options
@@ -119,7 +141,7 @@ it("applies remembered, explicit and cleared model options to the draft target, 
   expect(draft()?.modelSelectionByProvider[instanceId]).toEqual({
     instanceId,
     model,
-    options: [{ id: "reasoning", value: "low" }],
+    options: [{ id: "reasoningEffort", value: "low" }],
   });
   await screen.getByRole("button", { name: "Clear options", exact: true }).click();
   expect(draft()?.modelSelectionByProvider[instanceId]).toEqual({ instanceId, model });
