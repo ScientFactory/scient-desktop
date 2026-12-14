@@ -10581,6 +10581,14 @@ interface ComparableVisualNode {
 }
 
 /**
+ * `suffix` without the spaces it starts with when `text` ends in spaces: an item's source range
+ * ends before its trailing spaces, and live text that keeps them writes them once.
+ */
+function ownTrailingSpaces(text: string, suffix: string): string {
+  return /[ \t]$/u.test(text) ? suffix.replace(/^[ \t]+/u, "") : suffix;
+}
+
+/**
  * An exam list's attributes with a lone `\setcounter` of its own counter before the first item
  * read as its start: the way the editor writes a start the class has no option for.
  */
@@ -10730,19 +10738,24 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
 }
 
 const nodeSignatures = new WeakMap<JSONContent, string>();
-export function latexVisualNodeSignature(node: JSONContent): string {
-  const cached = nodeSignatures.get(node);
-  if (cached !== undefined) return cached;
-  // Retained source also owns properties which do not change visible text:
-  // colors, spans, caption position, listing options and citation notes.
-  // Ordinary field edits keep that snapshot; explicit property operations replace it.
-  const retained = (value: JSONContent): unknown => [
+/**
+ * Retained source also owns properties which do not change visible text: colors, spans, caption
+ * position, listing options and citation notes. Ordinary field edits keep that snapshot;
+ * explicit property operations replace it.
+ */
+function retainedSource(value: JSONContent): unknown {
+  return [
     ["latexRichPreview", "latexScientific", "latexInlineCommand"].includes(value.type ?? "")
       ? (value.attrs?.raw ?? null)
       : null,
-    value.content?.map(retained) ?? [],
+    value.content?.map(retainedSource) ?? [],
   ];
-  const signature = JSON.stringify([comparableNode(node), retained(node)]);
+}
+
+export function latexVisualNodeSignature(node: JSONContent): string {
+  const cached = nodeSignatures.get(node);
+  if (cached !== undefined) return cached;
+  const signature = JSON.stringify([comparableNode(node), retainedSource(node)]);
   nodeSignatures.set(node, signature);
   return signature;
 }
@@ -10767,6 +10780,14 @@ function shownPieces(value: unknown): unknown {
     return latexFieldPrintedText(value as LatexFieldPiece[]);
   return value.map((item) =>
     Array.isArray(item?.pieces) ? { ...item, pieces: shownPieces(item.pieces) } : item,
+  );
+}
+
+/** Whether two nodes print alike as TeX reads them (a run of spaces is one) from the same retained source. */
+export function latexVisualPrintsAlike(a: JSONContent, b: JSONContent): boolean {
+  return (
+    roundTripSignature(a) === roundTripSignature(b) &&
+    JSON.stringify(retainedSource(a)) === JSON.stringify(retainedSource(b))
   );
 }
 
@@ -12254,7 +12275,7 @@ function serializeLosslessList(
         opening +
           split +
           (!splitEarlier.has(index)
-            ? end
+            ? ownTrailingSpaces(split, end)
             : end.includes("\n") && !indent.trim()
               ? eol + indent
               : eol),
@@ -12332,7 +12353,10 @@ function serializeLosslessList(
       ? meta.raw.slice(range.from, range.bodyFrom)
       : authoredItemPrefix(copied ? {} : item, meta.environment);
     if (prefix === null) return null;
-    const suffix = range ? meta.raw.slice(range.bodyTo, range.to) : eol;
+    // The spaces after an item's text are its suffix's; live text that ends with them writes
+    // them itself, and the suffix keeps only what follows.
+    const written = children.join("");
+    const suffix = ownTrailingSpaces(written, range ? meta.raw.slice(range.bodyTo, range.to) : eol);
     // A comment before the item's first child or after its last stays there
     // while that child does; otherwise nothing shows where it belongs.
     const blocks = range?.blocks ?? [];
@@ -12347,7 +12371,7 @@ function serializeLosslessList(
       blocks.length > 0 && bound.at(-1) === blocks.length - 1,
     );
     if (leading === null || trailing === null) return null;
-    values.push(prefix + leading + children.join("") + trailing + suffix);
+    values.push(prefix + leading + written + trailing + suffix);
   }
   // A join takes the joined item's text into the one before it, never its title, points, bonus
   // or correct mark: such a join is refused. Deleting the whole item leaves that one as it was.

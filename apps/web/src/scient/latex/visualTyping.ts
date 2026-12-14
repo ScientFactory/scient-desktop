@@ -4,8 +4,12 @@ import type { Transaction } from "@tiptap/pm/state";
 import { ReplaceStep, type Step } from "@tiptap/pm/transform";
 import { LatexSourceStep } from "./LatexSourceStep";
 import { serializedVisualDocument } from "./visualDocumentJson";
-import { latexVisualNodeSignature, projectLatexVisualDocument } from "./latexVisualDocument";
 import { LATEX_WRAPPER_EDIT } from "./latexWrapperTyping";
+import {
+  latexVisualNodeSignature,
+  latexVisualPrintsAlike,
+  projectLatexVisualDocument,
+} from "./latexVisualDocument";
 
 /** Source history annotations have no content or positional effect. */
 export function isSourceHistoryAnnotation(step: Step): boolean {
@@ -394,7 +398,8 @@ export function reconcileVisualPendingContent(
     const unchanged =
       node === previous || latexVisualNodeSignature(node) === latexVisualNodeSignature(previous);
     if (!unchanged) {
-      if (latexVisualNodeSignature(previous) === latexVisualNodeSignature(canonical)) continue;
+      // Live spacing the source prints alike (a second space typed) is still the canvas's.
+      if (latexVisualPrintsAlike(previous, canonical)) continue;
       // A canvas behind its accepted projection differs from it only by that projection's attrs:
       // the edited block takes them where the edit left them as they were.
       if (
