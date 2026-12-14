@@ -65,10 +65,10 @@ it moves, so scroll position and typed form input are not kept.
 
 With **Settings → General → Keep Scient running in the background** on,
 closing the last window leaves Scient running with no window, so agents and
-sign-ins keep working. It is on by default on macOS and Windows. On Linux it is
-on by default only when your desktop shows tray icons, so a window can always be
-brought back from the tray; stock GNOME, for example, shows none, and there it
-starts off. Once you change it, your choice stays. A change takes effect
+sign-ins keep working. It is on by default on macOS and Windows. On Linux,
+Scient checks at launch whether your desktop has a tray area and starts with it
+on only if it does; stock GNOME, for example, has none, and there it starts off.
+Once you change it, your choice stays. A change takes effect
 the next time Scient starts. Open Scient again, or
 click its Dock icon on macOS, to bring a window back. On Windows and Linux,
 while the switch is on, Scient's tray icon has **Open Scient** and **Quit

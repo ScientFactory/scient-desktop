@@ -28,7 +28,9 @@ export function enabledByDefault(platform: NodeJS.Platform, linuxTrayHost: boole
 const STATUS_NOTIFIER = "org.kde.StatusNotifierWatcher";
 const HOST_REGISTERED = "IsStatusNotifierHostRegistered";
 
-// glib's gdbus first; dbus-send for desktops without glib's tools (some KDE installs).
+// glib's gdbus first; dbus-send for desktops without glib's tools (some KDE installs). A timed-out
+// query waits for its process to exit, so one that ignores SIGTERM is killed soon after.
+const queryOptions = { stdin: "ignore", stderr: "ignore", forceKillAfter: "100 millis" } as const;
 const hostQueries = [
   {
     command: ChildProcess.make(
@@ -45,7 +47,7 @@ const hostQueries = [
         STATUS_NOTIFIER,
         HOST_REGISTERED,
       ],
-      { stdin: "ignore", stderr: "ignore" },
+      queryOptions,
     ),
     // `(<true>,)`
     parse: (output: string) =>
@@ -63,7 +65,7 @@ const hostQueries = [
         `string:${STATUS_NOTIFIER}`,
         `string:${HOST_REGISTERED}`,
       ],
-      { stdin: "ignore", stderr: "ignore" },
+      queryOptions,
     ),
     // `variant       boolean true`
     parse: (output: string) =>
