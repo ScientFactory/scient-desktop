@@ -6,6 +6,8 @@ import { FileSurfaceLoading } from "./fileSurfaceChrome";
 const OfficeViewer = lazy(() => import("./OfficeViewer"));
 
 export function OfficeFilePreview(props: {
+  // SCIENT-FORK: the EPUB page never needs notebook rendering.
+  readonly NotebookPreview?: import("./OfficeViewer").NotebookRenderer;
   readonly src: string;
   readonly name: string;
   readonly kind: OfficePreviewKind;

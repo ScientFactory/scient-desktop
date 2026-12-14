@@ -19,6 +19,7 @@ import { getRouter } from "~/router";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
+  CODEX_PROVIDER,
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
@@ -38,11 +39,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // A load of a draft's reserved thread before the server creates it answers 404, which reads as
 // deleted and leaves the new thread unloaded until a retry up to 30 seconds later.
@@ -117,7 +113,9 @@ it("adds the podcast prompt to chat without sending or changing chat permissions
 it("writes an unsectioned podcast script in one request and keeps it editable while narration is off", async () => {
   await page.viewport(1440, 1000);
   const thread = threadWithHistory("podcast-review-chat", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], {
+    providers: [{ ...CODEX_PROVIDER, supportsPodcastTextGeneration: true }],
+  });
   const write = vi.fn(() => ({
     reply:
       "TITLE: A sample experiment\nThe sample used a simple soil test.\n\nThe soil moisture reading was 12 percent.",

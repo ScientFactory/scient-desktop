@@ -29,11 +29,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // A draft opened at launch waits for the environments; only a project the loaded
 // environment lacks sends it home. (T3's DraftHeroHeadline test covers the draft that stays.)
 it("a draft whose project was removed leaves for a new draft", async () => {

@@ -1,6 +1,7 @@
 import { DatabaseReclaimError, type DatabaseStorageStatus } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -59,13 +60,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
   const restart = yield* ServerRestart;
-  const reclaimFiles = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
-  // SCIENT-FORK:START — a request still here at start belongs to a repair that never finished.
-  yield* DatabaseMaintenance.settleInterruptedReclaim(config.dbPath).pipe(Effect.ignore);
-  // SCIENT-FORK:END
-  let reclaimFailure = Option.getOrUndefined(
-    yield* fs.readFileString(reclaimFiles.failure).pipe(Effect.option),
-  );
+  const pending = yield* DatabaseMaintenance.ReclaimOnExit;
+  const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
+  let reclaimFailure = Option.getOrUndefined(yield* fs.readFileString(failure).pipe(Effect.option));
 
   // The notice shows this verbatim; quote for the host's shell.
   // SCIENT-FORK:START — absolute invocation of this installation (desktop shim, binary, or runtime + entry)
@@ -75,6 +72,10 @@ const make = Effect.gen(function* () {
   const doctorTargetsThisDatabase =
     path.resolve(config.dbPath) ===
     path.resolve(config.baseDir, "userdata", path.basename(config.dbPath));
+  const openedFile =
+    restart && pending && doctorTargetsThisDatabase
+      ? yield* fs.stat(config.dbPath).pipe(Effect.orElseSucceed(() => null))
+      : null;
   // Only VACUUM changes these, and doctor refuses to VACUUM while a server has the database open.
   let layout:
     | {
@@ -116,7 +117,7 @@ const make = Effect.gen(function* () {
       reclaimableBytes,
       incrementalVacuumEnabled: incrementalVacuum,
       compactCommand,
-      canReclaim: restart !== null,
+      canReclaim: openedFile !== null,
       ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
     };
     // Every set reaches each open Storage page; most passes change nothing.
@@ -261,51 +262,52 @@ const make = Effect.gen(function* () {
   );
 
   const requestReclaim = Effect.gen(function* () {
-    if (restart === null || !doctorTargetsThisDatabase) {
+    if (restart === null || pending === null || openedFile === null) {
       return yield* new DatabaseReclaimError({
         reason: `Stop Scient on this machine, then run: ${compactCommand}`,
       });
     }
     // Only databases without automatic shrinking need it; a stale dialog can ask after another client's repair.
-    if ((yield* readLayout).autoVacuum !== 0) {
+    const { autoVacuum, databaseBytes, reclaimableBytes } =
+      yield* DatabaseMaintenance.readStorage.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    if (autoVacuum !== 0) {
       return yield* new DatabaseReclaimError({
         reason: "This database already shrinks on its own. Nothing to reclaim.",
       });
     }
-    const { databaseBytes, reclaimableBytes } = yield* readPages;
-    const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
+    yield* DatabaseMaintenance.checkReclaimSpace(
       config.dbPath,
       databaseBytes - reclaimableBytes,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-    if (shortfall !== null) {
+    if (!DatabaseMaintenance.sameDatabase(openedFile, yield* fs.stat(config.dbPath))) {
       return yield* new DatabaseReclaimError({
-        reason: `Reclaiming needs ${formatGiB(shortfall.neededBytes)} of free disk space on this machine. ${formatGiB(shortfall.freeBytes)} is free.`,
+        // SCIENT-FORK:START — Scient product name.
+        reason: "The database changed. Restart Scient and try again.",
+        // SCIENT-FORK:END
       });
     }
-    yield* fs.remove(reclaimFiles.failure, { force: true });
+    yield* fs.remove(failure, { force: true });
     reclaimFailure = undefined;
     yield* publishStatus;
     const requestedAt = yield* Clock.currentTimeMillis;
-    // SCIENT-FORK:START — only this restart may run the repair (see runRequestedReclaim).
-    yield* DatabaseMaintenance.markReclaimRestartRequested;
-    // SCIENT-FORK:END
-    // One step: a request interrupted between them would repair on some unrelated later exit.
-    yield* Effect.uninterruptible(
-      fs.writeFileString(reclaimFiles.request, String(requestedAt)).pipe(
-        // Reply before stopping: the restart closes this connection.
-        Effect.andThen(restart.pipe(Effect.delay("500 millis"), Effect.forkDetach)),
-      ),
-    );
+    yield* Deferred.succeed(pending, { file: openedFile, requestedAt, restart });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(
-    Effect.mapError((cause) =>
-      cause._tag === "DatabaseReclaimError"
-        ? cause
-        : new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." }),
-    ),
+    Effect.mapError((cause) => {
+      if (cause._tag === "DatabaseReclaimError") return cause;
+      if (cause._tag === "DiskSpaceCheckError") {
+        return new DatabaseReclaimError({ reason: cause.message });
+      }
+      if (cause._tag === "DatabaseInsufficientSpaceError") {
+        return new DatabaseReclaimError({
+          reason: `Reclaiming needs ${formatGiB(cause.neededBytes)} of free disk space on this machine. ${formatGiB(cause.freeBytes)} is free.`,
+        });
+      }
+      return new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." });
+    }),
     Effect.withSpan("DatabaseStorage.requestReclaim"),
   );
 

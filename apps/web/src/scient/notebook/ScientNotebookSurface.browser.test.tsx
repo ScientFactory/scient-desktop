@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { computeEnvironment } from "~/state/compute";
@@ -87,7 +87,13 @@ vi.mock("~/state/use-atom-command", async (original) => ({
     if (command === computeEnvironment.submitCells) return submitCells;
     if (command === computeEnvironment.notebookRead)
       return async ({ input }: { input: { path: string } }) =>
-        AsyncResult.success(input.path === "missing-setup.ipynb" ? recoveryNotebook : notebook);
+        AsyncResult.success(
+          input.path === "missing-setup.ipynb"
+            ? recoveryNotebook
+            : input.path === "reading.ipynb"
+              ? readingNotebook
+              : notebook,
+        );
     if (command === computeEnvironment.notebookEdit)
       return async () => AsyncResult.success({ revision: "1.1", refused: [] });
     if (command === computeEnvironment.resultsSetup) return async () => AsyncResult.success(setup);
@@ -231,6 +237,40 @@ const notebook: NotebookView = {
     runs: [alternate, published],
     prunedRuns: 0,
   },
+};
+
+/**
+ * Text cell constructs that read and edit with the same layout, each between two paragraphs.
+ * Images, raw HTML and footnotes show different content while reading and editing.
+ */
+const readingConstructs = {
+  heading: "## A section heading",
+  table: "| Name | Value |\n| --- | --- |\n| alpha | 1 |",
+  code: "```javascript\nconst total = 1;\nconst mean = total / 2;\nconsole.log(mean);\n```",
+  "nested list": "- First\n  - Nested one\n  - Nested two\n- Second",
+  "ordered list": "1. First\n   1. Inner\n2. Second",
+  "task list": "- [ ] Open\n- [x] Done",
+  "observation table":
+    "| Group | Observation |\n| --- | --- |\n| A | Clear improvement after the first week of training |",
+  "loose list": "- First\n\n  - Nested\n\n- Second",
+  // Each block after a heading as well as after a paragraph, whose margins meet differently.
+  "table after heading": "### Results\n\n| Name | Value |\n| --- | --- |\n| alpha | 1 |",
+  "code after heading": "### Code\n\n```javascript\nconst total = 1;\n```",
+  "list after heading": "### Steps\n\n- First\n- Second",
+  "quote after heading": "### Quote\n\n> A quoted line.",
+  // A block right under a list item's text, which the display leaves bare and the editor wraps.
+  "table under list text":
+    "- Item\n  | Name | Value |\n  | --- | --- |\n  | alpha | 1 |\n\nFollowing.",
+  "code under list text": "- Item\n  ```javascript\n  const total = 1;\n  ```\n\nFollowing.",
+  "quote under list text": "- Item\n  > A quoted line.\n\nFollowing.",
+  "table first in list item": "- | Name | Value |\n  | --- | --- |\n  | alpha | 1 |\n\nFollowing.",
+} as const;
+const readingNotebook: NotebookView = {
+  revision: "1.0",
+  language: "python",
+  cells: Object.entries(readingConstructs).map(([name, markdown]) =>
+    cell(name, "markdown", `Before ${name}.\n\n${markdown}\n\nAfter ${name}.`),
+  ),
 };
 
 const screenshots = import.meta.env.VITE_NOTEBOOK_DESIGN_SCREENSHOTS as string | undefined;
@@ -453,4 +493,188 @@ it("lets the author choose sweep values and shows the failed settings", async ()
       sweep: [{ threshold: "0.3" }, { threshold: "0.7" }],
     },
   });
+});
+
+it("shows a text cell in the document's reading styles, so clicking into it moves nothing", async () => {
+  useNotebookRunDrafts.setState({ drafts: {} });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ScientNotebookSurface
+        environmentId={environmentId}
+        cwd="/project"
+        relativePath="threshold.ipynb"
+        threadRef={threadRef}
+        fileRevision="1.0"
+      />
+    </RegistryContext.Provider>,
+  );
+  const measure = (title: HTMLElement) => {
+    const cell = title.closest("section")!;
+    const body = Array.from(cell.querySelectorAll("p")).find((paragraph) =>
+      paragraph.textContent?.includes("Ten synthetic predictions."),
+    )!;
+    const heading = getComputedStyle(title);
+    return {
+      heading: [heading.fontSize, heading.fontWeight, heading.lineHeight, heading.marginBottom],
+      body: [getComputedStyle(body).fontSize, getComputedStyle(body).lineHeight],
+      gap: Math.round(body.getBoundingClientRect().top - title.getBoundingClientRect().bottom),
+    };
+  };
+  const shown = await vi.waitFor(() => {
+    const title = screen.container.querySelector<HTMLElement>(".chat-markdown h1");
+    expect(title?.textContent).toBe("Threshold analysis");
+    return title!;
+  });
+  const before = measure(shown);
+  // The document editor's sizes: 1.6rem headings at 650 over a 1.55 body line.
+  const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  expect(before.heading.slice(0, 2)).toEqual([`${1.6 * rem}px`, "650"]);
+  expect(Number.parseFloat(before.body[1]!) / Number.parseFloat(before.body[0]!)).toBeCloseTo(
+    1.55,
+    2,
+  );
+
+  await screen.getByText("Threshold analysis").click();
+  const edited = await vi.waitFor(() => {
+    const title = screen.container.querySelector<HTMLElement>(".ProseMirror h1");
+    expect(title?.textContent).toBe("Threshold analysis");
+    return title!;
+  });
+  expect(measure(edited)).toEqual(before);
+});
+
+// The chat renderer drew tables with a Copy table row, code at chat's size and padding, and
+// nested lists with chat's spacing, so a cell holding one changed height by up to 13 px when
+// clicked into. Notebook styles now give each the editor's layout; Copy table floats.
+it("keeps each text cell's height when it is clicked into", async () => {
+  // A cell 270px wide: where the editor's 5rem column minimum rewrapped a two-column table.
+  await page.viewport(330, 896);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(414, 896) };
+  useNotebookRunDrafts.setState({ drafts: {} });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ScientNotebookSurface
+        environmentId={environmentId}
+        cwd="/project"
+        relativePath="reading.ipynb"
+        threadRef={threadRef}
+        fileRevision="1.0"
+      />
+    </RegistryContext.Provider>,
+  );
+  const boxOf = (name: string) =>
+    screen.container
+      .querySelector(`[data-notebook-cell="${CSS.escape(name)}"]`)
+      ?.querySelector<HTMLElement>("[data-notebook-cell-box]");
+  /** The cell's height once two checks in a row agree (highlighting and fonts arrive late). */
+  const settledHeight = async (name: string, editing: boolean) => {
+    let last = -1;
+    return vi.waitFor(() => {
+      const box = boxOf(name)!;
+      expect(box.textContent).toContain(`After ${name}.`);
+      expect(box.querySelector(".ProseMirror") !== null).toBe(editing);
+      const height = box.getBoundingClientRect().height;
+      const previous = last;
+      last = height;
+      expect(height).toBe(previous);
+      return height;
+    });
+  };
+
+  for (const name of Object.keys(readingConstructs)) {
+    const before = await settledHeight(name, false);
+    await screen.getByText(`Before ${name}.`, { exact: true }).click();
+    const editing = await settledHeight(name, true);
+    expect(editing, name).toBeCloseTo(before, 0);
+  }
+});
+
+// Clicking Copy table, or pressing Enter or Space on it, or a touch, started editing its cell,
+// which removed the menu before a format could be chosen. Over the table's end corner, it also
+// covered the end of a wide table's scrollbar, and it showed only on hover.
+it("opens Copy table's menu in a text cell, clear of the scrollbar and shown on touch", async () => {
+  useNotebookRunDrafts.setState({ drafts: {} });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ScientNotebookSurface
+        environmentId={environmentId}
+        cwd="/project"
+        relativePath="reading.ipynb"
+        threadRef={threadRef}
+        fileRevision="1.0"
+      />
+    </RegistryContext.Provider>,
+  );
+  const cell = () =>
+    screen.container
+      .querySelector(`[data-notebook-cell="table"]`)!
+      .querySelector<HTMLElement>("[data-notebook-cell-box]")!;
+  const copyButton = () =>
+    vi.waitFor(() => {
+      const button = cell().querySelector<HTMLButtonElement>("button[aria-label='Copy table']");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+  /** A tap: touch pointer events, then the mouse events a browser sends after them. */
+  const touch = (button: HTMLElement) => {
+    const init = { bubbles: true, pointerType: "touch", isPrimary: true, pointerId: 2 };
+    button.dispatchEvent(new PointerEvent("pointerdown", init));
+    button.dispatchEvent(new PointerEvent("pointerup", init));
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    button.click();
+  };
+  const activations: Record<string, (button: HTMLButtonElement) => Promise<void>> = {
+    click: (button) => userEvent.click(button),
+    Enter: async (button) => {
+      button.focus();
+      await userEvent.keyboard("{Enter}");
+    },
+    Space: async (button) => {
+      button.focus();
+      await userEvent.keyboard(" ");
+    },
+    touch: async (button) => act(() => touch(button)),
+  };
+  for (const [name, activate] of Object.entries(activations)) {
+    const button = await copyButton();
+    await activate(button);
+    const format = await vi.waitFor(() => {
+      const item = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(
+        (candidate) => candidate.textContent === "Copy as Markdown",
+      );
+      expect(item, name).toBeTruthy();
+      return item!;
+    });
+    expect(cell().querySelector(".ProseMirror"), name).toBeNull();
+    await userEvent.click(format);
+    await vi.waitFor(() => expect(document.querySelector("[role='menuitem']"), name).toBeNull());
+    expect(cell().querySelector(".ProseMirror"), name).toBeNull();
+    expect(button.isConnected, name).toBe(true);
+  }
+
+  const table = cell().querySelector<HTMLElement>(".chat-markdown-table-container")!;
+  const copy = table.lastElementChild!;
+  const viewport = table.querySelector("[data-slot='scroll-area-viewport']")!;
+  // The scrollbar's 6px track along the viewport's bottom stays clear.
+  expect(copy.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    viewport.getBoundingClientRect().bottom - 6 + 0.5,
+  );
+  // Away from the table, it is hidden until touch.
+  (document.activeElement as HTMLElement | null)?.blur();
+  await userEvent.hover(screen.getByText("Before heading.", { exact: true }));
+  await vi.waitFor(() => expect(getComputedStyle(copy).opacity).toBe("0"));
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  await using _touch = {
+    [Symbol.asyncDispose]: async () => {
+      await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false, maxTouchPoints: 1 });
+    },
+  };
+  await vi.waitFor(() => expect(getComputedStyle(copy).opacity).toBe("1"));
 });

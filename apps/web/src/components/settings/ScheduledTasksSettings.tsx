@@ -1796,16 +1796,18 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
       return;
     }
+    // SCIENT-FORK:START — the checkout path names an existing folder, so it is kept as given.
     const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
       draft.workspaceMode === "root"
         ? { type: "root" }
         : draft.workspaceMode === "existing_worktree"
-          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
+          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath }
           : {
               type: "worktree",
               baseRef: worktreeBaseRef,
               startFromOrigin: draft.startFromOrigin,
             };
+    // SCIENT-FORK:END
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -1886,7 +1888,9 @@ function ScheduledTaskEditorForm({
                       kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
                       className="size-4"
                     />
-                    {environment?.label ?? gt`Unavailable environment`}
+                    <span dir={environment ? textDirection(environment.label) : undefined}>
+                      {environment?.label ?? gt`Unavailable environment`}
+                    </span>
                   </span>
                 </SelectValue>
               </SelectTrigger>
@@ -1908,7 +1912,9 @@ function ScheduledTaskEditorForm({
                           className="size-4"
                         />
                         <span className="min-w-0">
-                          <span className="block truncate">{entry.label}</span>
+                          <span className="block truncate" dir={textDirection(entry.label)}>
+                            {entry.label}
+                          </span>
                           {secondary ? (
                             <span className="block max-w-72 truncate text-xs text-muted-foreground">
                               {secondary}

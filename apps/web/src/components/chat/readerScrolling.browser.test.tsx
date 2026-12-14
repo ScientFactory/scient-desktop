@@ -7,6 +7,7 @@ import {
 import { waitForTestReceipt } from "../../../test/receipt";
 import { advanceTestClock } from "../../../test/testClock";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { randomUUID } from "~/lib/utils";
 import "../../index.css";
 import { EnvironmentId, MessageId, ProviderInstanceId, RunId } from "@t3tools/contracts";
 import type { LegendListRef } from "@legendapp/list/react";
@@ -1093,7 +1094,7 @@ it("leaves a scroll without reader input where it is while a fresh open settles 
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-  const key = "geometry:open-settling-scroll";
+  const key = `geometry:open-settling-scroll:${randomUUID()}`;
   const onPositioned = vi.fn();
   // The watcher knows an offset only from a scroll event, which the browser fires a frame after
   // scrollTop moves: the reader's move is made once it has seen the opening leave the top.
@@ -1220,7 +1221,7 @@ it("lets a wheel over a covered opening take over where the reader is", async (c
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-  const key = "geometry:opening-wheel";
+  const key = `geometry:opening-wheel:${randomUUID()}`;
   const onPositioned = vi.fn();
   await render(
     _fixture,

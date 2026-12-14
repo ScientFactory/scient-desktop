@@ -134,6 +134,15 @@ export function resolveUserMessagePresentation(message: {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
   }
   // SCIENT-FORK:START — the agent got attributed words; people see what was written.
+  if (message.id?.startsWith("wa-") && message.creationSource === "server") {
+    const routing = message.text.lastIndexOf("\n\n[Scient WhatsApp routing · ");
+    if (routing >= 0 && message.text.endsWith("]"))
+      return {
+        text: message.text.slice(0, routing),
+        attribution: null,
+        scheduledTaskId: undefined,
+      };
+  }
   const room = message.context?.room;
   if (room?.text !== undefined && message.context?.guest === undefined) {
     return { text: room.text, attribution: null, scheduledTaskId: undefined };

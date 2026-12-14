@@ -650,7 +650,12 @@ const make = Effect.gen(function* () {
           latest.audioRevision !== record.audioRevision
         )
           return { state: null };
-        const current = yield* publishedRecord(root.cwd, target.stem, latest);
+        // Recheck the path and script under the lock. The just-verified identity avoids
+        // hashing the same MP3 twice when only its filesystem identity changed.
+        const current = yield* publishedRecord(root.cwd, target.stem, {
+          ...latest,
+          ...(verified.audioIdentity ? { audioIdentity: verified.audioIdentity } : {}),
+        });
         return current ? { state: yield* settle(root, target.stem, latest, current) } : undefined;
       }).pipe(Effect.uninterruptible, episodeLock(key));
       if (settled) return settled.state;

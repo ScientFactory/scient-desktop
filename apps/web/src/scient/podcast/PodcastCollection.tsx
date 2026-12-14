@@ -150,7 +150,7 @@ export function PodcastsPage({
   onResume,
   openEpisode,
   sourceContext,
-  threadRef = sourceContext?.threadRef,
+  threadRef: suppliedThreadRef,
 }: {
   project?: EnvironmentProject;
   scopeProject?: EnvironmentProject;
@@ -159,6 +159,7 @@ export function PodcastsPage({
   sourceContext?: PodcastSourceContext;
   threadRef?: PodcastSourceContext["threadRef"];
 }) {
+  const threadRef = suppliedThreadRef ?? sourceContext?.threadRef;
   const gt = useGT();
   const projects = useProjects();
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;

@@ -73,6 +73,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -377,6 +378,15 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  // SCIENT-FORK:START — a runtime switch stops only sessions it cannot interrupt.
+  /**
+   * Closes the instance's sessions that own no turn, as an idle release would. False when a
+   * session was kept because a turn is running on it or about to start.
+   */
+  readonly closeIdleInstance: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
+  // SCIENT-FORK:END
   readonly release: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly reason: ProviderSessionReleaseReason;
@@ -906,6 +916,7 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      const releaseCleanups = yield* FiberSet.make();
       const releasingRuntimes = new WeakSet<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
       // SCIENT-FORK:START — running-fork text capture owners live in their owned module.
       const textSnapshotRegistry = yield* makeProviderTextSnapshots({
@@ -1517,6 +1528,12 @@ export const layerWithOptions = (
         Effect.Effect<void>
       >();
 
+      // Queued events can persist tool calls after the release-time scan, so sweep once the last subscriber drains.
+      const shareAfterDrain = (afterDrain: Effect.Effect<void>, subscriberCount: number) => {
+        let remaining = subscriberCount;
+        return Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
+      };
+
       // The pump sees every text chunk. Reject unrelated snapshots before waking other runs.
       const publishToSubscribers = Effect.fnUntraced(function* (
         subscribers: LiveSessionEntry["eventSubscribers"],
@@ -1543,10 +1560,11 @@ export const layerWithOptions = (
           cause: detail,
         });
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.offer(queue, {
               type: "failure",
               cause: cause ?? Cause.fail(error),
@@ -1577,10 +1595,11 @@ export const layerWithOptions = (
         afterDrain: Effect.Effect<void>,
       ) {
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.end(queue);
           },
           { discard: true },
@@ -3428,7 +3447,7 @@ export const layerWithOptions = (
               Effect.suspend(() => {
                 const cleanup = subscriberReleaseCleanup.get(queue);
                 subscriberReleaseCleanup.delete(queue);
-                return cleanup === undefined ? Effect.void : Effect.forkDetach(cleanup);
+                return cleanup === undefined ? Effect.void : FiberSet.run(releaseCleanups, cleanup);
               }),
             ),
           );
@@ -4017,6 +4036,21 @@ export const layerWithOptions = (
         };
       };
 
+      // Reuse idle rescheduling only once pinned so high-rate foreground deltas never churn timers.
+      const refreshPinnedIdle = (entry: LiveSessionEntry) =>
+        Ref.get(sessions).pipe(
+          Effect.flatMap((current) => {
+            const currentEntry = current.get(sessionKey(entry.runtime.providerSessionId));
+            if (currentEntry?.runtime !== entry.runtime || currentEntry.pinnedSinceMs === null) {
+              return Effect.void;
+            }
+            return observeActivity(
+              entry.runtime.providerSessionId,
+              touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
+            );
+          }),
+        );
+
       const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
         let stoppedByProvider = false;
         let lastSessionStatus = entry.runtime.providerSession.status;
@@ -4072,7 +4106,9 @@ export const layerWithOptions = (
             // SCIENT-FORK:END
             // Live output bypasses persistence and subscribers so floods cannot delay domain events.
             if (nativeEvent.type === "command_output.delta") {
-              return commandOutput.append(nativeEvent);
+              return refreshPinnedIdle(entry).pipe(
+                Effect.andThen(commandOutput.append(nativeEvent)),
+              );
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
@@ -4433,12 +4469,21 @@ export const layerWithOptions = (
                     }
                   }
                   const key = sessionKey(input.providerSessionId);
-                  const retiring = [...closingSessions.values()].find(
-                    (owner) =>
-                      sessionKey(owner.entry.runtime.providerSessionId) === key ||
-                      (owner.entry.runtime.instanceId === input.modelSelection.instanceId &&
-                        owner.entry.attachedThreadIds.has(input.threadId)),
-                  );
+                  const findRetiring = () =>
+                    [...closingSessions.values()].find(
+                      (owner) =>
+                        sessionKey(owner.entry.runtime.providerSessionId) === key ||
+                        (owner.entry.runtime.instanceId === input.modelSelection.instanceId &&
+                          owner.entry.attachedThreadIds.has(input.threadId)),
+                    );
+                  let retiring = findRetiring();
+                  // SCIENT-FORK:START — a runtime switch closes idle sessions while it holds the
+                  // gate. A message sent meanwhile waits for the switch, not for a retry.
+                  if (retiring !== undefined && retiring.state !== "failed") {
+                    yield* installationGate.execute(input.modelSelection.instanceId, Effect.void);
+                    retiring = findRetiring();
+                  }
+                  // SCIENT-FORK:END
                   if (retiring)
                     return yield* new ProviderSessionOpenError({
                       instanceId: input.modelSelection.instanceId,
@@ -4579,6 +4624,10 @@ export const layerWithOptions = (
                     }
                   }
 
+                  // SCIENT-FORK:START — a runtime switch rebuilds the instance. An open that
+                  // arrives during one waits here, then starts on the replacement's adapter.
+                  yield* installationGate.execute(target.instanceId, Effect.void);
+                  // SCIENT-FORK:END
                   const adapter = yield* lookupAdapter(target);
                   yield* checkDriver(target, adapter.driver);
                   // SCIENT-FORK:START provider-enabled-at-open
@@ -4976,6 +5025,52 @@ export const layerWithOptions = (
               ),
             ),
         ),
+        // SCIENT-FORK:START — see the service's `closeIdleInstance`.
+        closeIdleInstance: Effect.fn("ProviderSessionManager.closeIdleInstance")(
+          function* (instanceId) {
+            const ownedByInstance = (entry: LiveSessionEntry) =>
+              entry.runtime.instanceId === instanceId;
+            // A session already closing ignores the idle condition and is waited for.
+            const candidates = [
+              ...new Map(
+                [
+                  ...(yield* Ref.get(sessions)).values(),
+                  ...[...closingSessions.values()].map((owner) => owner.entry),
+                ].map((entry) => [entry.runtime, entry] as const),
+              ).values(),
+            ].filter(ownedByInstance);
+            const outcomes = yield* Effect.forEach(
+              candidates,
+              (entry) =>
+                releaseEntry({
+                  providerSessionId: entry.runtime.providerSessionId,
+                  expectedRuntime: entry.runtime,
+                  reason: "manual_shutdown",
+                  detail: `Provider instance ${instanceId} is changing its runtime.`,
+                  onlyIfIdleGeneration: entry.idleGeneration,
+                }).pipe(Effect.exit),
+              { concurrency: "unbounded" },
+            );
+            const failure = outcomes.find(Exit.isFailure);
+            if (failure !== undefined && Exit.isFailure(failure)) {
+              return yield* Effect.failCause(failure.cause);
+            }
+            return ![...(yield* Ref.get(sessions)).values()].some(ownedByInstance);
+          },
+          (effect, instanceId) =>
+            effect.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSessionCloseError({
+                    providerSessionId: ProviderSessionId.make(
+                      `provider-session:provider-instance:${instanceId}`,
+                    ),
+                    cause,
+                  }),
+              ),
+            ),
+        ),
+        // SCIENT-FORK:END
         release: releaseEntry,
         holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
           input: {

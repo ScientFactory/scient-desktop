@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactElement,
 } from "react";
 import { T, msg, useGT, useMessages } from "gt-react";
@@ -42,6 +43,7 @@ import { resultTime } from "~/scient/results/resultState";
 import type { NotebookCaret, NotebookCellActivity, NotebookController } from "./notebookController";
 import { NOTEBOOK_MARKDOWN, NotebookCellOutputs, type NotebookPlace } from "./NotebookOutputs";
 import { NotebookCodeHeader, NotebookCodeSource, notebookCodeCardSurface } from "./NotebookCode";
+import "../markdownEditor/scient-markdown-editor.css";
 
 type Cell = NotebookCellView;
 
@@ -186,6 +188,19 @@ function CellAction(props: {
 /** A drag that selected text ends in a click, which must leave the selection alone. */
 function selectingText(): boolean {
   return window.getSelection()?.isCollapsed === false;
+}
+
+/**
+ * A click on a control in the text (Copy table, a link) or in its menu, which React passes up
+ * from the menu's portal: the control acts, the cell is not edited.
+ */
+function onControl(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target;
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return true;
+  const control = target.closest(
+    "a[href], button, input:enabled, select, textarea, summary, [role='button'], [role^='menuitem']",
+  );
+  return control !== null && event.currentTarget.contains(control);
 }
 
 function formatRunTime(ms: number): string {
@@ -432,6 +447,8 @@ function RenderedText(props: { readonly source: string; readonly live: boolean }
       cwd={undefined}
       parseRawHtml={false}
       extensions={NOTEBOOK_MARKDOWN}
+      // Reads as the document editor does, so the cell keeps its size when clicked into.
+      className="scient-document-prose"
     />
   ) : (
     <p className="text-sm whitespace-pre-wrap">{props.source}</p>
@@ -620,7 +637,7 @@ export function NotebookCell(props: {
             <div
               className="min-h-8 cursor-text px-3 py-1"
               onClick={(event) => {
-                if (!selectingText()) {
+                if (!selectingText() && !onControl(event)) {
                   handlers.edit(cellId, { x: event.clientX, y: event.clientY });
                 }
               }}

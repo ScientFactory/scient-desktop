@@ -2,6 +2,7 @@ import { isImageAttachment } from "../../types";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { messageCopyHtml } from "~/scient/clipboard/messageCopyHtml";
 import { ScientForkMessageButton } from "./scient-fork/ScientForkMessageButton";
+import { WhatsAppSendButton } from "~/scient/extensions/WhatsAppSendButton";
 import { ScientChatImageGallery } from "~/scient/images/ScientChatImageGallery";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
@@ -273,6 +274,11 @@ function AssistantMessageMeta({
       {!message.streaming && podcastPrompt && threadRef && workspaceRoot && (
         <UsePodcastPromptButton threadRef={threadRef} prompt={podcastPrompt} />
       )}
+      {/* SCIENT-FORK:START — Talk to Scient sends a finished answer to a chosen WhatsApp chat. */}
+      {!message.streaming && ctx.threadRef && message.text.trim() ? (
+        <WhatsAppSendButton threadRef={ctx.threadRef} messageId={message.id} />
+      ) : null}
+      {/* SCIENT-FORK:END */}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
       )}

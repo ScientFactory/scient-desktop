@@ -22,7 +22,10 @@ import { TestClock } from "effect/testing";
 import { ChildProcess } from "effect/process";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { type ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  type ProviderAdapterV2Event,
+  type ProviderAdapterV2SessionRuntime,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
   makeCodexReplayTranscript,
@@ -5572,3 +5575,175 @@ it.effect.each([{ notification: true }, { notification: false }])(
       }).pipe(Effect.provide(adapterServices)),
     ),
 );
+
+describe("CodexAdapterV2 Scient MCP servers and approvals", () => {
+  // Scient Extensions connectors.
+  it("adds one mcp_servers entry per delivered connector with the session bearer", () => {
+    // Direct-only tools: thread wait, delegate_task and every card wait.
+    const directOnlyTools = [
+      "scient_thread_wait",
+      "delegate_task",
+      "request_secret",
+      "scient_account_add",
+      "scient_account_sign_in",
+      "scient_connector_setup",
+      "scient_connector_add",
+      "scient_connector_control",
+    ];
+    const params = CodexAdapterV2.codexThreadRuntimeParams({
+      backgroundCompaction: false,
+      threadId: null,
+      mcpSession: {
+        environmentId: EnvironmentId.make("environment-codex-connectors"),
+        threadId: ThreadId.make("thread-codex-connectors"),
+        providerSessionId: "mcp-session-codex-connectors",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        capabilities: new Set(["preview"]),
+        connectors: [
+          {
+            connectorId: "con_linear0001",
+            serverName: "linear",
+            displayName: "Linear",
+            url: "http://127.0.0.1:43123/mcp/connectors/con_linear0001",
+          },
+          {
+            connectorId: "con_hf00000001",
+            serverName: "hugging-face",
+            displayName: "Hugging Face",
+            url: "http://127.0.0.1:43123/mcp/connectors/con_hf00000001",
+          },
+        ],
+      },
+    });
+
+    // Every server is its own override; no `mcp_servers` table replaces the user's servers.
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(params.config).filter(([key]) => key.startsWith("mcp_servers")),
+      ),
+      {
+        "mcp_servers.scient": {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+          disabled_tools: directOnlyTools,
+        },
+        "mcp_servers.scient-direct": {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+          enabled_tools: directOnlyTools,
+          omit_tools_from: ["code_mode", "deferred"],
+        },
+        "mcp_servers.linear": {
+          url: "http://127.0.0.1:43123/mcp/connectors/con_linear0001",
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+        },
+        "mcp_servers.hugging-face": {
+          url: "http://127.0.0.1:43123/mcp/connectors/con_hf00000001",
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+        },
+      },
+    );
+  });
+
+  // Regression (42cc6ac3cf6): the approval item exists before its request.
+  it.effect("makes the approval item available to a consumer that answers immediately", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "immediate-approval-thread";
+      const nativeTurnId = "immediate-approval-turn";
+      const transcript = makeCodexReplayTranscript({
+        scenario: "immediate-approval-response",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId,
+            prompt: "Run the command.",
+            turnPolicy: { approvalPolicy: "untrusted", sandboxPolicy: { type: "readOnly" } },
+          }),
+          {
+            type: "emit_inbound",
+            label: "approval",
+            frame: {
+              id: 99,
+              method: "item/commandExecution/requestApproval",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "immediate-command",
+                command: "printf approved",
+                cwd: "/workspace",
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "approval response",
+            frame: { id: 99, result: { decision: "accept" } },
+          },
+          {
+            type: "emit_inbound",
+            label: "complete",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      let sawRequest = false;
+      let hadApprovalItem = false;
+      let hadApprovalNode = false;
+      const observed: Array<ProviderAdapterV2Event> = [];
+      const runtimeReady = yield* Deferred.make<ProviderAdapterV2SessionRuntime>();
+      const harness = yield* makeCodexReplayHarness(transcript, (event) =>
+        Effect.gen(function* () {
+          observed.push(event);
+          if (event.type !== "runtime_request.updated") return;
+          sawRequest = true;
+          hadApprovalItem = observed.some(
+            (previous) =>
+              previous.type === "turn_item.updated" &&
+              previous.turnItem.type === "approval_request" &&
+              previous.turnItem.requestId === event.runtimeRequest.id &&
+              previous.turnItem.nodeId === event.runtimeRequest.nodeId,
+          );
+          hadApprovalNode = observed.some(
+            (previous) =>
+              previous.type === "node.updated" && previous.node.id === event.runtimeRequest.nodeId,
+          );
+          const runtime = yield* Deferred.await(runtimeReady);
+          yield* runtime
+            .respondToRuntimeRequest({
+              requestId: event.runtimeRequest.id,
+              decision: "accept",
+            })
+            .pipe(Effect.orDie);
+        }),
+      );
+      yield* Deferred.succeed(runtimeReady, harness.runtime);
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("immediate-approval-attempt"),
+        text: "Run the command.",
+      });
+      // Full access accepts command approvals itself, so ask under approval-required.
+      yield* harness.runtime.startTurn({
+        ...turnInput,
+        runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "approval-required" },
+      });
+      yield* harness.firstTerminal;
+      assert.isTrue(sawRequest);
+      assert.isTrue(hadApprovalNode, "an actionable request has its approval node");
+      assert.isTrue(hadApprovalItem, "an immediate response can complete the approval item");
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(adapterServices)),
+  );
+});

@@ -167,3 +167,13 @@ it("requires source filesystem read and both destination grants for project copi
     AuthOrchestrationOperateScope,
   ]);
 });
+
+it("requires settings, conversation read and operation grants for WhatsApp messaging", () => {
+  for (const action of ["inspect", "setup", "groups", "search", "test", "enable", "disable"]) {
+    expect(clientRpcRequiredScopes(WS_METHODS.whatsappTalk, { action })).toEqual([
+      AuthSettingsWriteScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+  }
+});

@@ -1241,7 +1241,12 @@ describe("sidebar thread card layout", () => {
       const title = screen.getByText(thread(state).title, { exact: true }).first().element();
       expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
       // Hover swaps the status label for the row's controls.
-      await userEvent.hover(card);
+      // SCIENT-FORK:START — the card's combined text changes as status and time update.
+      await screen
+        .getByTestId("sidebar-row-card")
+        .filter({ hasText: thread(state).title })
+        .hover();
+      // SCIENT-FORK:END
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
   });

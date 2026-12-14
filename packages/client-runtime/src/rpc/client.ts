@@ -41,16 +41,13 @@ export class EnvironmentRpcUnavailableError extends Schema.TaggedError<Environme
   },
 ) {}
 
-export interface EnvironmentRpcRequestObservation {
+interface EnvironmentRpcRequestObservation {
   readonly environmentId: string;
   readonly environmentLabel: string;
   readonly method: string;
-  // SCIENT-FORK:START — Julia startup already has in-panel progress.
-  readonly suppressSlowWarning?: boolean;
-  // SCIENT-FORK:END
 }
 
-export class EnvironmentRpcRequestObserver extends Context.Reference<{
+class EnvironmentRpcRequestObserver extends Context.Reference<{
   readonly observe: (
     request: EnvironmentRpcRequestObservation,
   ) => Effect.Effect<Effect.Effect<void>>;
@@ -288,21 +285,6 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
       environmentId: supervisor.target.environmentId,
       environmentLabel: supervisor.target.label,
       method: tag,
-      // SCIENT-FORK:START — Julia startup and result verification have their own status.
-      ...(tag === WS_METHODS.computeResultsVerify ||
-      ((tag === WS_METHODS.projectsFolderCopyRead || tag === WS_METHODS.projectsFolderCopyWrite) &&
-        typeof input === "object" &&
-        input !== null &&
-        "_tag" in input &&
-        (input._tag === "prepare" || input._tag === "finish")) ||
-      (tag === WS_METHODS.computeStartSession &&
-        typeof input === "object" &&
-        input !== null &&
-        "languageId" in input &&
-        input.languageId === "julia")
-        ? { suppressSlowWarning: true }
-        : {}),
-      // SCIENT-FORK:END
     });
     return yield* method(input).pipe(Effect.ensuring(completeObservation));
   },

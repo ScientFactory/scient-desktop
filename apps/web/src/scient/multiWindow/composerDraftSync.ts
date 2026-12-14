@@ -52,12 +52,20 @@ function reconcileRemoteComposerDraft(
   previous: ComposerThreadDraftState | undefined,
   next: ComposerThreadDraftState | undefined,
 ): ComposerThreadDraftState | undefined {
-  const nextImageIds = new Set(next?.images.map((image) => image.id));
+  // Editing an image replaces its bytes without changing its id.
+  const nextBytes = new Map(next?.persistedAttachments.map(({ id, dataUrl }) => [id, dataUrl]));
+  const unchanged = new Set(
+    previous?.persistedAttachments
+      .filter(({ id, dataUrl }) => nextBytes.get(id) === dataUrl)
+      .map(({ id }) => id),
+  );
   for (const image of previous?.images ?? []) {
-    if (!nextImageIds.has(image.id)) revokeBlobUrl(image.previewUrl);
+    if (!unchanged.has(image.id)) revokeBlobUrl(image.previewUrl);
   }
   if (!previous || !next) return next;
-  const previousImages = new Map(previous.images.map((image) => [image.id, image]));
+  const previousImages = new Map(
+    previous.images.filter((image) => unchanged.has(image.id)).map((image) => [image.id, image]),
+  );
   const previousFiles = new Map(previous.files.map((file) => [file.id, file]));
   return {
     ...next,
@@ -98,7 +106,7 @@ export function createComposerDraftCrossWindowSync<
   const syncedWhole = new Map<WholeSection, unknown>();
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
-  let attached = false;
+  let pullFromStorage: (() => void) | undefined;
   let lastSeen: { raw: string; state: P | null } | null = null;
   let pendingWrite: {
     ours: P;
@@ -171,9 +179,10 @@ export function createComposerDraftCrossWindowSync<
     return [...keys];
   }
 
-  function mergeForWrite(ours: P): P {
-    if (!attached) return ours;
+  function mergeForWrite(partialize: (baseline: P | null, stored: P | null) => P): P {
     const stored = readStored();
+    const ours = partialize(lastOurs, stored);
+    if (!pullFromStorage) return ours;
     const snapshot = {
       dirty: Object.fromEntries(
         KEYED_SECTIONS.map((section) => [section, locallyChangedKeys(ours, section)]),
@@ -189,8 +198,32 @@ export function createComposerDraftCrossWindowSync<
       const own = entriesOf(ours[section]);
       const next: Record<string, unknown> = { ...entriesOf(stored[section]) };
       for (const key of snapshot.dirty[section]) {
-        if (Object.hasOwn(own, key)) next[key] = own[key];
-        else delete next[key];
+        if (!Object.hasOwn(own, key)) {
+          delete next[key];
+          continue;
+        }
+        // A prompt edit must not restore an image another window removed or replaced.
+        if (section === "draftsByThreadKey") {
+          const draft = entriesOf(own[key]);
+          const previous = entriesOf(synced[section].get(key));
+          if (
+            Array.isArray(draft.attachments) &&
+            draft.attachments.length > 0 &&
+            sameJson(draft.attachments, previous.attachments)
+          ) {
+            const saved = entriesOf(next[key]).attachments;
+            if (!sameJson(saved, previous.attachments)) {
+              next[key] = { ...draft, attachments: saved ?? [] };
+              // This window gets no storage event for its own merged write. Reconcile
+              // after commit, when the prompt is clean and the remote bytes can apply.
+              queueMicrotask(pullFromStorage);
+              continue;
+            }
+            next[key] = draft;
+            continue;
+          }
+        }
+        next[key] = own[key];
       }
       merged[section] = next;
     }
@@ -241,6 +274,7 @@ export function createComposerDraftCrossWindowSync<
     removeItem: (name) => {
       baseStorage.removeItem(name);
       if (name === options.key) {
+        lastOurs = null;
         lastSeen = null;
         pendingWrite = null;
       }
@@ -249,16 +283,16 @@ export function createComposerDraftCrossWindowSync<
 
   function attach<S extends ComposerDraftMemorySections>(
     store: ComposerDraftSyncStore<S>,
-    partialize: (state: S) => P,
+    partialize: (state: S, baseline?: P | null, stored?: P | null) => P,
   ): void {
     const hydrate = (persisted: unknown, current: S): S =>
       store.persist.getOptions().merge?.(persisted, current) ?? current;
     let applyingRemote = false;
 
-    const pullFromStorage = (): void => {
+    pullFromStorage = (): void => {
       const stored = readStored();
       if (!stored) return;
-      const before = partialize(store.getState());
+      const before = partialize(store.getState(), lastOurs, stored);
       for (const section of KEYED_SECTIONS) {
         for (const key of locallyChangedKeys(before, section)) dirty[section].add(key);
       }
@@ -323,7 +357,7 @@ export function createComposerDraftCrossWindowSync<
       } finally {
         applyingRemote = false;
       }
-      lastOurs = partialize(store.getState());
+      lastOurs = partialize(store.getState(), before, stored);
       for (const section of KEYED_SECTIONS) {
         const remote = entriesOf(stored[section]);
         for (const key of changed[section]) {
@@ -372,7 +406,6 @@ export function createComposerDraftCrossWindowSync<
     store.persist.onFinishHydration((state) => takeBaseline(partialize(state)));
     onStorageKey(options.key, pullFromStorage);
     takeBaseline(partialize(store.getState()));
-    attached = true;
   }
 
   return { storage, mergeForWrite, attach };

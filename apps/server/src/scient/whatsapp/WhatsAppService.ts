@@ -11,6 +11,8 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
+import type { TalkGroup, WhatsAppTalkTransport } from "./talkTransport.ts";
+
 /**
  * The user's WhatsApp, linked as a device through Scient-managed `wacli`. One link per Scient
  * server; while linked, one supervised `wacli sync --follow` holds the WhatsApp connection and
@@ -58,5 +60,13 @@ export class WhatsAppService extends Context.Service<
       readonly text: string;
       readonly replyTo?: string | undefined;
     }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    /**
+     * Owner-initiated requests and replies through the same connection. Absent where the service can't offer it.
+     */
+    readonly talk?:
+      | (WhatsAppTalkTransport & {
+          readonly createGroup: Effect.Effect<TalkGroup, WhatsAppToolError>;
+        })
+      | undefined;
   }
 >()("t3/scient/whatsapp/WhatsAppService") {}

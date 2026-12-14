@@ -142,7 +142,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     providerTurn: OrchestrationV2ProviderTurn,
-    /** Questions the adapter keeps open after this turn ends; the rest of the turn's are dismissed. */
+    /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
@@ -201,6 +201,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
+    replace: Schema.optional(Schema.Boolean),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({
@@ -982,12 +984,17 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
   /**
    * Copies the native session at its latest completed point and runs the provider's own
    * compaction on the copy, without touching the live session or its turn. Absent when the
-   * provider cannot, or compacts in the background by itself. The prepare scope owns cleanup on failure or interruption.
+   * provider cannot, or compacts in the background by itself. Null means no usable cut yet;
+   * retry on later usage in this turn. The prepare scope owns cleanup on failure or interruption.
    */
   readonly prepareCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapterV2PreparedCompaction, ProviderAdapterV2Error, Scope.Scope>;
+  }) => Effect.Effect<
+    ProviderAdapterV2PreparedCompaction | null,
+    ProviderAdapterV2Error,
+    Scope.Scope
+  >;
   /**
    * Called only while no turn runs on the provider thread. Adds what the source session gained
    * after the cut to the copy and returns the same provider thread on the copy, or null when the

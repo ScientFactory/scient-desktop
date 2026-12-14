@@ -155,6 +155,7 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK:START — Scient WhatsApp link.
 import * as WacliInstallLive from "./scient/whatsapp/WacliInstallLive.ts";
+import * as WhatsAppTalk from "./scient/whatsapp/WhatsAppTalk.ts";
 import * as WhatsAppServiceLive from "./scient/whatsapp/WhatsAppServiceLive.ts";
 // SCIENT-FORK:END
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
@@ -302,6 +303,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -816,7 +818,11 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
@@ -1266,25 +1272,31 @@ export const layerMakeRoutes = Layer.mergeAll(
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
-    Layer.mergeAll(
-      PodcastJobs.layer.pipe(Layer.provide(PodcastMedia.layer)),
-      TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
-      SpeechSynthesisStreams.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
-            MathSpeech.layer,
+    // SCIENT-FORK:START — one WhatsApp listener per server, sharing voice services.
+    WhatsAppTalk.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          PodcastJobs.layer.pipe(Layer.provide(PodcastMedia.layer)),
+          TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
+          SpeechSynthesisStreams.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
+                MathSpeech.layer,
+              ),
+            ),
+          ),
+        ).pipe(
+          Layer.provideMerge(
+            SpeechService.layer.pipe(
+              Layer.provide(layerServerSettings),
+              Layer.provide(SpeechCleanupTagger.layer),
+            ),
           ),
         ),
       ),
-    ).pipe(
-      Layer.provideMerge(
-        SpeechService.layer.pipe(
-          Layer.provide(layerServerSettings),
-          Layer.provide(SpeechCleanupTagger.layer),
-        ),
-      ),
     ),
+    // SCIENT-FORK:END
   ),
   Layer.provide(
     Layer.merge(

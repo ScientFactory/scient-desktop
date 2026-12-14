@@ -500,17 +500,20 @@ export function ThreadPodcastComposer({
       if (!current?.reviewFirst || !reviewed || current.issue || !audio.canGenerate || busy) return;
       const script = reviewed.script.trim();
       const nextEpisode = { ...reviewed, script };
+      let scriptIssue: string | undefined;
       try {
         validatePodcastScript(script, gt);
-        const { issue } = reviewPodcastScript(nextEpisode);
-        if (issue) throw new Error(issue);
+        scriptIssue = reviewPodcastScript(nextEpisode).issue;
       } catch (error) {
+        scriptIssue = error instanceof Error ? error.message : String(error);
+      }
+      if (scriptIssue) {
         jobs.setState({
           [key]: {
             ...current,
             issue: {
               stopped: false,
-              message: error instanceof Error ? error.message : String(error),
+              message: scriptIssue,
             },
           },
         });

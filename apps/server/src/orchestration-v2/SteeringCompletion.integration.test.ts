@@ -1718,7 +1718,10 @@ it.effect.each(declinedSteerTimings)(
         );
         assert.equal(started.length, 1);
         if (timing === "stop-before-decline") {
-          assert.isUndefined(queued);
+          // SCIENT-FORK:START — Stop means stop: a declined steer waits, held, for Send or Resume.
+          assert.equal(queued?.status, "queued");
+          assert.equal(queued?.queueHeld, true);
+          // SCIENT-FORK:END
           return;
         }
         assert.equal(queued?.status, "queued");

@@ -5,9 +5,14 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
+import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
+// SCIENT-FORK:START — the move-to-folder palette for the literal-folder cases below.
+import { ThreadId } from "@t3tools/contracts";
+import { dispatchCommandPalette } from "../commandPaletteStore";
+// SCIENT-FORK:END
 // SCIENT-FORK: the draft store backs the resubmitted-folder case below.
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -26,6 +31,9 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  // SCIENT-FORK: a desktop-local primary offers the file manager when moving a thread's folder.
+  localTarget: undefined as unknown,
+  projects: [] as EnvironmentProject[],
   // SCIENT-FORK: Scient resolves the initial folder from the reply's parentPath.
   browse: vi
     .fn()
@@ -46,6 +54,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.projects = [];
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
@@ -93,7 +102,10 @@ vi.mock("../lib/preloadProjectChat", () => ({ preloadProjectChat: async () => {}
 vi.mock("../lib/projectProjection", () => ({ waitForProjectProjection: async () => true }));
 // SCIENT-FORK:END
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ scratchEnvironmentId: () => null }),
+  useScratchProject: () => ({
+    scratchEnvironmentId: () => null,
+    scratchWorkspaceRootFor: () => null,
+  }),
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
@@ -130,7 +142,8 @@ vi.mock("../state/environments", async (original) => ({
         environmentId: "local",
         label: "Local",
         connection: { phase: "connected" },
-        entry: { target: { _tag: "PrimaryConnectionTarget" } },
+        // SCIENT-FORK: the move-to-folder picker case swaps in a desktop-local target.
+        entry: { target: scopes.localTarget ?? { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
           environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
           settings: { addProjectBaseDirectory: "/workspace/" },
@@ -158,7 +171,7 @@ vi.mock("../state/environments", async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  useProjects: () => [],
+  useProjects: () => scopes.projects,
   useThreadShells: () => [],
   useVisibleThreadShells: () => [],
   useHiddenThreadKeys: () => new Set(),
@@ -228,6 +241,45 @@ const project = (name: string): EnvironmentProject => ({
   scripts: [],
 });
 // SCIENT-FORK:END
+
+it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
+  setup();
+  scopes.projects = [
+    {
+      id: ProjectId.make("demo"),
+      environmentId,
+      title: "demo",
+      workspaceRoot: "/workspace/demo",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    },
+  ];
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/workspace/demo ",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  using toast = vi.spyOn(toastManager, "add");
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await act(() =>
+    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description:
+          "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+      }),
+    ),
+  );
+  expect(scopes.addProject).not.toHaveBeenCalled();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+});
 
 it.each([
   {
@@ -318,5 +370,66 @@ it.each([
   } finally {
     store.clearDraftThread(draftId);
   }
+});
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — moving a thread keeps a folder name's trailing whitespace instead of
+// sending its sibling.
+const threadRef = { environmentId, threadId: ThreadId.make("thread-moving") };
+
+async function openMoveToFolder() {
+  await act(() =>
+    dispatchCommandPalette({
+      _tag: "OpenWorkspaceFolder",
+      target: { thread: threadRef, mode: "directory" },
+    }),
+  );
+}
+
+const expectLiteralFolderMove = () =>
+  vi.waitFor(() =>
+    expect(scopes.moveWorkspace).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        target: { type: "directory", path: "/workspace/demo " },
+      },
+    }),
+  );
+
+// A picker may append a separator; the move drops it and keeps the space.
+it.each(["/workspace/demo ", "/workspace/demo /"])(
+  "moves a thread to the picked POSIX folder %j, not its sibling",
+  async (picked) => {
+    setup();
+    scopes.localTarget = { _tag: "BearerConnectionTarget", connectionId: "local:primary" };
+    try {
+      using _bridge = stubGlobal("desktopBridge", {
+        getWslState: async () => null,
+        pickFolder: async () => picked,
+      });
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+      await openMoveToFolder();
+      await act(() =>
+        (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+      );
+
+      await expectLiteralFolderMove();
+      expect(scopes.moveWorkspace).toHaveBeenCalledTimes(1);
+    } finally {
+      scopes.localTarget = undefined;
+    }
+  },
+);
+
+it("moves a thread to a typed POSIX folder whose name ends in a space, not its sibling", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await openMoveToFolder();
+  await page.getByRole("combobox").fill("/workspace/demo ");
+  await userEvent.keyboard("{Enter}");
+
+  await expectLiteralFolderMove();
+  expect(scopes.moveWorkspace).toHaveBeenCalledTimes(1);
 });
 // SCIENT-FORK:END

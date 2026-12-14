@@ -359,6 +359,19 @@ describe("Muse native account boundary", () => {
           reservation: { operationId: "fixture-update", kind: "runtime" },
         }),
       );
+      // A runtime change holds sessions back at the installation gate, only for its switch.
+      assert.strictEqual(
+        (yield* h.controller.withAccess!(Effect.void).pipe(Effect.result))._tag,
+        "Success",
+      );
+      yield* h.coordinator.release({ operationId: "fixture-update" });
+      assert.isTrue(
+        yield* h.coordinator.reserve({
+          instanceId: other,
+          provider: driver,
+          reservation: { operationId: "fixture-cli-update", kind: "maintenance" },
+        }),
+      );
       assert.strictEqual(
         (yield* h.controller.withAccess!(Effect.void).pipe(Effect.result))._tag,
         "Failure",

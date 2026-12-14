@@ -60,6 +60,7 @@ export const CodexOrchestratorReplayHarnessError = Schema.Union([
 ]);
 export type CodexOrchestratorReplayHarnessError = typeof CodexOrchestratorReplayHarnessError.Type;
 
+// SCIENT-FORK: Scient's replay testkit (CodexAdapterV2.replay.testkit.ts) reuses this wrapper.
 export function withCodexReplayChildMetadata(
   client: CodexClient.CodexAppServerClient["Service"],
   transcript: CodexReplay.CodexAppServerReplayTranscript,
@@ -176,7 +177,7 @@ const decodeCodexAppServerReplayTranscript = Schema.decodeUnknownEffect(
 /** Adapt recorded request expectations for Scient identity and always-on core guidance.
  * Native response/event frames and the structural matcher remain unchanged.
  */
-export function materializeScientClientIdentity(transcript: ProviderReplayTranscript) {
+function materializeScientClientIdentity(transcript: ProviderReplayTranscript) {
   return {
     ...transcript,
     entries: transcript.entries.map((entry) => {
