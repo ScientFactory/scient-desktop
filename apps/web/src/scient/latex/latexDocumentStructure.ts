@@ -111,12 +111,57 @@ export function latexTitleDeclarations(source: string, own?: ReadonlySet<string>
   return latexTitleDeclarationList(source, own).last;
 }
 
-/** `\maketitle` with the option a class gives it (KOMA's `\maketitle[3]`): one command. */
-export const LATEX_MAKETITLE = /^\\maketitle(?![A-Za-z@])(?:[\t ]*\[[^\]\n]*\])?/u;
+/**
+ * `\maketitle` at `from` and what TeX attaches to it, read as TeX reads them: a star, then an
+ * option, each past spaces, one line end and comments; or an empty group that only ends its
+ * name. Null when no `\maketitle` starts there.
+ */
+function latexMaketitleCommand(source: string, from = 0) {
+  if (!/^\\maketitle(?![A-Za-z@])/u.test(source.slice(from, from + 11))) return null;
+  const name = from + "\\maketitle".length;
+  if (source.startsWith("{}", name)) return { end: name + 2, star: false, option: false };
+  let end = name;
+  const starAt = latexSpacesEnd(source, end);
+  const star = source[starAt] === "*";
+  if (star) end = starAt + 1;
+  const optionAt = latexSpacesEnd(source, end);
+  const option = source[optionAt] === "[" ? latexSourceArgument(source, optionAt, "[", "]") : null;
+  if (option) end = option.end;
+  return { end, star, option: option !== null };
+}
 
-/** Whether a block's source is `\maketitle`, with its option or not. */
-export function isLatexMaketitle(source: string): boolean {
-  return LATEX_MAKETITLE.exec(source.trim())?.[0] === source.trim();
+/**
+ * Where a block-ending command that takes a star or option ends, with what TeX attaches to it:
+ * `\maketitle` as above, and memoir's starred contents lists. Null for any other command.
+ */
+export function latexAttachingCommandEnd(source: string, from = 0): number | null {
+  const maketitle = latexMaketitleCommand(source, from);
+  if (maketitle) return maketitle.end;
+  const list = /^\\(?:tableofcontents|listoffigures|listoftables)(?![A-Za-z@])/u.exec(
+    source.slice(from, from + 17),
+  );
+  if (!list) return null;
+  const name = from + list[0].length;
+  if (source.startsWith("{}", name)) return name + 2;
+  const star = latexSpacesEnd(source, name);
+  return source[star] === "*" ? star + 1 : name;
+}
+
+// KOMA-Script's `\maketitle[n]` starts the title on page n.
+const MAKETITLE_OPTION_CLASSES = new Set(["scrartcl", "scrreprt", "scrbook"]);
+
+/**
+ * Whether a block's source is `\maketitle` with what is attached to it. Given the class, only
+ * a form the class is known to read: a star, or an option outside KOMA-Script, is not.
+ */
+export function isLatexMaketitle(source: string, documentClass?: string): boolean {
+  const trimmed = source.trim();
+  const command = latexMaketitleCommand(trimmed);
+  return (
+    command?.end === trimmed.length &&
+    (documentClass === undefined ||
+      (!command.star && (!command.option || MAKETITLE_OPTION_CLASSES.has(documentClass))))
+  );
 }
 
 /**

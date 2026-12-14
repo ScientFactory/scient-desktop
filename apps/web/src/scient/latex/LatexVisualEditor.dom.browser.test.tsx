@@ -1667,6 +1667,41 @@ describe("writing editor source transactions", () => {
   });
 
   // Round 7, decision 3: a refused edit does not stay on screen as a draft.
+  it("keeps \\maketitle's star as source, and the paragraph after it never joins it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "scrartcl";
+    await mount(_fixture, "\\maketitle*\nBody.", "\\title{T}\n");
+    const original = current;
+    const paragraphs = () => {
+      const texts: string[] = [];
+      editor(_fixture).state.doc.descendants((node) => {
+        if (node.type.name === "paragraph") texts.push(node.textContent);
+      });
+      return texts;
+    };
+    expect(paragraphs()).toEqual(["Body."]);
+    // The reader deletes what starts the paragraph, then types a star and an option there.
+    let published = nextWriteReceipt(_fixture, (source) => source !== original);
+    await act(() => {
+      const view = editor(_fixture).view;
+      const at = textPosition(_fixture, "Body.");
+      view.dispatch(view.state.tr.delete(at, at + 1));
+    });
+    await settleTyping(published);
+    expect(current).toBe(original.replace("*\nBody.", "*\nody."));
+    published = nextWriteReceipt(_fixture, (source) => source.includes("[4]"));
+    await act(() => {
+      const view = editor(_fixture).view;
+      view.dispatch(view.state.tr.insertText("[4]", textPosition(_fixture, "ody.")));
+    });
+    await settleTyping(published);
+    expect(current).toBe(original.replace("*\nBody.", "*\n{}[4]ody."));
+    expect(current).not.toMatch(/\\maketitle[A-Za-z@]/u);
+    expect(paragraphs()).toEqual(["[4]ody."]);
+  });
+
   it("shows the source again when a title field's edit is refused", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

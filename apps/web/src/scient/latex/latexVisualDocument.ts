@@ -35,6 +35,7 @@ import {
   composeLatexSourcePatches,
   latexCommentRanges as sourceCommentRanges,
   latexVerbatimArgumentEnd,
+  latexSpacesEnd,
 } from "./latexSourceSyntax";
 import {
   applyDocumentSourcePatches,
@@ -99,10 +100,10 @@ import {
   isLatexFrontMatterDeclaration,
   isLatexMaketitle,
   isLatexTitleBlockCommand,
-  LATEX_MAKETITLE,
   latexCounterLabel,
   latexDocumentCommand,
   latexLetterCommand,
+  latexAttachingCommandEnd,
   latexTitleDeclarations,
   latexTitleDeclarationList,
 } from "./latexDocumentStructure";
@@ -2990,10 +2991,12 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (columnBreak && !/^\s*\[/u.test(body.slice(from + columnBreak[0].length)))
     return from + columnBreak[0].length;
   // A command's option and star are the command's own (`\maketitle[3]`, memoir's
-  // `\tableofcontents*`).
+  // `\tableofcontents*`), also past a line end or comment.
+  const attaching = latexAttachingCommandEnd(body, from);
+  if (attaching !== null) return attaching;
+  // An empty group right after the name only ends it: it is the command's too.
   const standalone =
-    LATEX_MAKETITLE.exec(body.slice(from)) ??
-    /^\\(?:(?:tableofcontents|listoffigures|listoftables)(?![A-Za-z@])\*?|(?:newpage|clearpage|par|smallskip|medskip|bigskip|vfill|hfill)\b)/u.exec(
+    /^\\(?:newpage|clearpage|par|smallskip|medskip|bigskip|vfill|hfill)(?![A-Za-z@])(?:\{\})?/u.exec(
       body.slice(from),
     );
   if (standalone) return from + standalone[0].length;
@@ -3722,7 +3725,11 @@ function parseDocumentFrontMatter(
         editable: true,
       },
     };
-  if (isLatexMaketitle(source)) {
+  const documentBegin = findDelimiter(documentSource, "\\begin{document}", 0);
+  const classPreamble =
+    setupPreamble || (documentBegin < 0 ? documentSource : documentSource.slice(0, documentBegin));
+  // A star, or an option the class is not known to take, keeps `\maketitle` as source.
+  if (isLatexMaketitle(source, latexFrontMatterFields(classPreamble).documentClass)) {
     return {
       type: "latexRichPreview",
       attrs: {
@@ -14099,13 +14106,65 @@ export function applyLatexVisualDocumentChange(
               latexRepeatsLabel(source, change.source))
           )
             return null;
-          return patches === change.edit.patches
-            ? change
-            : { ...change, edit: { ...change.edit, patches } };
+          const ended =
+            change.edit.source === source ? endedMaketitles(source, projection, patches) : patches;
+          if (ended === change.edit.patches) return change;
+          return {
+            ...change,
+            source: applyDocumentSourcePatches(change.edit.source, ended),
+            edit: { ...change.edit, patches: ended },
+          };
         },
       ),
     ),
   );
+}
+
+/**
+ * Text written after `\maketitle` or a contents list never becomes its star or option: where
+ * the edit puts a `*` or `[` where TeX would attach it, an empty group ends the command first.
+ */
+function endedMaketitles(
+  source: string,
+  projection: LatexVisualDocument,
+  patches: readonly LatexOwnedSourcePatch[],
+): readonly LatexOwnedSourcePatch[] {
+  let next = patches;
+  for (const block of projection.blocks) {
+    const at = block.from + block.source.length - block.source.trimStart().length;
+    const commandEnd = latexAttachingCommandEnd(source, at);
+    if (commandEnd === null || next.some((patch) => patch.start < commandEnd && patch.end > at))
+      continue;
+    const ordered = next.toSorted((left, right) => left.start - right.start);
+    // Where an original offset lands; text inserted at the command's end follows it.
+    const shift = (offset: number) =>
+      ordered
+        .filter((patch) => patch.end < offset || (patch.end === offset && patch.start < offset))
+        .reduce((sum, patch) => sum + patch.replacement.length - (patch.end - patch.start), 0);
+    const result = applyDocumentSourcePatches(source, next);
+    const end = commandEnd + shift(commandEnd);
+    if (latexAttachingCommandEnd(result, at + shift(at)) === end) continue;
+    const attached = latexSpacesEnd(result, end);
+    // The patch whose text holds the attached character, or ends just before it, gets the group.
+    let delta = 0;
+    let written: LatexOwnedSourcePatch[] | null = null;
+    for (const patch of ordered) {
+      const from = patch.start + delta;
+      if (from > attached) break;
+      const place = attached - from;
+      if (place <= patch.replacement.length) {
+        const replacement = `${patch.replacement.slice(0, place)}{}${patch.replacement.slice(place)}`;
+        written = ordered.map((item) => (item === patch ? { ...item, replacement } : item));
+        break;
+      }
+      delta += patch.replacement.length - (patch.end - patch.start);
+    }
+    next = written ?? [
+      ...ordered,
+      { start: attached - delta, end: attached - delta, replacement: "{}", expected: "" },
+    ];
+  }
+  return next;
 }
 
 function planLatexVisualDocumentChange(

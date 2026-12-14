@@ -770,6 +770,106 @@ describe("block-ending commands", () => {
     expect(text(memoir)).toEqual(["Body."]);
     expect(blocks(memoir)[0]?.attrs).toMatchObject({ kind: "toc", environment: "tableofcontents" });
   });
+
+  it("reads what TeX attaches to \\maketitle past a line end or comment, locked where unknown", () => {
+    const shown = (source: string) =>
+      projectLatexVisualDocument(source).blocks.map((block) => [
+        block.node.type === "paragraph" ? "prose" : block.editable ? "title" : "source",
+        block.source,
+      ]);
+    for (const option of ["\\maketitle% page\n[3]", "\\maketitle\n[3]", "\\maketitle [3]"])
+      for (const source of [document(`\\title{T}\n${option}\nBody.`, "scrartcl")])
+        for (const written of [source, crlf(source)])
+          expect(shown(written).slice(-2), option).toEqual([
+            ["title", written === source ? option : crlf(option)],
+            ["prose", "Body."],
+          ]);
+    // The class reads no star, and article no option: the command and its suffix are source.
+    for (const [suffixed, documentClass] of [
+      ["\\maketitle*", "scrartcl"],
+      ["\\maketitle\n*", "article"],
+      ["\\maketitle[3]", "article"],
+    ] as const)
+      expect(shown(document(`\\title{T}\n${suffixed}\nBody.`, documentClass)).slice(-2)).toEqual([
+        ["source", suffixed],
+        ["prose", "Body."],
+      ]);
+    expect(shown(document("\\tableofcontents%\n*\nBody.", "memoir"))).toEqual([
+      ["source", "\\tableofcontents%\n*"],
+      ["prose", "Body."],
+    ]);
+  });
+
+  // An edit in the paragraph after a block-ending command never joins the command or hands it
+  // a star or option: the command keeps its bytes and the paragraph shows what was typed.
+  it("keeps every block-ending command whole under edits in the paragraph after it", () => {
+    const forms = [
+      ...[
+        "\\maketitle",
+        "\\maketitle*",
+        "\\maketitle[3]",
+        "\\maketitle% page\n[3]",
+        "\\maketitle\n[3]",
+        "\\maketitle{}",
+      ].map((command) => [command, "scrartcl"] as const),
+      ...["\\maketitle", "\\maketitle*", "\\maketitle[3]"].map(
+        (command) => [command, "article"] as const,
+      ),
+      ...["\\tableofcontents", "\\tableofcontents*", "\\listoffigures*"].map(
+        (command) => [command, "memoir"] as const,
+      ),
+      ...["\\newpage", "\\clearpage{}", "\\par", "\\vfill", "\\smallskip"].map(
+        (command) => [command, "article"] as const,
+      ),
+    ];
+    const typed: readonly ((text: string) => string)[] = [
+      (text) => text.slice(1),
+      (text) => text.slice(2),
+      (text) => text.slice(text.indexOf(" ") + 1),
+      () => "X",
+      (text) => `X${text}`,
+      (text) => `*${text}`,
+      (text) => `[4]${text}`,
+    ];
+    const joined =
+      /\\(?:maketitle|tableofcontents|listoffigures|newpage|clearpage|par|vfill|smallskip)[A-Za-z@]/u;
+    for (const [command, documentClass] of forms)
+      for (const separator of ["\n", " ", "\t", "\n\n", "%\n"])
+        for (const paragraph of ["Body text.", "* Body.", "[2] Body."])
+          for (const source of [
+            document(`${command}${separator}${paragraph}`, documentClass, "\\title{T}"),
+            crlf(document(`${command}${separator}${paragraph}`, documentClass, "\\title{T}")),
+          ]) {
+            const owned = projectLatexVisualDocument(source).blocks.find((block) =>
+              block.source.startsWith(command.slice(0, 6)),
+            )!.source;
+            for (const type of typed) {
+              let written = "";
+              const result = edit(source, (doc) => {
+                const run = nodes(doc).find((node) => node.type === "text" && node.text)!;
+                // The first prose run follows the command.
+                run.text = written = type(run.text!);
+              });
+              const again = projectLatexVisualDocument(result!);
+              const label = `${documentClass} ${JSON.stringify(command + separator + paragraph)} → ${JSON.stringify(written)}`;
+              expect(result, label).not.toMatch(joined);
+              expect(
+                again.blocks.some((block) => block.source === owned),
+                label,
+              ).toBe(true);
+              expect(
+                again.content
+                  .content!.filter((node) => node.type === "paragraph")
+                  .map((node) =>
+                    nodes(node)
+                      .map((child) => child.text ?? "")
+                      .join(""),
+                  ),
+                label,
+              ).toContain(written.trim());
+            }
+          }
+  });
 });
 
 describe("the document's own commands", () => {
