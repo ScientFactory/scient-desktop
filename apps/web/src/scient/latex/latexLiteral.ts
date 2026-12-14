@@ -1,3 +1,4 @@
+import { latexExamNested } from "./latexExamSettings";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 
@@ -553,10 +554,62 @@ function literalSettings(preamble: string) {
 const BODY_SETTINGS =
   /\\(?:lstset|lstdefinestyle|lstdefinelanguage|setminted|setmintedinline|fvset|newminted|newmint|newmintinline|newmintedfile|(?:Define|Recustom)Verbatim(?:Environment|Command)|CustomVerbatimCommand)(?![A-Za-z])/gu;
 
-/** Each code setting in a document body, read on its own, with where it stands. */
-/** Settings read from one place; `proved: false` when they stand in a group or an argument. */
+/** Commands in a preamble that set code options, read in order. */
+const PREAMBLE_SETTINGS =
+  /\\(?:lstset|lstdefinestyle|fvset|setminted|setmintedinline)(?![A-Za-z])/gu;
+
+/** Settings read from one place; `proved: false` when TeX does not certainly run them there. */
 type LiteralLayer = ReturnType<typeof literalSettings> & { proved?: boolean };
 
+/**
+ * Whether TeX certainly runs what stands at a place of `clean`: outside every condition, group,
+ * environment (the document's own excepted) and argument, as the exam settings are read.
+ */
+function settingRuns(clean: string): (index: number) => boolean {
+  const masked = clean.replace(/\\(?:begin|end)\s*\{\s*document\s*\}/gu, (text) =>
+    " ".repeat(text.length),
+  );
+  const nested = latexExamNested(masked);
+  return (index) => !nested(index);
+}
+
+/** Each command of `pattern` in `clean` with its arguments: where it starts and ends. */
+function settingCommands(clean: string, pattern: RegExp) {
+  const found: { at: number; end: number }[] = [];
+  for (const match of clean.matchAll(pattern)) {
+    let at = match.index + match[0].length;
+    for (let count = 0; count < 4; count++) {
+      at += /^\s*/u.exec(clean.slice(at))![0].length;
+      const argument = group(clean, at, "[", "]") ?? group(clean, at);
+      if (argument) at = argument.end;
+      // An argument that does not close leaves the rest unread.
+      else if (/^[[{]/u.test(clean.slice(at))) at = clean.length;
+      if (!argument) break;
+    }
+    found.push({ at: match.index, end: at });
+  }
+  return found;
+}
+
+/**
+ * A preamble's code settings: those TeX certainly runs, read in order, then each other one on
+ * its own, which can only make the code stricter.
+ */
+function preambleSettings(preamble: string): LiteralLayer[] {
+  const clean = latexWithoutComments(activeLatexSource(preamble));
+  const runs = settingRuns(clean);
+  const skipped = settingCommands(clean, PREAMBLE_SETTINGS).filter(({ at }) => !runs(at));
+  let proved = clean;
+  for (const { at, end } of skipped)
+    proved =
+      proved.slice(0, at) + clean.slice(at, end).replace(/[^\r\n]/gu, " ") + proved.slice(end);
+  return [
+    literalSettings(proved),
+    ...skipped.map(({ at, end }) => ({ ...literalSettings(clean.slice(at, end)), proved: false })),
+  ];
+}
+
+/** Each code setting in a document body, read on its own, with whether TeX certainly runs it. */
 function bodySettings(body: string) {
   const result: { at: number; settings: LiteralLayer }[] = [];
   if (
@@ -564,50 +617,19 @@ function bodySettings(body: string) {
   )
     return result;
   const clean = latexWithoutComments(activeLatexSource(body));
-  const depths = statementDepths(clean);
-  for (const match of clean.matchAll(BODY_SETTINGS)) {
-    let at = match.index + match[0].length;
-    for (let count = 0; count < 4; count++) {
-      at += /^\s*/u.exec(clean.slice(at))![0].length;
-      const argument = group(clean, at, "[", "]") ?? group(clean, at);
-      if (argument) at = argument.end;
-      // An argument that does not close leaves the rest of the body unread.
-      else if (/^[[{]/u.test(clean.slice(at))) at = clean.length;
-      if (!argument) break;
-    }
-    // Inside a group or an argument a setting is not known to hold: it can only be stricter.
-    const settings = literalSettings(clean.slice(match.index, at));
-    result.push({ at: match.index, settings: { ...settings, proved: depths(match.index) === 0 } });
+  const runs = settingRuns(clean);
+  for (const { at, end } of settingCommands(clean, BODY_SETTINGS)) {
+    const settings = literalSettings(clean.slice(at, end));
+    result.push({ at, settings: { ...settings, proved: runs(at) } });
   }
   return result;
-}
-
-/** How deep in groups, arguments and environments each place of `clean` is; 0 is a statement. */
-function statementDepths(clean: string) {
-  const changes: [number, number][] = [];
-  let depth = 0;
-  for (const match of clean.matchAll(
-    /\\(?:(begingroup|bgroup)|(endgroup|egroup))(?![A-Za-z])|\\(begin|end)\s*\{\s*([^{}]*?)\s*\}|\\[^\r\n]|[{}]/gu,
-  )) {
-    const opens = match[0] === "{" || match[1] || (match[3] === "begin" && match[4] !== "document");
-    const closes = match[0] === "}" || match[2] || (match[3] === "end" && match[4] !== "document");
-    if (opens || closes) changes.push([match.index, (depth += opens ? 1 : -1)]);
-  }
-  return (at: number) => {
-    let found = 0;
-    for (const [index, value] of changes) {
-      if (index >= at) break;
-      found = value;
-    }
-    return found;
-  };
 }
 
 /** The code settings of the document being read; inline readers do not carry the setup. */
 let reading: {
   preamble: string;
   body: string;
-  settings?: ReturnType<typeof literalSettings>;
+  settings?: LiteralLayer[];
   bodySettings?: ReturnType<typeof bodySettings>;
   /** The source whose text from `offset` on is `body`, and where in `body` code is read. */
   origin?: { source: string; offset: number };
@@ -662,11 +684,11 @@ function literalState(
   if (!local) return "locked";
   const context = reading;
   const preamble = context
-    ? (context.settings ??= literalSettings(context.preamble))
-    : literalSettings("");
+    ? (context.settings ??= preambleSettings(context.preamble))
+    : [literalSettings("")];
   const place = context?.place ?? (context && raw ? context.body.lastIndexOf(raw) : -1);
   const layers = [
-    preamble,
+    ...preamble,
     ...(context ? (context.bodySettings ??= bodySettings(context.body)) : [])
       .filter((entry) => place < 0 || entry.at < place)
       .map((entry) => entry.settings),
@@ -754,13 +776,21 @@ function listingsState(
     );
   const options = new Map<string, string>();
   const anywhere: (readonly (readonly [string, string])[])[] = [];
+  const define = (style: string, values: Style, proved: boolean) => {
+    every.set(style, [...(every.get(style) ?? []), values]);
+    if (proved) styles.set(style, values);
+    else unproved.set(style, [...(unproved.get(style) ?? []), values]);
+  };
+  // A definition TeX may or may not run may hold wherever its style is used, before it too.
+  for (const layer of layers)
+    if (layer.proved === false)
+      for (const entry of layer.listings)
+        if (entry.style !== null) define(entry.style, entry.values, false);
   for (const layer of layers) {
     const proved = layer.proved !== false;
     for (const entry of layer.listings)
       if (entry.style !== null) {
-        every.set(entry.style, [...(every.get(entry.style) ?? []), entry.values]);
-        if (proved) styles.set(entry.style, entry.values);
-        else unproved.set(entry.style, [...(unproved.get(entry.style) ?? []), entry.values]);
+        if (proved) define(entry.style, entry.values, true);
       } else if (!entry.values) result = worse(result, "locked");
       else if (proved) apply(entry.values, options, [], inForce);
       else anywhere.push([...entry.values]);

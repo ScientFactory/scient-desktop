@@ -582,6 +582,63 @@ describe("review findings", () => {
     lockedCode(source, literal);
   });
 
+  // Round 5 rule (R29): a setting counts only where TeX certainly runs it, in the preamble and
+  // the body alike; one in a condition, a group or a definition can only tighten.
+  const scopes = [
+    (setting: string) => `\\iffalse${setting}\\fi`,
+    (setting: string) => `\\ifdefined\\undefinedthing${setting}\\fi`,
+    (setting: string) => `{${setting}}`,
+    (setting: string) => `\\begingroup${setting}\\endgroup`,
+    (setting: string) => `\\newcommand{\\later}{${setting}}`,
+  ];
+  const codes = {
+    listings: "\\begin{lstlisting}[style=demo]\n$x$\nshown\n\\end{lstlisting}",
+    minted: "\\begin{minted}{python}\n# $x$\nshown\n\\end{minted}",
+    fancyvrb: "\\begin{Verbatim}\n$x$\nshown\n\\end{Verbatim}",
+  };
+  const kinds = [
+    // A proved setting the unproved one would loosen: it stays in force.
+    ["listings", "\\lstset{mathescape=true}", "\\lstset{mathescape=false}", "locked"],
+    [
+      "listings",
+      "\\lstdefinestyle{demo}{firstline=2}",
+      "\\lstdefinestyle{demo}{basicstyle=\\small}",
+      "source",
+    ],
+    [
+      "listings",
+      "\\lstdefinestyle{demo}{mathescape=true}",
+      "\\lstdefinestyle{demo}{mathescape=false}",
+      "locked",
+    ],
+    ["minted", "\\setminted{mathescape=true}", "\\setminted{mathescape=false}", "locked"],
+    ["fancyvrb", "\\fvset{firstline=2}", "\\fvset{firstline=}", "source"],
+    // No proved setting: the unproved one may hold, so it tightens.
+    ["listings", "", "\\lstset{mathescape=true}", "locked"],
+    ["listings", "", "\\lstset{firstline=2}", "source"],
+    ["listings", "", "\\lstdefinestyle{demo}{firstline=2}", "source"],
+    ["minted", "", "\\setminted{mathescape=true}", "locked"],
+    ["fancyvrb", "", "\\fvset{firstline=2}", "source"],
+  ] as const;
+  it.for(
+    kinds.flatMap(([family, proved, unproved, state]) =>
+      ["preamble", "body"].flatMap((region) =>
+        scopes.map((scope) => [family, proved, scope(unproved), region, state] as const),
+      ),
+    ),
+  )("keeps %s code after %s with %s in the %s %s", ([family, proved, unproved, region, state]) => {
+    const packages = "\\usepackage{listings,minted,fancyvrb}\\lstdefinestyle{demo}{}";
+    const source = document(
+      `${region === "body" ? unproved : ""}\n\n${codes[family]}`,
+      `${packages}${proved}${region === "preamble" ? unproved : ""}`,
+    );
+    if (state === "locked") return lockedCode(source, literal);
+    expect(walk(project(source).content).some((node) => node.attrs?.sourceMeta?.literal)).toBe(
+      false,
+    );
+    expect(save(source, () => {})).toBe(source);
+  });
+
   it("resolves minted settings for the code's own language", () => {
     const settings =
       "\\usepackage{minted}\n\\setminted[python]{mathescape=true}\\setminted[ruby]{mathescape=false}";
