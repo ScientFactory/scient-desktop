@@ -161,6 +161,7 @@ export function SourcesHeaderMenu(props: {
                 ? {
                     projectPackage: (
                       <SaveProjectPackageItem
+                        projectRoot={props.projectRoot}
                         environmentId={props.environmentId}
                         root={props.root}
                       />
@@ -256,7 +257,7 @@ export function SourcesHeaderMenu(props: {
       {checkingReferences ? (
         <ReferenceCheckDialog
           environmentId={props.environmentId}
-          root={props.root}
+          root={props.projectRoot ?? props.root}
           initialTarget={{ kind: "library" }}
           onOpenSource={(sourceId) => {
             setCheckingReferences(false);

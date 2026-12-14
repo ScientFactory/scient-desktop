@@ -175,12 +175,19 @@ Enter a path such as `courses/cardiology` and select **Manage bibliography in
 this folder** to keep references there. Each bibliography uses only papers
 filed directly in that library. Browsing all sublibraries leaves the parent
 bibliography alone. A linked folder without its own bibliography uses the
-nearest enclosing managed bibliography. The citation style applies to the
+nearest enclosing managed bibliography. A document that names a different
+bibliography keeps using it, even after you link its folder. The citation style applies to the
 whole project. Changing the linked folder leaves existing files in place.
 
 Use the pencil beside a library to rename it, change its parent, or link a
 folder. **Convert to project…** turns a linked library without children into
-a separate project and keeps its papers, notes and reviews.
+a separate project and keeps its papers, notes and reviews. If a chat agent
+converts the library, open the returned folder with **Add project**.
+
+**Export** uses the selected or visible papers. **Save a project package** saves
+one library with its PDFs, notes and reviews. Save each sublibrary separately.
+Moving a paper carries its current note and keeps its citation key when available.
+Earlier versions of the note stay in the original library.
 
 ### Order, headings and cards
 

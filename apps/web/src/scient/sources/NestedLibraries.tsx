@@ -11,6 +11,7 @@ import { newProjectId } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjects } from "~/state/entities";
 import { Button } from "../../components/ui/button";
+import { NativeSelect } from "../../components/ui/select";
 import { Input } from "../../components/ui/input";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Popover, PopoverTrigger, PopoverPopup } from "../../components/ui/popover";
@@ -419,11 +420,7 @@ export function LibraryNavigator({
       />
       <label className="text-xs">
         <T>Parent library</T>
-        <select
-          className="mt-1 block h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
-          value={parent}
-          onChange={(e) => setParent(e.target.value)}
-        >
+        <NativeSelect size="sm" value={parent} onChange={(e) => setParent(e.target.value)}>
           {tree
             .filter((t) => !descendants.has(t.node.id))
             .map((t) => (
@@ -431,7 +428,7 @@ export function LibraryNavigator({
                 {t.path}
               </option>
             ))}
-        </select>
+        </NativeSelect>
       </label>
       <Input
         size="sm"

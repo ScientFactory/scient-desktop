@@ -278,6 +278,11 @@ it("shows a shared paper once, groups it by library and opens a child", async ()
     }
   };
   await capture("combined");
+  await userEvent.click(screen.getByRole("button", { name: "More Library actions" }));
+  await userEvent.hover(page.getByRole("menuitem", { name: "Export", exact: true }));
+  await expect.element(page.getByText("Export 1 shown")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}");
   mocks.organize
     .mockReset()
     .mockResolvedValueOnce({
@@ -292,8 +297,16 @@ it("shows a shared paper once, groups it by library and opens a child", async ()
   const send = (el: Element, type: string) =>
     el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
   send(item, "dragstart");
-  await expect.element(screen.getByRole("checkbox", { name: "Add to Medicine" })).toBeVisible();
-  send(screen.getByRole("checkbox", { name: "Add to Medicine" }).element(), "drop");
+  await expect.element(page.getByRole("checkbox", { name: "Add to Medicine" })).toBeVisible();
+  await vi.waitFor(() => {
+    const target = page.getByRole("checkbox", { name: "Add to Medicine" }).element();
+    const rect = target.getBoundingClientRect();
+    expect(
+      target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+    ).toBe(true);
+  });
+  await capture("filing");
+  send(page.getByRole("checkbox", { name: "Add to Medicine" }).element(), "drop");
   send(item, "dragend");
   await vi.waitFor(() =>
     expect(mocks.organize).toHaveBeenCalledWith("environment-1", {

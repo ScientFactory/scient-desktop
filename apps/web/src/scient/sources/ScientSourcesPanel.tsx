@@ -303,6 +303,7 @@ export function ScientSourcesPanel(original: {
     projectTitle: target.title,
     scratch: original.scratch && target.owner === original.root,
   };
+  const libraryAnchor = useRef<HTMLSpanElement>(null);
   const [navigator, setNavigator] = useState(false);
   const [filing, setFiling] = useState<readonly string[]>([]);
   const [drag, setDrag] = useState<string[]>([]);
@@ -1891,21 +1892,30 @@ export function ScientSourcesPanel(original: {
             />
           }
           uses={
-            // A source not pinned here has no place in this project's documents.
-            selectedRecord.pinned === false ? undefined : (
+            aggregate && !directIds ? (
+              branch
+                .filter(({ node }) => node.sourceIds.includes(selectedRecord.sourceId))
+                .map(({ node, path }) => (
+                  <ProjectSourceUses
+                    key={node.id}
+                    environmentId={props.environmentId}
+                    root={node.root}
+                    libraryName={path}
+                    sourceId={selectedRecord.sourceId}
+                    version={libraryVersion}
+                    {...(props.onOpenFile && target.owner === original.root
+                      ? { onOpenFile: props.onOpenFile }
+                      : {})}
+                  />
+                ))
+            ) : selectedRecord.pinned === false ? undefined : (
               <ProjectSourceUses
                 environmentId={props.environmentId}
                 root={props.root}
                 sourceId={selectedRecord.sourceId}
                 version={libraryVersion}
                 {...(props.onOpenFile && target.owner === original.root
-                  ? {
-                      onOpenFile: (path: string, line: number) =>
-                        props.onOpenFile?.(
-                          active?.folder ? active.folder + "/" + path : path,
-                          line,
-                        ),
-                    }
+                  ? { onOpenFile: props.onOpenFile }
                   : {})}
               />
             )
@@ -2104,13 +2114,30 @@ export function ScientSourcesPanel(original: {
           if (file) importReferenceFile(file);
         }}
       />
+      <span
+        className="pointer-events-none absolute start-3 top-8 size-px"
+        aria-hidden
+        ref={libraryAnchor}
+      />
       {(navigator || (drag.length > 0 && !(aggregate && pref.group))) && !pinNavigator && (
-        <div className="absolute inset-y-0 start-0 z-20 w-72 max-w-full overflow-auto rounded-md border bg-popover p-3 shadow-lg">
-          <LibraryNavigator inline config={nav} />
-          <Button size="xs" variant="ghost" onClick={nav.stop}>
-            <T>Close</T>
-          </Button>
-        </div>
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) nav.stop();
+          }}
+        >
+          <PopoverPopup
+            anchor={libraryAnchor}
+            align="start"
+            initialFocus={drag.length ? false : undefined}
+            className="w-72"
+          >
+            <LibraryNavigator inline config={nav} />
+            <Button size="xs" variant="ghost" onClick={nav.stop}>
+              <T>Close</T>
+            </Button>
+          </PopoverPopup>
+        </Popover>
       )}
       {pinNavigator && (
         <div className="max-h-[45%] shrink-0 overflow-y-auto border-b p-2 @min-[52rem]/library:absolute @min-[52rem]/library:inset-y-0 @min-[52rem]/library:start-0 @min-[52rem]/library:w-64 @min-[52rem]/library:max-h-none @min-[52rem]/library:border-e @min-[52rem]/library:border-b-0">
@@ -2125,6 +2152,16 @@ export function ScientSourcesPanel(original: {
         }
       >
         {sources.overviewError ? backToProject : null}
+        {sources.overview.libraryBackend && sources.overview.issues.length > 0 ? (
+          <div
+            role="status"
+            className="max-h-24 shrink-0 overflow-auto border-b px-3 py-2 text-xs text-muted-foreground"
+          >
+            {sources.overview.issues.map((issue) => (
+              <p key={issue.path + issue.message}>{issue.message}</p>
+            ))}
+          </div>
+        ) : null}
         <PanelHeader
           {...(scopes && !props.scratch
             ? {
@@ -2234,6 +2271,7 @@ export function ScientSourcesPanel(original: {
                   </MenuItem>
                   {scopes && canChange && !props.scratch ? (
                     <ImportPackageSubmenu
+                      projectRoot={target.owner}
                       environmentId={props.environmentId}
                       root={props.root}
                       onImported={sources.refreshOverview}
@@ -2252,7 +2290,10 @@ export function ScientSourcesPanel(original: {
                 exportScope={
                   organize.selection.size > 0
                     ? { kind: "selected", sourceIds: [...organize.selection] }
-                    : listQuery.trim() || listFilterActive
+                    : aggregate ||
+                        scopes?.listed === "library" ||
+                        listQuery.trim() ||
+                        listFilterActive
                       ? {
                           kind: "shown",
                           sourceIds: filteredSourceRecords.map((record) => record.sourceId),
@@ -2298,7 +2339,9 @@ export function ScientSourcesPanel(original: {
                     }
                   : {})}
                 onOpenSource={setSelectedSourceId}
-                {...(props.onOpenFile ? { onOpenFile: props.onOpenFile } : {})}
+                {...(props.onOpenFile && target.owner === original.root
+                  ? { onOpenFile: props.onOpenFile }
+                  : {})}
                 {...(move.canMoveBack ? { onMoveBack: () => void move.moveBack() } : {})}
                 canChangeProject={Boolean(scopes && canChange && !props.scratch)}
                 canRecoverPreMove={Boolean(
