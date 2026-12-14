@@ -146,9 +146,8 @@ function useNotebookController(props: {
   const edit = useAtomCommand(computeEnvironment.notebookEdit, { reportFailure: false });
   const recordRun = useAtomCommand(computeEnvironment.notebookRecordRun, { reportFailure: false });
   const { environmentId, cwd, relativePath: path } = props;
-  const [controller] = useState(() => {
-    const warning = notebookSaveWarnings(JSON.stringify([environmentId, cwd, path]));
-    return createNotebookController({
+  const [controller] = useState(() =>
+    createNotebookController({
       read: async (knownRevision) => {
         const result = await read({
           environmentId,
@@ -173,10 +172,9 @@ function useNotebookController(props: {
       },
       onError: (title) => toastManager.add({ type: "error", title }),
       onNotice: (title) => toastManager.add({ type: "warning", title }),
-      onSaveProblem: warning.show,
-      onRetired: warning.retire,
-    });
-  });
+      onSaveProblem: notebookSaveWarnings(JSON.stringify([environmentId, cwd, path])),
+    }),
+  );
   return controller;
 }
 

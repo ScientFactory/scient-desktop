@@ -26,6 +26,32 @@ const view = (cells: ReadonlyArray<NotebookCellView>): NotebookView => ({
   cells,
 });
 
+/** The notebook warnings of one app, shown as toasts the reader can close. */
+function fakeToasts() {
+  const open = new Map<number, () => void>();
+  let added = 0;
+  const warnings = createNotebookSaveWarnings<number>({
+    add: ({ onClose }) => {
+      added += 1;
+      open.set(added, onClose);
+      return added;
+    },
+    close: (id) => open.delete(id),
+  });
+  return {
+    warnings,
+    shown: () => open.size,
+    added: () => added,
+    /** The reader closes the warning. */
+    dismiss: () => {
+      for (const [id, onClose] of open) {
+        open.delete(id);
+        onClose();
+      }
+    },
+  };
+}
+
 function fakeTransport(initial: NotebookView) {
   const sent: Array<ReadonlyArray<NotebookEdit>> = [];
   const errors: string[] = [];
@@ -35,20 +61,26 @@ function fakeTransport(initial: NotebookView) {
   let recordings = 0;
   let failEdits = false;
   let saveProblem: string | undefined;
-  /** Every report of whether edits are reaching the disk, newest last. */
-  const saveReports: Array<string | null> = [];
+  const toasts = fakeToasts();
   let release: (() => void) | null = null;
   let hold = false;
+  let releaseRead: (() => void) | null = null;
+  let holdRead = false;
   // Like the server, every change makes a new revision, and a read at the current one answers null.
   let version = 0;
   const revision = () => `1.${version}`;
   const outputToken = (cellId: string, index: number) =>
     current.cells.find((entry) => entry.id === cellId)?.outputs[index]?.token;
   const transport: NotebookTransport = {
-    read: async (known) =>
-      known === current.revision
-        ? null
-        : { ...current, ...(saveProblem === undefined ? {} : { saveProblem }) },
+    read: async (known) => {
+      // A held read answers with what the server knew when it was asked.
+      const answer =
+        known === current.revision
+          ? null
+          : { ...current, ...(saveProblem === undefined ? {} : { saveProblem }) };
+      if (holdRead) await new Promise<void>((resolve) => (releaseRead = resolve));
+      return answer;
+    },
     readOutput: async (cellId, index, token) =>
       token === outputToken(cellId, index)
         ? { json: `figure ${token}` }
@@ -71,7 +103,7 @@ function fakeTransport(initial: NotebookView) {
     },
     onError: (title) => errors.push(title),
     onNotice: (title) => errors.push(title),
-    onSaveProblem: (title) => saveReports.push(title),
+    onSaveProblem: toasts.warnings("notebook"),
   };
   return {
     transport,
@@ -80,7 +112,13 @@ function fakeTransport(initial: NotebookView) {
     setFailing: (failing: boolean) => (failEdits = failing),
     /** The server keeps the edits but cannot write them to disk. */
     setSaveProblem: (problem: string | undefined) => (saveProblem = problem),
-    saveReports,
+    toasts,
+    /** Another view of the same notebook, sharing its warning. */
+    view: (overrides: Partial<NotebookTransport> = {}): NotebookTransport => ({
+      ...transport,
+      onSaveProblem: toasts.warnings("notebook"),
+      ...overrides,
+    }),
     recordResult: (cell: NotebookCellView) => (recorded = cell),
     recorded: () => recordings,
     otherWriter: (next: NotebookView, cells: ReadonlyArray<string>) => {
@@ -92,6 +130,11 @@ function fakeTransport(initial: NotebookView) {
     release: () => {
       hold = false;
       release?.();
+    },
+    holdReads: () => (holdRead = true),
+    releaseReads: () => {
+      holdRead = false;
+      releaseRead?.();
     },
   };
 }
@@ -206,7 +249,8 @@ describe("notebookController", () => {
     controller.setSource("a", "typed");
     expect(await controller.flush()).toBe(false);
     await controller.flush();
-    expect(fake.saveReports).toEqual(["This notebook could not be saved. Trying again."]);
+    expect(fake.toasts.shown()).toBe(1);
+    expect(fake.toasts.added()).toBe(1);
     expect(fake.errors).toEqual([]);
     expect(controller.store.getState().cells.a?.source).toBe("typed");
     fake.setFailing(false);
@@ -214,6 +258,7 @@ describe("notebookController", () => {
     expect(fake.sent.at(-1)).toEqual([
       { _tag: "set-source", cellId: "a", source: "typed", base: notebookCodeHash("saved") },
     ]);
+    expect(fake.toasts.shown()).toBe(0);
   });
 
   // regression: only the first refused edit was announced; later ones went unsaved in silence.
@@ -223,104 +268,146 @@ describe("notebookController", () => {
   ] as const)(
     "says edits are not saved after each one while %s, until a save works",
     async (_case, failure) => {
-      const { fake, controller } = await opened([cell("a", "saved"), cell("b", "other")]);
-      const fail = (on: boolean) =>
-        failure === "refused"
-          ? fake.setFailing(on)
-          : fake.setSaveProblem(on ? "The file is not UTF-8." : undefined);
-      fail(true);
-      const notSaved = "This notebook could not be saved. Trying again.";
-      for (const [index, [cellId, text]] of [
-        ["a", "first"],
-        ["b", "second"],
-        ["a", "third"],
-      ].entries()) {
-        controller.setSource(cellId!, text!);
-        await controller.flush();
-        // The reader is told again after each edit, so a closed message comes back.
-        expect(fake.saveReports).toEqual(Array.from({ length: index + 1 }, () => notSaved));
+      vi.useFakeTimers();
+      try {
+        const { fake, controller } = await opened([cell("a", "saved"), cell("b", "other")]);
+        const fail = (on: boolean) =>
+          failure === "refused"
+            ? fake.setFailing(on)
+            : fake.setSaveProblem(on ? "The file is not UTF-8." : undefined);
+        fail(true);
+        for (const [index, [cellId, text]] of [
+          ["a", "first"],
+          ["b", "second"],
+          ["a", "third"],
+        ].entries()) {
+          controller.setSource(cellId!, text!);
+          await controller.flush();
+          // The reader is told again after each edit, so a closed warning comes back.
+          expect(fake.toasts.shown()).toBe(1);
+          expect(fake.toasts.added()).toBe(index + 1);
+          if (index < 2) fake.toasts.dismiss();
+        }
+        fail(false);
+        controller.setSource("b", "fourth");
+        expect(await controller.flush()).toBe(true);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(fake.toasts.shown()).toBe(0);
+        expect(fake.toasts.added()).toBe(3);
+        expect(controller.store.getState().cells.a?.source).toBe("third");
+      } finally {
+        vi.useRealTimers();
       }
-      fail(false);
-      controller.setSource("b", "fourth");
-      expect(await controller.flush()).toBe(true);
-      expect(fake.saveReports.at(-1)).toBeNull();
-      expect(fake.saveReports).toHaveLength(4);
-      expect(controller.store.getState().cells.a?.source).toBe("third");
     },
   );
+
+  const openView = async (transport: NotebookTransport, read = true) => {
+    const controller = createNotebookController(transport);
+    controller.fileChanged("open");
+    if (read) await vi.waitFor(() => expect(controller.store.getState().status).toBe("ready"));
+    return controller;
+  };
 
   // regression: a view reopened while saves failed raised a second warning that nothing closed.
   it("keeps one warning per notebook, closed by a save from any view", async () => {
     vi.useFakeTimers();
     try {
-      const open = new Set<number>();
-      let toasts = 0;
-      const warnings = createNotebookSaveWarnings<number>({
-        add: () => {
-          toasts += 1;
-          open.add(toasts);
-          return toasts;
-        },
-        close: (id) => open.delete(id),
-      });
       const fake = fakeTransport(view([cell("a", "saved")]));
-      const openView = async () => {
-        const warning = warnings("notebook");
-        const controller = createNotebookController({
-          ...fake.transport,
-          onSaveProblem: warning.show,
-          onRetired: warning.retire,
-        });
-        controller.fileChanged("open");
-        await vi.waitFor(() => expect(controller.store.getState().status).toBe("ready"));
-        return controller;
-      };
       // The server keeps the edit but cannot write the file; the view closes while that lasts.
       fake.setSaveProblem("The file is not UTF-8.");
-      const first = await openView();
+      const first = await openView(fake.view());
       first.setSource("a", "typed");
       await first.flush();
       first.dispose();
-      const second = await openView();
+      const second = await openView(fake.view());
       second.dispose();
-      expect(open.size).toBe(1);
+      expect(fake.toasts.shown()).toBe(1);
       // The closed view's retry saves.
       fake.setSaveProblem(undefined);
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(open.size).toBe(0);
-      const third = await openView();
+      expect(fake.toasts.shown()).toBe(0);
+      const third = await openView(fake.view());
       third.setSource("a", "again");
       expect(await third.flush()).toBe(true);
       await vi.advanceTimersByTimeAsync(10_000);
       third.dispose();
-      expect(open.size).toBe(0);
-      expect(toasts).toBe(1);
+      expect(fake.toasts.shown()).toBe(0);
+      expect(fake.toasts.added()).toBe(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("closes a warning a view only read once that view closes with nothing unsaved", async () => {
-    const open = new Set<number>();
-    const warnings = createNotebookSaveWarnings<number>({
-      add: () => {
-        open.add(1);
-        return 1;
-      },
-      close: (id) => open.delete(id),
-    });
-    const fake = fakeTransport(view([cell("a", "saved")]));
-    fake.setSaveProblem("The file is not UTF-8.");
-    const warning = warnings("notebook");
-    const controller = createNotebookController({
-      ...fake.transport,
-      onSaveProblem: warning.show,
-      onRetired: warning.retire,
-    });
-    controller.fileChanged("open");
-    await vi.waitFor(() => expect(open.size).toBe(1));
-    controller.dispose();
-    expect(open.size).toBe(0);
+  // regression: a closed view's late read raised a warning after two saves that nothing closed.
+  it("raises nothing from a view that closed before its read answered", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeTransport(view([cell("a", "saved")]));
+      const first = await openView(fake.view());
+      fake.setSaveProblem("The file is not UTF-8.");
+      first.setSource("a", "typed");
+      await first.flush();
+      expect(fake.toasts.shown()).toBe(1);
+      // A second view's read carries the problem, and that view closes before it answers.
+      fake.holdReads();
+      const second = await openView(fake.view(), false);
+      second.dispose();
+      fake.setSaveProblem(undefined);
+      first.dispose();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fake.toasts.shown()).toBe(0);
+      fake.releaseReads();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.toasts.shown()).toBe(0);
+      const third = await openView(fake.view());
+      third.setSource("a", "again");
+      expect(await third.flush()).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fake.toasts.shown()).toBe(0);
+      expect(fake.toasts.added()).toBe(1);
+      third.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // regression: another view's save closed the warning while this view's edits were not sent.
+  it("keeps the warning while one view's edits are not sent, whatever another view saves", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeTransport(view([cell("a", "saved"), cell("b", "other")]));
+      let refuse = false;
+      const first = await openView(
+        fake.view({
+          edit: (request) =>
+            refuse && !request.durable ? Promise.resolve(null) : fake.transport.edit(request),
+        }),
+      );
+      fake.setSaveProblem("The file is not UTF-8.");
+      const second = await openView(fake.view());
+      expect(fake.toasts.shown()).toBe(1);
+      fake.setSaveProblem(undefined);
+      refuse = true;
+      first.setSource("a", "typed");
+      expect(await first.flush()).toBe(false);
+      second.setSource("b", "theirs");
+      expect(await second.flush()).toBe(true);
+      // The second view's durable save ends the server's problem, then that view closes.
+      await vi.advanceTimersByTimeAsync(2_000);
+      second.dispose();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fake.toasts.shown()).toBe(1);
+      refuse = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fake.toasts.shown()).toBe(0);
+      expect(fake.toasts.added()).toBe(1);
+      expect(fake.sent.at(-1)).toEqual([
+        { _tag: "set-source", cellId: "a", source: "typed", base: notebookCodeHash("saved") },
+      ]);
+      first.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("puts a deleted cell back where it was", async () => {
