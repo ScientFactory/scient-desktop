@@ -1,3 +1,4 @@
+import { updateClientSettings } from "../../hooks/useSettings";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
@@ -299,6 +300,7 @@ Body.
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
+    await updateClientSettings({ formattingRowVisible: true });
     // The review's probe: the next keystroke replaced the empty note.
     const original =
       "\\documentclass{article}\n\\begin{document}\nDelta paragraph mentions Equation.\n\\end{document}";

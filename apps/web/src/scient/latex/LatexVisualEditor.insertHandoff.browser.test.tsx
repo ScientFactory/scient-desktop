@@ -1,3 +1,4 @@
+import { updateClientSettings } from "../../hooks/useSettings";
 import "../../index.css";
 import "./scient-latex.css";
 import { useState } from "react";
@@ -26,6 +27,8 @@ Before text after.
 `;
 
 async function mount(source = SOURCE) {
+  // These commands start in the optional formatting row.
+  await updateClientSettings({ formattingRowVisible: true });
   const shown = { source };
   function Harness() {
     const [value, setValue] = useState(source);
