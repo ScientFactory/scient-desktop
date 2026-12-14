@@ -274,15 +274,21 @@ jobs:
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
           (
             set +e
+            # SCIENT-FORK:START — an unrelated runner feed can block these Ubuntu packages.
+            ubuntu_apt() {
+              sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
+                -o Dir::Etc::sourceparts=- "$@"
+            }
+            # SCIENT-FORK:END
             update() {
-              sudo apt-get update -o Acquire::Languages=none \
+              ubuntu_apt update -o Acquire::Languages=none \
                 -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
                 -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
             }
             # A mirror host mid-sync can serve an index that does not match its InRelease
             # ("Mirror sync in progress?"). A later try usually reaches a synced host.
             { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&
-              sudo apt-get install -y libsecret-1-dev pkg-config xvfb
+              ubuntu_apt install -y libsecret-1-dev pkg-config xvfb
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
@@ -423,15 +429,21 @@ jobs:
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
           (
             set +e
+            # SCIENT-FORK:START — an unrelated runner feed can block these Ubuntu packages.
+            ubuntu_apt() {
+              sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
+                -o Dir::Etc::sourceparts=- "$@"
+            }
+            # SCIENT-FORK:END
             update() {
-              sudo apt-get update -o Acquire::Languages=none \
+              ubuntu_apt update -o Acquire::Languages=none \
                 -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
                 -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
             }
             # A mirror host mid-sync can serve an index that does not match its InRelease
             # ("Mirror sync in progress?"). A later try usually reaches a synced host.
             { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&
-              sudo apt-get install -y libsecret-1-dev pkg-config
+              ubuntu_apt install -y libsecret-1-dev pkg-config
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
