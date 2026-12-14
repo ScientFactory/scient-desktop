@@ -26,6 +26,11 @@ import { PreviewManager } from "../../preview/Manager.ts";
 import { safeHttpOrigin } from "../../preview/FaviconCapture.ts";
 import { resolvePartitionScope } from "../../ipc/methods/preview.ts";
 import { chromeRegistries } from "@t3tools/shared/scientChromeRelay";
+import {
+  existingChromeExtension,
+  prepareChromeExtension,
+  revealChromeExtension,
+} from "./chromeSetup.ts";
 import { chromeProfiles, openChromeSettings } from "./chromeProfiles.ts";
 import { discoverSourceProfiles } from "./sourceProfiles.ts";
 import { BROWSER_IMPORT_SOURCES, sourcePathContext } from "../../preview/BrowserImport/Sources.ts";
@@ -766,6 +771,36 @@ const localChromeDirectories = Effect.gen(function* () {
   return yield* Effect.promise(() => chromeRegistries(home, env, environment.stateDir));
 });
 
+const existingChrome = Effect.fn("DesktopAccounts.existingChromeExtension")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return null;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  return yield* Effect.promise(() => existingChromeExtension(environment));
+});
+
+const prepareChrome = Effect.fn("DesktopAccounts.prepareChromeExtension")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return { status: "failed" } as const;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = yield* HostProcess.Environment;
+  return yield* Effect.promise((signal) => prepareChromeExtension(environment, env, signal));
+});
+
+const revealChrome = Effect.fn("DesktopAccounts.revealChromeExtension")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  if (!(yield* appWindowSender(event)) || raw !== undefined) return false;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  return yield* Effect.promise(() =>
+    revealChromeExtension(environment, (folder) => Electron.shell.showItemInFolder(folder)),
+  );
+});
+
 const listChrome = Effect.fn("DesktopAccounts.chromeProfiles")(function* (
   raw: unknown,
   event?: AccountsInvokeEvent,
@@ -904,6 +939,9 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     channel: Channels.IMPORT_BROWSER_PASSWORDS,
     handler: importBrowserPasswordsHere,
   });
+  yield* ipc.handle({ channel: Channels.EXISTING_CHROME_EXTENSION, handler: existingChrome });
+  yield* ipc.handle({ channel: Channels.PREPARE_CHROME_EXTENSION, handler: prepareChrome });
+  yield* ipc.handle({ channel: Channels.REVEAL_CHROME_EXTENSION, handler: revealChrome });
   yield* ipc.handle({ channel: Channels.CHROME_PROFILES, handler: listChrome });
   yield* ipc.handle({ channel: Channels.OPEN_CHROME_SETTINGS, handler: openChrome });
   yield* ipc.handle({ channel: Channels.SOURCE_PROFILES, handler: sourceProfiles });

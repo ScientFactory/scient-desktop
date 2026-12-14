@@ -22,18 +22,19 @@ const id = "chrome-" + "a".repeat(32);
 const other = "chrome-" + "b".repeat(32);
 const signal = new AbortController().signal;
 
-it("only exposes the profile handle and sharing label to Accounts", async () => {
+it("exposes only validated handles and a label, with a stable id only for shared profiles", async () => {
   relay.inventory.mockResolvedValueOnce({
     profiles: [
-      { id: other, name: null },
-      { id, name: "University", tabs: ["private"], grant: "secret" },
-      { id, name: "University" },
+      { id: other, name: null, profileId: id },
+      { id, name: "University", profileId: other, tabs: ["private"], grant: "secret" },
+      { id, name: "University", profileId: other },
       { id: "malformed", name: "Other" },
+      { id: "chrome-" + "c".repeat(32), name: "Other", profileId: "chrome-" + "A".repeat(32) },
       { id: "chrome-" + "b".repeat(32), name: "" },
     ],
   });
   expect(await chromeProfiles([], signal)).toEqual([
-    { id, name: "University" },
+    { id, name: "University", profileId: other },
     { id: other, name: null },
   ]);
   expect(relay.inventory).toHaveBeenCalledWith("Scient.profiles");
@@ -41,7 +42,7 @@ it("only exposes the profile handle and sharing label to Accounts", async () => 
 
 it("rechecks a selection and never opens another profile in its place", async () => {
   relay.inventory.mockResolvedValueOnce({
-    profiles: [{ id: "chrome-" + "b".repeat(32), name: null }],
+    profiles: [{ id: other, profileId: id, name: "Lab" }],
   });
   expect(await openChromeSettings([], id, signal)).toBe(false);
   expect(relay.open).not.toHaveBeenCalled();
