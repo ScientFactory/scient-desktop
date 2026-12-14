@@ -443,6 +443,8 @@ export class ChromeTabs {
         stop,
       );
       lifetime.signal.throwIfAborted();
+      // The connect listener has handed off control, but the caller has no handle yet.
+      if (stop.aborted && "url" in target) void lease.release(true).catch(() => {});
       stop.throwIfAborted();
       const id = "chrome:tab:" + NodeCrypto.randomBytes(24).toString("base64url");
       const loan: Loan = {

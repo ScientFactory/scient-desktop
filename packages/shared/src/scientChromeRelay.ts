@@ -74,7 +74,9 @@ export class ChromeConnection {
     this.socket.close();
   };
   async call(method: string, params: Data = {}) {
-    await this.ready;
+    // On interruption Accounts can abort the loan in this same turn. Queue the
+    // release frame before the socket closes, without yielding on a ready link.
+    if (this.socket.readyState !== WebSocket.OPEN) await this.ready;
     this.signal.throwIfAborted();
     if (this.socket.readyState !== WebSocket.OPEN) throw new Error("Chrome control ended.");
     const id = ++this.sequence;
