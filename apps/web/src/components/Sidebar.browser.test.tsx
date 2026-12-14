@@ -832,6 +832,7 @@ describe("sidebar settled pagination", () => {
           {
             scratchWorkspaceRoot: null,
             shellThreadFamilies: false,
+            environment: { capabilities: {} },
           } as unknown as EnvironmentServerConfig,
         ],
       ]),
@@ -845,10 +846,8 @@ describe("sidebar settled pagination", () => {
       '[data-sidebar-row="shelf:settled"]',
     )!;
     if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const settledRows = () =>
-      screen.container.querySelectorAll(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      ).length;
+    // SCIENT-FORK: every thread in this fixture is settled.
+    const settledRows = () => screen.container.querySelectorAll("[data-thread-item]").length;
     const more = () =>
       screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
     await expect.poll(() => more()).not.toBeNull();

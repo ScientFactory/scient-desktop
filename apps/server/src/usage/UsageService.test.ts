@@ -3220,6 +3220,8 @@ describe("UsageService", () => {
       });
       const settings = {
         providerInstances: {
+          // SCIENT-FORK: isolate the two homes from Scient's enabled default instance.
+          codex: { driver: ProviderDriverKind.make("codex"), enabled: false },
           [ProviderInstanceId.make("codex-first")]: {
             driver: ProviderDriverKind.make("codex"),
             config: { homePath: first },

@@ -140,7 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${options.environment?.find((variable) => variable.name === "HOME")?.value || baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -458,7 +458,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        // SCIENT-FORK:START — the CLI only needs a server log for a configured profile MCP.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: home }] });
+        // SCIENT-FORK:END
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
@@ -580,6 +585,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ...(yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" })),
           harnessPath: null, // SCIENT-FORK: no paired harness selects Scient's `agy acp` CLI launch.
         };
+        // SCIENT-FORK:START — add the MCP only after testing the helper without servers.
+        const config = path.join(home, ".gemini", "config");
+        yield* fs.makeDirectory(config, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(config, "mcp_config.json"),
+          JSON.stringify({ mcpServers: { fixture: { command: "fixture" } } }),
+        );
+        // SCIENT-FORK:END
         for (const runtimeMode of ["full-access", "auto-accept-edits"] as const) {
           const requestsBefore = (yield* h.readRequests).length;
           const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);

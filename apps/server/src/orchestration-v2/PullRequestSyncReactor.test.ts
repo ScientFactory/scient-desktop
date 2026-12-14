@@ -1144,7 +1144,8 @@ describe("PullRequestSyncReactor", () => {
       yield* Effect.gen(function* () {
         const reactor = yield* startAndSweep(fixture);
         const settled = commandRan(
-          ThreadId.make("agent"),
+          // SCIENT-FORK: the sentinel merge in linksFrom only orders work in its own thread.
+          MERGING_THREAD,
           "gh pr create --fill",
           "https://github.com/owner/repository/pull/124",
         );
