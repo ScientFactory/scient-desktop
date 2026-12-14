@@ -292,6 +292,7 @@ it("shows the local example and opens the existing folder picker without creatin
 });
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — reuse the private palette harness to verify the transfer destination.
 it("suggests a safe name for a Scratch transfer and keeps the same conversation", async () => {
   setup();
   scopes.scientProjectsRoot = "/Users/Alex/Scient Projects";
@@ -320,6 +321,7 @@ it("suggests a safe name for a Scratch transfer and keeps the same conversation"
   expect(scopes.openDraft).not.toHaveBeenCalled();
   expect(scopes.createNewProject).not.toHaveBeenCalled();
 });
+// SCIENT-FORK:END
 
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();
