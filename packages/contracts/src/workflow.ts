@@ -165,6 +165,8 @@ export type WorkflowDefinitionFile = typeof WorkflowDefinitionFile.Type;
 
 /** The files that define this server's workflows. */
 export const WorkflowDefinitionFiles = Schema.Struct({
+  // SCIENT-FORK: Older servers only provide T3 in workflow scripts.
+  scientApi: Schema.optionalKey(Schema.Boolean),
   /** The folder the files are in. */
   directory: Schema.String,
   /** The server was pointed at one file: no file can be added beside it or taken away. */

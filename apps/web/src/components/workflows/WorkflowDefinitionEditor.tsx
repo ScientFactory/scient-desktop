@@ -350,7 +350,10 @@ function Surface({
   );
 }
 
-const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
+// SCIENT-FORK: New drafts must run on the selected server, including older remote servers.
+const newFile = (
+  scientApi: boolean,
+) => `const { workflow, step, agent, ask, stop } = ${scientApi ? "Scient" : "T3"};
 
 workflow(
   "my-workflow",
@@ -496,7 +499,7 @@ export default function WorkflowDefinitionEditor({
             source={shown?.source ?? ""}
             revision={revision}
             onDisk={shown?.problems ?? []}
-            {...(shown === null ? { draft: NEW_FILE } : {})}
+            {...(shown === null ? { draft: newFile(query.data.scientApi === true) } : {})}
             offline={away !== null}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
             onClose={() => onOpen(null)}
