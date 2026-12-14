@@ -42,7 +42,7 @@ export function ProfilePicture({
       <span
         aria-hidden
         className={cn(
-          "flex shrink-0 items-center justify-center rounded-full bg-[#eaeaea] dark:bg-[#333]",
+          "flex shrink-0 items-center justify-center rounded-full bg-foreground/8 dark:bg-foreground/20",
           frame,
         )}
       >
