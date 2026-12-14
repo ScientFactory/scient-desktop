@@ -875,6 +875,16 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const loadOldestTimelineHistory = (signal: AbortSignal) => {
+    if (routeThreadDetailRef === null) return;
+    return loadEarlierThreadHistory(
+      {
+        environmentId: routeThreadDetailRef.environmentId,
+        input: { threadId: routeThreadDetailRef.threadId, throughStart: true },
+      },
+      { signal },
+    );
+  };
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
     (row) => row.item.deferredWork?.deferredTurn === true,
   );
@@ -2122,11 +2132,6 @@ function ChatViewContent(props: ChatViewProps) {
     promptRef,
     composerRef,
   });
-  const questionProvider = activePendingUserInput
-    ? serverProjection?.runtimeRequests.find(
-        (request) => request.id === activePendingUserInput.requestId,
-      )?.nativeRequestRef?.driver
-    : undefined;
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -2475,6 +2480,9 @@ function ChatViewContent(props: ChatViewProps) {
     setForkCommandTarget,
   });
   // SCIENT-FORK:END
+  // The revert dialog reads only checkpoints, which keep their identity through tool updates.
+  const checkpoints = serverProjection?.checkpoints;
+  const checkpointScopes = serverProjection?.checkpointScopes;
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
   const threadStartCheckpointAvailable = hasThreadStartCheckpoint(
     serverProjection,
@@ -3276,6 +3284,7 @@ function ChatViewContent(props: ChatViewProps) {
   } = useReadingFollow({
     legendListRef,
     composerOverlayElement,
+    loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
     composerTimelineInset,
     routeThreadKey,
     activeThreadKey,
@@ -4421,6 +4430,8 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
+  // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
+  const readPromptHistoryStable = useStableCallback(readPromptHistory);
   // SCIENT-FORK:START — the reading end owns scrolling; pending guest messages do not follow.
   const pendingGuestMessageCount =
     serverProjection?.thread.guestShare?.messages.filter((message) => message.status === "pending")
@@ -5374,7 +5385,7 @@ function ChatViewContent(props: ChatViewProps) {
                                 activeThread={activeThread}
                                 activeThreadShell={activeThreadShell}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
-                                readPromptHistory={readPromptHistory}
+                                readPromptHistory={readPromptHistoryStable}
                                 // SCIENT-FORK:START — conversation fork availability and turned-off skills.
                                 hasConversationMessages={hasConversationMessages}
                                 disabledSkills={disabledSkills}
@@ -5447,7 +5458,6 @@ function ChatViewContent(props: ChatViewProps) {
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
-                                questionProvider={questionProvider}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
@@ -5889,7 +5899,7 @@ function ChatViewContent(props: ChatViewProps) {
         threadKey={routeThreadKey}
         environmentId={environmentId}
         taskFolderPath={activeThreadWorktreePath}
-        projection={serverProjection}
+        projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
         // SCIENT-FORK:START — the dialog stays open while rewinding, says why files stay, and

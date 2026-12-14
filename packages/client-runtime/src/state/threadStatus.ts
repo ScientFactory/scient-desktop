@@ -36,13 +36,15 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   // SCIENT-FORK: the latest completed answer; absent on older servers, which fall back to the run.
   Partial<Pick<EnvironmentThreadShell, "latestCompletedAnswer">> & {
     readonly lastVisitedAt?: string | null | undefined;
+    readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunQuiet"> | undefined;
   };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
-  // SCIENT-FORK:START — unread is the latest completed answer, so a newer unfinished, stopped or
-  // failed run does not clear it; older servers without the answer use a completed latest run.
+  // SCIENT-FORK:START — quiet checks do not mark a thread Done or clear an earlier unread answer.
+  if (thread.source?.latestRunQuiet === true && thread.latestCompletedAnswer === undefined)
+    return false;
   return hasUnreadCompletedAnswer(thread, thread.lastVisitedAt);
   // SCIENT-FORK:END
 }

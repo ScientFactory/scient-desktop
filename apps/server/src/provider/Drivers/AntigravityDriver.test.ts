@@ -163,8 +163,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       [
         "#!/bin/sh",
         usageStdout === undefined
-          ? `if [ "$1" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
-          : `if [ "$1" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
+          ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
+          : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -382,9 +382,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     for (const launch of launches) {
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
-      // `agy usage` keeps its home so later reads reuse the copied token.
-      if (launch.cwd && launch.args[0] !== "usage")
-        expect(yield* fs.exists(launch.cwd)).toBe(false);
+      if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
   });
   return {
@@ -607,6 +605,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
+            expect.stringMatching(/acp-server-t3-.*\.log$/),
           ]);
           expect(
             (yield* h.readRequests)
@@ -940,7 +940,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const h = yield* makeHarness({
           config: { authMethod: "gemini-api-key", apiKey: "test-key" },
-          environment: [{ name: "PATH", value: "/nonexistent-t3-node-free-bin" }],
+          // SCIENT-FORK: the vendor bin appended to PATH must not discover the host’s Node.
+          environment: [
+            { name: "PATH", value: "/nonexistent-t3-node-free-bin" },
+            { name: "HOME", value: "/nonexistent-t3-node-free-home" },
+          ],
         });
         yield* h.instance.snapshot.refresh;
         const error = yield* h
@@ -1327,7 +1331,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
       expect(snapshot.auth.email).toBeUndefined();
-      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+      expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
       yield* h.assertClosed;
     }),
   );
@@ -1344,7 +1348,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
       expect(snapshot.auth.email).toBeUndefined();
-      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+      expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
       yield* h.assertClosed;
     }),
   );

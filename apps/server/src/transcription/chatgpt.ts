@@ -14,7 +14,7 @@ import {
   makeChatGptDictationThroughCodex,
   type CodexSignInConnection,
 } from "../scient/voice/CodexChatGptDictation.ts";
-import { wave } from "../speech/CloudSpeech.ts";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { RateLimited } from "./job.ts";
 
 const isLanguage = Schema.is(VoiceTranscriptionLanguage);
@@ -53,7 +53,7 @@ export const openChatGptRecognizer = Effect.fn("Transcription.openChatGptRecogni
   return Effect.fn("Transcription.recognizeChatGpt")(function* (pcm: Float32Array) {
     if (uploaded) yield* Effect.sleep("1 second");
     uploaded = true;
-    const wav = new Uint8Array(wave(pcm));
+    const wav = encodeSpeechWav(pcm);
     for (const delay of [5_000, 15_000, 0]) {
       const outcome = yield* adapter.dictate({ wav, language: languageHint }).pipe(Effect.result);
       if (outcome._tag === "Success") return [{ text: outcome.success.text }];

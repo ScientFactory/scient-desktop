@@ -120,6 +120,7 @@ function ShortcutTooltip(props: {
 }
 
 export function ComposerSpeechButton(props: {
+  rawAudio?: boolean;
   state: VoiceInputState;
   shortcutLabel?: string | null;
   disabled?: boolean;
@@ -129,7 +130,7 @@ export function ComposerSpeechButton(props: {
 }) {
   const gt = useGT();
   if (props.state.phase !== "idle") return null;
-  const label = gt`Start voice input`;
+  const label = props.rawAudio ? gt`Record audio` : gt`Start voice input`;
 
   return (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>

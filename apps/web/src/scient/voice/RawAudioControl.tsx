@@ -1,0 +1,72 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { useLayoutEffect } from "react";
+import {
+  ComposerSpeechButton,
+  ComposerSpeechRecordingPill,
+} from "../../components/chat/ComposerSpeechButton";
+import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+import type { ScientVoiceComposerControlProps } from "./ScientVoiceComposerControl";
+
+export function RawAudioControl(props: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId | null;
+  ownerKey: string;
+  disabled: boolean;
+  presented: boolean;
+  shortcut: NonNullable<ScientVoiceComposerControlProps["shortcut"]>;
+  onBusyChange: (busy: boolean) => void;
+  attachAudio: (wav: Uint8Array<ArrayBuffer>) => Promise<void>;
+}) {
+  const audio = useEnvironmentSpeechInput({
+    environmentId: props.environmentId,
+    projectId: props.projectId,
+    ownerKey: props.ownerKey,
+    disabled: props.disabled,
+    presented: props.presented,
+    acceptsAudio: true,
+    attachAudio: props.attachAudio,
+    cleanup: false,
+    // A recording is a file. Never replace the draft or send its text for cleanup.
+    readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: () => {},
+  });
+  const shortcutLabel = useDictationShortcut({
+    ...props.shortcut,
+    enabled: audio.rawAudio,
+    speech: audio,
+    disabled: props.disabled || !audio.rawAudio,
+  });
+  const { onBusyChange } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submission must wait for the recording to reach its draft
+  useLayoutEffect(() => {
+    onBusyChange(audio.blocksSubmission);
+    return () => onBusyChange(false);
+  }, [audio.blocksSubmission, onBusyChange]);
+  const start = () => {
+    if (audio.rawAudio) void audio.start();
+  };
+  return (
+    <>
+      <ComposerSpeechRecordingPill
+        state={audio.state}
+        progress={null}
+        level={audio.level}
+        recordingStartedAt={audio.recordingStartedAt}
+        finishShortcutLabel={shortcutLabel}
+        cancelShortcutLabel="Esc"
+        onStart={start}
+        onStop={() => void audio.stop()}
+        onCancel={audio.cancel}
+        onSkipPostProcessing={audio.skipPostProcessing}
+      />
+      <ComposerSpeechButton
+        rawAudio
+        state={audio.state}
+        shortcutLabel={shortcutLabel}
+        disabled={props.disabled || !audio.available}
+        onStart={start}
+      />
+    </>
+  );
+}

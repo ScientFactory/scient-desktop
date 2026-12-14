@@ -573,12 +573,20 @@ export function makeAntigravityAcpAdapterFlavor(
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart, delivery) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
+          subagentsOutlivingPrompt: ({
+            sessionId,
+            nativeTaskIds,
+            childSessionIds,
+            parkedChildrenOnly,
+            parkedTaskIds,
+          }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
+              ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+              ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>

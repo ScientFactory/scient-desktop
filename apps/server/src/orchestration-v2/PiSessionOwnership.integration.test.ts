@@ -1,3 +1,4 @@
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 /** Native Pi JSONL and the actual manager; only the peer and publication gate are controlled. */
@@ -72,6 +73,7 @@ const fixtureServices = Layer.mergeAll(
   Layer.merge(NodeServices.layer, ThreadCommandExecutor.layer),
   IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
+  ThreadViewers.layer,
   Config.layerTest(process.cwd(), { prefix: "pi-native-owner-" }).pipe(
     Layer.provide(Layer.merge(NodeServices.layer, ThreadCommandExecutor.layer)),
   ),

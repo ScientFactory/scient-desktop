@@ -2244,7 +2244,7 @@ export const layer: Layer.Layer<
           }
           yield* scheduleIdleFlush;
         });
-        const providerEventFiber = yield* eventSink
+        const consumeEvents = eventSink
           .consumeProviderEvents(
             (snapshotSubscription?.snapshotEvents ?? eventSubscription.events).pipe(
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
@@ -2765,18 +2765,7 @@ export const layer: Layer.Layer<
             ),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(subscriptionLifetime.close),
-            Effect.forkDetach,
           );
-        // SCIENT-FORK:START — retire an interrupted subscription even before child startup.
-        const interruptProviderEvents = subscriptionLifetime.interrupt(providerEventFiber);
-        const settleDeclinedStart = settleCancelledStart({
-          rootTerminalSeen,
-          rootRunFinalized,
-          cancelledStartOwner,
-          providerThread: input.providerThread,
-          interruptProviderEvents,
-        });
-        // SCIENT-FORK:END
 
         // A provider turn is a sign that the session is still alive. Keep
         // its already-issued MCP credential valid even when the agent goes
@@ -2787,11 +2776,59 @@ export const layer: Layer.Layer<
             message: "Failed to refresh MCP credential liveness.",
           }),
         );
-        yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
+        // Install the consumer's finalizers before Stop can interrupt startup. Once we
+        // submit the turn, the consumer must outlive the startup worker.
+        const prepared = yield* Effect.acquireUseRelease(
+          Effect.forkDetach(consumeEvents, { startImmediately: true }),
+          (providerEventFiber) =>
+            Effect.gen(function* () {
+              // SCIENT-FORK:START — retire an interrupted subscription even before child startup.
+              const interruptProviderEvents = subscriptionLifetime.interrupt(providerEventFiber);
+              const settleDeclinedStart = settleCancelledStart({
+                rootTerminalSeen,
+                rootRunFinalized,
+                cancelledStartOwner,
+                providerThread: input.providerThread,
+                interruptProviderEvents,
+              });
+              // SCIENT-FORK:END
+              yield* touchMcpCredential;
+              const appContext = yield* McpAppModelContext.forProvider(
+                mcpAppModelContext,
+                input.run.threadId,
+              );
+              // Ingestion can settle the run during the context read. A failed
+              // ownership read fails the start below.
+              const shouldStart =
+                input.shouldStartProviderTurn === undefined
+                  ? Exit.succeed(true)
+                  : yield* Effect.exit(input.shouldStartProviderTurn());
+              if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
+                // SCIENT-FORK: settle a Stop that won before native acceptance.
+                if (yield* cancelDeclinedStart) yield* settleDeclinedStart;
+                return null;
+              }
+              return {
+                providerEventFiber,
+                interruptProviderEvents,
+                settleDeclinedStart,
+                appContext,
+                shouldStart,
+              };
+            }),
+          (fiber, exit) =>
+            Exit.isFailure(exit) || exit.value === null
+              ? subscriptionLifetime.interrupt(fiber)
+              : Effect.void,
         );
+        if (prepared === null) return;
+        const {
+          providerEventFiber,
+          interruptProviderEvents,
+          settleDeclinedStart,
+          appContext,
+          shouldStart,
+        } = prepared;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2831,20 +2868,6 @@ export const layer: Layer.Layer<
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
-        // Check after the context read: ingestion can settle the run while
-        // it awaits. A failed ownership read fails the start below.
-        const shouldStart =
-          input.shouldStartProviderTurn === undefined
-            ? Exit.succeed(true)
-            : yield* Effect.exit(input.shouldStartProviderTurn());
-        if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
-          // SCIENT-FORK:START — a committed declined start is already final.
-          if (yield* cancelDeclinedStart) yield* settleDeclinedStart;
-          else yield* interruptProviderEvents;
-          // SCIENT-FORK:END
-          return;
-        }
-
         const compact =
           input.message.attachments.length === 0 &&
           input.message.text.trim().toLowerCase() === "/compact";

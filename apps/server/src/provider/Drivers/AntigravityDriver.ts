@@ -1084,6 +1084,7 @@ export const AntigravityDriver: ScientProviderDriver<
     });
 
     const usage = yield* makeAntigravityUsageProbe({
+      environment: processEnvironment,
       profileDirectory,
       authMethod: auth.authMethod,
     }).pipe(

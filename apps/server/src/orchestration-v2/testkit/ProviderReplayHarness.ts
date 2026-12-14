@@ -330,6 +330,7 @@ export function layerWithRegistry<Error>(
   >,
   options: ProviderReplayLayerOptions & ScientReplay.ScientReplayOptions = {},
 ): Layer.Layer<
+  | RuntimePolicy.RuntimePolicyV2 // SCIENT-FORK: use the same policy for checkpoint restores.
   | Orchestrator.OrchestratorV2
   | EffectOutbox.EffectOutboxV2
   | EffectWorker.OrchestrationEffectWorkerV2
@@ -530,6 +531,7 @@ export function layerWithRegistry<Error>(
         layerEventSinkProvided,
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         // SCIENT-FORK:START — the shared store, and a test's session registry.
+        layerThreadViewers,
         layerMcpProviderSessions,
         options.mcpSessionRegistryLayer ?? McpSessionRegistryTestkit.layer,
         // SCIENT-FORK:END
@@ -710,6 +712,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
   const layerReplayRuntime = Layer.mergeAll(
+    layerRuntime, // SCIENT-FORK: the policy used by the replay session.
     ProviderRuntimeRecoveryService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

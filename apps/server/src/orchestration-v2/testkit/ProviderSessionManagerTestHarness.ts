@@ -1,3 +1,4 @@
+import * as ThreadViewers from "../ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -601,6 +602,7 @@ function makeTestLayer(input: {
     Layer.provide(ThreadCommandExecutor.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(input.mcpProviderSessionsLayer ?? McpProviderSessions.layer),
+    Layer.provideMerge(ThreadViewers.layer),
   );
 }
 

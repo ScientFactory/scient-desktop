@@ -97,6 +97,8 @@ export function claudeWorkflowMemberDisplay(input: {
     !restarted &&
     previous !== undefined &&
     ["completed", "failed", "cancelled", "interrupted"].includes(previous.status) &&
+    // An accepted Stop can explain an apparent failure reported before the reply.
+    !(previous.status === "failed" && member.stopped === true) &&
     attempt <= previous.attempt
   ) {
     status = previous.status;
