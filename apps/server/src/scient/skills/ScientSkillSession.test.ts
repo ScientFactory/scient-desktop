@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
 import {
   loadSkillCatalog,
+  readSkillResource,
   skillReleaseKey,
   toSkillReleaseRef,
   writeProjectSkillLock,
@@ -17,6 +18,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { prepareScientSkillTurn } from "./ScientSkillInvocation.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
@@ -126,6 +128,40 @@ describe("Scient skill session planning", () => {
     expect(ScientSkillSession.SCIENT_SKILL_DELIVERY.omp).toBe("mcp");
     expect(ScientSkillSession.SCIENT_SKILL_DELIVERY.muse).toBe("mcp");
   });
+
+  it.effect("offers workspace preparation with both guides across project starters", () =>
+    Effect.gen(function* () {
+      for (const startingPoint of ["blank", "study", "research"] as const) {
+        const projectRoot = yield* Effect.promise(() => fixture("scient-starter-"));
+        yield* Effect.promise(() => initializeScientProject({ root: projectRoot, startingPoint }));
+        const plan = yield* resolvePlan(
+          { releases: BUILT_IN_SKILL_RELEASES, diagnostics: [] },
+          { userSkills: [], projectSkills: [], trustedProjects: [] },
+          { provider: ProviderDriverKind.make("codex"), projectRoot },
+          BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+        );
+        const turn = prepareScientSkillTurn(
+          "Help me organize this workspace",
+          plan.skills,
+          plan.releases,
+          {
+            skillLoadToolName: "scient_skill_load",
+            includeCatalogMarker: true,
+            catalogIndex: "full",
+          },
+        );
+        expect(turn.runtimeInstruction).toContain("- prepare-workspace:");
+        const skill = turn.skillScope.skills.find(({ name }) => name === "prepare-workspace");
+        expect(skill).toMatchObject({ activationScope: "user", invocationPolicy: "automatic" });
+        const release = turn.skillScope.releases.get(skill!.releaseKey)!;
+        for (const guide of ["references/study.md", "references/research.md"]) {
+          expect(release.instructions).toContain(`(${guide})`);
+          expect(readSkillResource(release, guide)?.length).toBeGreaterThan(0);
+          expect(turn.runtimeInstruction).not.toContain(guide);
+        }
+      }
+    }),
+  );
 
   it.effect("withholds project skills until the exact current lock is trusted", () =>
     Effect.gen(function* () {

@@ -419,6 +419,9 @@ event.
 
 The built-in shipping policy is:
 
+- `prepare-workspace` is active with automatic selection for setup and organization
+  requests in any project. Its Study and Research guides load on demand. Choosing
+  a starter creates the initial files and folders without running the skill.
 - `workspace-readiness-review`: active, with automatic selection;
 - `improve-workspace-readiness`: active, with automatic selection, triggered only
   when the user asks for changes (so "yes, apply those findings" works after a review);
