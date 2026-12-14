@@ -13539,5 +13539,25 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ]
 }

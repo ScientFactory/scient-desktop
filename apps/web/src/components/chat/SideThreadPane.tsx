@@ -36,6 +36,7 @@ import {
   type ThreadSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { deleteThreadPodcast } from "../../scient/podcast/threadPodcastDraft";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -241,6 +242,7 @@ export default function SideThreadPane(props: {
     });
     setDeleting(false);
     if (result._tag === "Success") {
+      deleteThreadPodcast(threadRef);
       releaseComposerDraftUploads(threadRef);
       useComposerDraftStore.getState().clearDraftThread(threadRef);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);

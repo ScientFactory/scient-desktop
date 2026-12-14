@@ -28,7 +28,12 @@ export const WorkspaceEntryChange = Schema.Union([
   /** A new empty folder or file; a taken name becomes "name 2", "name 3". */
   Schema.TaggedStruct("create-folder", { relativePath: EntryPath }),
   Schema.TaggedStruct("create-file", { relativePath: EntryPath }),
-  Schema.TaggedStruct("move", { items: TransferItems, collision: WorkspaceEntryCollision }),
+  Schema.TaggedStruct("move", {
+    items: TransferItems,
+    collision: WorkspaceEntryCollision,
+    /** Collections also checks that episode jobs and their staged recordings can be moved. */
+    podcast: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.TaggedStruct("copy", { items: TransferItems, collision: WorkspaceEntryCollision }),
   Schema.TaggedStruct("trash", {
     relativePaths: Schema.Array(EntryPath).check(

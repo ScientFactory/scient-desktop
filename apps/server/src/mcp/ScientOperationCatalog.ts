@@ -1,4 +1,5 @@
 import { ScientTranscriptionToolkit } from "./toolkits/transcription/tools.ts";
+import { ScientPodcastsToolkit } from "./toolkits/podcasts/tools.ts";
 // SCIENT-FORK:START — Scient Accounts: register account operation definitions.
 import { ScientAccountsToolkit } from "../scient/accounts/agent/tools.ts";
 // SCIENT-FORK:END
@@ -58,6 +59,7 @@ export const scientTools = [
   ...Object.values(ScientOverleafToolkit.tools),
   ...Object.values(ScientComputeToolkit.tools),
   ...Object.values(ScientTranscriptionToolkit.tools),
+  ...Object.values(ScientPodcastsToolkit.tools),
   ...Object.values(ScientThreadsToolkit.tools),
   ...Object.values(ScientBrowserNetworkToolkit.tools),
 ];
