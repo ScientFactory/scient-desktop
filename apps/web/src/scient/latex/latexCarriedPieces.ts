@@ -25,6 +25,8 @@ export interface LatexCarriedPiece {
  */
 export function latexCarriedPiece(transaction: Transaction): LatexCarriedPiece | null {
   const [removal, insertion, ...rest] = transaction.steps;
+  // Only what a person cuts or drags is carried; a field removing its own command is no move.
+  if (!["cut", "drop"].includes(transaction.getMeta("uiEvent"))) return null;
   if (rest.length || !(removal instanceof ReplaceStep) || removal.slice.size) return null;
   const node = transaction.docs[0]!.nodeAt(removal.from);
   if (node?.type.name !== "latexInlineCommand" || removal.to !== removal.from + node.nodeSize)
