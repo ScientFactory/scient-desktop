@@ -102,6 +102,9 @@ function select(editor: Editor, from: number, to = from) {
 const exam = (body: string) =>
   `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n${body}\n\\end{questions}\n\\end{document}\n`;
 
+// What Chromium computes for the class's question label, `1.`.
+const DECIMAL = '"" counter(list-item) ". "';
+
 /** The inline counter style of the item that shows `text`. */
 const stepOf = (editor: Editor, text: string) =>
   [...editor.view.dom.querySelectorAll("li")]
@@ -419,6 +422,42 @@ it("Enter before a space splits a paragraph as a fresh open reads it", async () 
   expect(texts(editor.getJSON())).toEqual(texts(projectLatexVisualDocument(latest).content));
 });
 
+it("lifts a plain first question and keeps the later numbers", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, exam("\\question Alpha\n\\question Beta"));
+  select(editor, position(editor, "Alpha", true));
+  await userEvent.keyboard("{Backspace}");
+  const document = (body: string) =>
+    `\\documentclass{exam}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  await vi.waitFor(() =>
+    expect(latest).toBe(
+      document(
+        "Alpha\n\n\\begin{questions}\n\\setcounter{question}{1}\n\\question Beta\n\\end{questions}",
+      ),
+    ),
+  );
+});
+
+it("lifts a plain middle question and keeps the later numbers", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    exam("\\question Alpha\n\\question Beta\n\\question Gamma\n\\question Delta"),
+  );
+  select(editor, position(editor, "Gamma", true));
+  await userEvent.keyboard("{Backspace}");
+  await vi.waitFor(() =>
+    expect(latest).toBe(
+      exam(
+        "\\question Alpha\n\\question Beta\n\\end{questions}\n\nGamma\n\n\\begin{questions}\n\\setcounter{question}{3}\n\\question Delta",
+      ),
+    ),
+  );
+  // Delta keeps its number, as a fresh open of the saved source draws it.
+  await vi.waitFor(() => expect(stepOf(editor, "Delta")).toMatch(/counter-set: \S+ 4/u));
+  expect((await drawn(editor, "Delta")).marker).toBe(DECIMAL);
+});
+
 it("keeps a list's counter commands with the first list when Backspace lifts a middle item", async () => {
   await using stack = new AsyncDisposableStack();
   const document = (body: string) =>
@@ -551,9 +590,6 @@ it.each([
   const editor = await mount(stack, examWith(preamble, body));
   expect((await drawn(editor, "Two")).weight).not.toBe("700");
 });
-
-// What Chromium computes for the class's question label, `1.`.
-const DECIMAL = '"" counter(list-item) ". "';
 
 it("draws each question's label from the format that holds at its opener", async () => {
   await using stack = new AsyncDisposableStack();

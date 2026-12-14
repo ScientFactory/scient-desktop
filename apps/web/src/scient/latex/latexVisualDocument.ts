@@ -147,6 +147,7 @@ import {
   latexExamOpeningIn,
   latexExamSetup,
   type LatexExamItem,
+  type LatexExamListKind,
 } from "./latexExamLists";
 import {
   isLatexSlideLayout,
@@ -10461,9 +10462,23 @@ interface ComparableVisualNode {
   readonly content?: readonly ComparableVisualNode[];
 }
 
+/**
+ * An exam list's attributes with a lone `\setcounter` of its own counter before the first item
+ * read as its start: the way the editor writes a start the class has no option for.
+ */
+function examListStartAttributes(node: JSONContent): Record<string, unknown> | undefined {
+  const kind = (node.attrs?.latexExamList as { kind?: LatexExamListKind } | undefined)?.kind;
+  const lead = node.attrs?.latexListLead;
+  if (node.type !== "orderedList" || !kind || typeof lead !== "string") return node.attrs;
+  const set = /^\s*\\setcounter\s*\{\s*([A-Za-z]+)\s*\}\s*\{\s*(\d+)\s*\}\s*$/u.exec(lead);
+  if (!set || set[1] !== latexExamListCounter(kind).name || Number(node.attrs?.start ?? 1) !== 1)
+    return node.attrs;
+  return { ...node.attrs, latexListLead: null, start: Number(set[2]) + 1 };
+}
+
 function comparableNode(node: JSONContent): ComparableVisualNode {
   const attrs = Object.fromEntries(
-    Object.entries(node.attrs ?? {})
+    Object.entries(examListStartAttributes(node) ?? {})
       .map(
         ([key, value]) =>
           [
@@ -10989,8 +11004,10 @@ function requiredObjectPackages(nodes: readonly JSONContent[]): Set<string> {
       (node.attrs.descriptionStyle === "nextline" || node.attrs.descriptionLeftMargin)
     )
       packages.add("enumitem");
+    // An exam list's start is the class's counter, set in its source.
     if (
       node.type === "orderedList" &&
+      !node.attrs?.latexExamList &&
       (node.attrs?.resume === true ||
         Number(node.attrs?.start ?? 1) !== 1 ||
         node.attrs?.latexListOptions)
@@ -11900,14 +11917,18 @@ function serializeLosslessList(
     | LatexListSource
     | undefined;
   if (!meta?.items || typeof meta.raw !== "string") return null;
-  // An exam list keeps its environment; it has no numbering options to change.
+  // An exam list keeps its environment; it has no numbering options to change. A start the
+  // editor gives it (a lift keeping later numbers) is the class's counter, set before the first
+  // item.
   const exam = latexExamItemCommand(meta.environment) !== null;
+  const examStart = exam ? Number(node.attrs?.start ?? 1) : 1;
   if (
     exam &&
     (node.type !== "orderedList" ||
       node.attrs?.latexListOptions ||
       node.attrs?.resume === true ||
-      Number(node.attrs?.start ?? 1) !== 1)
+      !Number.isSafeInteger(examStart) ||
+      examStart < 1)
   )
     return null;
   const environment = exam
@@ -12211,7 +12232,12 @@ function serializeLosslessList(
   const lead = first ? meta.raw.slice(meta.bodyFrom, first.from) : eol;
   // A list split off below the one that keeps the counter commands before the first item
   // starts without them.
-  const leading = node.attrs?.latexListLead === null && latexHasCounterCommand(lead) ? eol : lead;
+  let leading = node.attrs?.latexListLead === null && latexHasCounterCommand(lead) ? eol : lead;
+  if (examStart !== 1) {
+    if (leading.trim()) return null;
+    const counter = latexExamListCounter(meta.environment as LatexExamListKind).name;
+    leading = `${eol}\\setcounter{${counter}}{${examStart - 1}}${eol}`;
+  }
   const tail =
     environment === meta.environment ? meta.raw.slice(meta.close) : `\\end{${environment}}`;
   if (

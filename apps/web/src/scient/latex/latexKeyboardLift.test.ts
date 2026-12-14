@@ -113,6 +113,22 @@ describe("Shift-Tab on a middle numbered item", () => {
     expect(outdent(article(list), 1, 1)).toBe(article(lifted, "\\usepackage{enumitem}\n"));
   });
 
+  it("keeps an exam list's later numbers by the class's counter", () => {
+    const exam = (body: string) =>
+      `\\documentclass{exam}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    expect(
+      outdent(
+        exam("\\begin{questions}\n\\question A\n\\question Alpha\n\\question C\n\\end{questions}"),
+        0,
+        1,
+      ),
+    ).toBe(
+      exam(
+        "\\begin{questions}\n\\question A\n\\end{questions}\n\nAlpha\n\n\\begin{questions}\n\\setcounter{question}{2}\n\\question C\n\\end{questions}",
+      ),
+    );
+  });
+
   it("counts from where the list starts or resumes", () => {
     const enumitem = "\\usepackage{enumitem}\n";
     expect(

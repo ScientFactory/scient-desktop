@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
+import { latexExamItemCommand } from "./latexExamLists";
 import { latexHeadingSource } from "./latexHeadingSource";
 import { latexHasCounterCommand } from "./latexListCounters";
 import { latexAutomaticItems } from "./latexListNumbering";
@@ -482,7 +483,9 @@ function blockUnwrapEdit(
         context.projection.setup?.math.packages.loaded.has("enumitem")
           ? latexListOptionsSource(head[1], start, false)
           : null;
-      if (!head) return null;
+      // An exam list's later items keep their numbers by the class's counter: the numbering
+      // step writes it.
+      if (!head) return latexExamItemCommand(meta.environment) ? "numbering" : null;
       // After a counter command the later items' start is not proved: the document-level
       // numbering step lifts them without writing one.
       if (!options || latexHasCounterCommand(text.slice(0, meta.items[last]!.from)))

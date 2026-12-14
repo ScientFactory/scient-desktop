@@ -714,7 +714,10 @@ into the one before is refused; deleting it whole is not. A deleted item is know
 by its place and bytes, not by equal text (`latexMarkedItemText.ts`), and a list's
 leading counter commands stay on the list that remains when its first item goes. Tab on an item with nothing below it starts
 `parts` under a question and `subparts` under a part. Exam lists are never
-converted to other lists. Points are read past spaces, any run of comment lines
+converted to other lists. Backspace at the start of a plain top-level item lifts
+it as it lifts an enumerate item; the items after it keep their numbers by a
+`\setcounter` of the class's counter before their first item, which the
+round-trip check reads as the list's start. A marked item is not lifted. Points are read past spaces, any run of comment lines
 and one line end, as the class reads them. `\item[…]` and a bracket after a
 blank line keep the list as source; `\uplevel`, `\fullwidth`, `\fillin`, point tables and other
 class commands are locked inline pieces by their argument grammar.
