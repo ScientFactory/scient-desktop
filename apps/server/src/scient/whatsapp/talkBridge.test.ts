@@ -1876,3 +1876,47 @@ it.effect("an unmatched forget command leaves queued reviews intact", () =>
     expect(f.data.saved?.maintenance).toBe(daily);
   }),
 );
+
+it.effect(
+  "keeps the last digest without a failure or paid replay when desktop activity interrupts daily review",
+  () =>
+    Effect.gen(function* () {
+      for (const pending of [false, true]) {
+        const g = yield* setupWithMemory(true);
+        const state = g.data.saved!;
+        g.data.saved = {
+          ...state,
+          maintenance: { next: state.maintenance!.next, digest: "fingerprint" },
+        };
+        g.data.dailyPause = true;
+        const bridge = yield* g.build();
+        yield* TestClock.adjust("1 day");
+        yield* bridge.tick;
+        const worker = yield* Effect.forkChild(bridge.review);
+        yield* Deferred.await(g.memoryStart);
+        const reserved = g.data.saved?.maintenance;
+        g.data.shell = shell(
+          "a",
+          pending
+            ? {
+                pendingRuntimeRequest: {
+                  id: "approval",
+                } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+              }
+            : { activeRunId: RunId.make("desktop") },
+        );
+        yield* Deferred.succeed(g.finishReview, undefined);
+        yield* Fiber.join(worker);
+        expect(g.data.dailyWrites).toBe(0);
+        expect((yield* bridge.command({ action: "inspect" })).problem).toBeUndefined();
+        expect(g.data.saved?.maintenance).toEqual(reserved);
+        g.data.shell = shell("a");
+        yield* bridge.review;
+        expect(g.data.dailyPlans).toEqual(["fingerprint"]);
+        yield* TestClock.adjust("1 day");
+        yield* bridge.review;
+        expect(g.data.dailyPlans).toEqual(["fingerprint", "fingerprint"]);
+        expect(g.data.dailyWrites).toBe(1);
+      }
+    }),
+);

@@ -1478,29 +1478,32 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     yield* lock(
       Effect.gen(function* () {
         if (!state || !current() || !canReview) return;
-        const ok =
+        const outcome =
           plan &&
           (yield* Effect.gen(function* () {
             const binding = yield* options.home.lookup(snapshot.self);
             const shell = yield* threads.current(main);
+            if (shell.activeRunId || shell.pendingRuntimeRequest) return "busy" as const;
             if (
               !current() ||
-              shell.activeRunId ||
-              shell.pendingRuntimeRequest ||
               binding?.projectId !== main.projectId ||
               binding.workspaceRoot !== plan.root ||
               shell.modelSelection?.model !== plan.model
             )
-              return false;
+              return "failed" as const;
             yield* daily.publish(plan.result, memory);
-            return true;
-          }).pipe(Effect.orElseSucceed(() => false)));
-        if (!current()) return;
+            return "published" as const;
+          }).pipe(Effect.orElseSucceed(() => "failed" as const)));
+        // Foreground work took priority. Keep the paid window and last
+        // successful fingerprint, without reporting a maintenance failure.
+        if (!current() || outcome === "busy") return;
         yield* save({
           ...state,
           maintenance: {
             next: now + day,
-            ...(ok && plan ? { digest: plan.result.digest } : { failed: true }),
+            ...(outcome === "published" && plan
+              ? { digest: plan.result.digest }
+              : { failed: true }),
           },
         });
       }),
