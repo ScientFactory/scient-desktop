@@ -279,6 +279,7 @@ function TalkSetup({
     ...otherProjects,
   ];
   const [memory, setMemory] = useState(talk.memory ?? create);
+  const [maintenance, setMaintenance] = useState(talk.maintenance ?? false);
   const [speed, setSpeed] = useState<"balanced" | "fast" | "default">("balanced");
   const [agentId, setAgentId] = useState("");
   const [groups, setGroups] = useState<readonly Choice[]>([]);
@@ -351,7 +352,7 @@ function TalkSetup({
         chat,
         code: digits,
         notify,
-        ...(managed ? { memory } : {}),
+        ...(managed ? { memory, maintenance: memory && maintenance } : {}),
         ...(anywhere ? { anywhere: true } : {}),
         threadIds: selected.map((t) => t.id),
         reviews: selected.map((t) => t.review),
@@ -692,6 +693,27 @@ function TalkSetup({
                 ) : null}
               </div>
               {memoryChoice}
+              {managed && memory ? (
+                <div className="flex items-center justify-between gap-4 border-t pt-4">
+                  <div>
+                    <p className="text-sm font-medium">
+                      <T>Daily review</T>
+                    </p>
+                    <p className={hint}>
+                      <T>
+                        Check follow-ups and organize changed shared notes. Repeated reply
+                        preferences may apply across chats. Uses model credits.
+                      </T>
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label={gt`Daily review`}
+                    checked={maintenance}
+                    disabled={locked}
+                    onCheckedChange={setMaintenance}
+                  />
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-4 border-t pt-4">
                 <div>
                   <p className="text-sm font-medium">

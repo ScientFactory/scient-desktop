@@ -167,6 +167,24 @@ function pasteCode(text: string) {
 }
 
 describe("Talk to Scient", () => {
+  it("opts in to daily review only with chat memory in the managed workspace", async () => {
+    await using _fixture = await setup(off);
+    await button("Set up").click();
+    await button("Customize").click();
+    const daily = page.getByRole("switch", { name: "Daily review" });
+    await expect.element(daily).toHaveAttribute("aria-checked", "false");
+    await daily.click();
+    const memory = page.getByRole("switch", { name: "Chat memory" });
+    await memory.click();
+    expect(daily.elements()).toHaveLength(0);
+    await memory.click();
+    await button("Send verification code").click();
+    pasteCode("482913");
+    await expect
+      .poll(() => calls().at(-1))
+      .toMatchObject({ action: "enable", memory: true, maintenance: true });
+  });
+
   it("offers paid Fast only on capable models and verifies the selected memory preference", async () => {
     await using _fixture = await setup(off);
     await button("Set up").click();
@@ -431,6 +449,7 @@ describe("Talk to Scient", () => {
         code: "012345",
         notify: true,
         memory: true,
+        maintenance: false,
         assistant: {
           projectId: null,
           speed: "balanced",

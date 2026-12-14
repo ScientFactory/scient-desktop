@@ -220,6 +220,21 @@ the most recent explicit notes. Recheck pending rows before
 publishing, so disabling Talk or forgetting can't resurrect a note. The queue
 retains the latest 256 candidates and retries failed generation at most twice.
 
+Daily review is opt-in and requires Chat memory on a bound project. Use the
+existing single background worker. Wait for 15 quiet minutes with no outstanding
+jobs or chat reviews, then reserve the next 24-hour window in the durable state
+before paid work. A restart catches up once. Revalidate the account, binding,
+route, model, settings and intervening owner activity before publishing.
+
+Only fixed categories from at least two distinct chats can become shared hints.
+For private follow-ups, query subagents by originating run and retain status only
+in that chat. The daily model sees at most 32 eligible bullets per shared file
+(up to 300 characters each). It returns pairs of indices and a relation. Reject
+cross-file pairs and render only fixed wording. Fingerprint inputs and installed
+files to avoid repeat calls. Publish only to the three shared files through
+revision-checked workspace writes. Preserve owner entries and refuse changed
+generated sections. The review has no messaging or action tools.
+
 The speed picker applies only to new dedicated threads. Resolve model capabilities
 again during verification. Child conversations copy the actual model selection.
 To qualify, verify the provider receives the selected speed and that a background

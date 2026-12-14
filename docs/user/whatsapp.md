@@ -105,6 +105,33 @@ For preferences that apply across chats, edit `MEMORY.md`, `LESSONS.md` or
 `FOLLOWUPS.md` in the WhatsApp project. All its conversations can read those files.
 Review any `.suggested.md` files alongside instructions you customized.
 
+### Daily review
+
+For a dedicated assistant, open **Customize** (or **Change** after setup), leave
+**Chat memory** on and enable **Daily review**. It starts off. After 24 hours,
+Scient looks for a quiet period while connected. If your computer was off for
+several days it catches up once. The review runs silently.
+
+- Put short shared notes in bulleted lists in `MEMORY.md`, `LESSONS.md` and
+  `FOLLOWUPS.md`. Keep your entries above the **Daily review** section. Mark
+  completed follow-ups with `- [x]` so they drop out of the open list.
+- The main assistant's model can compare changed shared lists for duplicates,
+  corrections and conflicts. This can use credits. Scient points to the source
+  lines and leaves your entries intact. Unchanged lists and preferences need
+  no additional model call.
+- When at least two different chats show the same preference, Scient can suggest
+  shorter or more detailed replies, bullet points, or checking dates or versions.
+  Only these general suggestions can move from chat memory into shared files.
+- For a follow-up detected in a chat, use `/memory` there to see the last known
+  status of any work delegated by the original request. Check the result before
+  assuming a commitment was met.
+
+The review cannot send messages, run commands or schedule reminders. Turning it
+off stops future reviews. Previously written sections stay in the shared files.
+If you edit a generated section, Scient leaves it alone and reports a problem.
+Move your edits above it and remove the whole generated section, including its
+two HTML comments, to let Scient rebuild it.
+
 ### Where answers appear
 
 - **Your Scient group** receives answers to your messages, voice notes and files.
