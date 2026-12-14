@@ -210,6 +210,15 @@ function enterText(
   return view.state.doc === state.doc ? "refused" : "inserted";
 }
 
+/** Discard only a placeholder made by this edit, in the same undo step. */
+function leaveEmptyWrapper(view: EditorView) {
+  const { state } = view;
+  const made = key.getState(state)?.made ?? null;
+  if (!pieceAt(state.doc, made)) return;
+  const tr = state.tr.delete(made, made + 1).setMeta(key, null);
+  view.dispatch(tr.setMeta("appendedTransaction", state.tr));
+}
+
 /**
  * A wrapper (colour, background, overlay) keeps its place while its text is retyped or deleted:
  * a deletion that empties it leaves its empty piece, text entered there goes in it, and the
@@ -281,6 +290,23 @@ export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPE
       return true;
     },
     props: {
+      // During repagination Chromium can leave the caret beside the inline
+      // placeholder without sending a selection change. End the run first,
+      // then let the browser navigate the remaining text in its own direction.
+      handleKeyDown(view, event) {
+        if (
+          (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.isComposing &&
+          !view.composing &&
+          view.editable
+        )
+          leaveEmptyWrapper(view);
+        return false;
+      },
       handleTextInput: (view, from, to, text) => enterText(view, from, to, text, names) !== "none",
       handleDOMEvents: {
         // A key is typed here before the browser edits the page, which would lose the marks.
@@ -316,13 +342,8 @@ export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPE
           composing = false;
           return false;
         },
-        // Focus leaving a wrapper the editor emptied removes its piece, in the edit's undo step.
         blur(view) {
-          const { state } = view;
-          const made = key.getState(state)?.made ?? null;
-          if (!pieceAt(state.doc, made)) return false;
-          const tr = state.tr.delete(made, made + 1).setMeta(key, null);
-          view.dispatch(tr.setMeta("appendedTransaction", state.tr));
+          leaveEmptyWrapper(view);
           return false;
         },
       },

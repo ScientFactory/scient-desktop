@@ -955,6 +955,28 @@ it("removes an empty wrapper alone in its paragraph, leaving the paragraph gaps"
   }
 });
 
+it("leaves a temporary wrapper even when the arrow produces no selection change", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const input = overlayDeck("Before \\only<2>{High} after");
+  const editor = await mount(_fixture, input);
+  await select(editor, textRange(editor, "High"));
+  await userEvent.keyboard("{Backspace}");
+  await expect.poll(() => source).toBe(overlayDeck("Before \\only<2>{} after"));
+  // A synthetic key has no native caret motion, as can happen beside the inline
+  // placeholder during repagination. The browser still owns normal navigation.
+  const arrow = new KeyboardEvent("keydown", {
+    key: "ArrowRight",
+    bubbles: true,
+    cancelable: true,
+  });
+  editor.view.dom.dispatchEvent(arrow);
+  expect(arrow.defaultPrevented).toBe(false);
+  await expect.poll(() => source).toBe(overlayDeck("Before  after"));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await expect.poll(() => source).toBe(input);
+});
+
 // Re-check R39 as written: the removal on blur is undone with the edit that emptied it.
 it("undoes an emptied wrapper's removal on blur with the deletion", async () => {
   await using _fixture = _createFixture();
