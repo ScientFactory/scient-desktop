@@ -150,6 +150,13 @@ Under **Voice & Transcription → Narration**, choose the engine for **Generate 
 - **OpenAI Realtime**, **xAI Voice**, and **OpenRouter (Voxtral Mini TTS)** use the corresponding API key configured under **Cloud engines** in this environment. The selected provider receives the script and supports two distinct host voices.
 - **Off** disables audio generation. Saved podcasts remain playable.
 
+Chatterbox, Supertonic and KittenTTS use Python 3.11 or 3.12. On Mac they
+require Apple silicon. Chatterbox requires macOS 13 or later, and Supertonic
+and KittenTTS require macOS 14 or later.
+On Windows ARM64, Supertonic requires Python 3.12.
+An **Unavailable** label means the runtime has no compatible download for
+this computer.
+
 Choose **Language** when creating an episode. Phonon, Kokoro, KittenTTS, the Grok sign-in, and the configured Voxtral voices narrate in English. Chatterbox, Pocket TTS, and OpenAI Realtime support Hebrew. ChatGPT sign-in is available for dictation.
 
 ## Cloud speech engines

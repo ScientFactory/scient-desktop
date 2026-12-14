@@ -6,6 +6,7 @@ import {
   followPodcastJob,
   isPodcastFileMovePending,
   lookUpPodcastEpisode,
+  pendingPodcastAudio,
   podcastEpisode,
   receivePodcastJobEvent,
   retainPodcastEpisode,
@@ -220,4 +221,51 @@ it("plays the MP3 whose name differs from the script's only in case", async () =
   using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
   await lookUpPodcastEpisode(episode, client);
   expect(episode.store.getState().path).toBe("Podcasts/Soil Moisture__12345678.MP3");
+});
+
+it("retains a failed desktop upload across navigation and retries the same bytes without narration", async () => {
+  let disconnect = true;
+  const audio = new Uint8Array(300_000).fill(42);
+  const chunks: Uint8Array[] = [];
+  const { client, key, episode, environmentId } = setup("upload", async (input) => {
+    if (input.action === "status") return null;
+    if (input.action === "upload-local") {
+      if (disconnect && input.offset > 0) throw new Error("Disconnected");
+      if (!input.offset) chunks.length = 0;
+      chunks.push(input.chunk);
+      return null;
+    }
+    if (input.action !== "publish-upload") throw new Error("Unexpected narration");
+    return { ...job("ready", 1), audioPath: "Podcasts/test.mp3" };
+  });
+  const release = retainPodcastEpisode(key, episode);
+  await sendPodcastJob(
+    key,
+    episode,
+    client,
+    {
+      ...start,
+      action: "publish-local",
+      audio,
+      narrator: {
+        provider: "desktop",
+        engineId: "chatterbox",
+        language: "en",
+        voices: ["one"],
+        dual: false,
+      },
+    },
+    "",
+  );
+  release();
+  disconnect = false;
+  const reopened = podcastEpisode(environmentId, { projectId, stem }).episode;
+  expect(pendingPodcastAudio(reopened.store.getState(), "Edited script")).toBeUndefined();
+  const pending = pendingPodcastAudio(reopened.store.getState(), start.transcript);
+  expect(pending?.audio).toBe(audio);
+  await sendPodcastJob(key, reopened, client, pending!, "");
+  expect(chunks.length).toBeGreaterThan(1);
+  expect(Buffer.concat(chunks).equals(audio)).toBe(true);
+  expect(reopened.store.getState().pendingAudio).toBeUndefined();
+  expect(reopened.store.getState().path).toBe("Podcasts/test.mp3");
 });
