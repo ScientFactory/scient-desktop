@@ -113,8 +113,8 @@ export function latexCounterStepAttributes(value: unknown): Record<string, strin
 }
 
 const LIST_PRESENTATION: Readonly<Record<string, readonly string[]>> = {
-  orderedList: ["latexExamList", "latexListNumbers"],
-  bulletList: ["latexExamList", "latexListNumbers"],
+  orderedList: ["latexExamList", "latexListNumbers", "latexListLeadPieces"],
+  bulletList: ["latexExamList", "latexListNumbers", "latexListLeadPieces"],
   listItem: ["latexCounterStep", "latexExamItem", "latexExamHere", "latexItemNumbers"],
 };
 

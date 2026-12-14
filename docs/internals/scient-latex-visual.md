@@ -177,7 +177,10 @@ xifthen (`\ifthenelse`, `\ifdef`, `\ifbool`, …; the list is `ARGUMENT_TESTS`)
 followed by a brace group: it reads its branches as arguments and no `\fi` closes
 it. One the project's own text (every file it has) declares with `\newif`, defines
 or lets is a condition again; a local package doing so leaves a `\newif` or
-`\let` of the name in the setup, so readers of the setup see it. The exam
+`\let` of the name in the setup, so readers of the setup see it. A conditional
+closed within a paragraph is one locked source piece in it, so the text around it
+edits; one before a list's first item keeps its bytes, is drawn as its source
+above the items, and withholds the list's numbers. The exam
 settings scan and the list reader take the document's own text (setup preamble
 and body) from one source built once per projection. The exam scan follows a
 `\newif` flag's value in source order: false from its declaration, then each plain

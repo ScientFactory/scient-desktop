@@ -1407,8 +1407,15 @@ describe("include resolution as TeX reads it", () => {
     );
     expect(assembled.spans.map((span) => span.path)).not.toContain("grouped.tex");
     const projection = projectLatexVisualDocument(assembled.source);
-    const raw = projection.blocks.filter((block) => block.node.type === "latexRawBlock");
-    expect(raw.some((block) => block.source.includes("\\input{answers}"))).toBe(true);
+    // The conditional, include and all, is one locked piece in place.
+    const locked = projection.blocks.flatMap((block) =>
+      block.node.type === "latexRawBlock"
+        ? [String(block.node.attrs?.raw)]
+        : (block.node.content ?? []).flatMap((child) =>
+            child.attrs?.name === "source" ? [String(child.attrs.raw)] : [],
+          ),
+    );
+    expect(locked).toContain("\\ifanswers\n\\input{answers}\n\\fi");
     expect(projection.blocks.some((block) => block.source === "First.")).toBe(true);
     expect(projection.blocks.some((block) => block.source === "Last.")).toBe(true);
   });

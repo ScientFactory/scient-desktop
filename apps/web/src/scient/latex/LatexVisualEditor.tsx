@@ -705,12 +705,26 @@ const LatexSourceAttributes = Extension.create({
               };
             },
           },
+          // A conditional before the first item, drawn as its own source above the items.
+          latexListLeadPieces: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              Array.isArray(attributes.latexListLeadPieces)
+                ? { "data-latex-list-lead-source": attributes.latexListLeadPieces.join("\n") }
+                : {},
+          },
           // Setup before the first item runs after the options: its spacing wins. Its counter
           // commands number the first item (`latexCounterStep`).
           latexListLead: {
             default: null,
             renderHTML: (attributes: Record<string, unknown>) => {
-              const lead = latexListLead(String(attributes.latexListLead ?? ""));
+              const pieces = (attributes.latexListLeadPieces as string[] | null) ?? [];
+              const lead = latexListLead(
+                pieces.reduce(
+                  (rest, piece) => rest.replace(piece, ""),
+                  String(attributes.latexListLead ?? ""),
+                ),
+              );
               if (!lead) return {};
               return {
                 style: Object.entries(lead.layout)

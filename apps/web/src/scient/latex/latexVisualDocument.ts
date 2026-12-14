@@ -133,6 +133,7 @@ import {
   type LatexFieldReading,
 } from "./latexFieldPieces";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import { latexConditionalEnd, latexLeadConditionals } from "./latexConditionalSpans";
 import { latexExamBodySettings } from "./latexExamBody";
 import { latexMarkedItemTextMoved } from "./latexMarkedItemText";
 import {
@@ -2028,6 +2029,24 @@ function sourcePieceAt(
   return { end, node: sourcePieceNode(raw, call[0], args, marks) };
 }
 
+/** A conditional's whole `\if…\fi` span, kept as one exact source piece: which branch runs
+ * is not drawn. */
+function conditionalPieceAt(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup | undefined,
+  marks: readonly string[],
+): InlinePiece | null {
+  const call = LATEX_CONTROL_WORD.exec(source.slice(at));
+  const own = setup ? ownText(setup, source) : (documentOwnText ?? (() => source));
+  if (!call || !latexOpensConditional(call[1]!, source.slice(at + call[0].length), own))
+    return null;
+  const end = latexConditionalEnd(source, at, own);
+  return end === null
+    ? null
+    : { end, node: sourcePieceNode(source.slice(at, end), call[0], "", marks) };
+}
+
 function parseInline(
   source: string,
   marks: readonly string[] = [],
@@ -2086,6 +2105,7 @@ function parseInline(
         end: piece.end,
         node: sourcePieceNode(source.slice(at, piece.end), "", "", currentMarks),
       };
+    if (!piece) piece = conditionalPieceAt(source, at, setup, currentMarks);
     if (!piece && setup) {
       const call = LATEX_CONTROL_WORD.exec(source.slice(at));
       const macro =
@@ -2306,9 +2326,11 @@ function parseList(
     }
   }
   if (matches.length === 0) return null;
-  // Setup before the first item (spacing, the counter) keeps its bytes and is drawn.
+  // Setup before the first item (spacing, the counter) keeps its bytes and is drawn; a
+  // conditional there keeps its bytes too, drawn as its source.
   const lead = body.slice(0, matches[0]!.index);
-  if (!latexListLead(lead)) return null;
+  const leadParts = latexLeadConditionals(lead, own);
+  if (!leadParts || !latexListLead(leadParts.rest)) return null;
   // Counter commands before an item or in one number the items after them.
   const counter = exam
     ? latexExamListCounter(exam.kind)
@@ -2316,7 +2338,9 @@ function parseList(
       ? { name: latexEnumerateCounter() ?? "", css: "list-item" }
       : null;
   const leading =
-    hidden[0]! < matches[0]!.index || (counter && callsStatefulOwnCommand(lead, setup))
+    hidden[0]! < matches[0]!.index ||
+    leadParts.pieces.length > 0 ||
+    (counter && callsStatefulOwnCommand(lead, setup))
       ? "unknown"
       : counter?.name
         ? latexCounterChange(lead, counter.name)
@@ -2410,6 +2434,7 @@ function parseList(
       ...(options.start !== 1 ? { start: options.start } : {}),
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
       ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
+      ...(leadParts.pieces.length ? { latexListLeadPieces: leadParts.pieces } : {}),
       // A counter value Visual cannot read leaves the list's numbers out, and so does resuming a
       // list Visual does not read here: its start is not proved.
       ...(!leadKnown
@@ -10518,6 +10543,7 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
           // Numbers derived from counter commands are presentation, read again from the source.
           key === "latexCounterStep" ||
           key === "latexListNumbers" ||
+          key === "latexListLeadPieces" ||
           (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
           (node.type === "latexInlineCommand" && key === "raw") ||
           (node.type === "latexScientific" && (key === "raw" || key === "titleSource")) ||

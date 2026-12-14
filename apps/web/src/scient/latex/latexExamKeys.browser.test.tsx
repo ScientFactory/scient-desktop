@@ -562,6 +562,40 @@ it("counts no question inside a conditional and withholds the numbers after it",
   expect(editor.view.dom.querySelectorAll("li")).toHaveLength(2);
 });
 
+it("locks only a conditional before the first question; the questions edit", async () => {
+  await using stack = new AsyncDisposableStack();
+  const conditional = "\\ifprintanswers\n\\question Hidden\n\\fi";
+  const editor = await mount(stack, exam(`${conditional}\n\\question Alpha\n\\question Beta`));
+  const list = editor.view.dom.querySelector("ol")!;
+  // Its own source, line breaks as CSS escapes them.
+  expect(getComputedStyle(list, "::before").content).toBe(
+    JSON.stringify(conditional).replaceAll("\\n", "\\a "),
+  );
+  // What the conditional counts is not proved: no numbers from it on.
+  expect((await drawn(editor, "Alpha")).marker).toBe('""');
+  expect((await drawn(editor, "Beta")).marker).toBe('""');
+  select(editor, position(editor, "Beta"));
+  await userEvent.keyboard("!");
+  await vi.waitFor(() =>
+    expect(latest).toBe(exam(`${conditional}\n\\question Alpha\n\\question Beta!`)),
+  );
+});
+
+it("locks only a conditional inside a question; its text edits", async () => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    exam("\\question Alpha\n\\ifprintanswers Yes.\\fi\n\\question Gamma"),
+  );
+  expect(editor.view.dom.querySelectorAll("li .scient-latex-source-piece")).toHaveLength(1);
+  expect((await drawn(editor, "Gamma")).marker).toBe(DECIMAL);
+  select(editor, position(editor, "Alpha"));
+  await userEvent.keyboard("!");
+  await vi.waitFor(() =>
+    expect(latest).toBe(exam("\\question Alpha!\n\\ifprintanswers Yes.\\fi\n\\question Gamma")),
+  );
+});
+
 it("withholds the numbers after a call to a command that may step the counter", async () => {
   await using stack = new AsyncDisposableStack();
   const editor = await mount(
