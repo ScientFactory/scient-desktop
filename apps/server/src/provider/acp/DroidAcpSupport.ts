@@ -754,6 +754,7 @@ const isRejectedModel = Schema.is(
  */
 export const discoverDroidModels = Effect.fn("DroidAcpSupport.discoverDroidModels")(function* (
   runtime: DroidModelEffortRuntime,
+  onRefusal?: (slug: string) => void,
 ): Effect.fn.Return<ReadonlyArray<DroidDiscoveredModel>, EffectAcpErrors.AcpError> {
   const configOptions = yield* runtime.getConfigOptions;
   const initialModels = buildDroidModelsFromConfigOptions(configOptions);
@@ -789,13 +790,18 @@ export const discoverDroidModels = Effect.fn("DroidAcpSupport.discoverDroidModel
         (error) =>
           isAcpRequestError(error) &&
           error.code === -32602 &&
-          error.errorMessage === "Invalid params: Requires explicit organization opt-in" &&
+          /^(?:Invalid params:\s*)?Requires explicit organization opt-in\b/iu.test(
+            error.errorMessage,
+          ) &&
           isRejectedModel(error.data) &&
           error.data.value === model.slug,
         () => Effect.succeed(false),
       ),
     );
-    if (!selected) return undefined;
+    if (!selected) {
+      onRefusal?.(model.slug);
+      return undefined;
+    }
     // A level Droid will not run at all is the thread's error to report.
     const replacedDefault =
       runtime.getReasoningMetadata?.(model.slug) == null
