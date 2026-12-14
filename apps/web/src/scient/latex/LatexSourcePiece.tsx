@@ -64,6 +64,8 @@ export function LatexSourcePieceView({
   const gt = useGT();
   const pieces = useContext(LatexSourcePieceContext);
   const raw = String(node.attrs.raw ?? "");
+  // An empty wrapper writes nothing itself: it shows its wrapper's source.
+  const shown = raw || String(node.attrs.argument ?? "");
   const chip = useRef<HTMLSpanElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const selectedOnPress = useRef(false);
@@ -127,7 +129,7 @@ export function LatexSourcePieceView({
         ref={chip}
         data-source-piece-chip=""
         role="button"
-        aria-label={gt`LaTeX source ${raw}`}
+        aria-label={gt`LaTeX source ${shown}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         data-dirty={dirty || undefined}
@@ -139,7 +141,7 @@ export function LatexSourcePieceView({
           if (selectedOnPress.current) openSource();
         }}
       >
-        {raw.trim()}
+        {shown.trim()}
       </span>
       <LatexObjectToolbar
         editor={editor}

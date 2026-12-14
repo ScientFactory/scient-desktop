@@ -6561,6 +6561,7 @@ const LatexColor = Mark.create({
 const LATEX_WRAPPER_MARKS = ["latexColor", "latexBackground", LatexBeamerMark.name];
 const LatexWrapperTyping = Extension.create({
   name: "latexWrapperTyping",
+  priority: 1001,
   addProseMirrorPlugins: () => [latexWrapperTypingPlugin(LATEX_WRAPPER_MARKS)],
 });
 

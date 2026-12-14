@@ -30,6 +30,8 @@ export function isLatexSlideLayout(kind: unknown): boolean {
 
 /** The inline atom name for locked overlay commands (`\pause`, `\onslide<2->`, `\alt`). */
 export const LATEX_BEAMER_ATOM = "beamer-overlay";
+/** An inline atom holding exact source Visual shows but never writes into. */
+export const LATEX_SOURCE_PIECE = "source";
 /** The inline mark for `\alert`, `\structure` and overlay wrappers such as `\only<2>{…}`. */
 export const LATEX_BEAMER_MARK = "latexBeamer";
 
@@ -1420,12 +1422,13 @@ function outsideWrappers(nodes: readonly JSONContent[]): string {
   const strip = (list: readonly JSONContent[]): unknown[] => {
     const parts: unknown[] = [];
     for (const node of list) {
-      const part =
-        node.type === "text"
-          ? node.marks?.some((mark) => mark.type === LATEX_BEAMER_MARK)
-            ? ""
-            : (node.text ?? "")
+      // What stands in an overlay wrapper, its empty piece too, is the wrapper's own.
+      const part = node.marks?.some((mark) => mark.type === LATEX_BEAMER_MARK)
+        ? ""
+        : node.type === "text"
+          ? (node.text ?? "")
           : [node.type, setAttrs(node.attrs), strip(node.content ?? [])];
+      if (part === "") continue;
       if (typeof part === "string" && typeof parts.at(-1) === "string")
         parts[parts.length - 1] += part;
       else parts.push(part);
@@ -1689,8 +1692,7 @@ const wrapperKind = (type: string, attrs: object) => {
 export function latexInlineWrapper(source: string, at: number, runs: LatexWrapperRuns) {
   const wrapper = latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at);
   if (!wrapper) return null;
-  // An empty wrapper shows no text, so no mark there counts it.
-  if (!wrapper.body.value) return wrapper;
+  // An empty wrapper counts too: it stands in the text as its empty piece.
   const kind = wrapperKind(latexInlineWrapperMark(wrapper.attrs), wrapper.attrs);
   const run = runs.get(kind) ?? 0;
   runs.set(kind, run + 1);
@@ -1698,6 +1700,48 @@ export function latexInlineWrapper(source: string, at: number, runs: LatexWrappe
 }
 
 type WrapperMark = NonNullable<JSONContent["marks"]>[number];
+
+/**
+ * A wrapper with no text: a locked piece that writes nothing itself and carries the wrapper's
+ * marks, so it keeps the wrapper's place, and shows the wrapper's source.
+ */
+export function latexEmptyWrapperNode(marks: readonly WrapperMark[]): JSONContent {
+  let shown = "";
+  for (const mark of marks.toReversed())
+    if (WRAPPER_MARKS.has(mark.type)) shown = latexInlineWrapperSource(mark, shown) ?? shown;
+  return {
+    type: "latexInlineCommand",
+    attrs: { name: LATEX_SOURCE_PIECE, argument: shown, linkText: "", raw: "" },
+    marks: [...marks],
+  };
+}
+
+/** Whether `node` is a wrapper's empty piece. */
+export const isLatexEmptyWrapper = (node: {
+  readonly type?: string | { readonly name: string } | undefined;
+  readonly attrs?: Record<string, unknown> | null | undefined;
+  readonly marks?: readonly { readonly type: string | { readonly name: string } }[] | undefined;
+}) =>
+  (typeof node.type === "string" ? node.type : node.type?.name) === "latexInlineCommand" &&
+  node.attrs?.name === LATEX_SOURCE_PIECE &&
+  node.attrs.raw === "" &&
+  (node.marks ?? []).some((mark) =>
+    WRAPPER_MARKS.has(typeof mark.type === "string" ? mark.type : mark.type.name),
+  );
+
+/** `node` without its wrappers' numbers: equal wrappers are matched by their place. */
+export function latexWithoutWrapperRuns(node: JSONContent): JSONContent {
+  if (!node.marks?.some((mark) => WRAPPER_MARKS.has(mark.type) && mark.attrs?.run !== undefined))
+    return node;
+  return {
+    ...node,
+    marks: node.marks.map((mark) => {
+      if (!WRAPPER_MARKS.has(mark.type) || mark.attrs?.run === undefined) return mark;
+      const { run: _run, ...attrs } = mark.attrs;
+      return { ...mark, attrs };
+    }),
+  };
+}
 const WRAPPER_MARKS = new Set(["latexColor", "latexBackground", LATEX_BEAMER_MARK]);
 const sameWrapper = (a: WrapperMark, b: WrapperMark) =>
   a.type === b.type &&

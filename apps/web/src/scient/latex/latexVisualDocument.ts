@@ -156,6 +156,10 @@ import {
   latexBeamerLocks,
   latexBeamerLocksRetained,
   latexEmptyWrapperLocks,
+  isLatexEmptyWrapper,
+  latexEmptyWrapperNode,
+  latexWithoutWrapperRuns,
+  LATEX_SOURCE_PIECE,
   latexBeamerSetup,
   latexInlineWrapper,
   latexWrapperRuns,
@@ -995,8 +999,7 @@ export function isSupportedLatexInlineCommand(name: string): boolean {
   );
 }
 
-/** An inline atom holding exact source Visual shows but never writes into. */
-export const LATEX_SOURCE_PIECE = "source";
+export { LATEX_SOURCE_PIECE };
 /** An inline code atom's `linkText` when TeX may be active in it: shown, never edited. */
 export const LATEX_LOCKED_LITERAL = "locked";
 
@@ -2030,6 +2033,16 @@ function parseInline(
     const colored: ReturnType<typeof latexInlineWrapper> = own
       ? null
       : latexInlineWrapper(source, at, runs);
+    if (colored && !colored.body.value) {
+      nodes.push(
+        latexEmptyWrapperNode([
+          { type: latexInlineWrapperMark(colored.attrs), attrs: colored.attrs },
+          ...currentMarks.map(latexMarkNode),
+        ]),
+      );
+      at = colored.body.end;
+      continue;
+    }
     if (colored) {
       const content = parseInline(colored.body.value, currentMarks, scoped, setup, runs);
       if (!content) return null;
@@ -11269,6 +11282,25 @@ function inlineSourceUnits(
   let currentWrappers = wrappers;
   for (let at = 0; at < source.length;) {
     const color = latexInlineWrapper(source, at, runs);
+    if (color && !color.body.value) {
+      // An empty wrapper's piece stands where its text would go.
+      const type = latexInlineWrapperMark(color.attrs);
+      const node = latexEmptyWrapperNode([
+        { type, attrs: color.attrs },
+        ...currentMarks.map(latexMarkNode),
+      ]);
+      const place = offset + color.body.from;
+      units.push({
+        key: latexVisualNodeSignature(node),
+        node,
+        from: place,
+        to: place,
+        marks: [type, ...currentMarks],
+        wrappers: [...currentWrappers, source.slice(at, color.body.from)],
+      });
+      at = color.body.end;
+      continue;
+    }
     if (color) {
       const type = latexInlineWrapperMark(color.attrs);
       const children = inlineSourceUnits(
@@ -12452,27 +12484,23 @@ function minimallyPatchedBlock(
   if (!oldUnits) return null;
   const nextUnits = inlineEditorUnits(next.content ?? []);
   const keys = nextUnits.map(latexVisualNodeSignature);
+  // Units are matched without their wrappers' numbers, which an added or removed equal wrapper
+  // shifts: equal wrappers are told apart by their place. What is written is checked with them.
+  const was = oldUnits.map((unit) => latexVisualNodeSignature(latexWithoutWrapperRuns(unit.node)));
+  const now = nextUnits.map((node) => latexVisualNodeSignature(latexWithoutWrapperRuns(node)));
   let prefix = 0;
-  while (prefix < oldUnits.length && prefix < keys.length && oldUnits[prefix]!.key === keys[prefix])
-    prefix++;
+  while (prefix < oldUnits.length && prefix < keys.length && was[prefix] === now[prefix]) prefix++;
   let suffix = 0;
   while (
     suffix < oldUnits.length - prefix &&
     suffix < keys.length - prefix &&
-    oldUnits.at(-1 - suffix)!.key === keys.at(-1 - suffix)
+    was.at(-1 - suffix) === now.at(-1 - suffix)
   )
     suffix++;
   // The editor's own ranges: every unit it did not change keeps its source.
   const base = latexVisualNodeSignature({ content: block.node.content ?? [] });
   const edit = latexProseEdit(next);
-  const kept =
-    edit?.base === base
-      ? latexKeptPairs(
-          edit.same,
-          oldUnits.map((unit) => unit.key),
-          keys,
-        )
-      : null;
+  const kept = edit?.base === base ? latexKeptPairs(edit.same, was, now) : null;
   const stretch = kept && latexKeptStretch(kept, oldUnits.length, keys.length);
   let stretches: { unit: InlineSourceUnit; index: number; position: number }[] | null = null;
   // One changed stretch: the units before it and after it, as in the editor.
@@ -12484,11 +12512,9 @@ function minimallyPatchedBlock(
     // the longest common start or before the longest common end, it must give the same bytes.
     const shorter = Math.min(oldUnits.length, keys.length);
     let endSuffix = 0;
-    while (endSuffix < shorter && oldUnits.at(-1 - endSuffix)!.key === keys.at(-1 - endSuffix))
-      endSuffix++;
+    while (endSuffix < shorter && was.at(-1 - endSuffix) === now.at(-1 - endSuffix)) endSuffix++;
     let endPrefix = 0;
-    while (endPrefix < shorter - endSuffix && oldUnits[endPrefix]!.key === keys[endPrefix])
-      endPrefix++;
+    while (endPrefix < shorter - endSuffix && was[endPrefix] === now[endPrefix]) endPrefix++;
     const unchanged = prefix === oldUnits.length && prefix === keys.length;
     if (!unchanged && (endPrefix !== prefix || endSuffix !== suffix)) {
       const placed = (head: number, tail: number) =>
@@ -12551,7 +12577,7 @@ function minimallyPatchedBlock(
       );
       const value =
         original.length === desired.length &&
-        original.every((unit, index) => unit.key === latexVisualNodeSignature(desired[index]!))
+        original.every((_, index) => was[originalAt + index] === now[desiredAt + index])
           ? segment
           : minimallyPatchedBlock(
               {
@@ -12581,8 +12607,8 @@ function minimallyPatchedBlock(
   // Several edits published together: the units between them that did not change keep
   // their source. Matching from the start and from the end must agree.
   const common = (fromEnd: boolean) => {
-    const old = oldUnits.slice(prefix, oldEnd).map((unit) => unit.key);
-    const desired = keys.slice(prefix, keys.length - suffix);
+    const old = was.slice(prefix, oldEnd);
+    const desired = now.slice(prefix, keys.length - suffix);
     if (!old.length || !desired.length || old.length * desired.length > 250_000) return [];
     const a = fromEnd ? [...old].reverse() : old;
     const b = fromEnd ? [...desired].reverse() : desired;
@@ -12627,16 +12653,16 @@ function minimallyPatchedBlock(
       .some((unit) => unit.node.type !== "text" && !unit.marks.length && !unit.wrappers.length)
   ) {
     const positions = new Map<string, number>();
-    keys.forEach((key, index) => positions.set(key, positions.has(key) ? -1 : index));
+    now.forEach((key, index) => positions.set(key, positions.has(key) ? -1 : index));
     const counts = new Map<string, number>();
-    for (const unit of oldUnits) counts.set(unit.key, (counts.get(unit.key) ?? 0) + 1);
+    was.forEach((key) => counts.set(key, (counts.get(key) ?? 0) + 1));
     const anchors = oldUnits.flatMap((unit, index) => {
-      const position = positions.get(unit.key) ?? -1;
+      const position = positions.get(was[index]!) ?? -1;
       return index >= prefix &&
         index < oldEnd &&
         position >= prefix &&
         position < keys.length - suffix &&
-        counts.get(unit.key) === 1 &&
+        counts.get(was[index]!) === 1 &&
         unit.node.type !== "text" &&
         !unit.marks.length &&
         !unit.wrappers.length
@@ -13251,15 +13277,17 @@ interface LatexLockedSpan {
   readonly atom?: boolean;
 }
 
-/** An algorithm's keywords go with their step; its own mapper keeps their source. */
-const guardedAtom = (node: JSONContent) => isLatexLockedAtom(node) && !algorithmAtom(node);
+/** An algorithm's keywords go with their step; its own mapper keeps their source. An empty
+ * wrapper's bytes are its marks', written like any wrapper's. */
+const guardedAtom = (node: JSONContent) =>
+  isLatexLockedAtom(node) && !algorithmAtom(node) && !isLatexEmptyWrapper(node);
 
 /** Whether only an explicit source edit may change this atom's bytes. */
 export function isLatexGuardedAtom(node: {
   type?: string | { name: string } | undefined;
   attrs?: Record<string, unknown> | null | undefined;
 }): boolean {
-  return isLatexLockedAtom(node) && !algorithmAtom(node as JSONContent);
+  return guardedAtom(node as JSONContent);
 }
 
 /** Locked atoms in document order. */

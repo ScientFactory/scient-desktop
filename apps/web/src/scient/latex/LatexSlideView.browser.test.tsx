@@ -16,6 +16,8 @@ import "./scient-latex.css";
 import { userEvent } from "vitest/browser";
 
 let source = "";
+// Accepted saves: a test can wait for the save of each key before the next.
+let saves = 0;
 // Each mount gets its own draft: a refused edit keeps a recovery copy of the writing.
 let mounts = 0;
 let draftKey = "beamer-slides-review";
@@ -50,6 +52,7 @@ async function mount(_fixture: _Fixture, input: string) {
         onEdit={(request) => {
           const result = owner.edit(request);
           if (result.accepted) {
+            saves++;
             source = result.snapshot.source;
             setText(source);
           }
@@ -461,18 +464,144 @@ it("keeps both wrappers when what stands between them is deleted", async () => {
   }
 });
 
+/** A step of keys: one burst, or with each key's save written before the next key. */
+type Speed = "burst" | "saves";
+const SAVE = "save";
+
+/** Presses `steps`; `SAVE` waits for the last change's save, at either speed. */
+async function pressKeys(editor: Editor, steps: readonly string[], speed: Speed) {
+  let burst = "";
+  const settle = async () => {
+    if (!burst) return;
+    const before = editor.state.doc;
+    const count = saves;
+    await userEvent.keyboard(burst);
+    burst = "";
+    if (!editor.state.doc.eq(before))
+      await expect.poll(() => saves, { timeout: 5000 }).toBeGreaterThan(count);
+  };
+  for (const step of steps) {
+    if (step !== SAVE) burst += step;
+    if (step === SAVE || speed === "saves") await settle();
+  }
+  if (burst) await userEvent.keyboard(burst);
+}
+
 // Re-check R17 as written, and the rule: typing that replaced a wrapper's text stays in it,
-// emptied by the same typing too, until the caret moves.
-it("keeps typing in a wrapper whose replacement text was deleted again", async () => {
-  for (const wrapper of ["\\colorbox{red}", "\\textcolor{red}", "\\only<2>", "\\alert"]) {
+// emptied by the same typing too, until the caret moves, at any typing speed.
+it.each(["burst", "saves"] as const)(
+  "keeps typing in a wrapper whose replacement text was deleted again (%s)",
+  async (speed) => {
+    for (const wrapper of ["\\colorbox{red}", "\\textcolor{red}", "\\only<2>", "\\alert"]) {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      const input = overlayDeck(`A ${wrapper}{AX} tail`);
+      const editor = await mount(_fixture, input);
+      const word = textRange(editor, "AX");
+      await select(editor, { from: word.from, to: word.from + 2 });
+      await pressKeys(editor, ["W", "{Backspace}", "Z"], speed);
+      await expect.poll(() => source, { message: wrapper }).toBe(input.replace("{AX}", "{Z}"));
+    }
+  },
+);
+
+// Re-check R25, R27 and R28: a wrapper is a place, and stays one while it is empty.
+const TABLE_WRAPPERS = [
+  "\\colorbox{red}",
+  "\\textcolor{red}",
+  "\\only<+->",
+  "\\uncover<+->",
+  "\\alert",
+];
+const TABLE_PLACES = {
+  inline: (wrapper: string) => `A ${wrapper}{AX} tail`,
+  first: (wrapper: string) => `A ${wrapper}{AX}${wrapper}{YB} tail`,
+  second: (wrapper: string) => `A ${wrapper}{YB}${wrapper}{AX} tail`,
+  alone: (wrapper: string) => `First\n\n${wrapper}{AX}\n\nLast`,
+};
+/** Each action: what it selects around `AX`, its keys, and the target's saved replacement. */
+const TABLE_ACTIONS = {
+  "type over all": { from: 0, to: 2, keys: ["Z"], saved: (w: string) => `${w}{Z}` },
+  "Backspace then type": {
+    from: 0,
+    to: 2,
+    keys: ["{Backspace}", "Z"],
+    saved: (w: string) => `${w}{Z}`,
+  },
+  "Backspace, pause, type": {
+    from: 0,
+    to: 2,
+    keys: ["{Backspace}", SAVE, "Z"],
+    saved: (w: string) => `${w}{Z}`,
+  },
+  "Backspace then move away": {
+    from: 0,
+    to: 2,
+    keys: ["{Backspace}", "{ArrowRight}"],
+    // Alone in its paragraph, removing it would leave an empty paragraph: the command stays.
+    saved: (w: string, place: string) => (place === "alone" ? `${w}{}` : ""),
+  },
+} as const;
+
+it.each(
+  TABLE_WRAPPERS.flatMap((wrapper) =>
+    Object.keys(TABLE_PLACES).flatMap((place) =>
+      (["burst", "saves"] as const).map((speed) => [wrapper, place, speed] as const),
+    ),
+  ),
+)("keeps %s %s a place while it is empty (%s)", async (wrapper, place, speed) => {
+  for (const [name, action] of Object.entries(TABLE_ACTIONS)) {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    const input = overlayDeck(`A ${wrapper}{AX} tail`);
+    const input = overlayDeck(TABLE_PLACES[place as keyof typeof TABLE_PLACES](wrapper));
     const editor = await mount(_fixture, input);
     const word = textRange(editor, "AX");
-    await select(editor, { from: word.from, to: word.from + 2 });
-    await userEvent.keyboard("W{Backspace}Z");
-    await expect.poll(() => source, { message: wrapper }).toBe(input.replace("{AX}", "{Z}"));
+    await select(editor, { from: word.from + action.from, to: word.from + action.to });
+    await pressKeys(editor, action.keys, speed);
+    await expect
+      .poll(() => source, { message: name })
+      .toBe(input.replace(`${wrapper}{AX}`, action.saved(wrapper, place)));
+  }
+});
+
+// Re-check R25 and R27 as written.
+it.each(["burst", "saves"] as const)("keeps an emptied wrapper's identity (%s)", async (speed) => {
+  for (const [body, word, keys, expected] of [
+    [
+      "\\only<+->{AX}\\only<+->{YB}",
+      "AX",
+      ["W", "{Backspace}", "Z"],
+      "\\only<+->{Z}\\only<+->{YB}",
+    ],
+    ["A \\only<2>{High} B", "High", ["{Backspace}", SAVE, "N", "e", "w"], "A \\only<2>{New} B"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(body);
+    const editor = await mount(_fixture, input);
+    await select(editor, textRange(editor, word));
+    await pressKeys(editor, keys, speed);
+    await expect.poll(() => source, { message: body }).toBe(overlayDeck(expected));
+  }
+});
+
+// An empty wrapper in the source prints or counts: it opens as a locked piece showing its
+// source, writes back unchanged, and is selected and removed like every locked piece.
+it("shows an empty wrapper as a piece and removes it like one", async () => {
+  for (const wrapper of ["\\colorbox{red}{}", "\\only<+->{}"]) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A${wrapper}B`);
+    const editor = await mount(_fixture, input);
+    const chip = _fixture.host.querySelector("[data-source-piece-chip]");
+    expect(chip?.textContent, wrapper).toContain(wrapper);
+    const piece = textRange(editor, "A\uFFFCB");
+    await select(editor, piece.to - 1);
+    await userEvent.keyboard("{Backspace}");
+    expect(editor.state.selection.toJSON().type, wrapper).toBe("node");
+    expect(source, wrapper).toBe(input);
+    await userEvent.keyboard("{Backspace}");
+    await expect.poll(() => source, { message: wrapper }).toBe(overlayDeck("AB"));
   }
 });
 

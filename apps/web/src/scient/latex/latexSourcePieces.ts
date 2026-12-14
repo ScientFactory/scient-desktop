@@ -7,6 +7,7 @@ import {
   isLatexLockedAtom,
   LATEX_SOURCE_PIECE,
 } from "./latexVisualDocument";
+import { isLatexEmptyWrapper } from "./latexBeamer";
 
 /** Sent to a selected piece's chip to open its source. */
 export const LATEX_SOURCE_PIECE_EDIT_EVENT = "scient-latex-edit-source-piece";
@@ -52,6 +53,11 @@ export const LatexSourcePieceKeys = Extension.create({
   addKeyboardShortcuts() {
     const select = (direction: -1 | 1) => () => {
       const { selection } = this.editor.state;
+      if (selection instanceof NodeSelection && isLatexEmptyWrapper(selection.node)) {
+        // An empty wrapper's bytes are its marks': removing it is an ordinary edit.
+        this.editor.view.dispatch(this.editor.state.tr.deleteSelection());
+        return true;
+      }
       if (selection instanceof NodeSelection && isLatexLockedAtom(selection.node)) {
         // Visual edits refuse to remove locked bytes: only this explicit edit may.
         explicitEdits.get(this.editor)?.(

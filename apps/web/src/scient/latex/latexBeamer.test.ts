@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   latexBeamerContents,
   latexBeamerSetup,
+  latexEmptyWrapperNode,
   latexFrameWrappers,
   latexTitlePageDeclared,
   latexWrapperRuns,
@@ -1071,6 +1072,35 @@ describe("locked overlays survive every edit", () => {
         }),
         pair,
       ).toBe(source.replace("{AX}", "{AX}Q"));
+    }
+  });
+
+  // An emptied wrapper is its empty piece: it writes the empty command, and removing it
+  // removes exactly that command.
+  it("writes an emptied wrapper as its empty command and removes it narrowly", () => {
+    for (const wrapper of ["\\only<+->", "\\alert", "\\colorbox{red}", "\\textcolor{red}"]) {
+      const source = inFrame(`A ${wrapper}{W}tail`);
+      const emptied = editSlide(source, (nodes) => {
+        const paragraph = firstParagraph(nodes).content!;
+        const at = paragraph.findIndex((node) => node.text === "W");
+        paragraph.splice(at, 1, latexEmptyWrapperNode(paragraph[at]!.marks!));
+      });
+      expect(emptied, wrapper).toBe(inFrame(`A ${wrapper}{}tail`));
+      expect(
+        save(emptied!, () => {}),
+        wrapper,
+      ).toBe(emptied);
+      const pieces = walk(project(emptied!).content).filter(
+        (node) => node.attrs?.argument === `${wrapper}{}`,
+      );
+      expect(pieces, wrapper).toHaveLength(1);
+      expect(
+        editSlide(emptied!, (nodes) => {
+          const paragraph = firstParagraph(nodes);
+          paragraph.content = paragraph.content!.filter((node) => node.type === "text");
+        }),
+        wrapper,
+      ).toBe(inFrame(`A tail`));
     }
   });
 
