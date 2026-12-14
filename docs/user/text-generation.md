@@ -3,7 +3,7 @@
 Scient writes some text for you: thread titles, commit messages, pull request titles and
 descriptions, branch names, and voice transcript cleanup. Pick the model for this in
 **Settings → Threads → Text generation model**. **Settings → Source Control & Issues** and
-**Settings → Voice** can each pick a different one.
+**Settings → Voice & Transcription** on desktop can each pick a different one.
 
 By default, a coding agent such as Codex or Claude writes this text, starting a session for each
 request. A **text generator** — a model API that only writes text — is usually faster and cheaper.

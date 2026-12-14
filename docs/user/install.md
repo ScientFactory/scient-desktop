@@ -24,6 +24,8 @@ or **Android**, then scan the QR code with your phone or tablet. You can also op
 If you see **Use Scient on your phone** on the Welcome page, choose **Set up**
 for the download code and instructions for connecting to this computer.
 
+After setup, [choose which notifications you receive](mobile-notifications.md).
+
 ## First launch
 
 ### macOS

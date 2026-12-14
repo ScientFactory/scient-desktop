@@ -49,7 +49,7 @@ Jump to latest in the context menu returns to the current output.
 While a terminal is focused, use `Cmd+Shift+]` for the next terminal and `Cmd+Shift+[` for
 the previous one on macOS. On Windows and Linux, use `Ctrl+Alt+]` and `Ctrl+Alt+[`. Cycling
 wraps through tabs and split panes in the focused drawer or right panel. Rebind these
-shortcuts in Settings > Keybindings.
+shortcuts in **Settings → Shortcuts**.
 
 On iPhone and iPad, long-press the terminal to paste or to choose Select Text.
 Select Text shows the visible output, where you can copy text or tap a link.

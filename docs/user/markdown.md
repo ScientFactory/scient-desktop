@@ -201,7 +201,7 @@ supported renderer syntax rather than compiling an entire LaTeX project. See
 
 Code blocks have an embedded source editor. Their headers offer **Copy code**
 and **Wrap lines**; copying omits the Markdown fences. Wrapping starts from
-**Settings → Word wrap**, and a block's own control changes only that block.
+**Settings → Appearance → Word wrap**, and a block's own control changes only that block.
 Use Source to change the fence language or other exact fence syntax.
 
 Literal HTML, YAML/TOML front matter, and unsupported or ambiguous constructs
