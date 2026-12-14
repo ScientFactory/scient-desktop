@@ -810,3 +810,43 @@ it.each([
   const editor = await mount(stack, examWith(preamble, body));
   await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
 });
+
+it.each([
+  [
+    "a false flag's branch across paragraphs",
+    "\\newif\\ifblank\n",
+    "\\ifblank{}\n\n\\printanswers\n\n\\fi",
+    "400",
+  ],
+  [
+    "a false \\ifdraft across paragraphs",
+    "\\newif\\ifdraft\n",
+    "\\ifdraft\n\n\\printanswers\n\n\\fi",
+    "400",
+  ],
+  [
+    "a true flag's branch across paragraphs",
+    "\\newif\\ifkey\n\\keytrue\n",
+    "\\ifkey\n\n\\printanswers\n\n\\fi",
+    "700",
+  ],
+  [
+    "a flag declared in the same paragraph",
+    "",
+    "\\newif\\ifblank\\blanktrue\\ifblank{}\\printanswers\\fi",
+    "400",
+  ],
+  [
+    "a flag declared in an earlier paragraph",
+    "",
+    "\\newif\\ifkey\\keytrue\n\n\\ifkey\\printanswers\\fi",
+    "700",
+  ],
+])("reads %s before an answer", async (_case, preamble, before, weight) => {
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(
+    stack,
+    `\\documentclass{exam}\n${preamble}\\begin{document}\n${before}\n\n\\begin{questions}\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}\n\\end{document}\n`,
+  );
+  await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
+});

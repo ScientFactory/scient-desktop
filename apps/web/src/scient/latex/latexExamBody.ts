@@ -31,8 +31,8 @@ function shown(
   kind: LatexExamListKind,
   at: LatexExamSettings,
 ): { labels: LatexExamListPresentation; answers: boolean | null } {
-  // Inside a conditional opened earlier, what prints is not proved.
-  return (at.openConditionals ?? 0) > 0
+  // Inside a branch opened earlier that TeX may not run, what prints is not proved.
+  return (at.openBranches ?? []).some((runs) => runs !== true)
     ? { labels: { kind, style: null, prefix: "", suffix: "" }, answers: null }
     : { labels: latexExamListLabels(kind, at.labels), answers: at.answers };
 }

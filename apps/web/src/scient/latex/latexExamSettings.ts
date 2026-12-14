@@ -22,8 +22,12 @@ export interface LatexExamSettings {
   readonly globals?: string;
   /** Commands whose definitions change whether answers print. */
   readonly answerMacros: readonly string[];
-  /** Conditionals the text read so far opened and has not closed: what follows is not proved. */
-  readonly openConditionals?: number;
+  /**
+   * The branches the text read so far opened and has not closed, outermost first: null for a
+   * conditional TeX may or may not run, true or false for a known flag's branch it runs or
+   * skips. What follows one that is not true is not proved.
+   */
+  readonly openBranches?: readonly (boolean | null)[];
   /**
    * The `\newif` flags read so far and their values where the text stands: false from the
    * declaration, then what each plain `\footrue` or `\foofalse` sets; null once a change may
@@ -58,13 +62,12 @@ const DEFINITION =
 
 /**
  * Whether a position in `masked` is one TeX does not certainly run where it stands, or runs
- * only inside a group. With `openConditionals`, the text starts inside that many conditionals
- * opened before it.
+ * only inside a group.
  */
-export function latexExamNested(masked: string, openConditionals = 0): (index: number) => boolean {
+export function latexExamNested(masked: string): (index: number) => boolean {
   const { where } = nestedRanges(
     masked,
-    openConditionals,
+    [],
     {},
     latexOwnTextOf(() => masked),
   );
@@ -72,18 +75,19 @@ export function latexExamNested(masked: string, openConditionals = 0): (index: n
 }
 
 /**
- * Where each position stands, read in one pass, with the flags in force where `masked` starts;
- * how many conditionals are still open at the end, and the flags then. `own` is the document's
- * own text, which says which names are conditionals; one not proved either way may not run.
+ * Where each position stands, read in one pass, with the branches open and the flags in force
+ * where `masked` starts; the branches still open at the end, and the flags then. `own` is the
+ * document's own text: which names are conditionals, and which flags TeX has declared before
+ * this text. A test of a flag declared only here or later is not proved: it may not run.
  */
 function nestedRanges(
   masked: string,
-  openConditionals: number,
+  openBranches: readonly (boolean | null)[],
   flags: Readonly<Record<string, boolean | null>>,
   own: LatexOwnText,
 ): {
   where: (index: number) => Place;
-  open: number;
+  open: readonly (boolean | null)[];
   flags: Readonly<Record<string, boolean | null>>;
 } {
   const spans: Array<{ from: number; to: number; place: Exclude<Place, null> }> = [];
@@ -91,12 +95,13 @@ function nestedRanges(
   // Each open level: a group, a conditional TeX may or may not run, or a test of a known flag
   // (`runs`: whether TeX runs the branch read now); and where it, or its branch, opened.
   type Level = { kind: "group" | "conditional" | "flag"; from: number; runs?: boolean };
-  const levels: Level[] = Array.from({ length: openConditionals }, () => ({
-    kind: "conditional" as const,
-    from: 0,
-  }));
+  const levels: Level[] = openBranches.map((runs) =>
+    runs === null ? { kind: "conditional", from: 0 } : { kind: "flag", from: 0, runs },
+  );
   const values: Record<string, boolean | null> = { ...flags };
   const tracked = trackedFlags(own);
+  // A flag's value is used only where TeX has declared it before this text.
+  const before = declaredBefore(own);
   const close = (level: Level, to: number) => {
     if (level.kind === "group") spans.push({ from: level.from, to, place: "group" });
     else if (level.kind === "conditional")
@@ -135,7 +140,7 @@ function nestedRanges(
         );
         values[set[1]!] = everywhere(levels) && !global ? set[2] === "true" : null;
       }
-    } else if (flag !== undefined && typeof values[flag] === "boolean")
+    } else if (flag !== undefined && typeof values[flag] === "boolean" && before.has(flag))
       levels.push({ kind: "flag", from: token.index, runs: values[flag] });
     else if (latexConditionalHere(name, masked, after, own) !== false)
       levels.push({ kind: "conditional", from: token.index });
@@ -152,7 +157,9 @@ function nestedRanges(
         }
       return found;
     },
-    open: levels.filter((level) => level.kind === "conditional").length,
+    open: levels.flatMap((level) =>
+      level.kind === "group" ? [] : [level.kind === "flag" ? !!level.runs : null],
+    ),
     flags: values,
   };
 }
@@ -161,6 +168,19 @@ function nestedRanges(
  * unknown conditional. */
 function everywhere(levels: ReadonlyArray<{ kind: string }>): boolean {
   return levels.every((level) => level.kind === "flag");
+}
+
+let beforeCache: { text: string; names: ReadonlySet<string> } | null = null;
+
+/** The `\newif` flags TeX has declared before the text `own` is cut at. */
+function declaredBefore(own: LatexOwnText): ReadonlySet<string> {
+  const text = own.before();
+  if (beforeCache?.text !== text)
+    beforeCache = {
+      text,
+      names: new Set([...text.matchAll(/\\newif\s*\\if([A-Za-z@]+)/gu)].map((match) => match[1]!)),
+    };
+  return beforeCache.names;
 }
 
 let trackedCache: { text: string; names: ReadonlySet<string> } | null = null;
@@ -264,8 +284,7 @@ export function latexExamSettingsAfter(
   start: LatexExamSettings,
   own: LatexOwnText = latexOwnTextOf(() => masked),
 ): LatexExamSettings {
-  const open = start.openConditionals ?? 0;
-  const nested = nestedRanges(masked, open, start.flags ?? {}, own);
+  const nested = nestedRanges(masked, start.openBranches ?? [], start.flags ?? {}, own);
   const bodies = definitions(masked);
   const macros = new Set(start.answerMacros);
   for (const body of bodies)
@@ -304,7 +323,7 @@ export function latexExamSettingsAfter(
     labels: start.labels === null ? null : start.labels + changes.all,
     globals: (start.globals ?? "") + changes.globals,
     answerMacros: [...macros],
-    openConditionals: nested.open,
+    openBranches: nested.open,
     flags: nested.flags,
   };
 }
