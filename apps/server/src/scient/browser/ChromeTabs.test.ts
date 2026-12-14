@@ -6,8 +6,11 @@ import * as NodeEvents from "node:events";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { chromeRegistries, connectChrome, type ChromeProfile } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
+import { Effect, Fiber } from "effect";
+import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { vi } from "vite-plus/test";
 import {
+  BrowserProfileId,
   EnvironmentId,
   ThreadId,
   ProviderInstanceId,
@@ -15,7 +18,7 @@ import {
 } from "@t3tools/contracts";
 import type { Page, CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
-import { ChromeTabs, targetsChrome } from "./ChromeTabs.ts";
+import { ChromeTabs, newChromeLifetime, targetsChrome } from "./ChromeTabs.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("test"),
@@ -28,7 +31,7 @@ const scope = {
 
 const chromeId = "chrome-0123456789abcdef0123456789abcdef";
 
-function fixture() {
+function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortController) {
   const base = { title: "Same", url: "https://example.test/", active: true, windowId: 1 };
   const profiles: Array<{ port: number; profile: ChromeProfile }> = ["first", "second"].map(
     (id) => ({
@@ -63,6 +66,7 @@ function fixture() {
     async () => profiles,
     async (port, profile, target, grant, foreground, lifetime) => {
       loans.push(lifetime);
+      cancelOnConnect?.abort();
       const targetId = "targetId" in target ? target.targetId : "PAGEtest.created";
       if ("url" in target) created.push([port, profile, target.url, grant, foreground].join("/"));
       else borrowed.push([port, profile, targetId, grant, foreground].join("/"));
@@ -86,8 +90,15 @@ function fixture() {
     timeoutMs = 15000,
   ) =>
     (await tabs.invoke(
-      { scope: caller, operation, input, timeoutMs, ...(tabId ? { tabId } : {}) },
-      new AbortController().signal,
+      {
+        ...(operation === "open" && chromeLifetime ? { chromeLifetime } : {}),
+        scope: caller,
+        operation,
+        input,
+        timeoutMs,
+        ...(tabId ? { tabId } : {}),
+      },
+      cancelOnConnect?.signal ?? new AbortController().signal,
     )) as PreviewAutomationStatus;
   const choose = async () =>
     (await invoke("status", undefined, { browser: "chrome" })).tabs![3]!.tabId;
@@ -192,6 +203,34 @@ it("rejects stale, revoked, ambiguous and borrow-only listings without switching
   await expect(create()).rejects.toThrow("changed");
   expect(created).toEqual([]);
   expect(borrowed).toEqual([]);
+});
+
+it("closes only a created tab when cancelled between connecting and issuing its handle", async () => {
+  for (const created of [true, false]) {
+    const { profiles, list, create, choose, invoke, releases, loans } = fixture(
+      undefined,
+      new AbortController(),
+    );
+    Object.assign(profiles[1]!.profile, { id: chromeId, canCreate: true });
+    await list();
+    await expect(created ? create() : invoke("open", await choose())).rejects.toThrow();
+    expect(loans[0]?.signal.aborted).toBe(true);
+    expect(releases).toEqual(created ? ["close:PAGEtest.created"] : []);
+  }
+});
+
+it("drops active Chrome handles on Accounts revocation without closing the user's page", async () => {
+  for (const created of [true, false]) {
+    const lifetime = new AbortController();
+    const { profiles, list, create, choose, invoke, loans, releases } = fixture(lifetime);
+    Object.assign(profiles[1]!.profile, { id: chromeId, canCreate: true });
+    await list();
+    const { tabId } = created ? await create() : await invoke("open", await choose());
+    lifetime.abort();
+    expect(loans[0]?.signal.aborted).toBe(true);
+    await expect(invoke("status", tabId!)).rejects.toThrow("unavailable");
+    expect(releases).toEqual([]);
+  }
 });
 
 it("drops created handles on disconnect and idle expiry without closing their pages", async () => {
@@ -444,8 +483,9 @@ it("resolves configured standalone and managed Agent registries on the server on
   }
 });
 
-it("uses one dedicated relay connection per Chrome loan and only closes its created target", async () => {
+function relayFixture() {
   const server = new NodeWS.WebSocketServer({ host: "127.0.0.1", port: 0 });
+  const behavior: { failArm?: boolean; onArm?: () => void } = {};
   const commands: { method: string; params: Record<string, unknown> }[][] = [];
   const url = "https://example.test/";
   const frame = {
@@ -461,6 +501,14 @@ it("uses one dedicated relay connection per Chrome loan and only closes its crea
     socket.on("message", (data) => {
       const { id, method, params } = JSON.parse(String(data));
       calls.push({ method, params });
+      if (behavior.onArm && method === "OMP.armDownloads") {
+        behavior.onArm();
+        return;
+      }
+      if (behavior.failArm && method === "OMP.armDownloads") {
+        socket.send(JSON.stringify({ id, error: { message: "failed to arm" } }));
+        return;
+      }
       const result =
         method === "Scient.send"
           ? { value: params.method === "Page.getFrameTree" ? { frameTree: { frame } } : {} }
@@ -473,11 +521,21 @@ it("uses one dedicated relay connection per Chrome loan and only closes its crea
       socket.send(JSON.stringify({ id, result }));
     });
   });
+  const listening = new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.once("listening", resolve);
+  });
+  const close = async () => {
+    for (const socket of server.clients) socket.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+  return { server, commands, url, behavior, listening, close };
+}
+
+it("uses one dedicated relay connection per Chrome loan and only closes its created target", async () => {
+  const { server, commands, url, behavior, listening, close } = relayFixture();
   try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.once("listening", resolve);
-    });
+    await listening;
     const address = server.address();
     if (!address || typeof address !== "object") throw new Error("No relay address.");
     const profileId = chromeId,
@@ -515,8 +573,87 @@ it("uses one dedicated relay connection per Chrome loan and only closes its crea
       ],
     ]);
     expect(commands.flat().some((call) => call.params.method === "Page.bringToFront")).toBe(false);
+    behavior.failArm = true;
+    for (const target of [{ url }, { targetId: "PAGEtest.2" }]) {
+      const lifetime = new AbortController();
+      await expect(
+        connectChrome(address.port, profileId, target, grant, false, lifetime, () => {}),
+      ).rejects.toThrow("failed to arm");
+      expect(lifetime.signal.aborted).toBe(true);
+      const released = commands.at(-1)?.filter((c) => c.method === "Scient.release");
+      expect(released).toEqual(
+        "url" in target ? [{ method: "Scient.release", params: { close: true } }] : [],
+      );
+    }
+    for (const revoke of [false, true]) {
+      const lifetime = new AbortController();
+      const stop = new AbortController();
+      behavior.onArm = () => (revoke ? lifetime : stop).abort();
+      await expect(
+        connectChrome(
+          address.port,
+          profileId,
+          { url },
+          grant,
+          false,
+          lifetime,
+          () => {},
+          stop.signal,
+        ),
+      ).rejects.toThrow();
+      expect(lifetime.signal.aborted).toBe(true);
+      expect(commands.at(-1)?.filter((c) => c.method === "Scient.release")).toEqual(
+        revoke ? [] : [{ method: "Scient.release", params: { close: true } }],
+      );
+    }
   } finally {
-    for (const socket of server.clients) socket.terminate();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await close();
   }
 });
+
+it.effect("queues the close before Accounts ends an interrupted Chrome open", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { server, commands, url, behavior, listening, close } = relayFixture();
+    yield* Effect.addFinalizer(() => Effect.promise(close));
+    yield* Effect.promise(() => listening);
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new Error("No relay address.");
+    const lifetime = newChromeLifetime({ profileId: chromeId, url })!;
+    const armed = new Promise<void>((resolve) => {
+      behavior.onArm = resolve;
+    });
+    const closed = new Promise<void>((resolve) => {
+      server.once("connection", (socket) => socket.once("close", () => resolve()));
+    });
+    // Interrupt the broker's Effect.tryPromise while the connection is alive.
+    // Accounts finalizes admission without waiting for the connect promise to settle.
+    const open = Effect.tryPromise({
+      try: (signal) =>
+        connectChrome(
+          address.port,
+          chromeId,
+          { url },
+          "example",
+          false,
+          lifetime,
+          () => {},
+          signal,
+        ),
+      catch: (cause) => ({ _tag: "ChromeSetupFailure" as const, cause }),
+    });
+    const fiber = yield* service
+      .admitProfileTab(BrowserProfileId.make(chromeId), scope.threadId, open, {
+        scope: { threadId: scope.threadId, projectId: undefined, unattended: false },
+        lifetime,
+      })
+      .pipe(Effect.forkChild);
+    yield* Effect.promise(() => armed);
+    yield* Fiber.interrupt(fiber);
+    expect(lifetime.signal.aborted).toBe(true);
+    yield* Effect.promise(() => closed);
+    expect(commands.at(-1)?.filter((c) => c.method === "Scient.release")).toEqual([
+      { method: "Scient.release", params: { close: true } },
+    ]);
+  }),
+);

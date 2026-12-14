@@ -566,6 +566,7 @@ export interface AccountsServiceShape {
     profileId: BrowserProfileId,
     threadId: ThreadId,
     open: Effect.Effect<A, E, R>,
+    chrome?: { readonly scope: AccountSessionScope; readonly lifetime: AbortController },
   ) => Effect.Effect<A, E | AccountsError, R>;
   readonly undoProfileOperation: (
     operationId: string,

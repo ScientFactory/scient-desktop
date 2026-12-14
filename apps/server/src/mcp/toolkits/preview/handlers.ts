@@ -12,7 +12,11 @@ import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import * as Clock from "effect/Clock";
-import { isChromeProfileId, targetsChrome } from "../../../scient/browser/ChromeTabs.ts";
+import {
+  isChromeProfileId,
+  newChromeLifetime,
+  targetsChrome,
+} from "../../../scient/browser/ChromeTabs.ts";
 // SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -92,6 +96,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   input: unknown,
   timeoutMs?: number,
   tabId?: PreviewTabId,
+  chromeLifetime?: AbortController,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
   | import("@t3tools/contracts").PreviewAutomationError
@@ -117,6 +122,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   // SCIENT-FORK:START — Scient Accounts: recheck existing-tab profile access before every action.
   const request = (budgetMs = timeoutMs) =>
     broker.invoke<A>({
+      ...(chromeLifetime ? { chromeLifetime } : {}),
       onTargetTab: (resolvedTabId) => {
         targetTabId = resolvedTabId;
       },
@@ -189,9 +195,10 @@ const invokeTargeted = <A extends object>(
     readonly [key: string]: unknown;
   },
   timeoutMs?: number,
+  chromeLifetime?: AbortController,
 ) => {
   const { tabId, ...operationInput } = input;
-  return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
+  return invoke<A>(operation, operationInput, timeoutMs, tabId, chromeLifetime).pipe(
     Effect.map(({ result, toolIcon }) => ({
       ...result,
       ...(toolIcon ? { toolIcon } : {}),
@@ -315,10 +322,13 @@ const handlers = {
       target === undefined && url !== undefined ? { ...rest, url } : rest;
     const openThenTarget = Effect.fn("PreviewToolkit.openThenTarget")(function* (
       openInput: PreviewAutomationOpenInput & { chromeListing?: string },
+      chromeLifetime?: AbortController,
     ) {
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
         normalizePreviewOpenInput(openInput),
+        undefined,
+        chromeLifetime,
       );
       if (target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
@@ -347,6 +357,7 @@ const handlers = {
         )
           return yield* profileUnavailable();
         const accounts = yield* AccountsService;
+        const chromeLifetime = newChromeLifetime(input);
         // Counted as open while it opens: a Remove decided meanwhile waits for it, or refuses.
         const opened = yield* accounts.admitProfileTab(
           profile.profileId,
@@ -354,14 +365,18 @@ const handlers = {
           recordProfileUse(
             scope,
             profile.profileId,
-            openThenTarget({
-              ...input,
-              profileId: profile.profileId,
-              ...(createChrome
-                ? { chromeListing: status.chromeListing!, reuseExistingTab: false }
-                : {}),
-            }),
+            openThenTarget(
+              {
+                ...input,
+                profileId: profile.profileId,
+                ...(createChrome
+                  ? { chromeListing: status.chromeListing!, reuseExistingTab: false }
+                  : {}),
+              },
+              chromeLifetime,
+            ),
           ),
+          chromeLifetime ? { scope, lifetime: chromeLifetime } : undefined,
         );
         if (opened.tabId?.startsWith("chrome:")) return yield* filterPreviewProfiles(scope, opened);
         const checked = yield* previewProfileFallback(scope, opened, {

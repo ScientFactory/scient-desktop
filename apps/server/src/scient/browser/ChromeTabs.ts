@@ -21,6 +21,13 @@ export function isChromeProfileId(id: unknown): id is string {
   return typeof id === "string" && /^chrome-[0-9a-f]{32}$/.test(id);
 }
 
+// A new loan outlives the opening tool call. Showing a tab again keeps its original lifetime.
+export function newChromeLifetime(input: Preview.PreviewAutomationOpenInput) {
+  return isChromeProfileId(input.profileId) || input.tabId?.startsWith("chrome:pick:")
+    ? new AbortController()
+    : undefined;
+}
+
 export function targetsChrome(request: Request) {
   const input = request.input as { browser?: string; profileId?: string } | undefined;
   return (
@@ -414,12 +421,12 @@ export class ChromeTabs {
     target: ChromeTarget,
     foreground: boolean,
     stop: AbortSignal,
+    lifetime = new AbortController(),
   ) {
     const { owner, port, profile } = selection;
     stop.throwIfAborted();
-    const lifetime = new AbortController();
+    lifetime.signal.throwIfAborted();
     const cancel = () => lifetime.abort();
-    stop.addEventListener("abort", cancel, { once: true });
     try {
       const started = Date.now();
       const downloads: Download[] = [];
@@ -433,8 +440,12 @@ export class ChromeTabs {
         (item) => {
           void recordDownload(item, started, downloads);
         },
+        stop,
       );
       lifetime.signal.throwIfAborted();
+      // The connect listener has handed off control, but the caller has no handle yet.
+      if (stop.aborted && "url" in target) void lease.release(true).catch(() => {});
+      stop.throwIfAborted();
       const id = "chrome:tab:" + NodeCrypto.randomBytes(24).toString("base64url");
       const loan: Loan = {
         ...lease,
@@ -481,8 +492,6 @@ export class ChromeTabs {
     } catch (error) {
       cancel();
       throw error;
-    } finally {
-      stop.removeEventListener("abort", cancel);
     }
   }
 
@@ -530,7 +539,7 @@ export class ChromeTabs {
       const current = await this.current(listing, stop);
       if (this.profiles.get(key) !== listing || current.canCreate !== true)
         throw new Error("Chrome sharing changed. List shared tabs again.");
-      return this.attach(listing, { url }, input.open !== false, stop);
+      return this.attach(listing, { url }, input.open !== false, stop, request.chromeLifetime);
     }
     const selection = this.choices.get(tabId);
     if (selection && selection.owner === owner && selection.expires > performance.now()) {
@@ -573,7 +582,13 @@ export class ChromeTabs {
         };
       }
       this.choices.delete(tabId);
-      return this.attach(selection, { targetId: tab.targetId }, input.open !== false, stop);
+      return this.attach(
+        selection,
+        { targetId: tab.targetId },
+        input.open !== false,
+        stop,
+        request.chromeLifetime,
+      );
     }
     const loan = this.loans.get(tabId);
     if (!loan || loan.owner !== owner)

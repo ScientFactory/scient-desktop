@@ -22402,7 +22402,7 @@
   "c0e24f83184f1b3d": "date and time",
   "ffc41ddce3cdd9e0": "text",
   "d2daeed56702c46c": "other",
-  "35ef31703efe47c8": "När ditt arbete har sparats installerar Scient hämtade uppdateringar när du avslutar eller startar om efter 30 minuters inaktivitet.",
+  "d95a6f2d7e5a1c2b": "När ditt arbete har sparats installerar Scient hämtade uppdateringar när du avslutar eller startar om efter 30 minuters inaktivitet. I macOS installeras en redan förberedd uppdatering nästa gång du avslutar, även om du stänger av det här alternativet.",
   "48284f1a2e5c7b8b": "Det gick inte att spara uppdateringsinställningen.",
   "8b5ff6866970281a": "Uppdatera Scient",
   "639e05a8b8118e2c": "Andra uppdateringar finns",

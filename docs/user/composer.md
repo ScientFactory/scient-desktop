@@ -88,7 +88,7 @@ environment's upload support and limit. On web and desktop, an environment on
 this computer, or one you reach directly over Tailscale, takes files up to
 2 GiB each. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
-the agent a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments)
+the agent a file path; only [Antigravity](./providers-antigravity.md#models-files-and-permissions)
 sends supported videos to Gemini models as video.
 
 Attaching a file makes it available to the agent; it does not guarantee that
@@ -139,7 +139,7 @@ requires an active turn that supports steering. If that shortcut sends the oppos
 action for your draft, move focus outside the composer to steer the queued message. Change
 `thread.steerQueuedMessage` in **Settings → Shortcuts** to use another shortcut. To make
 `Cmd+Enter` or `Ctrl+Enter` steer the oldest queued message when the composer is empty, add
-this rule to your [keybindings file](keybindings.md#edit-the-configuration-file):
+this rule to your [keybindings file](keybindings.md#edit-the-json-directly):
 
 ```json
 {
@@ -183,21 +183,6 @@ saved or shared to another app.
 On desktop and web, supported file attachments stay with the message when it is queued.
 Editing a fork from a sent message with file attachments is not supported yet;
 fork from a completed response to retain the conversation and its files.
-
-On web and desktop, **Settings → Chat → Collapse composer** defaults to **Never**,
-so the composer stays expanded. Saved preferences are preserved. You can enable **On unfocus**,
-**On scroll**, or both. With **On unfocus** enabled, an existing thread settles its composer into
-a single-line resting state when it loses focus. At wider sizes, **On scroll** also rests a focused composer,
-except when scrolling toward the end while already there. When the thread-context strip has room,
-the model and mode controls stay available beside the thread context; otherwise they return when the
-composer is focused. Focus the composer or start typing to expand it again. The conversation keeps
-the expanded composer's space clear above its last message while the composer rests, so expanding it
-again never covers what you scrolled to. New-thread layouts keep the full composer.
-
-At phone-sized web or desktop window widths, existing threads animate between their compact and
-expanded layouts. Up to three image attachments remain visible in either resting layout, followed
-by a count when more are attached. At wider sizes, videos, files, and other draft context remain
-visible at their natural height; the phone-sized compact row reveals those details when expanded.
 
 On mobile, the model picker shows each OpenCode model's upstream provider, such as Anthropic,
 GitHub Copilot, or OpenCode Zen, beneath its name. Search by that provider name to narrow the list
@@ -423,15 +408,16 @@ and use **Attach again** or remove the missing file before sending.
 
 ## Read replies aloud
 
-Choose a speech provider in **Settings → Voice → Read aloud**, then use **Read aloud**
+Choose a speech provider under **Read aloud** in **Settings → Voice & Transcription**
+on desktop or **Settings → Voice** on mobile. Use **Read aloud**
 beside a completed assistant reply. Select it again to stop playback. Leaving the
 thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
 reading. Code blocks are skipped by default.
 
 The paragraph and the word being read are highlighted, and the thread scrolls along until
 you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, OpenRouter and local
-models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB) in
-**Settings → Voice → Read aloud**. With it, your environment lines the reply's words up with the
+models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB)
+in the **Read aloud** settings. With it, your environment lines the reply's words up with the
 audio, and reading picked up at a word starts right on it rather than at its sentence. Words not
 written in the Latin alphabet are still estimated.
 
@@ -467,8 +453,9 @@ On mobile, **Background playback** allows speech to continue while the app is in
 ## Voice input on web and desktop
 
 Use the composer's microphone or `mod+shift+d` to dictate into your draft. Audio
-is transcribed on an environment you choose in **Settings → Voice**, or on the Mac
-with Apple Speech in the macOS desktop app; nothing is sent until you choose one.
+is transcribed on the selected environment. In the desktop app, configure it in
+**Settings → Voice & Transcription**. The macOS app also offers Apple Speech.
+Nothing is sent until you choose a transcription option.
 See [Voice input](./voice-input.md).
 
 ## Voice input on mobile
@@ -553,10 +540,10 @@ Type `/` for commands or `$` to add a skill from the selected environment and
 provider. On mobile, both are also available before starting a thread on
 **New task**.
 
-The slash menu also includes skills unless you turn off **Settings → Chat →
-Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
+On web and desktop, type `$` to find skills even when they are hidden from
+the slash menu. See [Choose and manage skills](#choose-and-manage-skills).
 
-After you add or change skills, plugins, or MCP servers, use **Restart agent
+If a provider has not picked up a change to skills, plugins or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
@@ -781,18 +768,10 @@ With exactly one stash and an empty composer, the stash shortcut restores that e
 
 ## Voice input on iPhone
 
-In the retained mobile client, supported iPhones with iOS 26 or later can record a message from the
-composer. Tap the microphone, speak, then tap the checkmark to transcribe on the device. The draft
-stays visible in an expanded composer; a collapsed composer becomes a compact recording strip. The
-result is inserted where recording began so it can be reviewed and edited before sending.
+For on-device dictation and the option to transcribe on a paired environment,
+see [Voice input on mobile](#voice-input-on-mobile).
 
-The first use may download Apple's speech model and require a network connection. Later
-transcription works offline for that language. Recordings are limited to five minutes. Canceling,
-leaving the screen, or an audio interruption preserves the existing draft and attachments while
-discarding the new recording. Scient deletes the local audio after transcription or cancellation
-and sends only the normal message text.
-
-## Commands and skills
+## Choose and manage skills
 
 When an agent provides an artifact-template card, **Use template** adds its
 skill prompt to your existing draft. Review or edit it before sending; the
@@ -815,23 +794,23 @@ same `$name` skill token to your message. The original skill name remains search
 also reports that skill as a native slash command, Scient hides the duplicate native entry and keeps
 the `/skill:Skill Name` label.
 
-Scient-managed skills are available from **Settings → Skills** on supported providers. **Agent may
-use** lets the agent select a skill when the request clearly matches it. **Only with $name** keeps the
-skill available only when you add its exact `$name` token. Skills provide instructions; they do not
-add tools or permissions. Changes apply to the next message.
+Open [Settings → Extensions](extensions.md#choose-when-an-agent-can-use-a-skill)
+and choose **Installed → Skills** to manage active Scient skills. **Agent access**
+lets the agent choose a matching skill. **$name only** requires you to add it to
+your message. Turn the switch off to deactivate it. Skills give instructions
+without granting tools or permissions. Changes apply to the next message.
 
-Project skills live at `.scient/skills/<name>/SKILL.md` inside an initialized Scient project. A
-new valid project skill is available automatically on the next message and only in that project.
-Use **Settings → Skills → Project skills** or the project's **Skills** settings to choose **Agent
-access**, **$name only**, or **Deactivated**. Agents can create these ordinary project files when
-asked; your access choice remains controlled in Settings.
+Project skills live at `.scient/skills/<name>/SKILL.md` in an initialized Scient
+project. New valid skills are available automatically from the next message
+in that project. You can ask an agent to create one and
+[manage its use](project-settings.md#manage-project-skills) yourself.
 
 A skill token runs the skill wherever it sits in your message. Scient sends it to each provider in
 the form that provider runs, so the text before and after the token is kept. Skills that only you may
 start, and never the agent on its own, work the same way. A skill you switched off in the provider's
 settings does not appear in either menu.
 
-Use **Settings → Skills → External skills** to inspect provider-owned skills.
+Look under **Agent skills** in **Settings → Extensions → Installed → Skills** for provider-owned skills.
 Where a switch is available, it changes the provider's own setting and can also
 affect that provider outside Scient. Codex, Grok, and ordinary personal Claude
 and Droid skills support switching; other entries remain read-only when Scient
