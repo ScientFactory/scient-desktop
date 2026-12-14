@@ -623,6 +623,27 @@ it.each(["burst", "saves"] as const)("keeps an emptied wrapper's identity (%s)",
   }
 });
 
+// Re-check R31 as written: refilling a wrapper in an item keeps the item's whole opening.
+it.each(["burst", "saves"] as const)(
+  "keeps an item's overlay when its emptied wrapper is refilled (%s)",
+  async (speed) => {
+    for (const opener of ["\\item<2->[Name]", "\\item<2->"])
+      for (const wrapper of ["\\only<+->", "\\colorbox{red}"]) {
+        await using _fixture = _createFixture();
+        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+        const input = overlayDeck(
+          `\\begin{itemize}\n${opener} A ${wrapper}{AX} tail % KEEP\n\\item Next\n\\end{itemize}`,
+        );
+        const editor = await mount(_fixture, input);
+        await select(editor, textRange(editor, "AX"));
+        await pressKeys(editor, ["{Backspace}", "Z"], speed);
+        await expect
+          .poll(() => source, { message: opener + wrapper })
+          .toBe(input.replace("{AX}", "{Z}"));
+      }
+  },
+);
+
 // Re-check R26 as written.
 it("types over a selection across a wrapper's right edge where Backspace leaves the key", async () => {
   for (const wrapper of ["\\colorbox{red}", "\\only<2>"]) {

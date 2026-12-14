@@ -136,6 +136,7 @@ import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexConditionalEnd, latexLeadConditionals } from "./latexConditionalSpans";
 import { latexExamBodySettings } from "./latexExamBody";
 import { latexMarkedItemTextMoved } from "./latexMarkedItemText";
+import { latexCanvasItemIndex, latexListItemsBound } from "./latexListBinding";
 import {
   latexExamCommandSignature,
   latexExamItemCommand,
@@ -2304,23 +2305,11 @@ function parseList(
         cursor += item.length - 1;
       } else cursor++;
     } else if (scan[cursor] === "\\") {
-      const item = latexItemOpeningEnd(body.slice(cursor));
-      if (item !== null) {
-        let length = item;
-        let label: string | null = null;
-        // TeX reads a marker after a comment too: such a list stays source.
-        if (/^(?:%[^\n]*\n\s*)+\[/u.test(body.slice(cursor + length))) return null;
-        if (body[cursor + length] === "[") {
-          // A custom marker keeps its authored bytes in the item's prefix.
-          const argument = optionalArgumentRange(body, cursor + length);
-          if (!argument || hasLatexComment(argument.source)) return null;
-          label = argument.source;
-          length =
-            (latexItemSpecificationEnd(body, argument.end) ??
-              argument.end + /^\s*/u.exec(body.slice(argument.end))![0].length) - cursor;
-        }
-        matches.push({ index: cursor, length, label });
-        cursor += length - 1;
+      const item = itemOpening(body, cursor);
+      if (item === "unread") return null;
+      if (item) {
+        matches.push({ index: cursor, ...item });
+        cursor += item.length - 1;
       } else cursor++;
     }
   }
@@ -11915,8 +11904,31 @@ function examItemMovedWhole(
 }
 
 /**
- * `\item ` or, for an item with its own marker, `\item[marker] ` from its authored bytes. An
- * exam list's new item gets its own command (`\question `); a marker has no place there.
+ * The item opening at `cursor`: `\item`, its overlay specification, its marker and the spaces
+ * after them; null when none starts there, "unread" when Visual cannot read it.
+ */
+function itemOpening(
+  body: string,
+  cursor: number,
+): { length: number; label: string | null } | null | "unread" {
+  const item = latexItemOpeningEnd(body.slice(cursor));
+  if (item === null) return null;
+  // TeX reads a marker after a comment too.
+  if (/^(?:%[^\n]*\n\s*)+\[/u.test(body.slice(cursor + item))) return "unread";
+  if (body[cursor + item] !== "[") return { length: item, label: null };
+  // A custom marker keeps its authored bytes in the item's prefix.
+  const argument = optionalArgumentRange(body, cursor + item);
+  if (!argument || hasLatexComment(argument.source)) return "unread";
+  const end =
+    latexItemSpecificationEnd(body, argument.end) ??
+    argument.end + /^\s*/u.exec(body.slice(argument.end))![0].length;
+  return { length: end - cursor, label: argument.source };
+}
+
+/**
+ * A new item's `\item `, or an authored item's own opening bytes as they stand (overlay, marker
+ * and the spaces after included). An exam list's new item gets its own command (`\question `);
+ * a marker has no place there.
  */
 function authoredItemPrefix(item: JSONContent, environment: string): string | null {
   const marker = item.attrs?.sourceMeta?.itemSource;
@@ -11928,7 +11940,10 @@ function authoredItemPrefix(item: JSONContent, environment: string): string | nu
     return written === null || typeof marker === "string" ? null : `${written} `;
   }
   if (exam) return typeof marker === "string" ? null : `${exam} `;
-  return typeof marker === "string" ? `\\item[${marker}] ` : "\\item ";
+  const authored: unknown = item.attrs?.sourceMeta?.source;
+  if (typeof authored !== "string") return typeof marker === "string" ? null : "\\item ";
+  const own = itemOpening(authored, 0);
+  return own && own !== "unread" ? authored.slice(0, own.length) : null;
 }
 
 /** Retain surviving list children and item separators; only newly authored structure is canonical. */
@@ -11983,10 +11998,15 @@ function serializeLosslessList(
   const splitEarlier = new Set<number>();
   // An item belongs to a range by its offset and authored bytes: offsets count
   // from each list's start, so an item moved in from another list can share one.
+  // After an accepted edit inside an item, an item still holding its bytes from before is the
+  // accepted item at its place.
+  const canvas = node.attrs?.sourceMeta as LatexListSource | undefined;
+  const bound = latexListItemsBound(canvas, meta);
   const owns = (item: JSONContent, range: LatexListItemSource) =>
-    item.attrs?.sourceMeta?.from === range.from &&
-    (typeof item.attrs.sourceMeta.source !== "string" ||
-      item.attrs.sourceMeta.source === meta.raw.slice(range.from, range.to));
+    (item.attrs?.sourceMeta?.from === range.from &&
+      (typeof item.attrs.sourceMeta.source !== "string" ||
+        item.attrs.sourceMeta.source === meta.raw.slice(range.from, range.to))) ||
+    (bound && latexCanvasItemIndex(canvas!, item.attrs?.sourceMeta) === meta.items.indexOf(range));
   const sameOrigin = (item: JSONContent, other: JSONContent) =>
     other.attrs?.sourceMeta?.from === item.attrs?.sourceMeta?.from &&
     other.attrs?.sourceMeta?.source === item.attrs?.sourceMeta?.source;
@@ -12059,9 +12079,23 @@ function serializeLosslessList(
     }
     const copied =
       !range && (node.content ?? []).some((other) => other !== item && sameOrigin(item, other));
-    // An item moved in from another list keeps its own marker; a copy of a
-    // marked item (a split) cannot tell which part keeps it.
-    if (copied && typeof item.attrs?.sourceMeta?.itemSource === "string") return null;
+    // An item moved in from another list keeps its own opening. A copy (a split) is a new item
+    // beside the part that keeps the source's place; with no such part, which one keeps a marker
+    // or an overlay is not known.
+    const kept =
+      copied &&
+      (node.content ?? []).some(
+        (other) =>
+          other !== item && sameOrigin(item, other) && meta.items.some((at) => owns(other, at)),
+      );
+    if (
+      copied &&
+      (typeof item.attrs?.sourceMeta?.itemSource === "string" ||
+        (!exam &&
+          !kept &&
+          !/^\\item(?![A-Za-z])\s*$/u.test(authoredItemPrefix(item, meta.environment) ?? "")))
+    )
+      return null;
     // An exam item moved in whole keeps its bytes; only its command changes with the level.
     if (exam && !range && typeof authored === "string") {
       const kept = examItemMovedWhole(authored, meta.environment, item, eol);
@@ -12184,7 +12218,7 @@ function serializeLosslessList(
     }
     const prefix = range
       ? meta.raw.slice(range.from, range.bodyFrom)
-      : authoredItemPrefix(item, meta.environment);
+      : authoredItemPrefix(copied ? {} : item, meta.environment);
     if (prefix === null) return null;
     const suffix = range ? meta.raw.slice(range.bodyTo, range.to) : eol;
     // A comment before the item's first child or after its last stays there
