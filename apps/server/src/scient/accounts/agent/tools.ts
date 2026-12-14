@@ -369,7 +369,7 @@ const connectorSetup = metadata(
       SecretRequests,
     ],
     description:
-      "Configure a connector that needs setup. Local: saves settings from chat and asks for missing keys in a private card (or links a saved key); then retry its tool. replaceKeys re-asks for a rejected key. Hosted: reports what it needs and who provides it.",
+      "Local setup saves plain settings and privately asks for keys or links saved ones. replaceKeys retries rejected keys. Then retry the tool. Hosted setup reports what is missing and who provides it.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.annotate({ description: "Its MCP server name." }),
       settings: Schema.optional(
@@ -412,7 +412,7 @@ const connectorList = metadata(
     failure: AccountsError,
     dependencies: common.dependencies,
     description:
-      "List installed connectors (hosted/local): status, last error, missing setup; host sees traffic. With query, also search connectors Scient can add (prefer Official). Gmail/Outlook come via the agent's own account. Add with scient_connector_add before making one.",
+      "List connections, account labels and setup issues. The here flag means project access and on means enabled. Use the exact connector value. Pass query to find services. Prefer official ones. Gmail and Outlook use the agent's account. Hosts see traffic.",
     parameters: Schema.Struct({
       query: Schema.optional(Schema.String.check(Schema.isMaxLength(200))).annotate({
         description: "e.g. slack.",
@@ -423,8 +423,11 @@ const connectorList = metadata(
         Schema.Struct({
           connector: Schema.String,
           name: Schema.String,
+          account: Schema.optional(Schema.String),
           kind: Schema.Literals(["hosted", "local"]),
           host: Schema.optional(Schema.String),
+          scope: Schema.Literals(["all-projects", "projects"]),
+          here: Schema.Boolean,
           on: Schema.Boolean,
           status: ConnectorStatus,
           lastError: Schema.optional(Schema.String),
@@ -457,9 +460,16 @@ const connectorAdd = metadata(
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add a connector as the Extensions page does, on for every project: from = a name from scient_connector_list, an MCP address, or a .mcpb/.zip file. A key or the user's own sign-in app is asked in a private card; never ask for one in chat. needs-setup: scient_connector_setup. needs-sign-in: scient_connector_control sign-in.",
+      "Add by catalog name, MCP URL or .mcpb/.zip path. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      scope: Schema.optional(Schema.Literals(["project", "all"])).annotate({
+        description: "This project or all (default).",
+      }),
+      accountLabel: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+        description:
+          "Give a second hosted connection a distinct label. With project scope this project switches to it. With all, both accounts may be available together.",
+      }),
     }),
     success: Schema.Struct({
       connector: Schema.String,
@@ -478,7 +488,7 @@ const connectorControl = metadata(
     // A restart starts the connector once, with only what the chat's project may use.
     dependencies: connectorDependencies,
     description:
-      "Turn a connector on/off, restart a local one, sign in, or remove it (restorable for 30 days). A hosted connector's sign-in opens in this chat's browser in the user's tab, unseen by your preview tools, for them to finish.",
+      "Turn on/off, restart a local connector, sign in or remove (30-day undo). Hosted sign-in opens in the user’s browser tab, hidden from preview tools.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
         description: "Its MCP server name.",
@@ -500,7 +510,7 @@ const connectorCopy = metadata(
     failure: AccountsError,
     dependencies: connectorDependencies,
     description:
-      "Make or fix a local connector (load the connector-authoring skill first). name: writes the template to connectors/<name>/ in this chat's folder. connector: copies that installed connector there, with its status, last error and error output; an npm or PyPI package's code comes too (source says where). Then scient_connector_check, then scient_connector_save.",
+      "Load connector-authoring first. name creates a template in connectors/<name>/ here. connector copies an installed local connector there with status, errors and any npm or PyPI code. Then scient_connector_check and scient_connector_save.",
     parameters: Schema.Struct({
       connector: Schema.optional(ConnectorName).annotate({
         description: "Its MCP server name.",

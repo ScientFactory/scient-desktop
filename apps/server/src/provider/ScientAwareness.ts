@@ -53,8 +53,9 @@ Fetch papers with \`${tools.name("scient_paper_get")}\` first (find DOI/link for
 
 const buildScientConnectorsAwareness = (tools: ScientToolProjection): string =>
   `## Scient connectors
-Honor tool choices. First try existing access to the same account and target (CLI, tool or \`${tools.name("scient_accounts_list")}\` then \`${tools.name("scient_account_request")}\`). Check writes before retrying.
-Find via \`${tools.name("scient_connector_list")}\`, add via \`${tools.name("scient_connector_add")}\` or offer to build. Offer fixes via \`${tools.name("scient_connector_copy")}\`. For signed-out connectors or MCP servers use \`${tools.name("scient_connector_control")}\` with \`sign-in\`. Approval isn't signing in. Don't repeat pending or failed sign-ins until access changes.`;
+Respect the user's tool choice. Try existing access to the right account first (tool, CLI or \`${tools.name("scient_accounts_list")}\` then \`${tools.name("scient_account_request")}\`). Check writes before retrying.
+Find connections with \`${tools.name("scient_connector_list")}\`. For connector or MCP server sign-in use \`${tools.name("scient_connector_control")}\` with \`sign-in\`. Approval isn't sign-in. Don't repeat a pending or failed sign-in until access changes. Offer repairs via \`${tools.name("scient_connector_copy")}\`.
+If a missing connection would change the result, suggest one and say what it unlocks. Add it with \`${tools.name("scient_connector_add")}\` only when requested. For another account, set a distinct \`accountLabel\` and clarify the scope if unspecified. For this project alone use \`scope: "project"\`.`;
 
 /**
  * Included with Library access, so literature work starts in the Library rather than on the web.

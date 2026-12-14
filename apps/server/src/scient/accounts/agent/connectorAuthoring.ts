@@ -29,6 +29,7 @@ import {
   controlConnector as controlFor,
   isScientConnector,
   listConnectors as listFor,
+  resolveConnectorName,
   testConnector,
 } from "../../extensions/ConnectorAgentControl.ts";
 import { consumeAgentWorkspace } from "../../operations/AgentWorkspaceScope.ts";
@@ -116,6 +117,17 @@ const callerLocation = Effect.gen(function* () {
 const folderIn = (base: string, folder: string) =>
   NodePath.isAbsolute(folder) ? NodePath.normalize(folder) : NodePath.resolve(base, folder);
 
+/**
+ * An installed connector's name as the runtime's own lookups should get it: its server name when a
+ * display name is shared, as two accounts of one service may share one. Absent stays absent.
+ */
+const exactConnector = (connector: string | undefined) =>
+  connector === undefined
+    ? Effect.undefined
+    : Effect.flatMap(AgentInvocationContext, ({ providerInstanceId }) =>
+        resolveConnectorName(connector, providerInstanceId, { preferLocal: true }),
+      ).pipe(Effect.mapError(toAccountsError));
+
 export const copyConnector = Effect.fn("AccountsAgent.connectorCopy")(function* (
   input: Input<"scient_connector_copy">,
 ) {
@@ -125,7 +137,7 @@ export const copyConnector = Effect.fn("AccountsAgent.connectorCopy")(function* 
   return yield* connectors
     .copyForAgent({
       workingFolder: where.folder,
-      connector: input.connector,
+      connector: yield* exactConnector(input.connector),
       name: input.name,
       providerInstanceId,
       owner: threadId,
@@ -137,9 +149,13 @@ export const listConnectors = Effect.fn("AccountsAgent.connectorList")(function*
   input: Input<"scient_connector_list">,
 ) {
   const scope = yield* AgentInvocationContext;
-  return yield* listFor({ query: input.query, providerInstanceId: scope.providerInstanceId }).pipe(
-    Effect.mapError(toAccountsError),
-  );
+  // The authenticated chat's project, so rows say whether they reach it; unknown lists as before.
+  const thread = yield* accountSessionScope().pipe(Effect.option);
+  return yield* listFor({
+    query: input.query,
+    providerInstanceId: scope.providerInstanceId,
+    projectId: Option.getOrUndefined(thread)?.projectId,
+  }).pipe(Effect.mapError(toAccountsError));
 });
 
 /** A key or sign-in app asked in the private card; what went wrong in the user's words. */
@@ -219,11 +235,16 @@ export const addConnector = Effect.fn("AccountsAgent.connectorAdd")(function* (
   input: Input<"scient_connector_add">,
 ) {
   const where = yield* workspace.pipe(Effect.option);
+  // The project comes from the authenticated thread, never from the agent's arguments.
+  const { projectId } = yield* accountSessionScope();
   return yield* addFor({
     from: input.from,
     workingFolder: Option.getOrUndefined(where)?.folder,
     location: yield* callerLocation,
     asks: yield* addAsks,
+    scope: input.scope,
+    projectId,
+    accountLabel: input.accountLabel,
   }).pipe(Effect.mapError(toAccountsError));
 }, withCardAllowance);
 
@@ -252,6 +273,8 @@ const SIGN_IN_LOOK_MS = 2_000;
  */
 const waitForConnectorSignIn = Effect.fn("AccountsAgent.connectorSignInWait")(function* (
   connector: string,
+  /** Its server name, unique where two connections share a display name. */
+  serverName: string,
   tabId: string,
   url: string,
   ended: Fiber.Fiber<"connected" | "failed">,
@@ -267,7 +290,7 @@ const waitForConnectorSignIn = Effect.fn("AccountsAgent.connectorSignInWait")(fu
       handoffId,
       threadId: invocation.threadId,
       accountId: AccountId.make(
-        `acc_connector-${NodeCrypto.createHash("sha256").update(connector).digest("hex").slice(0, 32)}`,
+        `acc_connector-${NodeCrypto.createHash("sha256").update(serverName).digest("hex").slice(0, 32)}`,
       ),
       accountName: connector,
       site: URL.canParse(url) ? new URL(url).host : connector,
@@ -389,7 +412,15 @@ export const controlConnector = Effect.fn("AccountsAgent.connectorControl")(func
   const signInEnded = connectors.value.signInEnded;
   if (signInEnded === undefined) return controlled;
   const ended = yield* Effect.forkChild(signInEnded(state));
-  const outcome = yield* waitForConnectorSignIn(input.connector, opened.tabId, opened.url, ended);
+  const outcome = yield* waitForConnectorSignIn(
+    input.connector,
+    controlled.connector,
+    opened.tabId,
+    opened.url,
+    ended,
+  );
+  // The exact connector the control acted on, for the next call.
+  const server = controlled.connector;
   return {
     ...controlled,
     // The status this flow left, not the one before the sign-in.
@@ -400,12 +431,12 @@ export const controlConnector = Effect.fn("AccountsAgent.connectorControl")(func
         : {}),
     message:
       outcome === "signed-in"
-        ? `Signed in to ${input.connector}. scient_connector_check {"connector":"${input.connector}"} lists its tools.`
+        ? `Signed in to ${input.connector}. scient_connector_check {"connector":"${server}"} lists its tools.`
         : outcome === "failed"
           ? `The sign-in to ${input.connector} didn't go through. Tell the user in one short sentence.`
           : outcome === "cancelled"
             ? `The user cancelled the sign-in to ${input.connector}. Don't open it again this turn unless they ask.`
-            : `The sign-in to ${input.connector} is still open for the user, but this call's time ran out. Ask them to finish it, then scient_connector_check {"connector":"${input.connector}"}.`,
+            : `The sign-in to ${input.connector} is still open for the user, but this call's time ran out. Ask them to finish it, then scient_connector_check {"connector":"${server}"}.`,
   };
 }, withCardAllowance);
 
@@ -434,7 +465,7 @@ export const checkConnector = Effect.fn("AccountsAgent.connectorCheck")(function
     .checkFolder(
       {
         folder: folderIn(where.folder, folder),
-        connector: input.connector,
+        connector: yield* exactConnector(input.connector),
         signIn: input.signIn,
         ...(input.calls === undefined ? {} : { calls: input.calls }),
       },
@@ -450,7 +481,10 @@ export const saveConnector = Effect.fn("AccountsAgent.connectorSave")(function* 
   const connectors = yield* runtime;
   const saved = yield* connectors
     .saveFolder(
-      { folder: folderIn(where.folder, input.folder), connector: input.connector },
+      {
+        folder: folderIn(where.folder, input.folder),
+        connector: yield* exactConnector(input.connector),
+      },
       where.location,
     )
     .pipe(Effect.mapError(toAccountsError));

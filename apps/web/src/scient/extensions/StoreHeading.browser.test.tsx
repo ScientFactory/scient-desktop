@@ -1,3 +1,4 @@
+import "~/index.css";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useLocation } from "@tanstack/react-router";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
@@ -31,6 +32,7 @@ const initial = {
   legacy: false,
   home: false,
   paging: false,
+  empty: false,
   stale: false,
   catalogError: "",
 };
@@ -132,6 +134,7 @@ vi.mock("./extensionsState", async (original) => ({
   }: {
     input: { instanceId: string; cursor?: string };
   }) => {
+    if (state.empty) return Atom.make(AsyncResult.success({ entries: [] }));
     const kind = instanceId === "claudeAgent" ? "shared" : instanceId;
     const entry = {
       kind,
@@ -345,4 +348,25 @@ it("restores expanded store results using the current ranking after Back", async
   );
   expect(screen.container.querySelector('[data-extension-row="new"]')).toBeTruthy();
   expect(screen.container.querySelector('[data-extension-row="old"]')).toBeNull();
+});
+
+it("only reports an empty search after all sources have no matches", async () => {
+  using fixture = storeFixture();
+  state.empty = true;
+  await using screen = await render(
+    <RegistryContext.Provider value={fixture.registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext.Provider>,
+  );
+  const search = screen.getByRole("searchbox");
+  await userEvent.fill(search, "zz-no-results");
+  await expect.element(screen.getByText("No matching plugins.")).toBeVisible();
+  await userEvent.clear(search);
+  state.empty = false;
+  await userEvent.fill(search, "demo");
+  await expect
+    .poll(() => screen.container.querySelectorAll('[data-extension-row="Demo"]').length)
+    .toBeGreaterThan(0);
+  expect(screen.container.innerText).not.toContain("No matching plugins.");
+  expect(screen.container.textContent).not.toContain("No more matches.");
 });

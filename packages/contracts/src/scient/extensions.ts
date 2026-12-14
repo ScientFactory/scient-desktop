@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "../baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
 import { ServerProviders } from "../server.ts";
 import { AccountId } from "./accounts.ts";
@@ -211,10 +217,19 @@ export const ConnectorAgents = Schema.Array(ProviderInstanceId).check(
 );
 export type ConnectorAgents = typeof ConnectorAgents.Type;
 
+/**
+ * Names an intentional extra connection to an address that is already connected (a second
+ * account of the same hosted service). Unique per address, compared case-insensitively.
+ */
+export const ConnectorAccountLabel = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+export type ConnectorAccountLabel = typeof ConnectorAccountLabel.Type;
+
 export const ConnectorSummary = Schema.Struct({
   connectorId: ConnectorId,
   serverName: ConnectorServerName,
   displayName: TrimmedNonEmptyString,
+  /** Set on an intentional extra connection to an already connected address. */
+  accountLabel: Schema.optional(ConnectorAccountLabel),
   description: Schema.optional(TrimmedNonEmptyString),
   url: TrimmedNonEmptyString,
   source: ConnectorSource,
@@ -230,6 +245,13 @@ export const ConnectorSummary = Schema.Struct({
   availability: GrantScope,
   /** Agents whose sessions receive it; absent means every agent that takes connectors. */
   agents: Schema.optional(ConnectorAgents),
+  /** Projects that chose this connection for its service (`ConnectorUpdateInput.projectChoice`). */
+  chosenIn: Schema.optional(Schema.Array(ProjectId)),
+  /**
+   * Projects that chose another connection to the same address: this one never reaches them,
+   * whatever `availability` says. See `isConnectorAvailableIn`.
+   */
+  withheldIn: Schema.optional(Schema.Array(ProjectId)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   /** Most recent user-facing failure, cleared by the next success. */
@@ -240,6 +262,61 @@ export const ConnectorSummary = Schema.Struct({
   local: Schema.optional(LocalConnectorSummary),
 });
 export type ConnectorSummary = typeof ConnectorSummary.Type;
+
+/**
+ * Whether a connector's grant reaches a chat in `projectId`: its availability includes the project
+ * and the project did not choose another connection to the same address. On/off and agents are
+ * separate checks.
+ */
+export const isConnectorAvailableIn = (
+  summary: Pick<ConnectorSummary, "availability" | "withheldIn">,
+  projectId: ProjectId | null | undefined,
+): boolean =>
+  (projectId == null || summary.withheldIn?.includes(projectId) !== true) &&
+  (summary.availability.type === "all-projects" ||
+    (projectId != null && summary.availability.projectIds.includes(projectId)));
+
+export type ConnectorReferenceMatch<T> =
+  | { readonly type: "found"; readonly connector: T }
+  | { readonly type: "ambiguous"; readonly candidates: ReadonlyArray<T> }
+  | { readonly type: "none" };
+
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Finds the one connector a person or agent named. An id or server name is exact; a display name,
+ * account label, "name label" or address that fits several connections is `ambiguous`, and
+ * callers act only on `found`.
+ */
+export const resolveConnectorReference = <
+  T extends Pick<
+    ConnectorSummary,
+    "connectorId" | "serverName" | "displayName" | "url" | "accountLabel"
+  >,
+>(
+  connectors: ReadonlyArray<T>,
+  reference: string,
+): ConnectorReferenceMatch<T> => {
+  const wanted = reference.trim();
+  if (wanted === "") return { type: "none" };
+  const exact = connectors.find(
+    (item) => item.connectorId === wanted || item.serverName === wanted,
+  );
+  if (exact !== undefined) return { type: "found", connector: exact };
+  const candidates = connectors.filter(
+    (item) =>
+      item.url === wanted ||
+      sameText(item.displayName, wanted) ||
+      (item.accountLabel !== undefined &&
+        (sameText(item.accountLabel, wanted) ||
+          sameText(`${item.displayName} ${item.accountLabel}`, wanted))),
+  );
+  const [only] = candidates;
+  if (only === undefined) return { type: "none" };
+  return candidates.length === 1
+    ? { type: "found", connector: only }
+    : { type: "ambiguous", candidates };
+};
 
 /** Whether a provider instance can receive connectors at all. */
 export const ConnectorProviderSupport = Schema.Struct({
@@ -507,6 +584,17 @@ export const ConnectorAddInput = Schema.Struct({
   description: Schema.optional(ConnectorDescriptionInput),
   /** Only these agents get it; absent means every agent. */
   agents: Schema.optional(ConnectorAgents),
+  /**
+   * Created for this project only (`availability: projects [projectId]`), in the same commit.
+   * Absent: every project.
+   */
+  projectId: Schema.optional(ProjectId),
+  /**
+   * Hosted targets only: an intentional extra connection to an address that may already be
+   * connected, such as a second account. Without it an already connected address is refused.
+   * With `projectId`, that project chooses the new connection (`ConnectorUpdateInput.projectChoice`).
+   */
+  accountLabel: Schema.optional(ConnectorAccountLabel),
   oauthClient: Schema.optional(ConnectorOAuthClientInput),
   /** API-key style servers. */
   credential: Schema.optional(
@@ -575,6 +663,12 @@ export const ConnectorUpdateInput = Schema.Struct({
   credentialValue: Schema.optional(TrimmedNonEmptyString),
   /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
   url: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * `chosen: true`: this project uses this connection for its service; it is made available there
+   * and every other connection to the same address is withheld from the project, even while this
+   * one is off, signed out or removed. `chosen: false` clears the project's choice for the service.
+   */
+  projectChoice: Schema.optional(Schema.Struct({ projectId: ProjectId, chosen: Schema.Boolean })),
   /** Local connectors: change settings and keys; running copies restart. */
   localSetup: Schema.optional(
     Schema.Struct({
@@ -883,6 +977,7 @@ export const ExtensionDeliveryEntry = Schema.Union([
     connectorId: ConnectorId,
     serverName: ConnectorServerName,
     displayName: TrimmedNonEmptyString,
+    accountLabel: Schema.optional(ConnectorAccountLabel),
   }),
 ]);
 export type ExtensionDeliveryEntry = typeof ExtensionDeliveryEntry.Type;

@@ -1,7 +1,16 @@
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, FolderInputIcon, PlusIcon, PlugIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  FolderInputIcon,
+  PlusIcon,
+  PlugIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { useState } from "react";
 
+import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
+import { useEnvironment } from "../../state/environments";
+import { useCanAddSettingsServer } from "./extensionActions";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { AddConnectorDialog } from "./AddConnectorDialog";
@@ -15,8 +24,8 @@ type Shown = { readonly step: "choose" } | { readonly step: "web"; readonly url:
 /**
  * The one way in for anything not in the catalog. As a button it is a small "Add" menu: create a
  * connector with an agent, or bring a skill, connector or plugin from a file, a folder, a web
- * address, pasted text or another app. On Skills, and wherever no agent can make one, the button
- * opens the second straight away. The link sits under Discover search results.
+ * address, pasted text or another app. The advanced server form keeps its own permission.
+ * With only one choice the button opens it directly. The link sits under Discover search results.
  */
 export function AddYourOwn({
   variant = "button",
@@ -30,6 +39,14 @@ export function AddYourOwn({
   const addLabel = gt({ context: "verb, adds an extension" })`Add`;
   const { environmentId, canWrite, callbackOrigin } = useExtensionsEnvironment();
   const startChat = useConnectorAgentChat(environmentId);
+  const mayConfigure = useCanAddSettingsServer();
+  const configure = mayConfigure && variant === "button" && kind !== "skills";
+  const settings = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers;
+  const serverDialog = useMcpServerDialog({
+    environmentId,
+    names: new Set(Object.keys(settings ?? {})),
+    refusesStaleChanges: true,
+  });
   const create =
     variant === "button" && kind !== "skills" && startChat !== undefined
       ? () => void startChat(MAKE_CONNECTOR_PROMPT, "make")
@@ -41,11 +58,17 @@ export function AddYourOwn({
   const open = () => setShown({ step: "choose" });
   return (
     <>
-      {variant === "button" && create ? (
+      {configure ? serverDialog.dialog : null}
+      {variant === "button" && (create || configure) ? (
         <Menu>
           <MenuTrigger
             render={
-              <Button size="sm" variant="outline" disabled={!canWrite} aria-label={addLabel} />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canWrite && !configure}
+                aria-label={addLabel}
+              />
             }
           >
             <PlusIcon aria-hidden />
@@ -53,14 +76,22 @@ export function AddYourOwn({
             <ChevronDownIcon aria-hidden className="-me-1 size-3.5 opacity-60" />
           </MenuTrigger>
           <MenuPopup align="end" className="w-max">
-            <MenuItem onClick={create}>
-              <PlugIcon aria-hidden />
-              <T>Create a connector with an agent</T>
-            </MenuItem>
-            <MenuItem onClick={open}>
+            {create ? (
+              <MenuItem disabled={!canWrite} onClick={create}>
+                <PlugIcon aria-hidden />
+                <T>Create a connector with an agent</T>
+              </MenuItem>
+            ) : null}
+            <MenuItem disabled={!canWrite} onClick={open}>
               <FolderInputIcon aria-hidden />
               <T>Add from a file, folder or link</T>
             </MenuItem>
+            {configure ? (
+              <MenuItem onClick={serverDialog.add}>
+                <SlidersHorizontalIcon aria-hidden />
+                <T>Configure MCP server…</T>
+              </MenuItem>
+            ) : null}
           </MenuPopup>
         </Menu>
       ) : variant === "button" ? (
