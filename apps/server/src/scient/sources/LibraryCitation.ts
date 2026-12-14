@@ -40,7 +40,8 @@ import {
   SKIPPED_DIRECTORIES,
   type ResolveIdentifierBatch,
 } from "../references/ReferenceCheck.ts";
-import { createProjectCitationContext, isManagedBibliography } from "./documentCitationContext.ts";
+import { createProjectCitationContext, citationScope } from "./documentCitationContext.ts";
+import { citationOccurrences } from "./citationOccurrences.ts";
 import { renameCitationKeyInDocument } from "./citationKeyRename.ts";
 import {
   syncManagedBibliography,
@@ -74,6 +75,8 @@ export interface CitationKeyRenameSkip {
 
 export interface CitationKeyRenameScan {
   readonly paths: ReadonlyArray<string>;
+  readonly latexPaths?: readonly string[];
+  readonly scope?: ReturnType<typeof citationScope>;
   readonly skipped: ReadonlyArray<CitationKeyRenameSkip>;
 }
 
@@ -84,10 +87,10 @@ export interface CitationKeyRenameScan {
 export async function scanCitationKeyRenameDocuments(
   root: string,
   mode: "rename" | "read" = "rename",
+  previousKey?: string,
 ): Promise<CitationKeyRenameScan> {
   const storage = await canonicalizeScientSourceRoot(root);
-  const base = await libraryDocumentsRoot(storage);
-  if (!base) return { paths: [], skipped: [] };
+  if (!(await libraryDocumentsRoot(storage))) return { paths: [], skipped: [] };
   const owner = nestedLocation(storage)?.owner ?? storage;
   const nodes = await readNestedLibraries(owner).catch((cause: unknown) => {
     if (mode === "rename" || owner !== storage)
@@ -97,11 +100,7 @@ export async function scanCitationKeyRenameDocuments(
       );
     return null;
   });
-  const boundaries = new Set(
-    (nodes ?? []).flatMap((n) =>
-      n.bibliography && n.folder ? [NodePath.join(owner, n.folder).normalize().toLowerCase()] : [],
-    ),
-  );
+  const base = owner;
   const paths: string[] = [];
   const skipped: CitationKeyRenameSkip[] = [];
   if (!nodes)
@@ -110,7 +109,7 @@ export async function scanCitationKeyRenameDocuments(
       reason: "Cannot read library folders. Only top-level documents were checked.",
     });
   const queue = [""];
-  while (queue.length > 0) {
+  walk: while (queue.length > 0) {
     const directory = queue.shift()!;
     let entries;
     try {
@@ -128,11 +127,10 @@ export async function scanCitationKeyRenameDocuments(
         if (!nodes) continue;
         const path = NodePath.join(base, relative);
         if (
-          boundaries.has(path.normalize().toLowerCase()) ||
-          (await NodeFSP.lstat(NodePath.join(path, ".scient/project.json")).then(
+          await NodeFSP.lstat(NodePath.join(path, ".scient/project.json")).then(
             () => true,
             (e: NodeJS.ErrnoException) => e.code !== "ENOENT",
-          ))
+          )
         )
           continue;
         if (entry.name.startsWith(".")) {
@@ -151,13 +149,42 @@ export async function scanCitationKeyRenameDocuments(
           path: directory || ".",
           reason: `Not searched: the project has more than ${MAX_RENAME_DOCUMENTS.toLocaleString("en")} documents.`,
         });
-        return { paths, skipped };
+        break walk;
       } else {
         paths.push(relative);
       }
     }
   }
-  return { paths, skipped };
+  if (!nodes?.length) return { paths, skipped };
+  const scope = citationScope(nodes);
+  const latexPaths = paths.filter((path) => documentKind(path) === "latex");
+  // Read-only uses filter after matching keys to avoid reading every file twice.
+  if (mode === "read") return { paths, skipped, scope, latexPaths };
+  const context = createProjectCitationContext({ root: owner, latexPaths, works: [] });
+  const selected: string[] = [];
+  const id = nestedLocation(storage)?.id ?? ".";
+  for (const path of paths) {
+    const text = await context.text(path);
+    if (typeof text !== "string") {
+      skipped.push({ path, reason: text.problem });
+      continue;
+    }
+    const doc = await context.document(path, documentKind(path)!, text);
+    if (!scope.owners(path, doc.bibliographyPaths).has(id)) continue;
+    if (
+      previousKey &&
+      doc.bibliographyPaths.some((p) => scope.managed(p) === id) &&
+      doc.bibliographyPaths.some((p) => scope.managed(p) !== id) &&
+      citationOccurrences(documentKind(path)!, text).some(
+        (c) => citationKeyComparisonValue(c.key) === citationKeyComparisonValue(previousKey),
+      )
+    )
+      throw new Error(
+        "Check the multiple bibliographies used by " + path + " before renaming this citation key.",
+      );
+    selected.push(path);
+  }
+  return { paths: selected, skipped, scope, latexPaths };
 }
 
 async function renameInDocument(
@@ -210,16 +237,15 @@ export async function renameCitationKeyInProject(
   readonly skipped: ReadonlyArray<CitationKeyRenameSkip>;
 }> {
   if (from === to) return { renamedIn: [], skipped: [] };
-  const base = await libraryDocumentsRoot(await canonicalizeScientSourceRoot(root));
-  if (!base) return { renamedIn: [], skipped: [] };
-  const { paths, skipped } = scan ?? (await scanCitationKeyRenameDocuments(root));
-  const loc = nestedLocation(root);
-  const nodes = await readNestedLibraries(loc?.owner ?? root);
-  const managed = !loc || !!nodes.find((n) => n.id === loc.id)?.bibliography;
-  const context = nodes.length
+  const storage = await canonicalizeScientSourceRoot(root);
+  const loc = nestedLocation(storage);
+  const base = loc?.owner ?? storage;
+  const { paths, skipped, scope, latexPaths } =
+    scan ?? (await scanCitationKeyRenameDocuments(storage, "rename", from));
+  const context = scope
     ? createProjectCitationContext({
         root: base,
-        latexPaths: paths.filter((path) => documentKind(path) === "latex"),
+        latexPaths: latexPaths ?? [],
         works: [],
       })
     : null;
@@ -229,9 +255,13 @@ export async function renameCitationKeyInProject(
     const kind = documentKind(relativePath)!;
     const absolutePath = NodePath.join(base, ...relativePath.split("/"));
     const outcome = await renameInDocument(absolutePath, kind, from, to, async (text) => {
-      if (!context) return true;
+      if (!context || !scope) return true;
       const doc = await context.document(relativePath, kind, text);
-      return doc.bibliographyPaths.every((path) => managed && isManagedBibliography(path));
+      const id = loc?.id ?? ".";
+      return (
+        scope.owners(relativePath, doc.bibliographyPaths).has(id) &&
+        doc.bibliographyPaths.every((path) => scope.managed(path) === id)
+      );
     }).catch((error: unknown) =>
       isPublicationError(error)
         ? `The file could not be written; its previous text is kept in ${NodePath.basename(error.recoveryPath)}.`

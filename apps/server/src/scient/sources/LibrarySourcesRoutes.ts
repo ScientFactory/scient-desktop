@@ -292,6 +292,15 @@ function overviewRow(
   };
 }
 
+function libraryBranch(nodes: readonly { id: string; parent: string }[], id: string) {
+  const branch = new Set([id]);
+  for (let size = -1; size !== branch.size;) {
+    size = branch.size;
+    for (const node of nodes) if (branch.has(node.parent)) branch.add(node.id);
+  }
+  return branch;
+}
+
 /** This project's pins, or the whole library, with the totals the scope filter shows. */
 export async function libraryOverview(
   store: Store,
@@ -320,11 +329,7 @@ export async function libraryOverview(
     });
     return [];
   });
-  const branch = new Set([here?.id ?? "."]);
-  for (let size = -1; size !== branch.size;) {
-    size = branch.size;
-    for (const node of nodes) if (branch.has(node.parent)) branch.add(node.id);
-  }
+  const branch = libraryBranch(nodes, here?.id ?? ".");
   const libraries = [];
   const aggregate = new Map(direct.map((w) => [w.record.sourceId, w]));
   if (nodes.length) {
@@ -334,7 +339,18 @@ export async function libraryOverview(
         root === store.root
           ? direct
           : distinctPinnedWorks(
-              await listProjectPinnedWorks({ ...store, root, access: "read" }, ACTOR, recordsById),
+              await listProjectPinnedWorks(
+                { ...store, root, access: "read" },
+                ACTOR,
+                recordsById,
+              ).catch(() => {
+                const name = node.id === "." ? "the project Library" : node.name;
+                issues.push({
+                  path: node.name,
+                  message: "Could not read " + name + ". Its papers are excluded.",
+                });
+                return [];
+              }),
             );
       libraries.push({
         ...node,
@@ -415,7 +431,7 @@ export async function libraryOverview(
   const revision =
     "recordsRevision" in inspected && inspected.recordsRevision
       ? overviewRevision({
-          libraries: issues.length ? issues : libraries,
+          libraries: issues.length ? { issues, libraries } : libraries,
           input,
           recordsRevision: inspected.recordsRevision,
           listed,
@@ -1106,7 +1122,9 @@ export async function updateLibrarySourceMetadata(
   if (keyMessage) throw new Error(keyMessage);
   const { citationKey: _projectKey, ...withoutKey } = input.metadata;
   // Found before the key changes, so a scan failure leaves the old key in place.
-  const scan = renamesPin ? await scanCitationKeyRenameDocuments(store.root) : null;
+  const scan = renamesPin
+    ? await scanCitationKeyRenameDocuments(store.root, "rename", pin.citationKey)
+    : null;
   const result = await updateScientSourceMetadata({
     root: store.library,
     sourceId,
@@ -1874,21 +1892,42 @@ export async function exportLibrarySources(
     }),
   );
   const pins = await projectPinsByLibraryId(store);
+  const live = input.sourceIds && store.exists ? await listScientSourceRecords(store.library) : [];
   const records = input.sourceIds
     ? [
-        ...(store.exists ? await listScientSourceRecords(store.library) : []).map((record) =>
-          routeRecord(record, pins.get(record.sourceId)),
-        ),
+        ...live.map((record) => routeRecord(record, pins.get(record.sourceId))),
         ...pinnedRecords.filter((_, index) => works[index]?.from === "snapshot"),
       ]
     : pinnedRecords;
+  const available = new Set(records.map((record) => record.sourceId));
+  const missing = new Set(input.sourceIds?.filter((id) => !available.has(id)));
+  // A combined list can include a child's snapshot even when My Library is offline.
+  // Match the overview's traversal and omit the child's local note and citation key.
+  if (missing.size) {
+    const here = nestedLocation(store.root);
+    const owner = here?.owner ?? store.root;
+    const nodes = await readNestedLibraries(owner).catch(() => []);
+    const branch = libraryBranch(nodes, here?.id ?? ".");
+    const byId = new Map(live.map((record) => [record.sourceId, record]));
+    for (const node of nodes) {
+      if (!missing.size) break;
+      if (!branch.has(node.id) || node.id === here?.id) continue;
+      const root = nestedStorage(owner, node.id);
+      const children = await listProjectPinnedWorks(
+        { ...store, root, access: "read" },
+        actor,
+        byId,
+      ).catch(() => []);
+      for (const work of children) {
+        if (work.from !== "snapshot" || !missing.delete(work.record.sourceId)) continue;
+        records.push(routeRecord(withoutProjectKey(work.record), undefined));
+        available.add(work.record.sourceId);
+      }
+    }
+  }
   const sourceIds = input.sourceIds
     ? await Promise.all(
-        input.sourceIds.map(async (sourceId) =>
-          records.some((record) => record.sourceId === sourceId)
-            ? sourceId
-            : libraryIdOf(store, sourceId),
-        ),
+        input.sourceIds.map(async (id) => (available.has(id) ? id : libraryIdOf(store, id))),
       )
     : undefined;
   return exportBibliography({

@@ -670,7 +670,13 @@ export async function moveScientProjectPins(input: {
       }
       const record = await readScientSourceRecord(library, id);
       if (!record) throw new Error("Source no longer available.");
-      const pin = newPinFor(record, used, actor, normalizePinNote(work.projectNote));
+      // Keep a custom project key unless another pin already owns it here.
+      const pin = newPinFor(
+        { ...record, citationKey: work.citationKey },
+        used,
+        actor,
+        normalizePinNote(work.projectNote),
+      );
       used.add(citationKeyComparisonValue(pin.citationKey));
       additions.push({ pin, extra: {}, workExtra: {} });
     }

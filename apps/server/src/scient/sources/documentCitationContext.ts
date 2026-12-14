@@ -9,7 +9,10 @@ import {
   type ReferenceDocument,
   type ScientSourceIdentifier,
 } from "@scientfactory/scient-sources";
-import { resolveScientProjectFile } from "@scientfactory/scient-sources/project-files";
+import {
+  resolveScientProjectFile,
+  type NestedLibrary,
+} from "@scientfactory/scient-sources/project-files";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -36,6 +39,31 @@ async function readProjectText(
 /** True for the project's own `references.bib` or `references.json`, at its top folder. */
 export function isManagedBibliography(path: string): boolean {
   return MANAGED_FILES.has(path.toLowerCase());
+}
+
+/** Explicit bibliography paths (including those inherited from LaTeX roots) take
+ * precedence over the folder default. All paths here are relative to the owner. */
+export function citationScope(nodes: readonly NestedLibrary[]) {
+  const folders = new Map<string, string>([[".", "."]]);
+  for (const node of nodes)
+    if (node.bibliography && node.folder)
+      folders.set(node.folder.normalize().toLowerCase(), node.id);
+  const managed = (path: string) =>
+    isManagedBibliography(NodePath.posix.basename(path))
+      ? folders.get(NodePath.posix.dirname(path).normalize().toLowerCase())
+      : undefined;
+  const owners = (path: string, bibliographies: readonly string[]) => {
+    const explicit = new Set(bibliographies.flatMap((bib) => managed(bib) ?? []));
+    if (explicit.size) return explicit;
+    let folder = NodePath.posix.dirname(path).normalize().toLowerCase();
+    while (folder !== "." && !folders.has(folder)) {
+      const parent = NodePath.posix.dirname(folder);
+      if (parent === folder) break;
+      folder = parent;
+    }
+    return new Set([folders.get(folder) ?? "."]);
+  };
+  return { managed, owners };
 }
 
 /** A work the project cites under one of its keys. */
@@ -349,6 +377,22 @@ const join = (...parts: ReadonlyArray<string>) =>
   NodePath.posix.normalize(NodePath.posix.join(...parts));
 const directoryOf = (path: string) => NodePath.posix.dirname(path);
 
+function indexWorks(works: readonly ProjectWork[]) {
+  const worksByKey = new Map<string, PreparedWork[]>();
+  for (const work of works) {
+    const key = citationKeyComparisonValue(work.citationKey);
+    const list = worksByKey.get(key) ?? [];
+    list.push({
+      sourceId: work.sourceId,
+      identifiers: comparableIdentifiers(work.identifiers),
+      title: comparableTitle(work.title),
+      year: work.year,
+    });
+    worksByKey.set(key, list);
+  }
+  return worksByKey;
+}
+
 /**
  * Every project document's bibliography contexts. A LaTeX part included by a root (a file with
  * `\documentclass`) is read in each whole document that includes it, whose bibliographies apply
@@ -361,18 +405,7 @@ export function createProjectCitationContext(input: {
   readonly latexPaths: ReadonlyArray<string>;
   readonly works: ReadonlyArray<ProjectWork>;
 }) {
-  const worksByKey = new Map<string, PreparedWork[]>();
-  for (const work of input.works) {
-    const key = citationKeyComparisonValue(work.citationKey);
-    const list = worksByKey.get(key) ?? [];
-    list.push({
-      sourceId: work.sourceId,
-      identifiers: comparableIdentifiers(work.identifiers),
-      title: comparableTitle(work.title),
-      year: work.year,
-    });
-    worksByKey.set(key, list);
-  }
+  const worksByKey = indexWorks(input.works);
   const latexSet: ReadonlySet<string> = new Set(input.latexPaths);
   const texts = new Map<string, Promise<string | { readonly problem: string }>>();
   const bibliographies = new Map<string, Promise<Bibliography>>();
@@ -513,6 +546,7 @@ export function createProjectCitationContext(input: {
       path: string,
       kind: "markdown" | "latex",
       content: string,
+      worksFor?: (paths: readonly string[]) => Promise<readonly ProjectWork[]>,
     ): Promise<DocumentCitationContext> => {
       const found = await contexts(path, kind, content);
       const problems = new Map<string, string>();
@@ -521,13 +555,15 @@ export function createProjectCitationContext(input: {
           problems.set(read.path, read.problem);
       }
       const resolved = new Map<string, CitationKeyResolution>();
+      const bibliographyPaths = found.flat().map((b) => b.path);
+      const index = worksFor ? indexWorks(await worksFor(bibliographyPaths)) : worksByKey;
       return {
-        bibliographyPaths: found.flat().map((b) => b.path),
+        bibliographyPaths,
         resolve: (key) => {
           const comparable = citationKeyComparisonValue(key);
           const known = resolved.get(comparable);
           if (known) return known;
-          const works = worksByKey.get(comparable) ?? [];
+          const works = index.get(comparable) ?? [];
           const result = combine(
             found.map((context) => resolveIn(context, comparable, works)),
             works,

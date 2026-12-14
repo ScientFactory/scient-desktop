@@ -365,7 +365,7 @@ export async function updateScientSource(
   // Find the documents before the key changes, so a scan failure leaves the old key in place.
   const scan =
     previousKey && previousKey !== input.metadata.citationKey
-      ? await scanCitationKeyRenameDocuments(input.root)
+      ? await scanCitationKeyRenameDocuments(input.root, "rename", previousKey)
       : undefined;
   const result = await updateScientSourceMetadata(input);
   const nextKey = result.record.citationKey;

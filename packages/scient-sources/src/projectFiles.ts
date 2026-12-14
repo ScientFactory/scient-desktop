@@ -270,7 +270,11 @@ export async function linkedLibraryFolder(base: string, node: NestedLibrary) {
   if (!node.folder) throw new Error("Link a folder first.");
   validateLibraries([{ ...node, parent: "." }]);
   const folder = NodePath.join(owner, node.folder);
-  await assertScientProjectDirectory(owner, folder);
+  await assertScientProjectDirectory(owner, folder).catch((error: unknown) => {
+    if (isNodeError(error, "ENOENT"))
+      throw new Error("Folder not found. Choose an existing folder in this project.");
+    throw error;
+  });
   for (let here = folder; here !== owner; here = NodePath.dirname(here)) {
     if (
       await NodeFSP.lstat(NodePath.join(here, ".scient/project.json")).then(

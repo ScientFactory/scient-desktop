@@ -1913,6 +1913,11 @@ it.effect("moves a paper and note, protects the destination from stale Undo and 
       await organizeLibrarySources(root, {
         change: { action: "pin", sourceId: record.sourceId, note: "Keep this" },
       });
+      await renameScientProjectPinKey({
+        projectRoot: root.root,
+        citationKey: (await readScientProjectPins(root.root))[0]!.citationKey,
+        to: "CustomSeminarKey",
+      });
       await organizeLibrarySources(root, {
         change: { action: "move-papers", destination: child.id, sourceIds: [record.sourceId] },
       });
@@ -1920,6 +1925,7 @@ it.effect("moves a paper and note, protects the destination from stale Undo and 
       const target = { ...root, root: child.root };
       const [p] = await readScientProjectPins(child.root);
       expect(p?.note).toBe("Keep this");
+      expect(p?.citationKey).toBe("CustomSeminarKey");
       const { readScientProjectPinNoteHistory } =
         await import("@scientfactory/scient-sources/project-pins");
       expect(
@@ -2316,6 +2322,140 @@ it.effect("can retry promotion through a project alias after registration fails"
       await promote();
       expect(await listScientLibraryReviewIds(folder)).toEqual([reviewId]);
       expect(await readScientProjectPins(folder)).toEqual(pins);
+    });
+  }),
+);
+
+it.effect("keeps explicit parent bibliographies in scope after linking a managed folder", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const root = yield* storeFor(f, "write");
+    yield* Effect.promise(async () => {
+      const folder = NodePath.join(f.root, "Course");
+      await NodeFSP.mkdir(folder);
+      const paper = await libraryRecord(f, "parent-paper", { title: "Parent paper" });
+      await organizeLibrarySources(root, { change: { action: "pin", sourceId: paper.sourceId } });
+      const key = (await readScientProjectPins(f.root))[0]!.citationKey;
+      const md = NodePath.join(folder, "essay.md");
+      await NodeFSP.writeFile(md, "---\nbibliography: ../references.bib\n---\n[@" + key + "]");
+      await NodeFSP.writeFile(
+        NodePath.join(f.root, "book.tex"),
+        "\\documentclass{book}\n\\input{Course/part}\n\\bibliography{references}",
+      );
+      await NodeFSP.writeFile(NodePath.join(folder, "part.tex"), "\\cite{" + key + "}");
+      await organizeLibrarySources(root, {
+        change: {
+          action: "edit-library",
+          parent: ".",
+          name: "Course",
+          folder: "Course",
+          bibliography: true,
+        },
+      });
+      const child = (
+        await libraryOverview(root, { scope: "project", background: false })
+      ).libraries!.find((n) => n.name === "Course")!;
+      const { referenceCheckSources } = await import("../references/ReferenceStores.ts");
+      const { citable } = referenceCheckSources(root);
+      expect(await citable!("Course/part.tex", "latex", "\\cite{" + key + "}")).toMatchObject([
+        { sourceId: paper.sourceId },
+      ]);
+      expect(await citable!("Course/local.md", "markdown", "[@" + key + "]")).toEqual([]);
+      const { listSourceUses, listCitationKeys } = await import("./SourceUses.ts");
+      const direct = { root: f.root, library: root.library };
+      const uses = await listSourceUses({ ...direct, sourceId: paper.sourceId });
+      expect(uses.occurrences.map((o) => o.path).sort()).toEqual([
+        "Course/essay.md",
+        "Course/part.tex",
+      ]);
+      expect(uses.complete).toBe(true);
+      for (const path of ["Course/essay.md", "Course/part.tex"]) {
+        expect(await listCitationKeys({ ...direct, path, keys: [key] })).toMatchObject({
+          complete: true,
+          keys: [{ status: "library", sourceIds: [paper.sourceId] }],
+        });
+      }
+      await expect(
+        organizeLibrarySources(root, {
+          change: { action: "move-papers", destination: child.id, sourceIds: [paper.sourceId] },
+        }),
+      ).rejects.toThrow(/cited/);
+      const { renameCitationKeyInProject } = await import("./LibraryCitation.ts");
+      expect((await renameCitationKeyInProject(child.root, key, "childKey")).renamedIn).toEqual([]);
+      expect(
+        (await renameCitationKeyInProject(f.root, key, "parentKey")).renamedIn.toSorted(),
+      ).toEqual(["Course/essay.md", "Course/part.tex"]);
+      expect(await NodeFSP.readFile(md, "utf8")).toContain("[@parentKey]");
+      await NodeFSP.writeFile(
+        md,
+        "---\nbibliography: [../references.bib, references.bib]\n---\n[@" + key + "]",
+      );
+      await expect(renameCitationKeyInProject(f.root, key, "ambiguous")).rejects.toThrow(
+        /multiple bibliographies/,
+      );
+    });
+  }),
+);
+
+it.effect("keeps healthy siblings readable when another library is damaged or missing", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const store = yield* storeFor(f, "write");
+    yield* Effect.promise(async () => {
+      const overview = (root: string) =>
+        libraryOverview({ ...store, root }, { scope: "project", background: false });
+      for (const name of ["Course", "Seminar"])
+        await organizeLibrarySources(store, {
+          change: { action: "edit-library", parent: ".", name },
+        });
+      const tree = (await overview(f.root)).libraries!;
+      const good = tree.find((n) => n.name === "Course")!;
+      const bad = tree.find((n) => n.name === "Seminar")!;
+      await expect(
+        organizeLibrarySources(store, {
+          change: { action: "edit-library", parent: ".", name: "Absent", folder: "missing" },
+        }),
+      ).rejects.toThrow(/^Folder not found/);
+      const paper = await libraryRecord(f, "healthy-paper", { title: "Healthy paper" });
+      await organizeLibrarySources(
+        { ...store, root: good.root },
+        { change: { action: "pin", sourceId: paper.sourceId } },
+      );
+      expect(
+        (await exportLibrarySources(store, { format: "bibtex", sourceIds: [paper.sourceId] }))
+          .sourceCount,
+      ).toBe(1);
+      await updateLibraryProjectNote(
+        { ...store, root: good.root },
+        {
+          sourceId: paper.sourceId,
+          note: "Course only",
+          expectedNote: null,
+        },
+      );
+      const dir = NodePath.join(bad.root, ".scient/library");
+      await NodeFSP.mkdir(dir, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(dir, "pins.json"), "<<<<<<<");
+      for (const missing of [false, true]) {
+        if (missing) await NodeFSP.rename(bad.root, bad.root + ".missing");
+        for (const root of [f.root, good.root]) {
+          const result = await overview(root);
+          expect(result.records.map((r) => r.sourceId)).toEqual([paper.sourceId]);
+          expect(result.issues).toMatchObject([{ message: expect.stringContaining("Seminar") }]);
+          expect(result.scopes.project).toBe(1);
+        }
+        await expect(overview(bad.root)).rejects.toThrow();
+        const offline = { ...store, access: "read" as const, exists: false };
+        const saved = await libraryOverview(offline, { scope: "project", background: false });
+        expect(saved.records[0]?.fromSnapshot).toBe(true);
+        const exported = await exportLibrarySources(offline, {
+          format: "bibtex",
+          sourceIds: saved.records.map((r) => r.sourceId),
+          includeNotes: true,
+        });
+        expect(exported.sourceCount).toBe(1);
+        expect(JSON.stringify(exported)).not.toContain("Course only");
+      }
     });
   }),
 );

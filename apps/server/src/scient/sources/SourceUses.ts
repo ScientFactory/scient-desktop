@@ -24,6 +24,7 @@ import {
 
 import { citationContext, citationOccurrences } from "./citationOccurrences.ts";
 import {
+  citationScope,
   createProjectCitationContext,
   isManagedBibliography,
   type ProjectWork,
@@ -61,7 +62,8 @@ async function findSourceUses(
     };
   }
   const storage = await canonicalizeScientSourceRoot(root);
-  const base = (await libraryDocumentsRoot(storage)) ?? storage;
+  const loc = nestedLocation(storage);
+  const base = loc?.owner ?? storage;
   const scan = await scanCitationKeyRenameDocuments(storage, "read");
   const project = createProjectCitationContext({
     root: base,
@@ -92,6 +94,8 @@ async function findSourceUses(
     if (cited.length === 0) continue;
     const document = await project.document(path, kind, text);
 
+    if (scan.scope && !scan.scope.owners(path, document.bibliographyPaths).has(loc?.id ?? "."))
+      continue;
     for (const occurrence of cited) {
       const resolution = document.resolve(occurrence.key);
       let through: Through;
@@ -108,7 +112,10 @@ async function findSourceUses(
         continue;
       } else if (resolution.status === "library") {
         through =
-          resolution.bibliography === null || isManagedBibliography(resolution.bibliography)
+          resolution.bibliography === null ||
+          (scan.scope
+            ? scan.scope.managed(resolution.bibliography) === (loc?.id ?? ".")
+            : isManagedBibliography(resolution.bibliography))
             ? { kind: "project" }
             : { kind: "bibliography", path: resolution.bibliography, confirmed: true };
       } else {
@@ -242,6 +249,7 @@ async function resolveCitationKeys(
   path: string,
   keys: ReadonlyArray<string>,
   works: ReadonlyArray<ProjectWork>,
+  worksFor?: (paths: readonly string[]) => Promise<readonly ProjectWork[]>,
 ): Promise<ScientSourceCitationKeys> {
   const kind = referenceDocumentKind(path);
   const requested = path.trim();
@@ -272,9 +280,12 @@ async function resolveCitationKeys(
   }).catch(() => null);
   const text = file ? await project.text(file.relativePath) : null;
   if (file === null || typeof text !== "string") {
-    return { keys: unique.map((key) => ({ key, ...project.unread(key) })), complete: false };
+    const fallback = worksFor
+      ? createProjectCitationContext({ root: base, latexPaths: [], works: await worksFor([]) })
+      : project;
+    return { keys: unique.map((key) => ({ key, ...fallback.unread(key) })), complete: false };
   }
-  const document = await project.document(file.relativePath, kind, text);
+  const document = await project.document(file.relativePath, kind, text, worksFor);
   const latexComplete =
     scan === null || (scan.skipped.length === 0 && (await project.unreadLatex()).length === 0);
   return {
@@ -290,41 +301,38 @@ export async function listCitationKeys(input: {
   readonly path: string;
   readonly keys: ReadonlyArray<string>;
 }): Promise<ScientSourceCitationKeys> {
-  let { root, path } = input;
-  if (!nestedLocation(root)) {
-    const nodes = await readNestedLibraries(root).catch(() => null);
-    if (!nodes) {
-      const direct = await resolveCitationKeys(
-        root,
-        path,
-        input.keys,
-        await libraryWorks(root, input.library),
-      );
-      return {
-        ...direct,
-        complete: false,
-        warning:
-          "Cannot read .scient/library/libraries.json. Only direct project keys were checked.",
-      };
-    }
-    const match = nodes
-      .filter(
-        (n) =>
-          n.bibliography &&
-          n.folder &&
-          path
-            .trim()
-            .normalize()
-            .toLowerCase()
-            .startsWith(n.folder.normalize().toLowerCase() + "/"),
-      )
-      .toSorted((a, b) => b.folder!.length - a.folder!.length)[0];
-    if (match?.folder) {
-      root = nestedStorage(root, match.id);
-      path = path.trim().split("/").slice(match.folder.split("/").length).join("/");
-    }
+  const storage = await canonicalizeScientSourceRoot(input.root);
+  const loc = nestedLocation(storage);
+  const root = loc?.owner ?? storage;
+  const nodes = await readNestedLibraries(root).catch(() => null);
+  if (!nodes) {
+    if (loc) throw new Error("Cannot read .scient/library/libraries.json.");
+    const direct = await resolveCitationKeys(
+      root,
+      input.path,
+      input.keys,
+      await libraryWorks(root, input.library),
+    );
+    return {
+      ...direct,
+      complete: false,
+      warning: "Cannot read .scient/library/libraries.json. Only direct project keys were checked.",
+    };
   }
-  return resolveCitationKeys(root, path, input.keys, await libraryWorks(root, input.library));
+  const linked = loc ? await libraryDocumentsRoot(storage) : null;
+  const path = linked
+    ? NodePath.relative(root, linked).split(NodePath.sep).join("/") + "/" + input.path
+    : input.path.trim();
+  const scope = citationScope(nodes);
+  return resolveCitationKeys(root, path, input.keys, [], async (paths) =>
+    (
+      await Promise.all(
+        [...scope.owners(path, paths)].map((id) =>
+          libraryWorks(nestedStorage(root, id), input.library),
+        ),
+      )
+    ).flat(),
+  );
 }
 
 /** A project that keeps its own sources: each record's own key. */
