@@ -6,7 +6,7 @@ const NAMED_FORMS =
   "[egx]?def|let|futurelet|(?:new|renew|provide)command|DeclareRobustCommand|" +
   "(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|(?:New|Renew|Declare)CommandCopy|" +
   "DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|(?:new|renew|provide)robustcmd|robustify|" +
-  "x?patchcmd|x?(?:ap|pre)tocmd|[gex]?(?:appto|preto)|alg(?:new|renew)command|newif|letcs|" +
+  "x?patchcmd|x?(?:app|pre)tocmd|[gex]?(?:appto|preto)|alg(?:new|renew)command|newif|letcs|" +
   "new(?:length|savebox|count|dimen|skip|muskip|toks|box)|(?:set|addto)length|advance|multiply|" +
   "divide|cs_(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)";
 const NAMED_TARGET = new RegExp(
@@ -32,7 +32,7 @@ const CREATING =
   /^(?:newcommand|(?:New|NewExpandable)DocumentCommand|newrobustcmd|newenvironment|NewDocumentEnvironment|algnewcommand|NewCommandCopy|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|new(?:length|savebox|count|dimen|skip|muskip|toks|box))$/u;
 // Forms whose effect is global: counters, register allocation, hooks, patches and expl3 `new`.
 const GLOBAL_FORM =
-  /^(?:[gx]def|cs[gx]def|cs_gset|cs_new|(?:set|addto|step|refstep)counter|new(?:length|savebox|count|dimen|skip|muskip|toks|box)|x?patchcmd|cspatchcmd|x?(?:ap|pre)tocmd|[gex]?(?:appto|preto)|cs[gex]?(?:appto|preto)|robustify|AddToHook(?:Next)?|(?:AtBegin|AtEnd|BeforeBegin|AfterEnd)Environment)/u;
+  /^(?:[gx]def|cs[gx]def|cs_gset|cs_new|(?:set|addto|step|refstep)counter|new(?:length|savebox|count|dimen|skip|muskip|toks|box)|x?patchcmd|cspatchcmd|x?(?:app|pre)tocmd|[gex]?(?:appto|preto)|cs[gex]?(?:appto|preto)|robustify|AddToHook(?:Next)?|(?:AtBegin|AtEnd|BeforeBegin|AfterEnd)Environment)/u;
 const OWN_ENVIRONMENT =
   /\\(?:(?:new|renew|provide)environment|(?:New|Renew|Provide|Declare)DocumentEnvironment)\*?\s*\{([^{}]*)\}/gu;
 // Counter and length changes are statements Visual reads in place; nested, they hide a value.
