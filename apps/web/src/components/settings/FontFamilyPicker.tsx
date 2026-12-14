@@ -102,7 +102,7 @@ export function FontFamilyPicker({
   onSelect,
 }: {
   ariaLabel: string;
-  triggerWidth?: "default" | "content";
+  triggerWidth?: "default" | "fluid";
   defaultFamily: string;
   /** CSS stack that an unset preference actually uses. */
   defaultPreviewFontFamily: string;
