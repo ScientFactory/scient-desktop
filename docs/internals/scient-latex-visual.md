@@ -1654,43 +1654,45 @@ Title, authors and date are editable on paper where their source is supported.
 Document > Title & authors focuses them if a title block exists; otherwise Add a
 title explicitly creates/restores the standard block without clearing effective
 metadata. Editing metadata does not itself insert a title block, and there is no
-paragraph-to-title command. Clearing author/date can hide the corresponding
-field. Nothing undeclared is drawn: no date without `\date`, and `\date{\today}`
-is a locked entry. Custom title formatting/pages remain Source-owned.
+paragraph-to-title command. Nothing undeclared is drawn: no date without `\date`,
+and `\date{\today}` is a locked piece. Custom title formatting/pages remain
+Source-owned. Adding a title creates only missing declarations, read with the same
+parser, and is refused when one exists that it cannot read.
+
 `latexTitleDeclarationList` collects every title-block declaration before
-`\maketitle`; the setup preamble's copy of a root's own declarations is matched
-against the document and counted once, and every repeated declaration is kept.
-`frontMatterDeclarations` gives a declaration the fragment does not own (an
-Elsevier `frontmatter` read with the preamble) index -1, and it is locked.
-Adding a title creates only missing
-declarations, read with the same parser, and is refused when one exists that it
-cannot read. With several author-block declarations (authblk `\author[1]`,
-`\affil`, `\institute`, `\email`, `\orcid`, `\address`, `\affiliation`, REVTeX,
-Elsevier, acmart and LNCS forms) the title node carries `frontMatter`: one entry
-per declaration, in source order, with its index among the document's own
-declarations and its argument as `pieces` (`latexFieldPieces.ts`). Each literal
-run of text is an editable piece; commands, class marks, `\and`, `\sep`, comments
-and optional arguments are locked pieces that show their source (logos by name,
-`\textsuperscript` and `\inst` as superscripts), and a wrapper such as
-`\institution{…}` or Elsevier's `city={…}` locks only its name and braces. A
-command in the document's own-names set is shown as source. A command with no
-text argument is a switch shown as a locked piece. `latexFieldPiecesEdit` accepts
-one changed editable piece and patches only its range, after the entry's name is
-checked against `latexTitleDeclarationList(source).all[index]`. A title that is
-not one plain piece carries `titlePieces` the same way. The scalar author and
-date fields remain for a plain block of at most one own author and date, so the
-add-author and add-date flows keep working. Elsevier named labels print as letters
-in affiliation order. `latexFrontMatterRegion` walks back from `\maketitle` over
-document commands and abstracts for every class, and `anchorTitleBlock` moves the
-title node to the start of that run (or into an Elsevier `frontmatter`), so a
-journal title block appears where it is declared and each block in the run keeps
-its own place and source. Running heads, `\preprint`, `\received` and
-`CCSXML` are small locked pieces. `\keywords`, `keyword`/`keywords`/`IEEEkeywords`
-environments and `\ccsdesc` are labelled lines; a plain list is patched by
-`latexKeywordsSource` and any other list by its pieces
-(`latexKeywordPiecesSource`). Those commands inside `document` are hidden
-document-command blocks. `\title[Short]{Long}` patches only the long title, and
-`\abstract{…}` is read like the `abstract` environment.
+`\maketitle`. `frontMatterDeclarations` makes each one an entry of the title
+node's `frontMatter`, in source order: titles, authors, dates, author-block lines,
+and keyword lists or CCS concepts that stand among them (`ownPlace` fields after the
+last title-block declaration keep their own block). An entry's identity is its
+`index` among the document's own declarations; equal text never merges entries. A
+declaration the fragment does not own (an Elsevier `frontmatter` read with the
+preamble) has index -1 and is locked. The argument is drawn as `pieces`
+(`latexFieldPieces.ts`): text fields alternate with locked pieces, with a field,
+empty or not, between two locks and at either end, and each field is an exact run
+of the argument. Locked pieces show their source, except these fixed prints: the
+LaTeX logos by name, plain `\\` and (outside keyword lines) `\and` as a line
+break, `\sep` in keyword lines as ", ", and an LNCS or svjour3 `\inst{…}` of
+digits and commas as a superscript. A wrapper such as `\institution{…}` or
+Elsevier's `city={…}` locks only its name and braces; a command with no text
+argument is a switch shown as a locked piece.
+
+`updateTitleMetadata` accepts exactly one changed entry, checks its name against
+`latexTitleDeclarationList(source).all[index]` and patches only the changed field's
+range (`latexFieldPiecesEdit`), to and from empty alike, so an entry never changes
+kind. The node's `title`, `author` and `date` are strings only for a declaration
+the source lacks: the view's add field writes it once, on blur, and the accepted
+projection takes the block the source reads (`addedTitleBlock`), where it is an
+entry. An empty `\date{}` entry keeps its field mounted and hidden, so Undo shows
+its text again and leaving the field writes nothing. Field-to-source navigation
+reads the entry index and piece (`latexFrontMatterPieceRange`).
+`latexFrontMatterRegion` draws the block at the start of the declarations and
+abstracts right before `\maketitle`, or earlier at the first declaration of the
+non-prose run (past a teaser); Elsevier's `frontmatter` is anchored by the
+environment, also while its body is written (`withFrontmatterBody`). Running heads,
+`\preprint`, `\received` and `CCSXML` are small locked pieces; Beamer's `\subject`
+prints nowhere. Keyword lines in their own place are patched by their pieces
+(`latexKeywordPiecesSource`). `\title[Short]{Long}` patches only the long title,
+and `\abstract{…}` is read like the `abstract` environment.
 
 In the letter class, `visualSetup` reads `\address`, `\signature` and `\date`
 from the preamble (`LatexLetterSetup`). `letter` is no longer an owned
