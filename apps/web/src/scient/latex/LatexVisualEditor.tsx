@@ -6543,8 +6543,9 @@ const LatexColor = Mark.create({
       run: { default: null, rendered: false },
     };
   },
+  // A box is the background mark's: read as this one, text typed in it through the page loses it.
   parseHTML() {
-    return [{ tag: "span[data-latex-color]" }];
+    return [{ tag: 'span[data-latex-color]:not([data-latex-color$="box"])' }];
   },
   renderHTML({ mark }) {
     const command = String(mark.attrs.command);
