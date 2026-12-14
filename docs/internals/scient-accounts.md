@@ -781,18 +781,24 @@ consumer's project. Activity names the plugin, variable and agent.
   existing account, and plain-file keys by name that no account's `envName` matches.
 - Server sign-in and session-signing material is never moved.
 
-## Existing Chrome tabs
+## Shared Chrome profiles
 
-Settings → Accounts & secrets → Browser profiles lists local Scient Agent extension
-connections on demand. Desktop requests only a sharing label and a handle for
-the current browser run. Selecting a row opens Chrome's own options page.
-Only the extension can grant or revoke sharing. Desktop refreshes when focus
-returns. Discovery does not enumerate tabs or copy sign-ins into Scient.
+Settings → Accounts & secrets → Browser profiles reads local extension connections
+when the section opens and on focus. A session handle opens the matching Chrome
+options page. Only the extension grants or revokes sharing. After sharing, the
+relay also returns a label and a stable profile ID for the same access and project
+controls as Scient profiles. Older connections without that ID can still open
+options. Settings never matches profiles by name, enumerates tabs or copies sign-ins.
 
-Ordinary preview calls stay in Scient. An agent may select shared Chrome when
-requested or when a task needs a tab's sign-in or current state. The explicit
-`browser: "chrome"` request and returned tab handles select Chrome.
-Existing profile permissions, task scope and tab ownership still apply.
+Connect Chrome verifies the managed Scient Agent executable and runs its relay
+installer with `--no-chrome`. The user loads the prepared extension in Chrome.
+
+Ordinary preview calls stay in Scient. For a shared sign-in or live tab, use
+`preview_status(browser=chrome)`. With an up-to-date relay, `preview_open(url, profileId)`
+creates a tab in the selected profile. `preview_open(tabId)` borrows an existing
+tab. Both require current sharing, account authorization and exclusive ownership.
+`scient_preview_close` closes only a tab created on that connection and releases
+a borrowed tab in place.
 
 ## Agent tools
 
