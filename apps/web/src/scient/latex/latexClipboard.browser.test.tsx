@@ -430,12 +430,87 @@ it("never writes a label key twice, and numbers no reference to a repeated key",
   ] as const) {
     editor = await mount(_fixture, `\\section{First}\\label{s}\n\nSee \\ref{s}.${second}`);
     await expect
-      .poll(() => editor.view.dom.querySelector("p")?.textContent?.slice(0, shown.length), {
-        timeout: 10000,
-      })
+      .poll(
+        () =>
+          Array.from(editor.view.dom.querySelectorAll("p"))
+            .find((paragraph) => paragraph.textContent?.startsWith("See"))
+            ?.textContent?.slice(0, shown.length),
+        { timeout: 10000 },
+      )
       .toBe(shown);
     await _cleanupFixture0(_fixture);
   }
+});
+
+// Every way a key is defined, as the one label inventory reads it: a paste repeating it is refused.
+it.each([
+  [String.raw`\section{First}\label[section]{s}`, String.raw`\label{s} See.`, undefined],
+  [String.raw`\section{First}\label{s}`, String.raw`\label[section]{s} See.`, undefined],
+  ["\\section{First}\\label{s% the key\n}", String.raw`\label{s} See.`, undefined],
+  [
+    String.raw`\lstinputlisting[caption=Code,label=s]{code.py}`,
+    String.raw`\label{s} See.`,
+    "listings",
+  ],
+  [
+    "\\begin{lstlisting}[caption=Code,label=s]\nx = 1\n\\end{lstlisting}",
+    String.raw`\label{s} See.`,
+    "listings",
+  ],
+])("refuses a paste defining a key %j already defines", async (defined, pasted, packages) => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(_fixture, `${defined}\n\nNext.`, false, packages);
+  const original = source;
+  editor.commands.setTextSelection(after(editor, "Next."));
+  const transfer = new DataTransfer();
+  transfer.setData("application/x-latex", pasted);
+  transfer.setData("text/plain", pasted);
+  clipboard(editor, "paste", transfer);
+  await expect
+    .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+    .toBeVisible();
+  expect(source).toBe(original);
+  expect(edits).toBe(0);
+});
+
+it("numbers no reference to a key the inventory sees twice, nor after an input Visual did not follow", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  for (const [body, shown] of [
+    ["\\section{First}\\label{s}\n\nSee \\ref{s}.", "See 1."],
+    [
+      "\\section{First}\\label{s}\n\n\\section{Second}\\label[section]{s}\n\nSee \\ref{s}.",
+      "See [s].",
+    ],
+    [
+      "\\section{First}\\label{s}\n\n\\section{Second}\\label{s% again\n}\n\nSee \\ref{s}.",
+      "See [s].",
+    ],
+    ["\\input{chapters/missing}\n\n\\section{First}\\label{s}\n\nSee \\ref{s}.", "See [s]."],
+  ] as const) {
+    const editor = await mount(_fixture, body);
+    await expect
+      .poll(
+        () =>
+          Array.from(editor.view.dom.querySelectorAll("p"))
+            .find((paragraph) => paragraph.textContent?.startsWith("See"))
+            ?.textContent?.slice(0, shown.length),
+        { timeout: 10000 },
+      )
+      .toBe(shown);
+    await _cleanupFixture0(_fixture);
+  }
+  // What is not known refuses nothing: a new key pastes after an input Visual did not follow.
+  const editor = await mount(_fixture, "\\input{chapters/missing}\n\nNext.");
+  editor.commands.setTextSelection(after(editor, "Next."));
+  const transfer = new DataTransfer();
+  transfer.setData("application/x-latex", String.raw`\label{t}`);
+  transfer.setData("text/plain", String.raw`\label{t}`);
+  clipboard(editor, "paste", transfer);
+  await expect.poll(() => source).toBe(document("\\input{chapters/missing}\n\nNext.\\label{t}"));
 });
 
 it("preserves existing formula and table copy events", async () => {

@@ -2,7 +2,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, type Selection } from "@tiptap/pm/state";
 import { latexExamItemCommand } from "./latexExamLists";
-import { latexRepeatsLabel } from "./latexLabelKeys";
+import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import type { LatexOwnedSourcePatch, LatexSourceEdit } from "./latexSourceEditPlan";
 import { projectLatexVisualDocument, type LatexVisualDocument } from "./latexVisualDocument";

@@ -14,7 +14,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { latexCounterLabel } from "./latexDocumentStructure";
-import { latexRepeatedLabels } from "./latexLabelKeys";
+import { latexLabelInventory, latexRepeatedLabels } from "./latexLabelAuthoring";
 import { latexNoteSource } from "./latexNoteSource";
 import { projectMathNumbering } from "./latexMathNumbering";
 import {
@@ -1069,8 +1069,12 @@ function equationReferences(
     }
   }
   result.contents.sort((a, b) => a.position - b.position);
-  // A key defined twice, whatever owns either label, numbers nothing.
-  for (const key of latexRepeatedLabels(clean)) result.labels.delete(key);
+  // A key defined twice, whatever owns either label, numbers nothing; after an input Visual
+  // did not follow, which may step any counter, a reference shows its key.
+  for (const key of latexRepeatedLabels(source)) result.labels.delete(key);
+  if (latexLabelInventory(source).unfollowed)
+    for (const [key, target] of result.labels)
+      result.labels.set(key, { ...target, number: null, panelNumber: null });
   return result;
 }
 

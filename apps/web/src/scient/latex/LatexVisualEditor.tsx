@@ -457,7 +457,7 @@ import { latexPastedTableSlice } from "./latexPastedTables";
 import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
-import { latexRepeatsLabel } from "./latexLabelKeys";
+import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import {
   LATEX_ITEMS_CLIPBOARD,
   latexCarriedItemsEdit,

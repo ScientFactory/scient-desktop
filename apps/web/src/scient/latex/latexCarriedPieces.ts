@@ -3,7 +3,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
-import { latexRepeatsLabel } from "./latexLabelKeys";
+import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import type { LatexOwnedSourcePatch, LatexSourceEdit } from "./latexSourceEditPlan";
 import { latexVisualNodeSignature, projectLatexVisualDocument } from "./latexVisualDocument";

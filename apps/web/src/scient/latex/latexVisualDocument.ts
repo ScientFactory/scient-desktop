@@ -118,7 +118,7 @@ import {
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
-import { latexRepeatsLabel } from "./latexLabelKeys";
+import { latexRepeatsLabel } from "./latexLabelAuthoring";
 import {
   latexDisplayWithoutComments,
   latexFrontMatterText,

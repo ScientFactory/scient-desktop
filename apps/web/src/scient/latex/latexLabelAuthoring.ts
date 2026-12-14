@@ -5,7 +5,7 @@ import {
   patchLatexSource,
   latexSourcePatches,
 } from "./latexSourceSyntax";
-import { latexLiteralBlock } from "./latexLiteral";
+import { latexLiteralBlock, latexLiteralFileInput } from "./latexLiteral";
 import { latexTitleDeclarationList } from "./latexDocumentStructure";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { msg } from "gt-react";
@@ -23,6 +23,25 @@ export function latexLabelInventory(source: string) {
   return inventoryCache.inventory;
 }
 
+const labelCounts = (source: string) => {
+  const counts = new Map<string, number>();
+  for (const { key } of latexLabelInventory(source).targets)
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
+};
+
+/** Label keys defined more than once: a reference to one has no definite number. */
+export function latexRepeatedLabels(source: string): string[] {
+  return [...labelCounts(source)].flatMap(([key, count]) => (count > 1 ? [key] : []));
+}
+
+/** Whether an edit defines a label key again: more often than before, and more than once. */
+export function latexRepeatsLabel(before: string, after: string): boolean {
+  if (!/\\label|label\s*=/u.test(after)) return false;
+  const was = labelCounts(before);
+  return [...labelCounts(after)].some(([key, count]) => count > 1 && count > (was.get(key) ?? 0));
+}
+
 const REFERENCES = new Set(
   "ref eqref pageref autoref nameref cref Cref subref cpageref Cpageref labelcref namecref nameCref lcnamecref vref Vref vpageref fullref".split(
     " ",
@@ -30,15 +49,30 @@ const REFERENCES = new Set(
 );
 const RANGES = new Set("crefrange Crefrange cpagerefrange Cpagerefrange vrefrange".split(" "));
 
+/** `\label`'s key: after cleveref's optional type, less the comments TeX skips inside it. */
+function labelKey(source: string, at: number) {
+  const type = source[at] === "[" ? arg(source, at, "[", "]") : null;
+  const key = arg(source, type?.end ?? at);
+  return key && { ...key, value: key.value.replace(/%[^\n]*(?:\n[\t ]*|$)/gu, "") };
+}
+
 function readLabelInventory(source: string) {
   const targets: { key: string; from: number; to: number; uses: number; duplicate: boolean }[] = [];
   const references: { from: number; to: number; keys: string[] }[] = [];
   // Inline code that cannot be bounded may hide or expose references.
   let incomplete = latexUncertainLiterals(source).length > 0;
+  // An input Visual did not follow may define keys and step any counter.
+  let unfollowed = false;
   for (const command of latexSourceCommands(source)) {
-    if (command.name === "begin") {
-      const listing = latexLiteralBlock(source, command.from);
-      const label = listing?.environment === "lstlisting" ? listing.options.get("label") : null;
+    if (command.name === "begin" || command.name === "lstinputlisting") {
+      const listing = command.name === "begin" ? latexLiteralBlock(source, command.from) : null;
+      // A listing's `label=`, in its environment's options or in `\lstinputlisting`'s.
+      const label =
+        listing?.environment === "lstlisting"
+          ? listing.options.get("label")
+          : command.name === "lstinputlisting"
+            ? latexLiteralFileInput(source, command.from)?.label
+            : null;
       if (label) {
         if (!/^[^{}\\%\s#$&~^,]+$/u.test(label.value)) incomplete = true;
         targets.push({
@@ -51,7 +85,8 @@ function readLabelInventory(source: string) {
       }
     }
     if (["input", "include", "csname", "catcode"].includes(command.name)) incomplete = true;
-    const label = command.name === "label" ? arg(source, command.to) : null;
+    if (command.name === "input" || command.name === "include") unfollowed = true;
+    const label = command.name === "label" ? labelKey(source, command.to) : null;
     if (label)
       targets.push({ key: label.value, from: label.from, to: label.to, uses: 0, duplicate: false });
     const first =
@@ -83,6 +118,7 @@ function readLabelInventory(source: string) {
     targets,
     references,
     incomplete,
+    unfollowed,
     unresolved: [...uses.keys()].filter((key) => !definitions.has(key)),
   };
 }
