@@ -17,6 +17,7 @@ import { classifyMarkdownPersistenceFailure } from "~/scient/markdownEditor/pers
 
 import {
   clearProjectFileQueryData,
+  getProjectFileQueryAtom,
   useProjectFileQuery,
 } from "~/components/files/projectFilesQueryState";
 import { m } from "~/i18n/messages";
@@ -26,6 +27,7 @@ import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh
 const isPublicationAttention = Schema.is(ProjectFilePublicationAttention);
 
 const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+const NO_FILE_READ_ATOM = Atom.make(AsyncResult.initial<unknown, unknown>(false));
 const EMPTY_FILE_CHANGES_ATOM = Atom.make(
   AsyncResult.initial<ProjectFileWatchEvent, never>(false),
 ).pipe(Atom.withLabel("scient-file-changes:empty"));
@@ -85,6 +87,8 @@ export interface FileReloadNotice {
   readonly relativePath: string;
   readonly contents: string | null;
   readonly revision: string;
+  /** Waiting, and the last read failed or the file is not text; the next read may work. */
+  readonly readFailed?: true;
 }
 
 export interface FileSaveErrorNotice {
@@ -124,6 +128,16 @@ export function useWorkspaceFileRefresh(input: {
   const [reloadNotice, setReloadNotice] = useState<FileReloadNotice | null>(null);
   const [saveError, setSaveError] = useState<FileSaveErrorNotice | null>(null);
   const [saveResolution, setSaveResolution] = useState<FileSaveResolution | null>(null);
+  /** The conflict last shown, so its replay to a remounted editor is known. */
+  const [conflictSeen, setConflictSeen] = useState<unknown>(null);
+  /** The notice waits for a read that settles after `from`, the query's result when it began. */
+  const [awaitedRead, setAwaitedRead] = useState<{ readonly from: unknown } | null>(null);
+  // Every settled read is a new result, also when it reuses the same file data.
+  const readResult = useAtomValue(
+    input.relativePath !== null && file.authoritativeData !== null
+      ? getProjectFileQueryAtom(input.environmentId, input.cwd, input.relativePath)
+      : NO_FILE_READ_ATOM,
+  );
   const saveResolutionRef = useRef<FileSaveResolution | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the save resolution for async save handlers to read
   useLayoutEffect(() => {
@@ -163,6 +177,8 @@ export function useWorkspaceFileRefresh(input: {
     setReloadNotice(null);
     setSaveError(null);
     setSaveResolution(null);
+    setConflictSeen(null);
+    setAwaitedRead(null);
   }
   const observedPath = useRef(input.relativePath);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets observed-change and confirmed-save refs when the workspace path changes
@@ -221,6 +237,19 @@ export function useWorkspaceFileRefresh(input: {
           : current,
       );
   }
+  // The wait ends when a read settles readable, also when it returns the same file as before.
+  const readable = file.error === null ? file.authoritativeData : null;
+  if (awaitedRead !== null && readResult !== awaitedRead.from && !readResult.waiting) {
+    if (readable === null) setAwaitedRead({ from: readResult });
+    else {
+      setAwaitedRead(null);
+      setReloadNotice((current) =>
+        current?.relativePath === input.relativePath && current.contents === null
+          ? { ...current, contents: readable.contents, revision: readable.revision }
+          : current,
+      );
+    }
+  }
 
   const handleSaveFailure = (path: string, error: unknown) => {
     if (path !== input.relativePath) return;
@@ -243,12 +272,24 @@ export function useWorkspaceFileRefresh(input: {
     ) {
       setSaveError(null);
       const authoritative = file.authoritativeData;
+      // Replayed to a remounted editor: a read on its way is left alone, a read settled since is current.
+      const replayed = error === conflictSeen;
+      const stillWaiting = replayed && awaitedRead !== null;
+      const copy =
+        replayed && !stillWaiting
+          ? readable
+          : authoritative?.revision === error.currentRevision
+            ? authoritative
+            : null;
+      setConflictSeen(error);
       setReloadNotice({
         kind: "external-change",
         relativePath: path,
-        contents: authoritative?.revision === error.currentRevision ? authoritative.contents : null,
-        revision: error.currentRevision,
+        contents: copy?.contents ?? null,
+        revision: copy?.revision ?? error.currentRevision,
       });
+      if (stillWaiting) return;
+      if (copy === null) setAwaitedRead({ from: readResult });
       refreshAuthoritativeFile();
       return;
     }
@@ -389,7 +430,10 @@ export function useWorkspaceFileRefresh(input: {
     handleSaveConfirmed,
     handleSaveFailure,
     handleSaveResolutionApplied,
-    reloadNotice,
+    reloadNotice:
+      reloadNotice?.contents === null && file.error !== null
+        ? { ...reloadNotice, readFailed: true as const }
+        : reloadNotice,
     requestRetrySave,
     requestManualReload,
     requestOverwrite,

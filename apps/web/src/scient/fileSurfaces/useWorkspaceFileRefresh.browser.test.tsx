@@ -39,6 +39,7 @@ vi.mock("~/state/projects", () => ({
 }));
 vi.mock("~/components/files/projectFilesQueryState", () => ({
   clearProjectFileQueryData: mocks.clearFile,
+  getProjectFileQueryAtom: vi.fn(),
   // Markdown persistence, which the refresh hook reaches, also imports these.
   confirmProjectFileQueryData: vi.fn(),
   setProjectFileQueryData: vi.fn(),
