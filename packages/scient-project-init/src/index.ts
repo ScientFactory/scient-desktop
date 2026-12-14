@@ -5,7 +5,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { renderAgentsTemplate, renderProjectTemplate } from "./templates.ts";
+import {
+  renderAgentsTemplate,
+  renderProjectTemplate,
+  starterFolders,
+  type StartingPoint,
+} from "./templates.ts";
 
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
@@ -60,6 +65,7 @@ interface ProjectInitializationTransaction {
   readonly createdAt: string;
   readonly title: string;
   readonly identity: ScientProjectIdentity;
+  readonly startingPoint?: StartingPoint;
   readonly files: ReadonlyArray<TransactionFileEntry>;
 }
 
@@ -146,6 +152,10 @@ function parseTransaction(content: string): ProjectInitializationTransaction | n
       typeof candidate.title !== "string" ||
       candidate.title.trim().length === 0 ||
       !parseIdentity(stableJson(candidate.identity)) ||
+      (candidate.startingPoint !== undefined &&
+        candidate.startingPoint !== "blank" &&
+        candidate.startingPoint !== "study" &&
+        candidate.startingPoint !== "research") ||
       !Array.isArray(candidate.files)
     ) {
       return null;
@@ -286,6 +296,12 @@ async function inspectResolvedRoot(root: string): Promise<ScientProjectInspectio
   }
 
   if (transaction) {
+    for (const folder of starterFolders(transaction.startingPoint)) {
+      const { kind } = await snapshotPath(NodePath.join(root, folder));
+      if (kind !== "missing" && kind !== "directory") {
+        issues.push({ path: folder, message: "A file or link is in the way of a starter folder." });
+      }
+    }
     for (const file of transaction.files) {
       const currentPath = NodePath.join(root, file.path);
       const currentSnapshot = await snapshotPath(currentPath);
@@ -365,6 +381,7 @@ async function writeMissingFile(
 async function initializeResolvedRoot(
   root: string,
   requestedTitle?: string,
+  startingPoint?: StartingPoint,
 ): Promise<ScientProjectInitializationResult> {
   const initialInspection = await inspectResolvedRoot(root);
   if (initialInspection.state === "conflicting") {
@@ -407,8 +424,8 @@ async function initializeResolvedRoot(
     createdAt: now,
   };
   const candidateFiles = [
-    { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title) },
-    { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate() },
+    { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title, startingPoint) },
+    { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate(startingPoint) },
   ];
   const files: ReadonlyArray<TransactionFileEntry> =
     existingTransaction?.files ??
@@ -421,6 +438,7 @@ async function initializeResolvedRoot(
     createdAt: now,
     title,
     identity,
+    ...(startingPoint && startingPoint !== "blank" ? { startingPoint } : {}),
     files,
   };
   const transactionContents = stableJson(transaction);
@@ -429,6 +447,18 @@ async function initializeResolvedRoot(
       encoding: "utf8",
       flag: "wx",
     });
+  }
+
+  // A resumed setup must use the original choice, even when Finish setup has no starter.
+  for (const folder of starterFolders(transaction.startingPoint)) {
+    const path = NodePath.join(root, folder);
+    try {
+      await NodeFSP.mkdir(path);
+    } catch (error) {
+      if (!isNodeError(error, "EEXIST") || (await snapshotPath(path)).kind !== "directory") {
+        throw error;
+      }
+    }
   }
 
   const created: string[] = [];
@@ -471,6 +501,7 @@ async function initializeResolvedRoot(
 export function initializeScientProject(input: {
   readonly root: string;
   readonly title?: string;
+  readonly startingPoint?: StartingPoint;
 }): Promise<ScientProjectInitializationResult> {
   const requested = requestedRoot(input.root);
   const running = initializationByRequest.get(requested);
@@ -480,7 +511,7 @@ export function initializeScientProject(input: {
       // Two paths for one folder, such as through a link, share it too.
       const sameFolder = initializationByRoot.get(root);
       if (sameFolder) return sameFolder;
-      const setup = initializeResolvedRoot(root, input.title).finally(() => {
+      const setup = initializeResolvedRoot(root, input.title, input.startingPoint).finally(() => {
         initializationByRoot.delete(root);
       });
       initializationByRoot.set(root, setup);
