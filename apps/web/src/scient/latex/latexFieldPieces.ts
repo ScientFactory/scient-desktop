@@ -394,8 +394,8 @@ function runPatch(
   const from = kept ? units[kept - 1]!.to : piece.from;
   const to = tail < units.length ? units[tail]!.from : piece.to;
   let text = reading.escape(next.slice(before, next.length - after));
-  // A letter typed right after a command's name would join it: an empty group ends the name.
-  if (/^[A-Za-z@]/u.test(text) && /(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u.test(value.slice(0, from)))
+  // Text typed right after a command's name would join it or end it: an empty group ends it.
+  if (/^[^\s\\{}%$]/u.test(text) && /(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u.test(value.slice(0, from)))
     text = `{}${text}`;
   return { from, to, text };
 }

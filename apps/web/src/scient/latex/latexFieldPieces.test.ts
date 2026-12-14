@@ -163,6 +163,14 @@ describe("field boundaries", () => {
   it("ends a command's name before a letter typed right after it", () => {
     expect(type("The \\LaTeX", "", "X", "title")).toBe("The \\LaTeX{}X");
   });
+
+  it("ends a command's name before a digit typed right after it", () => {
+    expect(type("The \\LaTeX", "", "2", "title")).toBe("The \\LaTeX{}2");
+    expect(latexFieldPieces("The \\LaTeX{}2", reading("title")).at(-1)).toEqual({
+      text: "2",
+      editable: true,
+    });
+  });
 });
 
 describe("field pieces", () => {
