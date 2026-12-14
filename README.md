@@ -22,3 +22,12 @@ I compared isolated macOS Electron builds at `668798a3d7b` and `69e3c3640bb`. I 
 
 ![Light](scient-light.png)
 ![Dark](scient-dark.png)
+
+## After integrating #1219
+
+I checked the isolated macOS Electron app at `73ea0f5f62d`. The composer kept its attachment, model, dictation and send controls. Voice & Transcription showed one Raw audio switch alongside the narration and recording settings. I switched Raw audio on, left the page, changed the theme and returned to confirm it stayed on. I then restored both settings. I cropped the captures to omit the account and machine panels and masked device names.
+
+| Screen | Light | Dark |
+| --- | --- | --- |
+| Input | ![Raw audio off](input-light-panel.png) | ![Raw audio on after navigation](input-dark-panel.png) |
+| Composer | ![New chat](composer-panel.png) | ![New chat in dark mode](composer-dark-panel.png) |
