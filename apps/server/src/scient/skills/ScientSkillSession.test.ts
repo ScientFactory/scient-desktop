@@ -129,19 +129,26 @@ describe("Scient skill session planning", () => {
     expect(ScientSkillSession.SCIENT_SKILL_DELIVERY.muse).toBe("mcp");
   });
 
-  it.effect("offers workspace preparation with both guides across project starters", () =>
+  it.effect("offers workspace preparation with or without a starter or project", () =>
     Effect.gen(function* () {
-      for (const startingPoint of ["blank", "study", "research"] as const) {
-        const projectRoot = yield* Effect.promise(() => fixture("scient-starter-"));
-        yield* Effect.promise(() => initializeScientProject({ root: projectRoot, startingPoint }));
+      for (const context of ["blank", "study", "research", "ordinary", "no-project"] as const) {
+        const projectRoot =
+          context === "no-project"
+            ? undefined
+            : yield* Effect.promise(() => fixture("scient-starter-"));
+        if (projectRoot && context !== "ordinary" && context !== "no-project") {
+          yield* Effect.promise(() =>
+            initializeScientProject({ root: projectRoot, startingPoint: context }),
+          );
+        }
         const plan = yield* resolvePlan(
           { releases: BUILT_IN_SKILL_RELEASES, diagnostics: [] },
           { userSkills: [], projectSkills: [], trustedProjects: [] },
-          { provider: ProviderDriverKind.make("codex"), projectRoot },
+          { provider: ProviderDriverKind.make("codex"), ...(projectRoot ? { projectRoot } : {}) },
           BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
         );
         const turn = prepareScientSkillTurn(
-          "Help me organize this workspace",
+          "Help me organize my event folder around vendors and permits",
           plan.skills,
           plan.releases,
           {
@@ -150,6 +157,9 @@ describe("Scient skill session planning", () => {
             catalogIndex: "full",
           },
         );
+        if (projectRoot && context === "ordinary") {
+          expect(yield* Effect.promise(() => NodeFSP.readdir(projectRoot))).toEqual([]);
+        }
         expect(turn.runtimeInstruction).toContain("- prepare-workspace:");
         const skill = turn.skillScope.skills.find(({ name }) => name === "prepare-workspace");
         expect(skill).toMatchObject({ activationScope: "user", invocationPolicy: "automatic" });

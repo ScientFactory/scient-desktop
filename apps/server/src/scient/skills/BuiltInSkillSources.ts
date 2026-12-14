@@ -825,45 +825,47 @@ For chat-only requests, give the notes in chat and create no file. Otherwise sav
     files: Object.freeze({
       "SKILL.md": `---
 name: prepare-workspace
-description: Set up or organize a new or existing workspace, add a course, or prepare a research project around my materials. Skip individual study or research tasks, general Scient help and reproducibility reviews.
+description: Set up or organize a project, folder or workspace around my materials, or add a course. Skip single deliverables, tooling setup, general Scient help and reproducibility or onboarding reviews and fixes.
 ---
 
 # Prepare workspace
 
-Start with the user's goal and the relevant files, project guidance and available resources. Reuse what works. If the folder is empty, a goal is enough to start. Ask only when the answer changes what to do.
+Start with the goal, relevant materials and existing guidance. For advice, suggest a concrete change and leave files alone. For setup, do the work. Ask only when the answer changes what to do.
 
-Read the [study guide](references/study.md) for courses or learning, the [research guide](references/research.md) for research, or both when the work overlaps.
+Identify the intended folder first. In a conversation without a project, don't assume the temporary folder is the destination. Create a project only on request, then use its actual folder and show where to continue. Leave Scient initialization to Scient.
 
-For advice, suggest a concrete change and leave files alone. For setup, carry out the requested changes. Preserve existing conventions and move or rename originals only when asked.
+Reuse what works. Move or rename originals only when asked. Check affected links, scripts and drafts before moving files. Respect files and folders the user deliberately removed.
 
-When useful, show one way an agent could help with these materials. Check that the tools, skills or connectors it needs are available. If something the user may already have would help, explain why and continue with what’s available. Leave methods, tracking and scheduled work to the user's choice.
+Read the [study guide](references/study.md) for learning, the [research guide](references/research.md) for research, or both when relevant. Skip both for other projects.
 
-Keep confirmed context and lasting instructions where they apply. After setup, check the links and show where to resume work and edit any new instructions.
+If a missing resource would help, explain what it enables and continue with what's available. When helpful, show one way an agent can use these materials. Check the tools, skills and connections it needs. Leave methods, tracking and schedules to the user.
+
+Use the existing overview (usually PROJECT.md) for confirmed context and AGENTS.md for lasting project instructions. Verify relative links from each edited file, including spaces and case. Show where to resume and edit the instructions.
 `,
       "references/research.md": `# Research
 
-Start with the question or intended output, even if it is still taking shape. Look for the draft, evidence, decisions or constraints that would help the user continue. Keep a short overview and link to the working files.
+Start with the question or intended output. Reuse \`PROJECT.md\` or the existing overview to link working files and distinguish confirmed decisions from open questions.
 
-Fit the structure to the work. A literature project may only need notes and a draft. For analysis, keep original data separate from derived results. A codebook can clarify units. A run record can establish which analysis produced a table. Matching values alone cannot.
+Fit the structure to the work. A literature project may only need notes and a draft. For analysis, separate original data from derived results. A codebook can clarify units. Attribute a figure or table to a script only when a run record or saved output supports the link. Flag uncertainty when only the values match.
 
-Use the relevant project's Library for sources and citation keys. Keep synthesis in notes or the draft. Reuse existing comparisons and bibliographies. If the target project is unclear, clarify it before changing Library records.
-
-Distinguish confirmed decisions from open questions. Leave scientific choices to the researcher. Suggest a useful next step grounded in the materials, such as linking a figure in the draft to its recorded analysis.
+Use the relevant project's Library when available. Otherwise work with existing references and bibliographies. If the project is unclear, clarify it before editing Library records. Reuse comparisons and keep synthesis in notes or the draft.
 `,
       "references/study.md": `# Study
 
-Use the user's terms for courses and topics. Look for an existing course by its name, materials and overview, even if a link is stale. Distinguish repeated offerings by term or section when needed. If two courses fit, ask which one.
+Follow the learner's own organization. For independent study or exam preparation, use topics or existing materials without assuming a course structure.
 
-For a new course, use \`Courses/<name>/\` with \`Materials/\`, \`Notes/\` and a short \`Course.md\`. For an existing course, use its folders and overview in place. Link the overview from \`PROJECT.md\` when present. Keep shared context there and course preferences in the course overview. Leave deliberately removed files alone.
+For a course, look for its folder and overview even if a link is stale. Reuse them. If several offerings fit, clarify the term or section. For a new course, use a portable folder name under \`Courses/\` with \`Materials/\`, \`Notes/\` and a short \`Course.md\`.
 
-Start the overview with the real course name. Link useful files and the sources for requirements or dates. Use plain Markdown and paths relative to the document. Skip empty sections and private judgments about the learner.
+Use the real title and link to sources for dates and requirements. Encode spaces in links, as in \`[Linear Algebra](Courses/Linear%20Algebra/Course.md)\`. Keep course preferences local and private judgments out of shared files.
 
-Let the materials suggest possibilities. A syllabus can connect assignments to lectures. A past exam can show the expected question format. Offer what fits the student's goal without prescribing a study method.
+When present, link the overview from \`PROJECT.md\` and use \`AGENTS.md\` for shared guidance on finding courses.
+
+Suggest what fits the learner's goal. A syllabus can connect assignments to lectures. A past exam can clarify the question format.
 `,
       "scient.skill.json": `{
   "apiVersion": "scient.skills/v1alpha1",
   "id": "scient.prepare-workspace",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "Workspace readiness",
   "categoryDescription": "Review and improve a workspace so people and agents can understand it and work safely.",
   "displayOrder": 5,

@@ -8,29 +8,28 @@ const starters = {
   study: {
     folders: ["Courses"],
     guidance: `
-- Adapt the workspace as the user's study goals, materials and ways of learning become clear. Suggest ways to organize or use those materials when helpful.
-- When adding a course, reuse its existing folder or create one under \`Courses/\` with \`Materials/\` and \`Notes/\`. Create or update \`Course.md\` there and link it from \`PROJECT.md\`.
-- Consult \`Course.md\` for course-specific work. Keep guidance for that course there and shared instructions here.`,
+- Follow the user's learning goals. For self-study or exam preparation, organize by topic if that fits.
+- When adding a course, reuse its folder and overview. For a new course, start under \`Courses/\` with \`Materials/\`, \`Notes/\` and a short \`Course.md\`. Link the overview from \`PROJECT.md\` when present.
+- Consult the relevant overview for course work. Keep course-specific guidance there and shared instructions here.`,
     purpose: "## Study goals\n\n*What are you studying, and what do you want to learn?*",
-    context: `## Courses
+    context: `## Courses or topics
 
-*Which courses are you taking? You can ask your agent to add them here.*
+*What are you working through? You can ask your agent to organize it here.*
 
 ## Shared context
 
-*What applies across your courses?*`,
+*Which resources or requirements apply across your studies?*`,
   },
   research: {
     folders: ["Notes", "Writing"],
     guidance: `
-- Adapt the workspace as the research questions, materials and methods become clear. Suggest ways to organize the work so its reasoning and evidence are easy to follow.
-- Keep the current questions and decisions in \`PROJECT.md\`. Record lasting instructions for working with the project's sources, data or analyses here as they become clear.`,
+- Keep research questions and decisions in \`PROJECT.md\`. Help the user trace claims to sources and results to the analyses that produced them.`,
     purpose: "## Research question\n\n*What are you trying to understand or establish?*",
     context: `## Context
 
 *Which sources, decisions and assumptions matter for this work?*
 
-Use **Notes** for ideas and **Writing** for drafts. Keep papers you plan to cite in the Library.`,
+*You can start with Notes for ideas, Writing for drafts and the Library for papers you plan to cite.*`,
   },
 } as const;
 
@@ -86,8 +85,8 @@ These instructions are a starting point. Develop them with the user as the proje
 ## Keeping the project up to date
 
 - Preserve user-authored context and instructions. Only change the structure when it helps the work.
-- Actively develop \`PROJECT.md\` and this file from conversations and project materials. Record confirmed context and clear ongoing guidance without waiting for a separate request. Replace prompts as real information becomes available.
-- Ask focused questions as useful background or guidance becomes relevant. Gather it gradually, even when the immediate task can proceed.
+- Actively develop \`PROJECT.md\` and this file from conversations and project materials. Record confirmed context and clear ongoing guidance without waiting for a separate request. For advice alone, leave files unchanged. Replace prompts as real information becomes available.
+- Gather context gradually. Ask focused questions when the answers affect the work. Skip setup questionnaires.
 - Keep both files concise. Update them when something will matter for future work. Leave out activity logs and one-time requests. Clarify ambiguous preferences before treating them as lasting guidance.
 `;
 }

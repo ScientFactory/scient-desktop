@@ -1,16 +1,18 @@
 ---
 name: prepare-workspace
-description: Set up or organize a new or existing workspace, add a course, or prepare a research project around my materials. Skip individual study or research tasks, general Scient help and reproducibility reviews.
+description: Set up or organize a project, folder or workspace around my materials, or add a course. Skip single deliverables, tooling setup, general Scient help and reproducibility or onboarding reviews and fixes.
 ---
 
 # Prepare workspace
 
-Start with the user's goal and the relevant files, project guidance and available resources. Reuse what works. If the folder is empty, a goal is enough to start. Ask only when the answer changes what to do.
+Start with the goal, relevant materials and existing guidance. For advice, suggest a concrete change and leave files alone. For setup, do the work. Ask only when the answer changes what to do.
 
-Read the [study guide](references/study.md) for courses or learning, the [research guide](references/research.md) for research, or both when the work overlaps.
+Identify the intended folder first. In a conversation without a project, don't assume the temporary folder is the destination. Create a project only on request, then use its actual folder and show where to continue. Leave Scient initialization to Scient.
 
-For advice, suggest a concrete change and leave files alone. For setup, carry out the requested changes. Preserve existing conventions and move or rename originals only when asked.
+Reuse what works. Move or rename originals only when asked. Check affected links, scripts and drafts before moving files. Respect files and folders the user deliberately removed.
 
-When useful, show one way an agent could help with these materials. Check that the tools, skills or connectors it needs are available. If something the user may already have would help, explain why and continue with what’s available. Leave methods, tracking and scheduled work to the user's choice.
+Read the [study guide](references/study.md) for learning, the [research guide](references/research.md) for research, or both when relevant. Skip both for other projects.
 
-Keep confirmed context and lasting instructions where they apply. After setup, check the links and show where to resume work and edit any new instructions.
+If a missing resource would help, explain what it enables and continue with what's available. When helpful, show one way an agent can use these materials. Check the tools, skills and connections it needs. Leave methods, tracking and schedules to the user.
+
+Use the existing overview (usually PROJECT.md) for confirmed context and AGENTS.md for lasting project instructions. Verify relative links from each edited file, including spaces and case. Show where to resume and edit the instructions.
