@@ -695,6 +695,9 @@ jobs:
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — upstream's 20-minute limit; the slowest shard takes about 5 minutes.
     timeout-minutes: 20
+    env:
+      FFMPEG_SHA256: bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa
+      FFPROBE_SHA256: 25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067
     # SCIENT-FORK:END
     strategy:
       fail-fast: false
@@ -744,7 +747,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/scient-ffmpeg
-          key: ffmpeg-static-b6.1.1-linux-x64-v1
+          key: ffmpeg-static-linux-x64-${{ env.FFMPEG_SHA256 }}-${{ env.FFPROBE_SHA256 }}
 
       - name: Install ffmpeg
         shell: bash
@@ -758,7 +761,7 @@ jobs:
           install_tool() {
             local tool="$1" digest="$2" archive="$1.gz"
             if ! echo "$digest  $archive" | sha256sum --check --status 2>/dev/null; then
-              curl -fsSL --retry 3 --connect-timeout 10 --max-time 80 \
+              curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 80 \
                 "$base/$tool-linux-x64.gz" -o "$archive"
             fi
             echo "$digest  $archive" | sha256sum --check
@@ -766,8 +769,8 @@ jobs:
             chmod +x "$bin/$tool"
             "$bin/$tool" -version | head -n 1
           }
-          install_tool ffmpeg bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa
-          install_tool ffprobe 25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067
+          install_tool ffmpeg "$FFMPEG_SHA256"
+          install_tool ffprobe "$FFPROBE_SHA256"
           echo "$bin" >> "$GITHUB_PATH"
       # SCIENT-FORK:END
 
@@ -1074,8 +1077,8 @@ jobs:
         timeout-minutes: 15
         working-directory: apps/server
         run: vp test bench --run --fileParallelism=false --maxWorkers=1 --testTimeout=600000 src/scient/overleaf/OverleafSync.bench.ts -t "(incoming|outgoing) (10|50)$"
-      # Scope the workspace drive to browser fixtures. The file publication helper
-      # requires the user's private temp directory for its Windows permission checks.
+      # Browser fixtures use runner temp. File publication tests keep the user's
+      # private temp directory for Windows permission checks.
       - name: Accounts, browser and browser import tests on Windows
         working-directory: apps/desktop
         env:
