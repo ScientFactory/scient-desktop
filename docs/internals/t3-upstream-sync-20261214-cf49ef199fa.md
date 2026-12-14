@@ -10,6 +10,7 @@
 - Owned-main catch-up: merge `69e3c3640bbc632adb3e7f24824cca7af301b5e5` of owned main `e7890d79101d14605bb7bf35cf5b6de55635217f`.
 - Second catch-up: merge `8b28981fa399689b61afd20dbd965469c61974f8` of owned main `0eadad12108421205f1117613bfa746ea899f7e6`.
 - The third catch-up merged owned main `3717cc905d0e7efcd9998e49465f20d155978c0a` in `8131744628190f0a88f7e46a53c35dfbecc8f604`.
+- The fourth catch-up merged owned main `72b7bb5e88c0d041a3d3888e793ff26b5209f761` in `73ea0f5f62ddefe7272ede94cc39ca65cf8b177f`.
 
 [Scient PR #1385](https://github.com/ScientFactory/scient-desktop/pull/1385) uses
 `codex/t3-sync-cf49ef199fa-20261214`. Only `origin` receives pushes. The official
@@ -20,7 +21,10 @@ Scient's WhatsApp analytics change without a shared path. The second adds #1387'
 API alias and editor support. At that point the alignment diff matched the reviewed diff
 byte for byte. The third brings in #1369 and #1346. All 12 web catalogs retain the
 alignment translations and the 18 Chrome sharing entries from main. Settings search
-includes both Raw audio and Chrome tabs sharing. The official boundary stays the same.
+includes both Raw audio and Chrome tabs sharing. The fourth brings in #1219. Provider
+snapshots advertise checkout inspection and podcast writing independently. All 11 mobile
+catalogs keep both new podcast entries alongside the alignment changes. The official
+boundary stays the same.
 
 ## What users get
 
@@ -55,7 +59,7 @@ includes both Raw audio and Chrome tabs sharing. The official boundary stays the
   PATH and Scient's descendant handling. Antigravity recognizes the unified sign-in marker
   and keeps Scient's existing usage probe and post-read account checks. Preserve configured
   and managed instances and the user's grant choices. The measured MCP list grows 98 bytes
-  to 159,519 from 159,421 on main after #1346, matching T3's optional secret field.
+  to 164,880 from 164,782 on main after #1219, matching T3's optional secret field.
   Neither system prompt grows relative to that base.
 - **Agent access, principle 9.** Review found no new reduction in access. The existing
   multi-repository PR lookup asks for the URL when an omitted target is ambiguous. T3 picks
@@ -101,12 +105,18 @@ includes both Raw audio and Chrome tabs sharing. The official boundary stays the
   all 95 checks across eight workflow suites passed, including the editor, runtime and store.
   After the third catch-up, 71 tests passed in 13 suites covering the browser relay, Chrome
   profiles, preview tools, settings search, provider guidance and the measured context budget.
-  See the PR for final CI.
+  After the fourth, 302 of 303 focused tests passed. On macOS the podcast bulk selection
+  test timed out at the Trash button on both unchanged main and the merge. In a temporary
+  test copy, changing only Control to ControlOrMeta passed all 11 collection tests. The
+  alignment leaves the original test intact. See the PR for final CI.
 - Independent high-effort Opus reviews covered both sides of the merge and the initial
   corrections. The workspace owner accepts documented agent visual review for routine
   alignment changes. [Screenshots and recordings](https://github.com/ScientFactory/scient-desktop/blob/eeb9dbb34b9e6b06f83d3f8c19cc89fdc7d9f53d/README.md)
   compare isolated macOS Electron builds at `668798a3d7b` and `69e3c3640bb`. Checked the
   opt-in across navigation, shortcut search, Limits and the persisted Spend period.
+  At `73ea0f5f62d`, rechecked the composer and Voice & Transcription in light and dark.
+  Raw audio appeared once alongside the new narration and recording settings, persisted
+  after leaving the page, and switched off again. Stopped the isolated app.
 - The mobile preview uses the actual artwork and timing code. No device was available to
   test the native handoff. No native Windows or Linux launch, SwiftLint, live provider
   turn, microphone transmission, reset redemption or signed installer test was performed
