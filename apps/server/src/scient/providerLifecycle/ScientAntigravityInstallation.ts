@@ -8,10 +8,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { ManagedRuntimeCatalog, type ManagedRuntimeCatalogData } from "./ManagedRuntimeCatalog.ts";
+import {
+  BUNDLED_MANAGED_RUNTIME_CATALOG,
+  ManagedRuntimeCatalog,
+  type ManagedRuntimeCatalogData,
+} from "./ManagedRuntimeCatalog.ts";
 import {
   bundledAntigravityAcpAsset,
-  resolveAntigravityAcpCatalogAsset,
   resolveAntigravityCliCatalogAsset,
 } from "./antigravityAcpCatalog.ts";
 
@@ -27,7 +30,7 @@ export function selectAntigravityManagedRelease(
 ) {
   return (
     resolveAntigravityCliCatalogAsset(catalog, platform, arch, musl) ??
-    resolveAntigravityAcpCatalogAsset(catalog, platform, arch) ??
+    resolveAntigravityCliCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch, musl) ??
     bundledAntigravityAcpAsset(platform, arch)
   );
 }

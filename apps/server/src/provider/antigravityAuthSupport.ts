@@ -392,37 +392,6 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
   return undefined;
 });
 
-/**
- * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so `home` points it
- * at a private copy of the instance's token. Without `home` the CLI reads the sign-in it stores
- * itself: macOS finds the Keychain through the real HOME.
- * @public SCIENT-FORK: upstream's `agy usage` reader imports it; Scient's limits reader does not.
- */
-export function antigravityUsageEnvironment(
-  baseEnv: NodeJS.ProcessEnv,
-  home: string | undefined,
-  caBundlePath: string | undefined,
-) {
-  const environment: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
-  }
-  return {
-    ...environment,
-    ...(caBundlePath !== undefined &&
-    baseEnv.SSL_CERT_FILE === undefined &&
-    baseEnv.SSL_CERT_DIR === undefined
-      ? { SSL_CERT_FILE: caBundlePath }
-      : {}),
-    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
-    // The session's storage hint, so the read uses the same store: a token file where the CLI
-    // honors the hint, else the keyring entry every profile shares.
-    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
-    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-  };
-}
-
 class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkError>()(
   "AntigravitySkillLinkError",
   { link: Schema.String, cause: Schema.Defect() },
@@ -456,6 +425,11 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    [
+      path.join(input.profileDirectory, "config", "rules"),
+      path.join(userGemini, "config", "rules"),
+      directoryType,
+    ],
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []

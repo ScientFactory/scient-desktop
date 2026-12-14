@@ -426,11 +426,14 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
             Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
           );
         yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
+        const rules = path.join(userHome, ".gemini", "config", "rules");
+        yield* fs.makeDirectory(rules, { recursive: true });
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         const configLink = path.join(profileDirectory, "config", "skills");
         const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
+        expect(yield* fs.readLink(path.join(profileDirectory, "config", "rules"))).toBe(rules);
         expect(yield* isLink(cliLink)).toBe(false);
         expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
         expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(

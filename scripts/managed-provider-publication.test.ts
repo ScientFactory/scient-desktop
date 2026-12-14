@@ -187,11 +187,17 @@ function runGuards(provider: string, changed: string) {
 }
 
 describe("publication guards", () => {
-  // One voiding row per guard (shared, Pi, Droid, Oh My Pi, Muse), plus a row proving
+  // One voiding row per guard (shared, Antigravity, Pi, Droid, Oh My Pi, Muse), plus a row proving
   // the Oh My Pi guard stays scoped to its own provider's inputs.
   // regression: 118e3242bb ci(provider-runtime): void Pi, Oh My Pi and Muse publication on relevant main changes
   it.each([
     ["claudeAgent", "scripts/qualify-managed-runtime-catalog.ts", true],
+    ["antigravity", "apps/server/scripts/qualify-antigravity-acp-catalog.ts", true],
+    [
+      "antigravity",
+      "apps/server/src/scient/providerLifecycle/ScientAntigravityInstallation.ts",
+      true,
+    ],
     ["pi", "apps/server/src/provider/pi/PiRpcClient.ts", true],
     ["droid", "vite.config.ts", true],
     ["omp", "apps/server/src/provider/omp/OmpTarget.ts", true],

@@ -394,6 +394,11 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
             : [],
         );
         assert.equal(new Set(ids).size, 1);
+        // A bound stream-json thread has metadata but no ACP item identity version.
+        const bound = h.recorded.findLast((event) => event.type === "provider_thread.updated");
+        assert.equal(bound?.providerThread.nativeThreadRef?.strength, "strong");
+        assert.isObject(bound?.providerThread.nativeMetadata);
+        assert.isUndefined(bound?.providerThread.nativeMetadata?.itemIdentityVersion);
         assert.equal(h.recorded.filter((event) => event.type === "turn.terminal").length, 2);
         assert.equal((yield* h.fs.readFileString(h.pidPath)).trim().split("\n").length, 1);
       }),
