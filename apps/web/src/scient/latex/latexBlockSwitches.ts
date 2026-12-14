@@ -169,19 +169,30 @@ export function withLatexDocumentDefinitions<T>(
   names: LatexDocumentNames | null = null,
 ): T {
   const previous = documentDefined;
-  const previousNames = documentNames;
   documentDefined = previous.size ? new Map([...definitions, ...previous]) : definitions;
   // A nested run reads part of the same document: the whole document's meanings stand.
-  documentNames = previousNames ?? names;
   try {
-    return read();
+    return withUpdatedLatexDocumentNames(documentNames ?? names, read);
   } finally {
     documentDefined = previous;
-    documentNames = previousNames;
   }
 }
 
 let documentNames: LatexDocumentNames | null = null;
+
+/** A full re-open after an edit needs the new body's offsets, even during a reading. */
+export function withUpdatedLatexDocumentNames<T>(
+  names: LatexDocumentNames | null,
+  read: () => T,
+): T {
+  const previous = documentNames;
+  documentNames = names;
+  try {
+    return read();
+  } finally {
+    documentNames = previous;
+  }
+}
 
 /** The meanings of the names the document being read defines, by place. */
 export function latexDocumentNamesInForce(): LatexDocumentNames | null {

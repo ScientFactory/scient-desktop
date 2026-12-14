@@ -210,6 +210,28 @@ Middle words.
     expect(kinds(document("Words.", "\\input{settings}\n"))).toEqual(["latexRawBlock"]);
   });
 
+  it("keeps prose editable when its displayed literal is the definition in force", () => {
+    const source = document(
+      "See \\figurename~1.\n\n\\renewcommand{\\figurename}{Supplementary Fig.}\n\nLater \\figurename~2.",
+      "\\renewcommand{\\figurename}{Fig.}\n",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.blocks[0]!.node.type).toBe("paragraph");
+    expect(projection.blocks[0]!.node.content?.[1]!.attrs?.linkText).toBe("Fig.");
+    expect(JSON.stringify(projection.blocks.at(-1)!.node)).not.toContain('"linkText":"Fig."');
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
+        .patches,
+    ).toEqual([]);
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        replaceText(projection.content, "See ", "Compare "),
+      )?.source,
+    ).toBe(source.replace("See ", "Compare "));
+  });
+
   it("reads a counter format set as a body statement from where it stands", () => {
     const projection = projectLatexVisualDocument(
       document(String.raw`\section{One}

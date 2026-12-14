@@ -217,6 +217,7 @@ import {
   latexDocumentDefinition,
   latexDocumentNamesInForce,
   withLatexDocumentDefinitions,
+  withUpdatedLatexDocumentNames,
   latexBlockSwitchNode,
   latexDeclarationSwitchEnd,
   latexRedeclaredSwitchEnd,
@@ -7405,7 +7406,7 @@ function callMask(raw: string): string {
 function unaccountedSource(
   raw: string,
   node: JSONContent,
-  proved: (name: string, at: number) => boolean,
+  proved: (name: string, at: number, literal?: string) => boolean,
 ): string {
   // Formulas are drawn by the math reader with the document's macros, and kept as written.
   let masked = callMask(raw).replace(MATH_TEXT, (math, environment?: string) => {
@@ -7426,8 +7427,14 @@ function unaccountedSource(
     const name = String(attrs.name ?? "");
     const itemRaw = String(attrs.raw ?? "");
     if (item.type === "latexInlineCommand" && name === LATEX_SOURCE_PIECE) return blank(itemRaw);
-    if (item.type === "latexInlineCommand" && name === "proseMacro")
-      return blank(itemRaw, (at) => proved(LATEX_CONTROL_WORD.exec(itemRaw)?.[1] ?? "", at));
+    if (item.type === "latexInlineCommand" && name === "proseMacro") {
+      const call = LATEX_CONTROL_WORD.exec(itemRaw)?.[1] ?? "";
+      const literal =
+        itemRaw.trimEnd() === `\\${call}` && typeof attrs.linkText === "string"
+          ? attrs.linkText
+          : undefined;
+      return blank(itemRaw, (at) => proved(call, at, literal));
+    }
     if (item.type === "latexRawBlock" || isLatexBodyDefinition(item)) return blank(itemRaw);
     // A caption Visual cannot draw is shown as written, unless the image was read from it.
     const meta = attrs.sourceMeta as { captionLocked?: boolean; includeFrom?: number } | undefined;
@@ -7460,8 +7467,18 @@ function readsUnprovedName(raw: string, node: JSONContent | null, block: number 
   if (!names) return false;
   const meaning = (name: string, at: number) =>
     names.meaning(name, block === null ? null : block + at, raw);
-  const proved = (name: string, at: number) =>
-    meaning(name, at).kind === "defined" && names.count(name) === 1;
+  const proved = (name: string, at: number, literal?: string) => {
+    const current = meaning(name, at);
+    if (current.kind !== "defined") return false;
+    if (names.count(name) === 1) return true;
+    // A later statement may replace a label. Keep an earlier preview only when it shows
+    // exactly the literal text of the zero-argument definition in force at this call.
+    return (
+      current.definition?.args === 0 &&
+      current.definition.body === literal &&
+      !/[\\{}#$%&^_~\r\n]/u.test(literal)
+    );
+  };
   const masked = node ? unaccountedSource(raw, node, proved) : callMask(raw);
   // A name only ever created by the document has no built-in meaning for a reader to assume.
   // A reader draws a name from its built-in reading or from the document's lasting definition.
@@ -15183,7 +15200,13 @@ function planLatexVisualDocumentChange(
         projection: local,
       };
   }
-  const projected = projectLatexVisualDocument(changedSource, 0, setupSource ?? setup);
+  // Reopening the entire document must read the new offsets. A nested fragment still
+  // needs the enclosing document's definitions, even if its own text has changed.
+  const reopen = () => projectLatexVisualDocument(changedSource, 0, setupSource ?? setup);
+  const projected =
+    latexDocumentNamesInForce()?.body === documentBody(source)
+      ? withUpdatedLatexDocumentNames(null, reopen)
+      : reopen();
   if (roundTripSignature(projected.content) !== roundTripSignature(nextContent)) {
     const oldBlock = oldChanged[0];
     const newBlock = newChanged[0];
