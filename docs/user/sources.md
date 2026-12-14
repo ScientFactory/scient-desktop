@@ -158,6 +158,11 @@ see only papers filed directly there. Turn on **Group by library** to see the
 same paper under each list that uses it. Select a group heading to collapse it.
 **My Library** still shows the whole collection on this computer.
 
+You can open another project’s Library in the same environment and file papers
+there. The conversation stays in its original project. A chat agent can select
+sublibraries in its own project. To have it edit another project’s lists, open
+a conversation in that project.
+
 Drag papers onto a library or choose **Add to libraries…** in a paper’s menu.
 You can select several destinations. The PDF and personal note stay shared.
 Each library keeps its own citation keys, project notes and reviews. **Undo**
@@ -169,7 +174,9 @@ A sublibrary can stand alone or use an existing folder inside the project.
 Enter a path such as `courses/cardiology` and select **Manage bibliography in
 this folder** to keep references there. Each bibliography uses only papers
 filed directly in that library. Browsing all sublibraries leaves the parent
-bibliography alone. Changing the linked folder leaves existing files in place.
+bibliography alone. A linked folder without its own bibliography uses the
+nearest enclosing managed bibliography. The citation style applies to the
+whole project. Changing the linked folder leaves existing files in place.
 
 Use the pencil beside a library to rename it, change its parent, or link a
 folder. **Convert to project…** turns a linked library without children into

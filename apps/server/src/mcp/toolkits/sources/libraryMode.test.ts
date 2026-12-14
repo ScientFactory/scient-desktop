@@ -251,6 +251,35 @@ const addSource = (fixture: Fixture, title: string, doi: string, pdfRelativePath
   );
 
 describe("Sources tools on the library backend", () => {
+  it.effect("restricts reads and writes to the thread project and its libraries", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const projectId = "project-sources-library";
+      const change = { action: "edit-library", name: "Course", parent: "." } as const;
+      expect(
+        yield* run(listScientSourcesForInvocation({ projectId: "other" }), fixture, {
+          write: false,
+        }).pipe(Effect.flip),
+      ).toMatchObject({ code: "project-required" });
+      expect(
+        yield* run(
+          organizeLibrarySourcesForInvocation({ projectId: "other", change }),
+          fixture,
+        ).pipe(Effect.flip),
+      ).toMatchObject({ code: "project-required" });
+      yield* run(organizeLibrarySourcesForInvocation({ projectId, change }), fixture);
+      const listed = yield* run(listScientSourcesForInvocation({ projectId }), fixture);
+      const libraryId =
+        "libraries" in listed ? listed.libraries?.find((l) => l.name === "Course")?.id : undefined;
+      if (!libraryId) throw new Error("Expected a Course sublibrary");
+      expect(
+        (yield* run(listScientSourcesForInvocation({ projectId, libraryId }), fixture, {
+          write: false,
+        })).records,
+      ).toEqual([]);
+    }),
+  );
+
   it.effect("export with notes writes the project note, never My note", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(setup);

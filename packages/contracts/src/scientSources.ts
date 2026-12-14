@@ -55,6 +55,7 @@ import * as Multipart from "effect/http/Multipart";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import { AssetCreateUrlResult } from "./assets.ts";
+import { isTrimmedUnadvertised } from "./scientToolSchemas.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const NonEmptyString = Schema.Trimmed.check(Schema.isNonEmpty());
@@ -455,19 +456,20 @@ export const ScientSourcesPinRepairAction = Schema.Union([
 export type ScientSourcesPinRepairAction = typeof ScientSourcesPinRepairAction.Type;
 
 /** Pins and merges act on the personal library; a project server refuses them. */
+const LibraryField = Schema.String.check(isTrimmedUnadvertised(), Schema.isNonEmpty());
 export const NestedLibraryChange = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("move-papers"),
-    destination: NonEmptyString,
-    sourceIds: Schema.Array(NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
+    destination: LibraryField,
+    sourceIds: Schema.Array(LibraryField).check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
   }),
-  Schema.Struct({ action: Schema.Literal("promote-library"), id: NonEmptyString }),
+  Schema.Struct({ action: Schema.Literal("promote-library"), id: LibraryField }),
   Schema.Struct({
     action: Schema.Literal("edit-library"),
-    id: Schema.optionalKey(NonEmptyString),
-    parent: NonEmptyString,
-    name: NonEmptyString,
-    folder: Schema.optionalKey(Schema.NullOr(NonEmptyString)),
+    id: Schema.optionalKey(LibraryField),
+    parent: LibraryField,
+    name: LibraryField,
+    folder: Schema.optionalKey(Schema.NullOr(LibraryField)),
     bibliography: Schema.optionalKey(Schema.Boolean),
     remove: Schema.optionalKey(Schema.Boolean),
   }),

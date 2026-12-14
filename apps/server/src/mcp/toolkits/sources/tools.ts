@@ -59,7 +59,12 @@ import { ScientOperation, type OperationDefinition } from "../../ScientOperation
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 
-const NonEmptyString = Schema.String.check(isTrimmedUnadvertised(), Schema.isNonEmpty());
+// Repeated identifiers keep both checks at decode time without spelling out
+// the same length and whitespace rules for every occurrence in the tool list.
+const NonEmptyString = Schema.String.check(
+  isTrimmedUnadvertised(),
+  Schema.isNonEmpty({ toJsonSchema: () => [{}, true] }),
+);
 const NullableText = Schema.NullOr(Schema.String);
 const dependencies = [AgentInvocationContext.AgentInvocationContext, WorkspaceBindingResolver];
 const AllowPossibleMetadataMatch = Schema.Boolean.annotate({
@@ -337,7 +342,7 @@ const sourcesListTool = (mode: SourcesBackendMode) =>
     description:
       mode === "project"
         ? `List a page of this project's Library; total is its size. Use it before literature or citation work and web search; never edit .scient/sources directly.${LIST_FILTERS}`
-        : "List before research or web search. Direct pins by default. libraries gives sublibrary IDs. Use libraryId, registered projectId, includeSublibraries or scope library (all). Never edit .scient. query matches key, citation fields, IDs and tags. tags all match. collectionId includes descendants. savedSearchId from scient_sources_collections. Views include inTrash, citationStyles, libraryCopies (backup/restore/join), duplicates (mergeOffset, allMerges, pass revision), mergeId receipt and recentChanges. Undo bulk batchIds newest first.",
+        : "List before research, citations or web search. Never edit .scient. Direct pins. libraries lists libraryId options. includeSublibraries adds descendants, scope library lists all. total counts matches. query searches keys, citation fields, IDs and tags. tags all match. collectionId includes children. savedSearchId from scient_sources_collections. Views: libraryCopies (backup/restore/join), inTrash, citationStyles (journal/name), duplicates (offset pairs, mergeOffset merges, allMerges includes nonundoable, pass revision), mergeId receipt, recentChanges newest first. Undo bulk batchIds in reverse order.",
     parameters:
       mode === "project"
         ? Schema.Struct(listParameters)
@@ -769,7 +774,7 @@ const ScientSourceDetachPdfTool = Tool.make("scient_sources_detach_pdf", {
 
 const ScientSourcesBibliographyTool = Tool.make("scient_sources_bibliography", {
   description:
-    "Sync direct pins to references.bib and references.json. Cite by citationKey and name references.bib in documents. Report kept files and changes. importEdited adds edited entries. replaceEdited overwrites only on request. citationStyle sets Word and references style by citationStyles ID or null to clear.",
+    "Sync references.bib and references.json. Report state. Cite by citationKey (Markdown `bibliography: references.bib`, LaTeX `\\bibliography{references}`). Report changes (added/changed/removed keys) and kept paths (edited/unmanaged). importEdited adds new entries. replaceEdited resets only on request. citationStyle for references and Word: ID from scient_sources_list citationStyles, null clears.",
   parameters: Schema.Struct({
     ...destination,
     replaceEdited: Schema.optionalKey(Schema.Array(ScientManagedBibliographyFileName)),
@@ -1361,14 +1366,14 @@ export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
 });
 
 const ScientSourcesLibraryOrganizeTool = organizeTool(
-  "edit-library takes parent (. for root), optional id to edit and project-relative folder. move-papers removes direct originals. Back up, restore, put back or join the whole Library. Manage collections, saved searches, pins, merges and packages. Act after the user asks. Give absolute folders. scient_sources_list libraryCopies shows progress. back-up-library copies to a dated folder in inFolder. Next start applies restore-library (backup fromFolder) or put-back-library (folder from recentChanges kept.path). cancel-restore takes libraryCopies.restore.restoreId. add-from-library adds missing sources from fromFolder. undo-join takes joinId (recentChanges join id or libraryCopies.join.joinId). Collections can overlap and keep records intact. create-collection reuses names (existing). parentCollectionId nests or moves it (move-collection, null for top level). delete-collection keeps sources (restore-collection undoes). save-search replaces filters by name. unknownSourceIds were skipped. pin adds a source here. note sets its project note. citationKey selects among pins. For note replacement, pass the prior note as noteBase. If stale, reconcile with pin.note. merge combines duplicates (undo-merge takes mergeId). mark-distinct rules out pairs (clear-distinct undoes). move-back moves this project's sources back. dismiss-move-summary clears the move notice. restore-pre-move restores the sealed pre-move copy anywhere. abandon true ends a partial restore, keeping restored data. export-package includes pins, project notes, reviews, records, PDFs and highlights. It leaves personal notes and saved searches here. Use relativePath or a dated folder in inFolder here, outside .scient and existing packages. import-package reads relativePath. list-package-imports shows dates, counts, canUndo, kept and left. undo-import uses importId, removes unchanged project additions and keeps Library papers (retainedSourceIds). With libraryMatch, link-pin (sourceId, librarySourceId) only if the user confirms the same work (unlink-pin undoes). keep-pin-separate records no match (clear-pin-separate undoes).",
+  "On request. edit-library: parent (. root), id edits, relative folder. move-papers removes originals. pin: project note, citationKey selects pin. Pass prior noteBase, reconcile stale pin.note. Collections overlap, reuse names. parentCollectionId nests/moves, null resets. Deletion keeps papers, restore-collection undoes. save-search replaces by name. Check unknownSourceIds. merge duplicates (undo-merge: mergeId), reject pairs via mark-distinct/clear-distinct. Confirm libraryMatch with user before link-pin(sourceId,librarySourceId). Undo: unlink-pin. Reject: keep-pin-separate/clear-pin-separate. move-back to project. dismiss-move-summary hides notice. restore-pre-move: sealed copy, abandon keeps partial data. export-package: pins, project notes, reviews, records, PDFs, highlights. Excludes personal notes and searches. Use relativePath or dated inFolder outside .scient/packages. import-package by relativePath. Check list-package-imports canUndo. undo-import by importId removes unchanged additions, keeps Library papers. Library: absolute folders, see libraryCopies. back-up-library: dated inFolder. Next launch: restore-library fromFolder or put-back-library via recentChanges kept.path. cancel-restore by restoreId. add-from-library adds missing fromFolder. undo-join by joinId from recentChanges or libraryCopies.join.",
   ScientSourcesLibraryOrganizeAction,
   ScientSourcesLibraryOrganizeResult,
 );
 
 const ScientSourcesBulkUpdateTool = Tool.make("scient_sources_bulk_update", {
   description:
-    "On request edit tags, collections, type (other needs customType) or themes for up to 500 sources. Check per-source failures. Undo via change {undoBatchId: undo.batchId}. Retry same ID. Conflicting later edits stay. Delete via scient_sources_remove.",
+    "Change up to 500 sources after the user asks. Add/remove tags (case-insensitive) or collection memberships, set type (other needs customType), or fill collections with {themes: [{name, parent?, sourceIds}]} (creates missing collections and parents). Tag and type edits make agent-credited revisions per source. Per-source outcomes. Other sources continue after failures. Undo with change {undoBatchId: undo.batchId}. Later edits stay (conflicts). Retry same undo (skips finished parts). Remove per source via scient_sources_remove.",
   parameters: Schema.Struct({ change: ScientSourcesBulkRequestChange }),
   success: ScientSourcesBulkResult,
   failure: ScientSourcesToolError,
@@ -1429,7 +1434,7 @@ const importFileParameters = {
 const importFileTool = (mode: SourcesBackendMode) =>
   Tool.make("scient_sources_import_file", {
     description:
-      "On request import .bib, .ris, CSL-JSON or EndNote XML, with notes, tags and keys. Existing sources skipped. IDs unchecked. Repeat while remaining > 0. Report unreadable, notKept and citationKeysTaken.",
+      "Import project references after the user asks (.bib BibTeX/BibLaTeX, .ris, CSL-JSON .json or EndNote .xml). Keeps identifiers, tags, notes and keys (one source per work, even with several keys). Skips existing entries. Identifiers stay unchecked. Up to 500 new entries per call. Repeat while remaining > 0. Report unreadable, notKept and citationKeysTaken.",
     parameters:
       mode === "project"
         ? Schema.Struct(importFileParameters)
@@ -1479,7 +1484,7 @@ const ScientSourcesExportTool = Tool.make("scient_sources_export", {
 
 const ScientSourceSavePageTool = Tool.make("scient_sources_save_page", {
   description:
-    "On request save page and passage in Library note. Supply citation_*, dc.*, prism.*, og:* tags. Matching titles use registry data. Repeats add new passages only. PDFs use scient_paper_get or scient_sources_add.",
+    "Save a web page after the user asks, keeping a passage in its Library note. Pass meta tags (citation_*, dc.*, prism.*, og:*), e.g. from preview_evaluate. Checks stated DOI, PMID or arXiv ID and uses registry metadata if titles agree. A mismatch saves the page. Repeat saves add only new passages. PDFs use scient_paper_get or scient_sources_add.",
   parameters: Schema.Struct({
     ...destination,
     url: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(4_096))),

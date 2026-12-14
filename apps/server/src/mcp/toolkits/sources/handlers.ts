@@ -79,11 +79,6 @@ import {
 import type { ScientProjectCitationStyle, ScientSourceLibraryMatch } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import { ProjectId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { ProjectService } from "../../../project/ProjectService.ts";
-import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
-import { verifiedFor } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import * as Option from "effect/Option";
 
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
@@ -442,37 +437,17 @@ interface Destination {
   readonly libraryId?: string;
   readonly projectId?: string;
 }
-const decodeProjectId = Schema.decodeOption(ProjectId);
+// Outside MCP clients have their selected project admitted by outside.ts. A thread
+// must keep its own binding, even when another project shares this environment.
 const resolveDestination = Effect.fn("ScientSourcesToolkit.destination")(function* (
   input: Destination,
-  access: "read" | "write",
 ) {
-  let project = yield* resolveScientSourcesProject();
-  if (input.projectId && input.projectId !== project.projectId) {
-    const projects = yield* Effect.serviceOption(ProjectService);
-    const id = decodeProjectId(input.projectId);
-    if (Option.isNone(projects) || Option.isNone(id) || (yield* ScientSourcesOutsideCall))
-      return yield* toolError("project-required", "Choose a registered project.");
-    const found = yield* projects.value
-      .getById(id.value)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(found)) return yield* toolError("project-required", "Unknown project.");
-    const resolver = yield* WorkspaceBindingResolver;
-    const invocation = yield* AgentInvocationContext;
-    const resolved = yield* resolver
-      .resolveWorkspaceRoot(
-        found.value.workspaceRoot,
-        access === "read" ? { readOnly: true } : undefined,
-      )
-      .pipe(Effect.option);
-    if (
-      Option.isNone(resolved) ||
-      resolved.value.binding.hostProjectId !== id.value ||
-      !verifiedFor(resolved.value.binding, invocation.environmentId)
-    )
-      return yield* toolError("project-changed", "Check this project's folder.");
-    project = { root: resolved.value.binding.canonicalRoot, projectId: id.value };
-  }
+  const project = yield* resolveScientSourcesProject();
+  if (input.projectId !== undefined && input.projectId !== project.projectId)
+    return yield* toolError(
+      "project-required",
+      "Open a thread in the destination project to use its Library.",
+    );
   const id = input.libraryId;
   if (!id || id === ".") return project;
   const child = yield* attempt(async () => {
@@ -488,7 +463,7 @@ export const resolveScientSourcesStore = Effect.fn("ScientSourcesToolkit.resolve
   input: Destination = {},
 ) {
   if (access === "write") yield* requireSourcesWrite;
-  const project = yield* resolveDestination(input, access);
+  const project = yield* resolveDestination(input);
   return yield* resolveScientSourcesStoreFor(project, access, "agent").pipe(
     // The move goes on; the message names its progress so the agent can say so and retry.
     Effect.catchTags({
@@ -821,7 +796,12 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
     if (input.citationStyles !== undefined && store.kind !== "whole-library") {
       const query = input.citationStyles;
       const deps = yield* citationStyleDependencies;
-      const found = yield* attempt(() => searchCitationStyles({ root: store.root, query }, deps));
+      const found = yield* attempt(() =>
+        searchCitationStyles(
+          { root: nestedLocation(store.root)?.owner ?? store.root, query },
+          deps,
+        ),
+      );
       // Total counts this project's sources: its pins on a library, its records otherwise.
       const total = library
         ? (yield* attempt(() => projectPinsByLibraryId(library))).size
@@ -2357,7 +2337,7 @@ export const syncScientBibliographyForInvocation = Effect.fn("ScientSourcesToolk
   }) {
     const store = yield* resolveScientSourcesStore("write", input);
     // The citation style is a project file, whichever store holds the sources.
-    const { root } = store;
+    const root = nestedLocation(store.root)?.owner ?? store.root;
     const { citationStyle: styleId, ...files } = input;
     let style: ScientProjectCitationStyle;
     if (styleId === undefined) {
