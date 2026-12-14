@@ -9,6 +9,7 @@
 - Literal integration merge: `a3a25677d7e43e23f072deff87b4ce03cd0e6757`, tree `535ce261fb7f823a0488f24605ac0d1491fd5ed5`; parents are the owned base and the frozen official target.
 - Owned-main catch-up: merge `69e3c3640bbc632adb3e7f24824cca7af301b5e5` of owned main `e7890d79101d14605bb7bf35cf5b6de55635217f`.
 - Second catch-up: merge `8b28981fa399689b61afd20dbd965469c61974f8` of owned main `0eadad12108421205f1117613bfa746ea899f7e6`.
+- The third catch-up merged owned main `3717cc905d0e7efcd9998e49465f20d155978c0a` in `8131744628190f0a88f7e46a53c35dfbecc8f604`.
 
 [Scient PR #1385](https://github.com/ScientFactory/scient-desktop/pull/1385) uses
 `codex/t3-sync-cf49ef199fa-20261214`. Only `origin` receives pushes. The official
@@ -16,8 +17,10 @@
 [first hosted provenance check](https://github.com/ScientFactory/scient-desktop/actions/runs/49276854789/job/151609139995)
 passed before the recorded boundary advanced. The main catch-up adds the nine files of
 Scient's WhatsApp analytics change without a shared path. The second adds #1387's workflow
-API alias and editor support. Neither changes the official boundary. The alignment diff
-against the new main matched the reviewed diff byte for byte before this record update.
+API alias and editor support. At that point the alignment diff matched the reviewed diff
+byte for byte. The third brings in #1369 and #1346. All 12 web catalogs retain the
+alignment translations and the 18 Chrome sharing entries from main. Settings search
+includes both Raw audio and Chrome tabs sharing. The official boundary stays the same.
 
 ## What users get
 
@@ -52,7 +55,8 @@ against the new main matched the reviewed diff byte for byte before this record 
   PATH and Scient's descendant handling. Antigravity recognizes the unified sign-in marker
   and keeps Scient's existing usage probe and post-read account checks. Preserve configured
   and managed instances and the user's grant choices. The measured MCP list grows 98 bytes
-  to 159,536, matching T3's optional secret field. Neither system prompt grows.
+  to 159,519 from 159,421 on main after #1346, matching T3's optional secret field.
+  Neither system prompt grows relative to that base.
 - **Agent access, principle 9.** Review found no new reduction in access. The existing
   multi-repository PR lookup asks for the URL when an omitted target is ambiguous. T3 picks
   the last PR. Explicit URLs still work. Keep that difference visible for the owner and
@@ -95,6 +99,8 @@ against the new main matched the reviewed diff byte for byte before this record 
   interrupted browser imports. The unchanged rerun passed 68 checks across ten suites,
   including voice, onboarding, shortcuts, CodeMirror and Vega. After the second catch-up,
   all 95 checks across eight workflow suites passed, including the editor, runtime and store.
+  After the third catch-up, 71 tests passed in 13 suites covering the browser relay, Chrome
+  profiles, preview tools, settings search, provider guidance and the measured context budget.
   See the PR for final CI.
 - Independent high-effort Opus reviews covered both sides of the merge and the initial
   corrections. The workspace owner accepts documented agent visual review for routine
