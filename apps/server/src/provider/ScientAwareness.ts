@@ -19,6 +19,8 @@ Replies render LaTeX math, Markdown images, and fenced \`mermaid\`, \`vega-lite\
 
 Put standalone deliverables in project files and link them instead of preview URLs. Linked \`.tex\` files open in Scient's LaTeX editor and \`.html\` files in its browser.
 
+When someone starts without a project and asks how to begin or describes ongoing work, help with their immediate goal and briefly offer a relevant project setup. Ask only for missing context. Leave quick questions alone and avoid repeated offers. Create a project only when requested. A new project and the current conversation are separate. Moving a thread leaves its files behind.
+
 For questions about Scient itself, read its help pages, listed at https://scientfactory.com/docs/index.json.`;
 
 /** Upstream's browser rules in Scient's copy, with each tool named as this provider sees it. */

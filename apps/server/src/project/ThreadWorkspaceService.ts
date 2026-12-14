@@ -2,6 +2,8 @@ import {
   CommandId,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  type ProjectCreateFromThreadInput,
+  type ProjectCreateFromThreadResult,
   type ThreadId,
   type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
@@ -25,6 +27,7 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
+import { retireScratch } from "./ProjectTransfer.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
@@ -63,13 +66,10 @@ export class ThreadWorkspaceService extends Context.Service<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
     >;
-    /**
-     * Turns a No project thread's folder into a project, in place, and moves every
-     * thread working in that folder into it. Running it again finishes a partial move.
-     */
-    readonly promote: (input: {
-      readonly threadId: ThreadId;
-    }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
+    /** Clients that omit destination retain legacy in-place promotion. */
+    readonly promote: (
+      input: ProjectCreateFromThreadInput,
+    ) => Effect.Effect<ProjectCreateFromThreadResult, ThreadWorkspaceError>;
   }
 >()("t3/project/ThreadWorkspaceService") {}
 
@@ -80,85 +80,216 @@ const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const realPath = (folder: string) =>
     fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
 
   const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
 
-  const promote: ThreadWorkspaceService["Service"]["promote"] = Effect.fn(
-    "ThreadWorkspaceService.promote",
-  )(function* (input) {
-    const thread = yield* threads.getThreadShell(input.threadId).pipe(
-      Effect.mapError(fail("Could not read the thread.")),
-      Effect.filterOrFail(
-        (shell) => shell !== null,
-        () => new ThreadWorkspaceError({ reason: "Thread not found." }),
-      ),
-    );
-    const project = yield* projects
-      .getById(thread.projectId)
-      .pipe(Effect.mapError(fail("Could not read the thread's project.")));
-    const folder = thread.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
-    const scratchRoot = Option.getOrUndefined(yield* managedFolders.scratchRoot);
-    const isScratch = yield* managedFolders.isScratchProject(thread.projectId);
-    // A thread already rooted at its folder is a partial earlier promotion; finish it.
-    const alreadyPromoted =
-      Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
-    if (
-      folder === undefined ||
-      scratchRoot === undefined ||
-      (yield* realPath(path.dirname(folder))) !== (yield* realPath(scratchRoot)) ||
-      !(isScratch || alreadyPromoted)
-    ) {
+  // SCIENT-FORK:START — serialize workspace changes, including sibling conversations.
+  const changes = yield* KeyedLock.make<string>();
+  const relocate = Effect.fn("ThreadWorkspaceService.relocate")(function* (
+    folder: string,
+    destination: NonNullable<ProjectCreateFromThreadInput["destination"]>,
+    candidates: Map<ThreadId, OrchestrationV2ThreadShell>,
+  ) {
+    const owner = yield* projects
+      .getByWorkspaceRoot(folder)
+      .pipe(Effect.mapError(fail("Could not check the source folder.")));
+    if (Option.isSome(owner))
       return yield* new ThreadWorkspaceError({
-        reason: "Only a No project thread with its own folder can become a project.",
+        reason: "An existing project already uses this folder.",
       });
-    }
-
-    const snapshot = yield* Effect.flatten(
-      threads.readShellSnapshot({ worktreePath: folder }),
-    ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
-    const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
-    if (isScratch) moveSet.set(thread.id, thread);
-    for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
-      if (yield* managedFolders.isScratchProject(candidate.projectId)) {
-        moveSet.set(candidate.id, candidate);
-      }
-    }
-
-    for (const candidate of moveSet.values()) {
-      const records = yield* threads
-        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-        .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-      if (threadHasUnfinishedWork(records)) {
-        return yield* new ThreadWorkspaceError({
-          reason: `"${candidate.title}" is still working. Finish or stop it first.`,
-        });
-      }
-    }
-
+    const created = yield* managedFolders
+      .createNamedProject(destination, folder)
+      .pipe(
+        Effect.mapError(
+          (error) => new ThreadWorkspaceError({ reason: error.message, cause: error }),
+        ),
+      );
+    const projectId = created.projectId;
+    const moved: OrchestrationV2ThreadShell[] = [];
+    const transfer = Effect.fn(function* (candidate: OrchestrationV2ThreadShell, undo: boolean) {
+      yield* threads.dispatch({
+        type: "thread.workspace.move",
+        commandId: CommandId.make("scratch-relocate:" + (yield* randomId)),
+        threadId: candidate.id,
+        scratchPromotion: true,
+        projectId: undo ? candidate.projectId : projectId,
+        worktreePath: undo ? candidate.worktreePath : null,
+        expectedProjectId: undo ? projectId : candidate.projectId,
+        expectedWorktreePath: undo ? null : candidate.worktreePath,
+      });
+    });
     return yield* Effect.uninterruptible(
       Effect.gen(function* () {
-        const projectId = yield* createProject(thread.title, folder);
-        yield* scheduledTasks
-          .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
-          .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
-        for (const candidate of moveSet.values()) {
-          const commandId = CommandId.make(`scratch-promotion:${yield* randomId}`);
-          yield* threads
-            .dispatch({
-              type: "thread.project.adopt-folder",
-              commandId,
-              threadId: candidate.id,
-              projectId,
-            })
-            .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
-        }
-        return { projectId };
+        yield* Effect.gen(function* () {
+          for (const candidate of candidates.values()) {
+            yield* transfer(candidate, false);
+            moved.push(candidate);
+          }
+          for (const candidate of moved) {
+            const current = yield* threads.getThreadShell(candidate.id);
+            if (current?.projectId !== projectId || current.worktreePath !== null)
+              return yield* new ThreadWorkspaceError({
+                reason: "A conversation changed during the move.",
+              });
+          }
+          const remaining = yield* Effect.flatten(
+            threads.readShellSnapshot({ worktreePath: folder }),
+          );
+          if (remaining.threads.length || remaining.archivedThreads.length)
+            return yield* new ThreadWorkspaceError({
+              reason: "Another conversation is using this folder.",
+            });
+          yield* scheduledTasks.moveThreadTasks({ threadIds: [...candidates.keys()], projectId });
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.gen(function* () {
+              let partial = false;
+              for (const candidate of moved.reverse()) {
+                const restored = yield* transfer(candidate, true).pipe(Effect.isSuccess);
+                if (!restored) {
+                  partial = true;
+                  continue;
+                }
+                if (
+                  !(yield* scheduledTasks
+                    .moveThreadTasks({ threadIds: [candidate.id], projectId: candidate.projectId })
+                    .pipe(Effect.isSuccess))
+                )
+                  partial = true;
+              }
+              return yield* new ThreadWorkspaceError({
+                cause,
+                reason:
+                  (partial
+                    ? "Some conversations or tasks may have moved."
+                    : "The conversation move stopped.") +
+                  " The original files are still in Scratch. Check the copy at\n" +
+                  created.workspaceRoot,
+              });
+            }),
+          ),
+        );
+        const recoveryPath = yield* Effect.tryPromise({
+          try: () => retireScratch(folder, created.workspaceRoot, platform),
+          catch: fail("Could not retire the original folder."),
+        }).pipe(Effect.orElseSucceed(() => folder));
+        return { projectId, ...(recoveryPath ? { recoveryPath } : {}) };
       }),
     );
   });
+  // SCIENT-FORK:END
+
+  const promote: ThreadWorkspaceService["Service"]["promote"] = Effect.fn(
+    "ThreadWorkspaceService.promote",
+  )(
+    function* (input) {
+      const thread = yield* threads.getThreadShell(input.threadId).pipe(
+        Effect.mapError(fail("Could not read the thread.")),
+        Effect.filterOrFail(
+          (shell) => shell !== null,
+          () => new ThreadWorkspaceError({ reason: "Thread not found." }),
+        ),
+      );
+      const project = yield* projects
+        .getById(thread.projectId)
+        .pipe(Effect.mapError(fail("Could not read the thread's project.")));
+      const folder = thread.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
+      const scratchRoot = Option.getOrUndefined(yield* managedFolders.scratchRoot);
+      const isScratch = yield* managedFolders.isScratchProject(thread.projectId);
+      // A thread already rooted at its folder is a partial earlier promotion; finish it.
+      const alreadyPromoted =
+        Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
+      if (
+        folder === undefined ||
+        scratchRoot === undefined ||
+        (yield* realPath(path.dirname(folder))) !== (yield* realPath(scratchRoot)) ||
+        !(isScratch || (!input.destination && alreadyPromoted))
+      ) {
+        return yield* new ThreadWorkspaceError({
+          reason: "Only a No project thread with its own folder can become a project.",
+        });
+      }
+
+      if (input.destination) {
+        const canonical = yield* fileSystem
+          .realPath(folder)
+          .pipe(Effect.mapError(fail("Could not find the original folder.")));
+        if (
+          path.dirname(canonical) !== (yield* realPath(scratchRoot)) ||
+          path.basename(canonical).startsWith(".scient-move-")
+        ) {
+          return yield* new ThreadWorkspaceError({
+            reason: "Only a local Scratch folder can be moved.",
+          });
+        }
+      }
+      const snapshot = yield* Effect.flatten(
+        threads.readShellSnapshot({ worktreePath: folder }),
+      ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
+      const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
+      if (isScratch) moveSet.set(thread.id, thread);
+      for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
+        if (yield* managedFolders.isScratchProject(candidate.projectId)) {
+          moveSet.set(candidate.id, candidate);
+        } else if (input.destination) {
+          return yield* new ThreadWorkspaceError({
+            reason: "A conversation from another project uses this folder.",
+          });
+        }
+      }
+
+      for (const candidate of moveSet.values()) {
+        const records = yield* threads
+          .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+          .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+        if (
+          input.destination &&
+          (candidate.handoff?.state === "pending" ||
+            candidate.handoff?.state === "departing" ||
+            candidate.handoff?.state === "departed" ||
+            (yield* threads
+              .getWorkspaceMoveBlocker(records)
+              .pipe(Effect.mapError(fail("Could not check conversation activity.")))) !== null)
+        ) {
+          return yield* new ThreadWorkspaceError({
+            reason: `Wait for "${candidate.title}" to finish working or moving first.`,
+          });
+        }
+        if (threadHasUnfinishedWork(records)) {
+          return yield* new ThreadWorkspaceError({
+            reason: `"${candidate.title}" is still working. Finish or stop it first.`,
+          });
+        }
+      }
+
+      if (input.destination) return yield* relocate(folder, input.destination, moveSet);
+      return yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const projectId = yield* createProject(thread.title, folder);
+          yield* scheduledTasks
+            .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
+            .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
+          for (const candidate of moveSet.values()) {
+            const commandId = CommandId.make(`scratch-promotion:${yield* randomId}`);
+            yield* threads
+              .dispatch({
+                type: "thread.project.adopt-folder",
+                commandId,
+                threadId: candidate.id,
+                projectId,
+              })
+              .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+          }
+          return { projectId };
+        }),
+      );
+    },
+    (effect) => changes.withLock("workspace", effect),
+  );
 
   const randomId = random.uuidV4();
 
@@ -185,7 +316,6 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const moves = yield* KeyedLock.make<ThreadId>();
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
@@ -388,7 +518,7 @@ const make = Effect.gen(function* () {
       );
       return { projectId, cwd: worktreePath ?? project.workspaceRoot };
     },
-    (effect, input) => moves.withLock(input.threadId, effect),
+    (effect) => changes.withLock("workspace", effect),
   );
 
   return ThreadWorkspaceService.of({ promote, moveWorkspace });
