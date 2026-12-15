@@ -98,6 +98,8 @@ export interface FileReloadNotice {
   readonly revision: string;
   /** Waiting, and the last read failed or the file is not text; the next read may work. */
   readonly readFailed?: true;
+  /** Cancel returns to an unresolved conflict, using the latest read. */
+  readonly returnToConflict?: boolean;
 }
 
 export interface FileSaveErrorNotice {
@@ -379,10 +381,19 @@ export function useWorkspaceFileRefresh(input: {
     refreshAuthoritativeFile();
   };
 
-  const handleSaveResolutionApplied = useStableCallback(() => {
+  const handleSaveResolutionApplied = useStableCallback((action?: "discard" | "retry") => {
     const applied = saveResolutionRef.current;
     setSaveResolution(null);
     setSaveError(null);
+    // Only an accepted choice can retire the optimistic text. A matching disk copy
+    // settles without a click and must also let future watcher reads reach the editor.
+    if (action === "discard" && input.relativePath !== null) {
+      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
+    }
+    if (action === "discard" && applied === null) {
+      // The shared session verified that disk and draft match, or a sibling view resolved it.
+      setReloadNotice(null);
+    }
     if (applied !== null) {
       setReloadNotice((current) =>
         current?.relativePath === applied.relativePath && current.revision === applied.revision
@@ -429,6 +440,9 @@ export function useWorkspaceFileRefresh(input: {
     if (input.sourcePending && file.data !== null) {
       setReloadNotice({
         kind: "manual-reload",
+        returnToConflict:
+          reloadNotice !== null &&
+          (reloadNotice.kind !== "manual-reload" || reloadNotice.returnToConflict === true),
         relativePath: input.relativePath,
         contents: file.authoritativeData?.contents ?? null,
         revision: file.authoritativeData?.revision ?? file.data.revision,
@@ -445,6 +459,11 @@ export function useWorkspaceFileRefresh(input: {
     if (publicationBlocked) return;
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
+    // Close the comparison while the coordinator verifies the choice. If typing
+    // invalidates it, the review action remains available for the updated draft.
+    if (reloadNotice.kind === "confirm-overwrite") {
+      setReloadNotice({ ...reloadNotice, kind: "external-change" });
+    }
     setSaveResolution({
       id: nextSaveResolutionId(),
       relativePath: input.relativePath,
@@ -452,16 +471,11 @@ export function useWorkspaceFileRefresh(input: {
       revision: reloadNotice.revision,
       action,
     });
-    if (action === "discard") {
-      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
-      setReloadNotice(null);
-      refreshViewer();
-    }
   };
 
   const cancelReloadNotice = useStableCallback(() => {
     setReloadNotice((current) => {
-      if (current?.kind === "confirm-overwrite") {
+      if (current?.kind === "confirm-overwrite" || current?.returnToConflict) {
         return { ...current, kind: "external-change" };
       }
       return null;
@@ -513,6 +527,14 @@ export function useWorkspaceFileRefresh(input: {
         : noticeWithoutChoice
           ? { ...reloadNotice, readFailed: true as const }
           : reloadNotice,
+    retryRead: () => {
+      fileChanges.refresh();
+      refreshViewer();
+    },
+    readableRevision:
+      readable && !readable.truncated && !readable.publicationAttention
+        ? readable.revision
+        : undefined,
     requestRetrySave,
     requestManualReload,
     requestOverwrite,

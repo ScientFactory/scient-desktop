@@ -76,6 +76,8 @@ export interface FileSaveOptions {
   onSaveResolutionApplied: (action: FileSaveResolutionAction) => void;
   /** The latest read found the file gone. */
   readMissing?: boolean;
+  /** A complete, successful read in the owning panel. Never the last readable fallback. */
+  readableRevision?: string | undefined;
   /** Unsaved text came back after a restart with a refused save that needs a choice. */
   onSaveRefusalRestored?: ((relativePath: string) => void) | undefined;
   saveResolution: FileSaveResolution | null;
@@ -130,6 +132,7 @@ export function useFileSaveCoordinator({
   onSaveResolutionApplied,
   onSaveRefusalRestored,
   readMissing = false,
+  readableRevision,
   saveResolution,
 }: FileSaveOptions): FileSaveSessionActions {
   const writeFile = useProjectFileWriter();
@@ -227,6 +230,13 @@ export function useFileSaveCoordinator({
   useEffect(() => {
     if (readMissing) session.checkMissing();
   }, [session, readMissing]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconcile a verified file with the shared save session after a refusal
+  useEffect(() => {
+    if (!enabled || !readableRevision || (!currentMissing && !reviewRequired)) return;
+    // On remount the missing-file hold can outlive the original conflict notice.
+    if (currentMissing) session.requestReturnedFileReview();
+    session.reconcileMatchingFile(readableRevision);
+  }, [enabled, session, readableRevision, currentMissing, reviewRequired]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies an external save resolution to the imperative file-save session
   useEffect(() => {
     if (saveResolution?.relativePath === relativePath) session.resolve(saveResolution);
@@ -312,6 +322,8 @@ function createFileSaveSession({
     syncRevision: (value: string, source: string) =>
       leaseRef.current?.syncConfirmedFileRevision(value, source),
     checkMissing: () => leaseRef.current?.checkMissing(),
+    requestReturnedFileReview: () => readCallbacks().onSaveRefusalRestored?.(relativePath),
+    reconcileMatchingFile: (revision: string) => leaseRef.current?.reconcileMatchingFile(revision),
     observeAttention: (value: ProjectFilePublicationAttention | undefined) =>
       leaseRef.current?.observePublicationAttention(value),
     resolveRetainedAttention: (recoveryId: string, currentRevision: string | null) =>

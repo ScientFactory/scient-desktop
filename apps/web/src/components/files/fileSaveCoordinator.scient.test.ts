@@ -60,6 +60,29 @@ afterEach(async () => {
 });
 
 describe("durable generic file publication", () => {
+  it("keeps typing that arrives while verifying an apparently matching disk copy", async () => {
+    const verification = Promise.withResolvers<{ source: string; revision: string }>();
+    const readForRecovery = vi.fn(() => verification.promise);
+    const owner = open({
+      persist: async () => refused(),
+      classifyFailure: () => "target_changed",
+      publicationOutcome: () => "unchanged",
+      readForRecovery,
+    });
+    await owner.ready();
+    owner.change("B");
+    await owner.flush();
+    owner.syncConfirmedFileRevision("rB", "B");
+    readForRecovery.mockClear();
+    const settling = owner.reconcileMatchingFile("rB");
+    expect(readForRecovery).toHaveBeenCalledOnce();
+    owner.change("C");
+    verification.resolve({ source: "B", revision: "rB" });
+    await settling;
+    expect(owner.getDraftSource()).toBe("C");
+    expect(owner.hasPendingChanges).toBe(true);
+  });
+
   it("reconstructs the lost-ACK identity and frozen source separately from newer input without overwriting outside D", async () => {
     let disk = { source: "A", revision: "rA" };
     let loseAcknowledgement = true;

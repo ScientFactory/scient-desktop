@@ -85,6 +85,7 @@ export interface WorkspaceFileSessionLease {
   readonly retryPending: (revision: string, id: number) => void;
   /** A read found the file gone. */
   readonly checkMissing: () => void;
+  readonly reconcileMatchingFile: (revision: string) => void;
   readonly observePublicationAttention: (
     attention: ProjectFilePublicationAttention | null | undefined,
   ) => void;
@@ -293,6 +294,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
           currentEntry.coordinator.setSuspended(
             [...currentEntry.leases.values()].some((lease) => lease.active && lease.suspended),
           );
+        }),
+      reconcileMatchingFile: (revision) =>
+        ifActive(() => {
+          void currentEntry.coordinator.reconcileMatchingFile(revision);
         }),
       syncConfirmedFileRevision: (revision, source) =>
         ifActive(() => {

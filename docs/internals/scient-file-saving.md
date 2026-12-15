@@ -96,9 +96,17 @@ share a save session. Each choice applies once, even if the view remounts.
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID
   and revision. **Reload from disk** can drop a refused write once the server
   confirms it wrote nothing. A later flush must not send the discarded text.
-- A conflict needs a readable copy. **Use my edits** asks for confirmation
-  against that revision. If another copy arrives, ask again. If the file is
-  missing, **Save it again** creates it only if the name is still free.
+- Show one file notice. Retained publication evidence takes priority, then
+  conflict recovery, then a stale preview. **Retry read** refreshes the copy
+  without authorizing a write or discard. A missing file offers **Recreate
+  file**, which requires the name to remain free.
+- After an unchanged refusal or deletion, a matching draft can settle without a
+  write. Verify the full contents and revision with a fresh read, then check
+  the draft and ownership again. A missing reply still needs its exact retry.
+- **Review changes** opens a nonmodal comparison at the button. A new disk
+  revision closes it. The plain editor applies the chosen version against the
+  reviewed revision. Document sessions keep their own recovery copies. A notebook
+  preserves refused cell text in a new cell and reports retries in place.
 
 ## Overleaf
 

@@ -1106,12 +1106,12 @@ independent backup; review a version before relying on it.
 If the file changes outside Scient while you have unsaved edits, Scient's
 ordinary save keeps your current accepted text and preserves the displaced
 version in file history. A document with no unsaved edits adopts the new file.
-**Use the other version** offers the displaced alternative. LaTeX does not use
+Choose **Review changes** to compare the two. **Use the other version** restores the previous text. LaTeX does not use
 Markdown's automatic block merge. This automatic choice is separate from
 Overleaf sync, where conflicts stop for an explicit decision.
 
 If the current file was deleted while the editor held unsaved text, the notice
-can offer **Save it again** to recreate it. Check the intended folder before
+can offer **Recreate file**. Check the intended folder before
 choosing that action. A failed recreation leaves the text in the editor.
 
 If a Visual edit cannot synchronize to LaTeX, its notice can offer **Open Source**,

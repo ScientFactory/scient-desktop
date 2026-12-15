@@ -112,7 +112,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 // SCIENT-FORK:START — FolderTree moved to the tab strip's Files button
-import { AlertTriangle, Download, Globe, WrapTextIcon } from "lucide-react";
+import { Download, Globe, WrapTextIcon } from "lucide-react";
 // SCIENT-FORK:END
 import { MarkdownDownloadMenu } from "~/scient/documentExport/MarkdownDownloadMenu";
 import {
@@ -219,6 +219,7 @@ import {
   documentSessionIsCurrent,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { workspacePdfSourceForPreview } from "~/scient/pdf/pdfSource";
+import { MissingFileNotice } from "~/scient/fileSurfaces/FileNotice";
 import {
   ScientFileFreshnessNotices,
   ScientFileFreshnessStatus,
@@ -2120,6 +2121,8 @@ function FilePreviewPanelContent({
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
+    retryRead,
+    readableRevision,
     cancelReloadNotice,
     file: queriedFile,
     editBase,
@@ -2835,6 +2838,7 @@ function FilePreviewPanelContent({
     onSaveConfirmed: handleSaveConfirmed,
     onSaveResolutionApplied: handleSaveResolutionApplied,
     onSaveRefusalRestored: handleSaveRefusalRestored,
+    readableRevision,
     readMissing: queriedFile.failureReason === "not_found",
     saveResolution,
   });
@@ -2919,6 +2923,8 @@ function FilePreviewPanelContent({
   const freshnessNoticeProps = {
     relativePath,
     notice: reloadNotice,
+    getDraftSource: genericSaveCoordinator.getDraftSource,
+    onRetryRead: retryRead,
     readError: isFolder || showMissingDraft ? null : file.error,
     readFailureReason: file.failureReason,
     missingFileChoices: missingFile.paths,
@@ -3295,32 +3301,14 @@ function FilePreviewPanelContent({
             ? { missingFileChoices: missingFile.paths }
             : {})}
         />
+      ) : showMissingDraft && !saveError?.attention ? (
+        <MissingFileNotice
+          disabled={!canWriteFiles || file.data === null}
+          onRecreate={() => genericSaveCoordinator.recreateMissingCurrent(file.data!.contents)}
+        />
       ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
-      {showMissingDraft ? (
-        <div
-          role="status"
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
-        >
-          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-          <p className="min-w-0 flex-1 leading-snug">
-            <span className="font-medium">
-              <T>This file is no longer on disk.</T>
-            </span>{" "}
-            <span className="text-muted-foreground">
-              <T>Your text is still here and hasn’t been saved anywhere.</T>
-            </span>
-          </p>
-          <Button
-            size="xs"
-            disabled={!canWriteFiles || file.data === null}
-            onClick={() => genericSaveCoordinator.recreateMissingCurrent(file.data!.contents)}
-          >
-            <T>Save it again</T>
-          </Button>
-        </div>
-      ) : null}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>

@@ -62,7 +62,6 @@ function fakeTransport(initial: NotebookView) {
       return recorded === null ? null : { revision: "1.9", cell: recorded };
     },
     onError: (title) => errors.push(title),
-    onNotice: (title) => errors.push(title),
   };
   return {
     transport,
@@ -120,7 +119,10 @@ describe("notebookController", () => {
     expect(state.cells.a?.source).toBe("theirs");
     expect(state.cells[kept!]?.source).toBe("mine");
     expect(state.editing).toBe(kept);
-    expect(fake.errors).toHaveLength(1);
+    expect(state.recoveredCell).toBe(true);
+    controller.dismissRecoveredCell();
+    expect(controller.store.getState().recoveredCell).toBe(false);
+    expect(fake.errors).toEqual([]);
   });
 
   it("keeps what was typed in a new cell when its cell is gone from the file", async () => {
@@ -194,10 +196,12 @@ describe("notebookController", () => {
     controller.setSource("a", "typed");
     expect(await controller.flush()).toBe(false);
     await controller.flush();
-    expect(fake.errors).toEqual(["This notebook could not be saved. Trying again."]);
+    expect(fake.errors).toEqual([]);
+    expect(controller.store.getState().saveFailed).toBe(true);
     expect(controller.store.getState().cells.a?.source).toBe("typed");
     fake.setFailing(false);
     expect(await controller.flush()).toBe(true);
+    expect(controller.store.getState().saveFailed).toBe(false);
     expect(fake.sent.at(-1)).toEqual([
       { _tag: "set-source", cellId: "a", source: "typed", base: notebookCodeHash("saved") },
     ]);
