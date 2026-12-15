@@ -16,12 +16,12 @@ import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts
 import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.ts";
 import * as ScientSkillSession from "../scient/skills/ScientSkillSession.ts";
 import { prepareScientV2SkillScope } from "../scient/skills/ScientV2SkillTurn.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 
 /**
  * Explicit selectedScientSkillNames must survive decider, persistence, projection, and provider
@@ -33,10 +33,10 @@ const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("This suite never opens a provider process"),
-} satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapter["Service"];
 const database = SqlitePersistenceMemory;
 const testLayer = Layer.mergeAll(
   database,

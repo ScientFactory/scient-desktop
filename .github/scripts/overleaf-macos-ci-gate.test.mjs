@@ -50,7 +50,7 @@ NodeTest.test("unrelated renderer, server and documentation edits skip it", () =
   NodeAssert.equal(
     needsMacOverleaf([
       "apps/web/src/components/ChatView.tsx",
-      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
       "apps/desktop/src/main.ts",
       "docs/operations/scient-release.md",
     ]),

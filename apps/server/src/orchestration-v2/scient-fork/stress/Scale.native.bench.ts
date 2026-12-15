@@ -10,7 +10,7 @@ import { ConversationForkService } from "../ConversationForkService.ts";
 import { ProjectionStoreV2 } from "../../ProjectionStore.ts";
 import { run, seed } from "./stressHarness.ts";
 import { measureEffectBenchmark as measureForkEffect } from "../../../testUtils/benchmark.testkit.ts";
-import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../../testkit/ConversationForkCommand.ts";
 
 const encodeMeasurement = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 

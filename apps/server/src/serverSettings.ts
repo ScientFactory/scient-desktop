@@ -580,6 +580,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       : {}),
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
+  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const writeSemaphore = yield* Semaphore.make(1);
   // SCIENT-FORK: serialize thread filing with catalog edits.
   const sectionSettings = yield* makeThreadSectionSettingsGate();
@@ -600,6 +601,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
         // SCIENT-FORK: agent feedback and the MCP gateway read as off, as in the live service.
         Effect.map(toTestEffective),
+        Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
       ),
     );
 
@@ -687,8 +689,14 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.succeed(precondition(current) ? applyServerSettingsPatch(current, patch) : current),
       ),
     // SCIENT-FORK:END
-    streamChanges: Stream.empty,
-    subscribeChanges: Effect.succeed(Stream.empty),
+    get streamChanges() {
+      return Stream.fromPubSub(changesPubSub);
+    },
+    get subscribeChanges() {
+      return PubSub.subscribe(changesPubSub).pipe(
+        Effect.map((subscription) => Stream.fromSubscription(subscription)),
+      );
+    },
   } satisfies ServerSettingsService["Service"];
   // SCIENT-FORK:START — Scient's settings capabilities come from the same build.
   return Context.make(ServerSettingsService, service).pipe(

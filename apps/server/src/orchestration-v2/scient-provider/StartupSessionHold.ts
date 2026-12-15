@@ -4,10 +4,10 @@ import type * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
 type IdleEntry = {
-  readonly runtime: ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapterSessionRuntime;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
@@ -49,20 +49,20 @@ export const reserveSessionForStartup = (
 export const makeStartupSessionReservations = <Entry extends IdleEntry>(deps: {
   readonly sessions: Ref.Ref<Map<string, Entry>>;
   readonly sessionKey: (providerSessionId: ProviderSessionId) => string;
-  readonly isReleasing: (runtime: ProviderAdapterV2SessionRuntime) => boolean;
+  readonly isReleasing: (runtime: ProviderAdapterSessionRuntime) => boolean;
   readonly cancelIdleFiber: (fiber: Fiber.Fiber<void, never> | null) => Effect.Effect<void>;
   /** Forks the manager's ordinary idle timer for exactly this runtime and generation. */
   readonly forkIdleTimer: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly generation: number;
-    readonly expectedRuntime: ProviderAdapterV2SessionRuntime;
+    readonly expectedRuntime: ProviderAdapterSessionRuntime;
   }) => Effect.Effect<Fiber.Fiber<void, never>>;
 }): StartupSessionReservations => {
   const pending = new Map<string, number>();
   // The latest idle retirement declined during a reservation, per session id.
   const declined = new Map<
     string,
-    { readonly runtime: ProviderAdapterV2SessionRuntime; readonly generation: number }
+    { readonly runtime: ProviderAdapterSessionRuntime; readonly generation: number }
   >();
 
   /**
@@ -74,7 +74,7 @@ export const makeStartupSessionReservations = <Entry extends IdleEntry>(deps: {
     function* (
       providerSessionId: ProviderSessionId,
       suppressed: {
-        readonly runtime: ProviderAdapterV2SessionRuntime;
+        readonly runtime: ProviderAdapterSessionRuntime;
         readonly generation: number;
       },
     ) {
@@ -124,7 +124,7 @@ export const makeStartupSessionReservations = <Entry extends IdleEntry>(deps: {
       effect,
       providerSessionId,
       _argument1: {
-        readonly runtime: ProviderAdapterV2SessionRuntime;
+        readonly runtime: ProviderAdapterSessionRuntime;
         readonly generation: number;
       },
     ) =>

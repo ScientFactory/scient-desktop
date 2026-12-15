@@ -1,6 +1,6 @@
 import type { ProviderReplayTranscript } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { materializeOpenCodeReplayPermissions } from "./OpenCodeAdapterV2.testkit.ts";
+import { materializeOpenCodeReplayPermissions } from "./OpenCodeAdapter.testkit.ts";
 
 const transcript = {
   provider: "opencode",

@@ -29,16 +29,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../Orchestrator.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -412,11 +412,11 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
   ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -425,7 +425,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
           status: "ready",
           cwd: sessionInput.runtimePolicy.cwd ?? process.cwd(),
           model: codexModelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -535,7 +535,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
                   failure: null,
                   threadDisposition: "reusable",
                 },
-              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>);
+              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>);
             }),
           steerTurn: () => Effect.void,
           interruptTurn: () => Effect.void,
@@ -545,7 +545,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
           forkThread: () => unimplemented("forkThread unused in cutover test"),
         };
       }),
-  }) satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+  }) satisfies ProviderAdapter.ProviderAdapter["Service"];
 
 // Await the dispatched run's terminal event on the persisted domain-event stream
 // instead of polling the projection, then drain remaining outbox effects.

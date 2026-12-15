@@ -52,10 +52,12 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
-  "7f077a6f7a5a8548": [
+  "c1885ac0d1b5618a": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],
-    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+    ". No ",
+    ["openCode"],
+    ", as alterações entram em vigor na próxima vez que o Scient iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -474,6 +476,82 @@
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
   "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
+  "3b2d9ef9d4799c03": "Abrir conversas",
+  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim.",
+  "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
+  "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
+  "f2e105ed82b1ed6f": "Carregando itens ignorados…",
+  "6b499328e2821246": "Carregar itens ignorados",
+  "8e13d7c081a05ceb": "Editar grupo",
+  "4ee6b4e9f9d6e111": "Altere o nome, o ícone e a cor do grupo.",
+  "6e2bc642c17e5d14": "Remover ícone",
+  "69d1141bccec3edb": "Editar grupo",
+  "59ca3b2b117d0f54": "Trabalho",
+  "afbbef0baf3004c3": "Código",
+  "24d6ed67b6dcbe09": "Arquivos",
+  "a3a314ba1c5a1eb1": "Status",
+  "ef680014dbe0b225": "Objetos",
+  "09836b4f20f745f2": "Lugares",
+  "fa2be7d39b4fcad2": "Trabalho e tecnologia",
+  "a20c235845dc6f7e": "Ideias e status",
+  "f98a3eced4876b0c": "Lazer e vida",
+  "99787fcc8906b220": "Emoji",
+  "9f218771174cc38d": "Monograma",
+  "0ab48cf62c188906": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Escreveu ", ["count"], " relatório de feedback"],
+        "other": ["Escreveu ", ["count"], " relatórios de feedback"]
+      }
+    ]
+  ],
+  "3ebe18f50c6faea1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou escrever ", ["count"], " relatório de feedback"],
+        "other": ["Tentou escrever ", ["count"], " relatórios de feedback"]
+      }
+    ]
+  ],
+  "b70d8af9b4a5f32c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Escreveu feedback",
+        "declined": "Recusou-se a escrever feedback",
+        "failed": "Falha ao escrever feedback",
+        "inProgress": "Escrevendo feedback",
+        "other": "Escrevendo feedback",
+        "stopped": "Parou de escrever feedback"
+      }
+    ]
+  ],
+  "46b147179b4527d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou ferramentas ", ["count"], " vez"],
+        "other": ["Pesquisou ferramentas ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "296240180258980e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar ferramentas ", ["count"], " vez"],
+        "other": ["Tentou pesquisar ferramentas ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
@@ -6141,8 +6219,6 @@
   "39adbae8d6cc5a6e": ["em ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["renova em ", ["duration"]],
-  "b6ce3d3b43671157": "Conta",
-  "b3f11f03195b5d6b": "Semanal",
   "57b9b005b24f55c5": "Texto simples",
   "d09775b3946ffc98": "Assembly",
   "7b9d1855ffa81360": "Peça alterações, envie mensagens de acompanhamento ou anexe arquivos",
@@ -7970,7 +8046,6 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "109d9b2e249f0b3b": "Não foi possível atualizar algumas threads",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
-  "e383e5fef833243b": "Renomear grupo",
   "016a8894ec3445da": "Desagrupar threads",
   "3f6d72fd4277b411": "Adicionar ao grupo",
   "1d712cbfb1c36bc6": "Nome do grupo",
@@ -8511,6 +8586,7 @@
   "4e4aef4304d3d46b": "Voltar para a janela principal",
   "fdce7a834dd0dc4e": "Abrir em janela separada",
   "4412f47232ce48f8": "Transferir",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "232e5d23fb153493": "Arquivar",
   "3929694003d683ca": "Excluir…",
   "22cdd22bba830acc": "Excluir",
@@ -8769,7 +8845,6 @@
   "8df2dbefb38f01e9": "Configuração não salva",
   "98fbae839ccbf26f": ["Não foi possível salvar em ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Falha ao salvar. Tente reconectar e salvar novamente.",
-  "917a4fde1c0f4874": "Atualize os servidores mais antigos para salvar esta configuração.",
   "80d6f348b2263cd0": "Configuração salva em alguns ambientes",
   "e75521c17d51ef09": ["Salvo em ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Abrir no painel lateral",
@@ -9299,6 +9374,7 @@
   "a296bc3c238859b9": "comando",
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "tarefa em segundo plano",
+  "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
   "87d9fff2bd603dde": "Comando",
   "014fa4b777e09303": "Aguardando",
   "d3287679a6193a80": "Executando",
@@ -9900,8 +9976,6 @@
   "06eaa31e4413f4f0": "Abrir a thread principal",
   "54667f9a590bed16": "Carregar turnos anteriores",
   "95e434270986b514": "Carregando turnos anteriores…",
-  "d4f75b155683fe16": "Carregando turnos ignorados…",
-  "d97ed11658559960": "Carregar turnos ignorados",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Não foi possível carregar o trabalho. Clique para tentar novamente.",
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
@@ -10218,6 +10292,7 @@
   "aae1e87a3919b642": "Talvez esteja com pouca memória. Forçar parada encerra os processos dele.",
   "e9d48e7c2bae2f68": "Forçando a parada...",
   "b9a547b1936fb658": "Forçar parada",
+  "b1ce6149856a7fd3": "Aguardando você",
   "3ec95125ff90f5aa": ["Aguardando · ", { "i": 1, "v": "v" }],
   "9c5f184018ed82ab": ["Executando · ", { "i": 1, "v": "v" }],
   "58ac05b9fbce58ce": "Parando...",
@@ -10954,7 +11029,7 @@
   "782f53e41d8cb118": "Acesso total",
   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
   "f3e628efe079a3fc": [["organization"], " limita as threads a ", ["mode"], "."],
-  "cbe29abb29b7b6e7": "Ambiente e worktree",
+  "d7cb45af5c78b157": "Checkout local ou worktree",
   "4a5b2fa42b4f00e5": "Branch e pull request",
   "aa3c0b142e86e0b7": "Alterações",
   "89b47ad6c14843e3": "Servidores",
@@ -14628,6 +14703,11 @@
   "e7f785d0f150c577": "Já há um fork sendo preparado a partir desta conversa. Aguarde terminar e tente novamente.",
   "46b86e24615a27ed": "Já há um fork sendo preparado",
   "845d46235fcc4865": "Aguarde terminar e faça o fork novamente.",
+  "9ac86d9a92dfda2c": "atual",
+  "bbfee7d6375fc94b": [["position"], " de ", ["count"]],
+  "f52752fa2ecef485": "Atual",
+  "1def7da6605df6de": "Threads recentes",
+  "8e36744e6d4d7f62": "Solte para abrir",
   "8ea93270a64cab1d": "Pesquisar no conteúdo do projeto…",
   "3a69e037cacc240b": ["Pesquisar no conteúdo dos arquivos de ", ["project"]],
   "add8167a1410648f": "Diferenciar maiúsculas e minúsculas",
@@ -16255,7 +16335,15 @@
   "2f33fd4ba878579a": "Fila: enviar primeira mensagem da fila",
   "f86dc7ceaa1160a9": "Fila: editar última mensagem da fila",
   "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
+  "cb6e80b32c4159b4": "Enfileirar",
+  "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
+  "db00c929f2ff47c0": "Direcionar ou iniciar",
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
+  "7434809c62781474": "Na fila",
+  "bbf04c5214fca9bb": "Entrega",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
+  "a18ad75272919742": "Threads recentes: próxima",
+  "ce5ca2a15e248983": "Threads recentes: anterior",
   "1f7a97cb2d7aeefd": "Navegação: voltar",
   "c772c85d5f2f8eea": "Navegação: avançar",
   "4cedf35251137750": "Terminal: alternar",
@@ -16410,6 +16498,9 @@
   "5e44213d3518a6cd": "beta grupo threads relacionadas barra lateral máquinas adicionar ao grupo mover para o grupo organizar por assunto tema projetos forks subagentes",
   "d15c3375b72fa1de": "Mostra as threads das pastas em duas linhas: o título e, abaixo, os itens que você coloca no cartão de thread da barra lateral em Aparência.",
   "6601877529f4e924": "Linhas de pasta em duas linhas",
+  "ce10c93218c1a0df": "Tinge um grupo de threads e suas threads com a cor do ícone do grupo.",
+  "76d55f86413808ad": "Fundo com a cor do grupo",
+  "0fe6e693462795bc": "beta grupo threads tom cor fundo destaque barra lateral tint colour background",
   "4d8fc9313e363b2d": "Abra uma thread em sua própria janela pelo menu do título ou pelo menu do botão direito.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "5b0e82009f8e67dd": "Compartilhe uma thread com um convidado, que a acompanha ao vivo em um navegador e envia mensagens que você aprova. Entre no Scient Connect para usar links de convidado.",
@@ -17144,7 +17235,8 @@
   "0cd1d572e8d4d0de": "Argumentos de CLI adicionais passados ao pi --mode rpc no início da sessão.",
   "5de5b5e2925cbf52": "Restrito a um repositório, projeto ou workspace. Crie-o nas configurações do Bitbucket desse item.",
   "9e5b039959e38eb3": "Com um token de API em vez de um token de acesso.",
-  "cdeb60d92a16086a": "Acessa todos os repositórios que sua conta Atlassian acessa. Dê a ele acesso de leitura e gravação a repositórios e pull requests, além de read:user:bitbucket e read:workspace:bitbucket.",
+  "6a1b4100eb1d93cb": "Acessa todos os repositórios que sua conta Atlassian acessa.",
+  "f747f15315fb3022": "Criar um token de API",
   "733db4a56e82c7a4": "Um token do git.cafe, usado antes de CAFE_TOKEN e do cafe login, para que o GitCafe funcione sem login na CLI.",
   "cac6fd72a138de86": "ex.: --chrome",
   "517b443f80c8d58e": "ex.: 300000",
@@ -17445,14 +17537,6 @@
   "8d60a0a27c146cab": "Ocioso",
   "2cca418a60f63106": "Ativo",
   "e55b6868eba798d4": "Sessão",
-  "9cdef6d684681d39": "Mensal",
-  "bc16681dd895f297": [["ready"], " de ", ["total"], " disponíveis agora"],
-  "1d3c43da6f19c73b": "Atualização necessária",
-  "e3850871b1b234e2": "Leitura incompleta",
-  "fc18083961f52b71": "Alguns modelos disponíveis",
-  "2b6ecc8373491465": ["Limite de ", ["limit"], " atingido"],
-  "9977241166f6d901": "Disponível agora",
-  "8d5e528dbc9f8bd6": [["percent"], "% bloqueados"],
   "b0e31fd17b86d6cb": "Suspenso",
   "9119efe941b9fc8c": "Bloqueado",
   "70088606cb5fb2ec": "Desbloqueado",
@@ -18261,6 +18345,8 @@
   "9576ed9e37ba8a78": "Limpar pesquisa de configurações",
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "4b4347a583a51a97": "Precisa de você",
+  "2b33fbdee40824e8": "Precisa de você",
+  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
@@ -19709,6 +19795,7 @@
   "21d95fc416abd396": "Selo no ícone do app",
   "5ac8ffe5a0115823": "idioma localidade tradução inglês english deutsch alemão español espanhol français francês português portuguese brasil brasileiro chinês 中文 japonês 日本語 coreano 한국어 russo русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "uso limites barras direção usado restante cota porcentagem",
+  "8df7cab528d61531": "usado",
   "c07429ef849c64c3": "horário relógio localidade sistema navegador so 12 horas 24 horas",
   "91e5a5c66217e7d0": "saída token parágrafo em buffer aguardar turno legado",
   "70b8c36ffa9244b8": "diff ignorar espaços edições padrão",
@@ -19951,16 +20038,6 @@
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread com pull request"],
-        "other": [["shown"], " threads com pull request"]
-      }
-    ]
-  ],
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
   "fff4e0dabbb7668d": "Nova thread no grupo",
   "e63f39d2dec63ede": "Desafixar grupo",
@@ -19969,7 +20046,6 @@
   "dd34a9899eea60c4": "Concluir grupo",
   "1a6b9a352e22522d": "Reativar grupo",
   "4f6d4b853f5e7adc": "Adiar grupo",
-  "9061c9db0c7c9863": "Renomear grupo",
   "67f766e89d72d0c8": "Desagrupar threads",
   "689aaab6a2ebc383": ["Nova thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Pesquisas recentes",
@@ -20019,7 +20095,6 @@
       { "one": [0, " subagente em execução"], "other": [0, " subagentes em execução"] }
     ]
   ],
-  "4eee0e126aaba815": "Dispensar notificação de despertar",
   "2e39e8c8279662d7": "Despertar thread agora",
   "a8f30f631e2b010e": "Aguardando sincronização com o ambiente",
   "374dac09151d4578": "Pendente",
@@ -20035,7 +20110,6 @@
   "b0b811c800c8af57": "Desafixar thread",
   "4851fe12e61ec84b": "Dispensar notificação de despertar",
   "4fca00950ff1db87": "Regenerando título",
-  "6bf3499c98fc67f2": "Despertou",
   "467c8192b9726ba6": "Reabrir thread",
   "9e8470dfcf1004d6": "Concluir thread",
   "a50ebf873ed7e8af": [
@@ -20505,9 +20579,6 @@
   "e33d29764623062b": "Modelo principal",
   "b053968cbdd9a706": "Sem limite",
   "52150c705d9511fc": "Detalhes de custo",
-  "8f9fffc1bb483d73": [["count"], " máquinas"],
-  "194095a54a185d97": ["Última leitura de ", ["machine"]],
-  "70fa821e7d835c51": "Créditos de redefinição",
   "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
   "5c8b7faca2aff2b3": "No ritmo da janela",
   "3ea87db0d6b77043": "Abaixo do ritmo: sobra margem para o resto da janela",
@@ -20553,22 +20624,9 @@
     "% da janela restante"
   ],
   "1ce8ed8a85af072d": [["used"], "% usado · ", ["timeLeft"], "% da janela restante"],
+  "aaece382549a115a": [["name"], ": ", ["used"], "% usado"],
   "6977df3fb154ad9c": [["remaining"], "% restante · ", ["timeLeft"], "% da janela restante"],
   "b7d2b3e87fd73e81": [["remaining"], "% restante"],
-  "6fbe3421e2527dd8": "Horário de redefinição desconhecido",
-  "c869bd16674a6906": [["ready"], " disponíveis · ", ["blocked"], " bloqueadas"],
-  "c56ece1ac6850be6": [["current"], " de ", ["accounts"], " com dados"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponíveis"],
-  "c89b3fb569acc63f": [["current"], " de ", ["accounts"], " atualizadas"],
-  "d6139ba34dc6f626": [["percent"], "% disponíveis"],
-  "ccef55b7b4072319": [["amount"], " de ", ["capacity"], " contas ", ["plan"], " equivalentes"],
-  "de16fd676666f667": [["amount"], "× a cota de uma conta"],
-  "306dd5e42c1a131d": "Ponderado por plano",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " atualizadas"],
-  "97c571f70aed6998": "Última leitura",
-  "0f0acb687c7477c6": ["Desbloqueio ", ["time"]],
-  "5fa0a44d11531c75": "Horário de desbloqueio desconhecido",
-  "4bf6211e5871f29b": ["Reposição ", ["time"]],
   "8916271b7399914a": ["Redefine ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Redefine ", ["resetsAt"]],
   "c517732cc9303a51": "Usando…",
@@ -20576,15 +20634,30 @@
   "82f94ffdb2c10992": "Usar um crédito de redefinição?",
   "2ddc8e12899a5f25": "Usar crédito",
   "41f3328940bf1211": ["Conta ", ["initials"]],
+  "21fbd82ecb2862c7": "Plano",
+  "542b6cc324265cb6": "Via",
   "1d28859f957f9a4b": "Usado",
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
   "b542cf2e60ab1a0a": "Restante",
+  "d842db45f35ec58e": "Redefine",
+  "e686e0ac1986b577": "Ritmo uniforme",
+  "9915572f1f5d2fac": [["timeLeft"], "% restante até agora"],
+  "1c882890d60a10ff": "Restaura",
+  "978ddc74c8ebe025": ["+", ["percent"], "% do total"],
+  "1d276746d73a51bd": "Usando crédito de redefinição…",
+  "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
+  "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Limite de $0",
-  "bb6aa9672acc773d": "Redefinição mais tarde que o normal",
-  "864a3c4e018e6a72": "Pouco saldo",
-  "ee52e0a89639448b": "Ritmo alto",
-  "5cbeab7bc06cd98b": "Desbloqueia",
   "809a44f7d19a7a67": "Gerenciar uso",
   "6eac73c009df1d00": "O Scient não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
+  "a00e74aaa421c524": "restante",
+  "79dc57b3b1a40f91": [
+    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "v": "v" }, "%"] },
+    " ",
+    "em ",
+    { "i": 3, "v": "v" }
+  ],
+  "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",
@@ -20616,6 +20689,7 @@
   "956bbf714c7aa12a": "Atualizar uso",
   "d2da9b34a4ad54f6": "Conecte um ambiente para ver os limites.",
   "7c77c69eb7aa0d05": "Conecte um ambiente para ver o uso.",
+  "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
   "fb8d1b27c581abb5": [

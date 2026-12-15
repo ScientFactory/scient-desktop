@@ -81,6 +81,13 @@ const realpathWithFallback = (target: string) =>
     );
   });
 
+export const Realpath = Context.Reference<(target: string) => Promise<string>>(
+  "t3/workspace/WorkspaceFileSystem/Realpath",
+  {
+    defaultValue: () => realpathWithFallback,
+  },
+);
+
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
   {
@@ -440,13 +447,17 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — host and contained reads share dangling-link/absence semantics.
-  const canonicalReadTarget = async (absolutePath: string, allowMissing: boolean | undefined) => {
+  const canonicalReadTarget = async (
+    absolutePath: string,
+    allowMissing: boolean | undefined,
+    resolveRealpath: (target: string) => Promise<string>,
+  ) => {
     let candidate = absolutePath;
     for (;;) {
       try {
         return {
           realTargetPath: path.join(
-            await realpathWithFallback(candidate),
+            await resolveRealpath(candidate),
             path.relative(candidate, absolutePath),
           ),
           exists: candidate === absolutePath,
@@ -490,6 +501,7 @@ export const make = Effect.gen(function* () {
     mappedPath?: string,
   ) {
     // A path names one exact file, whitespace included, so it is used as given.
+    const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
     const isOutside = (realRoot: string, realTarget: string) => {
       const relative = path.relative(realRoot, realTarget);
@@ -505,8 +517,12 @@ export const make = Effect.gen(function* () {
       yield* assertNetworkPathWithinRoot({ ...input, relativePath: hostPath });
       return yield* Effect.tryPromise({
         try: async () => {
-          const resolved = await canonicalReadTarget(absolutePath, input.allowMissing);
-          const realRoot = await realpathWithFallback(input.cwd).catch(() => null);
+          const resolved = await canonicalReadTarget(
+            absolutePath,
+            input.allowMissing,
+            resolveRealpath,
+          );
+          const realRoot = await resolveRealpath(input.cwd).catch(() => null);
           return {
             relativePath: requestedPath,
             realTargetPath: resolved.exists ? resolved.realTargetPath : null,
@@ -553,7 +569,7 @@ export const make = Effect.gen(function* () {
     }
     const target = yield* resolveWithinRoot;
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => realpathWithFallback(path.resolve(input.cwd)),
+      try: () => resolveRealpath(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -580,7 +596,7 @@ export const make = Effect.gen(function* () {
       };
     }
     const resolved = yield* Effect.tryPromise({
-      try: () => canonicalReadTarget(target.absolutePath, input.allowMissing),
+      try: () => canonicalReadTarget(target.absolutePath, input.allowMissing, resolveRealpath),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,

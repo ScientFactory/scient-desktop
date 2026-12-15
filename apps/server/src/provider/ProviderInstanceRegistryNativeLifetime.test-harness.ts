@@ -17,8 +17,8 @@ import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import type { ProviderAdapterV2OpenSessionInput } from "@t3tools/provider-core/server/ProviderAdapter";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import type { ProviderAdapterOpenSessionInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   NativeSessionOperationError,
@@ -51,7 +51,7 @@ export const harness = Effect.fnUntraced(function* (options?: {
   readonly openingStarted?: Deferred.Deferred<void>;
   readonly openingGate?: Deferred.Deferred<void>;
   readonly failOpen?: boolean;
-  readonly beforeOpen?: (input: ProviderAdapterV2OpenSessionInput) => Effect.Effect<void>;
+  readonly beforeOpen?: (input: ProviderAdapterOpenSessionInput) => Effect.Effect<void>;
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const log: string[] = [];
@@ -101,7 +101,7 @@ export const harness = Effect.fnUntraced(function* (options?: {
               defaultCwd: "/workspace",
               // This scripted native transport captures the host credential during open.
               mcpSessionInjection: true,
-              capabilities: AcpProviderCapabilitiesV2,
+              capabilities: AcpProviderCapabilities,
               continuations: { offer: () => Effect.void },
               open: Effect.fn("ProviderInstanceRegistryNativeLifetime.test-harness.open")(
                 function* (input) {

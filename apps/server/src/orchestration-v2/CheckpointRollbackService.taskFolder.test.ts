@@ -65,9 +65,9 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 // SCIENT-FORK:END task-folder-rewind
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { makeProviderThread, makeRun, makeThread } from "./testkit/PersistenceFixtures.ts";
-import { makeRollbackAdapter, makeRootTurnNode } from "./testkit/checkpointFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeProviderThread, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeRollbackAdapter, makeRootTurnNode } from "../../testkit/CheckpointFixtures.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");

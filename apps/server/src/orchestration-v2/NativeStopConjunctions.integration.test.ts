@@ -31,7 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { ServerConfig } from "../config.ts";
 import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
-import { ClaudeAgentSdkQueryRunnerError, makeClaudeAdapterV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { ClaudeAgentSdkQueryRunnerError, makeClaudeAdapter } from "./Adapters/ClaudeAdapter.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -40,14 +40,14 @@ import {
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestratorV2 } from "./Orchestrator.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const decodeNativeEnvelope = Schema.decodeUnknownEffect(
@@ -145,7 +145,7 @@ const makeFixture = Effect.fn("stopConjunction.fixture")(function* (
   assert.isDefined(artifactDir, "causal receipts need an explicit private artifact directory");
   const artifactPath = path.join(artifactDir!, scenario.name);
   yield* fs.makeDirectory(artifactPath, { recursive: true });
-  const events: ProviderAdapterV2Event[] = [];
+  const events: ProviderAdapterEvent[] = [];
   let allocated = 0;
   const peers = new Map<
     string,
@@ -161,7 +161,7 @@ const makeFixture = Effect.fn("stopConjunction.fixture")(function* (
     }
   >();
 
-  const nativeAdapter = yield* makeClaudeAdapterV2({
+  const nativeAdapter = yield* makeClaudeAdapter({
     random: yield* SecureRandom.SecureRandom,
     instanceId,
     settings: yield* decodeStopSettings({}),

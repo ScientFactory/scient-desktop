@@ -31,12 +31,12 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
-import * as ScientTestProviderHost from "../testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../../testkit/ScientTestProviderHost.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeAntigravityAdapterV2 } from "./AntigravityAdapterV2.ts";
+import { makeAntigravityAdapter } from "./AntigravityAdapter.ts";
 
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
@@ -141,17 +141,17 @@ process.send?.({ kind: "ready", pid: process.pid });
 `;
 
 const collect = Effect.fnUntraced(function* (
-  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  session: ProviderAdapter.ProviderAdapterSessionRuntime,
 ) {
-  const events: ProviderAdapter.ProviderAdapterV2Event[] = [];
-  const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events: ProviderAdapter.ProviderAdapterEvent[] = [];
+  const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* session.events.pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => events.push(event)).pipe(Effect.andThen(Queue.offer(queue, event))),
     ),
     Effect.forkScoped({ startImmediately: true }),
   );
-  const wait = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const wait = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Queue.take(queue).pipe(Effect.repeat({ until: predicate }));
   return { events, wait };
 });
@@ -232,14 +232,14 @@ await import(${encodeString(mockAgentPath)});`,
   const instanceId = ProviderInstanceId.make("antigravity-native-lifecycle");
   const threadId = ThreadId.make("antigravity-native-lifecycle");
   const modelSelection = { instanceId, model: "gemini-test-high" } as const;
-  const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const policy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "auto-accept-edits",
     interactionMode: "default",
     cwd,
   });
   const commands: string[] = [];
   const selections: string[] = [];
-  const adapter = yield* makeAntigravityAdapterV2({
+  const adapter = yield* makeAntigravityAdapter({
     testHooks: {
       afterPromptSettledWithBackgroundWork: () =>
         Deferred.succeed(heldSettlement, undefined).pipe(Effect.asVoid),
@@ -287,9 +287,9 @@ await import(${encodeString(mockAgentPath)});`,
       ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
     });
   const send = Effect.fnUntraced(function* (
-    session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    session: ProviderAdapter.ProviderAdapterSessionRuntime,
     providerThread: Parameters<
-      ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]
+      ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]
     >[0]["providerThread"],
     ordinal = 1,
     text = "Reply with one short line.",
@@ -452,8 +452,8 @@ it.layer(layer, { excludeTestServices: true })("Antigravity native lifecycle", (
           const resumedSession = yield* h.open(
             originalThread.nativeThreadRef?.nativeId ?? undefined,
           );
-          const events: ProviderAdapter.ProviderAdapterV2Event[] = [];
-          const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events: ProviderAdapter.ProviderAdapterEvent[] = [];
+          const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* resumedSession.events.pipe(
             Stream.runForEach((event) =>
               Effect.sync(() => events.push(event)).pipe(Effect.andThen(Queue.offer(queue, event))),

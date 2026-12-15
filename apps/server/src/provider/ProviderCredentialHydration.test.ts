@@ -10,7 +10,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   defaultProviderContinuationIdentity,
@@ -167,7 +167,7 @@ it.effect.each(["remove", "disable"] as const)(
                     driver: driverKind,
                     idAllocator: allocator,
                     defaultCwd: "/synthetic",
-                    capabilities: AcpProviderCapabilitiesV2,
+                    capabilities: AcpProviderCapabilities,
                     continuations: { offer: () => Effect.void },
                     open: () =>
                       Effect.gen(function* () {

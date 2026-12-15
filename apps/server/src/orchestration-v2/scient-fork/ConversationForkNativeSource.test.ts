@@ -28,7 +28,7 @@ import {
   frozenForkPortableReason,
   frozenForkRunStarted,
 } from "./ConversationForkNativeSource.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
 
 const now = DateTime.makeUnsafe("2026-10-04T00:00:00.000Z");
@@ -261,7 +261,7 @@ it("rechecks exact source boundary and destination instance, driver and native c
     sourceRunId: source.boundaryRunId,
     targetInstanceId: instanceId,
     targetDriver: driver,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: CodexProviderCapabilities,
     decisionSource: frozenForkDecisionSource(decision.frozenSource, source.projection),
   };
   assert.isUndefined(frozenForkPortableReason(input));
@@ -293,8 +293,8 @@ it("forks the source head without turn-level forks only while the boundary is it
   const decision = freezeConversationForkNativeSource(source);
   if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
   const headOnly = {
-    ...CodexProviderCapabilitiesV2,
-    threads: { ...CodexProviderCapabilitiesV2.threads, canForkFromTurn: false },
+    ...CodexProviderCapabilities,
+    threads: { ...CodexProviderCapabilities.threads, canForkFromTurn: false },
   };
   const input = {
     frozenSource: decision.frozenSource,
@@ -339,7 +339,7 @@ it("forks the source head without turn-level forks only while the boundary is it
   assert.isUndefined(
     frozenForkPortableReason({
       ...input,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       decisionSource: frozenForkDecisionSource(decision.frozenSource, advanced),
     }),
   );
@@ -379,9 +379,9 @@ it("ignores rollbacks outside the frozen native conversation", () => {
   const decision = freezeConversationForkNativeSource(source);
   if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
   const keepsUndone = {
-    ...CodexProviderCapabilitiesV2,
+    ...CodexProviderCapabilities,
     checkpointing: {
-      ...CodexProviderCapabilitiesV2.checkpointing,
+      ...CodexProviderCapabilities.checkpointing,
       providerCanRollbackConversation: false,
     },
   };
@@ -526,8 +526,8 @@ it("forks a busy source natively only when the agent can fork while its conversa
       targetInstanceId: instanceId,
       targetDriver: driver,
       capabilities: {
-        ...CodexProviderCapabilitiesV2,
-        threads: { ...CodexProviderCapabilitiesV2.threads, canForkWhileSourceRunning },
+        ...CodexProviderCapabilities,
+        threads: { ...CodexProviderCapabilities.threads, canForkWhileSourceRunning },
       },
       decisionSource: frozenForkDecisionSource(decision.frozenSource, live),
     });
@@ -681,7 +681,7 @@ it("freezes Claude turns at their reply cursors, whatever ids the reply items ca
       sourceRunId: input.boundaryRunId,
       targetInstanceId: instanceId,
       targetDriver: claudeDriver,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       decisionSource: frozenForkDecisionSource(decision.frozenSource, input.projection),
     }),
   );

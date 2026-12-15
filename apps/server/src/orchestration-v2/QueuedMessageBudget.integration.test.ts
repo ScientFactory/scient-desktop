@@ -31,14 +31,14 @@ import {
 } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
-import { materializeCodexThreadSetup } from "./testkit/CodexReplayThreadSetup.ts";
+import { materializeCodexThreadSetup } from "../../testkit/CodexReplayThreadSetup.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { readQueue, writeQueue } from "./legacy/LegacyQueueLedger.ts";
 import {
   CodexOrchestratorReplayHarness,
   layer as makeCodexProviderAdapterRegistryReplayLayer,
-} from "./Adapters/CodexAdapterV2.testkit.ts";
+} from "./Adapters/CodexAdapter.testkit.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { dispatchCommandRpcError } from "./DispatchCommandRpcError.ts";
@@ -47,13 +47,13 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { cutOverLegacyQueue } from "./legacy/LegacyQueueCutover.ts";
 import { makeLegacyQueueCompatibility } from "./legacy/LegacyQueueCompatibility.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { THREAD_FORK_NATIVE_SOURCE_PROMPT } from "./testkit/fixtures/shared.ts";
+import { THREAD_FORK_NATIVE_SOURCE_PROMPT } from "../../testkit/fixtures/shared.ts";
 
 const dispatchRpc = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
 if (!dispatchRpc) throw new Error("Missing registered dispatch RPC");

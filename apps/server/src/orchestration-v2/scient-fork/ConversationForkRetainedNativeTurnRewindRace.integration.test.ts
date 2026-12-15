@@ -33,9 +33,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderEventRoutingState, routeProviderEvent } from "../RunExecutionService.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeReplayLayer } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeReplayLayer } from "../../../testkit/ProviderReplayHarness.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
@@ -43,8 +43,8 @@ import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import { ServerConfig } from "../../config.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { layerGitVcsDriverWithoutBranches } from "../testkit/ProviderRuntimeTestServices.ts";
-import { forkConversation } from "../testkit/ConversationForkCommand.ts";
+import { layerGitVcsDriverWithoutBranches } from "../../../testkit/ProviderRuntimeTestServices.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
@@ -63,7 +63,7 @@ const layer = makeReplayLayer(
     {
       instanceId,
       driver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("A history fork must not execute the provider"),
     },

@@ -7,7 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { makeNativeSessionShutdown } from "./NativeSessionShutdown.ts";
 
-type NativeAdapter = ProviderAdapter.ProviderAdapterV2["Service"];
+type NativeAdapter = ProviderAdapter.ProviderAdapter["Service"];
 type OpenSessionInput = Parameters<NativeAdapter["openSession"]>[0];
 
 // Quitting gives the server a few seconds before it is force-killed, and a force-killed server

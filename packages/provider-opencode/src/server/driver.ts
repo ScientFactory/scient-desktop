@@ -32,8 +32,8 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import * as OpenCodeAdapterV2 from "./adapter.ts";
-import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
+import * as OpenCodeAdapter from "./adapter.ts";
+import * as OpenCode2Adapter from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -175,9 +175,9 @@ function workspaceModelsFor(
 function selectOpenCodeRuntimeAdapter(input: {
   readonly probe: OpenCodeRuntimeProbe;
   readonly resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>;
-  readonly v1: ProviderAdapter.ProviderAdapterV2["Service"];
-  readonly v2: ProviderAdapter.ProviderAdapterV2["Service"];
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+  readonly v1: ProviderAdapter.ProviderAdapter["Service"];
+  readonly v2: ProviderAdapter.ProviderAdapter["Service"];
+}): ProviderAdapter.ProviderAdapter["Service"] {
   const pick = <PE>(probed: Effect.Effect<ProbedOpenCode | undefined, PE>) =>
     byOpenCodeRuntime(probed, { v1: Effect.succeed(input.v1), v2: Effect.succeed(input.v2) });
   const hot = pick(Effect.map(input.probe.lastSuccess, Option.getOrUndefined));
@@ -256,7 +256,7 @@ export function selectOpenCodeRuntimeTextGeneration(
 }
 
 export type OpenCodeDriverEnv =
-  | OpenCodeAdapterV2.OpenCodeAdapterV2DriverEnv
+  | OpenCodeAdapter.OpenCodeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | Digest.Digest
@@ -267,7 +267,7 @@ export type OpenCodeDriverEnv =
   | OpenCodeRuntime.OpenCodeRuntime
   | Path.Path;
 
-export type OpenCodeDriverOptions = OpenCodeAdapterV2.OpenCodeAdapterV2DriverOptions;
+export type OpenCodeDriverOptions = OpenCodeAdapter.OpenCodeAdapterV2DriverOptions;
 
 const openCodeAdapterOptions = (options: OpenCodeDriverOptions) => ({
   v1: options,
@@ -282,7 +282,7 @@ const openCodeAdapterOptions = (options: OpenCodeDriverOptions) => ({
       : { runtimeInstructions: options.runtimeInstructions }),
     ...(options.agentCopy === undefined ? {} : { agentCopy: options.agentCopy }),
     // SCIENT-FORK:END
-  } satisfies OpenCode2AdapterV2.OpenCode2AdapterOptions,
+  } satisfies OpenCode2Adapter.OpenCode2AdapterOptions,
 });
 
 export const makeOpenCodeDriver = (
@@ -398,9 +398,7 @@ export const makeOpenCodeDriver = (
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
-    const openCodeV1Adapter = yield* OpenCodeAdapterV2.makeOpenCodeAdapterV2Driver(
-      adapterOptions.v1,
-    )
+    const openCodeV1Adapter = yield* OpenCodeAdapter.makeOpenCodeAdapterV2Driver(adapterOptions.v1)
       .create({
         instanceId,
         displayName,
@@ -446,7 +444,7 @@ export const makeOpenCodeDriver = (
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId, {
+      v2: yield* OpenCode2Adapter.make(instanceId, {
         mcpSessionInjection: effectiveConfig.serverUrl.trim().length === 0,
         ...adapterOptions.v2,
       }).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server)),

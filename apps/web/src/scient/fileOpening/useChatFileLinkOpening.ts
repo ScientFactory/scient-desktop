@@ -104,7 +104,8 @@ export function useChatFileLinkOpening(input: {
   readonly resolveEnvironmentFileLink: (
     target: Parameters<typeof environmentFileLinkResolution>[0],
   ) => Promise<AtomCommandResult<EnvironmentFileLinkResolution, unknown>>;
-  readonly openMarkdownMedia: (source: string, resolvedFilePath?: string) => void;
+  /** resolveFilePath finds the host file the link names (ChatMarkdown's resolveHostPath). */
+  readonly openMarkdownMedia: (source: string, resolveFilePath?: () => Promise<string>) => void;
   readonly openMarkdownFileInPreview: (
     path: string,
     workspaceRelativePath: string,
@@ -198,14 +199,17 @@ export function useChatFileLinkOpening(input: {
   const openHomeRelativeLinkInPanel = (panelPath: string, line: number | undefined) =>
     openLinkInPanel(panelPath, line, true);
   // Outside media opens in the media viewer when its file exists. A missing
-  // one gets the same treatment as any other link, in the file panel.
+  // one gets the same treatment as any other link, in the file panel. A link
+  // the environment takes as written opens the host file it names, which can
+  // be in an agent's working directory (resolveHostFilePath).
   const openMarkdownMediaLink = (
     mediaPath: string,
     filePath: string,
+    resolveHostFilePath: () => Promise<string>,
     homeRelativePath?: string,
   ) => {
     if (!threadRef) {
-      openMarkdownMedia(mediaPath, filePath);
+      openMarkdownMedia(mediaPath, resolveHostFilePath);
       return;
     }
     const isCurrentClick = claimFileLinkClick(threadRef);
@@ -216,8 +220,8 @@ export function useChatFileLinkOpening(input: {
         // A home-relative link opens from where the environment says it is:
         // in the files panel when that is inside the workspace, like any
         // other workspace media, otherwise in the media viewer.
-        if (location === filePath) openMarkdownMedia(mediaPath, filePath);
-        else if (isAbsolutePath(location)) openMarkdownMedia(location, location);
+        if (location === filePath) openMarkdownMedia(mediaPath, resolveHostFilePath);
+        else if (isAbsolutePath(location)) openMarkdownMedia(location, async () => location);
         else useRightPanelStore.getState().openFile(threadRef, location);
         return;
       }

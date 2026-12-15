@@ -33,21 +33,21 @@ import { legacyQueueFilePath } from "../../scient/threadQueue/Store.ts";
 import { readQueue } from "./LegacyQueueLedger.ts";
 import { runOrderedV2StartupPhases } from "../../serverRuntimeStartup.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import { makeNativeSessionAdapterV2 } from "../Adapters/NativeSessionAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestratorV2 } from "../Orchestrator.ts";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProviderRecovery from "../ProviderRuntimeRecoveryService.ts";
 import { SCIENT_MIGRATIONS } from "../scient-fork/scientMigrator.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "../testkit/ProviderReplayHarness.ts";
+} from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { cutOverLegacyQueues } from "./LegacyQueueCutover.ts";
 import { LegacyV1ThreadImporter } from "./LegacyV1ThreadImporter.ts";
@@ -233,7 +233,7 @@ it.live(
         yield* fs.makeDirectory(restoredConfig.stateDir, { recursive: true });
 
         interface NativeOffer {
-          readonly input: ProviderAdapterV2TurnInput;
+          readonly input: ProviderAdapterTurnInput;
           readonly complete: Effect.Effect<void>;
         }
         const runBoot = Effect.fn("MigrationAcceptance.boot")(function* (
@@ -243,11 +243,11 @@ it.live(
         ) {
           const allocator = yield* IdAllocator.IdAllocatorV2;
           const offers = yield* Queue.unbounded<NativeOffer>();
-          const offered: ProviderAdapterV2TurnInput[] = [];
+          const offered: ProviderAdapterTurnInput[] = [];
           const adapter = makeNativeSessionAdapterV2({
             instanceId,
             driver: ProviderDriverKind.make("omp"),
-            capabilities: AcpProviderCapabilitiesV2,
+            capabilities: AcpProviderCapabilities,
             idAllocator: allocator,
             defaultCwd: cwd,
             continuations: { offer: () => Effect.die("No background work in migration fixture") },

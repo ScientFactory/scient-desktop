@@ -21,12 +21,12 @@ import { ServerConfig } from "../../config.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as ProjectCloneTracker from "../../project/ProjectCloneTracker.ts";
 import { SourceControlRepositoryService } from "../../sourceControl/SourceControlRepositoryService.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { makeLegacyQueueCompatibility } from "./LegacyQueueCompatibility.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 
@@ -46,7 +46,7 @@ it.effect.each(
       {
         instanceId,
         driver: ProviderDriverKind.make("codex"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: () => Effect.die("The effect worker is paused for durable effect inspection"),
       },

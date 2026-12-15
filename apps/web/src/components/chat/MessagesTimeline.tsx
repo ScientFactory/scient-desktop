@@ -187,7 +187,12 @@ import {
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
-import { startTimelinePositionRestore } from "./useTimelinePositionRestore";
+import {
+  lastUserMessageRowIndex,
+  holdTimelineRowTarget,
+  startTimelinePositionRestore,
+  type TimelineRowTarget,
+} from "./useTimelinePositionRestore";
 import { attachTimelineViewport, type TimelineViewport } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
@@ -571,12 +576,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
+  const openAtLastUserMessage = useClientSettings(
+    (settings) => settings.openThreadsAtLastUserMessage,
+  );
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
   const [listState, setListState] = useState(() => ({
     ...timelineListStateFor(listIdentityKey),
     findOpenAtOpening: findOpen,
+    // SCIENT-FORK:START — the opening preference applies once per opening: changing it while
+    // reading must not move the view (opensAtLastUserMessage).
+    openAtLastUserMessageAtOpening: openAtLastUserMessage,
+    // SCIENT-FORK:END
   }));
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
@@ -636,6 +648,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const { rememberedPosition, workGroupViewState } = identityChanged
     ? timelineListStateFor(listIdentityKey)
     : listState;
+  // SCIENT-FORK:START
+  const openAtLastUserMessageAtOpening = identityChanged
+    ? openAtLastUserMessage
+    : listState.openAtLastUserMessageAtOpening;
+  // SCIENT-FORK:END
   if (identityChanged) {
     setPlayingAudioRows(new Map());
     setListState({
@@ -643,6 +660,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       rememberedPosition,
       workGroupViewState,
       findOpenAtOpening: findOpen,
+      // SCIENT-FORK:START
+      openAtLastUserMessageAtOpening,
+      // SCIENT-FORK:END
     });
     setPositionedThreadKey(null);
     // SCIENT-FORK:START — a new thread's positioning starts over; no settling identity.
@@ -1008,8 +1028,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const revealActive =
     readingFollowPromptId !== null && finishedRevealPromptId !== readingFollowPromptId;
-  // The viewport the list attached, as state: the follow listens to its navigation.
+  // SCIENT-FORK:END
+  // The list can attach twice on a cold open; a restore holding the first viewport would
+  // release follow where nothing listens. The reading follow listens to its navigation too.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
+  // SCIENT-FORK:START
   // The follow settles with the prompt's own run, and says what it follows.
   const followingPromptId = useBoundedAnswerFollow({
     listRef,
@@ -1029,10 +1052,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
-  // SCIENT-FORK:START — restore by message identity, paging in older history (chat/readerScrolling.ts).
+  // SCIENT-FORK:START — opening at the last user message (openThreadsAtLastUserMessage) applies
+  // where the reader left the thread at its end, or never read it. Judged by where they actually
+  // were, before the restore reads a saved message again (atEnd below): a reading position in
+  // history, or a follow they left, is restored as without the preference.
+  const opensAtLastUserMessage =
+    openAtLastUserMessageAtOpening &&
+    rememberedPosition?.atEnd !== false &&
+    !rememberedPosition?.followingPromptId;
+  // Otherwise restore by message identity, paging in older history (chat/readerScrolling.ts).
   const { restoreRowIndex, restoreOffset, waitingForReadingHistory } = useReadingRestoreTarget({
     rows,
-    rememberedPosition,
+    // An opening at the last user message neither reads nor pages for the saved message.
+    rememberedPosition: opensAtLastUserMessage ? undefined : rememberedPosition,
     restoringThreadPosition,
     positionHistoryLoading,
     loadEarlier,
@@ -1042,8 +1074,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     requestedReadingPages,
   });
   // SCIENT-FORK:END
+  // A long turn can page its user message out; that thread opens at the end like any other.
+  const lastUserMessageIndex = opensAtLastUserMessage ? lastUserMessageRowIndex(rows) : -1;
+  const anchorLastUserMessage = lastUserMessageIndex >= 0;
+  const openingRowIndex = anchorLastUserMessage ? lastUserMessageIndex : restoreRowIndex;
   const restoringAlwaysRender =
-    restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined;
+    restoringThreadPosition && openingRowIndex >= 0 ? { indices: [openingRowIndex] } : undefined;
   const empty =
     rows.length === 0 &&
     unmatchedPendingApprovals.length === 0 &&
@@ -1128,6 +1164,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return attachedViewport.subscribe(() => setPositionedThreadKey(listIdentityKey));
   }, [attachedViewport, awaitingRestoreHistory, listIdentityKey]);
   // SCIENT-FORK:END
+  const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
+    readonly identity: string;
+    readonly target: TimelineRowTarget;
+    // SCIENT-FORK:START — the send anchor and follow when the hold began: ChatView keeps a saved
+    // anchor across thread switches, so only a new one means a send.
+    readonly anchorMessageId: MessageId | null;
+    readonly followPromptId: string | null;
+    // SCIENT-FORK:END
+  } | null>(null);
+  // Another thread, a sent message or a citation jump owns the position from then on.
+  if (
+    heldOpeningTarget &&
+    (heldOpeningTarget.identity !== listIdentityKey ||
+      // SCIENT-FORK:START — a send's placement or a follow that started (an arrived prompt).
+      (anchorMessageId !== null && anchorMessageId !== heldOpeningTarget.anchorMessageId) ||
+      timelinePositioningPending ||
+      (readingFollowPromptId !== null &&
+        readingFollowPromptId !== heldOpeningTarget.followPromptId) ||
+      // SCIENT-FORK:END
+      citationRequest !== null)
+  ) {
+    setHeldOpeningTarget(null);
+  }
+  // SCIENT-FORK:START — while the opening user message is held, idle end keeping and joining a
+  // working thread's follow at the end leave the view to the hold.
+  const openingAnchorHeld = heldOpeningTarget !== null;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — read when the restore starts; streamed rows must not restart it.
   const restoreInputs = {
     restoreRowIndex,
@@ -1135,6 +1199,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     anchorMessageId,
     composerInset: contentInsetEndAdjustment,
     onResumeFollow: responseFollow?.onResume,
+    opensAtLastUserMessage,
+    anchorLastUserMessage,
+    readingFollowPromptId,
   };
   const restoreInputsRef = useRef(restoreInputs);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the latest restore inputs for the restore effect below, which runs after this one
@@ -1148,10 +1215,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
     const list = listRef.current;
-    const viewport = viewportRef.current;
+    const viewport = attachedViewport;
     if (!restoreReady || !list || !viewport) return;
-    const { restoreRowIndex, restoreOffset, anchorMessageId, composerInset, onResumeFollow } =
-      restoreInputsRef.current;
+    const {
+      restoreRowIndex,
+      restoreOffset,
+      anchorMessageId,
+      composerInset,
+      onResumeFollow,
+      opensAtLastUserMessage,
+      anchorLastUserMessage,
+      readingFollowPromptId,
+    } = restoreInputsRef.current;
     // SCIENT-FORK:START — positions are found by message identity (chat/readerScrollPolicy.ts).
     // A first prompt being placed owns the view; a reader who left while following returns to
     // where that follow is now, and it carries on (chat/liveFollowOffset.ts).
@@ -1178,11 +1253,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     // The saved message is read again even when the reader was at the end: what arrived since
     // waits below. A saved message gone for good (a revert, a deleted turn) opens at the end.
+    // An opening at the last user message lands there, or at the end without one.
     const found = restoreRowIndex >= 0;
-    const position = rememberedPosition && { ...rememberedPosition, atEnd: !found };
+    const position = rememberedPosition && {
+      ...rememberedPosition,
+      atEnd: opensAtLastUserMessage || !found,
+    };
     // SCIENT-FORK:END
     // SCIENT-FORK: an opening that settles at the end lets the reader move away from it.
-    const stopWatchingEnd = position?.atEnd !== false ? watchReaderLeavingEnd(viewport) : null;
+    const stopWatchingEnd =
+      position?.atEnd !== false && !anchorLastUserMessage ? watchReaderLeavingEnd(viewport) : null;
     const stopRestore = startTimelinePositionRestore({
       list,
       viewport,
@@ -1196,6 +1276,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
       resolveRow: () => (found ? { index: restoreRowIndex, offsetWithinRow: restoreOffset } : null),
       onUnsettled: setAbandonedPositionKey,
       // SCIENT-FORK:END
+      anchorLastUserMessage,
+      onLeftEnd: reportLeftEnd,
+      onAnchored: (target) =>
+        setHeldOpeningTarget({
+          identity: listIdentityKey,
+          target,
+          // SCIENT-FORK:START
+          anchorMessageId,
+          followPromptId: readingFollowPromptId,
+          // SCIENT-FORK:END
+        }),
+      // SCIENT-FORK: the opening cover lifts once the user message first sits in place; other
+      // openings stay covered until positioned.
+      onAligned: anchorLastUserMessage ? () => setOpeningShownKey(listIdentityKey) : () => {},
       // SCIENT-FORK: the restore's end is seen at once (restoreRunningRef).
       onPositioned,
     });
@@ -1207,14 +1301,28 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopWatchingEnd?.();
     };
   }, [
+    attachedViewport,
     citationRequest,
     findOpenAtOpening,
     listIdentityKey,
     listRef,
     rememberedPosition,
+    reportLeftEnd,
     restoreReady,
-    viewportRef,
   ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const viewport = attachedViewport;
+    if (!heldOpeningTarget || heldOpeningTarget.identity !== listIdentityKey || !list || !viewport)
+      return;
+    return holdTimelineRowTarget({
+      list,
+      viewport,
+      target: heldOpeningTarget.target,
+      onDone: () => setHeldOpeningTarget(null),
+    });
+  }, [attachedViewport, heldOpeningTarget, listIdentityKey, listRef]);
   // SCIENT-FORK:START — report the positioned thread to a landing fork.
   const positionedListThreadKey = settledListThreadKey({
     listThreadKey: listIdentityKey,
@@ -1439,6 +1547,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls?.gaps,
     rows,
     timelineRowHistoryEndOrdinal,
+    (row) => (row.kind === "turn-fold" && !row.expanded ? row.runId : undefined),
   );
   // SCIENT-FORK: Scient's restore, its history paging and placements hold the auto-load.
   const historyAutoLoadSuppressed =
@@ -1572,11 +1681,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
       // Arriving at the end, or landing there on opening the thread, joins a working thread's
-      // follow; a reader who stays at the end after ending it does not rejoin.
+      // follow; a reader who stays at the end after ending it does not rejoin. An end reached
+      // while the opening user message is held is not the reader's arrival: the hold ends when
+      // they navigate, and arriving at the end then joins.
       const previous = readerEndRef.current;
-      readerEndRef.current = { threadKey: listIdentityKey, atEnd: isAtEnd };
+      readerEndRef.current = { threadKey: listIdentityKey, atEnd: isAtEnd && !openingAnchorHeld };
       if (
         isAtEnd &&
+        !openingAnchorHeld &&
         !timelinePositioningPending &&
         (previous?.threadKey !== listIdentityKey || !previous.atEnd)
       )
@@ -1712,6 +1824,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     restoringThreadPosition,
     anchoredEndSpace,
     disclosureToggleSettling,
+    openingAnchorHeld,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads LegendList's scroll position on the next frame when rows or the handler change
   useEffect(() => {
@@ -2005,9 +2118,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         })
       : null;
     viewportRef.current = viewport;
-    // SCIENT-FORK:START — the reading follow listens to the viewport's navigation.
     setAttachedViewport(viewport);
-    // SCIENT-FORK:END
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
@@ -2078,7 +2189,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ownerDocument?.removeEventListener("pointerup", releaseScrollbar);
       ownerDocument?.removeEventListener("pointercancel", releaseScrollbar);
       ownerDocument?.removeEventListener("mouseup", releaseScrollbar);
-      setAttachedViewport(null);
       // SCIENT-FORK:END
       cancelAutoLoadSettleFrame();
       headerSizeRef.current = 0;
@@ -2086,6 +2196,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       detachViewport?.();
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
+      setAttachedViewport((current) => (current === viewport ? null : current));
       if (minimapRefreshFrameRef.current !== null) {
         cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
@@ -2239,7 +2350,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // restore its latest receipt, so layout at offset zero cannot overwrite the receipt.
     if (readingListLoaded) {
       setReadingListLoaded(false);
-      setListState({ ...timelineListStateFor(listIdentityKey), findOpenAtOpening: findOpen });
+      setListState({
+        ...timelineListStateFor(listIdentityKey),
+        findOpenAtOpening: findOpen,
+        openAtLastUserMessageAtOpening: openAtLastUserMessage,
+      });
       setPositionedThreadKey(null);
     }
     // A list that never reported loaded remounts too: its new opening is covered again.
@@ -2445,7 +2560,7 @@ function TimelineHistoryGap({
             void onLoad();
           }}
         >
-          {loading ? gt`Loading skipped turns…` : gt`Load skipped turns`}
+          {loading ? gt`Loading skipped items…` : gt`Load skipped items`}
         </TimelineHistoryDivider>
       </div>
     </div>

@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeNativeEventQueue } from "./NativeEventQueue.ts";
 import {
   makeNativeEventQueueBudget,
@@ -89,9 +89,9 @@ const fixture = Effect.fnUntraced(function* (failAtWrite?: number) {
   yield* queue.onDispose(Effect.sync(() => owner.release()));
   yield* Effect.addFinalizer(() => queue.consumer.dispose);
   const charges: NativeEventQueueCharge[] = [];
-  const offered: ProviderAdapterV2Event[] = [];
+  const offered: ProviderAdapterEvent[] = [];
   const offer = Effect.fnUntraced(function* (index: number) {
-    const frame: ProviderAdapterV2Event = {
+    const frame: ProviderAdapterEvent = {
       type: "authentication.invalidated",
       driver: ProviderDriverKind.make("omp"),
       message: `ordered-receipt-${index}`,

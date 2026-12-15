@@ -55,8 +55,8 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { layerProviderRuntimeTestServices } from "../../orchestration-v2/testkit/ProviderRuntimeTestServices.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { layerProviderRuntimeTestServices } from "../../../testkit/ProviderRuntimeTestServices.ts";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
@@ -70,7 +70,7 @@ import * as ProviderInstallationGate from "../ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../ProviderRegistry.ts";
 import { LegacyAntigravityDriver } from "./LegacyAntigravityDriver.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { layerConfigConsistentTestProviderHost } from "../testUtils/providerHost.ts";
 
@@ -545,7 +545,7 @@ const turnInput = (
   } as const;
 };
 const turn = Effect.fn("LegacyShutdown.turn")(function* (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   seeded: Effect.Success<ReturnType<typeof seedThread>>,
   ordinal: number,
   attachments: ReadonlyArray<ChatAttachment> = [],

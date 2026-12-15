@@ -66,6 +66,9 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [147, "PendingHandoffIndex"],
       [148, "ThreadWorktreeLookupIndex"],
       [149, "IssueThreadIndex"],
+      [150, "ScheduledTaskSendMode"],
+      [151, "SubagentResultTransferIndex"],
+      [152, "EffectOutboxPruneIndex"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

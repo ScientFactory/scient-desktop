@@ -30,7 +30,7 @@ export const SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = scientAgentCopy(
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
 );
 
-// Upstream keeps this note private in ClaudeAdapterV2.ts (CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS).
+// Upstream keeps this note private in ClaudeAdapter.ts (CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS).
 // Unlike upstream, it says when the ID exists: Claude batched the wait with the start and guessed.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 

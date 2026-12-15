@@ -2002,7 +2002,7 @@ on any of these.
   manifest. `BrowserProfilesSetting` is no longer rendered; when upstream changes its behaviour
   (import, clear, remove), port the change to `apps/web/src/scient/accounts/BrowserProfiles*`.
 - Upstream's in-flight GitHub accounts work adds per-session environment to
-  `ProviderAdapterV2RuntimePolicy`. If it lands, readable values may use it instead of files where a
+  `ProviderAdapterRuntimePolicy`. If it lands, readable values may use it instead of files where a
   provider has one process per session.
 - General improvements (naming imported profiles after their source profile, carrying its picture)
   are offered upstream; see `UPSTREAM.md`.
@@ -2055,7 +2055,7 @@ records `failedAt`. The overlay survives passive refreshes and clears only in
 `refreshInstanceAfterAccountChange` (a sign-in or sign-out Scient ran, or a verified outside
 sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 
-- **Codex.** `CodexAdapterV2` invalidates when a failed root turn has code or error info
+- **Codex.** `CodexAdapter` invalidates when a failed root turn has code or error info
   `unauthorized`, HTTP 401, or Codex's refresh-token refusal text; 403, 429 and 5xx don't. It
   can't tell a ChatGPT sign-in from an API key or custom `model_provider`, so a 401 from those
   also offers Reconnect. `CodexDriver`'s `auth.json` watcher publishes `credentialChanges` with the

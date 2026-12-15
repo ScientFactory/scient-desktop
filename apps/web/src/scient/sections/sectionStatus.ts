@@ -14,6 +14,7 @@ function threadStatusKind(thread: StatusThread): SectionStatusKind | null {
   switch (resolveThreadListStatus(thread)) {
     case "approval":
     case "input":
+    case "action":
     case "request":
     case "limited":
       return "attention";

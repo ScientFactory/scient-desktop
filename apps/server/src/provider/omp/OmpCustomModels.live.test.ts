@@ -20,7 +20,7 @@ import * as Stream from "effect/Stream";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import { nativeOmpSession } from "../testUtils/nativeOmpSession.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { OMP_ISOLATED_ARGS } from "./OmpRpcProcess.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
@@ -290,7 +290,7 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
               close: () => Effect.void,
             },
           });
-          const events: Array<ProviderAdapterV2Event> = [];
+          const events: Array<ProviderAdapterEvent> = [];
           const terminal = yield* Deferred.make<void>();
           yield* session.events.pipe(
             Stream.runForEach((event) =>

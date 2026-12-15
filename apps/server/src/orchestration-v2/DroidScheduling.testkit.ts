@@ -16,7 +16,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -34,7 +34,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { AcpProtocolLogEvent } from "effect-acp/protocol";
 import type { AcpSessionRequestLogEvent } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as Config from "../config.ts";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import { makeDroidAcpRuntime } from "../provider/acp/DroidAcpSupport.ts";
 import { scriptedDroid } from "../provider/testUtils/scriptedDroid.ts";
 import { makeDroidAdapterV2 } from "./Adapters/DroidAdapterV2.ts";
@@ -43,7 +43,7 @@ import { layer as idAllocatorLayer } from "@t3tools/provider-core/server/IdAlloc
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { OrchestratorV2, type OrchestratorV2Error } from "./Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 import { EventSinkV2 } from "./EventSink.ts";
@@ -102,11 +102,11 @@ export const withDroid = <A, E, R>(
     admissionGuard: () => Effect.Effect<boolean>;
     releasePreparation: Effect.Effect<boolean>;
     log: Effect.Effect<ReadonlyArray<{ method?: string; params?: Record<string, unknown> }>>;
-    injectEvent: (event: ProviderAdapterV2Event) => Effect.Effect<void>;
+    injectEvent: (event: ProviderAdapterEvent) => Effect.Effect<void>;
     teardownEntered: Effect.Effect<void>;
     releaseTeardown: Effect.Effect<boolean>;
     pids: ReadonlyArray<number>;
-    nativeEvents: ReadonlyArray<ProviderAdapterV2Event>;
+    nativeEvents: ReadonlyArray<ProviderAdapterEvent>;
     requests: ReadonlyArray<AcpSessionRequestLogEvent>;
     protocol: ReadonlyArray<AcpProtocolLogEvent>;
     observe: (
@@ -140,7 +140,7 @@ export const withDroid = <A, E, R>(
   Effect.scoped(
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("droid-native-scheduling");
-      const injected = yield* Queue.unbounded<ProviderAdapterV2Event>();
+      const injected = yield* Queue.unbounded<ProviderAdapterEvent>();
       const peer = yield* scriptedDroid(body);
       const config = yield* Config.ServerConfig;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -163,7 +163,7 @@ export const withDroid = <A, E, R>(
               );
       const pids: number[] = [];
       const exits: Array<Fiber.Fiber<unknown>> = [];
-      const nativeEvents: ProviderAdapterV2Event[] = [];
+      const nativeEvents: ProviderAdapterEvent[] = [];
       const requests: AcpSessionRequestLogEvent[] = [];
       const protocol: AcpProtocolLogEvent[] = [];
       const trackedSpawner = ChildProcessSpawner.make((command) =>

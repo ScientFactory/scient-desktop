@@ -16,7 +16,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { makeAgySession } from "../../provider/antigravity/AgySession.ts";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
 import type { ServerConfig } from "../../config.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
@@ -48,22 +48,22 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
     defaultCwd: options.serverConfig.cwd,
     driver: ProviderDriverKind.make("antigravity"),
     capabilities: {
-      ...AcpProviderCapabilitiesV2,
-      threads: { ...AcpProviderCapabilitiesV2.threads, canRollbackThread: false },
+      ...AcpProviderCapabilities,
+      threads: { ...AcpProviderCapabilities.threads, canRollbackThread: false },
       checkpointing: {
-        ...AcpProviderCapabilitiesV2.checkpointing,
+        ...AcpProviderCapabilities.checkpointing,
         providerCanRollbackConversation: false,
       },
       approvals: {
-        ...AcpProviderCapabilitiesV2.approvals,
+        ...AcpProviderCapabilities.approvals,
         supportsCommandApproval: false,
         supportsFileChangeApproval: false,
         supportsFileReadApproval: false,
         supportsApplyPatchApproval: false,
       },
-      streaming: { ...AcpProviderCapabilitiesV2.streaming, streamsReasoning: false },
+      streaming: { ...AcpProviderCapabilities.streaming, streamsReasoning: false },
       planning: {
-        ...AcpProviderCapabilitiesV2.planning,
+        ...AcpProviderCapabilities.planning,
         emitsPlanUpdated: false,
         emitsTodoList: false,
         supportsStructuredQuestions: false,

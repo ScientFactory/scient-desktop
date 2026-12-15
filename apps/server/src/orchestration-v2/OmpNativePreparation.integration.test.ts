@@ -38,7 +38,7 @@ import {
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   encodeJson,
@@ -46,7 +46,7 @@ import {
   waitForThread,
   withNative,
   nativeSettlementTrace,
-} from "./testkit/OmpNativeConjunctions.ts";
+} from "../../testkit/OmpNativeConjunctions.ts";
 
 it.live.each(
   [false, true].map((superseded) => ({

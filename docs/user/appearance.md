@@ -99,5 +99,9 @@ an [environment theme](./environment-theme.md) with colors and CSS, and web and 
 that server switch to it. It can also switch them to light, dark, or system mode. The thread must
 run in Full access. Ask the agent to set a built-in theme to undo it.
 
+The agent can also arrange the thread rows in the sidebar and the mobile thread list, for example
+"put the branch on the top line and hide the project name". Each device applies that layout once.
+Your own later edits in **Settings → Appearance** (on mobile, **Settings → Thread rows**) win.
+
 For themes published by your connected machine and server defaults, see
 [Environment themes](./environment-theme.md).

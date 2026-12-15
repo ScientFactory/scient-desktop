@@ -55,7 +55,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
-import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders, layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -78,7 +78,7 @@ import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import { NativeSessionOperationError } from "./Adapters/NativeSessionAdapterV2.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -567,7 +567,7 @@ function makeLocalCommandHarness(input: {
   readonly idleCompaction?: "beforeCacheExpires";
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
-  readonly resumeFailure?: ProviderAdapter.ProviderAdapterV2Error;
+  readonly resumeFailure?: ProviderAdapter.ProviderAdapterError;
   readonly interruptOpen?: boolean;
   readonly interruptRunBeforeOpenFailure?: boolean;
   readonly writeFailure?: unknown;
@@ -1293,7 +1293,7 @@ function makeLocalCommandHarness(input: {
     input.previousTurn.turnStatus === "running" &&
     !input.previousTurn.differentThread &&
     input.previousTurn.liveSession !== false;
-  const interruptTurn = vi.fn((request: ProviderAdapter.ProviderAdapterV2InterruptInput) =>
+  const interruptTurn = vi.fn((request: ProviderAdapter.ProviderAdapterInterruptInput) =>
     Effect.gen(function* () {
       expect(request.providerTurnId).toBe(previousTurnId);
       expect(request.providerThread.id).toBe(providerThreadId);
@@ -1315,7 +1315,7 @@ function makeLocalCommandHarness(input: {
     runtimeMode: "approval-required",
     interactionMode: "default",
     cwd: "/tmp/native-account-command",
-  } satisfies ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  } satisfies ProviderAdapter.ProviderAdapterRuntimePolicy;
   const nativeStartTurn = vi.fn(() =>
     Effect.die("A failed deciding read must not offer a native turn."),
   );
@@ -1323,7 +1323,7 @@ function makeLocalCommandHarness(input: {
   const subscribeEvents = vi.fn(() =>
     Effect.succeed({ events: Stream.never, close: closeSubscription() }),
   );
-  const normalSession: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+  const normalSession: ProviderAdapter.ProviderAdapterSessionRuntime = {
     instanceId: newInstanceId,
     driver: providerThread.driver,
     providerSessionId,
@@ -1335,15 +1335,15 @@ function makeLocalCommandHarness(input: {
       cwd: runtimePolicy.cwd,
       model: run.modelSelection.model,
       capabilities: {
-        ...CodexProviderCapabilitiesV2,
+        ...CodexProviderCapabilities,
         threads: {
-          ...CodexProviderCapabilitiesV2.threads,
+          ...CodexProviderCapabilities.threads,
           canForkWhileSourceRunning: input.canForkWhileSourceRunning,
         },
         turns: {
-          ...CodexProviderCapabilitiesV2.turns,
+          ...CodexProviderCapabilities.turns,
           exposesNativeTurnId:
-            input.exposesNativeTurnId ?? CodexProviderCapabilitiesV2.turns.exposesNativeTurnId,
+            input.exposesNativeTurnId ?? CodexProviderCapabilities.turns.exposesNativeTurnId,
           ...(input.nativeGoals === undefined ? {} : { supportsNativeGoals: input.nativeGoals }),
         },
       },
@@ -1397,25 +1397,25 @@ function makeLocalCommandHarness(input: {
     cwd: "/tmp/native-account-command",
     model: null,
     capabilities: {
-      ...CodexProviderCapabilitiesV2,
+      ...CodexProviderCapabilities,
       threads: {
-        ...CodexProviderCapabilitiesV2.threads,
+        ...CodexProviderCapabilities.threads,
         canForkWhileSourceRunning:
           input.canForkWhileSourceRunning ??
-          CodexProviderCapabilitiesV2.threads.canForkWhileSourceRunning,
+          CodexProviderCapabilities.threads.canForkWhileSourceRunning,
       },
       turns: {
-        ...CodexProviderCapabilitiesV2.turns,
+        ...CodexProviderCapabilities.turns,
         exposesNativeTurnId:
-          input.exposesNativeTurnId ?? CodexProviderCapabilitiesV2.turns.exposesNativeTurnId,
+          input.exposesNativeTurnId ?? CodexProviderCapabilities.turns.exposesNativeTurnId,
         ...(input.nativeGoals === undefined ? {} : { supportsNativeGoals: input.nativeGoals }),
       },
       checkpointing: {
-        ...CodexProviderCapabilitiesV2.checkpointing,
+        ...CodexProviderCapabilities.checkpointing,
         providerCanRollbackConversation:
           input.recoveryAfterRollback === true
             ? false
-            : CodexProviderCapabilitiesV2.checkpointing.providerCanRollbackConversation,
+            : CodexProviderCapabilities.checkpointing.providerCanRollbackConversation,
       },
     },
     createdAt: now,
@@ -1436,7 +1436,7 @@ function makeLocalCommandHarness(input: {
       ),
     ensureThread: fallbackEnsureThread,
   };
-  const startTurn = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
+  const startTurn = vi.fn((_turn: ProviderAdapter.ProviderAdapterTurnInput) => Effect.void);
   const sideChatThread = {
     ...providerThread,
     nativeThreadRef: {
@@ -1445,7 +1445,7 @@ function makeLocalCommandHarness(input: {
       strength: "strong" as const,
     },
   };
-  const forkThread = vi.fn<ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"]>(() =>
+  const forkThread = vi.fn<ProviderAdapter.ProviderAdapterSessionRuntime["forkThread"]>(() =>
     Effect.succeed(sideChatThread),
   );
   const sideChatSession = {
@@ -1457,13 +1457,13 @@ function makeLocalCommandHarness(input: {
     ...(input.nativeResumeUnsupported
       ? {}
       : {
-          resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+          resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
             startTurn(ProviderAdapter.resumeTurnInput(input)),
         }),
   };
   const open = vi.fn(
     (): Effect.Effect<
-      ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      ProviderAdapter.ProviderAdapterSessionRuntime,
       ProviderSessionManager.ProviderSessionOpenError
     > =>
       input.sideChat !== undefined
@@ -1501,9 +1501,8 @@ function makeLocalCommandHarness(input: {
                         ensureThread: () => Effect.succeed(projection.providerThreads[0]!),
                         resumeThread: () => Effect.succeed(projection.providerThreads[0]!),
                         startTurn,
-                        resumeTurn: (
-                          resumeInput: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
-                        ) => startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
+                        resumeTurn: (resumeInput: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
+                          startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
                       } as never)
                     : Effect.die("A local command must not open a native session."),
   );
@@ -1775,7 +1774,7 @@ function makeLocalCommandHarness(input: {
                     driver: providerThread.driver,
                     providerSessionId,
                     interruptTurn,
-                  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+                  } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
             ),
         }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),

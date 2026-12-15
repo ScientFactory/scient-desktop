@@ -3739,6 +3739,11 @@
       { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
     ]
   ],
+  "bbf04c5214fca9bb": "Entrega",
+  "cb6e80b32c4159b4": "En cola",
+  "a49146194dd37d55": "Espera a que termine el turno actual y luego inicia un turno nuevo.",
+  "db00c929f2ff47c0": "Redirigir o iniciar",
+  "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo.",
   "20102b1884591f73": "Aún no hay agentes",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
@@ -4059,6 +4064,11 @@
   "f4371ee0a9c00c07": "Esta cuenta ya no informa de límites en los entornos seleccionados.",
   "48ccf4190b671dc7": ["Se restablece ", ["time"]],
   "c7f781342da64658": ["Ritmo uniforme: ", ["elapsed"], "% usado a estas alturas"],
+  "e38451cf750023a4": [
+    "Ritmo uniforme: debería haberse usado un ",
+    { "i": 1, "v": "v" },
+    "% a estas alturas"
+  ],
   "5b31351313f09d8a": ["Ritmo uniforme: ", ["evenPace"], "% restante a estas alturas"],
   "2de85d59e0eebe92": ["Restablece el ", ["percent"], "% del grupo"],
   "fb2fe827fc0ce688": "Sesión iniciada",
@@ -4120,6 +4130,7 @@
       }
     ]
   ],
+  "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "09babaefe414c995": [["tokens"], " por hora activa"],
   "e21525aaf4d46f6c": [["tokens"], " por día activo"],
   "3871b65032981a52": "Ahorro por caché",
@@ -4500,10 +4511,12 @@
     ["organization"],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
-  "7f077a6f7a5a8548": [
+  "c1885ac0d1b5618a": [
     "Prepara el contexto mientras el agente trabaja con ",
     ["providers"],
-    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+    ". En ",
+    ["openCode"],
+    ", los cambios se aplican la próxima vez que Scient inicia el servidor. En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
@@ -4915,6 +4928,63 @@
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a5d0450a81e31cfa": "Pega el secreto",
   "280f5129804c69ed": [["label"], " (opcional)"],
+  "025dcc42eb22e58a": "Abrir los hilos en tu último mensaje",
+  "3b2d9ef9d4799c03": "Abrir hilos",
+  "a4b4399b75cd2179": "Muestra tu último mensaje arriba con la respuesta debajo, en lugar de saltar al final.",
+  "0ab48cf62c188906": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Redactó ", ["count"], " informe de comentarios"],
+        "other": ["Redactó ", ["count"], " informes de comentarios"]
+      }
+    ]
+  ],
+  "3ebe18f50c6faea1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó redactar ", ["count"], " informe de comentarios"],
+        "other": ["Intentó redactar ", ["count"], " informes de comentarios"]
+      }
+    ]
+  ],
+  "b70d8af9b4a5f32c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Redactó comentarios",
+        "declined": "Se rechazó redactar comentarios",
+        "failed": "No se pudieron redactar comentarios",
+        "inProgress": "Redactando comentarios",
+        "other": "Redactando comentarios",
+        "stopped": "Se dejó de redactar comentarios"
+      }
+    ]
+  ],
+  "46b147179b4527d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Buscó herramientas ", ["count"], " vez"],
+        "other": ["Buscó herramientas ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "296240180258980e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó buscar herramientas ", ["count"], " vez"],
+        "other": ["Intentó buscar herramientas ", ["count"], " veces"]
+      }
+    ]
+  ],
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
@@ -8099,6 +8169,10 @@
   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
+  "5caab9cd43475707": ["Esperándote · ", ["kind"]],
+  "ece450a743ee54dc": ["Esperándote · ", { "i": 1, "v": "v" }],
+  "3e1325a7c4923f84": "Te necesita",
+  "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
   "d0a56145cb89b208": "Esperando a un subagente",
   "b20c254fc4f4c948": "Ejecutando un subagente",
   "70e182db5b885c48": "Esperando a un comando",
@@ -10518,36 +10592,6 @@
   "83f1507db48c66df": "se restablece ahora",
   "39adbae8d6cc5a6e": ["en ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
-  "b3f11f03195b5d6b": "Semanal",
-  "e55b6868eba798d4": "Sesión",
-  "9cdef6d684681d39": "Mensual",
-  "bc16681dd895f297": [["ready"], " de ", ["total"], " disponibles ahora"],
-  "1d3c43da6f19c73b": "Actualizar datos",
-  "e3850871b1b234e2": "Lectura incompleta",
-  "fc18083961f52b71": "Algunos modelos disponibles",
-  "2b6ecc8373491465": ["Límite de ", ["limit"], " alcanzado"],
-  "9977241166f6d901": "Disponible ahora",
-  "8d5e528dbc9f8bd6": [["percent"], " % bloqueado"],
-  "6fbe3421e2527dd8": "Hora de reinicio desconocida",
-  "c869bd16674a6906": [["ready"], " disponibles · ", ["blocked"], " bloqueadas"],
-  "c56ece1ac6850be6": [["current"], " de ", ["accounts"], " con datos"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponibles"],
-  "c89b3fb569acc63f": [["current"], " de ", ["accounts"], " al día"],
-  "d6139ba34dc6f626": [["percent"], " % disponible"],
-  "ccef55b7b4072319": [["amount"], " de ", ["capacity"], " cuentas ", ["plan"], " equivalentes"],
-  "de16fd676666f667": [["amount"], "× la cuota de una cuenta"],
-  "306dd5e42c1a131d": "Ponderado por plan",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " al día"],
-  "97c571f70aed6998": "Última lectura",
-  "0f0acb687c7477c6": ["Se desbloquea ", ["time"]],
-  "5fa0a44d11531c75": "Hora de desbloqueo desconocida",
-  "4bf6211e5871f29b": ["Se repone ", ["time"]],
-  "6bbf019322d4310a": "Límite de 0 $",
-  "bb6aa9672acc773d": "Reinicio más tarde de lo habitual",
-  "864a3c4e018e6a72": "Queda poco",
-  "ee52e0a89639448b": "Consumo excesivo",
-  "5cbeab7bc06cd98b": "Se desbloquea",
-  "9119efe941b9fc8c": "Bloqueado",
   "cf87b97899e8e8b2": "Accounts & secrets",
   "816a5b426cba009e": "Archivados",
   "16da8b4d8924a6a2": "Chat",
@@ -12721,7 +12765,10 @@
   "7f26d39b2e4645a9": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "aa485acaeb072b16": "Arrastra para reordenar, fijar o resolver. Los cambios se guardan al soltar.",
-  "f23bdd9e60895d3b": ["Abrir el subagente ", ["label"]],
+  "9a471246c0b75e69": "Subagentes",
+  "9aea90dd2673afd1": "Ajustar la altura de la salida del comando",
+  "a97a2bca7216d622": "Abrir aprobación",
+  "820ab9da43259b4a": "Abrir pregunta",
   "c3ae82e703d6e80b": "No hay nada ejecutándose en segundo plano.",
   "35bf08c85a3ccfb1": "Publicar para personas",
   "67fcf7c0cfe9aba4": "Límites de uso no disponibles",
@@ -13058,16 +13105,7 @@
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " hilo con pull request"],
-        "other": [["shown"], " hilos con pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Muestra los hilos del grupo.",
   "5de57696f3ecc2e5": "Oculta los hilos del grupo.",
   "2901319785f41e37": ["Descartar ", ["title"]],
@@ -13234,29 +13272,75 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "No permitir",
-  "276acd81f29d4716": "Tiempo transcurrido",
-  "167d2f02c9a0f1d7": "Tiempo restante",
-  "bf936b6d699babfd": [["provider"], " · Calendario"],
-  "52e452daee895624": "Calendario",
-  "5eb8c8980296dbfb": "Siguiente",
-  "1457610d73b621a6": "Si no hay más consumo",
-  "b1f90e0f1b4b84fc": "Media del grupo",
-  "380fb413605f5c81": "Buscar cuenta",
+  "ab1e5c251a7e98be": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", queda un ",
+    ["remaining"],
+    "%"
+  ],
+  "10dd7f02db88e9bd": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", queda un ",
+    ["remaining"],
+    "%, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
   "94cdb67e3a37baf6": "Mostrar detalles de la cuenta",
-  "8f9fffc1bb483d73": [["count"], " equipos"],
-  "194095a54a185d97": ["Última lectura de ", ["machine"]],
-  "ccb97879b506c43f": "No hay cuentas que coincidan",
-  "e8a75e18a8125e39": ["Mostrar las ", ["count"], " cuentas"],
-  "87d200a35fe8a47f": "Ocultar correos",
-  "1c398ff47bd0c86e": "Mostrar correos",
-  "77b53011404ee47b": "Cuota usada",
-  "4dfd4d0da31e7372": "Cuota restante",
-  "b56f8aa608e67c48": "Hora de reinicio",
-  "ea9e126a6642207e": "Cuenta atrás",
+  "4dc2eff55b627972": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", queda un ",
+    ["remaining"],
+    "%, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
+  "b25a746a5575150c": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", queda un ",
+    ["remaining"],
+    "%, ",
+    ["resetsIn"]
+  ],
+  "c305b8ae86a6c84e": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", queda un ",
+    ["remaining"],
+    "%, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
   "9028c87074e02483": "Mostrar el correo de la cuenta",
-  "82a7e6d3551f8e04": "Contabilizada",
-  "56391cb324474b10": "Otra lectura",
   "ef6f24ec951d5f6b": [
     { "i": 1, "v": "v" },
     " no pudo actualizar los límites. Se muestran los últimos valores conocidos."
@@ -13272,7 +13356,72 @@
     },
     "% usado"
   ],
+  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], " % usado"],
+  "97ae0f5d60afd341": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
+  "9bf9b364249a5911": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
   "3ef5c308620f2dd2": ["Queda un ", { "i": 1, "v": "v" }, "%"],
+  "1d5449700a1a967e": ["Se restablece", " ", { "i": 1, "v": "v" }],
+  "d0c561575b60fb4c": [
+    "Ritmo uniforme: debería quedar un ",
+    { "i": 1, "v": "v" },
+    "% a estas alturas"
+  ],
+  "f0dc6d49a7bbbd01": ["Restaura un ", { "i": 1, "v": "v" }, "% del total"],
   "fd121a8a212b5242": "Esta conexión no puede gestionar las cuentas de proveedores.",
   "808c9b0a602e6e89": "Últimas 24 horas",
   "dffc5fdf9ef947ab": "Últimos 7 días",

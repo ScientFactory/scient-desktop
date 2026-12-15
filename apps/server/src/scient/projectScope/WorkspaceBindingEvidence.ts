@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../../sourceControl/sourceControlDefinitions.ts";
+import { gitVersionAtLeast } from "../../vcs/GitVcsDriverCore.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import { isGitMissing, isOutsideGitAncestry } from "./scratchWorkspace.ts";
 import {
@@ -210,12 +211,17 @@ const make = Effect.gen(function* () {
         });
       // Binding evidence follows the project identity's configured-URL rule, without the gh
       // repo set-default marker.
+      const configured = remoteConfig.exitCode === 0 ? remoteConfig.stdout : "";
+      // Like the project identity, an empty configured URL clears the remote only on Git 2.46+.
+      const version = configured.split("\n").some((line) => /^remote\.[^ ]+\.url ?$/u.test(line))
+        ? yield* readGit("ScientWorkspace.inspectGitVersion", ["version"])
+        : undefined;
+      const emptyClears =
+        version !== undefined && version.exitCode === 0 && gitVersionAtLeast(version.stdout, 46);
       const remote = RepositoryIdentityResolver.pickPrimaryRemote(
         RepositoryIdentityResolver.parseRemoteFetchUrls(
           remotes.stdout,
-          RepositoryIdentityResolver.parseConfiguredRemoteUrls(
-            remoteConfig.exitCode === 0 ? remoteConfig.stdout : "",
-          ),
+          RepositoryIdentityResolver.parseConfiguredRemoteUrls(configured, emptyClears),
         ),
         "",
       );

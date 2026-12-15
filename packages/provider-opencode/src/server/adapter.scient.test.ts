@@ -34,10 +34,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { OpenCodeSettings } from "../settings.ts";
 import {
-  makeOpenCodeAdapterV2,
+  makeOpenCodeAdapter,
   openCodeChildPermissionRules,
   openCodePermissionRules,
-  type OpenCodeAdapterV2Options,
+  type OpenCodeAdapterOptions,
 } from "./adapter.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 
@@ -45,7 +45,7 @@ const TEST_SETTINGS = Schema.decodeSync(OpenCodeSettings)({ serverUrl: "http://t
 const MODEL = { providerID: "anthropic", modelID: "claude-sonnet" };
 const testLayer = AdapterHarness.testLayer();
 
-type Policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+type Policy = ProviderAdapter.ProviderAdapterRuntimePolicy;
 type Rules = ReturnType<typeof openCodePermissionRules>;
 
 const ok = <A>(data: A) => ({ data });
@@ -60,7 +60,7 @@ const gate = <A>() => {
   return { promise, resolve };
 };
 const policyOf = (runtimeMode: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
-  ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: "/workspace",
@@ -174,9 +174,9 @@ const openScientHarness = Effect.fn("openScientHarness")(function* (
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly policy?: Policy;
     readonly existingProviderThread?: OrchestrationV2ProviderThread;
-    readonly runtimeGuidance?: OpenCodeAdapterV2Options["runtimeGuidance"];
-    readonly orchestrationSystemPrompt?: OpenCodeAdapterV2Options["orchestrationSystemPrompt"];
-    readonly runtimeInstructions?: OpenCodeAdapterV2Options["runtimeInstructions"];
+    readonly runtimeGuidance?: OpenCodeAdapterOptions["runtimeGuidance"];
+    readonly orchestrationSystemPrompt?: OpenCodeAdapterOptions["orchestrationSystemPrompt"];
+    readonly runtimeInstructions?: OpenCodeAdapterOptions["runtimeInstructions"];
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -189,7 +189,7 @@ const openScientHarness = Effect.fn("openScientHarness")(function* (
   const policy = opts.policy ?? policyOf("full-access");
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const baseHost = yield* ProviderHost.ProviderHost;
-  const adapter = yield* makeOpenCodeAdapterV2({
+  const adapter = yield* makeOpenCodeAdapter({
     instanceId,
     settings: TEST_SETTINGS,
     environment: {},
@@ -268,7 +268,7 @@ const userMessage = (id: string, sessionID = "root") => ({
   properties: { sessionID, info: { id, sessionID, role: "user", time: { created: 1 } } },
 });
 
-it.layer(testLayer)("OpenCodeAdapterV2 (Scient)", (it) => {
+it.layer(testLayer)("OpenCodeAdapter (Scient)", (it) => {
   it.effect("writes a changed policy to subagents only until OpenCode confirms it", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();

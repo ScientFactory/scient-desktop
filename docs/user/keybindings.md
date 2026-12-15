@@ -347,6 +347,7 @@ focus. See [Organizing threads](./thread-sidebar.md) for how pinned threads are 
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+- `thread.recent.next` / `thread.recent.previous`: Switch between recently used threads in this window. They have no default shortcut, because `ctrl+tab` and `ctrl+shift+tab` move between side-panel tabs. Assign one in **Settings → Shortcuts**. With a Ctrl shortcut, a quick press returns to the previous thread; hold Ctrl to see the list, press the shortcut or Tab to move, and release to open (Escape cancels). A shortcut without Ctrl switches straight to the previous thread.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-new-thread) or [without a project](./thread-sidebar.md#threads-without-a-project).
 
 ## Find in the current thread

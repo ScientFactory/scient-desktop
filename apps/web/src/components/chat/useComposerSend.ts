@@ -913,6 +913,8 @@ export function useComposerSend(input: ComposerSendInput) {
               candidateEnvironmentIds: logicalProjectEnvironments.map(
                 (candidate) => candidate.environmentId,
               ),
+              draftEnvironmentId: environmentId,
+              linkedEnvironments,
             }),
           });
           return;

@@ -19,6 +19,8 @@ export function RawAudioControl(props: {
   attachAudio: (wav: Uint8Array<ArrayBuffer>) => Promise<void>;
 }) {
   const audio = useEnvironmentSpeechInput({
+    // This control draws the microphone level while recording.
+    readsLevel: true,
     environmentId: props.environmentId,
     projectId: props.projectId,
     ownerKey: props.ownerKey,

@@ -21,7 +21,7 @@ import type * as EffectOutbox from "../EffectOutbox.ts";
 import type * as EventSink from "../EventSink.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProjectionStore from "../ProjectionStore.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import type { RunExecutionServiceV2StartRootRunInput } from "../RunExecutionService.ts";
 
@@ -294,7 +294,7 @@ export const pendingStartCancellation =
     readonly runOrdinal: number;
     readonly providerSessionId: ProviderSessionId;
     readonly providerThread: OrchestrationV2ProviderThread;
-    readonly session: ProviderAdapterV2SessionRuntime;
+    readonly session: ProviderAdapterSessionRuntime;
     readonly hasUnpairedRunInterruptRequest: () => Effect.Effect<boolean>;
   }) =>
   () =>
@@ -367,7 +367,7 @@ interface DeclinedStartFinalWrite {
   readonly pendingStartOwner: PendingStartOwner;
   readonly attempt: RunExecutionServiceV2StartRootRunInput["attempt"];
   readonly terminal: {
-    readonly driver: ProviderAdapterV2SessionRuntime["driver"];
+    readonly driver: ProviderAdapterSessionRuntime["driver"];
     readonly status: "interrupted";
     readonly failure: null;
     readonly threadDisposition: "reusable";

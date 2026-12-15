@@ -18,7 +18,7 @@ export interface NativeEventQueueStorage {
   readonly directory: string;
 }
 const json = Schema.fromJsonString(
-  Schema.toCodecJson(Schema.Array(ProviderAdapter.ProviderAdapterV2Event)),
+  Schema.toCodecJson(Schema.Array(ProviderAdapter.ProviderAdapterEvent)),
 );
 const encode = Schema.encodeEffect(json);
 const decode = Schema.decodeEffect(json);
@@ -31,7 +31,7 @@ export const makeNativeEventQueue = Effect.fnUntraced(function* (
 ) {
   type Entry =
     | {
-        readonly frames: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        readonly frames: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         readonly charge: NativeEventQueueCharge;
       }
     | { readonly spool: true };
@@ -72,7 +72,7 @@ export const makeNativeEventQueue = Effect.fnUntraced(function* (
     return Queue.offer(queue, token).pipe(Effect.asVoid);
   });
   const append = Effect.fnUntraced(function* (
-    frames: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+    frames: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
   ) {
     if (!file) return yield* Effect.die("Native event spill storage is unavailable");
     const payload = encoder.encode(yield* encode(frames));
@@ -216,7 +216,7 @@ export const makeNativeEventQueue = Effect.fnUntraced(function* (
     onDispose: (finalizer: Effect.Effect<void>) => Scope.addFinalizer(resourceScope, finalizer),
     queued: Queue.size(queue),
     offer: (
-      frames: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      frames: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
       charge: NativeEventQueueCharge,
     ) =>
       permit.withPermit(

@@ -1160,6 +1160,54 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
+    // SCIENT-FORK: summaries never name T3 (feedback and tool search).
+    case "feedback": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Wrote ${{ count }} feedback report`,
+                other: part`Wrote ${{ count }} feedback reports`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to write ${{ count }} feedback report`,
+                other: part`Tried to write ${{ count }} feedback reports`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "tool-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched tools ${{ count }} time`,
+                other: part`Searched tools ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search tools ${{ count }} time`,
+                other: part`Tried to search tools ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "thread-list": {
       const count = selected.length;
       label = done

@@ -16,7 +16,7 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   ProviderAdapterTurnStartError,
-  type ProviderAdapterV2TurnInput,
+  type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { isPreAcceptanceRejectionCode } from "./NativeTurnReceipts.ts";
 
@@ -116,12 +116,12 @@ export const makeCodexStartReceipts = (input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
 }) => {
   const rootStartReceipts = new Map<
-    ProviderAdapterV2TurnInput,
+    ProviderAdapterTurnInput,
     OrchestrationV2ProviderTurn | undefined
   >();
   return {
     /** This records only a possibly offered request, never a native cursor or receipt. */
-    offered: (turnInput: ProviderAdapterV2TurnInput): OrchestrationV2ProviderTurn => ({
+    offered: (turnInput: ProviderAdapterTurnInput): OrchestrationV2ProviderTurn => ({
       id: input.idAllocator.derive.providerTurn({
         driver: input.driver,
         nativeTurnId: `offered:${turnInput.attemptId}`,
@@ -136,17 +136,17 @@ export const makeCodexStartReceipts = (input: {
       startedAt: null,
       completedAt: null,
     }),
-    begin: (turnInput: ProviderAdapterV2TurnInput): void => {
+    begin: (turnInput: ProviderAdapterTurnInput): void => {
       rootStartReceipts.set(turnInput, undefined);
     },
-    observe: (turnInput: ProviderAdapterV2TurnInput, providerTurn: OrchestrationV2ProviderTurn) => {
+    observe: (turnInput: ProviderAdapterTurnInput, providerTurn: OrchestrationV2ProviderTurn) => {
       if (rootStartReceipts.has(turnInput)) {
         rootStartReceipts.set(turnInput, providerTurn);
       }
     },
     /** A failed start reports the native receipt, or the offered turn with its acceptance. */
     settle:
-      (turnInput: ProviderAdapterV2TurnInput, offered: () => OrchestrationV2ProviderTurn) =>
+      (turnInput: ProviderAdapterTurnInput, offered: () => OrchestrationV2ProviderTurn) =>
       <A, E, R>(request: Effect.Effect<A, E, R>) =>
         request.pipe(
           Effect.mapError(

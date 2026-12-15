@@ -29,13 +29,13 @@ import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as ProviderInstallationGate from "../ProviderInstallationGate.ts";
-import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexDriver } from "./CodexDriver.ts";
 import { ClaudeDriver } from "./ClaudeDriver.ts";
 import { layerConfigConsistentTestProviderHost } from "../testUtils/providerHost.ts";
@@ -98,7 +98,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                 const fs = yield* FileSystem.FileSystem;
                 const root = yield* fs.makeTempDirectoryScoped();
                 const launches: Array<
-                  Parameters<CodexAdapterV2.CodexAppServerClientFactory["Service"]["open"]>[0]
+                  Parameters<CodexAdapter.CodexAppServerClientFactory["Service"]["open"]>[0]
                 > = [];
                 const instance = yield* CodexDriver.create({
                   instanceId: ProviderInstanceId.make(`codex-native-${mode}`),
@@ -118,7 +118,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                     ChildProcessSpawner.ChildProcessSpawner,
                     ChildProcessSpawner.make(() => Effect.die("Synthetic missing CLI")),
                   ),
-                  Effect.provideService(CodexAdapterV2.CodexAppServerClientFactory, {
+                  Effect.provideService(CodexAdapter.CodexAppServerClientFactory, {
                     open: (input) =>
                       Effect.sync(() => launches.push(input)).pipe(
                         Effect.andThen(Effect.die("Native launch captured")),
@@ -132,7 +132,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                     providerSessionId: ProviderSessionId.make(`session-${mode}`),
                     configureMcp: false,
                     modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
-                    runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+                    runtimePolicy: ProviderAdapterRuntimePolicy.make({
                       runtimeMode: "full-access",
                       interactionMode: "default",
                       cwd: root,
@@ -163,7 +163,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                 const fs = yield* FileSystem.FileSystem;
                 const root = yield* fs.makeTempDirectoryScoped();
                 const launches: Array<
-                  Parameters<ClaudeAdapterV2.ClaudeAgentSdkQueryRunner["Service"]["open"]>[0]
+                  Parameters<ClaudeAdapter.ClaudeAgentSdkQueryRunner["Service"]["open"]>[0]
                 > = [];
                 const instance = yield* ClaudeDriver.create({
                   instanceId: ProviderInstanceId.make(`claude-native-${mode}`),
@@ -182,13 +182,13 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                     ChildProcessSpawner.ChildProcessSpawner,
                     ChildProcessSpawner.make(() => Effect.die("Synthetic missing CLI")),
                   ),
-                  Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
+                  Effect.provideService(ClaudeAdapter.ClaudeAgentSdkQueryRunner, {
                     allocateSessionId: Effect.succeed("00000000-0000-4000-8000-000000000012"),
                     open: (input) =>
                       Effect.sync(() => launches.push(input)).pipe(
                         Effect.andThen(
                           Effect.fail(
-                            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                            new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
                               method: "query",
                               cause: "Native launch captured",
                             }),
@@ -206,7 +206,7 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                   instanceId: instance.instanceId,
                   model: "claude-sonnet-4-6",
                 };
-                const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+                const runtimePolicy = ProviderAdapterRuntimePolicy.make({
                   runtimeMode: "full-access",
                   interactionMode: "default",
                   cwd: root,

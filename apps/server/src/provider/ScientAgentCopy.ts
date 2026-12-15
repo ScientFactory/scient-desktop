@@ -19,8 +19,8 @@ const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = 
   ["Switch browsers only if", "Leave preview only if"],
   // Scient offers no T3 Connect tunnel; a webhook needs the environment's own public URL.
   [
-    "only creation returns it, with T3 Connect and run permission.",
-    "only creation returns it, given run permission and a public URL for this environment, such as through Tailscale or the user's own HTTPS proxy.",
+    "(creation only, with T3 Connect and run permission; else in Settings)",
+    "(creation only, given run permission and a public URL for this environment, such as through Tailscale or the user's own HTTPS proxy; else in Settings)",
   ],
   [
     "Creation may omit it without T3 Connect remote access or run permission.",

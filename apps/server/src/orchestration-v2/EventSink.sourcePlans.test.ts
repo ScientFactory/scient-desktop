@@ -32,7 +32,7 @@ import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import { sourcePlanFingerprint } from "./SourcePlan.ts";
 
 const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(

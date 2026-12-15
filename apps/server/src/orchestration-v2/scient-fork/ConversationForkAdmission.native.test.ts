@@ -26,7 +26,7 @@ import {
   principal,
   PROVIDER_ID,
 } from "../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
@@ -36,14 +36,14 @@ import {
   forkConversation,
   type ConversationForkTestCommand,
   conversationForkOf,
-} from "../testkit/ConversationForkCommand.ts";
+} from "../../../testkit/ConversationForkCommand.ts";
 
 const layer = nativeImportRuntimeTestLayer(
   makeLayer([
     {
       instanceId: PROVIDER_ID,
       driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("An inert fork must not execute a provider"),
     },

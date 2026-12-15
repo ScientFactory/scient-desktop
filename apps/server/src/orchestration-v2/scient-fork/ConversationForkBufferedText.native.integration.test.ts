@@ -39,8 +39,8 @@ import {
 } from "../../persistence/Sqlite.ts";
 import { buildScientRuntimeInstructions } from "../../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
-import * as CodexAdapterV2 from "../Adapters/CodexAdapterV2.ts";
-import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
+import * as CodexAdapter from "../Adapters/CodexAdapter.ts";
+import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapter.testkit.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
 import { EffectOutboxV2 } from "../EffectOutbox.ts";
 import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
@@ -52,7 +52,7 @@ import type { ThreadManagementServiceShape } from "../ThreadManagementService.ts
 import { layer as allocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { layerFromAdaptersEffect } from "../ProviderAdapterRegistry.ts";
-import { DEFAULT_CODEX_SETTINGS } from "../Adapters/CodexAdapterV2.replay.testkit.ts";
+import { DEFAULT_CODEX_SETTINGS } from "../Adapters/CodexAdapter.replay.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterOpenSessionError,
@@ -66,12 +66,12 @@ import { observeCheckpointOwnership } from "./checkpointOwnershipCompletion.test
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "../testkit/ProviderReplayHarness.ts";
+} from "../../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { forkConversation, conversationForkOf } from "../testkit/ConversationForkCommand.ts";
-import { materializeCodexThreadSetup } from "../testkit/CodexReplayThreadSetup.ts";
+import { forkConversation, conversationForkOf } from "../../../testkit/ConversationForkCommand.ts";
+import { materializeCodexThreadSetup } from "../../../testkit/CodexReplayThreadSetup.ts";
 
 const isThreadPayload = Schema.is(Schema.Struct({ threadId: Schema.String }));
 const projectionStoreMemory = projectionStoreLayer.pipe(Layer.provideMerge(sqliteLayerMemory));
@@ -151,7 +151,7 @@ function codexReplayPreamble(input: {
         id: input.startRequestId ?? 2,
         method: "thread/start",
         params: {
-          config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+          config: CodexAdapter.CODEX_THREAD_CONFIG,
           model: "gpt-5.4",
           ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
         },
@@ -790,7 +790,7 @@ it.live.each(
           Effect.promise((signal) => gate.beforeEmit(entry.label, signal)),
       });
       let clientOpens = 0;
-      const factoryLayer = Layer.succeed(CodexAdapterV2.CodexAppServerClientFactory, {
+      const factoryLayer = Layer.succeed(CodexAdapter.CodexAppServerClientFactory, {
         open: (input) =>
           Effect.gen(function* () {
             clientOpens++;
@@ -815,7 +815,7 @@ it.live.each(
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapterOpenSessionError({
-                    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                    driver: CodexAdapter.CODEX_DRIVER_KIND,
                     providerSessionId: input.providerSessionId,
                     cause,
                   }),
@@ -857,7 +857,7 @@ it.live.each(
           }),
       });
       const registry = layerFromAdaptersEffect(
-        CodexAdapterV2.createCodexAdapterV2({
+        CodexAdapter.createCodexAdapter({
           instanceId: modelSelection.instanceId,
           displayName: undefined,
           environment: [
@@ -867,7 +867,7 @@ it.live.each(
           enabled: true,
           config: { ...DEFAULT_CODEX_SETTINGS, homePath: home },
         }).pipe(
-          Effect.map((adapter): ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> => [
+          Effect.map((adapter): ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]> => [
             {
               ...adapter,
               openSession: (input) =>
@@ -1289,7 +1289,7 @@ it.live.each(
               source.providerThreads[0]!.providerSessionId,
             );
             assert.equal(batch.owner.providerInstanceId, modelSelection.instanceId);
-            assert.equal(batch.owner.driver, CodexAdapterV2.CODEX_DRIVER_KIND);
+            assert.equal(batch.owner.driver, CodexAdapter.CODEX_DRIVER_KIND);
             assert.equal(batch.owner.nativeThreadId, nativeThreadId);
             assert.equal(batch.owner.nativeTurnId, nativeTurnId);
             const capturedItem = batch.events.find((event) => event.type === "turn_item.updated");
@@ -1649,9 +1649,9 @@ it.live.each(
             const cutoff = yield* sink.latestSequence({ threadId });
             let reopened:
               | {
-                  readonly old: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+                  readonly old: ProviderAdapter.ProviderAdapterSessionRuntime;
                   readonly fiber: Fiber.Fiber<
-                    ProviderAdapter.ProviderAdapterV2SessionRuntime,
+                    ProviderAdapter.ProviderAdapterSessionRuntime,
                     Effect.Error<ReturnType<ProviderSessionManagerV2["Service"]["open"]>>
                   >;
                 }

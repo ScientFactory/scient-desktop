@@ -10,7 +10,7 @@ import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { waitForThread, withNative } from "./testkit/OmpNativeConjunctions.ts";
+import { waitForThread, withNative } from "../../testkit/OmpNativeConjunctions.ts";
 
 it.live.each(
   [false, true].map((stop) => ({

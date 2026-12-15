@@ -6,12 +6,12 @@ import type * as Scope from "effect/Scope";
 
 import type {
   ProviderAdapterV2InitiatedWorkIdentity,
-  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 
 type AuthoritySessionEntry = {
-  readonly runtime: ProviderAdapterV2SessionRuntime;
-  readonly exposedRuntime: ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapterSessionRuntime;
+  readonly exposedRuntime: ProviderAdapterSessionRuntime;
   readonly scope: Scope.Closeable;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
 };
@@ -20,7 +20,7 @@ type AuthoritySessionEntry = {
 export const makeSessionAuthority = <Entry extends AuthoritySessionEntry>(input: {
   readonly sessions: Ref.Ref<Map<string, Entry>>;
   readonly sessionKey: (providerSessionId: ProviderSessionId) => string;
-  readonly releasingRuntimes: WeakSet<ProviderAdapterV2SessionRuntime>;
+  readonly releasingRuntimes: WeakSet<ProviderAdapterSessionRuntime>;
 }) => {
   const { sessions, sessionKey, releasingRuntimes } = input;
   return {
@@ -30,7 +30,7 @@ export const makeSessionAuthority = <Entry extends AuthoritySessionEntry>(input:
       R,
     >(
       identity: ProviderAdapterV2InitiatedWorkIdentity,
-      expectedRuntime: ProviderAdapterV2SessionRuntime,
+      expectedRuntime: ProviderAdapterSessionRuntime,
       commit: Effect.Effect<A, E2, R>,
     ) {
       const key = sessionKey(identity.providerSessionId);

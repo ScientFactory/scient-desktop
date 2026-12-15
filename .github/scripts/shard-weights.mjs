@@ -12,8 +12,10 @@ export function weightsFromReports(reports, suite = "web") {
       const name = result.name.replaceAll("\\", "/");
       const marker = `/apps/${suite}/`;
       const key = name.slice(name.lastIndexOf(marker) + marker.length);
-      const isTest = /^(src|integration|scripts)\/.*\.test\.tsx?$/.test(key);
-      const isStory = suite === "server" && /^src\/.*\.story\.ts$/.test(key);
+      // Server tests also live in T3's top-level benchmarks, replays, stories and testkit.
+      const isTest =
+        /^(src|integration|scripts|benchmarks|replays|stories|testkit)\/.*\.test\.tsx?$/.test(key);
+      const isStory = suite === "server" && /^(src|stories|testkit)\/.*\.story\.ts$/.test(key);
       if (!name.includes(marker) || !(isTest || isStory))
         throw new Error(`Unexpected ${suite} test path: ${name}`);
       if (seen.has(key)) throw new Error(`Duplicate file in report: ${key}`);

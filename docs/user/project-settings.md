@@ -124,6 +124,13 @@ without the agent's context growing. To move a one-thread task, pick another
 thread in its project under **Destination**. Moving such a task to another
 project starts a new thread there on its next run.
 
+When runs continue a conversation in one thread, **Delivery** sets how each run reaches it.
+**Queue**, the default, waits for the current turn to finish. **Steer or start** reaches an agent
+that stays in one long turn: it sends the prompt into the active turn when the agent can take it
+without interrupting work, and queues it during approvals, questions, compaction, or a paused
+queue. Either way, a run starts a turn when the thread is idle. Web and desktop show **Queued**
+while the prompt waits.
+
 Deleting a thread also deletes tasks that post into that thread. Tasks that start
 a new thread on each run survive deletion of their previous threads.
 An archived thread refuses messages, so a task that posts into one stays on and fails
