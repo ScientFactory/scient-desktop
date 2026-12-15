@@ -55,6 +55,7 @@ export const SCIENT_FILE_BROWSER_TREE_UNSAFE_CSS = `${PIERRE_TREE_UNSAFE_CSS}
       font: inherit;
       > span {
         display: flex;
+        justify-content: flex-start;
         align-items: center;
         gap: 6px;
         width: 100%;

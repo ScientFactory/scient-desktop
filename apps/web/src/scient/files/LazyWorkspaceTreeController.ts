@@ -324,13 +324,7 @@ export class LazyWorkspaceTreeController {
         if (!result.complete) {
           throw new Error("The server returned an incomplete directory listing. Refresh to retry.");
         }
-        const previous = this.#inbox;
-        if (relativeDirectory === "") this.#inbox = result.inbox;
-        this.#apply(relativeDirectory, result.entries);
-        // A badge can change without any row being added, renamed or removed.
-        if (previous?.path !== this.#inbox?.path || previous?.count !== this.#inbox?.count) {
-          this.#model.setComposition(this.#model.getComposition());
-        }
+        this.#apply(relativeDirectory, result);
         return true;
       })
       .catch((error: unknown) => {
@@ -401,9 +395,9 @@ export class LazyWorkspaceTreeController {
     );
   }
 
-  #apply(relativeDirectory: string, nextEntries: readonly ProjectDirectoryEntry[]): void {
+  #apply(relativeDirectory: string, listing: ProjectListDirectoryResult): void {
     const byPath = new Map<string, ProjectDirectoryEntry>();
-    for (const entry of nextEntries) {
+    for (const entry of listing.entries) {
       if (parentDirectory(entry.relativePath) !== relativeDirectory) {
         throw new Error(
           `Directory response contained an out-of-branch path: ${entry.relativePath}`,
@@ -415,6 +409,10 @@ export class LazyWorkspaceTreeController {
       byPath.set(entry.relativePath, entry);
     }
 
+    const previousInbox = this.#inbox;
+    if (relativeDirectory === "") this.#inbox = listing.inbox;
+    let badgeChanged =
+      previousInbox?.path !== this.#inbox?.path || previousInbox?.count !== this.#inbox?.count;
     const previousChildren = this.#branches.get(relativeDirectory)?.children ?? EMPTY_CHILDREN;
     const previousPathCount = this.#entries.size;
     const operations: FileTreeBatchOperation[] = [];
@@ -433,6 +431,7 @@ export class LazyWorkspaceTreeController {
       if (!previousEntry || previousEntry.kind !== entry.kind) {
         operations.push({ type: "add", path: treePath(entry) });
       }
+      if (previousEntry?.inboxCount !== entry.inboxCount) badgeChanged = true;
       this.#entries.set(entry.relativePath, entry);
       if (entry.kind === "directory" && !this.#branches.has(entry.relativePath)) {
         this.#unloadedDirectories.add(entry.relativePath);
@@ -454,6 +453,8 @@ export class LazyWorkspaceTreeController {
       if (batchWork > REBUILD_COST_IN_FOLDER_OPERATIONS * rebuildWork) this.#rebuild(operations);
       else this.#model.batch(operations);
     }
+    // Pierre reads badges from the published entries. A count change alone has no path operation.
+    if (badgeChanged) this.#model.setComposition(this.#model.getComposition());
     this.#loadExpandedBranches();
   }
 

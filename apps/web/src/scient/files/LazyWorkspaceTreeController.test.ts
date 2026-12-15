@@ -95,6 +95,25 @@ describe("LazyWorkspaceTreeController", () => {
     }
   });
 
+  it("redraws a collapsed Inbox on a count-only refresh without relying on other renders", async () => {
+    let count = 3;
+    const harness = makeController(async () =>
+      complete({ ...directory("Inbox - Spring"), inboxCount: count }),
+    );
+    try {
+      await harness.controller.start();
+      const redraw = vi.spyOn(harness.model, "setComposition");
+      count = 0;
+      await harness.controller.refresh();
+      expect(harness.snapshot()?.entries.get("Inbox - Spring")?.inboxCount).toBe(0);
+      expect(redraw).toHaveBeenCalledTimes(1);
+      await harness.controller.refresh();
+      expect(redraw).toHaveBeenCalledTimes(1);
+    } finally {
+      harness.destroy();
+    }
+  });
+
   it("loads only the root and branches the user expands", async () => {
     const loadDirectory = vi.fn(
       async (relativeDirectory: string): Promise<ProjectListDirectoryResult> =>

@@ -265,16 +265,34 @@ describe("Files panel refresh", () => {
     files.directories[""] = [{ ...inbox, inboxCount: 3 }];
     await using screen = await renderPanel();
     await expect.poll(screen.visiblePaths).toEqual(["Inbox - Spring/"]);
-    const decoration = () =>
+    const decorationRow = () =>
       screen.container
         .querySelector("file-tree-container")!
         .shadowRoot!.querySelector(
           '[data-item-path="Inbox - Spring/"] [data-item-section="decoration"]',
-        )?.textContent;
+        );
+    const decoration = () => decorationRow()?.textContent;
+    const labelLeft = () =>
+      decorationRow()!.querySelector("span > span")!.getBoundingClientRect().left;
     await expect.poll(decoration).toBe("Inbox3");
+    const initialLeft = labelLeft();
     files.directories[""] = [{ ...inbox, inboxCount: 0 }];
     await act(() => refreshProjectFiles(props.environmentId, props.cwd));
     await expect.poll(decoration).toBe("Inbox");
+    expect(labelLeft()).toBeCloseTo(initialLeft, 0);
+    // A current server also reports the designated folder in the root listing.
+    files.listDirectory.mockResolvedValue(
+      AsyncResult.success({
+        entries: [{ ...inbox, inboxCount: 2 }],
+        complete: true,
+        inbox: { path: inbox.relativePath, count: 2 },
+      }),
+    );
+    await act(() => refreshProjectFiles(props.environmentId, props.cwd));
+    await expect.poll(decoration).toBe("Inbox2");
+    expect(
+      files.listDirectory.mock.calls.every(([request]) => request.input.relativeDirectory === ""),
+    ).toBe(true);
   });
 
   it.each(["a folder listing", "coming back to the window"] as const)(
