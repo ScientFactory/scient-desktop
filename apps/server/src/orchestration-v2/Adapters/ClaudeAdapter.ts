@@ -16997,6 +16997,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               appliedSessionTitles.set(nativeThreadId, turnInput.appThread.title);
             }
             for (const server of querySession.unavailableMcpServers ?? []) {
+              // SCIENT-FORK:START — the timeout fallback also drops Scient connectors and
+              // plugin servers. Only configured servers belong in the disable list.
+              if (
+                mcpSession !== undefined &&
+                !mcpSession.tools?.servers.some(({ name }) => name === server)
+              )
+                continue;
+              // SCIENT-FORK:END
               yield* mcpSessions.reportStartup(
                 turnInput.threadId,
                 adapterOptions.instanceId,

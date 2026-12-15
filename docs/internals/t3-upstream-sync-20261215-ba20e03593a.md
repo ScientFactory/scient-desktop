@@ -84,6 +84,16 @@ Only `origin` receives pushes. The official `pingdotgg/t3code` push URL is `DISA
   account ownership, analytics consent, hosted activation or publication gates.
   No new temporary gate or upstream deprecation override.
 
+## Final review
+
+The independent review of `18d733213b5` found no blocker. One reporting issue
+reproduced after Claude fell back to the built-in server on a registration timeout.
+The adapter offered to turn off a Scient connector and a plugin as if Claude
+owned them. It now reports only the user's configured servers in that session.
+The retry sequence, tool access and credential ownership are unchanged. The
+regression test failed before the fix and passed afterward. All 356 tests in
+seven Claude suites passed on recheck with synthetic providers.
+
 ## Qualification
 
 - Checked the two-parent merge with `pnpm upstream:provenance:check` against
@@ -91,7 +101,7 @@ Only `origin` receives pushes. The official `pingdotgg/t3code` push URL is `DISA
   range, including test placement, plus `git diff --check`.
 - Local gates include `pnpm typecheck` (65 tasks), `vp fmt --check`, changed-file
   lint (warnings remain), `pnpm knip:check`, `pnpm brand:check` and `pnpm i18n:check`.
-- Isolated Vitest runs passed 3,299 tests in 144 files with seven skips across
+- Before final review, isolated Vitest runs passed 3,299 tests in 144 files with seven skips across
   five disjoint selections. They cover the provider and server suites, native
   Codex fixtures, scheduled provider switch, history, browser, desktop, mobile,
   shared modules and packaging regressions. All 11 Node tests for the Windows
