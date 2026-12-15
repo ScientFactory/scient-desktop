@@ -1,3 +1,9 @@
+import {
+  activePreviewWindow,
+  deferAgentFocusReturn,
+  previewOwner,
+  returnPreviewFocus,
+} from "../scient/multiWindow/previewHostWindows.ts";
 // CDP input follows shared window focus; send directly to unfocused guests to avoid typing into the app.
 
 import * as Effect from "effect/Effect";
@@ -165,8 +171,23 @@ const sendPointerPress = async (
   webContents: Electron.WebContents,
   dispatch: () => Promise<unknown>,
 ) => {
-  const host = webContents.hostWebContents;
-  if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
+  const host = previewOwner(webContents);
+  if (!host || host.isDestroyed()) return dispatch();
+  // A native guest belongs to another renderer, so document.activeElement in
+  // the app can remain on the composer after Chromium transfers keyboard focus.
+  const nativeHost = webContents.hostWebContents !== host;
+  if (nativeHost && !activePreviewWindow(webContents)) {
+    // Leave an already-focused page alone when the user switches windows.
+    if (webContents.focusedFrame || webContents.hostWebContents?.focusedFrame) return dispatch();
+    try {
+      return await dispatch();
+    } finally {
+      if (!webContents.isDestroyed() && !activePreviewWindow(webContents)) {
+        deferAgentFocusReturn(webContents, host);
+      }
+    }
+  }
+  if (nativeHost ? !host.isFocused() : webContents.focusedFrame) return dispatch();
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
@@ -201,6 +222,10 @@ const sendPointerPress = async (
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
+      if (nativeHost && !webContents.isDestroyed()) {
+        if (activePreviewWindow(webContents)) returnPreviewFocus(webContents, host);
+        else deferAgentFocusReturn(webContents, host);
+      }
       // Membership check: a host reload starts a new state without this press.
       await host.executeJavaScript(`(() => {
         const state = ${HOST_FOCUS};

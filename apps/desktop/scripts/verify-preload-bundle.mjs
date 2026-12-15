@@ -90,6 +90,8 @@ const createSandboxModules = (exposedGlobals) => {
 
 const executeBundle = (source, sandboxModules) => {
   const sandboxProcess = {
+    // SCIENT-FORK: the default window has no additional-window launch flag.
+    argv: [],
     contextIsolated: true,
     // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone CI verifier supplies the preload's host platform without loading Effect.
     platform: process.platform,

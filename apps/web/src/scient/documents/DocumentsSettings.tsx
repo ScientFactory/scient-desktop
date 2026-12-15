@@ -8,6 +8,7 @@ import latexLogo from "~/assets/documents/latex.svg";
 import markdownLogo from "~/assets/documents/markdown.svg";
 import wordLogo from "~/assets/documents/word.svg";
 
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
@@ -414,7 +415,7 @@ function LatexPanel(props: {
 
 function MarkdownPanel(props: { readonly hidden: boolean }) {
   // The view the editor remembers: choosing here or in the editor is the same choice.
-  const [rich, setRich] = useLocalStorage(
+  const [rich, setRich] = useWindowPreference(
     RENDER_MARKDOWN_STORAGE_KEY,
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,

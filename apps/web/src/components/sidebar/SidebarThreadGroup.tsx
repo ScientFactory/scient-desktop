@@ -15,7 +15,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   pickSnoozePreset,
@@ -199,7 +199,7 @@ export function useSidebarOutlines(input: {
   readonly loadedThreads: readonly Thread[];
 }) {
   const { routeKey, threadKeys } = input;
-  const [stored, setStored] = useLocalStorage(
+  const [stored, setStored] = useWindowPreference(
     COLLAPSED_GROUPS_KEY,
     NO_COLLAPSED_GROUPS,
     CollapsedGroupIds,

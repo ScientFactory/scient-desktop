@@ -8,7 +8,7 @@ import { FileExplorerPane } from "~/components/files/FileExplorerPane";
 import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { OpenFileOptions, RightPanelSurface } from "~/rightPanelStore";
 import {
@@ -29,7 +29,7 @@ const FileBrowserPanel = lazy(() => import("~/components/files/FileBrowserPanel"
 const PANEL_FILES_STORAGE_KEY = "t3code.fileExplorerOpen";
 
 export function usePanelFilesOpen() {
-  return useLocalStorage(
+  return useWindowPreference(
     PANEL_FILES_STORAGE_KEY,
     SCIENT_DEFAULT_FILE_EXPLORER_OPEN,
     Schema.Boolean,
@@ -120,7 +120,7 @@ export function PanelFilesLayout(props: {
     </SurfaceErrorBoundary>
   );
   // The file viewer's Markdown view choice, so Open preview opens the file rendered.
-  const [, setRenderMarkdownPreferred] = useLocalStorage(
+  const [, setRenderMarkdownPreferred] = useWindowPreference(
     RENDER_MARKDOWN_STORAGE_KEY,
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
