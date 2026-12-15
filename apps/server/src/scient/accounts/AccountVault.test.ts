@@ -116,6 +116,8 @@ describe("AccountVault", () => {
         failRemovalOf(undefined);
         const upgrade = yield* makeAccountVault(store, path, keychain);
         expect(yield* upgrade.protection).toBe("file");
+        expect(blobs.get("accounts-vault")?.[0]).toBe(1);
+        expect(yield* upgrade.verify).toBe(true);
         yield* upgrade.moveToKeychain;
         expect(yield* upgrade.protection).toBe("keychain");
         expect(blobs.has("accounts-master-key")).toBe(false);
@@ -125,6 +127,21 @@ describe("AccountVault", () => {
         );
         yield* next.moveToKeychain;
       }),
+  );
+  it.effect("keeps development identity files portable during standard Keychain moves", () =>
+    Effect.gen(function* () {
+      const { store, blobs } = memoryStore();
+      const path = "/synthetic/identity";
+      const first = yield* makeAccountVault(store, path, noKeychain);
+      expect(yield* first.protection).toBe("file");
+      const { keychain } = yield* recordingKeychain({ desktopBackgroundRunning: false });
+      const home = yield* makeAccountVault(store, path, keychain, { developmentIdentity: true });
+      yield* home.moveToKeychain.pipe(Effect.flip);
+      expect(blobs.get("accounts-vault")?.[0]).toBe(0);
+      expect(blobs.has("accounts-master-key")).toBe(true);
+      expect(yield* home.protection).toBe("file");
+      expect(yield* home.verify).toBe(true);
+    }),
   );
   it.effect("retains file fallback across restart and never resets a missing key", () =>
     Effect.gen(function* () {

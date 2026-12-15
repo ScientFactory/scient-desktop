@@ -90,19 +90,22 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
       protection: "file",
       usesHelper: false,
       credentialsHelper: true,
-      developmentIdentity: true,
     } as const;
-    await using screen = await render(fixture(file));
+    const copy = { ...file, developmentIdentity: true };
+    await using screen = await render(fixture(copy));
+    await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
+    await screen.rerender(fixture(file));
     // The standard move still uses the current server protocol, without restarting.
     test.read.mockClear().mockResolvedValueOnce({ ok: true });
     await button("Move protection to keychain").click();
     expect(test.read).toHaveBeenCalledWith({});
+    await screen.rerender(fixture(copy));
     expect(move).not.toHaveBeenCalled();
     await button("Manage").click();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     test.read.mockResolvedValueOnce({
       ok: true,
-      value: { stores: { scient: { ...file, verified: true } } },
+      value: { stores: { scient: { ...copy, verified: true } } },
     });
     await button("Check open vault").click();
     await expect.element(page.getByText("Verified access to the open vault.")).toBeVisible();

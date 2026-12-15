@@ -286,6 +286,8 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           yield* checkUnmarkedRecords(key);
           selected = "keychain";
         } else {
+          // A signed Mac must not silently create a file key after a refused
+          // Keychain read or write. Existing file vaults are still readable above.
           if (keychain.openNative && read._tag === "Failure") return yield* unavailable();
           yield* checkUnmarkedRecords();
           key = NodeCrypto.randomBytes(32);
@@ -408,6 +410,9 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     );
   });
   const moveToKeychain = Effect.gen(function* () {
+    // Standard Keychain items can't be shared by development identity sync.
+    // The signed helper upgrade has its own explicit transfer protocol.
+    if (info.developmentIdentity) return yield* unavailable();
     yield* load;
     yield* lock.withPermits(1)(
       Effect.gen(function* () {
@@ -474,8 +479,10 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     verify: Effect.gen(function* () {
       const sentinel = yield* store.get(SENTINEL);
       if (!loaded || Option.isNone(sentinel)) return false;
-      if (sentinel.value[0] !== (loaded.native ? 2 : loaded.protection === "file" ? 0 : 1))
-        return false;
+      // A standard move publishes marker 1 before retiring the file key. Until
+      // cleanup finishes we still display "file", but both formats use the same cipher.
+      const marker = sentinel.value[0];
+      if (loaded.native ? marker !== 2 : marker !== 0 && marker !== 1) return false;
       yield* useSession((session) =>
         session.decrypt(SENTINEL, sentinel.value.subarray(session.native ? 17 : 1)),
       );

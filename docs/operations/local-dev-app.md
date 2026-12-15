@@ -326,9 +326,10 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
 - For protected sync on macOS, update both checkouts to protocol 4. In a
   fresh candidate run `SCIENT_DEV_IDENTITY=off pnpm dev:app:start`. Open
   Accounts & secrets. If the vault uses a file or legacy key, choose **macOS Keychain →
-  Manage → Use Scient Credentials**. The standard move on the Scient row
-  keeps the older format and does not enable protected sync. You can do the same in the identity home. Each
-  protected vault has a separate key. Older checkouts cannot open it.
+  Manage → Use Scient Credentials**. You can do the same in the identity home.
+  Each protected vault has a separate key. Older checkouts cannot open it.
+  The identity home and its copies omit the standard Keychain move because
+  identity sync cannot use that format.
 - Stop the candidate with `pnpm dev:app:stop` there. From the registered
   identity checkout run `pnpm dev:identity trust /path/to/candidate`, then
   `pnpm dev:identity sync /path/to/candidate`. Check the destination in the

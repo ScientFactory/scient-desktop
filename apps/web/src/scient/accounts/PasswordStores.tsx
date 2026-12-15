@@ -133,7 +133,11 @@ function ScientPasswordStore({
         />
       }
       control={
-        file && canWrite && local && (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6 ? (
+        file &&
+        !snapshot.stores.scient.developmentIdentity &&
+        canWrite &&
+        local &&
+        (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6 ? (
           <Button
             size="xs"
             variant="outline"

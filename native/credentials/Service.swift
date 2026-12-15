@@ -12,8 +12,8 @@ import LocalAuthentication
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        // Electron's signed executable can also run arbitrary scripts. Only the
-        // desktop's own backend child may open a connection.
+        // Electron's signed executable can also run arbitrary scripts. Require
+        // a direct child of the running desktop app from this bundle.
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard let rule = requirement(Identity.client),

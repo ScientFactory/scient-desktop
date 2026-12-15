@@ -999,9 +999,9 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
               type: "question",
               message: legacy
                 ? "Restart Scient and switch this vault to Scient Credentials?"
-                : "Restart Scient and move this vault to Keychain?",
+                : "Restart Scient and move this file vault to Scient Credentials?",
               detail:
-                "Your Mac will ask you to confirm. Scient will verify the new copy before replacing the old one. Older backups keep their original protection. Older versions of Scient cannot open the new vault.",
+                "Your Mac will ask you to confirm. Scient will encrypt this vault with a new Keychain key and verify the copy before replacing the original. Older versions of Scient and the CLI can’t open the upgraded vault. Existing backups keep their original protection.",
               buttons: ["Cancel", legacy ? "Restart and switch" : "Restart and move"],
               defaultId: 0,
               cancelId: 0,
