@@ -31,6 +31,10 @@ Use **Supervised** when you want to approve commands and file changes.
 
 ## Open or create a project
 
+If you have no projects yet, you can type straight into the **No project**
+draft on computers that support it. Use the picker above the message box
+to choose a project or add one before sending.
+
 Select **New project**, type a name and press Enter. Scient creates a folder
 under **Scient Projects** in your home folder. Use **Change location** to
 save it elsewhere. **General** includes the usual Scient project files.

@@ -173,7 +173,7 @@ export function DraftHeroHeadline({
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
   // SCIENT-FORK:START — the chip's menu also offers No project, so it shows when only that does.
   const canStartScratch = scratchWorkspaceRoot !== null && !isScratchDraft;
-  const shouldShowProjectMenu = canChooseProject || canStartScratch;
+  const shouldShowProjectMenu = canChooseProject || canStartScratch || isScratchDraft;
   // SCIENT-FORK:END
 
   // The picker can change the draft's target while the no-project home is
