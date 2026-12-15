@@ -87,6 +87,24 @@ export function forgetComposerDraftEditorState(draftKey: string): void {
   entry.mode = null;
 }
 
+// SCIENT-FORK:START — a sent draft ends both cached and mounted undo history.
+const sentDraftListeners = new Set<(key: string) => void>();
+
+export function onComposerDraftSent(listener: (key: string) => void) {
+  sentDraftListeners.add(listener);
+  return () => {
+    sentDraftListeners.delete(listener);
+  };
+}
+
+export function finishSentComposerDraft(key: string): void {
+  forgetComposerDraftEditorState(key);
+  // Keep the mounted payload maps attached for deletions in the next draft.
+  draftHistoryByKey.get(key)?.retained?.clear();
+  for (const listener of sentDraftListeners) listener(key);
+}
+// SCIENT-FORK:END
+
 export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {
   for (const key of draftHistoryByKey.keys()) {
     if (matches(key)) deleteEntry(key);

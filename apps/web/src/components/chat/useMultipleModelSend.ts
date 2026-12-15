@@ -156,7 +156,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         m,
       );
       // SCIENT-FORK:END
-      clearComposerDraftContent(composerDraftTarget);
+      clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: end undo at Send.
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();

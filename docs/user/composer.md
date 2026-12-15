@@ -344,6 +344,9 @@ a draft or sent message, then choose **Go to message**.
 
 ## Recall a sent prompt
 
+On desktop and web, `Cmd+Z` (Mac) or `Ctrl+Z` (Windows and Linux) undoes edits to your current
+draft. Sending a message starts a new undo history.
+
 Press `ArrowUp` in an empty composer to bring back the last prompt you sent in this thread. Press
 `ArrowUp` again to go further back, and `ArrowDown` to come forward. Moving forward past the newest
 prompt clears the composer. Older prompts load as you reach them. Attachments, terminal
