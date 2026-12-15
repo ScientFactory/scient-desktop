@@ -288,19 +288,15 @@ function HistoryRow({
     history.activity === "retry";
   const change = async () => {
     setPending(true);
-    try {
-      const result = await optimize({
-        environmentId,
-        input: { action: canPause ? "pause" : "optimize" },
+    const result = await optimize({
+      environmentId,
+      input: { action: canPause ? "pause" : "optimize" },
+    }).finally(() => setPending(false));
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
+      toastManager.add({
+        type: "error",
+        title: gt`Could not change history optimization on ${{ environment: label }}`,
       });
-      if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
-        toastManager.add({
-          type: "error",
-          title: gt`Could not change history optimization on ${{ environment: label }}`,
-        });
-    } finally {
-      setPending(false);
-    }
   };
   const activity = working
     ? gt`Optimizing history`
