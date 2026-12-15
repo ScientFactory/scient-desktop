@@ -1,3 +1,4 @@
+import { MissingFileNotice } from "~/scient/fileSurfaces/FileNotice";
 import { act, render } from "../../../test/render";
 import "../../index.css";
 
@@ -280,6 +281,7 @@ async function setup() {
       initialSource: editBase?.contents ?? "",
       ...handlers,
       onSaveRefusalRestored: refresh.handleSaveRefusalRestored,
+      readableRevision: refresh.readableRevision,
       readMissing: file.failureReason === "not_found",
     });
     return (
@@ -288,31 +290,30 @@ async function setup() {
         <button type="button" onClick={refresh.requestManualReload}>
           Reload file
         </button>
-        <ScientFileFreshnessNotices
-          relativePath={target.relativePath}
-          notice={refresh.reloadNotice}
-          readError={null}
-          saveError={refresh.saveError}
-          saveRetryReady={refresh.saveRetryReady}
-          hasFallbackData
-          onCancel={refresh.cancelReloadNotice}
-          onReload={refresh.requestManualReload}
-          onRequestOverwrite={refresh.requestOverwrite}
-          onRetrySave={refresh.requestRetrySave}
-          onResolve={refresh.resolveReloadNotice}
-        />
-        {saving.currentMissing ? (
-          <p>
-            This file is no longer on disk.
-            <button
-              type="button"
-              disabled={file.data === null}
-              onClick={() => saving.recreateMissingCurrent(file.data!.contents)}
-            >
-              Save it again
-            </button>
-          </p>
-        ) : null}
+        {saving.currentMissing &&
+        (file.failureReason === "not_found" || (!file.error && !refresh.reloadNotice)) &&
+        !refresh.saveError?.attention ? (
+          <MissingFileNotice
+            disabled={file.data === null}
+            onRecreate={() => saving.recreateMissingCurrent(file.data!.contents)}
+          />
+        ) : (
+          <ScientFileFreshnessNotices
+            relativePath={target.relativePath}
+            notice={refresh.reloadNotice}
+            readError={file.error}
+            onRetryRead={refresh.retryRead}
+            getDraftSource={saving.getDraftSource}
+            saveError={refresh.saveError}
+            saveRetryReady={refresh.saveRetryReady}
+            hasFallbackData
+            onCancel={refresh.cancelReloadNotice}
+            onReload={refresh.requestManualReload}
+            onRequestOverwrite={refresh.requestOverwrite}
+            onRetrySave={refresh.requestRetrySave}
+            onResolve={refresh.resolveReloadNotice}
+          />
+        )}
         {refresh.previewBinary ? (
           <p>Couldn't open this file</p>
         ) : file.data !== null && editBase !== null ? (
@@ -350,9 +351,12 @@ async function setup() {
   stack.defer(() => screen[Symbol.asyncDispose]());
   await vi.waitFor(() => expect(runtime.editor?.getText()).toBe("base"), { timeout: 10_000 });
   const button = (name: string) =>
-    [...screen.container.querySelectorAll("button")].find(
-      (entry) => entry.textContent?.trim() === name,
-    ) ?? null;
+    [
+      ...(
+        document.querySelector('[data-slot="popover-popup"]') ?? screen.container
+      ).querySelectorAll("button"),
+    ].find((entry) => (entry.getAttribute("aria-label") ?? entry.textContent?.trim()) === name) ??
+    null;
   const enabled = (name: string) => button(name) !== null && !button(name)!.disabled;
   /** A read, as the file watcher asks for one. */
   const read = () =>
@@ -440,7 +444,8 @@ async function setup() {
 }
 type Fixture = Awaited<ReturnType<typeof setup>>;
 
-const notice = "This file changed on disk while you were editing. Nothing was overwritten.";
+const notice = "File changed on disk";
+const unreadable = "Can’t read file. Edits unsaved.";
 const failedSave = "Couldn’t save";
 
 /** Types, and a save meets an outside change that a read already showed. */
@@ -449,7 +454,7 @@ async function conflicted() {
   await fixture.type(" mine");
   await fixture.outside(text("outside"));
   await fixture.flush();
-  await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+  await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
   return fixture;
 }
 
@@ -462,7 +467,7 @@ async function conflictedOn(second: "held" | "failed") {
   else fixture.setReadsFail(true);
   await fixture.outside(text("second"), false);
   await fixture.flush();
-  await vi.waitFor(() => expect(fixture.visible(notice)).toBe(true));
+  await vi.waitFor(() => expect(fixture.visible(notice) || fixture.visible(unreadable)).toBe(true));
   return fixture;
 }
 
@@ -477,9 +482,9 @@ async function heldAfterFailedRead() {
 }
 
 async function savesWithTwoClicks(fixture: Fixture, contents: string) {
-  await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+  await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+  await fixture.click("Review changes");
   await fixture.click("Use my edits");
-  await fixture.click("Overwrite disk");
   await vi.waitFor(() => expect(fixture.disk).toEqual(text(contents)));
   await vi.waitFor(() => expect(fixture.pending).toBe(false));
   expect(fixture.visible(notice)).toBe(false);
@@ -488,7 +493,7 @@ async function savesWithTwoClicks(fixture: Fixture, contents: string) {
 describe("a conflict whose newer read is still on its way", () => {
   it("H2: waits for that read, then the two clicks save over it", async () => {
     await using fixture = await conflictedOn("held");
-    expect(fixture.enabled("Use my edits")).toBe(false);
+    expect(fixture.enabled("Review changes")).toBe(false);
     await fixture.releaseReads();
     await savesWithTwoClicks(fixture, "base mine");
     expect(fixture.requests.map((request) => request.contents)).toEqual(["base mine", "base mine"]);
@@ -499,8 +504,13 @@ describe("a conflict whose newer read is still on its way", () => {
     expect(fixture.enabled("Reload from disk")).toBe(false);
     expect(fixture.pending).toBe(true);
     await fixture.releaseReads();
-    await vi.waitFor(() => expect(fixture.enabled("Reload from disk")).toBe(true));
-    await fixture.click("Reload from disk");
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    await fixture.click("Review changes");
+    const comparison = document.querySelector('[data-slot="popover-popup"]');
+    expect(comparison?.getAttribute("aria-modal")).not.toBe("true");
+    expect(comparison?.textContent).toContain("base mine");
+    expect(comparison?.textContent).toContain("second");
+    await fixture.click("Use disk version");
     await vi.waitFor(() => expect(fixture.editorText).toBe("second"));
     expect(fixture.pending).toBe(false);
     expect(fixture.disk).toEqual(text("second"));
@@ -508,11 +518,26 @@ describe("a conflict whose newer read is still on its way", () => {
 });
 
 describe("a conflict whose requested read failed", () => {
+  it("accepts a returning file identical to the draft without another write", async () => {
+    await using fixture = await conflicted();
+    await fixture.outside(null);
+    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
+    const writes = fixture.requests.length;
+    await fixture.outside(text("base mine"));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    expect(fixture.visible(notice)).toBe(false);
+    expect(fixture.button("Recreate file")).toBeNull();
+    expect(fixture.requests).toHaveLength(writes);
+    await fixture.type(" next");
+    await fixture.flush();
+    expect(fixture.disk).toEqual(text("base mine next"));
+  });
+
   it("High 1: after Cancel, a remount writes nothing over the restored file", async () => {
     await using fixture = await heldAfterFailedRead();
-    await fixture.tryClick("Use my edits");
+    await fixture.tryClick("Review changes");
     await fixture.releaseReads();
-    await fixture.tryClick("Overwrite disk");
+    await fixture.tryClick("Use my edits");
     await fixture.tryClick("Cancel");
     await fixture.type(" NEW");
     // The exact r1 bytes come back.
@@ -526,21 +551,22 @@ describe("a conflict whose requested read failed", () => {
 
   it("High 2: once the file reads again, Reload loads it and later typing saves", async () => {
     await using fixture = await heldAfterFailedRead();
-    await fixture.tryClick("Use my edits");
+    await fixture.tryClick("Review changes");
     await fixture.releaseReads();
-    await fixture.tryClick("Overwrite disk");
+    await fixture.tryClick("Use my edits");
     await fixture.tryClick("Cancel");
     for (let round = 0; round < 3; round += 1) {
-      await fixture.tryClick("Use my edits");
+      await fixture.tryClick("Review changes");
       await fixture.flush();
       await fixture.tryClick("Cancel");
     }
-    await fixture.click("Reload from disk");
+    await fixture.click("Review changes");
+    await fixture.click("Use disk version");
     await vi.waitFor(() => expect(fixture.editorText).toBe("second"));
     await fixture.type(" more");
     await fixture.remount();
+    await fixture.tryClick("Review changes");
     await fixture.tryClick("Use my edits");
-    await fixture.tryClick("Overwrite disk");
     await fixture.flush();
     await vi.waitFor(() => expect(fixture.disk).toEqual(text("second more")));
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
@@ -550,11 +576,12 @@ describe("a conflict whose requested read failed", () => {
     await using fixture = await conflicted();
     // The disk changes after the last good read, before the watcher can report it.
     await fixture.outside(latin1, false);
+    await fixture.click("Review changes");
     await fixture.click("Use my edits");
-    await fixture.click("Overwrite disk");
-    await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
-    expect(fixture.visible(notice)).toBe(true);
-    expect(fixture.enabled("Use my edits")).toBe(false);
+    await vi.waitFor(() => expect(fixture.visible(unreadable)).toBe(true));
+    expect(fixture.visible(notice)).toBe(false);
+    expect(fixture.screen.container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(fixture.enabled("Review changes")).toBe(false);
     expect(fixture.enabled("Reload from disk")).toBe(false);
     expect(fixture.disk).toEqual(latin1);
     expect(fixture.pending).toBe(true);
@@ -562,10 +589,10 @@ describe("a conflict whose requested read failed", () => {
     expect(filesWithNoticeWithoutChoice()).toHaveLength(1);
     // The old bytes return. This time the watcher gets there before we confirm.
     await fixture.outside(text("outside"));
-    await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
-    await fixture.click("Use my edits");
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    await fixture.click("Review changes");
     await fixture.outside(latin1);
-    await vi.waitFor(() => expect(fixture.button("Overwrite disk")).toBeNull());
+    await vi.waitFor(() => expect(fixture.button("Use my edits")).toBeNull());
     expect(fixture.enabled("Reload from disk")).toBe(false);
     expect(fixture.visible("Couldn't open this file")).toBe(false);
     const writesBeforeTyping = fixture.requests.length;
@@ -582,11 +609,11 @@ describe("a conflict whose requested read failed", () => {
 
   it("keeps the choices disabled through a remount while reads fail, then saves once one works", async () => {
     await using fixture = await conflictedOn("failed");
-    await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
-    expect(fixture.enabled("Use my edits")).toBe(false);
+    await vi.waitFor(() => expect(fixture.visible(unreadable)).toBe(true));
+    expect(fixture.enabled("Review changes")).toBe(false);
     await fixture.remount();
     await vi.waitFor(() => expect(fixture.editorText).toBe("base mine"));
-    expect(fixture.enabled("Use my edits")).toBe(false);
+    expect(fixture.enabled("Review changes")).toBe(false);
     expect(fixture.pending).toBe(true);
     fixture.setReadsFail(false);
     await fixture.read();
@@ -599,15 +626,13 @@ describe("a conflict replayed to a remounted editor", () => {
   it("High 3: brings the choices back after the notice was dismissed", async () => {
     await using fixture = await conflictedOn("held");
     await fixture.releaseReads();
-    await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     await fixture.click("Reload file");
-    await vi.waitFor(() =>
-      expect(fixture.visible("This file has unsaved edits. Reloading discards them.")).toBe(true),
-    );
+    await vi.waitFor(() => expect(fixture.visible("Reload and discard edits?")).toBe(true));
     await fixture.click("Cancel");
     expect(fixture.visible(notice)).toBe(false);
     await fixture.remount();
-    await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     await fixture.flush();
     await fixture.type(" NEW");
     await fixture.flush();
@@ -621,8 +646,8 @@ describe("an overwrite whose reply is lost", () => {
   it("M2: does not say nothing was overwritten, and Try again sends the same request", async () => {
     await using fixture = await conflicted();
     fixture.dropNextReply();
+    await fixture.click("Review changes");
     await fixture.click("Use my edits");
-    await fixture.click("Overwrite disk");
     await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
     expect(fixture.visible(notice)).toBe(false);
     expect(fixture.disk).toEqual(text("base mine"));
@@ -635,12 +660,12 @@ describe("an overwrite whose reply is lost", () => {
 });
 
 describe("an overwrite the server refuses (D3)", () => {
-  /** A conflict, then the file is deleted from outside as Overwrite disk is clicked. */
+  /** A conflict, then the file is deleted from outside as Use my edits is clicked. */
   async function refusedOnDeletedFile() {
     const fixture = await conflicted();
-    await fixture.click("Use my edits");
+    await fixture.click("Review changes");
     await fixture.outside(null, false);
-    await fixture.click("Overwrite disk");
+    await fixture.click("Use my edits");
     await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
     expect(fixture.disk).toBeNull();
     return fixture;
@@ -649,9 +674,9 @@ describe("an overwrite the server refuses (D3)", () => {
   it("trigger A as recorded: once a read shows the file gone, its notice replaces the choices", async () => {
     await using fixture = await conflicted();
     await fixture.outside(null);
-    await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
+    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
+    expect(fixture.button("Review changes")).toBeNull();
     expect(fixture.button("Use my edits")).toBeNull();
-    expect(fixture.button("Overwrite disk")).toBeNull();
     await fixture.outside(text("outside"));
     await savesWithTwoClicks(fixture, "base mine");
   });
@@ -664,8 +689,8 @@ describe("an overwrite the server refuses (D3)", () => {
 
   it("trigger A: the file stays gone, and the text can be saved again", async () => {
     await using fixture = await refusedOnDeletedFile();
-    await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
-    await fixture.click("Save it again");
+    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
+    await fixture.click("Recreate file");
     await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
   });
@@ -679,7 +704,7 @@ describe("an overwrite the server refuses (D3)", () => {
       await using fixture = await refusedOnDeletedFile();
       if (after !== null) {
         await fixture.outside(after);
-        await vi.waitFor(() => expect(fixture.enabled("Use my edits")).toBe(true));
+        await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
       }
       await fixture.type(" more");
       await fixture.restart();
@@ -687,8 +712,8 @@ describe("an overwrite the server refuses (D3)", () => {
         expect(fixture.editorText ?? fixture.visible("no longer on disk")).toBeTruthy(),
       );
       if (after === null) {
-        await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
-        await fixture.click("Save it again");
+        await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
+        await fixture.click("Recreate file");
         await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more")));
       } else {
         await vi.waitFor(() => expect(fixture.editorText).toBe("base mine more"));
@@ -699,13 +724,13 @@ describe("an overwrite the server refuses (D3)", () => {
     },
   );
 
-  /** Each kind of refusal of Use my edits → Overwrite disk; the file stays as the refusal left it. */
+  /** Each kind of refusal of Review changes → Use my edits; the file stays as the refusal left it. */
   const refusals = {
     "the file changed again": async () => {
       const fixture = await conflicted();
-      await fixture.click("Use my edits");
+      await fixture.click("Review changes");
       await fixture.outside(text("newer"), false);
-      await fixture.click("Overwrite disk");
+      await fixture.click("Use my edits");
       await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
       expect(fixture.disk).toEqual(text("newer"));
       return fixture;
@@ -714,8 +739,8 @@ describe("an overwrite the server refuses (D3)", () => {
     "the write failed": async () => {
       const fixture = await conflicted();
       fixture.setWritable(false);
+      await fixture.click("Review changes");
       await fixture.click("Use my edits");
-      await fixture.click("Overwrite disk");
       await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
       expect(fixture.disk).toEqual(text("outside"));
       return fixture;
@@ -728,9 +753,9 @@ describe("an overwrite the server refuses (D3)", () => {
   /** Tries to save as a person would with what is on screen. */
   const attemptSave = async (fixture: Fixture) => {
     await tryAgainIfOffered(fixture);
-    if (!fixture.enabled("Use my edits")) return;
+    if (!fixture.enabled("Review changes")) return;
+    await fixture.click("Review changes");
     await fixture.click("Use my edits");
-    await fixture.click("Overwrite disk");
   };
   const kinds = Object.keys(refusals) as Array<keyof typeof refusals>;
 
@@ -753,8 +778,8 @@ describe("an overwrite the server refuses (D3)", () => {
       fixture.setWritable(true);
       await fixture.outside(latin1);
       await attemptSave(fixture);
-      await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
-      expect(fixture.enabled("Use my edits")).toBe(false);
+      await vi.waitFor(() => expect(fixture.visible(unreadable)).toBe(true));
+      expect(fixture.enabled("Review changes")).toBe(false);
       expect(fixture.disk).toEqual(latin1);
       expect(fixture.pending).toBe(true);
       await fixture.outside(text("later"));
@@ -767,8 +792,8 @@ describe("an overwrite the server refuses (D3)", () => {
     fixture.setWritable(true);
     await fixture.outside(null);
     await tryAgainIfOffered(fixture);
-    await vi.waitFor(() => expect(fixture.enabled("Save it again")).toBe(true));
-    await fixture.click("Save it again");
+    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
+    await fixture.click("Recreate file");
     await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
   });
@@ -780,14 +805,14 @@ describe("an overwrite the server refuses (D3)", () => {
     "trigger B, %s: the newer file is never overwritten without a choice made after reading it",
     async (_order, readFirst) => {
       await using fixture = await conflicted();
-      await fixture.click("Use my edits");
+      await fixture.click("Review changes");
       await fixture.outside(text("again"), readFirst);
       if (readFirst) {
         // The confirmation was for the older copy: the notice for the newer one replaces it.
-        await vi.waitFor(() => expect(fixture.button("Overwrite disk")).toBeNull());
+        await vi.waitFor(() => expect(fixture.button("Use my edits")).toBeNull());
         expect(fixture.visible(notice)).toBe(true);
       } else {
-        await fixture.click("Overwrite disk");
+        await fixture.click("Use my edits");
         await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
         await fixture.read();
       }

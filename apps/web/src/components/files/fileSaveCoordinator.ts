@@ -70,7 +70,11 @@ export interface FileSaveCoordinatorOptions<A, E> {
 }
 
 export type FileSaveResolutionAction = "discard" | "retry";
-type PendingResolution = { readonly _tag: FileSaveResolutionAction; readonly revision: string };
+type PendingResolution = {
+  readonly _tag: FileSaveResolutionAction;
+  readonly revision: string;
+  readonly editRevision: number;
+};
 interface OwnedIntent {
   readonly contents: string;
   readonly editRevision: number;
@@ -741,10 +745,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   discardPending(revision: string): void {
-    this.resolvePending({ _tag: "discard", revision });
+    this.resolvePending({ _tag: "discard", revision, editRevision: this.latestRevision });
   }
   retryPending(revision: string): void {
-    this.resolvePending({ _tag: "retry", revision });
+    this.resolvePending({ _tag: "retry", revision, editRevision: this.latestRevision });
   }
 
   /** A file-scoped mutation such as rename shares the editor's retained recovery lane. */
@@ -942,6 +946,40 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     return this.requiresRecovery && !this.reviewRequired;
   }
 
+  /** A returning file may already contain the entire draft. Verify it outside the query
+   * cache and recheck ownership after the read. Never enqueue a discard against later typing. */
+  async reconcileMatchingFile(revision: string): Promise<void> {
+    const eligible = () =>
+      !this.retired &&
+      !this.disposed &&
+      !this.journalBlocked &&
+      !this.saving &&
+      !this.suspended &&
+      this.activeRecovery === null &&
+      this.pendingReview === null &&
+      this.retainedRenameIntent == null &&
+      this.attention === null &&
+      this.pendingResolution === null &&
+      this.hasPendingChanges &&
+      this.failureKind !== "transient" &&
+      (this.reviewRequired || (this.missingCurrent && this.intent === null)) &&
+      this.observedCurrent.revision === revision &&
+      this.latestContents === this.observedCurrent.source;
+    if (!eligible() || !this.options.readForRecovery) return;
+    const read = await this.options.readForRecovery().catch(() => null);
+    if (
+      !read ||
+      read.missing === true ||
+      read.publicationAttention != null ||
+      read.revision !== revision ||
+      read.source !== this.latestContents ||
+      !eligible()
+    )
+      return;
+    this.clearTimer();
+    this.applyResolution({ _tag: "discard", revision, editRevision: this.latestRevision });
+  }
+
   /** While a refusal waits for a choice, a file found gone moves to the missing-file review. */
   checkMissing(): void {
     if (!this.reviewRequired || !this.hasPendingChanges || !this.options.readForRecovery) return;
@@ -968,7 +1006,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     if (this.missingCurrent) {
       void this.options.readForRecovery?.().then(
         (current) => {
-          if (!this.missingCurrent || current.missing === true) return;
+          if (
+            !this.missingCurrent ||
+            current.missing === true ||
+            current.publicationAttention != null ||
+            resolution.editRevision !== this.latestRevision
+          )
+            return;
           if (current.revision !== resolution.revision) return;
           this.observedCurrent = { source: current.source, revision: current.revision };
           this.setCurrentMissing(false);
@@ -984,7 +1028,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   private applyResolution(resolution: PendingResolution): void {
-    if (this.choiceBlocked) return;
+    // A read can take time. A choice for the old draft must not discard new typing.
+    if (this.choiceBlocked || resolution.editRevision !== this.latestRevision) return;
     // A transient result does not authorize rebasing its exact owned intent. Abandoning it needs
     // the server's proof that it left the file unchanged.
     if (this.intent !== null && this.failureKind === "transient") {

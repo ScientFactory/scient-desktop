@@ -379,10 +379,14 @@ export function useWorkspaceFileRefresh(input: {
     refreshAuthoritativeFile();
   };
 
-  const handleSaveResolutionApplied = useStableCallback(() => {
+  const handleSaveResolutionApplied = useStableCallback((action?: "discard" | "retry") => {
     const applied = saveResolutionRef.current;
     setSaveResolution(null);
     setSaveError(null);
+    if (action === "discard" && applied === null) {
+      // The shared session verified that disk and draft match, or a sibling view resolved it.
+      setReloadNotice(null);
+    }
     if (applied !== null) {
       setReloadNotice((current) =>
         current?.relativePath === applied.relativePath && current.revision === applied.revision
@@ -513,6 +517,11 @@ export function useWorkspaceFileRefresh(input: {
         : noticeWithoutChoice
           ? { ...reloadNotice, readFailed: true as const }
           : reloadNotice,
+    retryRead: refreshViewer,
+    readableRevision:
+      readable && !readable.truncated && !readable.publicationAttention
+        ? readable.revision
+        : undefined,
     requestRetrySave,
     requestManualReload,
     requestOverwrite,
