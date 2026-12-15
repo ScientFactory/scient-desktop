@@ -1,7 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ScientMarkdownCommand } from "./prosemirror/commands";
 
@@ -50,7 +50,7 @@ function isScientMarkdownTableContextMenuAction(
 
 /** Native table actions reuse the editor command boundary instead of owning mutations. */
 function scientMarkdownTableContextMenuItems(
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): readonly ContextMenuItem<ScientMarkdownTableContextMenuItemId>[] {
   return [
     { id: "select-table", label: resolve(msg("Select whole table")) },
@@ -120,7 +120,8 @@ export async function showScientMarkdownTableContextMenu(
     items: readonly ContextMenuItem<ScientMarkdownTableContextMenuItemId>[],
     position: { readonly x: number; readonly y: number },
   ) => Promise<ScientMarkdownTableContextMenuItemId | null>,
+  resolve: MessageResolver,
 ): Promise<ScientMarkdownTableContextMenuAction | null> {
-  const selection = await showContextMenu(scientMarkdownTableContextMenuItems(), position);
+  const selection = await showContextMenu(scientMarkdownTableContextMenuItems(resolve), position);
   return selection !== null && isScientMarkdownTableContextMenuAction(selection) ? selection : null;
 }

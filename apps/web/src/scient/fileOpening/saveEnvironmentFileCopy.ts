@@ -9,7 +9,7 @@ import type {
 import { msg } from "gt-react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { ensureLocalApi } from "~/localApi";
 
 import { environmentFileAssetResource } from "./openEnvironmentFileInPreview";
@@ -56,7 +56,10 @@ export interface FileCopyNotice {
  * A browser download is only known to have started; the desktop dialog knows
  * the copy was written.
  */
-export function fileCopyNotice(result: DesktopAssetCopyResult): FileCopyNotice | null {
+export function fileCopyNotice(
+  result: DesktopAssetCopyResult,
+  m: MessageResolver,
+): FileCopyNotice | null {
   switch (result._tag) {
     case "saved":
       return { type: "success", title: m(msg("Copy saved")) };

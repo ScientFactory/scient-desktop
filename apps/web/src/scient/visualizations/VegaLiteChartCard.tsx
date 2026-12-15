@@ -13,7 +13,7 @@ import {
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
@@ -78,6 +78,7 @@ const NETWORK_DATA_LABEL = msg(
 function parseSource(
   source: string,
   locale: string,
+  m: MessageResolver,
 ):
   | { readonly parsed: ParsedVegaLiteSource; readonly error: null }
   | { readonly parsed: null; readonly error: Error } {
@@ -107,7 +108,7 @@ export function VegaLiteChartCard({
   const controllerRef = useRef<VegaLiteViewController | null>(null);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const locale = useLocale();
-  const parsedSource = parseSource(source, locale);
+  const parsedSource = parseSource(source, locale, messages);
   const [status, setStatus] = useState<ChartStatus>(() => ({
     kind: isNearViewport && parsedSource.parsed != null ? "loading" : "idle",
   }));

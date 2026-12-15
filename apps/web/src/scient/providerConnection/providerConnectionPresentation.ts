@@ -7,7 +7,7 @@ import type {
   ProviderRuntimeSummary,
   ServerProvider,
 } from "@t3tools/contracts";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const TERMINAL_CONNECTION_STATUSES = new Set<ProviderConnectionOperation["status"]>([
   "connected",
@@ -129,7 +129,7 @@ const CANCEL_RUNTIME_ACTION_LABELS = {
 export function cancelRuntimeActionLabel(
   displayName: string,
   action: ProviderManagedRuntimeAction,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return resolve(CANCEL_RUNTIME_ACTION_LABELS[action](displayName));
 }
@@ -153,7 +153,7 @@ export function managedRuntimeRepairMessage(
   provider: ServerProvider,
   displayName: string,
   operation: ProviderRuntimeOperation | null | undefined = provider.connection?.runtime?.operation,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return (
     failedRuntimeOperationMessage(operation, "repair") ??
@@ -165,7 +165,7 @@ export function managedRuntimeRepairMessage(
 /** "this Mac", a noun phrase the setup sentences take as `{computer}`. */
 export function providerRuntimeComputerLabel(
   provider: ServerProvider,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const target = provider.connection?.runtime?.target;
   if (target?.startsWith("darwin-")) return resolve(msg("this Mac"));
@@ -204,45 +204,51 @@ export function isProviderAccountConnected(provider: ServerProvider | undefined)
   return provider?.auth.status === "authenticated";
 }
 
+const CONNECTION_LABELS = {
+  unavailable: msg("Unavailable"),
+  "setting-up": msg("Setting up"),
+  "not-installed": msg("Tool not installed"),
+  "not-required": msg("No sign-in needed"),
+  connected: msg("Connected"),
+  connecting: msg("Connecting"),
+  "not-connected": msg("Not connected"),
+  unsupported: msg("Manual setup"),
+} satisfies Record<ProviderConnectionPresentation["kind"], string>;
+
+/** Where the provider's connection stands, without the words for it. */
+export function providerConnectionKind(
+  provider: ServerProvider | undefined,
+): ProviderConnectionPresentation["kind"] {
+  if (!provider || !provider.enabled || provider.availability === "unavailable") {
+    return "unavailable";
+  }
+  if (hasActiveProviderRuntimeOperation(provider)) return "setting-up";
+  if (!isProviderRuntimePresentedAsInstalled(provider)) return "not-installed";
+  if (provider.auth.required === false) return "not-required";
+  if (provider.auth.status === "authenticated") return "connected";
+  if (isActiveProviderConnectionOperation(provider.connection?.operation)) return "connecting";
+  if ((provider.connection?.methods.length ?? 0) > 0) return "not-connected";
+  return "unsupported";
+}
+
 export function providerConnectionPresentation(
   provider: ServerProvider | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ProviderConnectionPresentation {
-  if (!provider || !provider.enabled || provider.availability === "unavailable") {
-    return { kind: "unavailable", label: resolve(msg("Unavailable")) };
-  }
-  if (hasActiveProviderRuntimeOperation(provider)) {
-    return { kind: "setting-up", label: resolve(msg("Setting up")) };
-  }
-  if (!isProviderRuntimePresentedAsInstalled(provider)) {
-    return { kind: "not-installed", label: resolve(msg("Tool not installed")) };
-  }
-  if (provider.auth.required === false) {
-    return { kind: "not-required", label: resolve(msg("No sign-in needed")) };
-  }
-  if (provider.auth.status === "authenticated") {
-    return { kind: "connected", label: resolve(msg("Connected")) };
-  }
-  if (isActiveProviderConnectionOperation(provider.connection?.operation)) {
-    return { kind: "connecting", label: resolve(msg("Connecting")) };
-  }
-  if ((provider.connection?.methods.length ?? 0) > 0) {
-    return { kind: "not-connected", label: resolve(msg("Not connected")) };
-  }
-  return { kind: "unsupported", label: resolve(msg("Manual setup")) };
+  const kind = providerConnectionKind(provider);
+  return { kind, label: resolve(CONNECTION_LABELS[kind]) };
 }
 
 export function shouldShowProviderLifecycleSetupInComposer(
   provider: ServerProvider | undefined,
   runtime: ProviderRuntimeSummary | null | undefined = provider?.connection?.runtime,
 ): boolean {
-  const presentation = providerConnectionPresentation(provider);
+  const kind = providerConnectionKind(provider);
   return (
-    presentation.kind === "not-installed" ||
-    (presentation.kind === "setting-up" &&
-      activeProviderRuntimeUpdateOperation(runtime) === null) ||
-    presentation.kind === "not-connected" ||
-    presentation.kind === "connecting"
+    kind === "not-installed" ||
+    (kind === "setting-up" && activeProviderRuntimeUpdateOperation(runtime) === null) ||
+    kind === "not-connected" ||
+    kind === "connecting"
   );
 }
 
@@ -256,7 +262,7 @@ export function composerNamesProviderToReconnect(
   chosen: { readonly lockedToProvider: boolean; readonly requested: boolean },
 ): boolean {
   if (!chosen.lockedToProvider && !chosen.requested) return false;
-  const kind = providerConnectionPresentation(provider).kind;
+  const kind = providerConnectionKind(provider);
   return kind === "not-connected" || kind === "connecting";
 }
 
@@ -264,7 +270,7 @@ export function isProviderAccountPresentedAsConnected(
   provider: ServerProvider | undefined,
 ): boolean {
   return (
-    providerConnectionPresentation(provider).kind === "connected" ||
+    providerConnectionKind(provider) === "connected" ||
     (hasActiveProviderRuntimeOperation(provider) && isProviderAccountConnected(provider))
   );
 }
@@ -272,12 +278,12 @@ export function isProviderAccountPresentedAsConnected(
 export function canManageProviderLifecycle(provider: ServerProvider | undefined): boolean {
   const runtime = provider?.connection?.runtime;
   if (runtime) return true;
-  const presentation = providerConnectionPresentation(provider);
+  const kind = providerConnectionKind(provider);
   return (
-    presentation.kind === "setting-up" ||
-    presentation.kind === "connected" ||
-    presentation.kind === "connecting" ||
-    presentation.kind === "not-connected"
+    kind === "setting-up" ||
+    kind === "connected" ||
+    kind === "connecting" ||
+    kind === "not-connected"
   );
 }
 

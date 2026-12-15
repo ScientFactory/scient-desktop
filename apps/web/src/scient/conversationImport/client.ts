@@ -11,17 +11,16 @@ import type {
   ScientConversationImportConfirmRequest,
 } from "@t3tools/contracts";
 import { SCIC_MEDIA_TYPE, SCIENT_CONVERSATION_IMPORT_UPLOAD_PATH } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";
 import { ConversationImportNotice } from "./importDialog.logic";
 
-function prepared(environmentId: EnvironmentId) {
+async function prepared(environmentId: EnvironmentId) {
   const connection = readPreparedConnection(environmentId);
   if (connection === null) {
+    const m = await getMessages();
     throw new ConversationImportNotice({
       message: m(msg("The destination isn't connected. Reconnect it and try again.")),
     });
@@ -37,7 +36,7 @@ export async function createConversationImportUpload(
   sizeBytes: number,
   markdownMode?: "messages" | "document",
 ) {
-  const connection = prepared(environmentId);
+  const connection = await prepared(environmentId);
   const upload = await runtime.runPromise(
     createEnvironmentConversationImportUpload({
       prepared: connection,
@@ -95,18 +94,26 @@ export function uploadConversationFile(
       settle();
       if (request.status >= 200 && request.status < 300) resolve();
       else
-        reject(
-          new ConversationImportNotice({
-            message: m(msg("The destination didn't accept the file. Try again.")),
-          }),
+        void getMessages().then(
+          (m) =>
+            reject(
+              new ConversationImportNotice({
+                message: m(msg("The destination didn't accept the file. Try again.")),
+              }),
+            ),
+          reject,
         );
     });
     request.addEventListener("error", () => {
       settle();
-      reject(
-        new ConversationImportNotice({
-          message: m(msg("The file couldn't be sent. Check the connection and try again.")),
-        }),
+      void getMessages().then(
+        (m) =>
+          reject(
+            new ConversationImportNotice({
+              message: m(msg("The file couldn't be sent. Check the connection and try again.")),
+            }),
+          ),
+        reject,
       );
     });
     request.addEventListener("abort", () => {
@@ -123,7 +130,7 @@ export async function previewConversationImport(
   importId: ConversationImportId,
 ) {
   return runtime.runPromise(
-    previewEnvironmentConversationImport({ prepared: prepared(environmentId), importId }),
+    previewEnvironmentConversationImport({ prepared: await prepared(environmentId), importId }),
   );
 }
 
@@ -132,7 +139,7 @@ export async function confirmConversationImport(
   request: ScientConversationImportConfirmRequest,
 ) {
   return runtime.runPromise(
-    confirmEnvironmentConversationImport({ prepared: prepared(environmentId), request }),
+    confirmEnvironmentConversationImport({ prepared: await prepared(environmentId), request }),
   );
 }
 
@@ -141,6 +148,6 @@ export async function cancelConversationImport(
   importId: ConversationImportId,
 ) {
   return runtime.runPromise(
-    cancelEnvironmentConversationImport({ prepared: prepared(environmentId), importId }),
+    cancelEnvironmentConversationImport({ prepared: await prepared(environmentId), importId }),
   );
 }

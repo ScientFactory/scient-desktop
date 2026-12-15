@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { act } from "../../../../test/render";
 
 import { Fragment, Slice } from "prosemirror-model";
@@ -18,6 +19,7 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 async function fixture(_fixture: _Fixture, source: string, side: "before" | "after" = "after") {
   const onUserSourceChange = vi.fn();
   const editor = new ScientMarkdownEditorView({
+    messages: () => mSource,
     source,
     revision: "r0",
     mode: "write",

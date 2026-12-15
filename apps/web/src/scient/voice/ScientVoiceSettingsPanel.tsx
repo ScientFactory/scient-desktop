@@ -17,7 +17,7 @@ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { WordsSettingsSection } from "../transcription/WordsPanel";
 import { PodcastNarrationSettings, PodcastSpeechModelCatalog } from "./PodcastNarrationSettings";
 // SCIENT-OWNED: Transcription settings for Scient dictation.
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import { Mic2Icon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
@@ -100,6 +100,7 @@ function TranscriptionPrivacy({ environmentId }: { environmentId: EnvironmentId 
 
 export function ScientVoiceSettingsPanel(): ReactNode {
   const gt = useGT();
+  const m = useMessages();
   const settingsScope = useOptionalSettingsScope();
   const silenceFiltering = useClientSettings((settings) => settings.speechSilenceFiltering);
   const removeFillerWords = useClientSettings((settings) => settings.speechRemoveFillerWords);
@@ -154,7 +155,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
           await removeModels.call(client);
           setHasLegacyModels(false);
         } catch (error) {
-          setErrorMessage(describeVoiceError(error));
+          setErrorMessage(describeVoiceError(error, m));
         }
       },
       () => {

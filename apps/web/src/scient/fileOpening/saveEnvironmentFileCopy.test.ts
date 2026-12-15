@@ -1,6 +1,7 @@
 import { EnvironmentId, type AssetResource } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { mSource } from "gt-react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const saveAssetCopy = vi.fn();
@@ -56,7 +57,7 @@ describe("saveEnvironmentFileCopy", () => {
 
     expect(result).toEqual({ _tag: "failed", reason: "source-unavailable" });
     expect(saveAssetCopy).not.toHaveBeenCalled();
-    expect(fileCopyNotice(result)).toMatchObject({
+    expect(fileCopyNotice(result, mSource)).toMatchObject({
       type: "error",
       title: "This file is no longer available",
     });

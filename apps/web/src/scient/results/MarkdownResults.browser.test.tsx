@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import "../../index.css";
 
 import {
@@ -200,6 +201,7 @@ describe("mixed runs in a Markdown paper", () => {
       ].join("\n\n") + "\n";
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "before",
       mode: "write",
@@ -308,6 +310,7 @@ describe("mixed runs in a Markdown paper", () => {
         }),
       );
       const controller = new ScientMarkdownEditorView({
+        messages: () => mSource,
         source: `Recall [0.600](scient-result:${old}/values.json#/recall).\n\nPrecision [0.800](scient-result:${latest}/values.json#/precision).\n`,
         revision: "before",
         mode: "write",

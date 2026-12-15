@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { render } from "../../../test/render";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -11,6 +12,7 @@ const SOURCE = "# Title\n\nPlain **bold** text.\n";
 
 function documentElement(source: string): HTMLElement & Disposable {
   const view = new ScientMarkdownEditorView({
+    messages: () => mSource,
     source,
     revision: "r0",
     ariaLabel: "Document",

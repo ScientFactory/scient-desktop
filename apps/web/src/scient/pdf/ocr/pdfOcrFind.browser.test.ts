@@ -1,5 +1,6 @@
 import { AnnotationMode, OPS, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { FindState } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createPdfRuntime } from "../pdfRuntime";
@@ -109,7 +110,7 @@ async function openReader(
     runtime.viewer.currentScaleValue = "page-width";
     runtime.viewer.update();
   });
-  const ocrBinding = attachPdfOcr(runtime, session);
+  const ocrBinding = attachPdfOcr(runtime, session, () => mSource);
   const found = { current: 0, total: 0, state: -1 };
   runtime.eventBus.on(
     "updatefindmatchescount",

@@ -9,7 +9,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { InlineButton } from "../../components/ui/button";
@@ -45,6 +45,7 @@ export function PluginSignInAction({
   readonly pluginSignIn: OrchestrationV2PluginSignIn;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const allowed = useAtomValue(pluginSignInOpenCommand.permissionAtom(environmentId));
   const sameHost = useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId);
   const items = useQuietThreadVisibleTurnItems(scopeThreadRef(environmentId, threadId));
@@ -97,7 +98,7 @@ export function PluginSignInAction({
       failure =
         isPluginSignInError(error) && error.reason === "expired"
           ? { phase: "expired" }
-          : { phase: "failed", message: formatEnvironmentQueryError(result.cause) };
+          : { phase: "failed", message: formatEnvironmentQueryError(result.cause, m) };
       return null;
     });
     if (current !== attempt.current) return;

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import "../../../index.css";
 
 import { TextSelection } from "prosemirror-state";
@@ -34,6 +35,7 @@ describe("Markdown editor keyboard preferences", () => {
     localStorage.clear();
     reloadKeyboardPreferences();
     _fixture.controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "Text\n",
       revision: "keyboard-fixture",
       mode: "write",
@@ -125,6 +127,7 @@ describe("Library citations in the Markdown editor", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "r0",
       mode,
@@ -228,6 +231,7 @@ describe("quoting a PDF passage in the Markdown editor", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "r0",
       mode,

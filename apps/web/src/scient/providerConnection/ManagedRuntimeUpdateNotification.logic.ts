@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 
 import { PROVIDER_UPDATE_SUCCESS_VISIBLE_MS } from "~/components/ProviderUpdateLaunchNotification.logic";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { isActiveProviderRuntimeOperation } from "./providerConnectionPresentation";
 
 export interface ProviderEnvironment {
@@ -136,15 +136,19 @@ const DISCONNECTED_MANAGED_UPDATE_MESSAGE = msg(
  * snapshot has reported the operation (`observed`), a lagging snapshot without
  * it is still pending; afterwards its disappearance is settled by the version.
  */
-export function resolveManagedRuntimeUpdateOutcome(input: {
-  readonly provider: ServerProvider | undefined;
-  readonly operationId: string;
-  readonly observed: boolean;
-  readonly expectedVersion: string | null;
-}): ManagedRuntimeUpdateOutcome {
+export function resolveManagedRuntimeUpdateOutcome(
+  input: {
+    readonly provider: ServerProvider | undefined;
+    readonly operationId: string;
+    readonly observed: boolean;
+    readonly expectedVersion: string | null;
+  },
+  resolve: MessageResolver,
+): ManagedRuntimeUpdateOutcome {
   // The environment's provider list was present when the update started, so a
   // missing provider means the environment went away.
-  if (!input.provider) return { status: "failed", message: m(DISCONNECTED_MANAGED_UPDATE_MESSAGE) };
+  if (!input.provider)
+    return { status: "failed", message: resolve(DISCONNECTED_MANAGED_UPDATE_MESSAGE) };
   const runtime = input.provider.connection?.runtime;
   const operation = runtime?.operation ?? null;
   if (operation?.operationId === input.operationId) {
@@ -153,7 +157,10 @@ export function resolveManagedRuntimeUpdateOutcome(input: {
       // leaving the system runtime in use; that is not a successful update.
       return runtime?.source === "scient_managed"
         ? { status: "succeeded", version: runtime.managedVersion ?? input.expectedVersion }
-        : { status: "failed", message: runtime?.message ?? m(UNCONFIRMED_MANAGED_UPDATE_MESSAGE) };
+        : {
+            status: "failed",
+            message: runtime?.message ?? resolve(UNCONFIRMED_MANAGED_UPDATE_MESSAGE),
+          };
     }
     if (operation.status === "failed") return { status: "failed", message: operation.message };
     if (operation.status === "cancelled") return { status: "cancelled" };
@@ -164,28 +171,34 @@ export function resolveManagedRuntimeUpdateOutcome(input: {
     runtime.source === "scient_managed" &&
     runtime.managedVersion === input.expectedVersion
     ? { status: "succeeded", version: runtime.managedVersion }
-    : { status: "failed", message: m(UNCONFIRMED_MANAGED_UPDATE_MESSAGE) };
+    : { status: "failed", message: resolve(UNCONFIRMED_MANAGED_UPDATE_MESSAGE) };
 }
 
-export function managedRuntimeUpdateStartFailure(error: unknown): ManagedRuntimeUpdateOutcome {
+export function managedRuntimeUpdateStartFailure(
+  error: unknown,
+  resolve: MessageResolver,
+): ManagedRuntimeUpdateOutcome {
   return {
     status: "failed",
     message:
       error instanceof Error
         ? error.message
-        : m(msg("Scient could not start the update. Review the provider in Settings.")),
+        : resolve(msg("Scient could not start the update. Review the provider in Settings.")),
   };
 }
 
 /** The run fields a successful start returns; a start without an operation failed. */
 export function startedManagedRuntimeUpdate(
   provider: ServerProvider,
+  resolve: MessageResolver,
 ): Pick<ManagedRuntimeUpdateRun, "operationId" | "outcome"> {
   const operationId = provider.connection?.runtime?.operation?.operationId ?? null;
   return {
     operationId,
     outcome:
-      operationId === null ? managedRuntimeUpdateStartFailure(undefined) : { status: "pending" },
+      operationId === null
+        ? managedRuntimeUpdateStartFailure(undefined, resolve)
+        : { status: "pending" },
   };
 }
 
@@ -203,6 +216,7 @@ export interface ManagedRuntimeUpdateRun {
 export function settleManagedRuntimeUpdateRuns(
   runs: ReadonlyArray<ManagedRuntimeUpdateRun>,
   groups: ReadonlyArray<Pick<ProviderEnvironment, "environmentId" | "providers">>,
+  resolve: MessageResolver,
 ): ManagedRuntimeUpdateRun[] {
   return runs.map((run) => {
     if (run.operationId === null || run.outcome.status !== "pending") return run;
@@ -216,23 +230,30 @@ export function settleManagedRuntimeUpdateRuns(
       ...run,
       observed,
       waitingMessage: ownOperation?.waitingForIdle ? ownOperation.message : null,
-      outcome: resolveManagedRuntimeUpdateOutcome({
-        provider,
-        operationId: run.operationId,
-        observed,
-        expectedVersion: run.target.availableVersion,
-      }),
+      outcome: resolveManagedRuntimeUpdateOutcome(
+        {
+          provider,
+          operationId: run.operationId,
+          observed,
+          expectedVersion: run.target.availableVersion,
+        },
+        resolve,
+      ),
     };
   });
 }
 
-function managedRuntimeUpdateSubject(targets: ReadonlyArray<ManagedRuntimeUpdateTarget>): string {
+function managedRuntimeUpdateSubject(
+  targets: ReadonlyArray<ManagedRuntimeUpdateTarget>,
+  resolve: MessageResolver,
+): string {
   const [first] = targets;
-  if (!first || targets.length > 1) return m(msg`${{ count: targets.length }} managed providers`);
+  if (!first || targets.length > 1)
+    return resolve(msg`${{ count: targets.length }} managed providers`);
   const name = PROVIDER_DISPLAY_NAMES[first.driver] ?? first.driver;
   const environments = new Set(targets.map((target) => target.environmentId));
   return environments.size > 1
-    ? m(msg`${{ provider: name }} in ${{ environment: first.environmentLabel }}`)
+    ? resolve(msg`${{ provider: name }} in ${{ environment: first.environmentLabel }}`)
     : name;
 }
 
@@ -244,24 +265,30 @@ function formatManagedVersion(version: string | null): string {
 export function getManagedRuntimeUpdateWaitingToastView(
   targets: ReadonlyArray<ManagedRuntimeUpdateTarget>,
   message: string,
+  resolve: MessageResolver,
 ): ManagedRuntimeUpdateNotice {
   return {
     phase: "running",
     type: "loading",
-    title: m(msg`${{ subject: managedRuntimeUpdateSubject(targets) }} will update when idle`),
+    title: resolve(
+      msg`${{ subject: managedRuntimeUpdateSubject(targets, resolve) }} will update when idle`,
+    ),
     description: message,
   };
 }
 
 export function getManagedRuntimeUpdateRunningToastView(
   targets: ReadonlyArray<ManagedRuntimeUpdateTarget>,
+  resolve: MessageResolver,
 ): ManagedRuntimeUpdateNotice {
   const version = targets.length === 1 ? formatManagedVersion(targets[0]!.availableVersion) : "";
   return {
     phase: "running",
     type: "loading",
-    title: m(msg`Updating ${{ subject: managedRuntimeUpdateSubject(targets) }}${{ version }}`),
-    description: m(msg("Downloading, verifying, and testing the Scient-managed runtime.")),
+    title: resolve(
+      msg`Updating ${{ subject: managedRuntimeUpdateSubject(targets, resolve) }}${{ version }}`,
+    ),
+    description: resolve(msg("Downloading, verifying, and testing the Scient-managed runtime.")),
   };
 }
 
@@ -271,6 +298,7 @@ export function getManagedRuntimeUpdateResultToastView(
     readonly target: ManagedRuntimeUpdateTarget;
     readonly outcome: Exclude<ManagedRuntimeUpdateOutcome, { readonly status: "pending" }>;
   }>,
+  resolve: MessageResolver,
 ): ManagedRuntimeUpdateNotice | null {
   const results = settled.flatMap(({ target, outcome }) =>
     outcome.status === "cancelled" ? [] : [{ target, outcome }],
@@ -283,8 +311,13 @@ export function getManagedRuntimeUpdateResultToastView(
     return {
       phase: "failed",
       type: "error",
-      title: m(
-        msg`${{ subject: managedRuntimeUpdateSubject(failed.map(({ target }) => target)) }} update failed`,
+      title: resolve(
+        msg`${{
+          subject: managedRuntimeUpdateSubject(
+            failed.map(({ target }) => target),
+            resolve,
+          ),
+        }} update failed`,
       ),
       description: failed[0]!.message,
     };
@@ -298,13 +331,23 @@ export function getManagedRuntimeUpdateResultToastView(
     phase: "succeeded",
     type: "success",
     title: version
-      ? m(
-          msg`${{ subject: managedRuntimeUpdateSubject(results.map(({ target }) => target)) }} updated to${{ version }}`,
+      ? resolve(
+          msg`${{
+            subject: managedRuntimeUpdateSubject(
+              results.map(({ target }) => target),
+              resolve,
+            ),
+          }} updated to${{ version }}`,
         )
-      : m(
-          msg`${{ subject: managedRuntimeUpdateSubject(results.map(({ target }) => target)) }} updated`,
+      : resolve(
+          msg`${{
+            subject: managedRuntimeUpdateSubject(
+              results.map(({ target }) => target),
+              resolve,
+            ),
+          }} updated`,
         ),
-    description: m(msg("The verified runtime is active for new turns.")),
+    description: resolve(msg("The verified runtime is active for new turns.")),
     dismissAfterVisibleMs: PROVIDER_UPDATE_SUCCESS_VISIBLE_MS,
   };
 }

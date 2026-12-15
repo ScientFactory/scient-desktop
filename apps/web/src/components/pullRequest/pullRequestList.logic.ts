@@ -1,7 +1,7 @@
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
 import type {
@@ -290,7 +290,7 @@ export function pullRequestFilterOptionNotice(
     readonly error: string | null;
     readonly truncated: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.isPending) return null;
   if (input.error !== null) {

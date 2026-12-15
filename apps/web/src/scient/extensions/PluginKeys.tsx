@@ -9,7 +9,7 @@ import {
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useProjects } from "~/state/entities";
@@ -25,8 +25,8 @@ const SCIENT_KEYS_UNAVAILABLE = msg("Needs a key — not available for Scient Ag
 
 export function pluginKeyStatusLabel(
   state: PluginKeyState | null,
-  provider?: ServerProvider,
-  resolve: MessageResolver = m,
+  provider: ServerProvider | undefined,
+  resolve: MessageResolver,
 ) {
   if (!state || !state.keys.length) return null;
   if (state.commandLineBlocked)

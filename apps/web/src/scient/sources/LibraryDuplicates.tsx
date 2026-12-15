@@ -110,7 +110,7 @@ export function LibraryDuplicatesView(props: {
         setReading((previous) => ({
           context,
           result: previous?.context === context ? previous.result : null,
-          error: sourcesErrorMessage(cause),
+          error: sourcesErrorMessage(cause, m),
           ask,
         }));
       },
@@ -118,7 +118,7 @@ export function LibraryDuplicatesView(props: {
     return () => {
       live = false;
     };
-  }, [props.environmentId, props.root, merges, context, ask]);
+  }, [props.environmentId, props.root, merges, context, ask, m]);
 
   const [loadingMore, setLoadingMore] = useState(false);
   // The next page of one list under the revision the shown one came with. A list that changed
@@ -153,7 +153,7 @@ export function LibraryDuplicatesView(props: {
           toastManager.add({
             type: "warning",
             title: m(DUPLICATE_LABELS.loadFailed),
-            description: sourcesErrorMessage(cause),
+            description: sourcesErrorMessage(cause, m),
           });
         }
       },
@@ -428,7 +428,7 @@ function DuplicatePair(props: {
   const m = useMessages();
   const { pair } = props;
   const [left, right] = pair.sources;
-  const differing = differingFields(left, right);
+  const differing = differingFields(left, right, m);
   return (
     <section className="@container/pair px-3 py-3" aria-label={fieldValue(left, "title", m)}>
       <p className="mb-2 text-xs text-muted-foreground">

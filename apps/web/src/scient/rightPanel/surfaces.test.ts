@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -237,6 +238,7 @@ describe("Scient right-panel surfaces", () => {
     expect(
       scientRightPanelSurfaceTitle(
         scientEnvironmentFileSurface({ path: "C:\\Research\\figures\\result.svg" }),
+        mSource,
       ),
     ).toBe("result.svg");
   });
@@ -249,10 +251,11 @@ describe("Scient right-panel surfaces", () => {
     });
     expect(surface.id).toBe("scient:overleaf-review:%2Fwork%2Fproject:c1-link");
     expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
-    expect(scientRightPanelSurfaceTitle(surface)).toBe("Overleaf · thesis");
+    expect(scientRightPanelSurfaceTitle(surface, mSource)).toBe("Overleaf · thesis");
     expect(
       scientRightPanelSurfaceTitle(
         scientOverleafReviewSurface({ cwd: "/p", connectionId: "c2", folder: "" }),
+        mSource,
       ),
     ).toBe("Overleaf");
     expect(normalizeScientRightPanelSurface({ ...surface, connectionId: "../escape" })).toBeNull();

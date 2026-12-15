@@ -1,7 +1,7 @@
 import type { AssetCopyResult } from "@scientfactory/document-artifacts";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type PdfSaveCopyPresentation =
   | { readonly _tag: "none"; readonly refreshSource: false }
@@ -13,7 +13,10 @@ export type PdfSaveCopyPresentation =
       readonly refreshSource: boolean;
     };
 
-export function presentPdfSaveCopyResult(result: AssetCopyResult): PdfSaveCopyPresentation {
+export function presentPdfSaveCopyResult(
+  result: AssetCopyResult,
+  m: MessageResolver,
+): PdfSaveCopyPresentation {
   switch (result._tag) {
     case "saved":
       return {

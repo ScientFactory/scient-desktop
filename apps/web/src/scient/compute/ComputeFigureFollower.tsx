@@ -7,6 +7,7 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
@@ -172,6 +173,7 @@ export function ComputeFigureFollower(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
 }) {
+  const messages = useMessages();
   const targets: ReadonlyArray<FollowTarget> = (() => {
     const bySurfaceId = new Map<string, FollowTarget>();
     for (const artifact of props.artifacts) {
@@ -275,13 +277,16 @@ export function ComputeFigureFollower(props: {
     outputs: Parameters<typeof reconcileComputeFigureTarget>[0]["candidate"]["outputs"],
   ) => {
     const surfaceId = target.artifact.surfaceId;
-    const decision = reconcileComputeFigureTarget({
-      appliedRevision: appliedRevisionsRef.current.get(surfaceId) ?? null,
-      artifact: target.artifact,
-      cwd: props.cwd,
-      reference: target.reference,
-      candidate: { session, execution, outputs },
-    });
+    const decision = reconcileComputeFigureTarget(
+      {
+        appliedRevision: appliedRevisionsRef.current.get(surfaceId) ?? null,
+        artifact: target.artifact,
+        cwd: props.cwd,
+        reference: target.reference,
+        candidate: { session, execution, outputs },
+      },
+      messages,
+    );
     if (decision._tag === "unchanged") return;
     appliedRevisionsRef.current.set(surfaceId, decision.revision);
     useRightPanelStore.getState().updateScientArtifact(props.threadRef, decision.descriptor);

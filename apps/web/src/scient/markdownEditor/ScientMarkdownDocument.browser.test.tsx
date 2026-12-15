@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { render } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -8,6 +9,7 @@ import { ScientMarkdownEditorView } from "./prosemirror/view";
 describe("ScientMarkdownDocument", () => {
   it("leaves controller lifetime with the owning workspace", async () => {
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "# Before\n",
       revision: "sha256:before",
       mode: "write",

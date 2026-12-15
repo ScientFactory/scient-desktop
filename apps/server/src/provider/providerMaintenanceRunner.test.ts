@@ -31,6 +31,8 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 // SCIENT-FORK:START
 import * as ProviderLifecycleCoordinator from "../scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import type { ProviderVoiceTranscriptCorrection } from "./ScientProviderInstanceSeams.ts";
+import { codexStandInMaintenanceResolver } from "../scient/providerLifecycle/CodexManagedRuntimeActions.ts";
+import { resolveProviderMaintenanceCapabilitiesEffect } from "@t3tools/provider-core/server/maintenanceResolver";
 // SCIENT-FORK:END
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
@@ -626,6 +628,42 @@ describe("providerMaintenanceRunner", () => {
         "Update command exited with code 243: npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex'",
       output: "npm error code EACCES",
     },
+    {
+      name: "npm network error over its proxy hint",
+      stdout: "",
+      stderr: [
+        "npm error code ECONNREFUSED",
+        "npm error syscall connect",
+        "npm error errno ECONNREFUSED",
+        "npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
+        "npm error     at ClientRequest.<anonymous> (/usr/lib/node_modules/npm/node_modules/minipass-fetch/lib/index.js:130:14)",
+        "npm error",
+        "npm error If you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'",
+        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
+      ].join("\n"),
+      code: 1,
+      message:
+        "Update command exited with code 1: npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
+      output: "npm error code ECONNREFUSED",
+    },
+    {
+      name: "npm registry error over its trailing hints",
+      stdout: "",
+      stderr: [
+        "npm error code E404",
+        "npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
+        "npm error 404",
+        "npm error 404  The requested resource '@openai/codex@latest' could not be found or you do not have permission to access it.",
+        "npm error 404",
+        "npm error 404 Note that you can also install from a",
+        "npm error 404 tarball, folder, http url, or git url.",
+        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
+      ].join("\n"),
+      code: 1,
+      message:
+        "Update command exited with code 1: npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
+      output: "npm error code E404",
+    },
   ] as const)(
     "records command failure output in provider update state: $name",
     ({ stdout, stderr, code, message, output }) =>
@@ -759,6 +797,7 @@ describe("providerMaintenanceRunner", () => {
 
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
+    const localAccount = ProviderInstanceId.make("codex_local_account");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -766,6 +805,7 @@ describe("providerMaintenanceRunner", () => {
         [
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
+          { ...baseProvider, instanceId: localAccount },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
@@ -773,6 +813,12 @@ describe("providerMaintenanceRunner", () => {
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
       const updater = yield* makeTestRunner({
         ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
+          Effect.succeed({
+            ...lifecycleFor(provider),
+            ...(instanceId === localAccount ? { update: null } : {}),
+            ...(instanceId === CODEX_WORK_INSTANCE_ID ? {} : { installPath: "/bin/codex" }),
+          }),
         prepareUpdate: (instanceIds) =>
           Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
       });
@@ -798,7 +844,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
-        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",
@@ -820,6 +866,112 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  // SCIENT-FORK:START — PATH Codex standing in for a private copy offers no update of its own.
+  it.effect("drains and holds a manual-only stand-in that runs the updated executable", () => {
+    const STAND_IN_INSTANCE_ID = ProviderInstanceId.make("codex_path_stand_in");
+    const updateStarted = Deferred.makeUnsafe<void>();
+    const waitingForDrain = Deferred.makeUnsafe<void>();
+    const runningWorkStarted = Deferred.makeUnsafe<void>();
+    const releaseRunningWork = Deferred.makeUnsafe<void>();
+    const log: Array<string> = [];
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-codex-stand-in-" })
+        .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+      const launcher = path.join(binDir, "codex");
+      yield* fileSystem.writeFileString(launcher, "#!/bin/sh\n");
+      yield* fileSystem.chmod(launcher, 0o755);
+      const standIn = yield* resolveProviderMaintenanceCapabilitiesEffect(
+        codexStandInMaintenanceResolver,
+        { binaryPath: "codex", env: { PATH: binDir } },
+      );
+      assert.strictEqual(standIn.update, null);
+
+      const { registry } = yield* makeRegistry(
+        [baseProvider, { ...baseProvider, instanceId: STAND_IN_INSTANCE_ID }],
+        { installedVersionAfterUpdate: "1.0.0" },
+      );
+      // An instance configured to the same executable can update it, as CodexDriver offers.
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
+          Effect.succeed(
+            instanceId === STAND_IN_INSTANCE_ID
+              ? standIn
+              : { ...lifecycleFor(provider), installPath: launcher },
+          ),
+        setProviderMaintenanceActionState: (input) =>
+          registry
+            .setProviderMaintenanceActionState(input)
+            .pipe(
+              Effect.tap(() =>
+                input.state?.message === "Waiting for running provider work to finish."
+                  ? Deferred.succeed(waitingForDrain, undefined)
+                  : Effect.void,
+              ),
+            ),
+        prepareUpdate: (instanceIds) =>
+          Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
+      });
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+
+      const running = yield* gate
+        .execute(
+          STAND_IN_INSTANCE_ID,
+          Deferred.succeed(runningWorkStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseRunningWork)),
+            Effect.andThen(Effect.sync(() => log.push("stand-in work finished"))),
+          ),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(runningWorkStarted);
+      const update = yield* updater
+        .updateProvider({ provider: CODEX_DRIVER, instanceId: CODEX_INSTANCE_ID })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(waitingForDrain);
+      // Let an update that skipped the drain reach its command before the running work ends.
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(releaseRunningWork, undefined);
+      yield* Deferred.await(updateStarted);
+      const held = yield* gate
+        .execute(
+          STAND_IN_INSTANCE_ID,
+          Effect.sync(() => log.push("new stand-in work ran")),
+        )
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(update);
+      yield* Fiber.join(running);
+      yield* Fiber.join(held);
+
+      assert.deepStrictEqual(log, [
+        "stand-in work finished",
+        `prepared ${CODEX_INSTANCE_ID},${STAND_IN_INSTANCE_ID}`,
+        "update command exited",
+        "new stand-in work ran",
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          NodeServices.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({
+            exitCode: Deferred.succeed(updateStarted, undefined).pipe(
+              Effect.andThen(Effect.sleep("1 minute")),
+              Effect.andThen(Effect.sync(() => log.push("update command exited"))),
+              Effect.as(ChildProcessSpawner.ExitCode(0)),
+            ),
+          })),
+        ),
+      ),
+    );
+  });
+  // SCIENT-FORK:END
 
   it.effect(
     "keeps the update command running and records its result when the caller is interrupted",

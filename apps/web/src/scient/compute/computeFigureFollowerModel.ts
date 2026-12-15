@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
 
 import {
@@ -89,13 +89,16 @@ export function latestSuccessfulFigureExecution(
  * the last good revision. A successful saved-file run without a matching
  * runtime display marks that revision as previous instead of hiding it.
  */
-export function reconcileComputeFigureTarget(input: {
-  readonly appliedRevision: ComputeFigureRevision | null;
-  readonly artifact: PreviewStaticImageSurfaceDescriptor;
-  readonly cwd: string;
-  readonly reference: ComputeFigureReference;
-  readonly candidate: ComputeFigureFollowCandidate;
-}): ComputeFigureFollowDecision {
+export function reconcileComputeFigureTarget(
+  input: {
+    readonly appliedRevision: ComputeFigureRevision | null;
+    readonly artifact: PreviewStaticImageSurfaceDescriptor;
+    readonly cwd: string;
+    readonly reference: ComputeFigureReference;
+    readonly candidate: ComputeFigureFollowCandidate;
+  },
+  resolve: MessageResolver,
+): ComputeFigureFollowDecision {
   if (input.reference._tag === "snapshot") return { _tag: "unchanged" };
   const { session, execution, outputs } = input.candidate;
   if (
@@ -131,13 +134,16 @@ export function reconcileComputeFigureTarget(input: {
             },
             reloadKey: computeFigureRevisionKey(revision),
           }
-        : computeFigureDescriptorForRevision({
-            cwd: input.cwd,
-            reference: input.reference,
-            session,
-            executionId: execution.request.executionId,
-            output: match,
-          });
+        : computeFigureDescriptorForRevision(
+            {
+              cwd: input.cwd,
+              reference: input.reference,
+              session,
+              executionId: execution.request.executionId,
+              output: match,
+            },
+            resolve,
+          );
     return {
       _tag: "apply",
       descriptor,
@@ -149,14 +155,17 @@ export function reconcileComputeFigureTarget(input: {
   const match = matchComputeFigureOutput(input.reference, outputs);
   const descriptor =
     match === null
-      ? { ...input.artifact, statusLabel: m(msg("Previous figure")) }
-      : computeFigureDescriptorForRevision({
-          cwd: input.cwd,
-          reference: input.reference,
-          session,
-          executionId: execution.request.executionId,
-          output: match,
-        });
+      ? { ...input.artifact, statusLabel: resolve(msg("Previous figure")) }
+      : computeFigureDescriptorForRevision(
+          {
+            cwd: input.cwd,
+            reference: input.reference,
+            session,
+            executionId: execution.request.executionId,
+            output: match,
+          },
+          resolve,
+        );
   return {
     _tag: "apply",
     descriptor:

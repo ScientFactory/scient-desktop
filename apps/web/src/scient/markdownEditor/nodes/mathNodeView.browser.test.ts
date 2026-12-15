@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { DOMSerializer, type Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { DecorationSet, type EditorView } from "prosemirror-view";
@@ -42,7 +43,12 @@ function inlineMathFixture(_fixture: _Fixture, tex = "x^2", withHistory = false)
     dispatch,
     focus: vi.fn(),
   } as unknown as EditorView;
-  const nodeView = createScientMathNodeView(node, view, () => position);
+  const nodeView = createScientMathNodeView(
+    node,
+    view,
+    () => position,
+    () => mSource,
+  );
   const destroy = nodeView.destroy?.bind(nodeView);
   let disposed = false;
   nodeView.destroy = () => {
@@ -99,7 +105,12 @@ describe("Scient math node view", () => {
       dispatch: vi.fn(),
       focus: vi.fn(),
     } as unknown as EditorView;
-    const nodeView = createScientMathNodeView(node, view, () => 0);
+    const nodeView = createScientMathNodeView(
+      node,
+      view,
+      () => 0,
+      () => mSource,
+    );
     document.body.append(_ownDOM(_fixture, nodeView.dom));
 
     await vi.waitFor(() => {
@@ -116,7 +127,12 @@ describe("Scient math node view", () => {
     const type = { name: "display_math" };
     const node = { attrs: { tex: "x^2" }, type } as unknown as ProseMirrorNode;
     const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as EditorView;
-    const nodeView = createScientMathNodeView(node, view, () => 0);
+    const nodeView = createScientMathNodeView(
+      node,
+      view,
+      () => 0,
+      () => mSource,
+    );
     document.body.append(_ownDOM(_fixture, nodeView.dom));
     const sourceEditor = nodeView.dom.querySelector("textarea");
     expect(sourceEditor).not.toBeNull();

@@ -1,12 +1,11 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import type { ComposerCitation, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { createContext, useEffect, useRef } from "react";
 import { create } from "zustand";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
@@ -92,6 +91,7 @@ export function useSideChatCitationInbox(
 ) {
   const key = scopedThreadKey(threadRef);
   const waiting = useSideChatInbox((state) => state.byThread[key] !== undefined);
+  const m = useMessages();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves queued quotes into the composer editor
   useEffect(() => {
     if (!waiting) return;
@@ -104,5 +104,5 @@ export function useSideChatCitationInbox(
         description: m(msg("The side chat's input is not ready. Select the text and try again.")),
       });
     }
-  }, [cite, key, waiting]);
+  }, [cite, key, m, waiting]);
 }

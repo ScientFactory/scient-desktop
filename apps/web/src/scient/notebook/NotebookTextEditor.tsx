@@ -1,9 +1,8 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { Selection, TextSelection } from "prosemirror-state";
 import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { ScientMarkdownDocument } from "~/scient/markdownEditor/ScientMarkdownDocument";
 import { ScientMarkdownEditorView } from "~/scient/markdownEditor/prosemirror/view";
 import type { NotebookCaret } from "./notebookController";
@@ -16,9 +15,12 @@ export default function NotebookTextEditor(props: {
   readonly onDone: (advance: boolean) => void;
 }) {
   const onChange = useStableCallback(props.onChange);
+  const m = useMessages();
+  const readMessages = useStableCallback(() => m);
   const [view] = useState(
     () =>
       new ScientMarkdownEditorView({
+        messages: readMessages,
         source: props.source,
         revision: "notebook-cell",
         ariaLabel: m(msg("Text cell")),

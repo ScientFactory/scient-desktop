@@ -66,6 +66,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeCodexConnectionActions } from "../../scient/providerLifecycle/CodexConnectionActions.ts";
 import {
+  codexStandInMaintenanceResolver,
   isStandInForManagedCodex,
   makeCodexManagedRuntimeResolution,
 } from "../../scient/providerLifecycle/CodexManagedRuntimeActions.ts";
@@ -79,6 +80,7 @@ import {
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
@@ -118,8 +120,10 @@ function codexStandaloneHome(commandPath: string): string | null {
 
 // Standalone updates locate their install through CODEX_HOME. Account and auth-overlay
 // homes can share an executable, so only the updater uses the executable's owning home.
-function makeCodexMaintenanceResolver(sharedHomePath: string) {
-  return makePackageManagedProviderMaintenanceResolver({
+function makeCodexMaintenanceResolver(
+  sharedHomePath: string,
+): ProviderMaintenanceCapabilitiesResolver {
+  const resolver = makePackageManagedProviderMaintenanceResolver({
     provider: DRIVER_KIND,
     npmPackageName: "@openai/codex",
     mise: { tool: "codex" },
@@ -135,6 +139,19 @@ function makeCodexMaintenanceResolver(sharedHomePath: string) {
       }),
     },
   });
+  // A managed account can reuse this PATH launcher without offering an update command.
+  return {
+    resolve: (context) =>
+      resolver
+        .resolve(context)
+        .pipe(
+          Effect.map((capabilities) =>
+            context && capabilities.update
+              ? { ...capabilities, installPath: context.resolvedCommandPath }
+              : capabilities,
+          ),
+        ),
+  };
 }
 
 // `codex update` installs this channel's release, which can lag npm's latest tag.
@@ -318,9 +335,10 @@ export const CodexDriver: ScientProviderDriver<
       homePath: homeLayout.effectiveHomePath ?? "",
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
-    // SCIENT-FORK: Scient-managed Codex runtimes are updated by Scient, not by the native updater.
+    // SCIENT-FORK:START — Scient-managed Codex runtimes are updated by Scient, not by the native
+    // updater. PATH Codex standing in for the private copy still names its launcher.
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
-      (managedRuntime.usesManagedPath || isStandInForManagedCodex(managedRuntime.summary)
+      (managedRuntime.usesManagedPath
         ? Effect.succeed(
             makeManualOnlyProviderMaintenanceCapabilities({
               provider: DRIVER_KIND,
@@ -328,7 +346,9 @@ export const CodexDriver: ScientProviderDriver<
             }),
           )
         : resolveProviderMaintenanceCapabilitiesEffect(
-            makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
+            isStandInForManagedCodex(managedRuntime.summary)
+              ? codexStandInMaintenanceResolver
+              : makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
             {
               binaryPath: effectiveConfig.binaryPath,
               env: processEnv,
@@ -341,6 +361,7 @@ export const CodexDriver: ScientProviderDriver<
         Effect.provideService(Path.Path, pathService),
       ),
     );
+    // SCIENT-FORK:END
     const resolveMaintenance: typeof resolveInstallation = (options) =>
       resolveInstallation(options).pipe(
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),

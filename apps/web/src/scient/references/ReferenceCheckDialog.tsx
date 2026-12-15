@@ -85,7 +85,7 @@ export function ReferenceCheckDialog(props: {
           setRows(new Map());
           setIgnored(new Map());
         } catch (cause) {
-          setError(sourcesErrorMessage(cause));
+          setError(sourcesErrorMessage(cause, m));
         }
       },
       () => setRunning(false),
@@ -127,7 +127,7 @@ export function ReferenceCheckDialog(props: {
         );
       }
     } catch (cause) {
-      const message = sourcesErrorMessage(cause);
+      const message = sourcesErrorMessage(cause, m);
       for (const finding of fixable) setRow(finding.findingId, { kind: "failed", message });
     }
   };
@@ -143,7 +143,7 @@ export function ReferenceCheckDialog(props: {
       setIgnored((current) => new Map(current).set(finding.findingId, ignore));
       setRow(finding.findingId, { kind: "idle" });
     } catch (cause) {
-      setRow(finding.findingId, { kind: "failed", message: sourcesErrorMessage(cause) });
+      setRow(finding.findingId, { kind: "failed", message: sourcesErrorMessage(cause, m) });
     }
   };
 

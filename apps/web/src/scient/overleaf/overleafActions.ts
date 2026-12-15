@@ -7,11 +7,11 @@ import type {
   ScientOverleafSyncResult,
   ScientOverleafUndoResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { refreshProjectFiles } from "~/components/files/projectFilesQueryState";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 
 import {
@@ -90,6 +90,7 @@ export async function unlinkOverleaf(
   workspaceRoot: string,
   connectionId: string,
 ): Promise<boolean> {
+  const m = await getMessages();
   const failed = (description: string) => {
     toastManager.add({ type: "error", title: m(msg("Couldn't unlink")), description });
     return false;
@@ -102,7 +103,7 @@ export async function unlinkOverleaf(
     });
     if (result._tag === "refused")
       return failed(
-        refusalText({ reason: result.reason }, "sync", result.finishedInterruptedSync === true),
+        refusalText({ reason: result.reason }, "sync", result.finishedInterruptedSync === true, m),
       );
     // What this window remembered of the link (its review, decisions) goes too.
     forgetOverleafConnection(environmentId, connectionId);
@@ -119,7 +120,7 @@ export async function unlinkOverleaf(
     });
     return true;
   } catch (error) {
-    return failed(operationErrorText(error));
+    return failed(operationErrorText(error, "sync", m));
   } finally {
     void reloadOverleafWorkspaces(environmentId, workspaceRoot);
   }
@@ -163,14 +164,15 @@ export async function runOverleafSync(
       ...files,
     });
     recordOverleafSync(environmentId, connection.connectionId, result, carried);
-    if (!context.quiet) reportOverleafSync(context, result);
+    if (!context.quiet) reportOverleafSync(context, result, await getMessages());
     return result;
   } catch (error) {
     if (context.quiet) throw error;
+    const m = await getMessages();
     toastManager.add({
       type: "error",
       title: m(msg("Couldn't sync with Overleaf")),
-      description: operationErrorText(error),
+      description: operationErrorText(error, "sync", m),
     });
     return null;
   } finally {
@@ -252,8 +254,9 @@ export async function runOverleafUndo(
 export function reportOverleafSync(
   context: Pick<OverleafSyncContext, "openReview" | "connection">,
   result: ScientOverleafSyncResult,
+  m: MessageResolver,
 ): void {
-  const view = overleafResultView(result);
+  const view = overleafResultView(result, m);
   if (view.needsDecision && context.openReview) context.openReview();
   const openReview = context.openReview;
   const id = toastManager.add({
@@ -296,9 +299,10 @@ export async function readOverleafChanges(
   const startedAt = beginOverleafPreview(environmentId, connectionId);
   try {
     const result = await previewOverleaf(environmentId, { workspaceRoot, connectionId });
+    const m = await getMessages();
     // Reading may first finish an interrupted sync, which writes the folder: always said.
     const settled =
-      result._tag !== "recovered" && result.settled ? settledText(result.settled) : null;
+      result._tag !== "recovered" && result.settled ? settledText(result.settled, m) : null;
     finishOverleafPreview(
       environmentId,
       connectionId,
@@ -309,16 +313,17 @@ export async function readOverleafChanges(
             _tag: "failed",
             message:
               result._tag === "refused"
-                ? [settled, refusalText(result.refusal, "sync", settled !== null)]
+                ? [settled, refusalText(result.refusal, "sync", settled !== null, m)]
                     .filter(Boolean)
                     .join(" ")
                 : m(msg("An interrupted sync was finished first. Read the changes again.")),
           },
     );
   } catch (error) {
+    const m = await getMessages();
     finishOverleafPreview(environmentId, connectionId, startedAt, {
       _tag: "failed",
-      message: operationErrorText(error),
+      message: operationErrorText(error, "sync", m),
     });
   } finally {
     // The read held the link: a status read meanwhile said it was busy.
@@ -338,15 +343,16 @@ export async function cancelOverleafRun(
   try {
     const result = await cancelOverleafSync(environmentId, { workspaceRoot, connectionId });
     if (result._tag === "nothing-running") {
-      toastManager.add({ type: "info", title: m(msg("No sync is running")) });
+      toastManager.add({ type: "info", title: (await getMessages())(msg("No sync is running")) });
       // A chip still on "Syncing…" read a busy status that has since ended.
       void reloadOverleafWorkspaces(environmentId, workspaceRoot, { afterOwnOperation: false });
     }
   } catch (error) {
+    const m = await getMessages();
     toastManager.add({
       type: "error",
       title: m(msg("Couldn't cancel the sync")),
-      description: operationErrorText(error),
+      description: operationErrorText(error, "sync", m),
     });
   }
 }

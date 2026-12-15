@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { msg } from "gt-react";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type {
   ScientRichFenceAuthoringActions,
@@ -82,6 +82,7 @@ class ScientCodeBlockNodeView implements NodeView {
     node: ProseMirrorNode,
     private readonly view: EditorView,
     private readonly getPos: () => number | undefined,
+    private readonly messages: () => MessageResolver,
     private readonly resolveTheme: ScientMarkdownThemeResolver = documentTheme,
     registerExternalPresentation?: ScientMarkdownExternalPresentationRegistrar,
     showRichFenceContextMenu?: ScientRichFenceContextMenuHandler,
@@ -114,6 +115,7 @@ class ScientCodeBlockNodeView implements NodeView {
     this.loadError.className = "scient-markdown-code-load-error";
     this.loadError.hidden = true;
     this.loadError.setAttribute("role", "status");
+    const m = messages();
     this.loadError.append(
       m(msg("Code editor could not open. Markdown source is still available.")),
     );
@@ -388,7 +390,7 @@ class ScientCodeBlockNodeView implements NodeView {
     const metadata = fenceMetadata(this.node);
     const theme = this.resolveTheme();
     this.header.updateTitle({
-      language: language === "text" ? m(msg("Plain text")) : language,
+      language: language === "text" ? this.messages()(msg("Plain text")) : language,
       fenceTitle: extractFenceTitle(metadata),
       theme,
     });
@@ -457,6 +459,7 @@ export function createScientCodeBlockNodeView(
   node: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
+  messages: () => MessageResolver,
   resolveTheme?: ScientMarkdownThemeResolver,
   registerExternalPresentation?: ScientMarkdownExternalPresentationRegistrar,
   showRichFenceContextMenu?: ScientRichFenceContextMenuHandler,
@@ -466,6 +469,7 @@ export function createScientCodeBlockNodeView(
     node,
     view,
     getPos,
+    messages,
     resolveTheme,
     registerExternalPresentation,
     showRichFenceContextMenu,

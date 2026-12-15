@@ -1,8 +1,8 @@
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
@@ -40,7 +40,7 @@ export function hasAvailableCompactionProvider(input: {
 
 export function formatContextWindowCompactionMessage(
   autoCompactThreshold?: number | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale?: string,
 ): string {
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {

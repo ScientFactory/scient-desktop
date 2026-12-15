@@ -1,8 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import { useScratchAgentChat } from "../chat/useScratchAgentChat";
 
 /** Scient's built-in guide for making connectors, selected by name in the first message. */
@@ -13,6 +12,7 @@ export type ConnectorChatPurpose = "make" | "fix" | "improve";
 
 /** Opens a scratch chat about a connector; tells the user when it could not open. */
 export function useConnectorAgentChat(environmentId: EnvironmentId) {
+  const m = useMessages();
   const start = useScratchAgentChat<ConnectorChatPurpose>(environmentId, "connectors.agent_chat");
   if (!start) return undefined;
   return async (prompt: string, purpose: ConnectorChatPurpose) => {

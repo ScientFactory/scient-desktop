@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import {
   applyGuestStreamEvent,
@@ -108,11 +108,11 @@ const ROOM_ROLE_LABELS: Record<RoomRole, string> = {
 };
 
 /** What a person in the room may do, in the UI language. */
-export function roomRoleLabel(role: RoomRole, resolve: MessageResolver = m): string {
+export function roomRoleLabel(role: RoomRole, resolve: MessageResolver): string {
   return resolve(ROOM_ROLE_LABELS[role]);
 }
 
-export function formatRoomExpiry(expiresAt: string, nowMs: number, resolve: MessageResolver = m) {
+export function formatRoomExpiry(expiresAt: string, nowMs: number, resolve: MessageResolver) {
   const minutes = Math.floor((Date.parse(expiresAt) - nowMs) / 60_000);
   if (minutes <= 0) return resolve(msg({ context: "the room link has expired" })`Expired`);
   if (minutes >= 1440) {

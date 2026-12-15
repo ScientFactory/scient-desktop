@@ -35,8 +35,8 @@ import {
 } from "~/rightPanelStore";
 import { useHtmlPdfSourceStore } from "~/scient/documentExport/htmlPdfSourceStore";
 import { resolveBrowserDefaults } from "./browserDefaults";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 // SCIENT-FORK:START — Scient Accounts: choose the profile a new tab opens in.
 import { openProfileId } from "~/scient/accounts/openProfile";
 // SCIENT-FORK:END
@@ -71,7 +71,11 @@ export class BrowserSettingsReadError extends Schema.TaggedError<BrowserSettings
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Saved browser settings could not be loaded."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Saved browser settings could not be loaded.")];
   }
 }
 
@@ -194,7 +198,9 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     return AsyncResult.failure(
       Cause.fail(
         new BrowserPreviewUnavailableError({
-          message: m(msg("The integrated browser is unavailable in this runtime.")),
+          message: (await getMessages())(
+            msg("The integrated browser is unavailable in this runtime."),
+          ),
         }),
       ),
     );

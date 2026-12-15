@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { EditorState, NodeSelection, TextSelection, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -67,7 +68,13 @@ function footnoteFixture(
     registration.refresh(scientMarkdownFootnotePresentation(doc));
     return vi.fn();
   };
-  const nodeView = createScientReferenceNodeView(node, view, () => position, register);
+  const nodeView = createScientReferenceNodeView(
+    node,
+    view,
+    () => position,
+    () => mSource,
+    register,
+  );
   document.body.append(_ownDOM(_fixture, nodeView.dom));
   return {
     destination,
@@ -103,7 +110,12 @@ function citationFixture(_fixture: _Fixture, source = "@synthetic2026") {
     dispatch,
     focus: vi.fn(),
   } as unknown as EditorView;
-  const nodeView = createScientReferenceNodeView(citation, view, () => position);
+  const nodeView = createScientReferenceNodeView(
+    citation,
+    view,
+    () => position,
+    () => mSource,
+  );
   document.body.append(_ownDOM(_fixture, nodeView.dom));
   const editor = nodeView.dom.querySelector<HTMLInputElement>("input")!;
   return { dispatch, editor, nodeView, position, state: () => state };

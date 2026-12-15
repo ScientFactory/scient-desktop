@@ -32,8 +32,8 @@ vi.mock("./pdfCopyAnalytics", () => ({
   observePdfCopy: (_environmentId: string, run: () => Promise<unknown>) => run(),
 }));
 vi.mock("./pdfSaveCopyNotification", () => ({
-  announcePdfSaveCopyResult: (result: Parameters<typeof presentPdfSaveCopyResult>[0]) =>
-    presentPdfSaveCopyResult(result),
+  announcePdfSaveCopyResult: (...args: Parameters<typeof presentPdfSaveCopyResult>) =>
+    presentPdfSaveCopyResult(...args),
 }));
 
 const documentProxy = {

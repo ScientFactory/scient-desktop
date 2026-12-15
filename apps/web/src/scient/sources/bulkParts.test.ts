@@ -4,6 +4,7 @@ import {
 } from "@scientfactory/scient-sources";
 import type { ScientSourcesBulkResult } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -74,7 +75,13 @@ describe("bulk edits in parts", () => {
     );
     expect(sum.changed).toBe(1_188);
     expect(
-      bulkPartsAnnouncement({ outcome, changed: sum.changed, failureTitle: "x", message }),
+      bulkPartsAnnouncement({
+        outcome,
+        changed: sum.changed,
+        failureTitle: "x",
+        message,
+        m: mSource,
+      }),
     ).toEqual({ type: "success", title: "Changed 1,188 sources" });
   });
 
@@ -92,7 +99,13 @@ describe("bulk edits in parts", () => {
     const sum = sumBulkResults(outcome.results);
     expect(sum.undo).toEqual([{ batchId: "bulk_1", sourceCount: 99 }]);
     expect(
-      bulkPartsAnnouncement({ outcome, changed: sum.changed, failureTitle: "x", message }),
+      bulkPartsAnnouncement({
+        outcome,
+        changed: sum.changed,
+        failureTitle: "x",
+        message,
+        m: mSource,
+      }),
     ).toEqual(
       kind === "stopped"
         ? {
@@ -118,7 +131,13 @@ describe("bulk edits in parts", () => {
     const sum = sumBulkResults(outcome.results);
     expect(sum.undo.map((part) => part.batchId)).toEqual(["bulk_1", "bulk_2"]);
     expect(
-      bulkPartsAnnouncement({ outcome, changed: sum.changed, failureTitle: "x", message }),
+      bulkPartsAnnouncement({
+        outcome,
+        changed: sum.changed,
+        failureTitle: "x",
+        message,
+        m: mSource,
+      }),
     ).toEqual({
       type: "warning",
       title: "Changed 198 sources",
@@ -148,7 +167,7 @@ describe("bulk edits in parts", () => {
     expect(order).toEqual(["bulk_4", "bulk_3", "bulk_2"]);
     expect(first.retry.map((part) => part.batchId)).toEqual(["bulk_1", "bulk_2", "bulk_3"]);
     expect(first.unanswered).toBe(20);
-    expect(undoPartsAnnouncement(first, message)).toEqual({
+    expect(undoPartsAnnouncement(first, message, mSource)).toEqual({
       type: "warning",
       title: "Undo did not finish",
       // What Undo kept on purpose is said even though a part failed and one got no answer.
@@ -173,7 +192,7 @@ describe("bulk edits in parts", () => {
     });
     expect(order).toEqual(["bulk_3", "bulk_2", "bulk_1"]);
     expect(again.retry).toEqual([]);
-    expect(undoPartsAnnouncement(again, message)).toEqual({
+    expect(undoPartsAnnouncement(again, message, mSource)).toEqual({
       type: "warning",
       title: "Some later changes were kept",
       description: "A later tag was kept. 1 more were kept as well.",
@@ -186,7 +205,7 @@ describe("bulk edits in parts", () => {
         batchId === "bulk_1" ? used("This bulk edit was not found.") : undone(batchId),
     });
     expect(gone.retry).toEqual([]);
-    expect(undoPartsAnnouncement(gone, message)).toEqual({
+    expect(undoPartsAnnouncement(gone, message, mSource)).toEqual({
       type: "warning",
       title: "Some changes were not undone",
       description:

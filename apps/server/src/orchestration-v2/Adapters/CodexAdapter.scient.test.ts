@@ -2553,6 +2553,12 @@ describe("Codex restored Background", () => {
               "post-settle command projection",
             );
             assert.lengthOf(harness.terminalEvents(), 1);
+            // The result stays pending work until the session manager reports its delivery.
+            assert.isTrue(yield* harness.hasPendingBackgroundWork);
+            const lateUpdate = harness.events[lateCommandUpdateIndex()];
+            if (lateUpdate?.type === "turn_item.updated") {
+              harness.runtime.onTurnItemDelivered?.(lateUpdate.turnItem);
+            }
             assert.isFalse(yield* harness.hasPendingBackgroundWork);
           }).pipe(Effect.provide(adapterServices)),
         ),

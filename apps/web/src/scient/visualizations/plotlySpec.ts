@@ -1,4 +1,6 @@
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource } from "gt-react";
+
+import type { MessageResolver } from "~/i18n/messages";
 
 import { isRecord, parseChartJson } from "./chartJson";
 
@@ -299,7 +301,8 @@ function traceTypes(data: ReadonlyArray<PlotlyJsonObject>): ReadonlySet<string> 
 
 export function parsePlotlySource(
   source: string,
-  resolve: MessageResolver = m,
+  // Cards pass their resolver; a validity check alone reads the English source.
+  resolve: MessageResolver = mSource,
 ): ParsedPlotlySource {
   if (source.trim().length === 0) throw new Error("The Plotly source is empty.");
   if (source.length > MAX_PLOTLY_SOURCE_LENGTH) {

@@ -1,8 +1,6 @@
 import type { ContextMenuItem, ScientSourcesOverviewResult } from "@t3tools/contracts";
 import { selectScientSourceMaterial } from "@scientfactory/scient-sources/material-selection";
-import { msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import { readLocalApi } from "../../localApi";
 import { LIBRARY_LABELS } from "./libraryLabels";
@@ -49,6 +47,7 @@ export async function showSourceRowMenu(input: {
   const { record, listed } = input;
   const api = readLocalApi();
   if (!api) return;
+  const m = await getMessages();
   const materialSelection = selectScientSourceMaterial({ materials: record.attachments });
   const pdf = materialSelection._tag === "Selected" ? materialSelection.material : null;
   type Item = ContextMenuItem<SourceContextAction>;

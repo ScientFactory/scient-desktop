@@ -1,6 +1,6 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useEffectEvent } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
+import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { registerRenameParticipant } from "~/scient/markdownEditor/persistence/renameOpenDocument";
 import { editorCompositions } from "../editorFlush/editorComposition";
@@ -62,12 +63,13 @@ const EMPTY_LIBRARY_CITATIONS: ReadonlyArray<LibraryCitationCandidate> = [];
 
 /** Opens one of the editor's menus as a native menu; null without the desktop bridge. */
 async function showNativeMenu<A, R>(
-  show: (arg: A, open: LocalApi["contextMenu"]["show"]) => Promise<R>,
+  show: (arg: A, open: LocalApi["contextMenu"]["show"], m: MessageResolver) => Promise<R>,
   arg: A,
+  m: MessageResolver,
 ): Promise<R | null> {
   const api = readLocalApi();
   if (!api) return null;
-  return show(arg, (items, position) => api.contextMenu.show(items, position));
+  return show(arg, (items, position) => api.contextMenu.show(items, position), m);
 }
 
 const CHROME_BLOCK_SHORTCUTS = [
@@ -130,6 +132,9 @@ export function ScientMarkdownWorkspaceSurface(props: ScientMarkdownWorkspaceSur
 
 function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfaceProps) {
   const gt = useGT();
+  const m = useMessages();
+  // The editor outlives renders; it reads the current resolver when it draws a label.
+  const readMessages = useStableCallback(() => m);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const bindingsRef = useRef(props);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps bindingsRef holding the latest props for imperative callbacks
@@ -207,6 +212,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
   const [controller] = useState(
     () =>
       new ScientMarkdownEditorView({
+        messages: readMessages,
         source: persistenceSnapshot.draftSource,
         revision: persistenceSnapshot.baselineRevision,
         authoritativeSource: persistenceSnapshot.baselineSource,
@@ -271,13 +277,13 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
             }
           : {}),
         showLinkContextMenu: (request) =>
-          showNativeMenu(showScientMarkdownLinkContextMenu, request),
+          showNativeMenu(showScientMarkdownLinkContextMenu, request, readMessages()),
         showFootnoteContextMenu: (request) =>
-          showNativeMenu(showScientMarkdownFootnoteContextMenu, request),
+          showNativeMenu(showScientMarkdownFootnoteContextMenu, request, readMessages()),
         showRichFenceContextMenu: (position) =>
-          showNativeMenu(showScientRichFenceContextMenu, position),
+          showNativeMenu(showScientRichFenceContextMenu, position, readMessages()),
         showTableContextMenu: (position) =>
-          showNativeMenu(showScientMarkdownTableContextMenu, position),
+          showNativeMenu(showScientMarkdownTableContextMenu, position, readMessages()),
         onUserSourceChange: onUserSourceChange,
       }),
   );

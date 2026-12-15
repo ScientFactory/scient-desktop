@@ -3,6 +3,7 @@ import "../../index.css";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, type ScientOverleafSyncResult } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 
@@ -117,11 +118,14 @@ function reset(tokenSaved: boolean) {
 
 /** Chooses Add project ▸ Overleaf project, as the palette does. */
 async function chooseOverleafProject() {
-  const item = overleafAddProjectItem({
-    environmentId,
-    location: "~/Projects/",
-    isPrimary: true,
-  });
+  const item = overleafAddProjectItem(
+    {
+      environmentId,
+      location: "~/Projects/",
+      isPrimary: true,
+    },
+    mSource,
+  );
   expect(item.title).toBe("Overleaf project");
   expect(item.value).toBe("action:add-project:local:overleaf");
   // The palette closes when the entry runs: the dialog stands on its own.

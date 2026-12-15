@@ -1,7 +1,7 @@
 import type { ConnectorId, ConnectorSummary, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { Button, InlineButton } from "../../components/ui/button";
@@ -51,6 +51,7 @@ export function ConnectorSignInButton({
   readonly asButton?: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const canSignIn = useAtomValue(startConnectorSignIn.permissionAtom(environmentId));
   const callbackOrigin = callbackOriginOf(useEnvironmentHttpBaseUrl(environmentId));
   const runSignIn = useAtomCommand(startConnectorSignIn, { reportFailure: false });
@@ -72,7 +73,7 @@ export function ConnectorSignInButton({
         toastManager.add({
           type: "error",
           title: gt`Couldn't start sign-in`,
-          description: formatEnvironmentQueryError(result.cause),
+          description: formatEnvironmentQueryError(result.cause, m),
         });
         return null;
       });

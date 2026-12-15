@@ -5,9 +5,9 @@ import type {
   ServerProvider,
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
@@ -411,7 +411,7 @@ export function accountServiceAlternatives(
 }
 
 /** A service's one-line tagline in the app's language; an app's own text stays as it came. */
-export function accountServiceTagline(service: AccountService, resolve: MessageResolver = m) {
+export function accountServiceTagline(service: AccountService, resolve: MessageResolver) {
   return ACCOUNT_SERVICES.includes(service) ? resolve(service.tagline) : service.tagline;
 }
 
@@ -548,7 +548,8 @@ export function installedAccountServices(
           chosen(provider.instanceId) &&
           (provider.mcpServers ?? []).some((server) => serverIsService(provider, server, service)),
       ) ||
-      accountServiceRoutes(service, providers).some(
+      // Only the routes' states are read here, never their text.
+      accountServiceRoutes(service, providers, () => true, mSource).some(
         (route) =>
           isAccountRoute(route) &&
           (route.state === "connected" || route.state === "off") &&
@@ -725,11 +726,8 @@ export function accountServiceRoutes(
   service: AccountService,
   providers: ReadonlyArray<ServerProvider>,
   /** Whether an agent's inventory has been read; one not read yet without evidence is `checking`. */
-  inventoryRead: (
-    provider: ServerProvider,
-    route: AccountServiceRoute,
-  ) => boolean | "unavailable" = () => true,
-  resolve: MessageResolver = m,
+  inventoryRead: (provider: ServerProvider, route: AccountServiceRoute) => boolean | "unavailable",
+  resolve: MessageResolver,
 ): ReadonlyArray<AccountServiceRoute> {
   return accountServiceRoutesFromInventory(service, providers, resolve).map((route) => {
     const provider = providers.find((entry) => entry.instanceId === route.instanceId);
@@ -1033,6 +1031,6 @@ export function storeEntryAudience(
   const service =
     entry.kind === "codex" && entry.apps[0] ? accountServiceForApp(entry.apps[0]) : undefined;
   return service
-    ? accountServiceAudience(accountServiceRoutes(service, providers))
+    ? accountServiceAudience(accountServiceRoutes(service, providers, () => true, mSource))
     : providerStoreAudience(provider, entry.kind, providers, entry.id);
 }

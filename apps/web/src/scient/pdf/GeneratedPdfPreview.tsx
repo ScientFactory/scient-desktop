@@ -11,6 +11,7 @@ import type { MessageResolver } from "~/i18n/messages";
 
 import { resolveMarkdownDirectionHint } from "../bidi/contentDirection";
 import {
+  HTML_PDF_SOURCE_MAY_HAVE_CHANGED,
   htmlPdfRelationId,
   type HtmlPdfSourceRelation,
   useHtmlPdfSourceStore,
@@ -41,6 +42,10 @@ function GeneratedPdfTitleRow(props: {
   const m = useMessages();
   const updating = props.relation?.updatePhase === "updating";
   const updateAction = props.relation ? updateActionPresentation(props.relation, m) : null;
+  const updateMessage =
+    props.relation?.updateMessage === HTML_PDF_SOURCE_MAY_HAVE_CHANGED
+      ? m(HTML_PDF_SOURCE_MAY_HAVE_CHANGED)
+      : props.relation?.updateMessage;
   const titleDirection = resolveMarkdownDirectionHint(props.title) ?? "ltr";
 
   return (
@@ -81,15 +86,13 @@ function GeneratedPdfTitleRow(props: {
             {updating ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
           </TooltipTrigger>
           <TooltipPopup>
-            {props.relation.updateMessage
-              ? `${updateAction.label}: ${props.relation.updateMessage}`
-              : updateAction.label}
+            {updateMessage ? `${updateAction.label}: ${updateMessage}` : updateAction.label}
           </TooltipPopup>
         </Tooltip>
       ) : null}
       {props.relation && props.relation.updatePhase !== "idle" ? (
         <span className="sr-only" role="status" aria-live="polite">
-          {props.relation.updateMessage ?? updateAction?.label}
+          {updateMessage ?? updateAction?.label}
         </span>
       ) : null}
     </div>

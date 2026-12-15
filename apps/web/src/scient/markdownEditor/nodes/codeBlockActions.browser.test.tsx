@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { stubGlobal as _fixtureStubGlobal, act } from "../../../../test/render";
 import { EditorView } from "@codemirror/view";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -46,6 +47,7 @@ describe("editor code actions", () => {
       const host = document.createElement("div");
       document.body.append(_ownDOM(_fixture, host));
       _fixture.controller = new ScientMarkdownEditorView({
+        messages: () => mSource,
         source,
         revision: "r0",
         mode: "write",

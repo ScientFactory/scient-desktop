@@ -6,10 +6,10 @@ import { isLoopbackHost } from "@t3tools/shared/preview";
 import { listensOnLoopback } from "@t3tools/shared/hostClassification";
 // SCIENT-FORK:END
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { isElectron } from "~/env";
-import { m } from "~/i18n/messages";
+
 import { readLocalApi } from "~/localApi";
 import { useEnvironment } from "~/state/environments";
 import {
@@ -50,6 +50,7 @@ export function loopbackWebPort(url: string): number | null {
 export function useOpenInSystemBrowser(
   environmentId: EnvironmentId | null,
 ): (url: string) => Promise<void> {
+  const m = useMessages();
   const environment = useEnvironment(environmentId);
   const forwardable =
     useEnvironmentScope(environmentId, AuthTerminalOperateScope) &&
@@ -92,7 +93,7 @@ export function useOpenInSystemBrowser(
     // SCIENT-FORK:END
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
     // SCIENT-FORK:START — the desktop can finish the locality probe during this click.
-    const forward = await forwardPort(environmentId, port).catch((error: unknown) => {
+    const forward = await forwardPort(environmentId, port, m).catch((error: unknown) => {
       if (isSameMachineError(error)) return null;
       throw error;
     });

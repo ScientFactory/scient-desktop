@@ -7,7 +7,6 @@ import { Switch } from "../../components/ui/switch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
 import {
   collectExternalSkillProviders,
@@ -167,11 +166,11 @@ export function AgentSkills({
       if (actual !== lane.desired) {
         toastManager.add({
           type: "error",
-          title: m(msg`Could not update ${{ skill: input.name }}`),
+          title: messages(msg`Could not update ${{ skill: input.name }}`),
           description:
             actual === undefined
-              ? m(msg("Scient could not verify this skill's current state."))
-              : m(msg("The provider did not apply your latest choice.")),
+              ? messages(msg("Scient could not verify this skill's current state."))
+              : messages(msg("The provider did not apply your latest choice.")),
         });
       }
     };

@@ -2,7 +2,7 @@ import type { ScientSourceImportOperation } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type { ReactNode } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ImportPreparation } from "./sourcesWorkflow";
 
@@ -53,7 +53,7 @@ export function selectSourcesActivity(
 
 export function importPreparationLabel(
   preparation: ImportPreparation,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (preparation.kind === "file") {
     return resolve(msg`Reading references in ${{ name: preparation.name }}`);
@@ -67,7 +67,7 @@ export function importPreparationLabel(
 /** "Importing 6 of 200": the references settled so far, of all the import takes. */
 export function importProgressLabel(
   operation: ScientSourceImportOperation,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const total = operation.items.length;
   const settled = operation.items.filter((item) => item.state !== "pending").length;

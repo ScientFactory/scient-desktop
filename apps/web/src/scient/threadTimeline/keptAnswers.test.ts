@@ -1,4 +1,5 @@
 import { RunId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -103,7 +104,7 @@ describe("kept answers", () => {
       assistant("answer", DIAGNOSIS),
       assistant("final", "Done."),
     ];
-    const folded = timelineTurnFoldRunIdsByEntryId({ timelineEntries, isWorking: false });
+    const folded = timelineTurnFoldRunIdsByEntryId({ timelineEntries, isWorking: false }, mSource);
     expect(folded.has("note-entry")).toBe(true);
     expect(folded.has("answer-entry")).toBe(false);
     expect(folded.has("final-entry")).toBe(false);

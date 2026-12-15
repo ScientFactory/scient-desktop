@@ -20,6 +20,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { readDesktopSecondaryBootstraps } from "~/connection/desktopLocal";
 import { getClientSettings, subscribeClientSettings } from "~/hooks/useSettings";
+import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readEnvironment, readPrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
@@ -29,7 +30,6 @@ import { accountsState } from "./accountsState";
 import { activeProfiles } from "./activeProfiles";
 import { runQuietly } from "./quietCommands";
 import { parseUrl } from "@t3tools/shared/url";
-import { m } from "~/i18n/messages";
 
 export type RouteRefusal = "relay" | "unencrypted";
 
@@ -430,7 +430,7 @@ export async function withdrawCopies(environmentId: EnvironmentId) {
 }
 
 /** After removing a computer that didn't answer: its copies stay until this desktop's access goes. */
-export const copiesStayToast = (label: string) => ({
+export const copiesStayToast = (label: string, m: MessageResolver) => ({
   type: "info" as const,
   title: m(msg`${{ label }} is offline`),
   description: m(

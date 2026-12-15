@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
 
 import {
@@ -121,7 +121,7 @@ export function computeFigureDescriptorForRevision(
     readonly output: ComputeStaticImageOutput;
     readonly displayOrdinal?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): PreviewStaticImageSurfaceDescriptor {
   const ordinal =
     input.reference._tag === "runtime-display"
@@ -171,7 +171,7 @@ export function computeFigurePresentation(
     readonly runtimeDisplayOrdinal: number;
     readonly source: ComputeExecutionSource | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ComputeFigurePresentation {
   const reference = computeFigureReference({
     allowFollowing: input.allowFollowing,

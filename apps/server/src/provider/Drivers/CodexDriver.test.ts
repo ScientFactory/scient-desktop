@@ -42,6 +42,10 @@ import {
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts"; // SCIENT-FORK
+// SCIENT-FORK:START
+import { resolveProviderMaintenanceCapabilitiesEffect } from "@t3tools/provider-core/server/maintenanceResolver";
+import { codexStandInMaintenanceResolver } from "../../scient/providerLifecycle/CodexManagedRuntimeActions.ts";
+// SCIENT-FORK:END
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -588,6 +592,44 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line=
         });
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
+
+  // SCIENT-FORK:START — PATH Codex standing in for a private copy shares its launcher's installation.
+  it.effect.skipIf(windowsHost)(
+    "names the PATH launcher a stand-in runs as the installation an updating instance names",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-codex-stand-in-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const sharedHome = path.join(tempDir, "codex-home");
+        const binaryPath = path.join(sharedHome, "packages", "standalone", "bin", "codex");
+        yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
+        yield* fs.chmod(binaryPath, 0o755);
+
+        const updating = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-explicit"),
+          displayName: "Codex explicit",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), binaryPath, homePath: sharedHome },
+        });
+        const updatable = yield* updating.snapshot.resolveMaintenance();
+        expect(updatable.update?.lockKey).toBe("codex-native");
+
+        // The stand-in runs `codex` from PATH and resolves maintenance as CodexDriver does.
+        const standIn = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          codexStandInMaintenanceResolver,
+          { binaryPath: "codex", env: { PATH: path.dirname(binaryPath) } },
+        );
+        expect(standIn.update).toBeNull();
+        expect(standIn.installPath).toBe(binaryPath);
+        expect(standIn.installPath).toBe(updatable.installPath);
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
+  );
+  // SCIENT-FORK:END
 
   it.effect("points a shadow home's bundled marketplace at the shadow CODEX_HOME", () =>
     Effect.gen(function* () {

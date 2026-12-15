@@ -7,18 +7,16 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  RunId,
   ThreadId,
   type ChatFileAttachment,
   type FileCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { RunId } from "@t3tools/contracts";
-import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import {
   normalizeScientRightPanelSurface,
@@ -286,7 +284,7 @@ interface RightPanelStoreState {
     environmentId: string,
     device: Pick<DeviceTabTarget, "hostId" | "deviceId">,
   ) => void;
-  renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+  renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string, fallback: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null, returnTo?: string) => void;
   /**
    * A renamed file's tab follows it to the new path, in the same place. A tab
@@ -1365,7 +1363,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
         );
       },
-      renameDevice: (ref, surfaceId, title) =>
+      renameDevice: (ref, surfaceId, title, fallback) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
             ...current,
@@ -1373,10 +1371,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               surface.id === surfaceId && surface.kind === "device"
                 ? {
                     ...surface,
-                    title:
-                      title.trim() ||
-                      surface.target?.name ||
-                      m(msg({ context: "a simulator or emulator" })`Device`),
+                    title: title.trim() || surface.target?.name || fallback,
                   }
                 : surface,
             ),

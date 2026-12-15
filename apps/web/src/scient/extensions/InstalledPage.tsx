@@ -376,6 +376,7 @@ export function RecentlyRemoved({
   readonly canWrite: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId } = useExtensionsEnvironment();
   const undo = useAtomCommand(undoConnector, { reportFailure: true });
   const [pending, setPending] = useState<string | null>(null);
@@ -418,7 +419,7 @@ export function RecentlyRemoved({
                     setRefused(null);
                     void undo({ environmentId, input: { connectorId: entry.connectorId } })
                       .then((result) => {
-                        const message = commandFailureMessage(result);
+                        const message = commandFailureMessage(result, messages);
                         if (message !== null)
                           setRefused({ connectorId: entry.connectorId, message });
                       })

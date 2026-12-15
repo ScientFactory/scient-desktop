@@ -6,9 +6,8 @@ import type {
   PodcastLanguage,
 } from "@t3tools/contracts";
 import { createStore, useStore } from "zustand";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { requestConfirmDialog } from "~/confirmDialog";
-import { m } from "~/i18n/messages";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { scientPodcastSurface } from "../rightPanel/surfaces";
 import type { EpisodeSources } from "./PodcastSources";
@@ -205,7 +204,7 @@ export async function startThreadPodcast({
   const review = work?.reviewFirst && work.episode && !work.writing ? work : undefined;
   if (previous && previousKey && review) {
     const discard = await requestConfirmDialog(
-      m(msg("Discard the unsaved script and start a new podcast?")),
+      (await getMessages())(msg("Discard the unsaved script and start a new podcast?")),
       { variant: "destructive" },
     );
     if (!discard || jobs.getState()[previousKey] !== review) {

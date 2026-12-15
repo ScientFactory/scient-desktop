@@ -2,7 +2,7 @@ import type { ProviderConnectionOperation } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { useContext, useSyncExternalStore } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { OnboardingSignInContext } from "./onboardingSignIn";
 import { openProviderSignInPageByHand } from "./providerSignInFlow";
@@ -82,7 +82,7 @@ export function providerSignInPageState(
 export function browserSignInWaitingView(
   browser: ReturnType<typeof useProviderSignInBrowser>,
   operation: ProviderConnectionOperation | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const page = providerSignInPageState(browser.opening, browser.startedHere);
   return {

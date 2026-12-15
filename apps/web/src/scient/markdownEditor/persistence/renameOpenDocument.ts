@@ -13,8 +13,7 @@ import {
   type MarkdownDraftCheckpointStore,
 } from "./markdownDraftCheckpoint";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 import { randomUUID } from "~/lib/utils";
 
 /** A rejected intent can be definitive; a lost reply is not proof of no rename. */
@@ -282,7 +281,7 @@ export async function readMetadataRenameIntent(
   from: MarkdownPersistenceTarget,
   store: MarkdownDraftCheckpointStore = indexedDbMarkdownDrafts,
 ): Promise<MetadataFileRenameIntent | null> {
-  if (!store.readMetadataRename) throw new Error(m(RECOVERY_COPY_UNSETTLED));
+  if (!store.readMetadataRename) throw new Error((await getMessages())(RECOVERY_COPY_UNSETTLED));
   const current = await store.readMetadataRename(projectFileOperationKey(from));
   if (!current) return null;
   if (
@@ -319,7 +318,7 @@ export async function renameMetadataFile(input: {
 }): Promise<MetadataFileRenameResult> {
   const store = input.store ?? indexedDbMarkdownDrafts;
   if (!store.readMetadataRename || !store.replaceMetadataRename)
-    return { kind: "failed", cause: new Error(m(RECOVERY_COPY_UNSETTLED)) };
+    return { kind: "failed", cause: new Error((await getMessages())(RECOVERY_COPY_UNSETTLED)) };
   const fromKey = projectFileOperationKey(input.from);
   const toKey = projectFileOperationKey(input.destination);
   if (

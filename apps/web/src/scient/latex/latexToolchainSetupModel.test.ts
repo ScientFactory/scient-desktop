@@ -1,7 +1,13 @@
 import type { ScientLatexManagedInstallState } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { latexSetupCardModel, type LatexSetupCardInput } from "./latexToolchainSetupModel";
+import {
+  latexSetupCardModel as setupCardModel,
+  type LatexSetupCardInput,
+} from "./latexToolchainSetupModel";
+
+const latexSetupCardModel = (input: LatexSetupCardInput) => setupCardModel(input, mSource);
 
 function install(
   overrides: Partial<ScientLatexManagedInstallState> = {},

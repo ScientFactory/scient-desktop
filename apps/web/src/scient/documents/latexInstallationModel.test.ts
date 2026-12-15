@@ -2,6 +2,7 @@ import type {
   ScientLatexManagedInstallState,
   ScientLatexToolchainReport,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { canInstallAdditionalLatexTools, latexInstallationView } from "./latexInstallationModel";
@@ -30,7 +31,7 @@ function install(state: ScientLatexManagedInstallState["state"]): ScientLatexMan
 }
 
 const view = (input: Partial<Parameters<typeof latexInstallationView>[0]>) =>
-  latexInstallationView({ report: null, requesting: false, error: null, ...input });
+  latexInstallationView({ report: null, requesting: false, error: null, ...input }, mSource);
 const complete = ["pdflatex", "xelatex", "lualatex"].map((compiler) => ({
   compiler: compiler as "pdflatex" | "xelatex" | "lualatex",
   available: true,

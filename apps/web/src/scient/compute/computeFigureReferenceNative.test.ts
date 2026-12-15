@@ -9,10 +9,11 @@ import {
   type ComputeOutput,
   type ComputeSessionRecord,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { computeFigurePresentation } from "./computeFigurePresentation";
-import { reconcileComputeFigureTarget } from "./computeFigureFollowerModel";
+import { computeFigurePresentation as presentWith } from "./computeFigurePresentation";
+import { reconcileComputeFigureTarget as reconcileWith } from "./computeFigureFollowerModel";
 import {
   computeFigureSurfaceId,
   matchComputeFigureOutput,
@@ -25,6 +26,10 @@ import {
   projectComputeFigureOutputs,
 } from "./computeResultPresentation";
 
+const computeFigurePresentation = (input: Parameters<typeof presentWith>[0]) =>
+  presentWith(input, mSource);
+const reconcileComputeFigureTarget = (input: Parameters<typeof reconcileWith>[0]) =>
+  reconcileWith(input, mSource);
 const hash = (seed: string) => `sha256:${seed.repeat(64).slice(0, 64)}` as const;
 const session = {
   projectId: ComputeProjectId.make("project"),

@@ -499,7 +499,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         icon={
           <ToolActivityIconView
             icon={workEntry.toolIcon ?? workEntry.toolSource?.icon}
-            fallbackName={workEntryIconName(workEntry)}
+            fallbackName={workEntryIconName(workEntry, m)}
             className="size-4 text-muted-foreground"
             muted
           />
@@ -636,7 +636,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
+    showWarningIndicator || showDestructiveRowStyle
+      ? "circle-alert"
+      : workEntryIconName(workEntry, m);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined

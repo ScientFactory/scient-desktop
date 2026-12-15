@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react";
+import { getMessages, msg, useGT, useMessages } from "gt-react";
 import type {
   EnvironmentId,
   ProviderConnectionMethod,
@@ -32,12 +32,12 @@ import { useEnvironmentIsOnThisDevice } from "./environmentLocality";
 import { needsFirstModel } from "./modelSetupState";
 import { oneClickSignInMethod } from "./oneClickSignIn";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
-function actionErrorMessage(error: unknown): string {
+function actionErrorMessage(error: unknown, resolve: MessageResolver): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
-    : m(msg("The provider action could not be completed."));
+    : resolve(msg("The provider action could not be completed."));
 }
 
 interface ProviderSettingsLifecycleActionProps {
@@ -298,11 +298,12 @@ async function startBrowserSignIn(
       props.onManage();
     return provider;
   } catch (error) {
+    const m = await getMessages();
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title: m(msg`Could not sign in to ${{ provider: props.displayName }}`),
-        description: actionErrorMessage(error),
+        description: actionErrorMessage(error, m),
       }),
     );
     return undefined;
@@ -349,6 +350,7 @@ function InstallRuntimeButton(props: {
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const gt = useGT();
+  const m = useMessages();
 
   const run = async () => {
     // A second click opens details, including before React renders the pending state.
@@ -370,7 +372,7 @@ function InstallRuntimeButton(props: {
           stackedThreadToast({
             type: "error",
             title: m(msg`Could not install ${{ provider: props.displayName }}`),
-            description: actionErrorMessage(error),
+            description: actionErrorMessage(error, m),
           }),
         );
       }

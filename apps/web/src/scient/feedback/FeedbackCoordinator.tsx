@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { LightbulbIcon } from "lucide-react";
 import { useEffect } from "react";
 
@@ -8,7 +8,7 @@ import {
   type CommandPaletteActionItem,
 } from "../../components/CommandPalette.logic";
 import { toastManager } from "../../components/ui/toast";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { registerMenuAction } from "../../shortcuts/dispatcher";
 import { FeedbackDialogHost, feedbackAvailable } from "./FeedbackDialog";
 import { requestFeedback } from "./feedbackStore";
@@ -23,7 +23,9 @@ const NOTICE_CHECK_MIN_INTERVAL_MS = 60_000;
 /** Shows each "fixed in this version" notice once. */
 function showFixedNotices() {
   void window.desktopBridge?.feedback?.takeFixedNotices().then(
-    (notices) => {
+    async (notices) => {
+      if (notices.length === 0) return;
+      const m = await getMessages();
       for (const notice of notices) {
         toastManager.add({
           type: "success",
@@ -66,7 +68,7 @@ export function FeedbackCoordinator() {
 /** "Send feedback to Scient" in the command palette. */
 export function feedbackPaletteItems(
   threadRef: ScopedThreadRef | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<CommandPaletteActionItem> {
   if (!feedbackAvailable()) return [];
   return [

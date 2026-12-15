@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import type { ThreadIndexRow } from "@scientfactory/scient-cloud/api";
 import { EnvironmentId, ProjectId, ThreadId, type ModelSelection } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
@@ -19,7 +19,6 @@ import { useEnvironmentProviders } from "~/state/environments";
 import { newChatModelSelection } from "../conversationImport/importDestination.logic";
 import type { CloudApi } from "./cloudApi";
 import { readCloudStatus, takeOverCloudThread, turnOnCloudCopy } from "./serverCloud";
-import { m } from "~/i18n/messages";
 
 type Candidate = { readonly projectId: ProjectId; readonly title: string };
 
@@ -35,6 +34,7 @@ const inFlight = new Set<string>();
  * here, `needsCloudCopy` asks for the person's click, and `run(..., true)` turns it on first.
  */
 export function useContinueHere({ api, userId }: { api: CloudApi; userId: string | null }) {
+  const m = useMessages();
   const projects = useProjects();
   const configs = useServerConfigs();
   const providersByEnvironment = useEnvironmentProviders();

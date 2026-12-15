@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, type ScientDocumentPdfPublished } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -54,6 +55,7 @@ describe("document PDF delivery", () => {
       published,
       threadRef: owner,
       navigate: navigate as never,
+      m: mSource,
     });
     expect(notice).toMatchObject({
       type: "success",

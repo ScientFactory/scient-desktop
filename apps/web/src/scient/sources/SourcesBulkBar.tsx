@@ -1,5 +1,4 @@
 import { msg, type Msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { m as resolveMessage } from "~/i18n/messages";
 import {
   SCIENT_SOURCES_BULK_SOURCE_LIMIT,
   scientSourceTagCounts,
@@ -35,6 +34,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { restoreScientSource } from "./client";
@@ -71,7 +71,9 @@ export function announceSourcesMovedToTrash(input: {
   /** On a personal Library: how many of the moved sources other projects also have. */
   readonly alsoElsewhere?: number;
   readonly onRestored: () => Promise<unknown>;
+  readonly m: MessageResolver;
 }) {
+  const resolveMessage = input.m;
   if (input.failed) {
     toastManager.add({
       type: "error",
@@ -99,7 +101,7 @@ export function announceSourcesMovedToTrash(input: {
       msg`${plural({ count: input.sourceIds.length }, { "=1": "Moved 1 source to Trash", other: part`Moved ${{ count: input.sourceIds.length }} sources to Trash` })}`,
     ),
     ...(input.alsoElsewhere
-      ? { description: someAlsoInOtherProjectsLabel(input.alsoElsewhere) }
+      ? { description: someAlsoInOtherProjectsLabel(input.alsoElsewhere, resolveMessage) }
       : {}),
     actionProps: {
       children: resolveMessage(msg({ context: "verb, button that undoes a change" })`Undo`),
@@ -116,7 +118,9 @@ async function restoreAll(input: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly sourceIds: ReadonlyArray<string>;
+  readonly m: MessageResolver;
 }) {
+  const resolveMessage = input.m;
   const settled = await settleInBatches(input.sourceIds, (sourceId) =>
     restoreScientSource(input.environmentId, { root: input.root, sourceId }),
   );
@@ -127,8 +131,8 @@ async function restoreAll(input: {
     const first = failed[0]!;
     const reason =
       first.status === "rejected"
-        ? sourcesErrorMessage(first.reason)
-        : (restoreProblem(first.value) ?? null);
+        ? sourcesErrorMessage(first.reason, resolveMessage)
+        : (restoreProblem(first.value, resolveMessage) ?? null);
     toastManager.add({
       type: "error",
       title: resolveMessage(

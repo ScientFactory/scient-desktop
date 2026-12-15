@@ -1,7 +1,7 @@
 import type { BrowserHistoryPage } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const DATE = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -25,7 +25,7 @@ function dayLabel(time: number, now: number, resolve: MessageResolver) {
 export function pagesByDay(
   pages: ReadonlyArray<BrowserHistoryPage>,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const days: Array<{ label: string; pages: BrowserHistoryPage[] }> = [];
   for (const page of pages) {

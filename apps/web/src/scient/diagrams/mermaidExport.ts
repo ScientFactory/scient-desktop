@@ -1,6 +1,4 @@
-import { msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import type { MermaidTheme } from "./mermaidRuntime";
 import {
@@ -108,32 +106,33 @@ const EXTERNAL_CSS_REFERENCE = /url\(\s*(?!['"]?#)[^)]+\)|@import/iu;
 /**
  * Rasterization must never fetch external images/styles/references from authored Mermaid.
  * Navigation-only anchor hrefs are safe because drawing SVG as an image does not follow them.
+ * The refusal is a `msg()` string: resolve it where it shows.
  */
 export function svgRasterizationRefusal(svgElement: Element): string | null {
   for (const element of [svgElement, ...svgElement.querySelectorAll("*")]) {
     const name = element.localName.toLowerCase();
     if (FETCHING_ELEMENTS.has(name)) {
-      return m(msg("The diagram contains an external image and cannot be exported."));
+      return msg("The diagram contains an external image and cannot be exported.");
     }
     for (const attribute of element.attributes) {
       const attributeName = attribute.localName.toLowerCase();
       const value = attribute.value.trim();
       if (attributeName.startsWith("on")) {
-        return m(msg("The diagram contains active content and cannot be exported."));
+        return msg("The diagram contains active content and cannot be exported.");
       }
       const external = value.length > 0 && !value.startsWith("#");
       if (attributeName === "href" && name !== "a" && external) {
-        return m(msg("The diagram contains an external resource and cannot be exported."));
+        return msg("The diagram contains an external resource and cannot be exported.");
       }
       if (RESOURCE_ATTRIBUTES.has(attributeName) && external) {
-        return m(msg("The diagram contains an external resource and cannot be exported."));
+        return msg("The diagram contains an external resource and cannot be exported.");
       }
       if (EXTERNAL_CSS_REFERENCE.test(value)) {
-        return m(msg("The diagram contains an external resource and cannot be exported."));
+        return msg("The diagram contains an external resource and cannot be exported.");
       }
     }
     if (name === "style" && EXTERNAL_CSS_REFERENCE.test(element.textContent ?? "")) {
-      return m(msg("The diagram contains an external stylesheet and cannot be exported."));
+      return msg("The diagram contains an external stylesheet and cannot be exported.");
     }
   }
   return null;
@@ -143,7 +142,7 @@ export async function mermaidSvgToPngBlob(svg: string, theme: MermaidTheme): Pro
   const prepared = prepareSvgForExport(svg, theme);
   const svgElement = new DOMParser().parseFromString(prepared, "image/svg+xml").documentElement;
   const refusal = svgRasterizationRefusal(svgElement);
-  if (refusal !== null) throw new Error(refusal);
+  if (refusal !== null) throw new Error((await getMessages())(refusal));
   const dimensions = parseSvgDimensions(svgElement);
   // Give the rasterizer an intrinsic viewport, independent of the chat's CSS
   // or the browser's default size for SVGs with width="100%".

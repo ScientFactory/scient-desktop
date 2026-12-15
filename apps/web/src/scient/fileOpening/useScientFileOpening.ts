@@ -6,10 +6,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { openFileInPreview } from "~/browser/openFileInPreview";
-import { m } from "~/i18n/messages";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import { assetEnvironment } from "~/state/assets";
@@ -38,6 +37,7 @@ export function useScientFileOpening(input: {
   });
   // A later open supersedes an earlier one still minting its URL, so it cannot take focus.
   const latestOpen = useRef(0);
+  const m = useMessages();
 
   return (relativePath: string, tabMode?: FileTabMode) => {
     if (!threadRef || !workspaceRoot) return;

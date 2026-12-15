@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { TextSelection } from "prosemirror-state";
 import { createElement, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -26,6 +27,7 @@ describe("Markdown editor paste of direction-marked chat copies", () => {
 
   async function editor(_fixture: _Fixture) {
     const view = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "",
       revision: "r0",
       mode: "write",
@@ -184,6 +186,7 @@ describe("rich Markdown direction presentation", () => {
   function mount(_fixture: _Fixture, source: string) {
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "sha256:before",
       mode: "write",
@@ -360,6 +363,7 @@ describe("font gestures in a real browser", () => {
   /** Mounts an editor on a throwaway host; `using` destroys both when the test ends. */
   function open(source: string) {
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "gesture-fixture",
       mode: "write",

@@ -2,6 +2,7 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { EnvironmentId, type ScientPandocToolStatus } from "@t3tools/contracts";
 import { useLayoutEffect, type ReactNode } from "react";
 
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const readPandocTool = vi.fn();
@@ -46,7 +47,7 @@ const { pandocToolSummary } = await import("./pandocToolModel");
 function WordTab({ _fixture }: { _fixture: _Fixture }) {
   const controller = usePandocTool(EnvironmentId.make("local"));
   useLayoutEffect(() => {
-    _fixture.publishLastSummary(pandocToolSummary(controller.view));
+    _fixture.publishLastSummary(pandocToolSummary(controller.view, mSource));
     _fixture.publishRefreshWordTab(controller.refresh);
   });
   return <PandocSettingsRow controller={controller} />;

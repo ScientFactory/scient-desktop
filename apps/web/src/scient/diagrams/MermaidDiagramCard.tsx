@@ -10,7 +10,8 @@ import {
   RefreshCwIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { Suspense, use, useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -19,7 +20,7 @@ import { AssistantCitationContext } from "~/components/chat/assistantCitationCon
 import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "~/components/chat/MarkdownCodeBlock";
 import { RenderErrorBoundary } from "~/components/RenderErrorBoundary";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
@@ -86,10 +87,12 @@ type DiagramAction =
   | "download-png"
   | null;
 
-function diagramErrorMessage(cause: unknown): string {
+function diagramErrorMessage(cause: unknown, resolve: MessageResolver): string {
+  const translated = errorI18nMessage(cause);
+  if (translated !== undefined) return resolveMarkedText(translated, resolve);
   return cause instanceof Error && cause.message.trim().length > 0
     ? cause.message
-    : m(msg("This Mermaid source could not be rendered."));
+    : resolve(msg("This Mermaid source could not be rendered."));
 }
 
 export function MermaidDiagramCard({
@@ -102,6 +105,7 @@ export function MermaidDiagramCard({
   title,
 }: MermaidDiagramCardProps) {
   const gt = useGT();
+  const messages = useMessages();
   const { ref, isNearViewport } = useNearViewport();
   const composerRef = useComposerHandleContext();
   const citationSource = use(AssistantCitationContext);
@@ -166,8 +170,10 @@ export function MermaidDiagramCard({
         if (renderGenerationRef.current === generation) {
           setDiagramState({
             status: "error",
-            message: diagramErrorMessage(cause),
-            diagnostic: isMermaidRenderError(cause) ? cause.details : diagramErrorMessage(cause),
+            message: diagramErrorMessage(cause, messages),
+            diagnostic: isMermaidRenderError(cause)
+              ? cause.details
+              : diagramErrorMessage(cause, messages),
             source,
             theme,
             retryVersion,
@@ -181,7 +187,7 @@ export function MermaidDiagramCard({
         renderGenerationRef.current += 1;
       }
     };
-  }, [isNearViewport, retryVersion, source, theme]);
+  }, [isNearViewport, messages, retryVersion, source, theme]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copy-message reset timer held in a ref on unmount
   useEffect(

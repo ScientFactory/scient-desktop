@@ -1,9 +1,9 @@
 import type { FileCitation } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   captureMarkdownCitation,
   markdownCitationRevision,
@@ -34,6 +34,9 @@ export function MarkdownCitationActions({
     const root = controller.view?.dom;
     return root?.closest<HTMLElement>(".scient-markdown-document-shell") ?? root ?? null;
   };
+  const m = useMessages();
+  // A language switch does not reveal the citation again.
+  const readMessages = useStableCallback(() => m);
   const viewport = useSyncExternalStore(controller.subscribe, readViewport, () => null);
   const { environmentId, threadId, cwd, path } = source;
   const capture = () =>
@@ -45,8 +48,8 @@ export function MarkdownCitationActions({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the citation in the editor viewport through the imperative controller until dismissed
   useEffect(() => {
     if (!viewport || !reveal || revealId === undefined) return;
-    return revealMarkdownCitation(controller, reveal);
-  }, [controller, viewport, reveal, revealId]);
+    return revealMarkdownCitation(controller, reveal, readMessages());
+  }, [controller, viewport, reveal, revealId, readMessages]);
   if (!onCite) return null;
   return (
     <SelectionCitationToolbar

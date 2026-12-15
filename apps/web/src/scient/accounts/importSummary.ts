@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { countBucket, type AccountBrowserEvents } from "../analytics/accountBrowserAnalytics";
 
@@ -48,7 +48,7 @@ export function importShortfall(summary: ImportSummary): BrowserImportFailureRea
 /** What a partial import says about the protected cookies it left behind. */
 export function protectedNotice(
   count: number | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | undefined {
   if (!count) return undefined;
   const shown = count.toLocaleString();

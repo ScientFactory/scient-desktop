@@ -8,8 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
-
+import type { MessageResolver } from "~/i18n/messages";
 import type { PdfPageLabels } from "../annotations/pdfQuotePageLabels";
 import { quotePageLabels, quoteProse } from "../annotations/quoteFormat";
 import type { LibraryCitationCandidate } from "./libraryCitations";
@@ -62,6 +61,7 @@ export interface CitationNotice {
 export function checkedCitationEntries(
   entries: ReadonlyArray<CitationEntry>,
   keys: ReadonlyArray<ScientSourceCitationKeyResolution> | null,
+  m: MessageResolver,
 ): {
   readonly entries: ReadonlyArray<CitationEntry>;
   readonly notices: ReadonlyArray<CitationNotice>;

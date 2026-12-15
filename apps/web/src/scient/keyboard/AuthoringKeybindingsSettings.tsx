@@ -32,6 +32,7 @@ import {
   authoringCommands,
   getKeyboardPreferences,
   importKeyboardPreferences,
+  KEYBOARD_PREFERENCES_UNREADABLE,
   saveKeyboardPreferences,
   subscribeKeyboardPreferences,
   type KeyboardPreferences,
@@ -478,7 +479,10 @@ export function AuthoringKeybindingsSettings({
       ) : null}
       {snapshot.error || error ? (
         <p role="alert" className="px-3 py-1 text-xs text-destructive sm:px-4">
-          {error || snapshot.error}
+          {error ||
+            (snapshot.error === KEYBOARD_PREFERENCES_UNREADABLE
+              ? messages(KEYBOARD_PREFERENCES_UNREADABLE)
+              : snapshot.error)}
         </p>
       ) : null}
       <div>

@@ -32,7 +32,7 @@ import { addBrowserProfile } from "./addBrowserProfile";
 import { mergeProfiles } from "./accountsView";
 import { ProfilePicture } from "./ProfilePicture";
 import { useAccountCommand, useAccounts } from "./useAccounts";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 // The import wizard is the Accounts page's; the browser only loads it when asked.
 const BrowserImportDialog = lazy(() =>
@@ -40,7 +40,7 @@ const BrowserImportDialog = lazy(() =>
 );
 
 /** Why the tab is in its profile, in the words the switcher shows. */
-function pickReason({ reason }: ProfilePick, url: string, resolve: MessageResolver = m) {
+function pickReason({ reason }: ProfilePick, url: string, resolve: MessageResolver) {
   const site = pageSite(url)?.hostname.replace(/^www\./, "");
   switch (reason) {
     case "site":
@@ -95,7 +95,9 @@ export function ProfileSwitcher({
       .then((profileId) => {
         if (profileId) openIn(profileId);
       })
-      .catch(() => toastManager.add({ type: "error", title: m(msg("Could not add a profile")) }));
+      .catch(() =>
+        toastManager.add({ type: "error", title: messages(msg("Could not add a profile")) }),
+      );
   const holders = siteIdentities(data?.accounts ?? [], url).map((signIn) => signIn.profileId);
   const projectProfileId = projectId ? data?.profileChoices?.projects[projectId] : undefined;
   const pick = data

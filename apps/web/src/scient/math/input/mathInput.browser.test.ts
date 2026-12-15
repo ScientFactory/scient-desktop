@@ -1,4 +1,5 @@
 import { fakeTimers } from "../../../../test/render";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commandEdit, mathCommand } from "./catalog";
 import { mathContext } from "./context";
@@ -109,7 +110,7 @@ describe("shared math commands", () => {
     const latex = fixture("\\begin{document}Hello\\end{document}", "latex");
     latex.set({ selection: { from: 21, to: 21 } });
     expect(latex.controller.matrix("pmatrix", 2, 2)).toBe(false);
-    expect(latex.controller.getSnapshot().notice).toContain("amsmath");
+    expect(mSource(latex.controller.getSnapshot().notice)).toContain("amsmath");
     expect(latex.edits).toHaveLength(0);
   });
   it("has no default key collisions on either platform", () => {

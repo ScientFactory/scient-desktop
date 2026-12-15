@@ -3,14 +3,14 @@ import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/c
 import { keepAwakeMenu, type KeepAwakeMenuId } from "../scient/keepAwake/menu";
 // SCIENT-FORK:END
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 // SCIENT-FORK:START
 import type { SectionMenuId } from "../scient/sections/menu";
 import {
-  COPY_CONVERSATION_MARKDOWN_MENU_ITEM,
   conversationExportMenuItem,
+  copyConversationMarkdownMenuItem,
   type ConversationExportMenuId,
 } from "../scient/conversationExport/menu";
 import type { OpenInNewWindowMenuId } from "../scient/multiWindow/openInNewWindow";
@@ -84,7 +84,7 @@ export function buildDraftActionMenuItems(
     readonly openInNewWindow?: ContextMenuItem<OpenInNewWindowMenuId> | null;
     // SCIENT-FORK:END
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<DraftActionMenuId>> {
   return [
     // SCIENT-FORK:START
@@ -255,7 +255,7 @@ export function buildGroupMenuItems(
     readonly groups: ReadonlyArray<ThreadGroup>;
     readonly disabled?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
   const { grouped, groups } = state;
   const lock = state.disabled ? { disabled: true } : {};
@@ -341,7 +341,7 @@ function copyChildren(
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
     { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
-    COPY_CONVERSATION_MARKDOWN_MENU_ITEM, // SCIENT-FORK: copy the conversation as Markdown.
+    copyConversationMarkdownMenuItem(resolve), // SCIENT-FORK: copy the conversation as Markdown.
     ...(branch
       ? [
           {
@@ -415,7 +415,7 @@ function lockForReadOnly(
  */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.supports.pinning
@@ -584,7 +584,7 @@ export function buildSidebarThreadMenuItems(
 
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const menuItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     // The way back leads a popped-out thread's menu.

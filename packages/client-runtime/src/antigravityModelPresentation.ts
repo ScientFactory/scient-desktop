@@ -1,5 +1,5 @@
 import type { SelectProviderOptionDescriptor, ServerProviderModel } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** A presentation-only control: its values are native model IDs, never model options. */
@@ -66,7 +66,7 @@ export function getAntigravityModelGroups(
 export function getAntigravityReasoningControl(
   groups: ReadonlyArray<AntigravityModelGroup>,
   selectedModel: string | null | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): SelectProviderOptionDescriptor | null {
   const group = groups.find((candidate) =>
     candidate.models.some(({ slug }) => slug === selectedModel),

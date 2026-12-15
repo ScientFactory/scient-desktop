@@ -9,7 +9,7 @@ import {
   composerSubmissionIntentForEnter,
   type ComposerSubmissionIntent,
 } from "../../composer-logic";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface ComposerWorkingPlaceholderInput {
   readonly isRunning: boolean;
@@ -37,7 +37,7 @@ const actionForIntent = (
  */
 export function resolveComposerWorkingPlaceholder(
   input: ComposerWorkingPlaceholderInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   if (!input.isRunning) return null;
   if (input.isMobileViewport) return resolve(msg("Agent is working…"));

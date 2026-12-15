@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import type { AccountSummary, EnvironmentId } from "@t3tools/contracts";
 import { signInReturn, universitiesOf } from "@t3tools/shared/scientPaperLinks";
@@ -8,7 +8,6 @@ import { isIdentityProvider, signedInSite, type CookieMetadata } from "./session
 import { accountsState } from "./accountsState";
 import { profileAccounts } from "./accountsView";
 import { useAccountCommand } from "./useAccounts";
-import { m } from "~/i18n/messages";
 
 /** Returns being recorded now, so two views of one tab record it once. */
 const recording = new Set<string>();
@@ -33,6 +32,7 @@ export function useSignInRecording(input: {
   const seen = useAccountCommand(accountsState.sessionsSeen, input.environmentId);
   const save = useAccountCommand(accountsState.save, input.environmentId);
   const remove = useAccountCommand(accountsState.remove, input.environmentId);
+  const m = useMessages();
   const profiles = useClientSettings((settings) => settings.browserProfiles);
   const newTabProfileId = useClientSettings((settings) => settings.browserDefaultProfileId);
   const incognito =

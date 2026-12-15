@@ -2,7 +2,7 @@ import { EditorView as CodeMirrorView } from "@codemirror/view";
 import type { FileCitation } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { isMarkdownCitationTextRange, resolveMarkdownCitation } from "./markdownCitation";
 import { openScientRichFenceSource } from "./nodes/codeBlockNodeView";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
@@ -11,6 +11,7 @@ import type { ScientMarkdownEditorView } from "./prosemirror/view";
 export function revealMarkdownCitation(
   controller: ScientMarkdownEditorView,
   citation: FileCitation,
+  m: MessageResolver,
 ): () => void {
   const view = controller.view;
   const match = resolveMarkdownCitation(controller.session, citation);

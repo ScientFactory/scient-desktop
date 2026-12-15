@@ -99,6 +99,21 @@ describe("rewind side-effect fences", () => {
     },
   );
 
+  it("does not roll back when the draft changes right after the request", async () => {
+    using fixture = setup();
+    const attempt = rewindToMessage(fixture.input);
+    queueMicrotask(() =>
+      useComposerDraftStore.getState().setPrompt(fixture.input.draftTarget, "Newer draft"),
+    );
+    expect(await attempt).toMatchObject({
+      error: expect.stringContaining("Nothing was rewound"),
+    });
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(fixture.input.draftTarget)?.prompt,
+    ).toBe("Newer draft");
+  });
+
   it("keeps authoring that changes while the rollback receipt settles", async () => {
     using fixture = setup();
     fixture.wait.mockImplementation(async (_thread, _count, _id, revert) => {

@@ -1,12 +1,12 @@
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ProviderInventoryView } from "./providerInventory";
 
 // Kept apart from providerInventory.ts, which the server's tests import without the web's GT runtime.
 export function providerInventoryMessage(
   view: ProviderInventoryView,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (view.phase) {
     case "unknown":

@@ -1,6 +1,7 @@
 import { PDF_TEXT_PROFILE } from "@scientfactory/document-artifacts";
 import { pandocCitationItems } from "@scientfactory/scient-sources";
 import type { ScientPdfAnnotation, ScientSourceCitationKeyResolution } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { PdfPageLabels } from "../annotations/pdfQuotePageLabels";
@@ -258,10 +259,11 @@ describe("checkedCitationEntries", () => {
     entries.map((entry) => entry.candidate.sourceId);
 
   it("leaves out a key the document defines as another work, and opens the Library one", () => {
-    const checked = checkedCitationEntries(entriesOf("@lovelace1843notes; @smith2020"), [
-      key("lovelace1843notes", "library", ["a"]),
-      key("smith2020", "other-work", [], "refs.bib"),
-    ]);
+    const checked = checkedCitationEntries(
+      entriesOf("@lovelace1843notes; @smith2020"),
+      [key("lovelace1843notes", "library", ["a"]), key("smith2020", "other-work", [], "refs.bib")],
+      mSource,
+    );
     expect(ids(checked.entries)).toEqual(["a"]);
     expect(checked.notices).toEqual([
       { title: "In this document, smith2020 is another work (refs.bib), not the Library source." },
@@ -269,17 +271,21 @@ describe("checkedCitationEntries", () => {
   });
 
   it("opens nothing when every key is another work here", () => {
-    const checked = checkedCitationEntries(entriesOf("@smith2020"), [
-      key("smith2020", "other-work", [], "paper/refs.bib"),
-    ]);
+    const checked = checkedCitationEntries(
+      entriesOf("@smith2020"),
+      [key("smith2020", "other-work", [], "paper/refs.bib")],
+      mSource,
+    );
     expect(checked.entries).toEqual([]);
     expect(checked.notices).toHaveLength(1);
   });
 
   it("keeps a key not confirmed to be the Library source, and says so", () => {
-    const checked = checkedCitationEntries(entriesOf("@smith2020, p. 4"), [
-      key("smith2020", "unconfirmed", ["s"], "refs.bib"),
-    ]);
+    const checked = checkedCitationEntries(
+      entriesOf("@smith2020, p. 4"),
+      [key("smith2020", "unconfirmed", ["s"], "refs.bib")],
+      mSource,
+    );
     expect(ids(checked.entries)).toEqual(["s"]);
     expect(checked.notices).toEqual([
       {
@@ -293,14 +299,14 @@ describe("checkedCitationEntries", () => {
     const twin = { ...smith, sourceId: "t" };
     const entries = resolveCitationEntries([smith, twin], pandocCitationItems("@smith2020"));
     expect(ids(entries)).toEqual(["s", "t"]);
-    const checked = checkedCitationEntries(entries, [key("smith2020", "library", ["t"])]);
+    const checked = checkedCitationEntries(entries, [key("smith2020", "library", ["t"])], mSource);
     expect(ids(checked.entries)).toEqual(["t"]);
     expect(checked.notices).toEqual([]);
   });
 
   it("opens as before when the check failed, and says it could not check", () => {
     const entries = entriesOf("@lovelace1843notes; @smith2020");
-    const checked = checkedCitationEntries(entries, null);
+    const checked = checkedCitationEntries(entries, null, mSource);
     expect(checked.entries).toEqual(entries);
     expect(checked.notices).toEqual([
       {

@@ -3,7 +3,7 @@ import { LoaderCircle, X } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "../../components/ui/button";
 import { describeImport, type ImportReceiptInput } from "./importOutcome";
@@ -43,7 +43,7 @@ export interface ImportReceiptActions {
  */
 export function importResultContent(
   input: ImportReceiptInput & ImportReceiptActions,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): SourcesResultContent {
   const receipt = describeImport(input, resolve);
   const notBrought =

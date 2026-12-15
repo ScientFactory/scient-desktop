@@ -50,7 +50,7 @@ import {
   needsManagedRuntimeRecovery,
   providerLifecycleFailureMessage,
 } from "./providerConnectionPresentation";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type PendingAction = "plan" | "start" | "cancel" | null;
 
@@ -179,7 +179,7 @@ function ProviderRuntimeCatalogLine({ runtime }: { readonly runtime: ProviderRun
 function runtimeSourceLabel(
   runtime: ProviderRuntimeSummary,
   driver: ServerProvider["driver"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (driver === "cursor") {
     if (runtime.source === "scient_managed") return resolve(msg("Cursor CLI managed by Scient"));

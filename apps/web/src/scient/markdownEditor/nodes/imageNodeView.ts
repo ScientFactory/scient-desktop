@@ -4,11 +4,10 @@ import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { msg } from "gt-react";
+import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
-import { subscribeI18n } from "~/i18n/runtime";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { observeResize } from "~/lib/observeResize";
 
@@ -78,7 +77,7 @@ function isStandaloneMarkdownImage(
   );
 }
 
-function imageDisplayName(source: string): string {
+function imageDisplayName(source: string, m: MessageResolver): string {
   if (source.startsWith("data:")) return m(msg("Embedded image"));
   if (source.startsWith("blob:")) return m(msg("Image"));
   const name = source.split(/[?#]/u)[0]?.split(/[\\/]/u).at(-1) || m(msg("Image"));
@@ -126,6 +125,7 @@ class ScientImageNodeView implements NodeView {
     node: ProseMirrorNode,
     private readonly view: EditorView,
     private readonly getPos: () => number | undefined,
+    private readonly messages: () => MessageResolver,
     private readonly resolveSource: ScientMarkdownImageSourceResolver | undefined,
     registerExternalPresentation: ScientMarkdownExternalPresentationRegistrar | undefined,
     private readonly options: ScientMarkdownImageNodeViewOptions,
@@ -158,8 +158,16 @@ class ScientImageNodeView implements NodeView {
     this.fileInput.accept = "image/png,image/jpeg,image/gif,image/webp,image/avif";
     this.fileInput.hidden = true;
     this.applyLabels();
-    // The labels live in this DOM, outside React, so a language switch re-applies them.
-    this.stopLabels = subscribeI18n(this.applyLabels);
+    // The labels live in this DOM, outside React, so a change of catalog re-applies them, even
+    // one that keeps the formatting locale (System language). The listener can run before the
+    // owner renders the new resolver, so it loads its own; a later change wins over a slow load.
+    let labelsVersion = 0;
+    this.stopLabels = onLocaleChange(() => {
+      const version = ++labelsVersion;
+      void getMessages().then((m) => {
+        if (!this.destroyed && version === labelsVersion) this.applyLabels(m);
+      });
+    });
     this.fileInput.addEventListener("change", this.handleReplacementFile);
     this.fileInput.addEventListener("cancel", this.handleReplacementCancel);
     this.dom.append(this.image, this.placeholder, this.caption, this.chrome, this.fileInput);
@@ -188,11 +196,11 @@ class ScientImageNodeView implements NodeView {
     this.render();
   }
 
-  private readonly applyLabels = () => {
+  private applyLabels(m: MessageResolver = this.messages()): void {
     this.caption.setAttribute("aria-label", m(msg("Image caption")));
     this.caption.placeholder = m(msg("Add a caption…"));
     this.fileInput.setAttribute("aria-label", m(msg("Replace Markdown image")));
-  };
+  }
 
   update(node: ProseMirrorNode): boolean {
     if (node.type !== this.node.type) return false;
@@ -683,6 +691,7 @@ class ScientImageNodeView implements NodeView {
     const guarded = (run: () => void) => () => {
       if (this.targetPosition(target) !== null) run();
     };
+    const m = this.messages();
     const actions: ScientImageAction[] = [...(this.options.resolveImageActions?.(source) ?? [])];
     const link = this.node.marks.find((mark) => mark.type.name === "link");
     if (link && this.options.onOpenImageLink)
@@ -737,7 +746,7 @@ class ScientImageNodeView implements NodeView {
             return resolved;
           },
           alt: String(this.node.attrs.alt ?? ""),
-          displayName: imageDisplayName(source),
+          displayName: imageDisplayName(source, m),
           loaded: this.loadState === "loaded",
           selected: this.selected,
           authoring: this.editable,
@@ -782,6 +791,7 @@ export function createScientImageNodeView(
   node: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
+  messages: () => MessageResolver,
   resolveSource?: ScientMarkdownImageSourceResolver,
   registerExternalPresentation?: ScientMarkdownExternalPresentationRegistrar,
   options: ScientMarkdownImageNodeViewOptions = {},
@@ -790,6 +800,7 @@ export function createScientImageNodeView(
     node,
     view,
     getPos,
+    messages,
     resolveSource,
     registerExternalPresentation,
     options,

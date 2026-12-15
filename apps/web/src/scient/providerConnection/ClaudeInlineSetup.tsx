@@ -46,7 +46,7 @@ import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
 import { ProviderAuthorizationCodeDisclosure } from "./ProviderAuthorizationCodeForm";
 import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type PendingAction =
   | "install"
@@ -62,7 +62,7 @@ type ClaudeSignInMethod = "claude_subscription" | "claude_console";
 
 function runtimeStage(
   operation: ProviderRuntimeOperation | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (operation?.status) {
     case "preparing":
@@ -467,7 +467,7 @@ export function ClaudeInlineSetup(props: {
       );
     }
     if (updateOffer) {
-      const issue = providerUpdateIssue(props.provider, updateOffer, localError);
+      const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
       return (
         <AssistedSetupFrame>
           <AssistedSetupUpdateStatus

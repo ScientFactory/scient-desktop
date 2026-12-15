@@ -897,26 +897,32 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    // SCIENT-FORK:START — other repositories do not share this checkout's remote refs.
-    const detail = yield* (
+    // SCIENT-FORK:START — other repositories do not share this checkout's remote refs, so an
+    // external pull request reads its detail fresh, then the conversation and diff.
+    const { detail, activity, diff } = yield* (
       cwd === undefined
-        ? pullRequests.detail({ ...ref, allowStale: false })
-        : git.pullRequestDetail({ cwd, reference: ref })
+        ? Effect.gen(function* () {
+            const detail = yield* pullRequests.detail({ ...ref, allowStale: false });
+            const [activity, diff] = yield* Effect.all(
+              [
+                pullRequests.activity(ref, "conversation"),
+                wants("diff")
+                  ? pullRequests
+                      .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
+                      .pipe(Effect.asSome)
+                  : Effect.succeedNone,
+              ],
+              { concurrency: "unbounded" },
+            );
+            return { detail, activity, diff };
+          })
+        : git.pullRequestRead({
+            cwd,
+            reference: ref,
+            diff: wants("diff") ? { cursor: diffCursor } : undefined,
+          })
     ).pipe(Effect.mapError(forgeFailure));
     // SCIENT-FORK:END
-    const [activity, diff] = yield* Effect.all(
-      [
-        pullRequests.activity(ref, "conversation"),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =

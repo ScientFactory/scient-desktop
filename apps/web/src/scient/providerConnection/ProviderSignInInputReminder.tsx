@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import {
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
-import { m } from "~/i18n/messages";
 import { isConnectionTargetOnThisDevice } from "./environmentLocality";
 import { OnboardingSignInContext, onboardingForRequest } from "./onboardingSignIn";
 import { ProviderConnectionDialog } from "./ProviderConnectionDialog";
@@ -40,6 +39,7 @@ export function ProviderSignInInputReminder() {
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const shown = useRef<{ readonly toastId: string; readonly key: string } | null>(null);
   const dismissed = useRef(new Set<string>());
+  const m = useMessages();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors waiting sign-ins into the imperative toast after each render
   useEffect(() => {

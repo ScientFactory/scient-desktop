@@ -1,42 +1,48 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const catalogs = vi.hoisted(() => ({
-  he: { greeting: "שלום" } as Record<string, string> | undefined,
-  fr: undefined as Record<string, string> | undefined,
+// GT's locale store: a switch lands once its catalog loads, and German's load rejects.
+const gt = vi.hoisted(() => ({
+  locale: "en",
+  listeners: new Set<(locale: string) => void>(),
 }));
 
-// A missing catalog stands for a failed load: GT resolves it to an empty catalog. German's load
-// rejects outright.
 vi.mock("gt-react", () => ({
-  getTranslationsSnapshot: async (locale: "he" | "fr" | "de") => {
+  getLocale: () => gt.locale,
+  onLocaleChange: (listener: (locale: string) => void) => {
+    gt.listeners.add(listener);
+    return () => gt.listeners.delete(listener);
+  },
+  setLocale: async (locale: string) => {
     if (locale === "de") throw new Error("catalog unavailable");
-    return { [locale]: catalogs[locale] ?? {} };
+    if (gt.locale === locale) return;
+    gt.locale = locale;
+    for (const listener of gt.listeners) listener(locale);
   },
 }));
 vi.mock("./locales", () => ({
   DEFAULT_LOCALE: "en",
-  resolveWebLocaleSelection: (language: string) => ({
-    catalogLocale: language === "system" ? "en" : language,
-    formattingLocale: undefined,
-  }),
+  resolveWebLocaleSelection: (language: string) => {
+    const catalogLocale = language === "system" ? "en" : language;
+    return { catalogLocale, formattingLocale: `${catalogLocale}-XX` };
+  },
 }));
-vi.mock("./initializeI18n", () => ({ initializeI18n: () => {} }));
-vi.mock("./messages", () => ({ setActiveLocale: () => {} }));
 
 describe("interface direction in the i18n runtime", () => {
   let documentElement: { dir: string };
 
   beforeEach(() => {
     vi.resetModules();
+    gt.locale = "en";
+    gt.listeners.clear();
     documentElement = { dir: "" };
     vi.stubGlobal("window", new EventTarget());
     vi.stubGlobal("navigator", { languages: ["en-US"] });
     vi.stubGlobal("document", { documentElement });
-    vi.stubGlobal("localStorage", { getItem: () => null });
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("sets the document direction with the language, both ways", async () => {
@@ -53,17 +59,16 @@ describe("interface direction in the i18n runtime", () => {
     expect(documentElement.dir).toBe("ltr");
   });
 
-  it.each([
-    { locale: "fr", outcome: "is empty" },
-    { locale: "de", outcome: "rejects" },
-  ])("retains Hebrew and RTL when the $locale catalog load $outcome", async ({ locale }) => {
-    const { getI18nSnapshot, setI18nLanguage, startI18n } = await import("./runtime");
+  it("retains Hebrew, its formatting and RTL when another catalog fails to load", async () => {
+    const { getFormattingLocale, setI18nLanguage, startI18n } = await import("./runtime");
     startI18n();
     await setI18nLanguage("he");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await setI18nLanguage(locale);
+    await setI18nLanguage("de");
 
-    expect(getI18nSnapshot().locale).toBe("he");
+    expect(gt.locale).toBe("he");
+    expect(getFormattingLocale()).toBe("he-XX");
     expect(documentElement.dir).toBe("rtl");
   });
 });

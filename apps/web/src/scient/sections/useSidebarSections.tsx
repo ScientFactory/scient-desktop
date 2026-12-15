@@ -15,11 +15,10 @@ import {
   type ThreadSectionProjectRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import type { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
@@ -141,6 +140,7 @@ export function useSidebarSections(input: {
     routeThreadKey,
     scopeProjectRefs,
   } = input;
+  const m = useMessages();
   const catalogs = useThreadSectionCatalogs();
   const layouts = catalogs.catalogs;
   const { setThreadSection } = useThreadSectionActions();

@@ -370,7 +370,7 @@
     },
     {
       "path": "apps/web/src/components/files/PreviewImageContent.tsx",
-      "anchor": "mediaFailureCopy(\"image\", messages)",
+      "anchor": "mediaFailureCopy(\"image\", m)",
       "purpose": "The shared image preview uses Scient failure copy and chrome while retaining the inherited image rendering and zoom owner. A TIFF draws the plane Scient's TIFF preview decoded and shows its value range and plane stepper."
     },
     {

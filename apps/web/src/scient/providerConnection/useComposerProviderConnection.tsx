@@ -24,7 +24,7 @@ import {
   currentOptimisticProviderValue,
   type OptimisticProviderValue,
 } from "./optimisticProviderValue";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * The composer's view of the selected provider's managed runtime: an update
@@ -166,10 +166,9 @@ export function createComposerProviderUpdateFooter(input: {
     | "setLocalRuntimeUpdate"
   >;
   /** Components pass `useMessages()`. */
-  readonly resolve?: MessageResolver;
+  readonly resolve: MessageResolver;
 }) {
-  const { environmentId, environmentUnavailable } = input;
-  const resolve = input.resolve ?? m;
+  const { environmentId, environmentUnavailable, resolve } = input;
   const {
     preparingRuntimeUpdateInstanceId,
     setPreparingRuntimeUpdateInstanceId,
