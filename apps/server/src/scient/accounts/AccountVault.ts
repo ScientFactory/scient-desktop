@@ -21,6 +21,9 @@ import { ClientActivityLeases, leasesLayer, someoneAtWindow } from "./clientLeas
 const requireKeyring = NodeModule.createRequire(import.meta.url);
 const unavailable = () =>
   new AccountsError({ reason: "unavailable", message: "Scient Accounts store is unavailable." });
+// Keep the public Accounts failure generic. Connectors alone distinguish a
+// damaged record from a temporary failure by this in-process error identity.
+export const invalidVaultRecord = unavailable();
 // Version 2 binds a distinct Keychain item to both this profile and a random generation.
 export const helperAccount = (directory: string, generation: Uint8Array) =>
   NodeCrypto.createHash("sha256").update(directory).update(generation).digest("hex");
@@ -498,16 +501,13 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       // Only a failed record check inside an authenticated session indicates bad data.
       // Opening, reconnecting and checking the vault key can fail independently.
       return yield* useSession((session) =>
-        session.decrypt(name, blob).pipe(
-          Effect.mapError((error) =>
-            session.native && error !== keychainFailures.invalid
-              ? error
-              : new AccountsError({
-                  reason: "invalid-input",
-                  message: "The vault record could not be verified.",
-                }),
+        session
+          .decrypt(name, blob)
+          .pipe(
+            Effect.mapError((error) =>
+              session.native && error !== keychainFailures.invalid ? error : invalidVaultRecord,
+            ),
           ),
-        ),
       );
     }),
   });

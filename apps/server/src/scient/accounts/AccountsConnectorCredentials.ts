@@ -8,7 +8,7 @@ import {
   SecretVersionConflict,
   type ConnectorSecretOwner,
 } from "../extensions/connectors/ConnectorCredentialStore.ts";
-import { AccountVault } from "./AccountVault.ts";
+import { AccountVault, invalidVaultRecord } from "./AccountVault.ts";
 import { ACCOUNTS_AWAIT_PERSON, awaitsPerson } from "./awaitPerson.ts";
 
 const Envelope = Schema.Struct({
@@ -68,7 +68,7 @@ export const layer = Layer.effect(
             .decrypt(ref, stored.value)
             .pipe(
               Effect.mapError((error) =>
-                error.reason === "invalid-input" ? invalidCredential() : unavailable(error),
+                error === invalidVaultRecord ? invalidCredential() : unavailable(error),
               ),
             );
       const envelope = yield* decodeEnvelope(new TextDecoder().decode(Redacted.value(bytes))).pipe(
