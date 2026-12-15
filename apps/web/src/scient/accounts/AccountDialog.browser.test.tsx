@@ -302,7 +302,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await expect
     .element(page.getByRole("alert"))
     .toHaveTextContent("Use your numeric HUJI ID for PIN and code sign-in.");
-  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await page.getByLabelText("HUJI ID", { exact: true }).fill(" 123456789 ");
   await save.click();
   await expect
     .element(page.getByRole("alert"))

@@ -2230,6 +2230,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   another version. It never retries another copy on that refusal. An explicit history restore
   rechecks the saved selection under the write lock against the other accounts shown by
   the editor (`sharedWith`). Incomplete groups and stale selections block the restore.
+  Shared restores require Scient-only destinations. The selected passwords and one Undo
+  receipt commit together. A failed preparation discards staged rows but retains the journal
+  of unused vault names for cleanup. Activity and external copy failures after a committed
+  restore return warnings.
   A new link requires entering the password. Imports do not propagate.
   On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
   `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.

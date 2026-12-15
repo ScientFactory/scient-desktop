@@ -7156,6 +7156,99 @@ it.effect(
 );
 
 it.effect(
+  "a failed shared restore leaves every login on its chosen password, even after reload",
+  () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const { service } = yield* makeHarness({ storage });
+      const origin = "https://idp.example.com";
+      const old = website();
+      const details = {
+        ...old.details,
+        sites: ["example.com", origin],
+        institution: { domain: "example.com", name: "Example", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...old, details });
+      const web = yield* service.save({
+        ...website(),
+        details: { ...old.details, sites: [origin] },
+      });
+      const peer = universityPeer(
+        details,
+        (yield* service.snapshot).accounts.find((r) => r.accountId === web.accountId)!,
+      )!;
+      const chosen = website();
+      yield* service.save({
+        ...chosen,
+        accountId: uni.accountId,
+        details: { ...details, passwordPeers: [peer] },
+      });
+      const version = (yield* service.snapshot).accounts.find((r) => r.accountId === uni.accountId)!
+        .secrets.password!.history![0]!.version;
+      // Only the university held the old value. First fail while the website copy
+      // is being prepared, then fail the final write after staging that value.
+      const receiptsBefore = (yield* service.snapshot).passwordUpdates;
+      storage.failWritesTo("accounts-state");
+      const skipped = yield* service
+        .usePassword(uni.accountId, version, [web.accountId])
+        .pipe(Effect.flip);
+      storage.failWritesTo(undefined);
+      expect(skipped.reason).toBe("conflict");
+      for (const { accountId } of [uni, web]) {
+        expect(
+          secretEquals(
+            (yield* service.resolveSecrets(accountId, ["password"])).password,
+            chosen.secrets.password.value,
+          ),
+        ).toBe(true);
+      }
+      expect((yield* service.snapshot).passwordUpdates).toEqual(receiptsBefore);
+      storage.failWritesTo("accounts-state", "accounts-value-");
+      const result = yield* Effect.result(
+        service.usePassword(uni.accountId, version, [web.accountId]),
+      );
+      storage.failWritesTo(undefined);
+      expect(result._tag).toBe("Failure");
+      const { service: reopened } = yield* makeHarness({ storage });
+      for (const accounts of [service, reopened]) {
+        for (const { accountId } of [uni, web]) {
+          const saved = yield* accounts.resolveSecrets(accountId, ["password"]);
+          expect(secretEquals(saved.password, chosen.secrets.password.value)).toBe(true);
+        }
+      }
+      expect(
+        (yield* reopened.snapshot).recentActivity.some(
+          (e) => e.detail === "Earlier password put back",
+        ),
+      ).toBe(false);
+      expect((yield* reopened.snapshot).passwordUpdates).toEqual(receiptsBefore);
+      const previous = new Set(receiptsBefore?.map((u) => u.undoId));
+      storage.failWritesTo("accounts-activity");
+      const restored = yield* reopened.usePassword(uni.accountId, version, [web.accountId]);
+      storage.failWritesTo(undefined);
+      expect(restored.warnings?.[0]).toContain("Password restored");
+      for (const { accountId } of [uni, web]) {
+        const saved = yield* reopened.resolveSecrets(accountId, ["password"]);
+        expect(secretEquals(saved.password, old.secrets.password.value)).toBe(true);
+      }
+      const { service: again } = yield* makeHarness({ storage });
+      const receipts = (yield* again.snapshot).passwordUpdates!.filter(
+        (u) => !previous.has(u.undoId),
+      );
+      expect(receipts).toHaveLength(1);
+      yield* again.undoPasswordUpdate(receipts[0]!.undoId);
+      for (const { accountId } of [uni, web]) {
+        expect(
+          secretEquals(
+            (yield* again.resolveSecrets(accountId, ["password"])).password,
+            chosen.secrets.password.value,
+          ),
+        ).toBe(true);
+      }
+    }),
+);
+
+it.effect(
   "accepting an offered university correction updates only the shared logins still holding their original password",
   () =>
     Effect.gen(function* () {

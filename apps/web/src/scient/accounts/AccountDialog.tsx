@@ -798,7 +798,11 @@ export function AccountDialog({
     if (!canWrite || !details || busy) return;
     const fieldSecrets = { ...secrets };
     for (const [field, input] of secretInputs.current) {
-      if (input.value) fieldSecrets[field] = { type: "scient", value: input.value };
+      if (input.value)
+        fieldSecrets[field] = {
+          type: "scient",
+          value: field === "hujiId" ? input.value.trim() : input.value,
+        };
     }
     if (details.kind === "website" && details.hujiOtp) {
       const id = fieldSecrets.hujiId;

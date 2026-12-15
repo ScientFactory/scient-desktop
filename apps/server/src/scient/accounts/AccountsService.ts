@@ -888,7 +888,7 @@ export interface AccountsServiceShape {
     accountId: AccountId,
     version: string,
     sharedWith?: readonly AccountId[],
-  ) => Effect.Effect<void, AccountsError>;
+  ) => Effect.Effect<Pick<AccountSaveResult, "warnings">, AccountsError>;
   /**
    * The person removes an earlier password from the login's history (`version`): the only way
    * one leaves it, short of clearing or removing the login. Undo for the hour by `undoId`.

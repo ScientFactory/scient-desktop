@@ -722,7 +722,7 @@ export const makeAccountsRpcHandlers = ({
         accounts.reveal(input.accountId, input.field, input.version),
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
-      observeEmpty(
+      observe(
         WS_METHODS.accountsUsePassword,
         accounts.usePassword(input.accountId, input.version, input.sharedWith),
       ),

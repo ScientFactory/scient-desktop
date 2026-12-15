@@ -1784,16 +1784,23 @@ export const layer = Layer.effect(
       }
       yield* publish(!usageOnly);
     });
-    // One write for hundreds of imported passwords; each commit rebuilt and sent the whole snapshot.
+    // Imports keep completed rows. A shared restore stages only local passwords and
+    // their Undo receipt, so a failed copy must discard the entire selection.
     const batched = Effect.fn("AccountsService.batched")(function* <A, E, R>(
       effect: Effect.Effect<A, E, R>,
+      mode: "bulk" | "shared-restore" = "bulk",
     ) {
       const previousAccounts = state.accounts;
       const current = { dirty: false, written: state, reserved: new Array<string>() };
       batch = current;
       const exit = yield* Effect.exit(effect);
       batch = undefined;
-      if (current.dirty) yield* commit(state, false, previousAccounts);
+      if (mode === "shared-restore" && Exit.isFailure(exit)) {
+        // Preserve any new vault names journaled for the sweep, never partial rows.
+        state = current.written;
+      } else if (current.dirty) {
+        yield* commit(state, false, previousAccounts);
+      }
       return yield* exit;
     });
     const appendActivity = Effect.fn("AccountsService.appendActivity")(function* (
@@ -8980,6 +8987,7 @@ export const layer = Layer.effect(
         sharedWith = [],
       ) {
         const later: SaveLater = {};
+        const warnings: string[] = [];
         yield* locked(
           Effect.gen(function* () {
             const row = findAccount(accountId);
@@ -8992,8 +9000,15 @@ export const layer = Layer.effect(
             const plan = universityPassword(rows, accountId)
               ? passwordWritePlan(rows, accountId)
               : undefined;
+            const shared = plan?.copies.length ? [row.summary, ...plan.copies] : [];
             if (
               plan?.incomplete ||
+              shared.some(
+                ({ accountId: id, secrets }) =>
+                  secrets.password?.source.type !== "scient" ||
+                  secrets.password.copies?.length ||
+                  findAccount(id)?.pendingCopies?.password?.length,
+              ) ||
               (plan?.copies.length ?? 0) !== sharedWith.length ||
               plan?.copies.some((copy) => !sharedWith.includes(copy.accountId))
             )
@@ -9006,59 +9021,79 @@ export const layer = Layer.effect(
             // copies there written with it.
             const value = yield* readValue(chosen.ref);
             const secrets = { password: { type: "scient" as const, value: Redacted.value(value) } };
-            yield* save(
-              {
-                accountId,
-                name: row.summary.name,
-                details: row.summary.details,
-                secrets,
-              },
-              undefined,
-              undefined,
-              later,
-              chosen.ref,
-            );
-            // It keeps when it last worked; what a site said of it before is forgotten.
-            const saved = findAccount(accountId);
-            const secret = saved?.summary.secrets["password"];
-            if (saved && secret && saved.values["password"] === chosen.ref) {
-              const { signIn, ...summary } = saved.summary;
-              yield* commit({
-                ...replaceAccount({
-                  ...saved,
-                  summary: {
-                    ...(signIn?.state === "password-rejected" ? summary : saved.summary),
-                    secrets: {
-                      ...saved.summary.secrets,
-                      password: freshPassword(secret, chosen.provenAt),
-                    },
-                  },
-                }),
-                passwordHistory: withVersions(
+            const restore = Effect.gen(function* () {
+              const before = shared.flatMap((copy) => passwordOf(copy.accountId));
+              yield* save(
+                {
                   accountId,
-                  historyOf(accountId).map((entry) => {
-                    if (entry.ref !== chosen.ref) return entry;
-                    const { refused: _, ...kept } = entry;
-                    return kept;
+                  name: row.summary.name,
+                  details: row.summary.details,
+                  secrets,
+                },
+                undefined,
+                undefined,
+                later,
+                chosen.ref,
+              );
+              // It keeps when it last worked; what a site said of it before is forgotten.
+              const saved = findAccount(accountId);
+              const secret = saved?.summary.secrets["password"];
+              if (saved && secret && saved.values["password"] === chosen.ref) {
+                const { signIn, ...summary } = saved.summary;
+                yield* commit({
+                  ...replaceAccount({
+                    ...saved,
+                    summary: {
+                      ...(signIn?.state === "password-rejected" ? summary : saved.summary),
+                      secrets: {
+                        ...saved.summary.secrets,
+                        password: freshPassword(secret, chosen.provenAt),
+                      },
+                    },
                   }),
-                ),
-              });
-            }
-            cache.delete(accountId);
-            yield* appendActivity({
+                  passwordHistory: withVersions(
+                    accountId,
+                    historyOf(accountId).map((entry) => {
+                      if (entry.ref !== chosen.ref) return entry;
+                      const { refused: _, ...kept } = entry;
+                      return kept;
+                    }),
+                  ),
+                });
+              }
+              cache.delete(accountId);
+              if (shared.length) {
+                const skipped = yield* updateCopies(accountId, secrets);
+                if (skipped.length)
+                  return yield* fail(
+                    "conflict",
+                    "Could not restore every linked password. No passwords were changed.",
+                  );
+                yield* rememberPasswordUpdate(accountId, before);
+              }
+            });
+            if (shared.length) yield* batched(restore, "shared-restore");
+            else yield* restore;
+            // Activity is a separate record. Its failure cannot undo a committed restore
+            // or prevent a pending password-manager write from running.
+            const logged = yield* appendActivity({
               target: { type: "account", accountId },
               action: "credentials",
               decision: "allowed",
               detail: "Earlier password put back",
-            });
-            if (plan?.copies.length) {
-              const warnings = yield* updateCopies(accountId, secrets);
-              if (warnings.length) return yield* fail("conflict", warnings.join(" "));
-            }
+            }).pipe(Effect.result);
+            if (logged._tag === "Failure")
+              warnings.push("Password restored, but Scient couldn't record it in Activity.");
           }),
         );
         // Copies to the Keychain and 1Password are written once the permit is free.
-        if (later.finish) yield* later.finish.pipe(Effect.ignore);
+        if (later.finish) {
+          const result = yield* later.finish.pipe(Effect.result);
+          if (result._tag === "Failure")
+            warnings.push("Password restored in Scient. Check the copy in your password manager.");
+          else warnings.push(...(result.success.warnings ?? []));
+        }
+        return warnings.length ? { warnings } : {};
       }),
       removePasswordVersion: Effect.fn("AccountsService.removePasswordVersion")(
         function* (accountId, version) {

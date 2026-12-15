@@ -559,7 +559,8 @@ Uncheck a login and save to stop sharing.
 If a university or one of its linked logins rejects the password, Scient pauses automatic
 use there and keeps your chosen password. To restore an earlier version, open **Edit**,
 check the list of affected logins and choose **Use this one**. If sharing needs review,
-resolve it in the university entry first.
+resolve it in the university entry first. A shared restore updates all listed passwords together.
+Choose **Undo** to put each one back.
 
 For Hebrew University of Jerusalem, if you enrolled in its authenticator service, edit the
 university entry after your first sign-in. Keep your usual email or username in **Username**.
