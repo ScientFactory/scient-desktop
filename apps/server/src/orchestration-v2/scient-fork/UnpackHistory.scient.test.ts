@@ -67,3 +67,12 @@ it.effect("unpacks verified history and resumes safely after a damaged span refu
     assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
   }).pipe(Effect.provide(layerMemory)),
 );
+
+it.effect("refuses an unknown Scient ledger before making any recovery writes", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO scient_schema_migrations(migration_id,name) SELECT max(migration_id)+1,'unknown' FROM scient_schema_migrations`;
+    assert.isTrue(yield* Effect.isFailure(unpackHistory(Effect.void)));
+    assert.deepEqual(yield* sql`SELECT * FROM scient_storage_progress`, []);
+  }).pipe(Effect.provide(layerMemory)),
+);

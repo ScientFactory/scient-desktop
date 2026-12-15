@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
+import { validateLedger } from "./scientMigrator.ts";
 import { unpackForkSpan } from "./ForkBlocks.ts";
 
 class UnsupportedHistory extends Schema.TaggedError<UnsupportedHistory>()(
@@ -19,8 +20,9 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
   checkSpace: Effect.Effect<void, E, R>,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  yield* validateLedger(sql);
   const [format] = yield* sql`SELECT 1 FROM scient_schema_migrations WHERE migration_id=32
-    AND name='compact-history' AND NOT EXISTS (SELECT 1 FROM scient_schema_migrations WHERE migration_id>32)
+    AND name='compact-history'
     AND EXISTS (SELECT 1 FROM effect_sql_migrations WHERE migration_id=153 AND name='PackedHistory')`;
   if (!format) return yield* new UnsupportedHistory();
   yield* checkSpace;
@@ -60,7 +62,7 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
     Effect.gen(function* () {
       yield* sql`DELETE FROM scient_history_frames WHERE NOT EXISTS(
        SELECT 1 FROM scient_history_bodies b WHERE b.hash=scient_history_frames.hash AND typeof(b.body)='blob')`;
-      yield* sql`DELETE FROM scient_storage_progress WHERE job IN ('turn_items','context_handoffs','summaries','summary-stage','forks')`;
+      yield* sql`DELETE FROM scient_storage_progress WHERE job IN ('turn_items','context_handoffs','summaries','summary-stage','forks','revisit_turn_items','revisit_context_handoffs','rescan')`;
     }),
   );
   yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;

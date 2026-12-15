@@ -140,7 +140,7 @@ export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseI
   },
 ) {
   override get message() {
-    return `Reclaiming needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
+    return `Database maintenance needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
   }
 }
 
@@ -310,6 +310,9 @@ export const unpackDatabaseHistory = Effect.fn("DatabaseMaintenance.unpackDataba
       yield* lockExclusively(databasePath);
       if (!sameDatabase(file, yield* fs.stat(databasePath)))
         return yield* new DatabaseRepairChangedError({ path: databasePath });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA synchronous=FULL`;
+      yield* sql`PRAGMA checkpoint_fullfsync=ON`;
       return yield* unpackHistory(space);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
   },

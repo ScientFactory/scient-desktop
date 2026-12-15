@@ -208,7 +208,9 @@ const reconcileFormerImport17 = Effect.fn("reconcileFormerImport17")(function* (
  * The Migrator's high-water mark hides gaps; reject skipped IDs, mismatched names, and future
  * migrations before running anything against incompatible state.
  */
-const validateLedger = Effect.fn("validateScientLedger")(function* (sql: SqlClient.SqlClient) {
+export const validateLedger = Effect.fn("validateScientLedger")(function* (
+  sql: SqlClient.SqlClient,
+) {
   const rows = yield* sql<LedgerRow>`
     SELECT migration_id, name FROM scient_schema_migrations ORDER BY migration_id
   `;
