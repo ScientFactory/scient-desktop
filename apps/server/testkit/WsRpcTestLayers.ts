@@ -757,6 +757,7 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
     DatabaseStorage.DatabaseStorage,
     DatabaseStorage.DatabaseStorage.of({
       reclaim: unusedEffect,
+      optimizeHistory: unusedMethod,
       status: unusedStream,
       requestReclaim: unusedEffect,
     }),

@@ -628,7 +628,10 @@ const sqliteTempDirectory = Effect.gen(function* () {
   return ".";
 });
 
-const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (directory: string) {
+// SCIENT-FORK: online cleanup checks the same filesystem as offline recovery.
+export const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (
+  directory: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const checkError = (cause: unknown) => new DiskSpaceCheckError({ path: directory, cause });
   const { dev } = yield* fs.stat(directory).pipe(Effect.mapError(checkError));

@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- synchronous digest checks inside node:sqlite callbacks.
 import type * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 import type * as NodeZlib from "node:zlib";

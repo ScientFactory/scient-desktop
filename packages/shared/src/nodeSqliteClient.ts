@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- synchronous digest checks inside node:sqlite callbacks.
 // SCIENT-FORK:START — identical history decoding on reader, writer and fallback connections.
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";

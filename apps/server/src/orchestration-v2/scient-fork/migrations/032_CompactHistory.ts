@@ -45,4 +45,9 @@ export default Effect.gen(function* () {
  UNION ALL
  SELECT s.thread_id,m.position,m.source_thread_id,m.source_item_id,m.item_type,m.message_id,
  m.turn_start,m.user_turn,s.base FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block`;
+
+  yield* sql`CREATE TABLE IF NOT EXISTS scient_import_receipts (
+   thread_id TEXT NOT NULL, revision INTEGER NOT NULL, removed INTEGER NOT NULL,
+   digest BLOB NOT NULL, PRIMARY KEY(thread_id,revision)
+ ) WITHOUT ROWID`;
 });
