@@ -22,8 +22,10 @@ Scient server.
   menu, and Compute's session menu while a session runs. A browser tab's **⋯**
   menu calls it **Open in new Scient window**, to tell it apart from **Open
   separate preview window**, which shows only the page.
-- Drag a side panel tab out of the window and let go outside it. A window
-  opens where you dropped the tab, showing that tab the same way.
+- Drag along the tab bar to reorder tabs. Drag away from the bar until the
+  floating tab appears, then release to move it into a new window. This also
+  works in a maximized window. Drop on another Scient window’s exposed tab bar
+  to move the tab there. Return to the bar to reorder, or press Escape to cancel.
 
 A new window opens slightly offset from the window you were using, or under the
 pointer when you drag a tab out. Move or resize it like any other window. Close
@@ -39,11 +41,10 @@ new window, and Scient after a restart, starts with the filter you chose last.
   window that shows that thread.
 - **Drafts.** A draft you type in one window is saved for the others. If you
   edit the same draft in two windows at once, the one you typed in last wins.
-- **Side panel tabs.** Tabs you open, close or reorder in a conversation's side
-  panel change in every window that shows that conversation. Each window keeps
-  its own view of them: which tab is selected, whether the panel is open, and
-  whether it fills the window. If another window closes the tab you are
-  looking at, the tab next to it takes its place.
+- **Files and tabs.** Windows share saved files. Each window keeps its own
+  tabs, tab order, active view and panel size. You can read a PDF in one
+  window and edit Markdown in the other. Showing the file list or resizing it
+  changes only the window you’re using.
 - **Settings and connections.** Changing a setting in one window applies it in
   the others. A newly added saved environment appears in other windows after
   they reload.
@@ -53,13 +54,20 @@ new window, and Scient after a restart, starts with the filter you chose last.
 
 ## Browser tabs
 
-A browser tab in the side panel shows its page in one window at a time. If you
-open the same thread's browser tab in a second window, that window shows
-**This browser tab is open in another window** with a **Show here** button.
-Choosing **Show here** moves the page to this window. Opening a browser tab in
-a new window, from its menu or by dragging it out, moves the page to the new
-window, and the window you came from shows that message. The page reloads when
-it moves, so scroll position and typed form input are not kept.
+Moving a browser tab keeps its live page, including form input and navigation
+history. The page can reflow when the new window has a different width. If a
+page is already in another window, **Show here** brings it to this one.
+
+## Reopen a closed tab
+
+Press **Cmd+Shift+T** on Mac or **Ctrl+Shift+T** on Windows and Linux. Repeat
+to reopen older tabs. You can also right-click a tab and choose **Reopen
+closed tab**, or pick a specific entry under **Recently closed**.
+
+The tab opens in the window you’re using, even if you closed it in a different
+window. Reopening a closed browser tab loads its address again. Moving a tab
+leaves this history alone. Incognito entries stay in the original window’s
+memory and disappear when you close or reload that window.
 
 ## Close the last window
 
@@ -90,5 +98,5 @@ switch off on macOS, Scient stays in the Dock with no window, as before.
   resized a window.
 - Each window's title in the Window menu is the app name.
 - The Windows taskbar and Linux launcher menus do not offer **New Window**.
-- A window that opens a conversation already open in another window, or
-  reloads, starts with the side panel as the last window to change it left it.
+- Additional windows keep their own tabs across a reload. Only the original
+  window saves its tab layout for the next launch.
