@@ -1,3 +1,5 @@
+import type { AccountDetails, AccountSummary } from "@t3tools/contracts";
+
 /**
  * One saved login, however many rows hold it: rows are grouped for display and for updates, never
  * merged. Only website rows with a password count; universities and session rows are not logins.
@@ -139,4 +141,90 @@ export function loginCopies<Row extends LoginRow>(
 ): Row[] {
   const group = loginGroups(rows).find((rows) => rows.some((row) => row.accountId === accountId));
   return group?.filter((row) => row.accountId !== accountId) ?? [];
+}
+
+type Website = Extract<AccountDetails, { kind: "website" }>;
+type Peer = NonNullable<Website["passwordPeers"]>[number];
+
+export function hujiAccount(details: AccountDetails): boolean {
+  return (
+    details.kind === "website" &&
+    details.institution?.domain.toLowerCase() === "huji.ac.il" &&
+    details.sites.includes("https://idp.cc.huji.ac.il")
+  );
+}
+
+function localPassword(row: AccountSummary) {
+  const password = row.secrets.password;
+  return (
+    password?.source.type === "scient" &&
+    !password.copies?.length &&
+    row.controls.access !== "off" &&
+    row.status === "ready"
+  );
+}
+
+/** A university may share with an explicitly selected single-origin login. Bind approval
+ * to the exact identity and profile, and never cross a tenant or an external store. */
+export function universityPeer(details: AccountDetails, row: AccountSummary): Peer | undefined {
+  const website = row.details;
+  if (
+    details.kind !== "website" ||
+    !details.institution ||
+    !details.username?.trim() ||
+    !isLoginRow(row) ||
+    website.kind !== "website" ||
+    !localPassword(row) ||
+    website.sites.length !== 1
+  )
+    return;
+  const origin = loginSiteKey(website.sites[0]!);
+  const username = loginUserKey(details.username);
+  if (
+    !origin?.startsWith("https://") ||
+    !details.sites.includes(origin) ||
+    username !== loginUserKey(website.username) ||
+    (website.loginUrl && loginSiteKey(website.loginUrl) !== origin)
+  )
+    return;
+  const host = new URL(origin).hostname;
+  const domain = details.institution.domain.toLowerCase();
+  if (host !== domain && !host.endsWith("." + domain)) return;
+  return {
+    accountId: row.accountId,
+    origin,
+    username,
+    tenant: loginTenant(website.loginUrl),
+    profileId: website.profileId ?? "default",
+  };
+}
+
+export function matchesPeer(details: AccountDetails, row: AccountSummary, peer: Peer) {
+  const now = universityPeer(details, row);
+  return (
+    now !== undefined &&
+    peer.accountId === now.accountId &&
+    peer.origin === now.origin &&
+    peer.tenant === now.tenant &&
+    peer.username === now.username &&
+    peer.profileId === now.profileId
+  );
+}
+
+/** Password writes only. This must never join session, authorization, or fallback groups. */
+export function passwordCopies(rows: readonly AccountSummary[], id: string) {
+  const ordinary = loginCopies(rows, id);
+  const copies = new Set(ordinary);
+  for (const university of rows) {
+    const d = university.details;
+    if (d.kind !== "website" || !d.passwordPeers?.length || !localPassword(university)) continue;
+    const peers = rows.filter((row) =>
+      d.passwordPeers!.some(
+        (peer) => peer.accountId === row.accountId && matchesPeer(d, row, peer),
+      ),
+    );
+    if (university.accountId !== id && !peers.some((row) => row.accountId === id)) continue;
+    for (const copy of [university, ...peers]) if (copy.accountId !== id) copies.add(copy);
+  }
+  return [...copies];
 }

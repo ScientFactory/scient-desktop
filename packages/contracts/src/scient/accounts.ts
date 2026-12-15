@@ -259,6 +259,20 @@ const WebsiteFields = {
   profileId: Schema.optional(BrowserProfileId),
   /** The university this sign-in belongs to. */
   institution: Schema.optional(Institution),
+  /** Explicit password sharing. Only the selected website rows, never their sessions. */
+  passwordPeers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        accountId: AccountId,
+        origin: HttpsUrl,
+        tenant: Schema.String.check(Schema.isMaxLength(2048)),
+        username: Schema.String.check(Schema.isMaxLength(256)),
+        profileId: Schema.String,
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
+  /** HUJI's authenticator form takes a PIN and a fresh code together. */
+  hujiOtp: Schema.optional(Schema.Literals([30, 60])),
   /** A library's link containing `{url}`, for a university outside the directory. */
   proxyUrl: Schema.optional(HttpsUrl.check(Schema.isIncluding("{url}"))),
   /** Recorded from a browser profile's session rather than typed in, so there is nothing to fill. */
@@ -1357,6 +1371,17 @@ export type AccountSignInAttempt = typeof AccountSignInAttempt.Type;
 
 /** How the person's last sign-in to a row ended, kept for the server's life. No values. */
 export const AccountSignInEnd = Schema.Struct({
+  passwordUpdate: Schema.optional(
+    Schema.Literals([
+      "offered",
+      "linked",
+      "ambiguous",
+      "unchanged",
+      "failed",
+      "multiple",
+      "partial",
+    ]),
+  ),
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "needs-you", "cancelled", "failed", "timed-out"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
@@ -1900,7 +1925,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 7;
+export const ACCOUNTS_PROTOCOL = 8;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1928,6 +1953,8 @@ export const ACCOUNTS_PROTOCOL_5 = 5;
 export const ACCOUNTS_PROTOCOL_6 = 6;
 /** 7 adds the simple secret editor. Earlier clients see a single command-line variable. */
 export const ACCOUNTS_PROTOCOL_7 = 7;
+/** University password sharing and HUJI authenticator credentials. */
+export const ACCOUNTS_PROTOCOL_8 = 8;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,

@@ -288,8 +288,10 @@ export const accountAgentOperations = {
             "denied",
             "This account is hidden. The user can make it readable in Settings → Accounts & secrets.",
           );
-        // Backup codes are used only on the person's tap, never handed to an agent.
-        const fields = Object.keys(account.secrets).filter((field) => field !== "recovery");
+        // Recovery codes and the dedicated HUJI pair stay in the sign-in flow.
+        const fields = Object.keys(account.secrets).filter(
+          (field) => !["recovery", "hujiPin", "hujiKey"].includes(field),
+        );
         const values = yield* accounts.resolveSecrets(accountId, fields);
         if (fields.some((field) => values[field] === undefined))
           return yield* fail("unavailable", "An account value is unavailable.");

@@ -35,6 +35,8 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
+import { detectionScriptFor } from "./detection.ts";
+import { TOTP } from "otpauth";
 
 const profileId = BrowserProfileId.make("default");
 const scope = {
@@ -756,4 +758,74 @@ it.live(
       expect(passed).toMatchObject({ url: null, title: null, tabs: [{ url: null }] });
       yield* Effect.promise(() => home.page.close());
     }),
+);
+
+it.live("HUJI combines the private PIN with a fresh code only on the chosen sign-in form", () =>
+  Effect.gen(function* () {
+    const page = yield* Effect.promise(() => browser.newPage());
+    const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+    const origin = "https://idp.cc.huji.ac.il";
+    const fixture = `<form method="post"><input id="hujicc-username"><input type="password" id="hujicc-password-input"><button>Sign in</button></form>
+  <form method="post"><input id="hujicc-otp-username"><input type="password" id="hujicc-otp-password"><button>Sign in</button></form>
+  <script>document.addEventListener("submit",e=>{e.preventDefault();document.title=document.getElementById("hujicc-otp-password").value;document.body.innerHTML="<button>Sign out</button>"})</script>`;
+    yield* Effect.promise(async () => {
+      await page.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: fixture }),
+      );
+      for (const url of [
+        "https://other.example/simplesaml/module.php/hujicc/login",
+        origin + "/other",
+      ]) {
+        await page.goto(url);
+        expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
+      }
+      await page.goto(origin + "/simplesaml/module.php/hujicc/login");
+      expect(await page.evaluate(detectionScriptFor("mail"))).toMatchObject({ hujiForm: true });
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => form.setAttribute("action", "https://other.example"));
+      expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => form.removeAttribute("action"));
+    });
+    const { broker } = tabBroker(page, cdp);
+    const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
+    const key = new TOTP({ period: 60 });
+    const before = key.generate();
+    const result = yield* signIn(
+      scope,
+      {
+        ...account,
+        details: {
+          kind: "website",
+          sites: ["huji.ac.il", origin],
+          username: "123456789",
+          hujiOtp: 60,
+          institution: { name: "Example", domain: "huji.ac.il", entityId: origin + "/entity" },
+        },
+      },
+      { hujiPin: Redacted.make("test-prefix"), hujiKey: Redacted.make(key.toString()) },
+      "tab-fixture",
+      { userRun: true, personTab: true },
+    ).pipe(
+      Effect.provideService(AccountsService, fake.service),
+      Effect.provideService(PreviewAutomationBroker, broker),
+      Effect.provideService(AgentInvocationContext, {
+        ...scope,
+        environmentId: EnvironmentId.make("env-fixture"),
+        providerSessionId: "session-fixture",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview", "accounts"] as const),
+        issuedAt: 0,
+      }),
+    );
+    const sent = yield* Effect.promise(() => page.title());
+    yield* Effect.promise(() => page.close());
+    expect([before, key.generate()].some((code) => sent === "test-prefix" + code)).toBe(true);
+    expect(result.outcome).toBe("signed-in");
+    expect(result).not.toHaveProperty("savedPasswordUsed");
+  }),
 );

@@ -193,7 +193,7 @@ import {
   withoutRemovedLogins,
   withRemovedLogins,
 } from "./removedAccounts.ts";
-import { parseTotp } from "./signIn/totp.ts";
+import { parseTotp, hujiAuthenticator } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import {
   attemptKeys,
@@ -214,7 +214,9 @@ import {
   isLogin,
   isLoginRow,
   loginCandidates,
-  loginCopies,
+  passwordCopies,
+  matchesPeer,
+  hujiAccount,
   loginKeysOf,
   loginSiteKey,
   loginUserKey,
@@ -823,7 +825,7 @@ export const layer = Layer.effect(
     };
     /** A login's other copies, each with its password ref and which login it is, as now. */
     const copyRefsOf = (accountId: AccountId) =>
-      loginCopies(
+      passwordCopies(
         state.accounts.map((account) => account.summary),
         accountId,
       ).map((copy) => {
@@ -2614,8 +2616,88 @@ export const layer = Layer.effect(
               (tokenInput.type !== "scient" || tokenInput.saveTo?.length))))
       )
         return yield* fail("invalid-input", "Speech accounts use only the Scient sealed vault.");
-      const permitted =
-        input.details.kind === "cli-login"
+      const details = input.details;
+      const oldWebsite = oldDetails?.kind === "website" ? oldDetails : undefined;
+      const peers = details.kind === "website" ? details.passwordPeers : undefined;
+      if (peers?.length) {
+        const change = input.secrets.password;
+        // A disappeared or disabled destination must not prevent fixing the primary password.
+        for (const peer of peers) {
+          const alreadySelected = oldWebsite?.passwordPeers?.some(
+            (old) =>
+              old.accountId === peer.accountId &&
+              old.origin === peer.origin &&
+              old.username === peer.username &&
+              old.profileId === peer.profileId &&
+              old.tenant === peer.tenant,
+          );
+          if (alreadySelected) continue;
+          const other = findAccount(peer.accountId);
+          if (
+            !existing ||
+            !other ||
+            !matchesPeer(details, other.summary, peer) ||
+            state.accounts.some(
+              ({ summary }) =>
+                summary.accountId !== input.accountId &&
+                summary.details.kind === "website" &&
+                summary.details.passwordPeers?.some((p) => p.accountId === peer.accountId),
+            )
+          )
+            return yield* fail(
+              "conflict",
+              "Review the website logins before sharing this password.",
+            );
+          if (change?.type !== "scient")
+            return yield* fail(
+              "invalid-input",
+              "Enter the university password to start sharing it.",
+            );
+        }
+        if (
+          (change &&
+            (change.type !== "scient" ||
+              change.saveTo?.some((store) => store.type !== "scient"))) ||
+          existing?.summary.secrets.password?.copies?.length ||
+          existing?.pendingCopies?.password?.length
+        )
+          return yield* fail(
+            "invalid-input",
+            "Use a password saved only in Scient or turn off sharing.",
+          );
+      }
+      const period = details.kind === "website" ? details.hujiOtp : undefined;
+      if (period !== undefined) {
+        if (details.kind !== "website" || !hujiAccount(details) || !details.username?.trim())
+          return yield* fail(
+            "invalid-input",
+            "Choose the HUJI sign-in and enter your email or ID.",
+          );
+        for (const key of ["hujiPin", "hujiKey"]) {
+          const change = input.secrets[key];
+          if (
+            change
+              ? change.type !== "scient" || !change.value.trim() || change.saveTo !== undefined
+              : !existing?.values[key]
+          )
+            return yield* fail(
+              "invalid-input",
+              "Enter the HUJI PIN and authenticator key in Scient.",
+            );
+        }
+        const key = input.secrets.hujiKey;
+        const value =
+          key?.type === "scient"
+            ? key.value
+            : Redacted.value(yield* readValue(existing!.values.hujiKey!));
+        yield* Effect.try({
+          try: () => hujiAuthenticator(value, period),
+          catch: () => fail("invalid-input", "Check the HUJI authenticator key and code interval."),
+        });
+      }
+      const permitted = period
+        ? [...ACCOUNT_SECRET_FIELDS.website, "hujiPin", "hujiKey"]
+        : input.details.kind === "cli-login"
           ? input.details.variables
               .filter((variable) => variable.secret)
               .map((variable) => variable.name)
@@ -3113,7 +3195,16 @@ export const layer = Layer.effect(
       const warnings: string[] = [];
       if (change?.type !== "scient") return warnings;
       const rows = state.accounts.map((account) => account.summary);
-      for (const copy of loginCopies(rows, accountId)) {
+      const targets = passwordCopies(rows, accountId);
+      const owner = findAccount(accountId)?.summary.details;
+      if (
+        owner?.kind === "website" &&
+        owner.passwordPeers?.some((p) => !targets.some((t) => t.accountId === p.accountId))
+      )
+        warnings.push(
+          "A website login changed or is unavailable. Review sharing in the university login.",
+        );
+      for (const copy of targets) {
         const stored = findAccount(copy.accountId);
         if (eligible && (!stored || !eligible(stored))) {
           warnings.push(`Kept the password of ${copy.name}: it changed since.`);
@@ -3177,7 +3268,7 @@ export const layer = Layer.effect(
         (account) =>
           (account.summary.accountId === accountId ? namedAs(account, username) : account).summary,
       );
-      return [accountId, ...loginCopies(rows, accountId).map((copy) => copy.accountId)].flatMap(
+      return [accountId, ...passwordCopies(rows, accountId).map((copy) => copy.accountId)].flatMap(
         (id) =>
           passwordOf(id, id === accountId ? username : undefined).filter(
             (entry) => entry.beforeRef !== undefined,
@@ -4337,7 +4428,7 @@ export const layer = Layer.effect(
       // Its copies as they are now, after the save, which may have made new ones: the same
       // Undo gives each its own earlier password back.
       const others = passwordChange
-        ? loginCopies(
+        ? passwordCopies(
             state.accounts.map((account) => account.summary),
             saved.accountId,
           ).flatMap((copy) => passwordOf(copy.accountId))
@@ -7457,10 +7548,9 @@ export const layer = Layer.effect(
               true,
             );
             // A university correction belongs to this membership alone.
-            if (!university || linked === undefined)
-              yield* updateCopies(accountId, {
-                password: { type: "scient", value: Redacted.value(typed.password) },
-              });
+            const warnings = yield* updateCopies(accountId, {
+              password: { type: "scient", value: Redacted.value(typed.password) },
+            });
             // The person is told, with Undo, as when they signed in themselves.
             yield* rememberPasswordUpdate(accountId, before);
             // The sign-in it came from stands. The password is not verified: nothing showed it was
@@ -7489,7 +7579,7 @@ export const layer = Layer.effect(
               decision: "allowed",
               keptTyped: "kept",
             });
-            return "kept" as const;
+            return warnings.length ? ("partial" as const) : ("kept" as const);
           }),
         ).pipe(
           // Its copies to the Keychain or 1Password, once the permit is free.

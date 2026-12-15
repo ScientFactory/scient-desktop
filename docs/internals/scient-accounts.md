@@ -2219,6 +2219,16 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   nor the handoff may refill the rejected value. A corrected sign-in can prove a session without
   proving the saved password. A confirmed directory sign-in with one correction, the same
   username and an already known sign-in origin updates the local membership with Undo.
+  Protocol 8 reports the disposition of a manual university correction through the person's
+  sign-in end. The password receipt with Undo still announces a successful change. Ambiguous,
+  failed, linked, pending and partial updates have separate notices.
+  A directory membership can select website rows for password writes (`passwordPeers`).
+  `passwordCopies` checks the pinned email or username, profile, origin and local storage on
+  each write. It leaves login groups, browser sessions, fallback and permissions alone.
+  A new link requires entering the password. Imports do not propagate.
+  On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiPin` and
+  `hujiKey` stay in Scient. Only the selected HUJI form receives the combined code.
+  This path skips password capture and proof, even after a handoff.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues

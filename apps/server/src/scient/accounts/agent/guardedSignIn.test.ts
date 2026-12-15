@@ -1710,7 +1710,8 @@ it.effect(
     Effect.gen(function* () {
       const rows = connected("password");
       const visit = universityVisit(rows, "https://www.nature.com/", "idp", "correct");
-      expect((yield* visit.run).outcome).toBe("signed-in");
+      // No correction reached the desktop capture. The session and the password have separate outcomes.
+      expect(yield* visit.run).toMatchObject({ outcome: "signed-in", passwordUpdate: "ambiguous" });
       expect(visit.seen.opened[0]).toBe(false);
       expect(visit.seen.reveals).toEqual(["tab-person"]);
       expect(visit.seen).toMatchObject({ sends: 1, corrected: true, trusted: false });

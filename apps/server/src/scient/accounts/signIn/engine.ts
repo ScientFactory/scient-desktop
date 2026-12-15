@@ -38,14 +38,15 @@ import {
 import {
   SignInDetection,
   SignInStop,
-  signInDetectionScript,
+  detectionScriptFor,
   signInStopScript,
   tickRememberScript,
 } from "./detection.ts";
 import { keepPrivateUntil } from "./keepPrivate.ts";
 import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
-import { accountOtp, parseTotp } from "./totp.ts";
+import { hujiAccount } from "@t3tools/shared/scientLoginIdentity";
+import { accountOtp, parseTotp, hujiAuthenticator } from "./totp.ts";
 import {
   signInReturn,
   universityDetails,
@@ -273,6 +274,23 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     });
   const details = account.details;
   const university = universityDetails(details);
+  const period = details.hujiOtp;
+  const signInDetectionScript = detectionScriptFor(
+    period ? (details.username?.includes("@") ? "mail" : "id") : undefined,
+  );
+  let hujiSecrets = secrets;
+  const canCombine = (page: SignInDetection) =>
+    period !== undefined &&
+    hujiAccount(details) &&
+    page.hujiForm === true &&
+    page.origin === "https://idp.cc.huji.ac.il" &&
+    page.url?.startsWith("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/") === true &&
+    !!page.password &&
+    !!page.username &&
+    !!page.submit &&
+    !page.otp &&
+    !!hujiSecrets.hujiPin &&
+    !!hujiSecrets.hujiKey;
   const scope = yield* AgentInvocationContext;
   if (!scope.capabilities.has("preview"))
     return yield* new AccountsError({
@@ -364,10 +382,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const target = opened.tabId;
   if (options.onTab)
     yield* options.onTab(target, opened.tabs?.find((tab) => tab.tabId === target)?.profileId);
-  let password = secrets.password === undefined ? undefined : Redacted.value(secrets.password);
-  let totp = secrets.totp === undefined ? undefined : Redacted.value(secrets.totp);
+  let password =
+    period || secrets.password === undefined ? undefined : Redacted.value(secrets.password);
+  let totp = period || secrets.totp === undefined ? undefined : Redacted.value(secrets.totp);
   const offersSaved =
-    options.saved !== undefined && password === undefined && account.secrets.password !== undefined;
+    options.saved !== undefined &&
+    password === undefined &&
+    (period
+      ? !secrets.hujiPin && !!account.secrets.hujiPin
+      : account.secrets.password !== undefined);
   let codeStep: "none" | "sent" | "ambiguous" | "told" = "none";
   /** Tells `onCodeStep` once, after the decision that first saw the step. */
   const tellCodeStep = Effect.suspend(() => {
@@ -464,7 +487,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     if (university && signInReturn(page.url ?? page.origin)) return { type: "signed-in" } as const;
     const decision = decideSignIn(page, details.sites, {
       username: details.username !== undefined,
-      password: password !== undefined,
+      password: period ? canCombine(page) : password !== undefined,
       otp: keyFits,
       ...(details.username === undefined ? {} : { accountName: details.username }),
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
@@ -472,7 +495,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     // Hands off: nothing goes in or out, the username included, until the person acts here.
     if (
       decision.type === "fill" &&
-      ((options.handsOff === true && !savedByPerson) || (correcting && !asksOnlyCode(decision)))
+      ((period && decision.fields.length > 0 && !canCombine(page)) ||
+        (options.handsOff === true && !savedByPerson) ||
+        (correcting && !asksOnlyCode(decision)))
     )
       return {
         type: "needs-user" as const,
@@ -1153,6 +1178,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const saved = yield* options.saved;
               savedByPerson = true;
               if (bound.box !== "") chosenBox = bound.box;
+              if (period) {
+                hujiSecrets = saved;
+                if (saved.hujiPin && saved.hujiKey) return "continue" as const;
+              }
               password = saved.password === undefined ? undefined : Redacted.value(saved.password);
               totp = saved.totp === undefined ? undefined : Redacted.value(saved.totp);
               if (password !== undefined) return "continue" as const;
@@ -1378,12 +1407,24 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         const halted = field.field === "username" ? undefined : yield* stopNow;
         if (halted !== undefined)
           return { outcome: "needs-user" as const, message: halted, tabId: target };
+        const fillTime = period ? yield* Clock.currentTimeMillis : timestamp;
+        if (period && field.field === "password" && !canCombine(page))
+          return {
+            outcome: "needs-user" as const,
+            message: "Finish signing in on the HUJI page.",
+            tabId: target,
+          };
         const text = yield* Effect.try({
           try: () =>
             field.field === "username"
               ? details.username!
               : field.field === "password"
-                ? password!
+                ? period
+                  ? Redacted.value(hujiSecrets.hujiPin!) +
+                    hujiAuthenticator(Redacted.value(hujiSecrets.hujiKey!), period).generate({
+                      timestamp: fillTime,
+                    })
+                  : password!
                 : accountOtp(totp!, timestamp),
           catch: () =>
             new AccountsError({
@@ -1447,8 +1488,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         otpPeriod,
         ...(action.fields.some(({ field }) => field === "otp") ? { saved: true as const } : {}),
       });
-      if (password && action.fields.some(({ field }) => field === "password"))
-        options.onTyped?.(page.origin, password);
+      if (filledPassword && action.fields.some(({ field }) => field === "password"))
+        options.onTyped?.(page.origin, filledPassword.expected);
       submittedAt = yield* Clock.currentTimeMillis;
       if (action.fields.length > 0) requestedAt = submittedAt;
       const late = options.beforeType
@@ -1639,6 +1680,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     Effect.map((result) => ({
       ...result,
       ...(result.outcome === "signed-in" &&
+      !period &&
       !correcting &&
       !options.personSubmitted?.() &&
       submissions.some(({ fields }) => fields.includes("password"))

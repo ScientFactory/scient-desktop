@@ -250,3 +250,63 @@ it("keeps a university password finding in the editor beside the password", asyn
     .element(page.getByRole("button", { name: "Fix", exact: true }))
     .not.toBeInTheDocument();
 });
+
+it("enables HUJI only on supporting servers and shares just the chosen website password", async () => {
+  const details = {
+    kind: "website" as const,
+    username: "reader@example.org",
+    sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+    institution: {
+      name: "Example",
+      domain: "huji.ac.il",
+      entityId: "https://idp.cc.huji.ac.il/fixture",
+    },
+  };
+  const account: AccountSummary = {
+    accountId: AccountId.make("acc_synthetic01"),
+    name: "Example library",
+    details,
+    secrets: { password: { source: { type: "scient" } } },
+    controls: defaultAccountControls("website"),
+    status: "ready",
+    createdAt: "2026-10-26T00:00:00.000Z",
+    updatedAt: "2026-10-26T00:00:00.000Z",
+  };
+  const other: AccountSummary = {
+    ...account,
+    accountId: AccountId.make("acc_synthetic02"),
+    details: { kind: "website", username: details.username, sites: ["idp.cc.huji.ac.il"] },
+  };
+  const dialog = (accountsProtocol: number) => (
+    <AccountDialog
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ ...emptySnapshot, accountsProtocol, accounts: [account, other] }}
+      account={account}
+      canWrite
+      onClose={() => undefined}
+    />
+  );
+  await using screen = await render(dialog(7));
+  const method = page.getByLabelText("University sign-in method");
+  await expect.element(method).not.toBeInTheDocument();
+  await screen.rerender(dialog(8));
+  await method.selectOptions("60");
+  await page.getByRole("checkbox", { name: /Share password/ }).click();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Enter your HUJI PIN and authenticator key.");
+  await page.getByLabelText("HUJI PIN", { exact: true }).fill("synthetic-pin");
+  await page.getByLabelText("HUJI authenticator setup key").fill("synthetic-key");
+  await page.getByLabelText("Password", { exact: true }).fill("synthetic-password");
+  await save.click();
+  expect(browser.saved.at(-1)).toMatchObject({
+    details: { hujiOtp: 60, passwordPeers: [{ accountId: other.accountId }] },
+    secrets: {
+      password: { value: "synthetic-password" },
+      hujiPin: { value: "synthetic-pin" },
+      hujiKey: { value: "synthetic-key" },
+    },
+  });
+});

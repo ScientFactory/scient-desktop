@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 export const SignInDetection = Schema.Struct({
   origin: Schema.String,
+  hujiForm: Schema.optional(Schema.Literal(true)),
   /** The whole address, where the path tells a finished sign-in from its start. */
   url: Schema.optional(Schema.String),
   username: Schema.NullOr(Schema.String),
@@ -153,7 +154,7 @@ const NOTICE_SELECTOR = [
   "#error",
 ].join(", ");
 
-export const signInDetectionScript = String.raw`(() => {
+export const detectionScriptFor = (huji?: "mail" | "id") => String.raw`(() => {
   const login = ${loginFieldsKitSource};
   const visible = login.visible;
   // Text as it is matched: compatibility forms folded (NFKC), every kind of space a plain one.
@@ -162,9 +163,18 @@ export const signInDetectionScript = String.raw`(() => {
   const path = ${elementPathSource};
   // Sign-up and change-password pages ask for a password too; a saved one must not go there.
   const fields = login.collect(Array.from(document.querySelectorAll("input")), { refuseNewPasswordPage: true });
-  const password = fields.inputs[fields.password];
-  const otp = fields.inputs[fields.otp];
-  const username = fields.inputs[fields.username];
+  const hujiMode = ${JSON.stringify(huji ?? null)};
+  const hujiPage = hujiMode && location.origin==="https://idp.cc.huji.ac.il" && location.pathname.startsWith("/simplesaml/module.php/hujicc/");
+  const hujiUser=hujiPage && document.getElementById(hujiMode==="id"?"hujicc-otp-username":"hujicc-username");
+  const hujiPass=hujiPage && document.getElementById(hujiMode==="id"?"hujicc-otp-password":"hujicc-password-input");
+  const hujiPair = hujiUser instanceof HTMLInputElement && hujiPass instanceof HTMLInputElement &&
+    hujiPass.type==="password" && hujiPass.autocomplete!=="new-password" &&
+    [hujiUser,hujiPass].every(el=>visible(el)&&!el.disabled&&!el.readOnly) &&
+    hujiUser.form && hujiUser.form===hujiPass.form && hujiUser.form.method==="post" &&
+    new URL(hujiUser.form.action).origin===location.origin;
+  const password = hujiPair ? hujiPass : fields.inputs[fields.password];
+  const otp = hujiPair ? undefined : fields.inputs[fields.otp];
+  const username = hujiPair ? hujiUser : fields.inputs[fields.username];
   const form = (password ?? otp ?? username)?.form;
   // Every control that can submit the code's own form: the plain box needs a real form and exactly
   // one, which is then the one Scient presses, so it can't press, or excuse, the wrong one.
@@ -568,6 +578,8 @@ export const signInDetectionScript = String.raw`(() => {
     ...(otpTouched ? { otpTouched: true } : {}),
     ...(otpBox ? { otpBox, otpField, otpContainer } : {}),
     ...(submitInstance ? { submitInstance } : {}),
+    ...(hujiPair && submit && submit.form===form && !submit.hasAttribute("formaction") &&
+      !submit.hasAttribute("formmethod") ? {hujiForm:true} : {}),
     origin: location.origin,
     url: location.href,
     username: path(username), password: path(password), otp: path(otp), submit: path(submit),
@@ -576,6 +588,8 @@ export const signInDetectionScript = String.raw`(() => {
     signedIn: !username && !password && !otp && Array.from(document.querySelectorAll("a, button")).some(element => visible(element) && /^(sign out|log out|logout)$/i.test(element.textContent?.trim() ?? "")),
   };
 })()`;
+
+export const signInDetectionScript = detectionScriptFor();
 
 /** Ticks a detected checkbox with the page's own click, so its form sees the change. */
 export const tickRememberScript = (selector: string) =>
