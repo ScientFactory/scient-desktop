@@ -203,9 +203,10 @@ export async function rewindToMessage(input: {
   | { readonly error: string; readonly prompt?: never }
   | { readonly error: null; readonly prompt: string }
 > {
+  // SCIENT-FORK: the baseline is the draft when the rewind was asked for, before any await.
+  const draftAtStart = useComposerDraftStore.getState().getComposerDraft(input.draftTarget);
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
-  const draftAtStart = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   const assertCurrent = (rewound = false) => {
     if (
       !input.isCurrentRoute() ||

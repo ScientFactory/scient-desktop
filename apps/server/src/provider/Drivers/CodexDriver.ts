@@ -66,6 +66,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeCodexConnectionActions } from "../../scient/providerLifecycle/CodexConnectionActions.ts";
 import {
+  codexStandInMaintenanceResolver,
   isStandInForManagedCodex,
   makeCodexManagedRuntimeResolution,
 } from "../../scient/providerLifecycle/CodexManagedRuntimeActions.ts";
@@ -334,9 +335,10 @@ export const CodexDriver: ScientProviderDriver<
       homePath: homeLayout.effectiveHomePath ?? "",
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
-    // SCIENT-FORK: Scient-managed Codex runtimes are updated by Scient, not by the native updater.
+    // SCIENT-FORK:START — Scient-managed Codex runtimes are updated by Scient, not by the native
+    // updater. PATH Codex standing in for the private copy still names its launcher.
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
-      (managedRuntime.usesManagedPath || isStandInForManagedCodex(managedRuntime.summary)
+      (managedRuntime.usesManagedPath
         ? Effect.succeed(
             makeManualOnlyProviderMaintenanceCapabilities({
               provider: DRIVER_KIND,
@@ -344,7 +346,9 @@ export const CodexDriver: ScientProviderDriver<
             }),
           )
         : resolveProviderMaintenanceCapabilitiesEffect(
-            makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
+            isStandInForManagedCodex(managedRuntime.summary)
+              ? codexStandInMaintenanceResolver
+              : makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
             {
               binaryPath: effectiveConfig.binaryPath,
               env: processEnv,
@@ -357,6 +361,7 @@ export const CodexDriver: ScientProviderDriver<
         Effect.provideService(Path.Path, pathService),
       ),
     );
+    // SCIENT-FORK:END
     const resolveMaintenance: typeof resolveInstallation = (options) =>
       resolveInstallation(options).pipe(
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),

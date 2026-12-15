@@ -6,9 +6,10 @@ import type {
   EnvironmentId,
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { getMessages, isMsg, type Msg } from "gt-react";
+import { getMessages } from "gt-react";
 
 import type {
+  TranslatableMessage,
   WorkspaceFileSessionProblem,
   WorkspaceFileSessionRegistry,
 } from "~/components/files/workspaceFileSessionRegistry";
@@ -119,12 +120,17 @@ export async function flushFolderEditors(
     const fail = (
       target: MarkdownPersistenceTarget,
       reason: EditorFlushFailureReason,
-      message?: string | Msg,
+      message?: string | TranslatableMessage,
     ) => {
       const path = nameOf(target);
       if (failures.has(path)) return;
-      // A reported message is plain text; only a `msg()` message is the reader's to translate.
-      const text = message === undefined ? MESSAGES[reason] : isMsg(message) ? m(message) : message;
+      // A reported message is plain text; only Scient's own message is the reader's to translate.
+      const text =
+        message === undefined
+          ? MESSAGES[reason]
+          : typeof message === "string"
+            ? message
+            : m(message.translate);
       failures.set(path, { path, reason, message: text.slice(0, MAX_MESSAGE) });
     };
 
@@ -206,7 +212,7 @@ function documentIsSettled(snapshot: ReturnType<MarkdownPersistenceLease["getSna
 
 function problemFailure(
   problem: WorkspaceFileSessionProblem,
-): [EditorFlushFailureReason, string | Msg | undefined] {
+): [EditorFlushFailureReason, string | TranslatableMessage | undefined] {
   return problem.kind === "conflict" ? ["conflict", undefined] : ["save-failed", problem.message];
 }
 
@@ -217,12 +223,12 @@ function unsavedNow(
 ): ReadonlyArray<{
   readonly target: MarkdownPersistenceTarget;
   readonly reason: EditorFlushFailureReason;
-  readonly message?: string | Msg;
+  readonly message?: string | TranslatableMessage;
 }> {
   const found: Array<{
     target: MarkdownPersistenceTarget;
     reason: EditorFlushFailureReason;
-    message?: string | Msg;
+    message?: string | TranslatableMessage;
   }> = [];
   for (const target of editors.compositions.composingWhere(select))
     found.push({ target, reason: "composing" });

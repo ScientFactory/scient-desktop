@@ -478,7 +478,7 @@ it.effect("snoozes a thread indefinitely when an agent gives no wake time", () =
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
-      .callTool({ name: "t3_thread_organize", arguments: { action: "snooze" } })
+      .callTool({ name: "scient_thread_organize", arguments: { action: "snooze" } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),

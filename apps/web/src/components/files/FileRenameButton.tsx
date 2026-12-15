@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { FilePenLine } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
@@ -55,7 +55,7 @@ type CurrentReview =
       readonly contents?: never;
     });
 
-function renameFailureMessage(cause: unknown, resolve: MessageResolver = mSource): string {
+function renameFailureMessage(cause: unknown, resolve: MessageResolver): string {
   const failure = failureCode(cause);
   return failure === "path_exists"
     ? resolve(msg("A file already exists at that path."))
@@ -208,7 +208,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
         setMetadataReady(true);
       },
       (cause: unknown) => {
-        if (metadataOwner.current === owner) setError(renameFailureMessage(cause));
+        if (metadataOwner.current === owner) setError(renameFailureMessage(cause, messages));
       },
     );
   });
@@ -455,7 +455,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
               else setError(renameFailureMessage(outcome.cause, messages));
             }
           } catch (cause) {
-            if (metadataOwner.current === owner) setError(renameFailureMessage(cause));
+            if (metadataOwner.current === owner) setError(renameFailureMessage(cause, messages));
           }
         },
         () => {
@@ -593,7 +593,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
             setAttention({ kind, cause, destination: destinationRelativePath });
             return;
           }
-          setError(renameFailureMessage(cause));
+          setError(renameFailureMessage(cause, messages));
         } catch (cause) {
           await journal.rejectRename(intent, cause);
           props.onMutationFailure?.(cause, mutationId);

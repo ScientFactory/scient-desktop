@@ -4,11 +4,10 @@ import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { getMessages, msg } from "gt-react";
+import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { I18nProvider } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
-import { subscribeI18n } from "~/i18n/runtime";
 
 import { observeResize } from "~/lib/observeResize";
 
@@ -159,11 +158,14 @@ class ScientImageNodeView implements NodeView {
     this.fileInput.accept = "image/png,image/jpeg,image/gif,image/webp,image/avif";
     this.fileInput.hidden = true;
     this.applyLabels();
-    // The labels live in this DOM, outside React, so a language switch re-applies them.
-    // The listener can run before the owner renders the new resolver, so it loads its own.
-    this.stopLabels = subscribeI18n(() => {
+    // The labels live in this DOM, outside React, so a change of catalog re-applies them, even
+    // one that keeps the formatting locale (System language). The listener can run before the
+    // owner renders the new resolver, so it loads its own; a later change wins over a slow load.
+    let labelsVersion = 0;
+    this.stopLabels = onLocaleChange(() => {
+      const version = ++labelsVersion;
       void getMessages().then((m) => {
-        if (!this.destroyed) this.applyLabels(m);
+        if (!this.destroyed && version === labelsVersion) this.applyLabels(m);
       });
     });
     this.fileInput.addEventListener("change", this.handleReplacementFile);

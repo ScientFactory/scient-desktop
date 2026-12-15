@@ -83,7 +83,7 @@ export function openCitation(request: CitationOpenRequest): boolean {
     const [first] = checked.entries;
     if (!first) return;
     const entry =
-      checked.entries.length === 1 ? first : await chooseEntry(checked.entries, request.at);
+      checked.entries.length === 1 ? first : await chooseEntry(checked.entries, request.at, open);
     if (entry && open === latestOpen) await openEntry(request, entry, open);
   });
   return true;
@@ -106,10 +106,12 @@ async function checkEntries(request: CitationOpenRequest, entries: ReadonlyArray
 async function chooseEntry(
   entries: ReadonlyArray<CitationEntry>,
   at: CitationOpenRequest["at"],
+  open: number,
 ): Promise<CitationEntry | null> {
   const api = readLocalApi();
   if (!api) return null;
   const m = await getMessages();
+  if (open !== latestOpen) return null;
   const items: ContextMenuItem[] = [
     { id: "choose", label: m(msg("Open which source?")), header: true },
     ...entries.map((entry, index) => {
@@ -184,6 +186,7 @@ async function openEntry(
   const { environmentId, root, threadRef } = request;
   const { sourceId } = entry.candidate;
   const m = await getMessages();
+  if (open !== latestOpen) return;
   const showDetails = (notice: CitationNotice | null) => {
     openLibrarySource({ threadRef, root, sourceId });
     if (notice) toastManager.add({ type: "info", ...notice });

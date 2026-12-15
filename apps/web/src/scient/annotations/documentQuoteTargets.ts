@@ -96,10 +96,7 @@ export async function quoteInDocument(
     return;
   }
   // Copy within the click's task; the catalog loads only for the toast.
-  const copied = await navigator.clipboard.writeText(markdownQuote(quote).markdown).then(
-    () => true,
-    () => false,
-  );
+  const copied = await copyText(markdownQuote(quote).markdown);
   const m = await getMessages();
   if (copied) {
     toastManager.add({
@@ -109,5 +106,17 @@ export async function quoteInDocument(
     });
   } else {
     toastManager.add({ type: "error", title: m(msg("Couldn't copy the quote")) });
+  }
+}
+
+/** Starts the copy synchronously; false when it fails, or without a clipboard (insecure context). */
+function copyText(text: string): Promise<boolean> {
+  try {
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
   }
 }

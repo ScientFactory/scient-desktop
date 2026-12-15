@@ -208,8 +208,9 @@ function refreshNotice() {
       let undone = 0;
       await Promise.all(
         current.map(async ({ undo, failureTitle }) => {
-          const m = await getMessages();
-          const reportFailure = (error: unknown) => {
+          // Start the undo in the keypress's turn; only a failure needs the messages.
+          const reportFailure = async (error: unknown) => {
+            const m = await getMessages();
             toastManager.add(
               stackedThreadToast({
                 type: "error",
@@ -222,10 +223,10 @@ function refreshNotice() {
             const result = await undo();
             if (result._tag === "Success") undone++;
             else if (!isAtomCommandInterrupted(result)) {
-              reportFailure(squashAtomCommandFailure(result));
+              await reportFailure(squashAtomCommandFailure(result));
             }
           } catch (error) {
-            reportFailure(error);
+            await reportFailure(error);
           }
         }),
       );

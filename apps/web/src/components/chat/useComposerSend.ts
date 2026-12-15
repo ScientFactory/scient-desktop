@@ -1245,7 +1245,7 @@ export function useComposerSend(input: ComposerSendInput) {
           if (feedbackAttempt._tag === "Failure") {
             setThreadError(
               activeThread.id,
-              chatActionErrorMessage(squashAtomCommandFailure(feedbackAttempt)),
+              chatActionErrorMessage(squashAtomCommandFailure(feedbackAttempt), m),
             );
           }
 
@@ -1730,7 +1730,7 @@ export function useComposerSend(input: ComposerSendInput) {
             if (!sendQueuesBehindSetup) resetLocalDispatch();
             setThreadError(
               threadIdForSend,
-              chatActionErrorMessage(squashAtomCommandFailure(submissionIdentityResult)),
+              chatActionErrorMessage(squashAtomCommandFailure(submissionIdentityResult), m),
             );
             return;
           }
@@ -2161,7 +2161,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 try {
                   acknowledgeQueueSubmission(submissionTargetKey, submissionId);
                 } catch (cause) {
-                  setThreadError(threadIdForSend, chatActionErrorMessage(cause));
+                  setThreadError(threadIdForSend, chatActionErrorMessage(cause, m));
                 }
               }
               setOptimisticUserMessages((existing) =>
@@ -2292,7 +2292,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }
           setThreadError(
             threadIdForSend,
-            chatActionErrorMessage(squashAtomCommandFailure(sendAttempt)),
+            chatActionErrorMessage(squashAtomCommandFailure(sendAttempt), m),
           );
           if (!sendQueuesBehindSetup) resetLocalDispatch();
         }
@@ -2304,7 +2304,7 @@ export function useComposerSend(input: ComposerSendInput) {
         // SCIENT-FORK:END
       } catch (error) {
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          setThreadError(activeThread.id, chatActionErrorMessage(error));
+          setThreadError(activeThread.id, chatActionErrorMessage(error, m));
         }
       }
     })().finally(() => {

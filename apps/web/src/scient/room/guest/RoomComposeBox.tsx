@@ -1,5 +1,5 @@
 import { ROOM_MESSAGE_MAX_LENGTH } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 
@@ -17,6 +17,7 @@ export function RoomComposeBox({
   readonly agentSwitch?: ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<ReadonlyArray<{ readonly key: number; readonly file: File }>>(
     [],
@@ -28,7 +29,10 @@ export function RoomComposeBox({
   const inputRef = useRef<HTMLInputElement>(null);
   const addFiles = (added: ReadonlyArray<File>) => {
     const next = [...files, ...added.map((file) => ({ key: nextFile.current++, file }))];
-    const problem = guestFilesProblem(next.map(({ file }) => file));
+    const problem = guestFilesProblem(
+      next.map(({ file }) => file),
+      m,
+    );
     setError(problem);
     if (problem === null) setFiles(next);
   };

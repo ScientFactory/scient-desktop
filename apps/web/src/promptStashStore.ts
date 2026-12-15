@@ -296,7 +296,13 @@ function adoptStoredEntries(): void {
   if (entries !== local) usePromptStashStore.setState({ entries });
 }
 
-stashWindowSync.setBaseline(usePromptStashStore.getState().entries);
+// Memory reflects the stored entries before orphaned pending images were cleared from them;
+// the clearing is this window's own change, so a later adopt must not undo it.
+function setStoredBaseline(): void {
+  stashWindowSync.setBaseline(readStoredEntries() ?? usePromptStashStore.getState().entries);
+}
+
+setStoredBaseline();
 onStorageKey(PROMPT_STASH_STORAGE_KEY, adoptStoredEntries);
 // SCIENT-FORK:END
 
@@ -304,6 +310,6 @@ export function writePromptStashStorageForTest(raw: string): void {
   baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, raw);
   usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] });
   // SCIENT-FORK:START — app windows share the stash; memory now reflects what is stored.
-  stashWindowSync.setBaseline(usePromptStashStore.getState().entries);
+  setStoredBaseline();
   // SCIENT-FORK:END
 }

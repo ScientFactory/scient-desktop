@@ -277,18 +277,21 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
   const { activeDraftThread, activeThread, handleNewThread, routeDraftId, routeThreadRef } =
     useHandleNewThread();
 
-  const environmentOptions = importEnvironmentOptions({
-    environmentIds: configs.keys(),
-    labels: new Map(
-      environments.map((environment) => [environment.environmentId, environment.label]),
-    ),
-    connected: new Set(
-      environments
-        .filter((environment) => environment.connection.phase === "connected")
-        .map((environment) => environment.environmentId),
-    ),
-    primaryEnvironmentId,
-  });
+  const environmentOptions = importEnvironmentOptions(
+    {
+      environmentIds: configs.keys(),
+      labels: new Map(
+        environments.map((environment) => [environment.environmentId, environment.label]),
+      ),
+      connected: new Set(
+        environments
+          .filter((environment) => environment.connection.phase === "connected")
+          .map((environment) => environment.environmentId),
+      ),
+      primaryEnvironmentId,
+    },
+    messages,
+  );
   const environmentLabel = (environmentId: EnvironmentId | null) =>
     environmentOptions.find((option) => option.environmentId === environmentId)?.label ?? null;
   // Projects the file can go to: those of connected environments.

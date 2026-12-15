@@ -1,4 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { getDesktopUpdateButtonTooltip } from "~/components/desktopUpdate.logic";
@@ -32,7 +33,8 @@ export function useRestartProgressNotice(
   state: DesktopUpdateState | null,
   anchorId: string,
 ): RestartProgressNotice {
-  const progress = state?.status === "preparing" ? getDesktopUpdateButtonTooltip(state) : null;
+  const m = useMessages();
+  const progress = state?.status === "preparing" ? getDesktopUpdateButtonTooltip(state, m) : null;
   const preparing = progress !== null;
   const [failure, setFailure] = useState<{ title: string; description: string } | null>(null);
   // A new attempt replaces the reason the last one stopped.

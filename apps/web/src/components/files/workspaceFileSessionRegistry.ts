@@ -98,12 +98,17 @@ export interface WorkspaceFileSessionLease {
 }
 
 /**
- * Why a session could not save: the file changed outside it, or the save failed. A `msg()`
- * message is resolved where it is shown, in the reader's language.
+ * Scient's own `msg()` message, rendered in the reader's language where it is shown. Text a save
+ * reports, such as an OS error, stays a plain string and is shown as it is.
  */
+export interface TranslatableMessage {
+  readonly translate: string | Msg;
+}
+
+/** Why a session could not save: the file changed outside it, or the save failed. */
 export type WorkspaceFileSessionProblem =
   | { readonly kind: "conflict" }
-  | { readonly kind: "save-failed"; readonly message?: string | Msg };
+  | { readonly kind: "save-failed"; readonly message?: string | TranslatableMessage };
 
 export type WorkspaceFileSessionFlushOutcome =
   | { readonly target: MarkdownPersistenceTarget; readonly saved: true }
@@ -361,7 +366,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     const attention = entry.coordinator.publicationAttention;
     if (attention !== null) return { kind: "save-failed", message: attention.message };
     if (entry.coordinator.getRenameIntent() !== null)
-      return { kind: "save-failed", message: msg("A rename of this file has not finished.") };
+      return {
+        kind: "save-failed",
+        message: { translate: msg("A rename of this file has not finished.") },
+      };
     const failure = entry.lastFailure;
     if (failure !== null && "result" in failure) {
       const kind = activeTransport(entry).classifyFailure?.(failure.result.cause);

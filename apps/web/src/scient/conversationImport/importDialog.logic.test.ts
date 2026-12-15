@@ -15,15 +15,18 @@ describe("importEnvironmentOptions", () => {
     const local = EnvironmentId.make("4b1b7c1e-8d1f-4a5e-9b0e-0c9f5f1d2a3b");
     const remote = EnvironmentId.make("9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e");
     expect(
-      importEnvironmentOptions({
-        environmentIds: [remote, local],
-        labels: new Map([
-          [local, "Local"],
-          [remote, "Lab workstation"],
-        ]),
-        connected: new Set([local]),
-        primaryEnvironmentId: local,
-      }),
+      importEnvironmentOptions(
+        {
+          environmentIds: [remote, local],
+          labels: new Map([
+            [local, "Local"],
+            [remote, "Lab workstation"],
+          ]),
+          connected: new Set([local]),
+          primaryEnvironmentId: local,
+        },
+        mSource,
+      ),
     ).toEqual([
       { environmentId: local, label: "This device", connected: true },
       { environmentId: remote, label: "Lab workstation", connected: false },

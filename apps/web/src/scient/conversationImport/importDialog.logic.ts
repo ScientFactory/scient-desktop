@@ -59,20 +59,26 @@ export interface ImportEnvironmentOption {
 }
 
 /** Known environments by name, this device first. */
-export function importEnvironmentOptions(input: {
-  readonly environmentIds: Iterable<EnvironmentId>;
-  readonly labels: ReadonlyMap<EnvironmentId, string>;
-  readonly connected: ReadonlySet<EnvironmentId>;
-  readonly primaryEnvironmentId: EnvironmentId | null;
-}): ReadonlyArray<ImportEnvironmentOption> {
+export function importEnvironmentOptions(
+  input: {
+    readonly environmentIds: Iterable<EnvironmentId>;
+    readonly labels: ReadonlyMap<EnvironmentId, string>;
+    readonly connected: ReadonlySet<EnvironmentId>;
+    readonly primaryEnvironmentId: EnvironmentId | null;
+  },
+  resolve: MessageResolver,
+): ReadonlyArray<ImportEnvironmentOption> {
   return [...input.environmentIds]
     .map((environmentId) => ({
       environmentId,
-      label: resolveEnvironmentOptionLabel({
-        isPrimary: environmentId === input.primaryEnvironmentId,
-        environmentId,
-        runtimeLabel: input.labels.get(environmentId) ?? null,
-      }),
+      label: resolveEnvironmentOptionLabel(
+        {
+          isPrimary: environmentId === input.primaryEnvironmentId,
+          environmentId,
+          runtimeLabel: input.labels.get(environmentId) ?? null,
+        },
+        resolve,
+      ),
       connected: input.connected.has(environmentId),
     }))
     .toSorted(

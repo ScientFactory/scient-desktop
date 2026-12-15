@@ -1,4 +1,4 @@
-import { mSource } from "gt-react";
+import { mSource, setLocale } from "gt-react";
 import { act } from "../../../../test/render";
 
 import { EditorState } from "prosemirror-state";
@@ -164,6 +164,20 @@ describe("Markdown image NodeView", () => {
     expect(view.state.doc.nodeAt(1)?.attrs.title).toBe("Caption");
     await act(() => undo(view.state, view.dispatch));
     expect(view.state.doc.nodeAt(1)?.attrs.title).toBe("תמונה");
+  });
+
+  it("relabels the caption when the catalog changes without a new formatting locale", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    _fixture.cleanup.defer(() => setLocale("en"));
+
+    const { caption } = await fixture(_fixture);
+    expect(caption.placeholder).toBe("Add a caption…");
+    // Under System language the runtime's formatting locale stays the same; only GT's catalog moves.
+    await setLocale("de");
+    await expect.poll(() => caption.placeholder).toBe("Beschriftung hinzufügen…");
+    await setLocale("he");
+    await expect.poll(() => caption.placeholder).toBe("הוספת כיתוב…");
   });
 
   it("does not create an empty caption until actual input and cancels stale authoring actions", async () => {

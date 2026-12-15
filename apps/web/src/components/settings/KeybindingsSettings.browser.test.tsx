@@ -96,7 +96,9 @@ it("finds a command with no shortcut in search and assigns one", async () => {
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
 
-      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
+      // SCIENT-FORK:START — Scient's settings call keybindings "shortcuts".
+      await userEvent.type(screen.getByRole("searchbox", { name: "Search shortcuts" }), "cite");
+      // SCIENT-FORK:END
       await screen
         .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
         .click();
