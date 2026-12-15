@@ -35,6 +35,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -68,6 +69,7 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
   type RpcScopeAuthorization,
@@ -3439,7 +3441,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(
+                    Effect.provide(intakeContext),
+                    Effect.provideService(
+                      CanRememberProjectApproval,
+                      currentSession.scopes.includes(AuthSettingsWriteScope),
+                    ),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>

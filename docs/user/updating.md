@@ -195,6 +195,8 @@ desktop client.
 
 ## Background-service updates
 
+A managed background service downloads its next compatible release in advance. It keeps running until you choose to restart it.
+
 A supported background service prepares the target version before replacing
 the active server. It reports one of these outcomes:
 
@@ -253,6 +255,13 @@ shows as unavailable; Scient does not try the public registry instead. Machines
 without npm check the public npm registry directly.
 
 ## Update providers
+
+Automatic provider updates are off by default. To turn them on for an environment,
+enable update checks and **Automatically update provider CLIs** in
+**Settings → Providers → Advanced**. Scient waits until it has seen the same
+compatible release as the latest for a day. It then installs the update when no
+agent on the machine is working or waiting for approval. If the install fails,
+Scient tries once more a day later.
 
 The sidebar's update circle lists provider updates for every connected
 environment beside its server updates. Servers requiring an exact Scient release

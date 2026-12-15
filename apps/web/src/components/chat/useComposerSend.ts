@@ -1801,7 +1801,9 @@ export function useComposerSend(input: ComposerSendInput) {
           // SCIENT-FORK:START — the draft clears as the message shows, like upstream.
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
-            clearComposerDraftContent(composerDraftTarget);
+            clearComposerDraftContent(composerDraftTarget, {
+              keepSavedUntil: turnAttachmentsPromise,
+            });
             if (isCurrentRouteThread()) {
               promptRef.current = "";
               composerRef.current?.resetCursorState();

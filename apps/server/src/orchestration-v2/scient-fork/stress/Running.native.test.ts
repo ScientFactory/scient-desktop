@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -218,6 +219,7 @@ it.live(
               factory,
               Layer.succeed(ServerConfig, config),
               allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest().pipe(Layer.orDie),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../serverSettings.ts";
 import { migratedDatabase } from "../../testUtils/migratedSqliteTemplate.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -937,6 +938,7 @@ it.live.each(
             factoryLayer,
             Layer.succeed(ServerConfig.ServerConfig, config),
             allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest().pipe(Layer.orDie),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,

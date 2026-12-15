@@ -1,3 +1,4 @@
+import * as ServerSettings from "../../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   RunAttemptId,
@@ -90,6 +91,7 @@ const adapterServices = Layer.mergeAll(
   IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,
+  ServerSettings.layerTest().pipe(Layer.orDie),
   McpProviderSessions.layer,
 );
 
@@ -1403,6 +1405,7 @@ describe("CodexAdapter post-settle continuation (Media)", () => {
       ),
     ),
     IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+    ServerSettings.layerTest().pipe(Layer.orDie),
     McpProviderSessions.layer,
   ).pipe(
     Layer.provideMerge(
@@ -2173,6 +2176,7 @@ describe("CodexAdapter post-settle continuation (Media)", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest().pipe(Layer.orDie),
             McpProviderSessions.layer,
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ThreadCommandExecutor.layer),
           ),

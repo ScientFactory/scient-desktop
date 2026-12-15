@@ -93,6 +93,7 @@ const WINDOWS_SCRIPT_PREFIXES = [
 // Shared workspace modules in the desktop builder's import graph.
 const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/HostProcess.ts",
+  "packages/shared/src/directoryEntries.ts",
   "packages/shared/src/logging.ts",
   "packages/shared/src/observability.ts",
   "packages/shared/src/relayAuth.ts",

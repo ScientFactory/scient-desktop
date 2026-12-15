@@ -2,10 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { getMessages, type M, type Msg, msg } from "gt-react";
 
-import {
-  getDesktopUpdateActionError,
-  shouldToastDesktopUpdateActionResult,
-} from "~/components/desktopUpdate.logic";
+import { getDesktopUpdateActionError } from "~/components/desktopUpdate.logic";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 
 /** Checks for an app update as the sidebar pill does, toasting why a check could not run. */
@@ -54,9 +51,7 @@ export async function downloadLocalUpdate(
   };
   try {
     const result = await bridge.downloadUpdate();
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const actionError = getDesktopUpdateActionError(result);
     if (actionError) await toastError(msg("Could not download update"), () => actionError);
     return result.completed;
   } catch (error) {

@@ -11,16 +11,6 @@
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
-  "2a437b0baca05cc7": [
-    ["version"],
-    " wird heruntergeladen. Scient startet neu, wenn der Download abgeschlossen ist."
-  ],
-  "7b602981faf16d75": [
-    ["version"],
-    " wird heruntergeladen (",
-    ["percent"],
-    " %). Scient startet neu, wenn der Download abgeschlossen ist."
-  ],
   "3805a962e42f625b": ["Installiere ", ["version"], ". Scient startet danach neu."],
   "c53bda742e62e95f": "Releases öffnen",
   "a6971a3309e3a4da": "Die verwaltete Richtlinie deiner Organisation hat den Start von Scient verhindert. Sende die folgenden Details an deine IT-Administration.",
@@ -241,5 +231,7 @@
   ],
   "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
-  "6c3f08d4b41e1e24": "Diese Version von Scient unterstützt den Migrationsverlauf der Datenbank nicht. Verwende den Build, der zuletzt in die Datenbank geschrieben hat, oder installiere ein kompatibles Update."
+  "6c3f08d4b41e1e24": "Diese Version von Scient unterstützt den Migrationsverlauf der Datenbank nicht. Verwende den Build, der zuletzt in die Datenbank geschrieben hat, oder installiere ein kompatibles Update.",
+  "6c20f0e321c37953": [["version"], " wird heruntergeladen."],
+  "c94fd55a1205c79a": [["version"], " wird heruntergeladen (", ["percent"], " %)."]
 }

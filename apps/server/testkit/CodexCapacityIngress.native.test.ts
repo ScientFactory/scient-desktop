@@ -646,7 +646,7 @@ it.live(
                     },
                     revision: "synthetic",
                   })),
-                }),
+                }).pipe(Effect.provide(ServerSettings.layerTest().pipe(Layer.orDie))),
             );
             const registry = makeLayer(adapters);
             const actualDatabase = makeSqlitePersistenceLive(databaseFile).pipe(

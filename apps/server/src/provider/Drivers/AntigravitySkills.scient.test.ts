@@ -25,6 +25,7 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
     prefix: "t3-antigravity-skills-",
   });
   return {
+    expandsHome: true,
     cwd: path.join(temporaryDirectory, "workspace"),
     userHome: path.join(temporaryDirectory, "home"),
     profileDirectory: path.join(temporaryDirectory, "profile"),
@@ -47,6 +48,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills (Scient)", (it) => {
 
       assert.deepEqual(
         yield* discoverAntigravitySkills({
+          expandsHome: true,
           userHome: input.userHome,
           profileDirectory: input.profileDirectory,
         }),
@@ -122,7 +124,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills (Scient)", (it) => {
         "---\nname: use\ndescription: Use gmail.\n---\n",
       );
       const names = () =>
-        discoverAntigravitySkills({ userHome, profileDirectory }).pipe(
+        discoverAntigravitySkills({ userHome, profileDirectory, expandsHome: true }).pipe(
           Effect.map((skills) => skills.map((skill) => skill.name)),
         );
 

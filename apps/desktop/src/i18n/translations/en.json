@@ -7,14 +7,6 @@
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
   "72dea87608e4858d": ["Update to ", ["version"]],
-  "2a437b0baca05cc7": ["Downloading ", ["version"], ". Scient restarts when the download is done."],
-  "7b602981faf16d75": [
-    "Downloading ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). Scient restarts when the download is done."
-  ],
   "3805a962e42f625b": ["Installing ", ["version"], ". Scient restarts when it is done."],
   "c53bda742e62e95f": "Open releases",
   "a6971a3309e3a4da": "Your organization's managed policy stopped Scient from starting. Send the details below to your IT administrator.",
@@ -234,5 +226,7 @@
   ],
   "542df728e6d87def": "Check the releases page for updates.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
-  "6c3f08d4b41e1e24": "This version of Scient does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update."
+  "6c3f08d4b41e1e24": "This version of Scient does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
+  "6c20f0e321c37953": ["Downloading ", ["version"], "."],
+  "c94fd55a1205c79a": ["Downloading ", ["version"], " (", ["percent"], "%)."]
 }

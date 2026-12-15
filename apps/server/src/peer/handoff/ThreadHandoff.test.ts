@@ -1,3 +1,5 @@
+import * as SqlClient from "effect/sql/SqlClient";
+import { selectContextHistory } from "../../orchestration-v2/scient-fork/ContextHistorySource.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -307,6 +309,7 @@ const serveBox = (
     );
     return {
       ...served,
+      sql: Context.get(core, SqlClient.SqlClient),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     };
   });
@@ -761,6 +764,27 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* a.sink.write({
         events: [
           {
+            type: "message.updated",
+            threadId,
+            runId: asked.id,
+            id: EventId.make("event:laptop:answer"),
+            occurredAt: stopped!.updatedAt,
+            payload: {
+              id: MessageId.make("message:laptop:answer"),
+              threadId,
+              runId: asked.id,
+              nodeId: asked.rootNodeId,
+              role: "assistant",
+              text: "LAPTOP_ANSWER: retry race. " + "trace ".repeat(1000),
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: stopped!.updatedAt,
+              updatedAt: stopped!.updatedAt,
+            },
+          },
+          {
             type: "subagent.updated",
             threadId,
             id: EventId.make("event:report:latest"),
@@ -802,6 +826,22 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect(first?.text).toContain("LOG_RESULT");
       expect(first?.text).toContain("SUBAGENT_TASK");
       expect(first?.text).toContain("NEWEST_RESULT");
+      expect(first?.text).toContain("LAPTOP_QUESTION");
+      expect(first?.text).toContain("LAPTOP_ANSWER");
+      // SCIENT-FORK:START — the stored handoff references immutable items. Reopen them
+      // under the summary budget, independently of what the first provider received.
+      const handoff = there.contextHandoffs[0]!;
+      expect(handoff.historySource?.itemCount).toBeGreaterThan(0);
+      const reread = yield* selectContextHistory(b.sql, {
+        handoffs: [handoff],
+        coverage: handoff.summaryText,
+        budget: 32_000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      const summary = reread.messages.map((message) => message.text).join("\n");
+      // SCIENT-FORK:END
+      expect(summary).toContain("LAPTOP_QUESTION");
+      expect(summary).toContain("LAPTOP_ANSWER");
       const history = there.messages.map((message) => message.text).join("\n");
       expect(history).toContain("Check log 0 for retries");
       expect(history).toContain("LOG_RESULT 0 found retries");
