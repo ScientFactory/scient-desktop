@@ -620,7 +620,7 @@ const paperGet = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Save a PDF by DOI/link (look up titles first) via open or university access, preferring published. Returns project path or reason. Adds to the Library by default when permitted. For citations pass the libraryId managing the document's references.bib. Batch: scient_papers_queue.",
+      "Save a PDF by DOI/link (look up titles first) via open or university access, preferring published. Returns a path or status. If queued, keep working and check scient_papers_status later. Files in the Library by default when permitted. For citations pass the libraryId managing the document's references.bib. Batch: scient_papers_queue.",
     parameters: Schema.Struct({
       doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
       url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
@@ -665,7 +665,7 @@ const paperQueue = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Queue any number of papers, each by DOI or link, and keep working. Scient saves PDFs in papers/ and adds them to the Library by default when permitted. Downloads continue in the background, one at a time per publisher. If a sign-in is needed Scient asks the user once and every paper waiting continues. Read results with scient_papers_status.",
+      "Queue any number of papers, each by DOI or link, and keep working. Scient saves PDFs in papers/ and adds them to the Library by default when permitted. Use saved results from scient_papers_status as they arrive. Leave pending downloads and sign-ins to Scient.",
     parameters: Schema.Struct({
       papers: Schema.Array(
         Schema.Struct({
@@ -687,7 +687,7 @@ const paperStatus = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Check status of queued papers: counts and each paper's state, path and reason. needs-you waits for the user (already asked); no-access means unreachable, so report it rather than treating the paper as read. Filter with state; page with nextOffset.",
+      "Check status of queued papers: counts and each paper's state, path and reason. Use state=saved now. Continue other work while waiting or needs-you. Do not resubmit or repeat prompts. Report unread papers. Page with nextOffset.",
     parameters: Schema.Struct({
       state: Schema.optional(PaperItemState),
       offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),

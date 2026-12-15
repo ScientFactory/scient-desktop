@@ -145,7 +145,7 @@ interface Queue {
   readonly root: string;
   threadId: ThreadId | undefined;
   items: Map<string, PaperItem>;
-  running: boolean;
+  readonly running: Set<string>;
   readonly signals: Map<string, Set<string>>;
   readonly watching: Set<PreviewTabId>;
   /** Counts the user's actions, so an attempt that began before one doesn't undo it. */
@@ -159,7 +159,6 @@ interface Queue {
   readonly files: Map<string, SavedFile>;
   readonly recovery: Map<string, Recovery>;
   readonly runs: Map<string, ReadonlyArray<PaperRunRef>>;
-  browserDown: boolean;
   readonly browserFailures: Map<string, number>;
   /** One write of queue.json at a time. */
   readonly writes: Semaphore.Semaphore;
@@ -474,7 +473,7 @@ const load = Effect.fn("Papers.queue.load")(function* (root: string, requester: 
     root,
     threadId: stored?.threadId,
     items: new Map((stored?.items ?? []).map((item) => [item.itemId, item])),
-    running: false,
+    running: new Set(),
     signals: new Map(),
     watching: new Set(),
     acted: 0,
@@ -484,7 +483,6 @@ const load = Effect.fn("Papers.queue.load")(function* (root: string, requester: 
     files: new Map(Object.entries(stored?.files ?? {})),
     recovery: new Map(Object.entries(stored?.recovery ?? {})),
     runs: new Map(Object.entries(stored?.runs ?? {})),
-    browserDown: false,
     browserFailures: new Map(),
     writes: Semaphore.makeUnsafe(1),
   };
@@ -885,7 +883,7 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
   const failures = (queue.browserFailures.get(item.itemId) ?? 0) + 1;
   if ("broken" in fetched && failures < MOST_BROWSER_FAILURES) {
     queue.browserFailures.set(item.itemId, failures);
-    queue.browserDown = true;
+    yield* Effect.sleep(BROWSER_RETRY_GAP);
     return;
   }
   // Another request may have asked meanwhile to file this paper.
@@ -1059,6 +1057,7 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     (queue.acted !== acted || signals.has("claimed") || signals.has(needKey(result.needed)))
   ) {
     releaseHolds([result.needed]);
+    if (result.needed.kind === "sign-in") queue.recovery.set(itemId, { signInStarted: true });
     queue.items.set(itemId, {
       ...known,
       state: "waiting",
@@ -1088,42 +1087,31 @@ const needKey = (need: Need) =>
         : undefined,
   ]);
 
-/** Runs until nothing is waiting: publishers side by side, each one at a reader's pace. */
-const work = Effect.fn("Papers.queue.work")(function* (queue: Queue) {
+/** Each paper owns its retries. A slow route or a browser outage must not stall later arrivals. */
+const work = Effect.fn("Papers.queue.work")(function* (queue: Queue, itemId: string) {
   while (true) {
-    if (queue.browserDown) {
-      queue.browserDown = false;
-      yield* Effect.sleep(BROWSER_RETRY_GAP);
-    }
-    const waiting = [...queue.items.values()].filter((item) => item.state === "waiting");
-    if (waiting.length > 0) {
-      yield* Effect.forEach(waiting, (item) => runItem(queue, item), {
-        concurrency: "unbounded",
-        discard: true,
-      });
-      continue;
-    }
-    break;
+    const item = queue.items.get(itemId);
+    if (item?.state !== "waiting") return;
+    yield* runItem(queue, item);
   }
-  queue.running = false;
 });
 
 const ensureRunning = Effect.fn("Papers.queue.run")(function* (queue: Queue) {
-  if (queue.running) return;
-  queue.running = true;
-  yield* work(queue).pipe(
-    Effect.provideService(
-      AgentInvocationContext,
-      userRunInvocation(PAPERS_THREAD, queue.requester.environmentId),
-    ),
-    Effect.ensuring(
-      Effect.sync(() => {
-        queue.running = false;
-      }),
-    ),
-    Effect.forkDetach,
-  );
-});
+  const invocation = userRunInvocation(PAPERS_THREAD, queue.requester.environmentId);
+  for (const { itemId, state } of queue.items.values()) {
+    if (state !== "waiting" || queue.running.has(itemId)) continue;
+    queue.running.add(itemId);
+    yield* work(queue, itemId).pipe(
+      Effect.provideService(AgentInvocationContext, invocation),
+      Effect.ensuring(
+        Effect.sync(() => {
+          queue.running.delete(itemId);
+        }),
+      ),
+      Effect.forkDetach,
+    );
+  }
+}, Effect.uninterruptible);
 
 const sameAsked = (a: PaperAsked, b: PaperAsked) =>
   a.libraryId === b.libraryId &&
@@ -1268,6 +1256,8 @@ const release = Effect.fn("Papers.queue.release")(function* (
     if (item.state !== "needs-you" || !item.needed || !keys.has(needKey(item.needed))) continue;
     const { message: _, needed, ...rest } = item;
     releaseHolds([needed]);
+    // The person has just signed in. Verify their session without another submission.
+    if (needed.kind === "sign-in") queue.recovery.set(item.itemId, { signInStarted: true });
     const publisher = needed.kind === "check" || needed.kind === "terms";
     const { tabId: _old, ...route } = needed;
     queue.items.set(item.itemId, {
@@ -1279,8 +1269,7 @@ const release = Effect.fn("Papers.queue.release")(function* (
   }
   if (!changed) {
     // Papers a restart stopped mid-attempt go on too, each still as whoever asked for it.
-    if (!queue.running && [...queue.items.values()].some((item) => item.state === "waiting"))
-      yield* ensureRunning(queue);
+    yield* ensureRunning(queue);
     return;
   }
   yield* announce(queue);
@@ -1502,7 +1491,7 @@ export const papersForRun = Effect.fn("Papers.queue.forRun")(function* (run: Pap
   return papers;
 });
 
-export const paperQueueRunning = (root: string) => queues.get(root)?.running === true;
+export const paperQueueRunning = (root: string) => (queues.get(root)?.running.size ?? 0) > 0;
 
 /** A project's papers as they stand. */
 export const listPapers = Effect.fn("Papers.queue.list")(function* (root: string) {
@@ -1521,7 +1510,7 @@ export const resumePapers = Effect.fn("Papers.queue.resume")(function* (
   // Opening Activity on an active or settled list is a read. A restart still restores the queue.
   if (
     known &&
-    (known.running || ![...known.items.values()].some((item) => item.state === "waiting"))
+    (known.running.size > 0 || ![...known.items.values()].some((item) => item.state === "waiting"))
   )
     return activityItems(known);
   const queue = yield* load(root, requester);
@@ -1535,11 +1524,14 @@ export const waitForPaper = Effect.fn("Papers.queue.wait")(function* (
   root: string,
   itemId: string,
   patience: Duration.Input,
+  returnOnSignIn = false,
 ) {
   const settled = Effect.gen(function* () {
     while (true) {
-      const item = queues.get(root)?.items.get(itemId);
+      const queue = queues.get(root);
+      const item = queue?.items.get(itemId);
       if (item === undefined || item.state !== "waiting") return item;
+      if (returnOnSignIn && queue?.recovery.get(itemId)?.signInStarted) return undefined;
       yield* Effect.sleep("1 second");
     }
   });

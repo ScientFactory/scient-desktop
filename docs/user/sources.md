@@ -102,6 +102,11 @@ instead: open it to see whether Scient can get papers through it now. When its
 sign-in has lapsed, it says **Sign in**. The same is in **Settings → Accounts &
 secrets**; see [Accounts](accounts.md).
 
+If a paper needs a sign-in, Scient keeps looking for other papers. You and
+the agent can use each PDF as soon as it arrives. Finish the sign-in once
+for the papers that need it. You can leave the downloads running while you
+work on something else.
+
 If Scient restarts during a download, it checks what was saved and
 continues unfinished requests. It checks your access again. If a sign-in
 was interrupted, it checks whether you got in before asking for help.

@@ -39,8 +39,8 @@ import {
   type PaperRequester,
 } from "./paperQueue.ts";
 
-/** Long enough for a paper at a free publisher; a slower one stays queued and is reported later. */
-const ONE_PAPER_WAIT = "150 seconds";
+/** Return quick saves inline. The queue owns slower downloads, even after the tool returns. */
+const AGENT_WAIT = "5 seconds";
 
 const unavailable = (message: string) => new AccountsError({ reason: "unavailable", message });
 
@@ -182,7 +182,7 @@ export const getPaper = Effect.fn("Papers.get")(function* (input: AgentPaperAske
   if ("missing" in request) return { status: "not-found" as const, message: request.missing };
   const [item] = yield* requestPapers(root, [request.asked], yield* agentRequester());
   if (!item) return yield* unavailable("The paper could not be queued.");
-  const done = yield* waitForPaper(root, item.itemId, ONE_PAPER_WAIT);
+  const done = yield* waitForPaper(root, item.itemId, AGENT_WAIT, true);
   if (done?.state === "saved" && done.path && done.route) {
     const message = request.note ?? done.message;
     return {
@@ -201,7 +201,8 @@ export const getPaper = Effect.fn("Papers.get")(function* (input: AgentPaperAske
   return {
     status: done?.state === "saved" || !done ? ("waiting" as const) : done.state,
     message:
-      done?.message ?? "Still in the queue. Carry on and read scient_papers_status for the result.",
+      done?.message ??
+      "Still queued. Work on saved papers and other tasks now. Check scient_papers_status later without resubmitting.",
   };
 }, Effect.provide(FetchHttpClient.layer));
 
@@ -264,7 +265,7 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
   };
   const [item] = yield* requestPapers(root, [asked], userRequester(environmentId));
   if (!item) return yield* unavailable("The paper could not be queued.");
-  const done = yield* waitForPaper(root, item.itemId, ONE_PAPER_WAIT);
+  const done = yield* waitForPaper(root, item.itemId, "150 seconds");
   if (done?.state === "saved" && done.sourceId === undefined)
     return {
       status: "needs-you" as const,

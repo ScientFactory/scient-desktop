@@ -25,9 +25,14 @@ export interface PaperJobStatus {
   /** Saved, but not filed where it was asked to go. */
   readonly unfiled: number;
   readonly needs: ReadonlyArray<PaperRequest["kind"]>;
+  /** Stable while only unfinished papers change. No paper identifiers leave the server. */
+  readonly savedKey: string;
   /** Changes whenever any of the run's papers changes state: one continuation per key. */
   readonly key: string;
 }
+
+const digest = (facts: ReadonlyArray<string>) =>
+  NodeCrypto.createHash("sha256").update(facts.toSorted().join("\n")).digest("hex").slice(0, 16);
 
 const jobStatusOf = (papers: ReadonlyArray<PaperItem>): PaperJobStatus => {
   const count = (state: PaperItem["state"]) => papers.filter((item) => item.state === state).length;
@@ -40,9 +45,9 @@ const jobStatusOf = (papers: ReadonlyArray<PaperItem>): PaperJobStatus => {
       papers.flatMap(({ state, needed }) => (state === "needs-you" && needed ? [needed.kind] : [])),
     ),
   ].toSorted();
-  const facts = papers
-    .map(({ itemId, state, needed }) => [itemId, state, needed?.kind ?? ""].join("|"))
-    .toSorted();
+  const facts = papers.map(({ itemId, state, needed }) =>
+    [itemId, state, needed?.kind ?? ""].join("|"),
+  );
   return {
     state:
       papers.length === 0
@@ -61,7 +66,8 @@ const jobStatusOf = (papers: ReadonlyArray<PaperItem>): PaperJobStatus => {
     unreached,
     unfiled: papers.filter((item) => item.state === "saved" && item.message !== undefined).length,
     needs,
-    key: NodeCrypto.createHash("sha256").update(facts.join("\n")).digest("hex").slice(0, 16),
+    key: digest(facts),
+    savedKey: digest(papers.flatMap(({ itemId, state }) => (state === "saved" ? [itemId] : []))),
   };
 };
 

@@ -40,14 +40,16 @@ const encodeState = Schema.encodeEffect(stateFile);
 const decodeState = Schema.decodeUnknownEffect(stateFile);
 
 export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
-  privateSignIns: Pick<PrivateSignIns, "jobs" | "invitations">,
+  privateSignIns: Pick<PrivateSignIns, "jobs" | "invitations" | "approve">,
   read: (
     job: SelfJob,
-  ) => Effect.Effect<Pick<PaperJobStatus, "state" | "papers" | "saved" | "unfiled">>,
+  ) => Effect.Effect<Pick<PaperJobStatus, "state" | "papers" | "saved" | "unfiled" | "savedKey">>,
 ) {
   yield* Effect.addFinalizer(() => Effect.sync(() => privateSignIns.jobs([])));
   return {
     selfJobs: (jobs: readonly SelfJob[]) => privateSignIns.jobs(jobs),
+    approveSignIn: (job: SelfJob, code: string, invitationId: string) =>
+      privateSignIns.approve(job, code, invitationId),
     signInInvitations: (
       threadId: SelfJob["threadId"],
       runId: SelfJob["runId"],
@@ -58,6 +60,20 @@ export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
       job: SelfJob,
     ): Effect.fn.Return<PaperProgress> {
       const result = yield* read(job);
+      if (
+        result.saved > 0 &&
+        result.saved <= result.papers &&
+        (result.state === "working" ||
+          result.state === "needs-you" ||
+          result.state === "issue" ||
+          (result.state === "saved" && result.unfiled > 0))
+      ) {
+        return {
+          saved: result.saved,
+          savedKey: result.savedKey,
+          pending: result.state === "working" || result.state === "needs-you",
+        };
+      }
       switch (result.state) {
         case "unknown":
           return "unrelated";

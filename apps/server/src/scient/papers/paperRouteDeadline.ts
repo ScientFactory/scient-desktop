@@ -15,12 +15,19 @@ export const HANDOFF_WAIT_MS = 180_000;
  * Kept free of Accounts imports: the sign-in code calls it from inside a paper's route.
  */
 interface RouteDeadline {
+  readonly pause: Effect.Effect<void>;
   readonly extend: (waitMs: number) => Effect.Effect<number>;
 }
 
 const PaperRouteDeadline = Context.Reference<RouteDeadline | undefined>(
   "scient/papers/RouteDeadline",
   { defaultValue: () => undefined },
+);
+
+/** Release the paper worker for a code or push check, including unattended waits. */
+export const paperSignInWaiting = Effect.flatMap(
+  PaperRouteDeadline,
+  (deadline) => deadline?.pause ?? Effect.void,
 );
 
 /**
@@ -32,7 +39,9 @@ export const paperHandoffShown = (waitMs: number = HANDOFF_WAIT_MS) =>
   Effect.flatMap(PaperRouteDeadline, (deadline) =>
     deadline === undefined
       ? Effect.succeed(Math.min(Math.max(waitMs, 0), HANDOFF_WAIT_MS))
-      : deadline.extend(waitMs),
+      : deadline
+          .extend(waitMs)
+          .pipe(Effect.tap((granted) => (granted > 0 ? deadline.pause : Effect.void))),
   );
 
 /**
@@ -43,11 +52,13 @@ export const withRouteDeadline = Effect.fn("Papers.withRouteDeadline")(function*
   route: Effect.Effect<A, E, R>,
   mayWait: boolean,
   routeMs: number = ROUTE_DEADLINE_MS,
+  pause: Effect.Effect<void> = Effect.void,
 ) {
   const start = yield* Clock.currentTimeMillis;
   const latest = start + routeMs + HANDOFF_WAIT_MS + routeMs;
   let until = start + routeMs;
   const deadline: RouteDeadline = {
+    pause,
     extend: (waitMs) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
         if (!mayWait || now >= until) return 0;

@@ -12,6 +12,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { privateSignInMessage } from "./signInMessage.ts";
 
 // wacli prints the envelope on stdout on success and on stderr on failure, after any warnings.
 const Envelope = Schema.fromJsonString(
@@ -161,6 +162,12 @@ export function readMessages(data: unknown): Array<WhatsAppMessage> {
     if (message === undefined || message.MsgID.trim() === "" || message.ChatJID.trim() === "") {
       return undefined;
     }
+    if (
+      [message.Text, message.DisplayText, message.MediaCaption].some(
+        (text) => text && privateSignInMessage(text),
+      )
+    )
+      return undefined;
     const chatName = nonEmpty(message.ChatName);
     const senderJid = nonEmpty(message.SenderJID);
     const senderName = nonEmpty(message.SenderName);

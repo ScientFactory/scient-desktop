@@ -135,15 +135,27 @@ two HTML comments, to let Scient rebuild it.
 
 ### Finish a sign-in from your phone
 
-If a request in **Message Yourself** needs you to sign in, Scient can send
-a private link to that chat. Open it on a device already connected to
-Scient. Choose the computer running the task. Check the site, computer,
-browser profile and expiry before choosing **Open sign-in page**.
+If a request in **Message Yourself** needs a sign-in, Scient can send a
+private link to that chat. Open it yourself. Check the site, computer and
+expiry before continuing.
 
-Sign in on the page itself. Keep passwords and codes out of chat. The
-page runs on the original computer, where the site can keep you signed
-in. You have up to three minutes. **Stop viewing** closes your view.
-Use **Stop** on the task to cancel the work.
+- Choose **Open sign-in page**. If the browser shows an eight-digit code,
+  use WhatsApp’s **Reply** on the message with the link. Send `/approve`
+  followed by a space and the eight digits. Only approve a browser you
+  opened yourself. You don’t need to pair that browser with Scient.
+- You can also choose **Use an already connected browser**. If the link
+  goes straight to a list of computers, use a device connected to Scient.
+  Select the computer running your task and check the browser profile
+  before opening the page.
+
+Enter passwords and website verification codes only on the site. The page
+runs on the original computer, where the site can keep you signed in.
+**Stop viewing** closes your view. To cancel the task, reply `stop` to the
+link or the original request.
+
+If you requested several papers, Scient can work with the ones already
+saved while others wait for access. It can send later results to the same
+chat as more papers arrive. Keep the computer running and Talk enabled.
 
 If the link expires, check the request in Scient. If WhatsApp could
 not confirm a reply or attachment, check the conversation in Scient

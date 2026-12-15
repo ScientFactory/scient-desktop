@@ -45,7 +45,7 @@ import {
 import { keepPrivateUntil } from "./keepPrivate.ts";
 import type { PrivateSignIn } from "../agent/PrivateSignIns.ts";
 import type { PersistentOpen } from "../agent/persistentOpen.ts";
-import { paperHandoffShown } from "../../papers/paperRouteDeadline.ts";
+import { paperHandoffShown, paperSignInWaiting } from "../../papers/paperRouteDeadline.ts";
 import { pageIdentityMatches } from "@t3tools/shared/scientAccountSignIn";
 import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
@@ -943,6 +943,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             tabId: target,
             ...pendingAt(action.kind, page.via),
           };
+        if (!privatePage) yield* paperSignInWaiting;
         const waitFor = privatePage
           ? { ...patience, waitMs: yield* paperHandoffShown(patience.waitMs) }
           : lookOnly

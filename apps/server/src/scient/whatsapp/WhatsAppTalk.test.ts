@@ -14,10 +14,37 @@ const owner = {
 
 it.effect.each([
   { state: "unknown", papers: 0, saved: 0, unfiled: 0, expected: "unrelated" },
-  { state: "working", papers: 2, saved: 1, unfiled: 0, expected: "working" },
+  { state: "working", papers: 2, saved: 0, unfiled: 0, expected: "working" },
+  {
+    state: "working",
+    papers: 2,
+    saved: 1,
+    unfiled: 0,
+    expected: { saved: 1, savedKey: "batch", pending: true },
+  },
+  {
+    state: "needs-you",
+    papers: 2,
+    saved: 1,
+    unfiled: 0,
+    expected: { saved: 1, savedKey: "batch", pending: true },
+  },
   { state: "needs-you", papers: 1, saved: 0, unfiled: 0, expected: "unrelated" },
-  { state: "issue", papers: 2, saved: 1, unfiled: 0, expected: "unavailable" },
-  { state: "saved", papers: 1, saved: 1, unfiled: 1, expected: "unavailable" },
+  { state: "issue", papers: 2, saved: 0, unfiled: 0, expected: "unavailable" },
+  {
+    state: "issue",
+    papers: 2,
+    saved: 1,
+    unfiled: 0,
+    expected: { saved: 1, savedKey: "batch", pending: false },
+  },
+  {
+    state: "saved",
+    papers: 1,
+    saved: 1,
+    unfiled: 1,
+    expected: { saved: 1, savedKey: "batch", pending: false },
+  },
   { state: "saved", papers: 2, saved: 1, unfiled: 0, expected: "unavailable" },
   { state: "saved", papers: 0, saved: 0, unfiled: 0, expected: "unavailable" },
   { state: "saved", papers: 2, saved: 2, unfiled: 0, expected: "saved" },
@@ -27,9 +54,9 @@ it.effect.each([
     Effect.gen(function* () {
       const hooks = yield* makeTalkHandoffs(new PrivateSignIns(), (job) => {
         expect(job).toEqual(owner);
-        return Effect.succeed({ state, papers, saved, unfiled });
+        return Effect.succeed({ state, papers, saved, unfiled, savedKey: "batch" });
       });
-      expect(yield* hooks.paperProgress(owner)).toBe(expected);
+      expect(yield* hooks.paperProgress(owner)).toEqual(expected);
     }),
 );
 
@@ -52,7 +79,7 @@ it.effect(
       yield* Effect.scoped(
         Effect.gen(function* () {
           const hooks = yield* makeTalkHandoffs(signIns, () =>
-            Effect.succeed({ state: "needs-you", papers: 1, saved: 0, unfiled: 0 }),
+            Effect.succeed({ state: "needs-you", papers: 1, saved: 0, unfiled: 0, savedKey: "" }),
           );
           hooks.selfJobs([owner]);
           tab.show("first", "example.invalid", 1_000);

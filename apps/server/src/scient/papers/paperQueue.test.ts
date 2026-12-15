@@ -37,6 +37,7 @@ import {
   resumePapers,
   showUnfinishedPapers,
   waitingPaperRoots,
+  waitForPaper,
   type PaperRequester,
 } from "./paperQueue.ts";
 import { recordQueue, recordedQueue } from "./paperCheckpoint.ts";
@@ -207,6 +208,7 @@ const sourceFor = (root: string, doi: string) =>
 const withServices = <A, E>(
   test: (
     settled: (root: string) => Effect.Effect<void>,
+    nextSummary: Effect.Effect<PaperQueueSummary>,
   ) => Effect.Effect<
     A,
     E,
@@ -251,7 +253,7 @@ const withServices = <A, E>(
           ),
         ),
       );
-    return yield* test(settled).pipe(
+    return yield* test(settled, Queue.take(announced)).pipe(
       Effect.provideService(ScientSourcesBackend, "project"),
       Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
       Effect.provideService(AccountsService, {
@@ -338,9 +340,11 @@ it.effect("a verified login resumes only its own papers, with their original req
         requesters: { one: agent, two: otherAgent, three: agent },
       });
       fetched.calls.length = 0;
+      fetched.passive.length = 0;
       yield* continuePapers(root, user, { signedIn: [{ accountId, profileId: "main" }] });
       yield* settled(root);
       expect(fetched.calls).toEqual([{ doi: "10.1/login-needs-you", requester: otherAgent }]);
+      expect(fetched.passive).toEqual([true]);
     }),
   ),
 );
@@ -1421,8 +1425,53 @@ it.effect("reports a run's papers by exact thread and run, never naming them", (
       const after = yield* paperJobStatus(restored).pipe(
         Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
       );
-      expect(after).toMatchObject({ state: "issue", saved: 1, unreached: 1 });
+      expect(after).toMatchObject({
+        state: "issue",
+        saved: 1,
+        unreached: 1,
+        savedKey: status.savedKey,
+      });
       expect(yield* fs.readFileString(yield* queueFile(fresh))).toBe(before);
     }),
   ),
+);
+
+it.effect(
+  "an agent can use a later save while a previous sign-in stays in flight exactly once",
+  () =>
+    withServices((settled, nextSummary) =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "scient-papers-",
+        });
+        const slow = Promise.withResolvers<void>();
+        const started = Promise.withResolvers<void>();
+        fetched.slow = slow.promise;
+        fetched.started = started.resolve;
+        fetched.calls.length = 0;
+        const requester = asRun("partial");
+        const run = runOf("partial");
+        const [first] = yield* requestPapers(root, [{ doi: "10.1/signs-in" }], requester);
+        yield* Effect.promise(() => started.promise);
+        const before = yield* paperJobStatus(run);
+        expect(yield* waitForPaper(root, first!.itemId, "5 seconds", true)).toBeUndefined();
+        yield* requestPapers(root, [{ doi: "10.1/signs-in" }, { doi: "10.1/preprint" }], requester);
+        const partial = yield* nextSummary.pipe(
+          Effect.repeat({ until: (summary) => summary.saved === 1 }),
+        );
+        expect(partial.waiting).toBe(1);
+        const during = yield* paperJobStatus(run);
+        expect(during).toMatchObject({ state: "working", saved: 1, waiting: 1 });
+        expect(during.savedKey).not.toBe(before.savedKey);
+        expect(
+          (yield* listPapers(root)).find((item) => item.state === "saved")?.path,
+        ).toBeDefined();
+        slow.resolve();
+        yield* settled(root);
+        const after = yield* paperJobStatus(run);
+        expect(after).toMatchObject({ state: "needs-you", saved: 1, savedKey: during.savedKey });
+        expect(after.key).not.toBe(during.key);
+        expect(fetched.calls.map(({ doi }) => doi)).toEqual(["10.1/signs-in", "10.1/preprint"]);
+      }),
+    ),
 );

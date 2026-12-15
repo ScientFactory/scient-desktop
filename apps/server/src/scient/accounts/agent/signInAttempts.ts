@@ -1,5 +1,6 @@
 import * as Queue from "effect/Queue";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
@@ -156,6 +157,8 @@ export class SignInAttempts extends Context.Service<
     readonly exclusive: <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
+      /** Return immediately instead of making a second attempt. The caller may wait elsewhere. */
+      onBusy?: (settled: Effect.Effect<void>) => A,
     ) => Effect.Effect<A, E, R>;
     /** Keys with a lock now: held, or waited for. */
     readonly lockedKeys: () => ReadonlyArray<string>;
@@ -173,7 +176,14 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
   >();
   const attemptTimes = new Map<string, Array<number>>();
-  const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
+  const locks = new Map<
+    string,
+    {
+      readonly lock: Semaphore.Semaphore;
+      readonly settled: Deferred.Deferred<void>;
+      users: number;
+    }
+  >();
   return SignInAttempts.of({
     privateSignIns: new PrivateSignIns(),
     pending,
@@ -186,19 +196,31 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
+      onBusy?: (settled: Effect.Effect<void>) => A,
     ) {
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
-          const entry = locks.get(key) ?? { lock: Semaphore.makeUnsafe(1), users: 0 };
+          const current = locks.get(key);
+          if (current && onBusy) return { joined: onBusy(Deferred.await(current.settled)) };
+          const entry = current ?? {
+            lock: Semaphore.makeUnsafe(1),
+            settled: Deferred.makeUnsafe<void>(),
+            users: 0,
+          };
           locks.set(key, entry);
           entry.users++;
           return entry;
         }),
-        (entry) => entry.lock.withPermits(1)(effect),
+        (entry) =>
+          "joined" in entry ? Effect.succeed(entry.joined) : entry.lock.withPermits(1)(effect),
         (entry) =>
           Effect.sync(() => {
+            if ("joined" in entry) return;
             entry.users--;
-            if (entry.users === 0 && locks.get(key) === entry) locks.delete(key);
+            if (entry.users === 0 && locks.get(key) === entry) {
+              locks.delete(key);
+              Deferred.doneUnsafe(entry.settled, Effect.void);
+            }
           }),
       );
     }),

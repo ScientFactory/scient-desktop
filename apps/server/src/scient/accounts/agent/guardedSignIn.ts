@@ -114,6 +114,8 @@ export type SignInCaller =
       readonly kind: "paper";
       readonly scope: AccountSessionScope;
       readonly requester: Pick<PaperRequester, "threadId">;
+      /** A paper may try other routes first, then wait outside the publisher lane. */
+      readonly onBusy?: (settled: Effect.Effect<void>) => void;
     }
   /** A local connector the user linked this sign-in to: signed in again, unattended, when it ends. */
   | { readonly kind: "connector"; readonly projectId?: ProjectId | undefined }
@@ -595,9 +597,16 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
     account = fitting[0]!;
   } else account = request.signIn;
   const { accounts: rows } = yield* accounts.snapshot;
+  const onBusy = request.caller.kind === "paper" ? request.caller.onBusy : undefined;
   const ended = yield* (yield* accounts.signInAttempts).exclusive(
     attemptKeys(rows)(account),
     attempt(request, account.accountId),
+    onBusy
+      ? (settled) => {
+          onBusy(settled);
+          return { outcome: "needs-user", message: "Sign-in already in progress." } as const;
+        }
+      : undefined,
   );
   // Every attempt's end is traced, those that stop before a tab opens included. Never a value.
   yield* Effect.annotateCurrentSpan(

@@ -103,7 +103,7 @@ const withFixture = <A, E>(
 const check: SignInCaller = { kind: "check" };
 const page: SignInCaller = { kind: "page", scope };
 /** A paper the user asked for, or one an agent's conversation asked for. */
-const paper = (asker: "user" | "agent"): SignInCaller => ({
+const paper = (asker: "user" | "agent"): Extract<SignInCaller, { kind: "paper" }> => ({
   kind: "paper",
   scope: { ...scope, unattended: true },
   requester: asker === "user" ? {} : { threadId: scope.threadId },
@@ -281,9 +281,20 @@ it.effect("duplicate rows are one sign-in: concurrent calls run the engine once"
     const { run, opened } = world(rows, gate);
     const first = yield* run(rows[0]!, check).pipe(Effect.forkChild);
     yield* Deferred.await(gate.reached);
+    // The queue releases the page and can use another route without another credential attempt.
+    const joined = yield* Deferred.make<void>();
+    const queue = yield* run(rows[1]!, {
+      ...paper("user"),
+      onBusy: (settled) => {
+        Deferred.doneUnsafe(joined, settled);
+      },
+    });
+    expect(queue.outcome).toBe("needs-user");
+    const joinedFiber = yield* Deferred.await(joined).pipe(Effect.forkChild);
     const second = yield* run(rows[1]!, paper("user")).pipe(Effect.forkChild);
     yield* Deferred.succeed(gate.open, undefined);
     expect((yield* Fiber.join(first)).outcome).toBe("password-rejected");
+    yield* Fiber.join(joinedFiber);
     // Waited for the first, then found its refusal on the shared site and identity.
     expect(yield* Fiber.join(second)).toMatchObject({
       outcome: "failed",

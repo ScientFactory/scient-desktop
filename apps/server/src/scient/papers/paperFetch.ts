@@ -209,6 +209,8 @@ export interface PageRequest {
   readonly admitSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
   /** Runs once a sign-in is admitted, just before Scient starts it. */
   readonly beforeSignIn?: Effect.Effect<void, AccountsError>;
+  /** After a handoff, reacquire the publisher and recheck authority before touching the page. */
+  readonly afterSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
   readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
 
@@ -477,6 +479,8 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
               ...(result.accountId ? { signInAccountId: result.accountId } : {}),
               ...(result.block ? { signInBlock: result.block } : {}),
             };
+          if (request.afterSignIn && !(yield* request.afterSignIn))
+            return stop("no-access", "sign-in", "Access changed during sign-in.");
           signedIn = true;
           continue;
         }

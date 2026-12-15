@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
+import { privateSignInMessage } from "./signInMessage.ts";
 
 import {
   accountFromJid,
@@ -506,7 +507,11 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     if (yield* deps.sent.has(id)) return undefined;
     // Without a prefix, only the sender tells the owner from Scient. A send whose id never came
     // back can't be remembered by id, so its text stands in.
-    if (unprefixed && found.text.trim() !== "" && (yield* deps.sent.unconfirmed(found.text))) {
+    if (
+      (unprefixed || privateSignInMessage(found.text)) &&
+      found.text.trim() !== "" &&
+      (yield* deps.sent.unconfirmed(found.text))
+    ) {
       return undefined;
     }
     return found;
@@ -813,6 +818,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       )
         return yield* unavailable;
       const text = row.text || row.caption;
+      if (privateSignInMessage(text)) return yield* unavailable;
       if (!row.mediaType) {
         if (!text.trim()) return yield* unavailable;
         return { text };

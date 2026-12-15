@@ -19,6 +19,8 @@ import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Random from "effect/Random";
 import * as Semaphore from "effect/Semaphore";
 import { AccountsService, type AccountSessionScope } from "../accounts/AccountsService.ts";
@@ -47,7 +49,7 @@ import { checkAccounts, lookBeforeFetch } from "../accounts/checkAccounts.ts";
 import { throughUniversity } from "./universityFetches.ts";
 import { pdfVerdict, readPdfFacts } from "./pdfCheck.ts";
 import { readResearchKeys } from "../sources/researchKeys.ts";
-import { withRouteDeadline } from "./paperRouteDeadline.ts";
+import { HANDOFF_WAIT_MS, ROUTE_DEADLINE_MS, withRouteDeadline } from "./paperRouteDeadline.ts";
 
 /** Publishers read rapid downloads as misuse, sometimes of a whole university. */
 const PUBLISHER_PAUSE_MS = { min: 10_000, max: 20_000 };
@@ -127,6 +129,8 @@ export const laneFor = (site: string) => {
 /** The way that last reached a paper at this publisher, which article browsing tries first too. */
 export const workedAt = (site: string) => lanes.get(site)?.worked;
 const tabs = Semaphore.makeUnsafe(MOST_TABS);
+/** In addition to active pages, allow one batch of tabs waiting for a person. */
+const liveTabs = Semaphore.makeUnsafe(2 * MOST_TABS);
 const lookups = Semaphore.makeUnsafe(MOST_LOOKUPS);
 /** One sign-in serves every paper, so the first to find it missing stops the others asking. */
 const signInHolds = new Map<AccountId, Needed>();
@@ -242,29 +246,58 @@ const firstUseIn = Effect.fn("Papers.firstUseIn")(function* (
   return true;
 });
 
-/** One page at a time per publisher, at a reader's pace; publishers run side by side. */
+/** A sign-in can keep its tab while giving the next paper the publisher and a worker.
+ * Before fetching again, rejoin the same paced line. Scope closure handles interruption
+ * both in the page load and while waiting to rejoin. */
 const inLane = Effect.fn("Papers.inLane")(function* <A, E, R>(
   lane: Lane,
-  work: Effect.Effect<A, E, R>,
+  work: (pause: Effect.Effect<void>, resume: Effect.Effect<void>) => Effect.Effect<A, E, R>,
 ) {
-  const turn = Effect.gen(function* () {
-    const pause = yield* Random.nextBetween(PUBLISHER_PAUSE_MS.min, PUBLISHER_PAUSE_MS.max);
-    const now = yield* Clock.currentTimeMillis;
-    const wait = Math.max(lane.lastFetch + pause, lane.pausedUntil) - now;
-    if (wait > 0) yield* Effect.sleep(wait);
-    return yield* work.pipe(
-      tabs.withPermits(1),
-      Effect.ensuring(
-        Clock.currentTimeMillis.pipe(
-          Effect.map((done) => {
-            lane.lastFetch = done;
+  const lifetime = yield* Effect.scope;
+  let turn: Scope.Closeable | undefined;
+  let hasTab = false;
+  const enter = Effect.gen(function* () {
+    while (!turn) {
+      const lease = yield* Scope.fork(lifetime);
+      yield* lane.permit.takeScoped(1).pipe(Scope.provide(lease));
+      const pause = yield* Random.nextBetween(PUBLISHER_PAUSE_MS.min, PUBLISHER_PAUSE_MS.max);
+      const now = yield* Clock.currentTimeMillis;
+      const wait = Math.max(lane.lastFetch + pause, lane.pausedUntil) - now;
+      if (wait > 0) yield* Effect.sleep(wait);
+      if (!hasTab) {
+        hasTab = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (!(yield* liveTabs.takeIfAvailable(1))) return false;
+            yield* Scope.addFinalizer(lifetime, liveTabs.release(1));
+            return true;
           }),
-        ),
-      ),
-    );
+        );
+        if (!hasTab) {
+          // All pages are occupied. Their owners may need this publisher to finish.
+          yield* Scope.close(lease, Exit.void);
+          yield* liveTabs.withPermits(1)(Effect.void);
+          continue;
+        }
+      }
+      yield* tabs.takeScoped(1).pipe(Scope.provide(lease));
+      yield* Scope.addFinalizer(
+        lease,
+        Effect.map(Clock.currentTimeMillis, (done) => {
+          lane.lastFetch = done;
+        }),
+      );
+      turn = lease;
+    }
   });
-  return yield* turn.pipe(lane.permit.withPermits(1));
-});
+  const pause = Effect.suspend(() => {
+    if (!turn) return Effect.void;
+    const lease = turn;
+    turn = undefined;
+    return Scope.close(lease, Exit.void);
+  });
+  yield* enter;
+  return yield* work(pause, enter);
+}, Effect.scoped);
 
 export const noteRefusal = (lane: Lane, now: number) => {
   lane.refusals += 1;
@@ -401,6 +434,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
     (step.account && signInHolds.get(step.account.accountId)) ?? lane.checks.get(profileId);
   const steps = [...routeSteps(paper, connected, lane.worked)];
   const missed: Reached[] = [];
+  const underway: Array<Effect.Effect<void>> = [];
   let checked: Needed | undefined;
   const groups = universityGroups(known);
   const logins = new Set<string>();
@@ -422,52 +456,76 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
     if (login && logins.has(login) && !retries.has(step)) continue;
     // Checked again on its turn, which can come much later: another paper may have met a sign-in
     // or a check meanwhile, and the user may have changed what this conversation may use.
-    const turn = yield* inLane(
-      lane,
+    const turn = yield* inLane(lane, (pause, resumeTurn) =>
       Effect.gen(function* () {
-        const held = holdOn(step, profileId);
-        if (held) return { held } as const;
-        const scope = scopeOf(requester);
-        if (requester.threadId !== undefined) {
-          if (requester.selfJob && !(yield* accounts.signInAttempts).privateSignIns.job(scope))
-            return { withdrawn: true } as const;
+        const allowedNow = Effect.gen(function* () {
+          const held = holdOn(step, profileId);
+          if (held) return { held } as const;
+          const scope = scopeOf(requester);
+          if (requester.threadId !== undefined) {
+            if (requester.selfJob && !(yield* accounts.signInAttempts).privateSignIns.job(scope))
+              return { withdrawn: true } as const;
+            if (
+              step.account &&
+              !(yield* Effect.isSuccess(
+                accounts.authorizeUse(
+                  scope,
+                  { type: "account", accountId: step.account.accountId },
+                  { since: step.account },
+                ),
+              ))
+            )
+              return { withdrawn: true } as const;
+            if (
+              !(yield* Effect.isSuccess(
+                accounts.authorizeUse(scope, { type: "profile", profileId }),
+              ))
+            )
+              return { withdrawn: true } as const;
+          }
+          // Signed out while this paper waited: its route is no longer the person's to open.
+          const university =
+            step.account &&
+            (yield* accounts.snapshot).accounts.find(
+              (row) => row.accountId === step.account!.accountId,
+            );
           if (
             step.account &&
-            !(yield* Effect.isSuccess(
-              accounts.authorizeUse(
-                scope,
-                { type: "account", accountId: step.account.accountId },
-                { since: step.account },
-              ),
-            ))
+            (!university ||
+              profileFor(university) !== profileId ||
+              signedOutOnPurpose(university.signIn))
           )
             return { withdrawn: true } as const;
-          if (
-            !(yield* Effect.isSuccess(accounts.authorizeUse(scope, { type: "profile", profileId })))
-          )
-            return { withdrawn: true } as const;
-        }
-        // Signed out while this paper waited: its route is no longer the person's to open.
-        const university =
-          step.account &&
-          (yield* accounts.snapshot).accounts.find(
-            (row) => row.accountId === step.account!.accountId,
-          );
-        if (
-          step.account &&
-          (!university ||
-            profileFor(university) !== profileId ||
-            signedOutOnPurpose(university.signIn))
-        )
-          return { withdrawn: true } as const;
+          return { university } as const;
+        });
+        const allowed = yield* allowedNow;
+        if (!("university" in allowed)) return allowed;
+        const { university } = allowed;
+        let interrupted: Exclude<typeof allowed, { readonly university: unknown }> | undefined;
         // Opening an article with an existing session never spends a login retry.
         // Only a second route actually asking for authentication takes the budget.
         if (login) logins.add(login);
+        let busy = false;
         const load = fetchFromPage({
           url: step.url,
           profileId,
-          caller: { kind: "paper", scope: scopeOf(requester), requester },
+          caller: {
+            kind: "paper",
+            scope: scopeOf(requester),
+            requester,
+            onBusy: (settled) => {
+              busy = true;
+              underway.push(settled);
+            },
+          },
           accept: (bytes) => verdict(paper, bytes),
+          afterSignIn: Effect.gen(function* () {
+            yield* resumeTurn;
+            const current = yield* allowedNow;
+            if ("university" in current) return true;
+            interrupted = current;
+            return false;
+          }),
           ...(university
             ? {
                 university,
@@ -500,6 +558,8 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
             withRouteDeadline(
               route,
               requester.threadId !== undefined && requester.runId !== undefined,
+              ROUTE_DEADLINE_MS,
+              pause,
             ),
         );
         // A Sign out stops a load through its university before it clears the sessions.
@@ -507,13 +567,14 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
           ? yield* throughUniversity(step.account.accountId, load)
           : Option.some(yield* load);
         if (Option.isNone(ran)) return { withdrawn: true } as const;
+        if (interrupted) return interrupted;
         const fetched = ran.value;
         let signInTo: AccountSummary | undefined;
         // Held before the lane is let go, so the next paper doesn't meet the same wall.
         if (Option.isSome(fetched) && fetched.value.status !== "saved") {
           const met = fetched.value;
           const id = met.signInAccountId ?? step.account?.accountId;
-          if (met.reason === "sign-in" && id)
+          if (met.reason === "sign-in" && id && !busy)
             signInTo = signInTarget(
               (yield* accounts.snapshot).accounts.find((row) => row.accountId === id),
               met,
@@ -638,6 +699,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
     route: undefined,
     tried: {
       missed,
+      underway,
       // One whose access was withdrawn while the paper waited is the access decision's.
       universities: connected.filter(({ accountId }) => usable.get(accountId) !== false),
       withheld: all.filter(({ accountId }) => usable.get(accountId) === false),
@@ -650,6 +712,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
 });
 
 interface Tried {
+  readonly underway?: ReadonlyArray<Effect.Effect<void>>;
   readonly missed: ReadonlyArray<Reached>;
   /** The universities this request could go through. */
   readonly universities: ReadonlyArray<AccountSummary>;
@@ -691,7 +754,7 @@ const waitsFor = (paper: Paper, needed: Needed, why: string) =>
     state: "needs-you",
     paper,
     needed,
-    message: `${why} The paper goes on by itself once they do: tell them, and don't fetch it in the browser yourself.`,
+    message: `${why} Scient resumes this paper automatically. Continue other work without repeating the request or opening the page yourself.`,
   }) as const;
 
 /** Why no route reached the paper, as the one thing that could change that. */
@@ -883,6 +946,15 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
         reached = alternate;
     }
   }
+  const fallback = yield* Effect.cached(firstPdf(paper, otherCopies).pipe(lookups.withPermits(1)));
+  // Another attempt already owns this login. Try the remaining routes and free copies first.
+  // Only a passive check can follow it, with fresh account, profile and project decisions.
+  if (!reached?.saved && primary?.tried?.underway.length && !(yield* fallback)) {
+    yield* Effect.all(primary.tried.underway, { concurrency: "unbounded", discard: true }).pipe(
+      Effect.timeoutOption(HANDOFF_WAIT_MS + ROUTE_DEADLINE_MS),
+    );
+    reached = yield* tryRoutes(paper, requester, asked.needed, true);
+  }
   if (reached?.saved)
     return {
       state: "saved" as const,
@@ -893,7 +965,7 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       version: "published",
       ...("through" in reached && reached.through ? { through: reached.through } : {}),
     } satisfies PaperOutcome;
-  const other = yield* firstPdf(paper, otherCopies).pipe(lookups.withPermits(1));
+  const other = yield* fallback;
   if (other)
     return {
       state: "saved" as const,

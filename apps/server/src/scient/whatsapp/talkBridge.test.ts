@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
+  PreviewTabId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -20,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { ThreadManagementRunNotFoundError } from "../../orchestration-v2/ThreadManagementService.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
 import { makeTalkHandoffs } from "./WhatsAppTalk.ts";
 import { paperSite } from "./paperHandoff.testkit.ts";
 import {
@@ -68,6 +70,8 @@ const fixture = Effect.gen(function* () {
     offlinePart: "",
     selfJobs: [] as readonly SelfJob[],
     lookups: [] as SelfJob[],
+    approvals: [] as { job: SelfJob; id: string; code: string }[],
+    progressOwners: [] as SelfJob[],
     invitations: [] as readonly SignInInvitation[],
     cancelBeforeStart: false,
     onInvite: undefined as Effect.Effect<void> | undefined,
@@ -269,7 +273,16 @@ const fixture = Effect.gen(function* () {
   const finishReview = yield* Deferred.make<void>();
   const build = (handoffs?: Effect.Success<ReturnType<typeof makeTalkHandoffs>>) =>
     makeBridge({
-      paperProgress: () => Effect.succeed(data.progress),
+      paperProgress: (job) =>
+        Effect.sync(() => {
+          data.progressOwners.push(job);
+          return data.progress;
+        }),
+      approveSignIn: (job, code, id) =>
+        Effect.sync(() => {
+          data.approvals.push({ job, id, code });
+          return code === "12345678";
+        }),
       selfJobs: (jobs) => {
         data.selfJobs = jobs;
       },
@@ -1654,6 +1667,7 @@ it.effect(
           state: saved ? ("saved" as const) : ("needs-you" as const),
           papers: 1,
           saved: saved ? 1 : 0,
+          savedKey: saved ? "done" : "",
           unfiled: 0,
         });
       });
@@ -2614,5 +2628,261 @@ it.effect(
         expect(g.data.dailyPlans).toEqual(["fingerprint", "fingerprint"]);
         expect(g.data.dailyWrites).toBe(1);
       }
+    }),
+);
+
+it.effect(
+  "only a direct owner reply to the live private invitation approves its browser once",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setupGroup;
+      f.data.invitations = [invitation];
+      f.add("@scient Get the paper");
+      yield* f.bridge.tick;
+      expect(f.sent[1]?.text).toContain("Only approve a browser you opened");
+      const owner = f.data.selfJobs[0];
+      const code = "12345678";
+      const command = "/approve " + code;
+      f.add(command, { chat: group, quotedId: "s2" });
+      f.add(command, { quotedId: "s1" });
+      f.add(command, { quotedId: "s2", media: "image" });
+      f.add(command + " extra", { quotedId: "s2" });
+      f.add("@scient " + command);
+      f.add(command, { quotedId: "s2", at: 500 });
+      yield* f.bridge.tick;
+      expect(f.data.approvals).toEqual([]);
+      f.add("/approve 00000000", { quotedId: "s2" });
+      yield* f.bridge.tick;
+      expect(f.sent.at(-1)?.text).toContain("couldn’t approve");
+      f.add(command, { quotedId: "s2" });
+      yield* f.bridge.tick;
+      yield* (yield* f.build()).tick;
+      expect(f.data.approvals).toEqual([
+        { job: owner, id: invitation.id, code: "00000000" },
+        { job: owner, id: invitation.id, code },
+      ]);
+      expect(f.calls).toHaveLength(1);
+      expect(JSON.stringify([f.calls, f.sent, f.data.saved])).not.toContain(code);
+    }),
+);
+
+it.effect.each(["replaced", "expired", "stopped", "relinked", "permissions"] as const)(
+  "rejects a quoted approval after the invitation is %s",
+  (change) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setup();
+      f.data.invitations = [invitation];
+      f.add("@scient Get the paper");
+      yield* f.bridge.tick;
+      if (change === "replaced") f.data.invitations = [{ ...invitation, id: "new" }];
+      if (change === "expired") yield* TestClock.adjust("60 seconds");
+      if (change === "stopped") f.add("stop", { quotedId: "s2" });
+      if (change === "relinked") f.data.storeId = "new";
+      if (change === "permissions") f.data.shell = shell("a", { runtimeMode: "full-access" });
+      f.add("/approve 12345678", { quotedId: "s2" });
+      yield* f.bridge.tick;
+      expect(f.data.approvals).toEqual([]);
+      expect(f.calls).toHaveLength(1);
+      expect(JSON.stringify(f.data.saved) ?? "").not.toContain("12345678");
+    }),
+);
+
+it.effect(
+  "continues each new batch once across queue and delivery crashes, retaining the original sign-in",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setup();
+      f.data.ready = true;
+      f.data.progress = { saved: 1, savedKey: "a", pending: true };
+      f.data.invitations = [invitation];
+      f.add("@scient Summarize three papers and finish other work");
+      yield* f.bridge.tick;
+      const owner = { threadId: "a", runId: f.calls[0]?.key, self, storeId: "one" };
+      expect(f.calls).toHaveLength(2);
+      expect(f.calls[1]?.text).toContain("finish independent work");
+      expect(f.data.selfJobs).toEqual([owner]);
+      expect(f.sent[1]?.text).toContain(invitation.url);
+      f.add("/approve 12345678", { quotedId: "s2" });
+      f.data.result = "First result";
+      f.data.fault = { at: "receipt", part: "s3" };
+      yield* f.bridge.tick;
+      expect(f.data.approvals[0]?.job).toEqual(owner);
+      expect(f.data.selfJobs).toEqual([owner]);
+      f.data.fault = undefined;
+      const again = yield* f.build();
+      yield* again.tick;
+      yield* again.tick;
+      expect(f.calls).toHaveLength(2);
+      expect(f.sent).toHaveLength(3);
+      f.data.progress = { saved: 2, savedKey: "ab", pending: true };
+      f.data.dieAfterQueue = true;
+      yield* again.tick;
+      expect(f.data.saved?.jobs[0]?.paper).toBe("dispatching");
+      f.data.dieAfterQueue = false;
+      f.data.result = "Second result";
+      const restarted = yield* f.build();
+      yield* restarted.tick;
+      yield* restarted.tick;
+      yield* restarted.tick;
+      expect(f.calls).toHaveLength(3);
+      expect(f.data.selfJobs).toEqual([owner]);
+      f.data.invitations = [];
+      f.data.progress = "saved";
+      yield* restarted.tick;
+      f.data.result = "Third result";
+      yield* restarted.tick;
+      yield* (yield* f.build()).tick;
+      expect(f.calls).toHaveLength(4);
+      expect(new Set(f.calls.map((call) => call.key)).size).toBe(4);
+      expect(f.data.saved?.jobs).toEqual([]);
+      expect(f.data.selfJobs).toEqual([]);
+      for (const job of f.data.progressOwners) expect(job).toEqual(owner);
+      expect(f.sent.slice(2)).toEqual(
+        ["First", "Second", "Third"].map((label) => ({
+          chat: self,
+          reply: "m0",
+          text: "✦ *Scient*\n" + label + " result",
+        })),
+      );
+    }),
+);
+
+it.effect("releases independent results after a minute and watches for a later save", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup();
+    f.data.ready = true;
+    f.data.progress = "working";
+    f.data.result = "Other task done";
+    f.add("@scient Summarize a paper and do other work");
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("60 seconds");
+    yield* f.bridge.tick;
+    yield* f.bridge.tick;
+    expect(f.sent[1]?.text).toContain("Other task done");
+    const again = yield* f.build();
+    yield* again.tick;
+    expect(f.sent).toHaveLength(2);
+    expect(f.calls).toHaveLength(1);
+    f.data.progress = "saved";
+    yield* again.tick;
+    f.data.result = "Paper summary";
+    yield* again.tick;
+    expect(f.calls).toHaveLength(2);
+    expect(f.sent[2]?.text).toContain("Paper summary");
+    expect(f.data.saved?.jobs).toEqual([]);
+  }),
+);
+
+it.effect.each(["confirmed", "unconfirmed"] as const)(
+  "does not resend a %s partial answer or file when another paper arrives",
+  (outcome) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setup();
+      f.data.ready = true;
+      f.data.progress = { saved: 1, savedKey: "first", pending: true };
+      f.add("@scient Send each result");
+      yield* f.bridge.tick;
+      f.data.result = "Report ready\n[[file:outbox/file.pdf]]";
+      if (outcome === "unconfirmed") f.data.uncertainPart = "file /test";
+      yield* f.bridge.tick;
+      expect(f.data.attempts).toHaveLength(2);
+      f.data.uncertainPart = "";
+      f.data.progress = "saved";
+      const again = yield* f.build();
+      yield* again.tick;
+      yield* again.tick;
+      expect(f.data.attempts).toHaveLength(2);
+      expect(f.calls).toHaveLength(3);
+      expect(f.data.saved?.jobs).toEqual([]);
+    }),
+);
+
+it.effect(
+  "authorizes only the external browser confirmed in Message Yourself and revokes it on Stop",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setup();
+      const signIns = new PrivateSignIns();
+      signIns.configure(Effect.succeed("host.example.org"), "Lab Mac");
+      const bridge = yield* f.build(
+        yield* makeTalkHandoffs(signIns, () =>
+          Effect.succeed({ state: "working", papers: 1, saved: 0, unfiled: 0, savedKey: "" }),
+        ),
+      );
+      f.add("@scient Get a paper");
+      yield* bridge.tick;
+      const job = {
+        threadId: f.data.shell.id,
+        runId: RunId.make(f.calls[0]!.key),
+        self,
+        storeId: "one",
+      };
+      const tabId = PreviewTabId.make("worker-tab");
+      const tab = signIns.protect({
+        tabId,
+        threadId: job.threadId,
+        job,
+        profileName: "Lab",
+        permitted: Effect.succeed(true),
+      });
+      tab.show("challenge", "example.org", 60_000);
+      yield* bridge.tick;
+      const url = new URL(f.sent[1]!.text.split("\n").at(-1)!);
+      expect(url.origin).toBe("https://host.example.org");
+      const locator = url.hash.slice(1);
+      const input = { locator, browserKey: "a".repeat(43), action: "claim" as const };
+      const request = yield* signIns.guest(input);
+      if (request.state !== "approval") throw new Error("Expected a browser challenge");
+      expect(yield* signIns.guest(input)).toEqual(request);
+      f.add("/approve " + request.code, { quotedId: "s2" });
+      yield* bridge.tick;
+      expect(yield* signIns.guest({ ...input, browserKey: "b".repeat(43) })).toEqual({
+        state: "busy",
+      });
+      const claim = yield* signIns.guest(input);
+      if (claim.state !== "claimed") throw new Error("Expected a claimed viewer");
+      expect(claim.tabId).toBe(tabId);
+      const viewer = yield* signIns.guestView(claim.threadId, claim.tabId, claim.viewerKey);
+      expect(viewer?.signal.aborted).toBe(false);
+      expect(f.calls).toHaveLength(1);
+      const state = JSON.stringify([f.calls, f.data.saved]);
+      for (const secret of [locator, request.code, claim.viewerKey, input.browserKey])
+        expect(state).not.toContain(secret);
+      f.add("stop", { quotedId: "s2" });
+      yield* bridge.tick;
+      expect(viewer?.signal.aborted).toBe(true);
+      expect(yield* signIns.guest(input)).toEqual({ state: "unavailable" });
+    }),
+);
+
+it.effect.each(["unreached", "stop", "newer turn"] as const)(
+  "retires a partial reply without replay after %s",
+  (event) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.setup();
+      f.data.ready = true;
+      f.data.progress = { saved: 1, savedKey: "first", pending: true };
+      f.add("@scient Compare both papers");
+      yield* f.bridge.tick;
+      f.data.result = "Only the first paper is available";
+      yield* f.bridge.tick;
+      expect(f.data.saved?.jobs[0]?.paper).toBe("waiting");
+      const again = yield* f.build();
+      f.data.progress =
+        event === "unreached" ? { saved: 1, savedKey: "first", pending: false } : "saved";
+      if (event === "stop") f.add("stop", { quotedId: "m0" });
+      if (event === "newer turn") f.data.shell = shell("a", { latestRunId: RunId.make("other") });
+      yield* again.tick;
+      yield* (yield* f.build()).tick;
+      expect(f.data.saved?.jobs).toEqual([]);
+      expect(f.calls).toHaveLength(2);
+      expect(f.sent.filter((m) => m.text.includes("first paper"))).toHaveLength(1);
     }),
 );
