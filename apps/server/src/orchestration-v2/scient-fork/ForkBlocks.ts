@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { recordProgress } from "./PackedHistory.ts";
+import { recordProgress, type Attempt } from "./PackedHistory.ts";
 
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const BLOCK = 32;
@@ -105,7 +105,7 @@ export const writeMembership = Effect.fn("ForkBlocks.write")(function* (
 
 // Old membership is WITHOUT ROWID. Seek by its primary key, never OFFSET through converted rows.
 // Re-read and compare inside the same transaction as the switch. A failed check rolls it all back.
-export const shareForkPage = (sql: SqlClient.SqlClient) =>
+export const shareForkPage = (sql: SqlClient.SqlClient, attempt?: Attempt) =>
   sql.withTransaction(
     Effect.gen(function* () {
       const [cursor] = yield* sql<{
@@ -127,6 +127,7 @@ export const shareForkPage = (sql: SqlClient.SqlClient) =>
         base % BLOCK === 0 &&
         rows.slice(0, n).every((row, i) => row.position === base + i);
       const thread = first.thread_id;
+      attempt?.(rows[length - 1]!.position, length, thread);
       if (valid) {
         yield* storeBlocks(sql, thread, base, rows.slice(0, n).map(tuple));
         const removed = yield* sql<Row>`DELETE FROM scient_fork_history WHERE thread_id=${thread}

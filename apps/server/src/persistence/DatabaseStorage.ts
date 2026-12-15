@@ -281,6 +281,9 @@ const make = Effect.gen(function* () {
   const optimizeHistory = Effect.fn("DatabaseStorage.optimizeHistory")(
     function* (action: "pause" | "optimize") {
       const stop = action === "pause";
+      // Resume from a paused cursor. An explicit Optimize now also revisits earlier skipped rows.
+      if (!stop && !paused)
+        yield* sql`INSERT OR IGNORE INTO scient_storage_progress(job,cursor) VALUES('rescan',1)`;
       yield* sql`INSERT INTO scient_storage_progress (job,cursor) VALUES ('paused',${stop ? 1 : 0})
         ON CONFLICT(job) DO UPDATE SET cursor=excluded.cursor`;
       paused = stop;

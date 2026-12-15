@@ -43,5 +43,18 @@ it.live("honors a persisted pause and resumes cleanup through the existing stora
       yield* sql`SELECT converted FROM scient_storage_progress WHERE job='turn_items'`,
       [{ converted: 1 }],
     );
+    // Simulate an offline repair moving new work behind the scan cursor.
+    yield* sql`DELETE FROM orchestration_v2_projection_turn_items`;
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,inline_work_output)
+      VALUES ('moved','t',2,'command_execution','completed','now',${JSON.stringify({ type: "command_execution", output: "x".repeat(20000) })},0)`;
+    yield* storage.optimizeHistory("optimize");
+    yield* storage.status.pipe(
+      Stream.filter((s) => s?.history?.activity === "complete"),
+      Stream.runHead,
+    );
+    assert.deepEqual(
+      yield* sql`SELECT converted FROM scient_storage_progress WHERE job='turn_items'`,
+      [{ converted: 2 }],
+    );
   }).pipe(Effect.provide(layer)),
 );

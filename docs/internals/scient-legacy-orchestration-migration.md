@@ -51,10 +51,16 @@ source, before-images, event identities and reconciliation baselines for future 
 
 Use `scient_read_turn_items` and `scient_read_context_handoffs` for full payloads. After packing,
 the projection tables alone may omit tool output or delivery details. Replacements must clear
-`scient_packed` in the same write. Shared summaries can span frames. Use the page reader for
-streaming and `scient_read_history_bodies` for full-body comparisons. Register the history
+`scient_packed` in the same write. Shared summaries and archived messages can span frames.
+Use the page reader for streaming and `scient_read_history_bodies` for full-body comparisons. Register the history
 functions on every SQLite connection that needs to decode a payload. A decode failure must
 surface as an error, since the remaining metadata alone cannot reproduce a conversation.
+
+The recovery scan probes damaged frames separately so it can identify affected threads and
+continue checking the rest. Ordinary readers still reject any invalid payload. Keep tool results
+that can own pages, recordings, app documents or historical system messages inline. Attachment
+retention relies on this restriction. An edit or run completion queues earlier rows for the next
+pass. Resume continues the interrupted pass. Optimize now also rescans skipped records.
 
 Use `scient_read_fork_history` for positional membership, including during a partial conversion.
 Freeze and retention lookups must cover both ordinary rows and shared spans. Preserve the

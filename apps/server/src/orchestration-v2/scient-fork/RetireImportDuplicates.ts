@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { LEGACY_HISTORY_REPAIR_VERSION } from "../legacy/LegacyV1ThreadImporter.ts";
-import { readCursor, recordProgress } from "./PackedHistory.ts";
+import { readCursor, recordProgress, type Attempt } from "./PackedHistory.ts";
 
 const job = "imports";
 const sources = ["projection_thread_activities", "projection_thread_messages"] as const;
@@ -33,6 +33,7 @@ const duplicateCheck = Effect.fn("Storage.duplicateCheck")(function* (
 type Retired = { change_id: string; thread_id: string; revision: number; bytes: number };
 export const retireImportPage = Effect.fn("Storage.retireImportPage")(function* (
   sql: SqlClient.SqlClient,
+  attempt?: Attempt,
 ) {
   const cursor = yield* readCursor(sql, job);
   const rows = yield* sql<{
@@ -52,6 +53,7 @@ export const retireImportPage = Effect.fn("Storage.retireImportPage")(function* 
     count++;
     end = row.pos;
   }
+  attempt?.(end, count);
   const checks = yield* Effect.forEach(sources, (t) => duplicateCheck(sql, t));
   yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -59,7 +61,7 @@ export const retireImportPage = Effect.fn("Storage.retireImportPage")(function* 
       // in its own transaction. Recheck the committed watermark and the whole thread at deletion.
       const retired = yield* sql<Retired>`DELETE FROM scient_legacy_reconciliation_changes AS c
     WHERE c.rowid>${cursor} AND c.rowid<=${end} AND c.resolved=1
-      AND c.before_json IS NULL AND octet_length(c.after_json) BETWEEN 1 AND 1048576
+      AND c.before_json IS NULL AND octet_length(c.after_json) BETWEEN 1 AND 4194304
       -- node:sqlite binds JavaScript numbers as REAL. Older snapshots may have integer keys.
       AND c.change_id IN (c.revision||':'||c.table_name||':'||c.row_key,
         CAST(c.revision AS REAL)||':'||c.table_name||':'||c.row_key)
