@@ -16,10 +16,7 @@ const make = Effect.fn("AccountsConnectorCredentialsTest.make")(function* (
 ) {
   const opened = yield* makeAccountVault(storage.store, "/synthetic/connector", noKeychain);
   const refuse = () => Effect.fail(new AccountsError({ reason: "unavailable", message: closed! }));
-  const vault =
-    closed === undefined
-      ? opened
-      : { ...opened, protection: refuse(), encrypt: refuse, decrypt: refuse };
+  const vault = closed === undefined ? opened : { ...opened, encrypt: refuse, decrypt: refuse };
   return yield* credentials(storage, vault);
 });
 
@@ -176,20 +173,23 @@ it.effect("keeps an OAuth sign-in retryable when the helper disconnects after op
     const check = yield* encryptBlob(key, "accounts-vault", Redacted.make(new Uint8Array()));
     storage.blobs.set("accounts-vault", Uint8Array.from([2, ...new Uint8Array(16), ...check]));
     let connected = true;
+    let reopen: "denied" | "wrong-key" | "ok" = "denied";
     const vault = yield* makeAccountVault(storage.store, "/synthetic/connector", {
       ...noKeychain,
-      openNative: (_account, _create, silent) =>
-        silent
-          ? Effect.fail(keychainFailures.interaction)
-          : Effect.succeed({
-              encrypt: (name, data) => encryptBlob(key, name, data),
-              decrypt: (name, data) =>
-                connected
-                  ? decryptBlob(key, name, data).pipe(
-                      Effect.mapError(() => keychainFailures.invalid),
-                    )
-                  : Effect.fail(sessionLost),
-            }),
+      openNative: (_account, _create, silent) => {
+        if (silent && reopen === "denied") return Effect.fail(keychainFailures.interaction);
+        connected = true;
+        const current = silent && reopen === "wrong-key" ? Redacted.make(new Uint8Array(32)) : key;
+        return Effect.succeed({
+          encrypt: (name, data) => encryptBlob(current, name, data),
+          decrypt: (name, data) =>
+            connected
+              ? decryptBlob(current, name, data).pipe(
+                  Effect.mapError(() => keychainFailures.invalid),
+                )
+              : Effect.fail(sessionLost),
+        });
+      },
     });
     const store = yield* credentials(storage, vault);
     const ref = yield* store.put(
@@ -202,8 +202,15 @@ it.effect("keeps an OAuth sign-in retryable when the helper disconnects after op
     );
     connected = false;
     expect((yield* Effect.flip(store.readOwned(ref, owner))).reason).toBe("state-unavailable");
-    connected = true;
     expect(Option.isSome(yield* store.readOwned(ref, owner))).toBe(true);
+    // Failure to verify the vault on silent reopen says nothing about this sign-in.
+    connected = false;
+    reopen = "wrong-key";
+    expect((yield* Effect.flip(store.readOwned(ref, owner))).reason).toBe("state-unavailable");
+    expect(Option.isSome(yield* store.readOwned(ref, owner))).toBe(true);
+    // A verified reopen lets the retry detect actual damage to the record.
+    connected = false;
+    reopen = "ok";
     storage.blobs.set(ref, new Uint8Array([1]));
     expect((yield* Effect.flip(store.readOwned(ref, owner))).reason).toBe("invalid-input");
   }),

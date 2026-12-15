@@ -145,9 +145,9 @@ let session = Session(keyForAccount: { id, create, silent in
     decisions += 1
     reply(decisions == 2)
 })
-func call(_ op: Int32, _ bytes: Data, _ expected: Int32) {
+func call(_ op: Int32, _ bytes: Data, _ expected: Int32, id: String = account) {
     let done = DispatchSemaphore(value: 0)
-    session.perform(op, account: account, name: "accounts-vault", data: bytes) { data, code in
+    session.perform(op, account: id, name: "accounts-vault", data: bytes) { data, code in
         precondition(code == expected && (code == 0 ? data == Data() : data == nil))
         done.signal()
     }
@@ -157,6 +157,9 @@ call(6, Data(), -6)
 call(6, Data(), 0)
 precondition(reads == 0)
 call(0, Data(), 0)
+call(3, check, -3, id: "malformed")
+call(3, check, -3, id: String(repeating: "b", count: 64))
+call(3, Data(), -1)
 call(5, check, 0)
 for (error, expected) in [(errSecInteractionNotAllowed, -5), (errSecItemNotFound, -4), (errSecUserCanceled, -6), (errSecDuplicateItem, -7)] {
     status = error

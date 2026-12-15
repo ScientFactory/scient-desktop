@@ -11,7 +11,8 @@ public func request(_ op: Int32, _ account: UnsafePointer<CChar>, _ name: Unsafe
     lock.lock()
     defer { lock.unlock() }
     return autoreleasepool {
-        guard count >= 0, count < Int32.max - 29, let rule = requirement(Identity.service) else { return -1 }
+        // Request and transport failures must never identify a damaged record (-1).
+        guard count >= 0, count < Int32.max - 29, let rule = requirement(Identity.service) else { return -3 }
         if session == nil {
             let connection = NSXPCConnection(serviceName: Identity.service)
             connection.setCodeSigningRequirement(rule)
@@ -33,7 +34,7 @@ public func request(_ op: Int32, _ account: UnsafePointer<CChar>, _ name: Unsafe
             return -2
         }
         if status < 0 { return status }
-        guard let result, result.count <= Int(count) + 29 else { return -1 }
+        guard let result, result.count <= Int(count) + 29 else { return -3 }
         result.copyBytes(to: output.assumingMemoryBound(to: UInt8.self), count: result.count)
         return Int32(result.count)
     }

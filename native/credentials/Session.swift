@@ -21,7 +21,7 @@ final class Session: NSObject, VaultProtocol {
                  reply: @escaping (Data?, Int32) -> Void) {
         queue.async {
             do {
-                guard account.count == 64, account.allSatisfy({ $0.isHexDigit }) else { throw VaultFailure.invalid }
+                guard account.count == 64, account.allSatisfy({ $0.isHexDigit }) else { throw VaultFailure.unavailable }
                 if operation == 5 {
                     // Always read the item again, even if this process still has an open session.
                     let fresh = try self.keyForAccount(account, false, true)
@@ -52,7 +52,7 @@ final class Session: NSObject, VaultProtocol {
                     return
                 }
                 guard account == owner,
-                      operation == 2 || operation == 3 else { throw VaultFailure.invalid }
+                      operation == 2 || operation == 3 else { throw VaultFailure.unavailable }
                 reply(try Vault.transform(data, named: name, with: key, encrypt: operation == 2), 0)
             } catch let failure as VaultFailure {
                 reply(nil, failure.rawValue)

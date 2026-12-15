@@ -11,6 +11,7 @@ import {
   AccountVault,
   decryptBlob,
   encryptBlob,
+  invalidVaultRecord,
   layerWith,
   makeAccountVault,
 } from "./AccountVault.ts";
@@ -36,6 +37,9 @@ describe("AccountVault", () => {
       expect(blobs.size).toBe(0);
       expect(yield* vault.protection).toBe("file");
       expect(vault.credentialsHelper).toBe(false);
+      const damaged = yield* Effect.flip(vault.decrypt("record", new Uint8Array([1])));
+      expect(damaged).toBe(invalidVaultRecord);
+      expect(damaged.reason).toBe("unavailable");
       expect(yield* vault.verify).toBe(true);
       const saved = blobs.get("accounts-vault")!;
       blobs.set("accounts-vault", saved.slice(0, 5));
