@@ -9,6 +9,21 @@ export function activePreviewWindow(guest: WebContents) {
   return owner && !owner.isDestroyed() && owner.isFocused() ? owner : undefined;
 }
 
+// A background agent press must never activate its window. Remember a transfer
+// of keyboard focus until that same window next becomes active.
+const pendingReturns = new WeakMap<WebContents, WebContents>();
+
+export function deferAgentFocusReturn(guest: WebContents, host: WebContents) {
+  if (guest.isDestroyed() || host.isDestroyed() || previewOwner(guest) !== host) return;
+  if (guest.focusedFrame || guest.hostWebContents?.focusedFrame) pendingReturns.set(guest, host);
+}
+
+export function consumeAgentFocusReturn(guest: WebContents, host: WebContents) {
+  const pending = pendingReturns.get(guest);
+  pendingReturns.delete(guest);
+  return pending === host;
+}
+
 /** Focus the app only if this guest still owns the keyboard in the foreground window. */
 export function returnPreviewFocus(guest: WebContents, host: WebContents) {
   if (guest.isDestroyed() || activePreviewWindow(guest)?.webContents !== host) return;

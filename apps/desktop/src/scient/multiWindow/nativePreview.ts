@@ -3,7 +3,12 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
-import { activePreviewWindow, previewOwners, returnPreviewFocus } from "./previewHostWindows.ts";
+import {
+  activePreviewWindow,
+  consumeAgentFocusReturn,
+  previewOwners,
+  returnPreviewFocus,
+} from "./previewHostWindows.ts";
 
 type Request = Parameters<NonNullable<DesktopBridge["previewSurface"]>>[0];
 interface Surface {
@@ -45,9 +50,9 @@ function watchRenderer(owner: Electron.BrowserWindow) {
   host.on("did-navigate", release);
   owner.on("focus", () => {
     for (const surface of surfaces.values()) {
-      if (surface.owner === owner && !surface.visible && surface.guest) {
-        returnPreviewFocus(surface.guest, host);
-      }
+      if (surface.owner !== owner || !surface.guest) continue;
+      const pending = consumeAgentFocusReturn(surface.guest, host);
+      if (pending || !surface.visible) returnPreviewFocus(surface.guest, host);
     }
   });
   host.on("render-process-gone", release);
@@ -114,6 +119,7 @@ function createSurface(
     current.guest = guest;
     guest.on("input-event", (_event, input) => {
       if (input.type === "mouseDown" && current.lease && !current.owner.isDestroyed()) {
+        consumeAgentFocusReturn(guest, current.owner.webContents);
         current.owner.webContents.send(PREVIEW_SURFACE_CHANNEL, current.lease);
       }
     });
@@ -196,8 +202,10 @@ export async function updatePreviewSurface(
       ? 0
       : image.resize({ width: Math.min(1600, image.getSize().width) }).toDataURL();
   } else if (action === "focus") {
-    if (current.visible && guest && !guest.isDestroyed() && activePreviewWindow(guest))
+    if (current.visible && guest && !guest.isDestroyed() && activePreviewWindow(guest)) {
+      consumeAgentFocusReturn(guest, owner.webContents);
       guest.focus();
+    }
   } else if (layout && action === "layout") {
     const zoom = owner.webContents.getZoomFactor();
     const px = (value: number) => Math.round(value * zoom);

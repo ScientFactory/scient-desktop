@@ -2,7 +2,7 @@ import * as NodeEvents from "node:events";
 import type { BrowserWindow, WebContents } from "electron";
 import { expect, it, vi } from "vite-plus/test";
 import { disposePreviewSurface, updatePreviewSurface } from "./nativePreview.ts";
-import { previewOwner } from "./previewHostWindows.ts";
+import { deferAgentFocusReturn, previewOwner } from "./previewHostWindows.ts";
 
 const mocks = vi.hoisted(() => ({
   views: [] as {
@@ -31,7 +31,9 @@ vi.mock("electron", () => ({
 function appWindow() {
   return Object.assign(new NodeEvents.EventEmitter(), {
     webContents: Object.assign(new NodeEvents.EventEmitter(), {
+      isDestroyed: () => false,
       getZoomFactor: () => 1.5,
+      send: vi.fn(),
       focus: vi.fn(),
     }),
     isDestroyed: () => false,
@@ -108,8 +110,26 @@ it("moves a single guest and ignores the old window's delayed release and close"
   ).toBe(47);
   await updatePreviewSurface(b, { ...mount, action: "focus", lease: "b" });
   expect(guest.focus).toHaveBeenCalledOnce();
+  // A toast clips the visible page without taking keyboard focus.
+  await updatePreviewSurface(b, {
+    ...presentation,
+    layout: { ...layout, visible: true, drawing: false, y: 40, height: 60, top: -40 },
+  });
+  expect(view.setVisible).toHaveBeenLastCalledWith(true);
+  expect(view.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 60, width: 300, height: 90 });
+  b.emit("focus");
+  expect(b.webContents.focus).toHaveBeenCalledOnce();
   await updatePreviewSurface(b, presentation);
   expect(b.webContents.focus).toHaveBeenCalledTimes(2);
+  await updatePreviewSurface(b, { ...presentation, layout: { ...layout, visible: true } });
+  deferAgentFocusReturn(guest, b.webContents);
+  b.emit("focus");
+  b.emit("focus");
+  expect(b.webContents.focus).toHaveBeenCalledTimes(3);
+  deferAgentFocusReturn(guest, b.webContents);
+  (guest as NodeEvents.EventEmitter).emit("input-event", {}, { type: "mouseDown" });
+  b.emit("focus");
+  expect(b.webContents.focus).toHaveBeenCalledTimes(3);
   view.setVisible.mockClear();
   b.webContents.emit("did-navigate");
   expect(view.setVisible).toHaveBeenCalledWith(false);
