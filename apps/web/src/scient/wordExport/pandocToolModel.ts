@@ -10,7 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type PandocToolViewKind =
   | "loading"
@@ -100,10 +100,9 @@ export function pandocToolView(input: {
   readonly error: string | null;
   /** The error came from reading the status, not from asking for the install. */
   readonly errorFromCheck?: boolean;
-  readonly resolve?: MessageResolver;
+  readonly resolve: MessageResolver;
 }): PandocToolView {
-  const { status } = input;
-  const resolve = input.resolve ?? m;
+  const { status, resolve } = input;
   if (input.error !== null && (status === null || input.errorFromCheck === true)) {
     return {
       kind: "failed",
@@ -195,7 +194,7 @@ export function pandocToolView(input: {
 }
 
 /** The Word tab's one-word state on Settings ▸ Documents. */
-export function pandocToolSummary(view: PandocToolView, resolve: MessageResolver = m): string {
+export function pandocToolSummary(view: PandocToolView, resolve: MessageResolver): string {
   switch (view.kind) {
     case "loading":
       return resolve(msg("Checking…"));

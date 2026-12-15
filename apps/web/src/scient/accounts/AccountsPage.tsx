@@ -159,7 +159,6 @@ import {
   type CredentialRepairPrompt,
 } from "../analytics/accountBrowserAnalytics";
 import { useWebsiteSessions } from "./useWebsiteSessions";
-import { m } from "~/i18n/messages";
 
 /** Provider rows last read per environment, so a refresh doesn't empty "Apps and connectors". */
 const providerRowsCache: ProviderRowsCache = new Map();
@@ -495,10 +494,10 @@ function AccountRow({
                   if (result.ok)
                     toastManager.add(
                       result.value.result === "works"
-                        ? { type: "success", title: m(msg("Works")) }
+                        ? { type: "success", title: messages(msg("Works")) }
                         : result.value.result === "refused"
-                          ? { type: "error", title: m(msg("Key refused")) }
-                          : { type: "info", title: m(msg("Value readable")) },
+                          ? { type: "error", title: messages(msg("Key refused")) }
+                          : { type: "info", title: messages(msg("Value readable")) },
                     );
                 }
                 setBusy(false);
@@ -1023,15 +1022,19 @@ export function MainSiteChoice({
     if (outcome === "copied" || outcome === "same")
       toastManager.add({
         type: "success",
-        title: m(msg`Copied ${{ from }}'s Google sign-in into Main`),
+        title: messages(msg`Copied ${{ from }}'s Google sign-in into Main`),
       });
     else if (outcome === "conflict")
       toastManager.add({
         type: "info",
-        title: m(msg("Main already holds a Google sign-in")),
-        description: m(msg("Sign out of Google in Main, then copy again.")),
+        title: messages(msg("Main already holds a Google sign-in")),
+        description: messages(msg("Sign out of Google in Main, then copy again.")),
       });
-    else toastManager.add({ type: "error", title: m(msg("Couldn't copy the sign-in into Main")) });
+    else
+      toastManager.add({
+        type: "error",
+        title: messages(msg("Couldn't copy the sign-in into Main")),
+      });
   };
   return (
     <span className="flex items-center gap-1">
@@ -1236,7 +1239,7 @@ function ApiKeysDialog({
     if (row.stored === "files") onKept(row.file, row.name);
     toastManager.add({
       type: "success",
-      title: m(msg`Kept ${{ name: row.name }} in Accounts`),
+      title: messages(msg`Kept ${{ name: row.name }} in Accounts`),
     });
   };
   return (
@@ -1288,7 +1291,9 @@ function ApiKeysDialog({
                   <span className="block whitespace-normal text-destructive-foreground">
                     {gt`Refused by ${{
                       uses: new Intl.ListFormat(undefined, { type: "conjunction" }).format(
-                        row.uses.filter((use) => use.refused).map((use) => keyUseLabel(use)),
+                        row.uses
+                          .filter((use) => use.refused)
+                          .map((use) => keyUseLabel(use, messages)),
                       ),
                     }}`}
                   </span>
@@ -1935,16 +1940,16 @@ function AccountsContent({
                 toastManager.add({
                   type: "success",
                   title: result.value.alreadyRunning
-                    ? m(msg("Already checking your accounts"))
+                    ? messages(msg("Already checking your accounts"))
                     : result.value.checked
                       ? result.value.skipped
-                        ? m(
+                        ? messages(
                             msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
                           )
-                        : m(
+                        : messages(
                             msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
                           )
-                      : m(msg("No sign-ins to check yet")),
+                      : messages(msg("No sign-ins to check yet")),
                 });
             }}
           >

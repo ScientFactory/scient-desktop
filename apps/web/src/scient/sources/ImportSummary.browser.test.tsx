@@ -2,6 +2,7 @@ import "../../index.css";
 
 import type { ScientSourceImportOperation } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -57,13 +58,16 @@ describe("a finished Zotero import's receipt", () => {
         { kind: "highlights", count: 3 },
       ]),
     ];
-    const content = importResultContent({
-      operation: operation(items),
-      outcome: null,
-      referenceFile: null,
-      target: "library",
-      onShowSources,
-    });
+    const content = importResultContent(
+      {
+        operation: operation(items),
+        outcome: null,
+        referenceFile: null,
+        target: "library",
+        onShowSources,
+      },
+      mSource,
+    );
     await using _screen = await render(<Receipt content={content} />, { router: false });
 
     // The summary counts the exceptions; the details say each once.

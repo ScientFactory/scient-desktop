@@ -4,11 +4,10 @@ import type {
   ThreadSection,
   ThreadSectionProjectRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import { readThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useThreadSectionActions } from "./actions";
@@ -137,6 +136,7 @@ export function useNewSectionForThreads(
   readonly popover: ReactNode;
   readonly close: () => void;
 } {
+  const m = useMessages();
   const { catalogs, create } = useThreadSectionCatalogs();
   const { moveThreadsToSection } = useThreadSectionActions();
   const { environments } = useEnvironments();

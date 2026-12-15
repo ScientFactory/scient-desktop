@@ -1,9 +1,11 @@
 import type { NodeViewConstructor } from "prosemirror-view";
 
+import type { MessageResolver } from "~/i18n/messages";
 import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/RichFenceSourceActions";
 
 import type { ScientMarkdownLinkOpenHandler } from "../linkOpen";
 import { scientMarkdownSchema } from "../prosemirror/schema";
+import { markdownTableView } from "../prosemirror/tables";
 import { createPresentationNodeView, guardPresentationMutations } from "./presentationMutations";
 import {
   createScientCodeBlockNodeView,
@@ -41,6 +43,8 @@ export type {
 } from "./externalPresentation";
 
 export interface ScientMarkdownNodeViewOptions {
+  /** Returns the owner's current resolver for the editor's own labels; read at the point of use. */
+  readonly messages: () => MessageResolver;
   readonly onOpenWikiLink?: ScientMarkdownLinkOpenHandler;
   readonly openCitation?: ScientMarkdownCitationOpener;
   readonly registerCodeEditor?: ScientMarkdownCodeEditorRegistrar;
@@ -62,7 +66,7 @@ export function buildScientMarkdownNodeViews(
   const constructors: Record<string, NodeViewConstructor> = {
     ...Object.fromEntries(
       Object.entries(scientMarkdownSchema.nodes)
-        // The table plugin owns its wrapper, sizing and selection controls.
+        // The table view below owns its wrapper, sizing and selection controls.
         .filter(([name, type]) => name !== "table" && !type.isText && type.spec.toDOM)
         .map(([name]) => [name, createPresentationNodeView]),
     ),
@@ -71,28 +75,39 @@ export function buildScientMarkdownNodeViews(
         node,
         view,
         getPos,
+        options.messages,
         options.resolveTheme,
         options.registerExternalPresentation,
         options.showRichFenceContextMenu,
         options.registerCodeEditor,
       ),
     citation: (node, view, getPos) =>
-      createScientReferenceNodeView(node, view, getPos, undefined, options.openCitation),
-    display_math: createScientMathNodeView,
+      createScientReferenceNodeView(
+        node,
+        view,
+        getPos,
+        options.messages,
+        undefined,
+        options.openCitation,
+      ),
+    display_math: (node, view, getPos) =>
+      createScientMathNodeView(node, view, getPos, options.messages),
     image: (node, view, getPos) =>
       createScientImageNodeView(
         node,
         view,
         getPos,
+        options.messages,
         options.resolveImageSource,
         options.registerExternalPresentation,
         options.imageOptions,
       ),
-    inline_math: createScientMathNodeView,
+    inline_math: (node, view, getPos) =>
+      createScientMathNodeView(node, view, getPos, options.messages),
     footnote_definition: (node, view, getPos) =>
-      createScientReferenceNodeView(node, view, getPos, options.registerFootnote),
+      createScientReferenceNodeView(node, view, getPos, options.messages, options.registerFootnote),
     footnote_reference: (node, view, getPos) =>
-      createScientReferenceNodeView(node, view, getPos, options.registerFootnote),
+      createScientReferenceNodeView(node, view, getPos, options.messages, options.registerFootnote),
     list_item: (node, view, getPos) =>
       createScientTaskListItemNodeView(node, view, getPos, options.registerTaskCheckbox),
     raw_block: (node, view, getPos) =>
@@ -100,6 +115,7 @@ export function buildScientMarkdownNodeViews(
         node,
         view,
         getPos,
+        options.messages,
         options.registerRawSourceEditor,
         options.registerCodeEditor,
       ),
@@ -108,16 +124,21 @@ export function buildScientMarkdownNodeViews(
         node,
         view,
         getPos,
+        options.messages,
         options.onOpenWikiLink,
         options.wikiLinkTargetExists,
         options.registerWikiLink,
         options.registerExternalPresentation,
       ),
   };
-  return Object.fromEntries(
-    Object.entries(constructors).map(([name, create]) => [
-      name,
-      (...args: Parameters<NodeViewConstructor>) => guardPresentationMutations(create(...args)),
-    ]),
-  );
+  return {
+    ...Object.fromEntries(
+      Object.entries(constructors).map(([name, create]) => [
+        name,
+        (...args: Parameters<NodeViewConstructor>) => guardPresentationMutations(create(...args)),
+      ]),
+    ),
+    // Guards its own presentation mutations.
+    table: (node, view) => markdownTableView(node, view, options.messages),
+  };
 }

@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface DroppedProjectFolderData {
   readonly files: Iterable<File>;
@@ -40,6 +40,7 @@ export function getAvailableNewProjectPath(
 export function resolveDroppedProjectFolder(
   data: DroppedProjectFolderData,
   getPathForFile: (file: File) => string | null,
+  m: MessageResolver,
 ): DroppedProjectFolderResult {
   const items = Array.from(data.items).filter((item) => item.kind === "file");
   const files = Array.from(data.files);

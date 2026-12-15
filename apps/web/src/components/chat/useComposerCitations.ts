@@ -2,13 +2,13 @@
 import type { AssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
-import { m } from "../../i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { toastManager } from "../ui/toast";
 
 export function useComposerCitations(composerRef: ComposerHandleRef) {
+  const m = useMessages();
   const citeAssistantText = (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,

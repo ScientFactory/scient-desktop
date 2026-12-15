@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS } from "~/pierre-tree-theme";
 import { projectEnvironment } from "~/state/projects";
@@ -57,8 +57,8 @@ export function scientReadOnlyRowDecoration(
   treeEntriesRef: RefObject<ReadonlyMap<string, ProjectDirectoryEntry>>,
   loadingDirectoriesRef: RefObject<ReadonlySet<string>>,
   /** Folders linked to Overleaf: they carry its mark. */
-  overleafFoldersRef?: RefObject<ReadonlySet<string>>,
-  resolve: MessageResolver = m,
+  overleafFoldersRef: RefObject<ReadonlySet<string>> | undefined,
+  resolve: MessageResolver,
 ): FileTreeRowDecorationRenderer {
   return ({ item, row }) => {
     const relativePath = item.path.replace(/\/$/, "");

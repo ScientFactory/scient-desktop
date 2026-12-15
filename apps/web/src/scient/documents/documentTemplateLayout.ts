@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Which templates a new document offers on its page and which behind "More",
@@ -144,7 +144,7 @@ export function templateActions(
   id: string,
   defaultTemplate: string,
   own = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): readonly TemplateMenuItem[] {
   const placing: TemplateMenuItem[] = [
     defaultTemplate === id

@@ -7,10 +7,11 @@ import {
 import { msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function roomCommandSucceeded<A>(
   result: AtomCommandResult<A, unknown>,
+  m: MessageResolver,
 ): result is Extract<typeof result, { _tag: "Success" }> {
   if (result._tag === "Success") return true;
   if (!isAtomCommandInterrupted(result)) {

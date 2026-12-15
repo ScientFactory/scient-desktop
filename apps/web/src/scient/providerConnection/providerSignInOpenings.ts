@@ -5,10 +5,9 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "~/i18n/messages";
 import { onboardingForRequest } from "./onboardingSignIn";
 import {
   isChromeProfileUnavailable,
@@ -71,6 +70,7 @@ export async function openProviderSignInPage(input: {
     setOpening(id, { status: "opened", error: null });
   } catch (error) {
     // The native error can name the link or local paths; users see fixed guidance.
+    const m = await getMessages();
     const blocked = isSignInPageBlocked(error);
     setOpening(id, {
       status: "failed",

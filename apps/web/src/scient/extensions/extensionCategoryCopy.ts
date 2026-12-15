@@ -1,6 +1,6 @@
 import { type Msg, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * The Discover categories in the app's language. The server sends their titles and descriptions
@@ -90,7 +90,7 @@ function translated(
 /** A Discover section's title, translated when Scient knows its words. */
 export function extensionCategoryTitle(
   section: { readonly title: string },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return translated(CATEGORY_TITLES, section.title, resolve);
 }
@@ -98,7 +98,7 @@ export function extensionCategoryTitle(
 /** A Discover section's description, translated when Scient knows its words. */
 export function extensionCategoryDescription(
   section: { readonly description?: string | undefined },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | undefined {
   return section.description === undefined
     ? undefined

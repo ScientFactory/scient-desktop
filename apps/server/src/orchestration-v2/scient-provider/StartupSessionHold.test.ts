@@ -16,7 +16,7 @@ type Entry = {
   readonly runtime: ProviderAdapterSessionRuntime;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
-  readonly idleFiber: Fiber.Fiber<void, never> | null;
+  readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
 };
 
 const entry = (
@@ -33,7 +33,7 @@ const entry = (
 const makeScenario = () =>
   Effect.gen(function* () {
     const sessions = yield* Ref.make(new Map([[key, entry(runtimeA, null)]]));
-    const cancelled: Array<Fiber.Fiber<void, never>> = [];
+    const cancelled: Array<Fiber.Fiber<unknown, unknown>> = [];
     const forked: Array<{
       readonly generation: number;
       readonly expectedRuntime: ProviderAdapterSessionRuntime;

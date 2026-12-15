@@ -1,4 +1,5 @@
 import type { ScientPandocToolStatus } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pandocToolView } from "./pandocToolModel";
@@ -27,6 +28,7 @@ describe("pandocToolView", () => {
       status: status({ reinstallRequired: true }),
       requesting: false,
       error: null,
+      resolve: mSource,
     });
     expect(view).toMatchObject({
       kind: "reinstall",
@@ -36,8 +38,12 @@ describe("pandocToolView", () => {
     expect(view.detail).toBe("Pandoc could not be started. Reinstall it to export to Word.");
     // While the reinstall runs, and if it fails, the usual progress and retry show.
     expect(
-      pandocToolView({ status: status({ reinstallRequired: true }), requesting: true, error: null })
-        .kind,
+      pandocToolView({
+        status: status({ reinstallRequired: true }),
+        requesting: true,
+        error: null,
+        resolve: mSource,
+      }).kind,
     ).toBe("installing");
     expect(
       pandocToolView({
@@ -53,18 +59,23 @@ describe("pandocToolView", () => {
         }),
         requesting: false,
         error: null,
+        resolve: mSource,
       }).actionLabel,
     ).toBe("Try again");
   });
 
   it("lets a status that could not be read be read again", () => {
-    expect(pandocToolView({ status: null, requesting: false, error: "Offline." })).toMatchObject({
+    expect(
+      pandocToolView({ status: null, requesting: false, error: "Offline.", resolve: mSource }),
+    ).toMatchObject({
       kind: "failed",
       detail: "Offline.",
       actionLabel: "Check again",
       unchecked: true,
     });
-    expect(pandocToolView({ status: null, requesting: false, error: null }).kind).toBe("loading");
+    expect(
+      pandocToolView({ status: null, requesting: false, error: null, resolve: mSource }).kind,
+    ).toBe("loading");
   });
 
   it("shows a failed progress poll over stale downloading status and offers a status retry", () => {
@@ -81,6 +92,7 @@ describe("pandocToolView", () => {
         }),
         requesting: false,
         error: "Status temporarily unavailable.",
+        resolve: mSource,
       }),
     ).toMatchObject({
       kind: "failed",

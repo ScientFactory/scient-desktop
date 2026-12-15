@@ -1,10 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 
 import { markdownQuote, type DocumentQuote } from "./quoteFormat";
 
@@ -89,20 +88,26 @@ export async function quoteInDocument(
 ): Promise<void> {
   const target = latestTarget(environmentId, root);
   if (target?.insert(quote)) {
+    const m = await getMessages();
     toastManager.add({
       type: "success",
       title: m(msg`Quoted in ${{ document: target.label }}`),
     });
     return;
   }
-  try {
-    await navigator.clipboard.writeText(markdownQuote(quote).markdown);
+  // Copy within the click's task; the catalog loads only for the toast.
+  const copied = await navigator.clipboard.writeText(markdownQuote(quote).markdown).then(
+    () => true,
+    () => false,
+  );
+  const m = await getMessages();
+  if (copied) {
     toastManager.add({
       type: "info",
       title: m(msg("Quote copied")),
       description: m(msg("Open a Markdown or LaTeX document to insert quotes there.")),
     });
-  } catch {
+  } else {
     toastManager.add({ type: "error", title: m(msg("Couldn't copy the quote")) });
   }
 }

@@ -67,6 +67,7 @@ function DesktopAppUpdateButton({ bridge }: { readonly bridge: DesktopBridge }) 
         onClose: () => {
           readyNotice.current = null;
         },
+        m: messages,
       });
       return;
     }

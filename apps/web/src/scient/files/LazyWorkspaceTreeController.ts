@@ -4,9 +4,7 @@ import type {
   ProjectDirectoryView,
   ProjectListDirectoryResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 type BranchStatus = "idle" | "loading" | "loaded" | "failed";
 
@@ -50,10 +48,10 @@ function parentDirectory(relativePath: string): string {
   return separator < 0 ? "" : relativePath.slice(0, separator);
 }
 
-function errorMessage(error: unknown): string {
+async function errorMessage(error: unknown): Promise<string> {
   return error instanceof Error
     ? error.message
-    : m(msg("Workspace directory could not be loaded."));
+    : (await getMessages())(msg("Workspace directory could not be loaded."));
 }
 
 /**
@@ -324,12 +322,14 @@ export class LazyWorkspaceTreeController {
         this.#apply(relativeDirectory, result.entries);
         return true;
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        if (!this.#isCurrent(relativeDirectory, generation, requestVersion)) return false;
+        const message = await errorMessage(error);
         if (!this.#isCurrent(relativeDirectory, generation, requestVersion)) return false;
         this.#branches.set(relativeDirectory, {
           status: "failed",
           children: this.#branches.get(relativeDirectory)?.children ?? EMPTY_CHILDREN,
-          error: errorMessage(error),
+          error: message,
           hasLoadedOnce: this.#branches.get(relativeDirectory)?.hasLoadedOnce ?? false,
         });
         this.#emit();

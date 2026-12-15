@@ -1,4 +1,4 @@
-import { mFallback, msg, type Msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { mSource, msg, type Msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import type {
   EnvironmentId,
   ScientSourceDetailResult,
@@ -86,7 +86,7 @@ function creatorRoleFromText(text: string, translate: (label: string | Msg) => s
   const known =
     CREATOR_ROLES.find(([token]) => token.toLowerCase() === lower) ??
     CREATOR_ROLES.find(([, label]) => translate(label).toLowerCase() === lower) ??
-    CREATOR_ROLES.find(([, label]) => mFallback(label).toLowerCase() === lower);
+    CREATOR_ROLES.find(([, label]) => mSource(label).toLowerCase() === lower);
   return known ? known[0] : text;
 }
 

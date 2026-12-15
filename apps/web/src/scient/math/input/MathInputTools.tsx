@@ -324,7 +324,9 @@ export function MathInputTools({
               <span className="text-xs">
                 <T>Customize in Settings → Shortcuts → Math.</T>
               </span>
-              {error || panel.notice ? <span role="status">{panel.notice || error}</span> : null}
+              {error || panel.notice ? (
+                <span role="status">{panel.notice ? messages(panel.notice) : error}</span>
+              ) : null}
             </span>
           </PopoverPopup>
         ) : null}

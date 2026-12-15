@@ -18,7 +18,7 @@ import { CellSelection, cellAround, findTable } from "prosemirror-tables";
 import { EditorView, type DirectEditorProps } from "prosemirror-view";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/RichFenceSourceActions";
 
@@ -139,6 +139,11 @@ export interface ScientMarkdownUploadedImage {
 }
 
 export interface ScientMarkdownEditorViewOptions {
+  /**
+   * Returns the owner's current resolver for the editor's own labels. Read at the point of use,
+   * so labels drawn after a language switch use the new language without recreating the editor.
+   */
+  readonly messages: () => MessageResolver;
   readonly source: string;
   readonly revision: string;
   readonly authoritativeSource?: string;
@@ -352,6 +357,7 @@ function rangeRect(view: EditorView, from: number, to: number): DOMRect {
 }
 
 function accessibilityAttributes(
+  m: MessageResolver,
   mode: MarkdownDocumentMode,
   ariaLabel: string,
   empty: boolean,
@@ -1317,6 +1323,7 @@ export class ScientMarkdownEditorView {
     return {
       state: this.session.state,
       attributes: accessibilityAttributes(
+        this.options.messages(),
         this.mode,
         this.ariaLabel ?? this.options.ariaLabel,
         documentIsEmpty(this.session.state.doc),
@@ -1331,6 +1338,7 @@ export class ScientMarkdownEditorView {
         this.applyTransaction(transaction, origin);
       },
       nodeViews: buildScientMarkdownNodeViews({
+        messages: this.options.messages,
         imageOptions: {
           ...this.options.imageOptions,
           ...(this.options.uploadImage ? { uploadImage: this.options.uploadImage } : {}),
@@ -2016,6 +2024,7 @@ export class ScientMarkdownEditorView {
     if (!view) return;
     view.setProps({
       attributes: accessibilityAttributes(
+        this.options.messages(),
         this.mode,
         this.ariaLabel ?? this.options.ariaLabel,
         documentIsEmpty(view.state.doc),
@@ -2086,7 +2095,11 @@ export class ScientMarkdownEditorView {
     const slashItems =
       slashQuery === null
         ? []
-        : filterScientMarkdownSlashCommands(slashQuery, this.canInsertResults);
+        : filterScientMarkdownSlashCommands(
+            slashQuery,
+            this.canInsertResults,
+            this.options.messages(),
+          );
     const citationItems = this.citationMenu()?.items ?? [];
     return {
       activeMarks,
@@ -2258,7 +2271,11 @@ export class ScientMarkdownEditorView {
   private handleSlashKeyDown(event: KeyboardEvent): boolean {
     const query = this.slashQuery();
     if (query === null) return false;
-    const items = filterScientMarkdownSlashCommands(query, this.canInsertResults);
+    const items = filterScientMarkdownSlashCommands(
+      query,
+      this.canInsertResults,
+      this.options.messages(),
+    );
     if (items.length === 0) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();

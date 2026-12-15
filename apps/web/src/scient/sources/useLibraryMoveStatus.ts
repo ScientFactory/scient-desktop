@@ -8,7 +8,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { organizeScientSources, readLibraryMoveStatus } from "./client";
 import { isLostAnswerError, sourcesErrorMessage } from "./errorMessage";
 import { libraryMoveCanGoBack, libraryMoveLine, libraryMoveRunning } from "./libraryMoveStatus";
@@ -128,8 +127,8 @@ export function useLibraryMoveStatus(input: {
     }).catch((cause: unknown) => {
       toastManager.add({
         type: "error",
-        title: m(msg("The summary was not dismissed")),
-        description: sourcesErrorMessage(cause),
+        title: resolve(msg("The summary was not dismissed")),
+        description: sourcesErrorMessage(cause, resolve),
       });
     });
 
@@ -170,8 +169,8 @@ export function useLibraryMoveStatus(input: {
             setAsks((value) => value + 1);
             toastManager.add({
               type: "warning",
-              title: m(msg("Moving back could not be confirmed")),
-              description: m(
+              title: resolve(msg("Moving back could not be confirmed")),
+              description: resolve(
                 msg(
                   "No answer came back. If the move back starts, the Library shows it; this is checked for the next two minutes.",
                 ),
@@ -181,8 +180,8 @@ export function useLibraryMoveStatus(input: {
           }
           toastManager.add({
             type: "error",
-            title: m(msg("The Library was not moved back")),
-            description: sourcesErrorMessage(cause),
+            title: resolve(msg("The Library was not moved back")),
+            description: sourcesErrorMessage(cause, resolve),
           });
         });
         onStoreChanged();

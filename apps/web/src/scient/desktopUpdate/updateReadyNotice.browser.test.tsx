@@ -2,6 +2,7 @@ import { page } from "vitest/browser";
 
 import { render as _fixtureRender, type Screen } from "../../../test/render";
 import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import type { ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -115,6 +116,7 @@ describe("showScientUpdateReadyNotice", () => {
       state: downloadedState(),
       anchor: null,
       install,
+      m: mSource,
     });
 
     lastNotice(toasts.add).actionProps.onClick();
@@ -134,6 +136,7 @@ describe("showScientUpdateReadyNotice", () => {
       shell: noticeShell,
       state: downloadedState({ availableVersion: "0.6.20" }),
       anchor: null,
+      m: mSource,
     });
 
     const host = await renderDescription(_fixture, lastNotice(toasts.add).description);

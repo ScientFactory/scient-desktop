@@ -1,5 +1,6 @@
 import { EnvironmentId, MessageId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { mSource } from "gt-react";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
@@ -42,7 +43,7 @@ function Host(props: {
         worktreePath={props.worktreePath === undefined ? "/worktree" : props.worktreePath}
         onConfirm={props.onConfirm}
         reverting={props.reverting ?? false}
-        describeUnrestorableFiles={describeUnrestorableRevertFiles}
+        describeUnrestorableFiles={(reason) => describeUnrestorableRevertFiles(reason, mSource)}
         renderDetails={(error) => (
           <ScientRevertDialogDiagnostics
             fileHistoryIssue={props.fileHistoryIssue ?? null}

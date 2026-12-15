@@ -12,12 +12,11 @@ import {
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
 import { Atom } from "effect/reactivity";
-import { msg, plural, part } from "gt-react";
+import { getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
@@ -93,6 +92,7 @@ export async function startFanoutThread(input: {
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
 }): Promise<boolean> {
+  const m = await getMessages();
   const { retryKey, uncertainSubmissions } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
@@ -203,6 +203,7 @@ export async function rewindToMessage(input: {
   | { readonly error: string; readonly prompt?: never }
   | { readonly error: null; readonly prompt: string }
 > {
+  const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
   const draftAtStart = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   const assertCurrent = (rewound = false) => {
@@ -475,6 +476,7 @@ export function prepareTurnAttachments(input: {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
   return Promise.all(
     input.attachments.map(async (attachment) => {
+      const m = await getMessages();
       if (usesAttachmentUploads) {
         await refreshExpiredAttachmentUploads({
           environmentId,

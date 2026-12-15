@@ -15,7 +15,7 @@ import { graphemeCutIndex } from "@t3tools/shared/String";
 // SCIENT-FORK:START — tolerant usage decoding for projected presentation.
 import { asUsage } from "./scientAgentPanel.ts";
 // SCIENT-FORK:END
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type RuntimeSubagentStatus =
@@ -139,7 +139,7 @@ export function createSubagentWakeMatcher() {
   };
 }
 
-export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {
+export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
   return resolve(
     msg`${plural(
       { count },
@@ -177,7 +177,7 @@ function workflowUsage(source: {
 }
 
 /** Shown in place of a duration: a member whose answer a resumed run reused never ran in it. */
-export function workflowMemberCachedLabel(resolve: M = mFallback): string {
+export function workflowMemberCachedLabel(resolve: M = mSource): string {
   return resolve(
     msg({ context: "workflow agent whose answer was reused from an earlier run" })`Cached`,
   );
@@ -364,7 +364,7 @@ export function projectedSubagentsToRuntime(
 
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SubagentWorkflowGroup> {
   const workflows = agents
     .filter((agent) => agent.kind === "workflow")
@@ -485,7 +485,7 @@ export function resolveWorkflowOpening(
     }>;
     readonly parentSubagents: ReadonlyArray<ProjectedSubagent> | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorkflowOpening | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
@@ -535,7 +535,7 @@ const WORKFLOW_AGENT_COUNTS = {
 /** The opening block's heading: the workflow, what it does, and how its agents stand. */
 export function workflowOpeningHeadline(
   opening: WorkflowOpening,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly title: string;
   readonly description: string | null;

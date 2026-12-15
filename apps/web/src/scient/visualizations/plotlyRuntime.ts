@@ -1,7 +1,7 @@
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import type { Config, Data, Frame, Layout, PlotlyHTMLElement } from "plotly.js";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { isRecord } from "./chartJson";
 import { SCIENT_CHART_SERIES_COLORS } from "./chartPalette";
@@ -385,7 +385,7 @@ interface PlotlyEventGraph {
   removeAllListeners(event: string): void;
 }
 
-function plotlyWebGlUnavailableMessage(graph: HTMLElement): string {
+function plotlyWebGlUnavailableMessage(graph: HTMLElement, m: MessageResolver): string {
   const bounds = graph.getBoundingClientRect();
   if (!(bounds.width > 1 && bounds.height > 1)) {
     return m(
@@ -443,7 +443,7 @@ export async function mountPlotlyView(input: {
   try {
     graph = await reactPlotlyFigure(runtime, input.container, initialFigure);
     if (input.parsed.hasWebGl && graph.querySelector(".no-webgl") != null) {
-      throw new Error(plotlyWebGlUnavailableMessage(graph));
+      throw new Error(plotlyWebGlUnavailableMessage(graph, await getMessages()));
     }
   } catch (cause) {
     if (input.parsed.hasWebGl) releasePlotlyWebGlContexts(input.container);

@@ -10,7 +10,7 @@ import {
 import { SCIENT_LIBRARY_MERGES_TO_REVIEW } from "@scientfactory/scient-sources";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "../../components/ui/button";
 import { DUPLICATE_LABELS } from "./libraryDuplicateLabels";
@@ -81,8 +81,8 @@ export function LibraryMoveNotice(props: {
  */
 export function libraryMoveActivity(
   move: LibraryMoveStatus,
-  onReview?: () => void,
-  resolve: MessageResolver = m,
+  onReview: (() => void) | undefined,
+  resolve: MessageResolver,
 ): SourcesActivityItem | null {
   const { line } = move;
   if (!line) return null;

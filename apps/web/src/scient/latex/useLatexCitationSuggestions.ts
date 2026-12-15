@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useLocale, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { getActiveLocale, m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { projectEnvironment } from "~/state/projects";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
@@ -64,8 +65,11 @@ export function useLatexCitationSuggestions(
     };
   },
   // The LaTeX editor passes the English resolver; the Markdown editor keeps the app language.
-  resolve: MessageResolver = m,
+  resolve?: MessageResolver,
 ): (typed: string) => ReadonlyArray<LatexCitationSuggestion> {
+  const appMessages = useMessages();
+  const messages = resolve ?? appMessages;
+  const locale = useLocale();
   const root = input.root ?? "";
   const environmentId = root ? input.environmentId : null;
   const version = useLibraryVersionStore((state) => state.byRoot[root] ?? "");
@@ -132,7 +136,7 @@ export function useLatexCitationSuggestions(
     const { paths, reachesLibrary } = linked();
     read(paths);
     // The hint is translated, so a language switch must not reuse the last answer.
-    const key = JSON.stringify([typed, paths, reachesLibrary, getActiveLocale()]);
+    const key = JSON.stringify([typed, paths, reachesLibrary, locale]);
     if (answered.current?.key === key && answered.current.library === library) {
       return answered.current.result;
     }
@@ -152,7 +156,7 @@ export function useLatexCitationSuggestions(
         .filter((part) => part !== null)
         .join(" · "),
       ...(candidate.sourceId && !reachesLibrary
-        ? { note: resolve(LIBRARY_BIBLIOGRAPHY_HINT) }
+        ? { note: messages(LIBRARY_BIBLIOGRAPHY_HINT) }
         : {}),
     }));
     answered.current = { key, library, result };

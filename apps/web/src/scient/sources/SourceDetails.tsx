@@ -1100,7 +1100,7 @@ export function SourceDetails(props: {
                     toastManager.add({
                       type: "error",
                       title: gt`Source could not be moved to Trash`,
-                      description: sourcesErrorMessage(cause),
+                      description: sourcesErrorMessage(cause, m),
                     });
                   });
                 }}

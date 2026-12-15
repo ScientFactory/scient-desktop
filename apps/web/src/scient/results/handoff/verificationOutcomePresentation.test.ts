@@ -1,4 +1,5 @@
 import type { ResultHandoffVerification } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { verificationOutcomeSummary } from "./verificationOutcomePresentation";
@@ -15,14 +16,17 @@ const env: NonNullable<ResultHandoffVerification["environment"]> = {
 describe("verificationOutcomeSummary", () => {
   it("uses Verified only when all outputs matched without caveats", () => {
     expect(
-      verificationOutcomeSummary({
-        status: "verified",
-        environment: env,
-        outputs: [
-          { path: "metrics.json", status: "matched" },
-          { path: "roc.png", status: "matched" },
-        ],
-      }),
+      verificationOutcomeSummary(
+        {
+          status: "verified",
+          environment: env,
+          outputs: [
+            { path: "metrics.json", status: "matched" },
+            { path: "roc.png", status: "matched" },
+          ],
+        },
+        mSource,
+      ),
     ).toEqual({ label: "Verified", completed: true });
   });
 });

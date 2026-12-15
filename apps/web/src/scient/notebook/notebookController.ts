@@ -15,7 +15,6 @@ import { msg } from "gt-react";
 import { createStore } from "zustand/vanilla";
 import { shallow } from "zustand/vanilla/shallow";
 
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 
 import {
@@ -46,6 +45,7 @@ export interface NotebookTransport {
   readonly recordRun: (
     input: Omit<NotebookRecordRunInput, "cwd" | "path">,
   ) => Promise<NotebookRecordRunResult | null>;
+  /** `title` is a `msg()` string: the surface resolves it where it shows. */
   readonly onError: (title: string) => void;
   readonly onNotice: (title: string) => void;
 }
@@ -196,7 +196,7 @@ export function createNotebookController(transport: NotebookTransport) {
 
   const showSaveProblem = (problem: string | undefined) => {
     if (problem !== undefined && problem !== shownSaveProblem) {
-      transport.onError(m(msg("This notebook could not be saved. Trying again.")));
+      transport.onError(msg("This notebook could not be saved. Trying again."));
     }
     shownSaveProblem = problem;
   };
@@ -237,7 +237,7 @@ export function createNotebookController(transport: NotebookTransport) {
       });
       if (result === null) {
         // What was typed stays on screen, and the same batch goes again when the server answers.
-        if (!failing) transport.onError(m(msg("This notebook could not be saved. Trying again.")));
+        if (!failing) transport.onError(msg("This notebook could not be saved. Trying again."));
         failing = true;
         retryTimer = setTimeout(() => void startSending(), SAVE_RETRY_MS);
         return;
@@ -590,7 +590,7 @@ export function createNotebookController(transport: NotebookTransport) {
           });
           if (result === null) {
             recording.delete(executionId);
-            transport.onError(m(msg("This cell's output could not be saved")));
+            transport.onError(msg("This cell's output could not be saved"));
             continue;
           }
           revision = result.revision;

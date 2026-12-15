@@ -1,4 +1,4 @@
-import { msg, useMessages } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 
@@ -235,7 +235,7 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
             ]);
             // SCIENT-FORK:END
             const outcomes = runs.map((run) => {
-              const runOutcome = getProviderUpdateRunOutcome(run);
+              const runOutcome = getProviderUpdateRunOutcome(run, resolve);
               if (runOutcome.status !== "updated") {
                 providerFailures.set(
                   run.environmentId,
@@ -351,12 +351,15 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
           // SCIENT-FORK:END
         });
         const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
-          collectUpdateEverythingResult({
-            localVersion: null,
-            localFailures,
-            servers: finished,
-            providers: outcome.providers,
-          });
+          collectUpdateEverythingResult(
+            {
+              localVersion: null,
+              localFailures,
+              servers: finished,
+              providers: outcome.providers,
+            },
+            resolve,
+          );
         if (outcome.localReady && installLocal) {
           // SCIENT-FORK: replaces upstream's restart countdown with an idle check.
           if (!localWorkBlocksRestart()) {
@@ -378,7 +381,7 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)));
+        showUpdateEverythingResult(result(await Promise.all(outcome.servers)), await getMessages());
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;

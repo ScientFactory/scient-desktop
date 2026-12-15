@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import type {
   EnvironmentId,
   ProviderConnectionAccount,
@@ -40,7 +40,6 @@ import {
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 import { useProviderEnableAction } from "./useProviderEnableAction";
 import { useProviderSignInSurface } from "./providerSignInOpenings";
-import { m } from "~/i18n/messages";
 
 export type AssistedProviderSetupSurface = "composer" | "management";
 
@@ -148,6 +147,7 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const gt = useGT();
+  const m = useMessages();
   const displayName = props.displayName;
   const isManagement = props.surface === "management";
 
@@ -332,6 +332,7 @@ export function DisabledProviderSetup(props: {
   const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gt = useGT();
+  const m = useMessages();
 
   const runEnable = async () => {
     setError(null);

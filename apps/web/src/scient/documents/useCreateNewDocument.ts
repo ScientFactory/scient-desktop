@@ -1,9 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { setProjectFileQueryData } from "~/components/files/projectFilesQueryState";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 
 import type { NewDocumentChoice } from "./NewDocumentMenuItems";
 import { readNewDocumentDefaults } from "./documentPreferences";
@@ -44,6 +43,7 @@ const NOTEBOOK_NAME_ATTEMPTS = 50;
  */
 export function useCreateNewDocument() {
   const documentFiles = useNewDocumentFiles();
+  const m = useMessages();
   return (input: {
     readonly format: NewDocumentChoice;
     readonly environmentId: EnvironmentId;

@@ -10,12 +10,12 @@ import {
   SourceControlProviderKind,
   type SourceControlSignInPrompt,
 } from "@t3tools/contracts";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button, InlineButton } from "../../components/ui/button";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Label } from "../../components/ui/label";
 import { NativeSelect } from "../../components/ui/select";
 import { Spinner } from "../../components/ui/spinner";
@@ -38,7 +38,7 @@ type SignIn =
 
 const SIGN_IN_INPUT = { provider: SourceControlProviderKind.make("github"), host: "github.com" };
 
-function signInFailure(result: AtomCommandResult<unknown, unknown>): string {
+function signInFailure(result: AtomCommandResult<unknown, unknown>, m: MessageResolver): string {
   const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
   return error instanceof Error && "detail" in error
     ? error.message
@@ -65,6 +65,7 @@ export function GitHubConnect({
   readonly onUseToken: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const appSignIn = sourceControlClients.find(SIGN_IN_INPUT.provider)?.credentials?.appSignIn;
   const canSignIn = useAtomValue(
     sourceControlEnvironment.startSignIn.permissionAtom(environmentId),
@@ -105,7 +106,7 @@ export function GitHubConnect({
     }
     if (started._tag !== "Success") {
       current.current = null;
-      setSignIn({ status: "failed", message: signInFailure(started) });
+      setSignIn({ status: "failed", message: signInFailure(started, messages) });
       return;
     }
     const prompt = started.value;
@@ -117,7 +118,7 @@ export function GitHubConnect({
     if (current.current !== attempt) return;
     current.current = null;
     if (finished._tag !== "Success") {
-      setSignIn({ status: "failed", message: signInFailure(finished) });
+      setSignIn({ status: "failed", message: signInFailure(finished, messages) });
       return;
     }
     setSignIn({ status: "idle" });

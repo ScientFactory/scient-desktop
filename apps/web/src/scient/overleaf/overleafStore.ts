@@ -11,6 +11,7 @@ import type {
   ScientOverleafSyncResult,
   ScientOverleafUnreadableRecord,
 } from "@t3tools/contracts";
+import { getMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import {
@@ -455,6 +456,8 @@ export function loadOverleafWorkspace(
         void refreshOverleafRemoteState(environmentId, workspaceRoot, connection.connectionId);
     } catch (error) {
       if (listReads.get(key) !== read) return;
+      const m = await getMessages();
+      if (listReads.get(key) !== read) return;
       // A folder that isn't a project has no links. Any other failure says nothing about them.
       const notAProject =
         typeof error === "object" &&
@@ -464,7 +467,7 @@ export function loadOverleafWorkspace(
       update(key, (current) =>
         notAProject
           ? { ...current, loaded: true, error: null, connections: [] }
-          : { ...current, error: operationErrorText(error) },
+          : { ...current, error: operationErrorText(error, "sync", m) },
       );
     } finally {
       if (listReads.get(key) === read) {

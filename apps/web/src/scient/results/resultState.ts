@@ -3,7 +3,7 @@ import type { ComputeResultCause, ComputeResultParameter } from "@t3tools/contra
 import type { ResultReferenceState } from "@t3tools/shared/computeResults";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const CAUSE_TEXT: Record<ComputeResultCause["kind"], (path: string) => string | Msg> = {
   "script-changed": (path) => msg`${{ path }} changed since this run`,
@@ -15,7 +15,7 @@ const CAUSE_TEXT: Record<ComputeResultCause["kind"], (path: string) => string | 
   "lockfile-changed": (path) => msg`Environment may differ (${{ path }} changed since this run)`,
 };
 
-export const resultCauseText = (cause: ComputeResultCause, resolve: MessageResolver = m) =>
+export const resultCauseText = (cause: ComputeResultCause, resolve: MessageResolver) =>
   resolve(CAUSE_TEXT[cause.kind](cause.path));
 
 /** `msg()` strings: resolve them with `useMessages()` where they show. */

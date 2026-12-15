@@ -5,7 +5,7 @@ import { ChevronRightIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   ACCOUNT_SERVICES,
   type AccountService,
@@ -76,8 +76,8 @@ function AgentAccountServiceItem({ service }: { readonly service: AccountService
 /** The services in `category` whose name or description matches `query`. */
 export function accountServicesFor(
   category: string | undefined,
-  query = "",
-  resolve: MessageResolver = m,
+  query: string,
+  resolve: MessageResolver,
 ): AccountService[] {
   const needle = query.trim().toLowerCase();
   return ACCOUNT_SERVICES.filter(

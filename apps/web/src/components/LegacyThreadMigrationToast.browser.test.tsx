@@ -43,6 +43,7 @@ vi.mock("~/composerDraftStore", async () => {
   };
 });
 
+import { mSource } from "gt-react";
 import { startLegacyThreadMigrationToast } from "./LegacyThreadMigrationToast";
 import { AppToastProviders, toastManager } from "./ui/toast";
 
@@ -58,7 +59,7 @@ async function _cleanupFixture0(_fixture: _Fixture) {
 async function publish(_fixture: _Fixture, migration: ServerLifecycleLegacyThreadMigrationPayload) {
   await act(() => {
     state.migration = migration;
-    if (!_fixture.stop) _fixture.stop = startLegacyThreadMigrationToast();
+    if (!_fixture.stop) _fixture.stop = startLegacyThreadMigrationToast(mSource);
     else state.listener?.(migration);
   });
 }

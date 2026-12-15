@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({ atom: undefined as unknown }));
@@ -48,11 +49,11 @@ it("tells the person only once the work has ended, and what part of it didn't", 
     }),
   );
   const ended = await told;
-  expect(operationOutcome(ended!)).toMatchObject({ partly: true });
-  expect(operationOutcome(operation({ server: { state: "failed" } }))).toMatchObject({
+  expect(operationOutcome(ended!, mSource)).toMatchObject({ partly: true });
+  expect(operationOutcome(operation({ server: { state: "failed" } }), mSource)).toMatchObject({
     partly: true,
   });
-  expect(operationOutcome(operation({ server: { state: "done" } }))).toEqual({
+  expect(operationOutcome(operation({ server: { state: "done" } }), mSource)).toEqual({
     partly: false,
     description: undefined,
   });
@@ -62,22 +63,26 @@ it("names an import's cause with the one thing to do, and counts the passwords (
   const imported = (desktop: object) =>
     operation({ kind: "refresh", into: undefined, passwords: true, desktop });
   // regression: a locked browser or a refused read came back as a bare "Partly done".
-  expect(operationOutcome(imported({ state: "failed", cause: "browserRunning" }))).toEqual({
-    partly: true,
-    description: "Quit the browser first so its cookie database can be read.",
-  });
-  expect(operationOutcome(imported({ state: "failed", cause: "passwordsNotSaved" }))).toEqual({
+  expect(operationOutcome(imported({ state: "failed", cause: "browserRunning" }), mSource)).toEqual(
+    {
+      partly: true,
+      description: "Quit the browser first so its cookie database can be read.",
+    },
+  );
+  expect(
+    operationOutcome(imported({ state: "failed", cause: "passwordsNotSaved" }), mSource),
+  ).toEqual({
     partly: true,
     description: "The passwords were read but couldn't be saved. Try again.",
   });
   // A stopped import keeps what it brought in: it has no Undo or rollback (round 6n).
-  expect(operationOutcome(imported({ state: "failed", cause: "stopped" }))).toEqual({
+  expect(operationOutcome(imported({ state: "failed", cause: "stopped" }), mSource)).toEqual({
     partly: true,
     description:
       "The profile or agent access changed meanwhile, so it stopped. What it brought in stays.",
   });
   // A password-only import says how many it saved.
-  expect(operationOutcome(imported({ state: "done", copied: 0, passwords: 4 }))).toEqual({
+  expect(operationOutcome(imported({ state: "done", copied: 0, passwords: 4 }), mSource)).toEqual({
     partly: false,
     description: "4 passwords saved",
   });
@@ -101,12 +106,12 @@ it("counts every desktop's part of a sign-out, named, and titles it partial (rou
     ],
   });
   // regression: the other desktops' leftovers were left out, and it read "Signed out".
-  expect(operationOutcome(signOut)).toEqual({
+  expect(operationOutcome(signOut, mSource)).toEqual({
     partly: true,
     description:
       "1 cookie couldn't be signed out on Ada's laptop · Undo can't put 2 cookies back on Lab desk",
   });
-  expect(operationTitle(signOut, { name: "Lab", into: "" })).toBe(
+  expect(operationTitle(signOut, { name: "Lab", into: "" }, mSource)).toBe(
     "Partly signed out of example.com",
   );
   const failedThere = operation({
@@ -118,7 +123,7 @@ it("counts every desktop's part of a sign-out, named, and titles it partial (rou
       { computer: { id: "env-laptop", label: "Ada's laptop" }, outcome: { state: "failed" } },
     ],
   });
-  expect(operationOutcome(failedThere).description).toBe("Not done on Ada's laptop");
+  expect(operationOutcome(failedThere, mSource).description).toBe("Not done on Ada's laptop");
   expect(
     operationTitle(
       operation({
@@ -128,6 +133,7 @@ it("counts every desktop's part of a sign-out, named, and titles it partial (rou
         desktop: { state: "done" },
       }),
       { name: "Lab", into: "" },
+      mSource,
     ),
   ).toBe("Signed out of example.com");
 });

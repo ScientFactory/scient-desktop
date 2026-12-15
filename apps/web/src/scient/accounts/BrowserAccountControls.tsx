@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useSignInRecording } from "./useSignInRecording";
 import { useUniversityBrowsing } from "./useUniversityBrowsing";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -55,7 +55,6 @@ import {
 } from "./neverAsk";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useThreadPreviewState } from "~/previewStateStore";
-import { m } from "~/i18n/messages";
 
 function SaveSignIn({
   capture,
@@ -80,6 +79,7 @@ function SaveSignIn({
   stores: AccountStoresStatus;
   onClose: () => void;
 }) {
+  const m = useMessages();
   const [selectedStores, setSelectedStores] = useState<ReadonlyArray<AccountWriteStore>>([
     { type: "scient" },
   ]);
@@ -228,6 +228,7 @@ function DesktopBrowserAccountControls({
 }) {
   const { data, canWrite, error, refresh } = useAccounts(environmentId);
   const gt = useGT();
+  const m = useMessages();
   const inAttempt = (data?.attempts ?? []).some((attempt) => attempt.tabId === previewTabId);
   const [pending, setPending] = useState<{
     /** Which capture this offer answers: a later one is a new offer with its own choice. */

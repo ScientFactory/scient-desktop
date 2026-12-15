@@ -17,7 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import { VaultSecretRef } from "@t3tools/contracts";
 import { BotIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
-import { T, useGT, Var, plural, part } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { SecretInput } from "../../components/settings/SecretInput";
@@ -252,6 +252,7 @@ export function AddLocalConnectorDialog({
   readonly kind?: ExtensionKind | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const formId = useId();
   const pkg = entry?.localPackage;
   const add = useAtomCommand(addConnector, { reportFailure: false });
@@ -327,7 +328,7 @@ export function AddLocalConnectorDialog({
   const readSkills = async (source: PersonalSkillSource) => {
     const result = await inspectSkills({ environmentId, input: { source } });
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt`Scient could not use that.`);
+      setError(commandFailureMessage(result, messages), gt`Scient could not use that.`);
       return "failed" as const;
     }
     if (result.value.kind === "none") return "none" as const;
@@ -353,7 +354,7 @@ export function AddLocalConnectorDialog({
     });
     setBusy(null);
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt`Scient could not add it.`);
+      setError(commandFailureMessage(result, messages), gt`Scient could not add it.`);
       return;
     }
     onOpenChange(false);
@@ -394,7 +395,9 @@ export function AddLocalConnectorDialog({
     setBusy(null);
     if (result._tag !== "Success" || result.value.kind === "none") {
       setError(
-        result._tag === "Success" ? gt`That is no longer a skill.` : commandFailureMessage(result),
+        result._tag === "Success"
+          ? gt`That is no longer a skill.`
+          : commandFailureMessage(result, messages),
         gt`Scient could not use that.`,
       );
       return;
@@ -437,7 +440,7 @@ export function AddLocalConnectorDialog({
     const result = await inspect({ environmentId, input: { path: trimmed } });
     setReading(false);
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt`Scient could not use that.`);
+      setError(commandFailureMessage(result, messages), gt`Scient could not use that.`);
       return;
     }
     if (result.value.kind === "plugin") {
@@ -471,7 +474,7 @@ export function AddLocalConnectorDialog({
     setBusy(null);
     if (result._tag !== "Success") {
       setError(
-        commandFailureMessage(result),
+        commandFailureMessage(result, messages),
         label === undefined
           ? gt`Scient could not add it.`
           : gt`Scient could not add ${{ name: label }}.`,
@@ -492,7 +495,7 @@ export function AddLocalConnectorDialog({
               outcome: "error",
               checkedAt: connector.updatedAt,
               tools: [],
-              message: commandFailureMessage(checked) ?? gt`The check did not finish`,
+              message: commandFailureMessage(checked, messages) ?? gt`The check did not finish`,
             },
     });
   };
@@ -522,13 +525,13 @@ export function AddLocalConnectorDialog({
       setBusy(null);
       if (result._tag === "Success") return onOpenChange(false);
       return setError(
-        commandFailureMessage(result),
+        commandFailureMessage(result, messages),
         gt`Scient could not install ${{ name: step.displayName }}.`,
       );
     }
     if (pkg !== undefined && entry !== null) {
       const fields = packageFields(entry);
-      const input = setupInput(fields, answers);
+      const input = setupInput(fields, answers, messages);
       if (typeof input === "string") return setError(input);
       const entries = fields.flatMap((field): LocalEnvironmentInput[] => {
         const key = input.keys[field.key];
@@ -556,7 +559,7 @@ export function AddLocalConnectorDialog({
       );
     }
     if (step.name === "bundle") {
-      const input = setupInput(step.bundle.fields, answers);
+      const input = setupInput(step.bundle.fields, answers, messages);
       if (typeof input === "string") return setError(input);
       return finish({ type: "local-bundle", path: step.path, ...input }, "add");
     }

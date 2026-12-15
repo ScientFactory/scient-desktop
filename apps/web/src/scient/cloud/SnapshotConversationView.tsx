@@ -30,7 +30,7 @@ import {
   type SnapshotRow,
   type SnapshotWorkStep,
 } from "./snapshotTimeline";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 /** Bytes behind a blob the conversation names: an attachment or a rendered visual. */
@@ -273,6 +273,7 @@ function AttachmentChip({
 }) {
   const sha256 = attachmentBlobSha256(context.conversation, attachment);
   const url = useBlobUrl(attachment.available ? sha256 : null, context.loadBlob);
+  const m = useMessages();
   const locale = useFormattingLocale();
   if (attachment.kind === "image" && url !== null) {
     return (
@@ -445,7 +446,7 @@ function WorkStep({
   return <WorkEntry entry={step.entry} repository={repository} />;
 }
 
-function workEntryTitle(entry: ConversationWorkLogEntry, resolve: MessageResolver = m): string {
+function workEntryTitle(entry: ConversationWorkLogEntry, resolve: MessageResolver): string {
   switch (entry._tag) {
     case "tool":
     case "task":

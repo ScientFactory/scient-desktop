@@ -5,7 +5,7 @@ import type {
   ScientLatexUnusableToolchain,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { LatexDocumentCompiler } from "./latexCompiler";
 
 export type LatexSetupCardKind = "offer" | "installing" | "failed" | "instructions";
@@ -132,7 +132,7 @@ function latexInstallFailureMessage(
  */
 export function latexSetupCardModel(
   input: LatexSetupCardInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): LatexSetupCardModel {
   const phase = latexSetupCardPhase(input, resolve);
   return {

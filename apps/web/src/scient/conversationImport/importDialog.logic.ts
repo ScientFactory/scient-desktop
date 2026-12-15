@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { resolveEnvironmentOptionLabel } from "../../components/BranchToolbar.logic";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** Imports always start supervised: the history is unverified. */
 export const IMPORT_RUNTIME_MODE = "approval-required";
@@ -34,7 +34,7 @@ export const isConversationImportNotice = Schema.is(ConversationImportNotice);
 export function importFileProblem(
   fileName: string,
   sizeBytes: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | null {
   const name = fileName.toLowerCase();
   const markdown = name.endsWith(".md");
@@ -140,6 +140,7 @@ export function isAbort(cause: unknown): boolean {
  */
 export function desktopUploadOutcome(
   result: DesktopConversationFileUploadResult | undefined,
+  m: MessageResolver,
 ): { readonly _tag: "uploaded" } | { readonly _tag: "stopped" } | ConversationImportNotice {
   if (result === undefined) {
     return new ConversationImportNotice({

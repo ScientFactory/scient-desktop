@@ -11,10 +11,10 @@ import {
 } from "@t3tools/contracts";
 
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -100,7 +100,7 @@ async function checkEntries(request: CitationOpenRequest, entries: ReadonlyArray
       (result) => result.keys,
       () => null,
     );
-  return checkedCitationEntries(entries, resolved);
+  return checkedCitationEntries(entries, resolved, await getMessages());
 }
 
 async function chooseEntry(
@@ -109,6 +109,7 @@ async function chooseEntry(
 ): Promise<CitationEntry | null> {
   const api = readLocalApi();
   if (!api) return null;
+  const m = await getMessages();
   const items: ContextMenuItem[] = [
     { id: "choose", label: m(msg("Open which source?")), header: true },
     ...entries.map((entry, index) => {
@@ -124,7 +125,11 @@ async function chooseEntry(
   return chosen === null ? null : (entries[Number(chosen)] ?? null);
 }
 
-function passageNotice(notice: CitationPassageNotice, showing: string): CitationNotice {
+function passageNotice(
+  notice: CitationPassageNotice,
+  showing: string,
+  m: MessageResolver,
+): CitationNotice {
   switch (notice) {
     case "not-found":
       return {
@@ -178,6 +183,7 @@ async function openEntry(
 ): Promise<void> {
   const { environmentId, root, threadRef } = request;
   const { sourceId } = entry.candidate;
+  const m = await getMessages();
   const showDetails = (notice: CitationNotice | null) => {
     openLibrarySource({ threadRef, root, sourceId });
     if (notice) toastManager.add({ type: "info", ...notice });
@@ -245,7 +251,7 @@ async function openEntry(
   const reveal = citationReveal(step, known, labels);
   switch (reveal._tag) {
     case "Details":
-      showDetails(reveal.notice ? passageNotice(reveal.notice, m(SHOWING_DETAILS)) : null);
+      showDetails(reveal.notice ? passageNotice(reveal.notice, m(SHOWING_DETAILS), m) : null);
       return;
     case "Page": {
       const attachment = pdfs.find((pdf) => pdf.attachmentId === step.pdf.attachmentId) ?? pdfs[0]!;
@@ -257,7 +263,7 @@ async function openEntry(
       if (reveal.notice) {
         toastManager.add({
           type: "info",
-          ...passageNotice(reveal.notice, m(msg`Showing page ${{ page: reveal.pageLabel }}.`)),
+          ...passageNotice(reveal.notice, m(msg`Showing page ${{ page: reveal.pageLabel }}.`), m),
         });
       }
       return;

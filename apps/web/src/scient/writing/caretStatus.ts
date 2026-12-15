@@ -1,15 +1,12 @@
 import { msg } from "gt-react";
 import type { EditorState } from "prosemirror-state";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { countWords } from "./documentCounts";
 
 /** "Table · row 3, column 2" while the caret is in a table cell, otherwise null. */
-export function tableCaretPosition(
-  state: EditorState,
-  resolve: MessageResolver = m,
-): string | null {
+export function tableCaretPosition(state: EditorState, resolve: MessageResolver): string | null {
   const { $from } = state.selection;
   for (let depth = $from.depth; depth > 0; depth -= 1) {
     if ($from.node(depth).type.spec.tableRole === "row")

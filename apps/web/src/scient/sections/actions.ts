@@ -7,11 +7,10 @@ import { EnvironmentId, type ScopedThreadRef, ThreadId, ThreadSectionId } from "
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
-import { m } from "../../i18n/messages";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
@@ -75,6 +74,7 @@ export function readEnvironmentSupportsThreadReorder(
  * for any other. Section moves are undoable from the sidebar notice (⌘Z).
  */
 export function useThreadSectionActions() {
+  const m = useMessages();
   const setSectionMutation = useAtomCommand(threadEnvironment.setSection, {
     reportFailure: false,
   });

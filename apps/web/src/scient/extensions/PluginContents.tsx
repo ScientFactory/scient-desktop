@@ -58,6 +58,7 @@ function PluginSkillCard({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, providers, canWrite } = useExtensionsEnvironment();
   const inspect = useAtomCommand(inspectPersonalSkills, { reportFailure: false });
   const [inspection, setInspection] = useState<Extract<
@@ -106,7 +107,7 @@ function PluginSkillCard({
         title:
           result._tag === "Success"
             ? gt`That is no longer a skill.`
-            : commandFailureMessage(result),
+            : commandFailureMessage(result, messages),
       });
     }
   };

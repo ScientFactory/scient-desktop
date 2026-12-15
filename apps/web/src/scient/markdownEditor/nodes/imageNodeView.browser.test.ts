@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { act } from "../../../../test/render";
 
 import { EditorState } from "prosemirror-state";
@@ -58,6 +59,7 @@ async function fixture(
             node,
             editorView,
             getPos,
+            () => mSource,
             input.resolve ?? ((source) => nativeImageUrl(source)),
             undefined,
             {

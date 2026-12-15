@@ -1,13 +1,12 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { MessageSquareDashedIcon, SquarePenIcon } from "lucide-react";
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { SidebarMenuButton } from "../../components/ui/sidebar";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import type { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import type { useScratchProject } from "../../hooks/useScratchProject";
 import { startNewThreadFromContext } from "../../lib/chatThreadActions";
@@ -139,6 +138,7 @@ export function useSidebarNewThreadRowActions(input: {
     scratchTargetEnvironmentId,
     startScratchThread,
   } = input;
+  const m = useMessages();
   const handleNewThreadRowClick = useStableCallback((event: { readonly shiftKey: boolean }) => {
     if (!event.shiftKey || projectGroupCount === 0) {
       handleNewThreadClick();

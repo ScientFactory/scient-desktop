@@ -1,4 +1,5 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,14 +8,26 @@ import {
   accountServiceForApp,
   accountServicePlugin,
   installedAccountServices,
-  accountServiceRoutes,
+  accountServiceRoutes as routesWith,
   serviceInventoryRead,
   isAccountRoute,
   isAccountServiceStoreEntry,
   nextAccountServiceStep,
   storeEntryAudience,
 } from "./accountServices";
-import { areStoreTwins, audienceLabel, storeInstallTarget } from "./extensionsView";
+import {
+  areStoreTwins,
+  audienceLabel as audienceLabelWith,
+  storeInstallTarget,
+} from "./extensionsView";
+
+const accountServiceRoutes = (
+  service: Parameters<typeof routesWith>[0],
+  providers: Parameters<typeof routesWith>[1],
+  inventoryRead: Parameters<typeof routesWith>[2] = () => true,
+) => routesWith(service, providers, inventoryRead, mSource);
+const audienceLabel = (audience: Parameters<typeof audienceLabelWith>[0]) =>
+  audienceLabelWith(audience, mSource);
 
 const service = (id: string) => ACCOUNT_SERVICES.find((candidate) => candidate.id === id)!;
 const gmail = service("gmail");

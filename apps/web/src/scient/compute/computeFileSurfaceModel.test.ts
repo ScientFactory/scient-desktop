@@ -5,11 +5,12 @@ import {
   ComputeToolkitId,
   type ComputeLanguageRuntimeInspection,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   computeConsoleRuntime,
-  resolveComputeRuntimeToolbarState,
+  resolveComputeRuntimeToolbarState as resolveToolbarStateWith,
   resolveComputePreRunRuntimeChoice,
   defaultComputeRuntime,
   computeRuntimeBlocker,
@@ -17,6 +18,9 @@ import {
   isExactTerminalComputeSession,
   type ComputeReadyRuntime,
 } from "./computeFileSurfaceModel";
+
+const resolveComputeRuntimeToolbarState = (input: Parameters<typeof resolveToolbarStateWith>[0]) =>
+  resolveToolbarStateWith(input, mSource);
 
 const pythonRuntime = {
   languageId: ComputeLanguageId.make("python"),

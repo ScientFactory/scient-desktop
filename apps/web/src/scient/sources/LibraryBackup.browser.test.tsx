@@ -2,6 +2,7 @@ import { render } from "../../../test/render";
 import "../../index.css";
 
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -22,9 +23,10 @@ const environmentId = "environment-1" as EnvironmentId;
 
 function Harness() {
   const backup = useLibraryBackup({ environmentId, root: "/project", enabled: true });
+  const m = useMessages();
   return (
     <>
-      {libraryBackupActivity(backup).map((item) => (
+      {libraryBackupActivity(backup, m).map((item) => (
         <div key={item.key}>{item.body}</div>
       ))}
     </>

@@ -1,4 +1,5 @@
 import { EnvironmentId, ScientConversationImportError } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -32,11 +33,11 @@ describe("importEnvironmentOptions", () => {
 
 describe("importFileProblem", () => {
   it("refuses other formats, empty files, and files over the limit", () => {
-    expect(importFileProblem("notes.scic", 10)).toBeNull();
-    expect(importFileProblem("Notes.MD", 10)).toBeNull();
-    expect(importFileProblem("notes.txt", 10)).toContain("(.scic)");
-    expect(importFileProblem("notes.scic", 0)).toBe("This file is empty.");
-    expect(importFileProblem("notes.md", 17 * 1024 * 1024)).toBe(
+    expect(importFileProblem("notes.scic", 10, mSource)).toBeNull();
+    expect(importFileProblem("Notes.MD", 10, mSource)).toBeNull();
+    expect(importFileProblem("notes.txt", 10, mSource)).toContain("(.scic)");
+    expect(importFileProblem("notes.scic", 0, mSource)).toBe("This file is empty.");
+    expect(importFileProblem("notes.md", 17 * 1024 * 1024, mSource)).toBe(
       "This file is larger than Scient can import.",
     );
   });
@@ -79,9 +80,11 @@ describe("importFailureMessage", () => {
 
 describe("desktopUploadOutcome", () => {
   it("treats a declined prompt or a cancel as stopping, and words other failures plainly", () => {
-    expect(desktopUploadOutcome({ _tag: "uploaded" })).toEqual({ _tag: "uploaded" });
+    expect(desktopUploadOutcome({ _tag: "uploaded" }, mSource)).toEqual({ _tag: "uploaded" });
     for (const reason of ["declined", "cancelled"] as const) {
-      expect(desktopUploadOutcome({ _tag: "failed", reason })).toEqual({ _tag: "stopped" });
+      expect(desktopUploadOutcome({ _tag: "failed", reason }, mSource)).toEqual({
+        _tag: "stopped",
+      });
     }
     for (const reason of [
       "rejected",
@@ -90,10 +93,10 @@ describe("desktopUploadOutcome", () => {
       "invalid-url",
       "network-failed",
     ] as const) {
-      const outcome = desktopUploadOutcome({ _tag: "failed", reason });
+      const outcome = desktopUploadOutcome({ _tag: "failed", reason }, mSource);
       expect(outcome).toBeInstanceOf(ConversationImportNotice);
       expect((outcome as ConversationImportNotice).message).not.toContain(reason);
     }
-    expect(desktopUploadOutcome(undefined)).toBeInstanceOf(ConversationImportNotice);
+    expect(desktopUploadOutcome(undefined, mSource)).toBeInstanceOf(ConversationImportNotice);
   });
 });

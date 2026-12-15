@@ -3,7 +3,7 @@ import type {
   ComputeResultsRerunInput,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useState } from "react";
 
 import { ProjectFilePickerForTarget } from "~/components/files/ProjectFilePicker";
@@ -21,7 +21,6 @@ import {
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { NotebookFreshRunWarning } from "~/scient/notebook/NotebookFreshRunWarning";
 import { computeEnvironment } from "~/state/compute";
@@ -312,6 +311,7 @@ export function useSavedResultRunSetup(props: SetupTarget, afterRun?: string | n
     useAtomCommand(computeEnvironment.resultsSetup, { reportFailure: false }),
   );
   const [attempt, setAttempt] = useState(0);
+  const messages = useMessages();
   const [loaded, setLoaded] = useState<{
     readonly key: string;
     readonly result: ComputeResultsSetupResult | { message: string };
@@ -331,7 +331,7 @@ export function useSavedResultRunSetup(props: SetupTarget, afterRun?: string | n
             : {
                 message: resultErrorMessage(
                   result,
-                  m(msg("The result setup could not be loaded.")),
+                  messages(msg("The result setup could not be loaded.")),
                 ),
               },
       });
@@ -339,7 +339,7 @@ export function useSavedResultRunSetup(props: SetupTarget, afterRun?: string | n
     return () => {
       cancelled = true;
     };
-  }, [cwd, environmentId, key, load, scriptPath]);
+  }, [cwd, environmentId, key, load, messages, scriptPath]);
 
   return {
     setup: loaded?.key === key ? loaded.result : null,

@@ -6,11 +6,11 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { deriveForkTitle } from "@t3tools/shared/scientForkTitle";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import { SplitIcon } from "lucide-react";
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 import { useEnvironmentThreadShells } from "../../../state/entities";
 import { useArchivedThreadSnapshots } from "../../../lib/archivedThreadsState";
 import { Button } from "../../ui/button";
@@ -47,7 +47,7 @@ const forkSourceCopy: Record<ScientForkSource, string> = {
 /** One title for every fork; a one-line subtitle says where it starts. */
 function scientForkDialogCopy(
   source: ScientForkSource,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly title: string;
   readonly description: string;

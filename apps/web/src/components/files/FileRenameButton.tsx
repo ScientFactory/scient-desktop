@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import { FilePenLine } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
@@ -18,7 +18,7 @@ import {
 } from "react";
 
 import { Button } from "~/components/ui/button";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { settleAfter } from "~/scient/sources/settleAfter";
@@ -55,7 +55,7 @@ type CurrentReview =
       readonly contents?: never;
     });
 
-function renameFailureMessage(cause: unknown, resolve: MessageResolver = m): string {
+function renameFailureMessage(cause: unknown, resolve: MessageResolver = mSource): string {
   const failure = failureCode(cause);
   return failure === "path_exists"
     ? resolve(msg("A file already exists at that path."))

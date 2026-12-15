@@ -13,7 +13,7 @@ import {
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   safeDecodeURIComponent,
-  resolveMarkdownFileLinkTarget,
+  resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
   formatFilePathPosition,
@@ -117,6 +117,7 @@ export function resolveInlineCodeFileLinkMeta(
   codeText: string,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
   // SCIENT-FORK:START — links resolve against the editable workspace root.
   workspaceRoot: string | null | undefined = cwd,
   // SCIENT-FORK:END
@@ -124,8 +125,9 @@ export function resolveInlineCodeFileLinkMeta(
   return memoized(
     inlineCodeMetas,
     // SCIENT-FORK: the workspace root is part of what a code span resolves against.
-    `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${String(workspaceRoot)}\u0000${codeText}`,
-    () => resolveInlineCodeFileLinkMetaUncached(codeText, cwd, baseDir, workspaceRoot),
+    `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${String(workspaceRoot)}\u0000${codeText}`,
+    () =>
+      resolveInlineCodeFileLinkMetaUncached(codeText, cwd, baseDir, homeDirectory, workspaceRoot),
   );
 }
 
@@ -133,6 +135,7 @@ function resolveInlineCodeFileLinkMetaUncached(
   codeText: string,
   cwd: string | undefined,
   baseDir: string | undefined,
+  homeDirectory: string | undefined,
   // SCIENT-FORK:START — links resolve against the editable workspace root.
   workspaceRoot: string | null | undefined,
   // SCIENT-FORK:END
@@ -145,7 +148,12 @@ function resolveInlineCodeFileLinkMetaUncached(
   const candidateBase = inlineCodePathNamesFromWorkspaceRoot(candidate, cwd, baseDir)
     ? cwd
     : baseDir;
-  const targetPath = resolveMarkdownFileLinkTarget(candidate, cwd, candidateBase);
+  const targetPath = resolveMarkdownFileLink(
+    candidate,
+    cwd,
+    candidateBase,
+    homeDirectory,
+  )?.targetPath;
   if (!targetPath) return null;
 
   const candidatePath = splitFilePathPosition(candidate).path;
@@ -180,6 +188,7 @@ export function resolveMarkdownFileLinkMeta(
   href: string | undefined,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
   // SCIENT-FORK:START — links resolve against the editable workspace root.
   workspaceRoot: string | null | undefined = cwd,
   // SCIENT-FORK:END
@@ -188,8 +197,8 @@ export function resolveMarkdownFileLinkMeta(
   return memoized(
     linkMetas,
     // SCIENT-FORK: the workspace root is part of what a link resolves against.
-    `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${String(workspaceRoot)}\u0000${href}`,
-    () => resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir, workspaceRoot),
+    `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${String(workspaceRoot)}\u0000${href}`,
+    () => resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir, homeDirectory, workspaceRoot),
   );
 }
 
@@ -197,11 +206,12 @@ function resolveMarkdownFileLinkMetaUncached(
   href: string | undefined,
   cwd: string | undefined,
   baseDir: string | undefined,
+  homeDirectory: string | undefined,
   // SCIENT-FORK:START — links resolve against the editable workspace root.
   workspaceRoot: string | null | undefined,
   // SCIENT-FORK:END
 ): MarkdownFileLinkMeta | null {
-  const targetPath = resolveMarkdownFileLinkTarget(href, cwd, baseDir);
+  const targetPath = resolveMarkdownFileLink(href, cwd, baseDir, homeDirectory)?.targetPath;
   if (!targetPath) return null;
   // SCIENT-FORK:START — a `~/` link keeps its authored spelling. This region runs through
   // buildFileLinkMetaFromTarget: home-relative links, the relative copy path, and canonical

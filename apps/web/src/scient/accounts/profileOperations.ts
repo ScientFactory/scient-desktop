@@ -1,4 +1,4 @@
-import { msg, useMessages, plural, part, n } from "gt-react";
+import { getMessages, msg, useMessages, plural, part, n } from "gt-react";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
 import {
   ACCOUNTS_PROTOCOL_2,
@@ -12,7 +12,6 @@ import { AsyncResult } from "effect/reactivity";
 import { toastManager } from "~/components/ui/toast";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { activityConversation } from "./activityConversation";
 import { accountsState } from "./accountsState";
@@ -57,6 +56,7 @@ export function settledOperation(environmentId: EnvironmentId, operation: Operat
 function operationPendingTitle(
   operation: Operation,
   names: { readonly name: string; readonly into: string },
+  m: MessageResolver,
 ) {
   const { name, into } = names;
   switch (operation.kind) {
@@ -81,7 +81,7 @@ function operationPendingTitle(
 export function operationTitle(
   operation: Operation,
   names: { readonly name: string; readonly into: string },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   const { name, into } = names;
   switch (operation.kind) {
@@ -126,12 +126,12 @@ const isBrowserReason = (cause: ProfileImportCause): cause is BrowserImportFailu
   (BrowserImportFailureReason.literals as ReadonlyArray<string>).includes(cause);
 
 /** Why an import or refresh failed, as the one thing to do about it (round 6d). */
-const importCauseMessage = (cause: ProfileImportCause, resolve: MessageResolver = m) =>
+const importCauseMessage = (cause: ProfileImportCause, resolve: MessageResolver) =>
   isBrowserReason(cause)
     ? browserImportFailureMessage(cause, resolve)
     : resolve(IMPORT_CAUSES[cause as keyof typeof IMPORT_CAUSES]);
 
-export function operationOutcome(operation: Operation, resolve: MessageResolver = m) {
+export function operationOutcome(operation: Operation, resolve: MessageResolver) {
   // Every part: this computer's stores and each other desktop's jar, named (round 6e).
   const parts = [
     ...[operation.server, operation.desktop].flatMap((outcome) =>
@@ -215,11 +215,13 @@ export async function undoAndTell(
 ) {
   const back = await undo({ operationId });
   const kept = back.ok ? (back.value.undone?.conflicts ?? []) : [];
-  if (kept.length)
+  if (kept.length) {
+    const m = await getMessages();
     toastManager.add({
       type: "info",
       title: m(msg`Kept the sign-ins made since: ${{ names: kept.join(", ") }}`),
     });
+  }
 }
 
 /**
@@ -241,11 +243,11 @@ export function useProfileOperations(environmentId: EnvironmentId) {
       type: "error",
       title:
         reason.reason === "open-tabs"
-          ? m(msg`Close ${{ name }}'s tabs first`)
+          ? messages(msg`Close ${{ name }}'s tabs first`)
           : reason.reason === "signing-in"
-            ? m(msg`A sign-in is under way in ${{ name }}`)
+            ? messages(msg`A sign-in is under way in ${{ name }}`)
             : reason.reason === "widens"
-              ? m(msg`${{ name }}'s sign-ins would reach further there`)
+              ? messages(msg`${{ name }}'s sign-ins would reach further there`)
               : reason.message,
       ...(chats.length ? { description: chats.join(" · ") } : {}),
     });
@@ -273,14 +275,14 @@ export function useProfileOperations(environmentId: EnvironmentId) {
     // While it is being done the notice says so; once it has ended, how it ended, with Undo
     // (round 6d). Never "done" before it is: Undo stays in Recent changes for its hour.
     const ended = (operation: Operation) => {
-      const outcome = operationOutcome(operation);
+      const outcome = operationOutcome(operation, messages);
       return {
         type: outcome.partly ? ("warning" as const) : ("success" as const),
-        title: operationTitle(operation, names),
+        title: operationTitle(operation, names, messages),
         ...(outcome.description ? { description: outcome.description } : {}),
         timeout: UNDO_NOTICE_MS,
         actionProps: {
-          children: m(msg("Undo")),
+          children: messages(msg("Undo")),
           onClick: async () => {
             toastManager.close(id);
             await undoAndTell(undo, operation.operationId);
@@ -293,7 +295,7 @@ export function useProfileOperations(environmentId: EnvironmentId) {
       ? toastManager.add(ended(first))
       : toastManager.add({
           type: "loading",
-          title: operationPendingTitle(first, names),
+          title: operationPendingTitle(first, names, messages),
           timeout: 0,
         });
     if (!settled(first))

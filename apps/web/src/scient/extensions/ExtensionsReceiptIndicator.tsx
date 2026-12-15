@@ -119,7 +119,10 @@ function LiveServerRow({
                   setCheck(
                     checked._tag === "Success"
                       ? { outcome: checked.value.outcome, message: checked.value.message }
-                      : { outcome: "error", message: formatEnvironmentQueryError(checked.cause) },
+                      : {
+                          outcome: "error",
+                          message: formatEnvironmentQueryError(checked.cause, messages),
+                        },
                   );
                 }}
               >

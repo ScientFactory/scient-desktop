@@ -97,13 +97,13 @@ export function useLibraryProjectActions(
         type: "success",
         title:
           kind === "add"
-            ? addedToProjectLabel(outcome.changed)
-            : removedFromProjectLabel(outcome.changed),
+            ? addedToProjectLabel(outcome.changed, m)
+            : removedFromProjectLabel(outcome.changed, m),
         ...(kind === "remove"
           ? {
               description:
                 snapshots > 0
-                  ? goneFromComputerLabel(snapshots)
+                  ? goneFromComputerLabel(snapshots, m)
                   : outcome.changed === 1
                     ? m(LIBRARY_LABELS.staysInLibrary)
                     : m(LIBRARY_LABELS.stayInLibrary),
@@ -131,6 +131,7 @@ export function useLibraryProjectActions(
       environmentId: input.environmentId,
       root: input.root,
       changes,
+      m,
     });
     await input.refreshOverview().catch(() => undefined);
     announceProjectChange(kind, outcome);
@@ -150,6 +151,7 @@ export function useLibraryProjectActions(
       changes: records.flatMap((record) =>
         projectKeys(record).map((citationKey) => ({ action: "unpin" as const, citationKey })),
       ),
+      m,
     });
     await context.refreshOverview().catch(() => undefined);
     announceProjectChange(
@@ -188,13 +190,13 @@ export function useLibraryProjectActions(
       toastManager.add({
         type: "error",
         title: m(LIBRARY_LABELS.readingFailed),
-        description: sourcesErrorMessage(cause),
+        description: sourcesErrorMessage(cause, m),
       });
       return null;
     });
     if (!result) return;
     input.applyReadingState(result);
-    if (announce) toastManager.add({ type: "success", ...readingResultLabel(change, result) });
+    if (announce) toastManager.add({ type: "success", ...readingResultLabel(change, result, m) });
   };
 
   return {

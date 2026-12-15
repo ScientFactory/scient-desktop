@@ -5,7 +5,7 @@ import {
   getAddProjectInitialQuery,
   sortAddProjectProviderSources,
 } from "@t3tools/client-runtime/operations/projects";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   FileArchiveIcon,
@@ -87,6 +87,7 @@ export function ProjectStartCards({
   mode: "start" | "home";
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
   const home = mode === "home";
   const [driveHelp, setDriveHelp] = useState(false);
@@ -227,11 +228,14 @@ export function ProjectStartCards({
       };
       (home && source === "github" && connected ? start : extra).push(item);
     }
-    const overleaf = overleafAddProjectItem({
-      environmentId: id,
-      location: getAddProjectInitialQuery(config.settings.addProjectBaseDirectory),
-      isPrimary: true,
-    });
+    const overleaf = overleafAddProjectItem(
+      {
+        environmentId: id,
+        location: getAddProjectInitialQuery(config.settings.addProjectBaseDirectory),
+        isPrimary: true,
+      },
+      messages,
+    );
     const saved = token.loaded && token.saved;
     const paper: Choice = {
       id: "overleaf",

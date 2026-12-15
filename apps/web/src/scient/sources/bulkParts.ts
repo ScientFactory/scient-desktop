@@ -5,7 +5,7 @@ import {
 import type { ScientSourcesBulkResult } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Sources per bulk edit request once a selection is larger than one request takes. A part of
@@ -194,7 +194,7 @@ export interface PartsAnnouncement {
 
 const count = (value: number) => value.toLocaleString();
 type PartsVerb = "changed" | "added";
-const others = (value: number, verb: PartsVerb) =>
+const others = (value: number, verb: PartsVerb, m: MessageResolver) =>
   verb === "changed"
     ? m(
         msg`${plural({ count: value }, { one: part`${{ shown: count(value) }} other source was not changed.`, other: part`${{ shown: count(value) }} other sources were not changed.` })}`,
@@ -202,7 +202,7 @@ const others = (value: number, verb: PartsVerb) =>
     : m(
         msg`${plural({ count: value }, { one: part`${{ shown: count(value) }} other source was not added.`, other: part`${{ shown: count(value) }} other sources were not added.` })}`,
       );
-const noAnswer = (value: number, verb: PartsVerb) =>
+const noAnswer = (value: number, verb: PartsVerb, m: MessageResolver) =>
   verb === "changed"
     ? m(
         msg`${plural({ count: value }, { one: part`No answer came back for ${{ shown: count(value) }} source, so whether it was changed is unknown.`, other: part`No answer came back for ${{ shown: count(value) }} sources, so whether they were changed is unknown.` })}`,
@@ -210,7 +210,7 @@ const noAnswer = (value: number, verb: PartsVerb) =>
     : m(
         msg`${plural({ count: value }, { one: part`No answer came back for ${{ shown: count(value) }} source, so whether it was added is unknown.`, other: part`No answer came back for ${{ shown: count(value) }} sources, so whether they were added is unknown.` })}`,
       );
-const noAnswerUndone = (value: number) =>
+const noAnswerUndone = (value: number, m: MessageResolver) =>
   m(
     msg`${plural({ count: value }, { one: part`No answer came back for ${{ shown: count(value) }} change, so whether it was undone is unknown.`, other: part`No answer came back for ${{ shown: count(value) }} changes, so whether they were undone is unknown.` })}`,
   );
@@ -222,6 +222,7 @@ function partsDetail(
   outcome: PartsOutcome<unknown>,
   verb: PartsVerb,
   message: (error: unknown) => string,
+  m: MessageResolver,
 ): string | null {
   const { end } = outcome;
   const notSent = partsNotSent(outcome);
@@ -229,11 +230,14 @@ function partsDetail(
     case "done":
       return null;
     case "stopped":
-      return sentences(m(msg("Stopped.")), others(notSent, verb));
+      return sentences(m(msg("Stopped.")), others(notSent, verb, m));
     case "failed":
-      return sentences(outcome.answered > 0 ? others(notSent, verb) : null, message(end.error));
+      return sentences(outcome.answered > 0 ? others(notSent, verb, m) : null, message(end.error));
     case "lost":
-      return sentences(noAnswer(end.unknown, verb), notSent > 0 ? others(notSent, verb) : null);
+      return sentences(
+        noAnswer(end.unknown, verb, m),
+        notSent > 0 ? others(notSent, verb, m) : null,
+      );
   }
 }
 
@@ -244,11 +248,13 @@ export function bulkPartsAnnouncement(input: {
   readonly failureTitle: string;
   readonly message: (error: unknown) => string;
   /** What went wrong for single sources in the answered parts, in the one-request words. */
+  readonly m: MessageResolver;
   readonly problem?: string | null;
 }): PartsAnnouncement | null {
+  const { m } = input;
   const { end } = input.outcome;
   const problem = input.problem ?? null;
-  const detail = sentences(problem, partsDetail(input.outcome, "changed", input.message));
+  const detail = sentences(problem, partsDetail(input.outcome, "changed", input.message, m));
   const description = detail ? { description: detail } : {};
   const clean = problem === null && (end.kind === "done" || end.kind === "stopped");
   if (input.changed > 0) {
@@ -273,12 +279,13 @@ export function collectionPartsAnnouncement(input: {
   readonly outcome: PartsOutcome<unknown>;
   readonly name: string;
   readonly message: (error: unknown) => string;
+  readonly m: MessageResolver;
 }): PartsAnnouncement | null {
-  const detail = partsDetail(input.outcome, "added", input.message);
+  const detail = partsDetail(input.outcome, "added", input.message, input.m);
   if (!detail) return null;
   return {
     type: input.outcome.end.kind === "stopped" ? "info" : "warning",
-    title: m(msg`Not every source was added to “${{ name: input.name }}”`),
+    title: input.m(msg`Not every source was added to “${{ name: input.name }}”`),
     description: detail,
   };
 }
@@ -287,6 +294,7 @@ export function collectionPartsAnnouncement(input: {
 export function undoPartsAnnouncement(
   outcome: BulkUndoOutcome,
   message: (error: unknown) => string,
+  m: MessageResolver,
 ): PartsAnnouncement | null {
   const { result, end, unavailable } = outcome;
   const failed = result ? failedEntries(result) : 0;
@@ -311,7 +319,7 @@ export function undoPartsAnnouncement(
         failed + unavailable > 0 ? couldNot(failed + unavailable) : null,
         why,
         kept,
-        noAnswerUndone(outcome.unanswered),
+        noAnswerUndone(outcome.unanswered, m),
       ),
     };
   }

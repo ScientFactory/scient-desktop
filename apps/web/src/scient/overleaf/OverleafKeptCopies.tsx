@@ -6,7 +6,7 @@ import type {
   ScientOverleafKeptCopies,
   ScientOverleafRestoreResult,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -139,8 +139,9 @@ export function OverleafKeptCopies(props: {
       (listed) => {
         if (!cancelled) setCopies(listed.copies);
       },
-      (error: unknown) => {
-        if (!cancelled) setMessage(operationErrorText(error));
+      async (error: unknown) => {
+        const m = await getMessages();
+        if (!cancelled) setMessage(operationErrorText(error, "sync", m));
       },
     );
     return () => {

@@ -8,7 +8,7 @@ import {
 import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type ComputeExecutionSource = ComputeExecutionRecord["request"]["source"];
 type ComputeExecutionStatus = NonNullable<ComputeExecutionRecord["result"]>["status"];
@@ -261,7 +261,7 @@ const SYSTEM_EVENT_LABELS = {
 export function computeSourceLabel(
   source: ComputeExecutionSource,
   options: { readonly includePath: boolean },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (source._tag === "console") return resolve(msg("Console"));
   const range =
@@ -289,7 +289,7 @@ export function computeSourceLabel(
 
 export function computeExecutionStatusLabel(
   result: Pick<NonNullable<ComputeExecutionRecord["result"]>, "status" | "queuePosition"> | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (result === null) return resolve(msg("Pending"));
   if (result.status !== "queued" || result.queuePosition === null) {
@@ -302,7 +302,7 @@ export function computeExecutionStatusLabel(
 
 export function computeSystemEventLabel(
   event: ComputeSystemEvent,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return resolve(SYSTEM_EVENT_LABELS[event]);
 }

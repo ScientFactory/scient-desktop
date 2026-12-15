@@ -35,6 +35,10 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("../components/customSnoozeDialogStore", () => ({
   requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
 }));
@@ -168,10 +172,10 @@ vi.mock("../scient/sections/useThreadSectionMenu", () => ({
   useThreadSectionMenu: () => ({ menuFor: () => [], handleMenuAction: async () => false }),
 }));
 vi.mock("../scient/conversationExport/menu", () => ({
-  COPY_CONVERSATION_MARKDOWN_MENU_ITEM: {
+  copyConversationMarkdownMenuItem: () => ({
     id: "copy-conversation-markdown",
     label: "Conversation as Markdown",
-  },
+  }),
   conversationExportMenuItem: () => ({ id: "export-conversation", label: "Export" }),
   handleConversationExportMenuAction: () => false,
 }));

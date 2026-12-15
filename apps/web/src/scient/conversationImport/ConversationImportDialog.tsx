@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { FileUpIcon, ImportIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type RefObject, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -31,7 +31,7 @@ import {
 import { Spinner } from "../../components/ui/spinner";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { toastManager } from "../../components/ui/toast";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { mergeEnvironmentSettings, useClientSettings } from "../../hooks/useSettings";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
@@ -74,8 +74,11 @@ import {
   type ConversationImportSource,
 } from "./requests";
 
-function checkedDesktopUploadOutcome(result: Parameters<typeof desktopUploadOutcome>[0]) {
-  const outcome = desktopUploadOutcome(result);
+function checkedDesktopUploadOutcome(
+  result: Parameters<typeof desktopUploadOutcome>[0],
+  resolve: MessageResolver,
+) {
+  const outcome = desktopUploadOutcome(result, resolve);
   if (isConversationImportNotice(outcome)) throw outcome;
   return outcome;
 }
@@ -93,6 +96,7 @@ export function ConversationImportDialogHost({
   const request = useConversationImportRequests((state) => state.queue[0] ?? null);
   const queued = useConversationImportRequests((state) => state.queue.length);
   const [drag, setDrag] = useState<ConversationFileDrag | null>(null);
+  const messages = useMessages();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs the window-level file drop target until unmount
   useEffect(() => installConversationImportDropTarget(window, setDrag), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the desktop bridge file-open and menu-action channels until unmount
@@ -103,11 +107,13 @@ export function ConversationImportDialogHost({
         (files) =>
           files.forEach((file) => requestConversationImport({ _tag: "desktop-file", file })),
         () =>
-          toastManager.add({
-            type: "error",
-            title: m(msg("Couldn't open the conversation file")),
-            description: m(msg("Open it again from Scient's File menu.")),
-          }),
+          void getMessages().then((m) =>
+            toastManager.add({
+              type: "error",
+              title: m(msg("Couldn't open the conversation file")),
+              description: m(msg("Open it again from Scient's File menu.")),
+            }),
+          ),
       );
     };
     collect();
@@ -126,12 +132,12 @@ export function ConversationImportDialogHost({
     if (suspended && queued > announced.current) {
       toastManager.add({
         type: "info",
-        title: m(msg("Conversation file received")),
-        description: m(msg("It opens for import when setup is finished.")),
+        title: messages(msg("Conversation file received")),
+        description: messages(msg("It opens for import when setup is finished.")),
       });
     }
     announced.current = queued;
-  }, [queued, suspended]);
+  }, [messages, queued, suspended]);
   return (
     <>
       {drag !== null ? <ConversationImportDropOverlay drag={drag} /> : null}
@@ -462,10 +468,11 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
       void stopDesktop
         .catch(() => undefined)
         .then(() => cancelConversationImport(staged.environmentId, importId))
-        .then((answer) => {
+        .then(async (answer) => {
           // A confirm that answered "not imported" can still have finished
           // (for example one that was interrupted and resumed on the server).
           if (staged.confirmed && answer._tag === "already-imported") {
+            const m = await getMessages();
             toastManager.add({
               type: "success",
               title: m(msg("Conversation imported")),
@@ -509,7 +516,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
           const result = await sending;
           desktopAttempt = null;
           if (stopped() || result === null) return;
-          const outcome = checkedDesktopUploadOutcome(result);
+          const outcome = checkedDesktopUploadOutcome(result, await getMessages());
           if (outcome._tag === "stopped") {
             release();
             dismissConversationImportRequest();
@@ -524,6 +531,8 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
       } catch (cause) {
         if (stopped() || isAbort(cause)) return;
         release();
+        const m = await getMessages();
+        if (stopped()) return;
         // The check refused a transcript for its length; the same file as a
         // document is one message. A file refused for its size is not offered.
         const wholeFile =
@@ -589,7 +598,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
     next.staged.importId = null;
     next.staged.confirming = false;
     dismissConversationImportRequest();
-    toastManager.add({ type: "success", title: m(msg("Conversation imported")) });
+    toastManager.add({ type: "success", title: messages(msg("Conversation imported")) });
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams({
@@ -612,7 +621,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
       attempt,
       stage: {
         _tag: "failed",
-        message: m(msg("The import didn't finish. Send the file again to import it.")),
+        message: messages(msg("The import didn't finish. Send the file again to import it.")),
         retryable: true,
       },
     });
@@ -656,7 +665,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
       attempt,
       message: importFailureMessage(
         cause,
-        m(msg("The conversation couldn't be imported. Try again.")),
+        messages(msg("The conversation couldn't be imported. Try again.")),
       ),
     });
   };

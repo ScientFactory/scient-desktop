@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "~/components/CommandPalette.logic";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { waitForProjectProjection } from "~/lib/projectProjection";
 import { readLocalApi } from "~/localApi";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
@@ -37,7 +37,7 @@ export function overleafAddProjectItem(
     /** Whether the environment runs on this computer. */
     readonly isPrimary: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): CommandPaletteActionItem {
   const request: OverleafNewProjectRequest = {
     environmentId: input.environmentId,
@@ -65,7 +65,7 @@ export function overleafAddProjectItem(
 export function insertOverleafAddProjectItem(
   sources: Array<{ readonly value: string }>,
   input: Parameters<typeof overleafAddProjectItem>[0],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): void {
   const prefix = `action:add-project:${input.environmentId}:`;
   const after = (source: string) =>

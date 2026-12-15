@@ -11,9 +11,8 @@ import {
   useThreadAccountHandoffs,
 } from "~/scient/accounts/AccountApprovals";
 // SCIENT-FORK:END
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -2299,7 +2298,7 @@ function ChatViewContent(props: ChatViewProps) {
       toastManager.add({
         type: "error",
         title: gt`Could not download ${{ name: attachment.name }}`,
-        description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+        description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
       });
     }
   };
@@ -2559,10 +2558,11 @@ function ChatViewContent(props: ChatViewProps) {
     ),
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
-  // A checkout changes files without a workspace mutation, so Files also keys on Git's branch.
-  const filesRefName = gitStatusQuery.data?.refName ?? null;
+  // A checkout, reset or pull changes files without a workspace mutation, so Files also keys on
+  // Git's HEAD commit, or on its branch from a server that does not send the commit.
+  const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
   const filesMutationId =
-    filesRefName === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesRefName}`;
+    filesHead === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesHead}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   // SCIENT-FORK:START — Back and Forward for file tabs; stand down in background like other shortcuts
@@ -2846,7 +2846,7 @@ function ChatViewContent(props: ChatViewProps) {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThread.id,
-        thrownErrorMessage(error, m) ?? gt`Failed to interrupt the current turn.`,
+        thrownErrorMessage(error, messages) ?? gt`Failed to interrupt the current turn.`,
       );
     }
     // SCIENT-FORK:START — only an accepted command keeps the acknowledgement.
@@ -4556,7 +4556,7 @@ function ChatViewContent(props: ChatViewProps) {
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
         });
       })
       .finally(() => pendingDraftWork.end(draftKey));
@@ -5929,7 +5929,14 @@ function ChatViewContent(props: ChatViewProps) {
             onOpenInMainView={openSurfaceInMainView}
             onRenameDevice={(surfaceId, title) => {
               if (activeThreadRef)
-                useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
+                useRightPanelStore
+                  .getState()
+                  .renameDevice(
+                    activeThreadRef,
+                    surfaceId,
+                    title,
+                    messages(msg({ context: "a simulator or emulator" })`Device`),
+                  );
             }}
             onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
             onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}

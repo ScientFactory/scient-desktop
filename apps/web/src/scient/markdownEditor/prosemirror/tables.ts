@@ -4,7 +4,7 @@ import { CellSelection, findTable, TableMap, TableView } from "prosemirror-table
 import { Decoration, DecorationSet, type EditorView, type NodeView } from "prosemirror-view";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { guardPresentationMutations } from "../nodes/presentationMutations";
 import {
   resolveProseMirrorTableColumnDirections,
@@ -26,7 +26,12 @@ export const selectMarkdownTable: Command = (state, dispatch) => {
 };
 
 /** Add owned chrome around, not in place of, the upstream table view. */
-function markdownTableView(node: ProseMirrorNode, view: EditorView): NodeView {
+export function markdownTableView(
+  node: ProseMirrorNode,
+  view: EditorView,
+  messages: () => MessageResolver,
+): NodeView {
+  const m = messages();
   const tableView = new TableView(node, 25);
   const dom = document.createElement("div");
   dom.className = "scient-markdown-table";
@@ -140,7 +145,6 @@ function markdownTableView(node: ProseMirrorNode, view: EditorView): NodeView {
 export function markdownTablePlugin(): Plugin {
   return new Plugin({
     props: {
-      nodeViews: { table: markdownTableView },
       decorations(state) {
         const table = findTable(state.selection.$from);
         return table

@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const VERSION_LABELS = {
   accepted: msg("PDF is the accepted manuscript"),
@@ -13,7 +13,7 @@ export function pdfVersionLabel(
   attachments: ReadonlyArray<{
     readonly retrieval?: { readonly version: keyof typeof VERSION_LABELS | "published" };
   }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const versions = attachments.map((attachment) => attachment.retrieval?.version);
   const [first] = versions;

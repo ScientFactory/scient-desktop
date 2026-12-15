@@ -1,7 +1,7 @@
 import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { DraftId } from "../../composerDraftStore";
 
@@ -28,7 +28,7 @@ function draftWindowRoute(draftId: DraftId): string {
 }
 
 export function openInNewWindowMenuItem(
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ContextMenuItem<OpenInNewWindowMenuId> | null {
   return canOpenNewWindow()
     ? {

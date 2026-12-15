@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -24,9 +24,8 @@ export default function PreviewImageContent(props: {
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
-  // SCIENT-FORK: failure copy in the active language.
-  const messages = useMessages();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
@@ -116,13 +115,13 @@ export default function PreviewImageContent(props: {
   }, [error]);
   // SCIENT-FORK:START
   if (tiff?.failure)
-    return <FileSurfaceFailure {...mediaFailureCopy("image", messages)} details={tiff.failure} />;
+    return <FileSurfaceFailure {...mediaFailureCopy("image", m)} details={tiff.failure} />;
   // SCIENT-FORK:END
   if (error)
     return (
       <FileSurfaceFailure
         // SCIENT-FORK: failure copy in the active language; a decoder's reason sits behind Details.
-        {...mediaFailureCopy("image", messages)}
+        {...mediaFailureCopy("image", m)}
         {...(downloadTooLarge
           ? { description: error }
           : { details: error === gt`Unable to load image.` ? null : error })}
@@ -226,6 +225,7 @@ export default function PreviewImageContent(props: {
                 ref={cancelDetachedImage}
                 name={props.name}
                 mimeType={props.mimeType}
+                // A discarded render never mounts, so it cannot cancel a download it started.
                 src={viewport ? props.src : undefined}
                 allowLargeFile={allowLargeFile}
                 alt={props.name}
@@ -251,7 +251,7 @@ export default function PreviewImageContent(props: {
                 }}
                 onDecodeError={(cause) => {
                   const tooLarge = previewDownloadFailure(cause);
-                  const message = previewErrorText(cause, gt`Unable to load image.`);
+                  const message = previewErrorText(cause, gt`Unable to load image.`, m);
                   setDownloadTooLarge(tooLarge);
                   setError(message);
                   if (!tooLarge) props.onError?.(message);

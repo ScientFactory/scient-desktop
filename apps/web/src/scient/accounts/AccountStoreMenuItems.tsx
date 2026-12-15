@@ -1,12 +1,12 @@
-import { msg, T } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 import type { AccountSummary } from "@t3tools/contracts";
 import { MenuItem } from "~/components/ui/menu";
 import { readLocalApi } from "~/localApi";
 import { isMacPlatform } from "~/lib/utils";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 
 export function AccountStoreMenuItems({ account }: { account: AccountSummary }) {
+  const m = useMessages();
   if (!window.desktopBridge) return null;
   const sources = Object.values(account.secrets).map((secret) => secret.source.type);
   const open = async (url: string) => {

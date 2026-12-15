@@ -30,7 +30,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-reac
 import { type ReactNode, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { LocalSetupDialog } from "./LocalSetupFields";
@@ -532,7 +532,7 @@ export function ConnectorToolsSection({
   );
 }
 
-function connectionState(connector: ConnectorSummary, resolve: MessageResolver = m): string {
+function connectionState(connector: ConnectorSummary, resolve: MessageResolver): string {
   if (connector.status === "needs-auth") return resolve(msg("Needs sign-in"));
   if (connector.status === "needs-credential") {
     return resolve(
@@ -546,7 +546,7 @@ function connectionState(connector: ConnectorSummary, resolve: MessageResolver =
 function connectionDetail(
   connector: ConnectorSummary,
   busy: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   if (busy === "sign-in") return resolve(msg("Opening sign-in…"));
   if (connector.status === "needs-credential") {

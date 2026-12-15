@@ -33,9 +33,16 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
   Atom.map(status, (result) => {
     const data = AsyncResult.getOrElse(result, () => null);
     if (data === null) return null;
-    const { isRepo, refName, hasWorkingTreeChanges, pr } = data;
+    const { isRepo, refName, headSha, hasWorkingTreeChanges, pr } = data;
     // SCIENT-FORK: the chat view also tells a missing Git from a folder that is not a repository.
-    return { isRepo, refName, hasWorkingTreeChanges, pr, gitAvailability: data.gitAvailability };
+    return {
+      isRepo,
+      refName,
+      headSha,
+      hasWorkingTreeChanges,
+      pr,
+      gitAvailability: data.gitAvailability,
+    };
   }).pipe(Atom.withEquality(Equal.equals)),
 );
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);

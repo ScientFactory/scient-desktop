@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { analysisEnvironment } from "~/state/analysis";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -24,7 +24,7 @@ export interface ComputeBatchCancelInput {
  * Tab-close cancellation stays available without mounting result renderers. Compute's own
  * surfaces pass the English resolver; a chat closing their tabs reports in the app language.
  */
-export function useCancelComputeBatchRun(resolve: MessageResolver = m) {
+export function useCancelComputeBatchRun(resolve: MessageResolver) {
   const cancelRun = useAtomCommand(analysisEnvironment.cancelRun, { reportFailure: false });
   return async ({
     environmentId,

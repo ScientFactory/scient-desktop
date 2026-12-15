@@ -22,7 +22,7 @@ import { computeEnvironment } from "~/state/compute";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { ContextualConfirmation } from "~/components/ui/contextual-confirmation";
@@ -85,7 +85,7 @@ function fallbackManagedRuntimeFailure(
   languageId: string,
   detail: string,
   retryAction: ComputeManagedRuntimeAction | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ComputeManagedRuntimeFailureView {
   return {
     // A refused removal already says what to do, and nothing was being set up.
@@ -104,8 +104,8 @@ function fallbackManagedRuntimeFailure(
 
 export function managedRuntimeOperationLabel(
   status: ComputeManagedRuntimeStatus,
-  languageId?: ComputeLanguageId,
-  resolve: MessageResolver = m,
+  languageId: ComputeLanguageId | undefined,
+  resolve: MessageResolver,
 ): string | null {
   const operation = status.operation;
   if (!operation) return null;

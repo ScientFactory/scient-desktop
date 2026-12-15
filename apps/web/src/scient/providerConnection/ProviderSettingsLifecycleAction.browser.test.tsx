@@ -1,7 +1,7 @@
 import { fakeTimers, render } from "../../../test/render";
 import "../../index.css";
-import { m } from "../../i18n/messages";
 import { DRIVER_OPTIONS } from "../../components/settings/providerDriverMeta";
+import { mSource } from "gt-react";
 
 import {
   EnvironmentId,
@@ -685,7 +685,7 @@ function providerList(providers: ServerProvider[], modelsReady = true) {
           icon: DRIVER_OPTIONS.find((d) => d.value === p.driver)!.icon,
           ...gettingStartedProviderCopy(
             DRIVER_OPTIONS.find((d) => d.value === p.driver)!,
-            m,
+            mSource,
           ),
           status: "",
           ready: modelsReady && p.auth.status === "authenticated",

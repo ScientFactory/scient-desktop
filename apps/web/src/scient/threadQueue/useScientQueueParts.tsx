@@ -7,14 +7,13 @@ import {
 import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { msg, T } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner";
 import { Button } from "../../components/ui/button";
 import { useDelayedStatus } from "../../hooks/useDelayedStatus";
-import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -41,6 +40,7 @@ export function useScientQueueParts(input: {
 }) {
   const { projection, workflow } = input;
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
+  const m = useMessages();
   const [actionError, setActionError] = useState<string | null>(null);
   const busyRef = useRef(false);
   const queued = workflow?.queuedRuns ?? [];

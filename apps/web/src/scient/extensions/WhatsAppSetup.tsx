@@ -219,7 +219,7 @@ function useDeviceLink(
     setPending(true);
     const result = await command({ environmentId, input: {} });
     setPending(false);
-    setError(whatsAppFailureMessage(result));
+    setError(whatsAppFailureMessage(result, messages));
   };
 
   const state = status?.state;

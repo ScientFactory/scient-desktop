@@ -1,5 +1,6 @@
 // Text with no letters yet (an empty draft or document) starts on the interface's reading side,
 // and the empty document's hint speaks the interface language.
+import { mSource } from "gt-react";
 import { getSchema } from "@tiptap/core";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
@@ -23,6 +24,7 @@ function interfaceDirection(direction: "ltr" | "rtl") {
 /** Mounts an empty document in writing mode until disposed. */
 async function emptyDocument() {
   const editor = new ScientMarkdownEditorView({
+    messages: () => mSource,
     source: "",
     revision: "r0",
     mode: "write",

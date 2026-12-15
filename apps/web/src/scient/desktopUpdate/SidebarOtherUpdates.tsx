@@ -16,7 +16,6 @@ import {
 } from "~/components/ui/popover";
 import { SidebarMenuItem } from "~/components/ui/sidebar";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   isUpdateRunActive,
@@ -357,9 +356,9 @@ export function SidebarOtherUpdates({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Could not update")),
+          title: messages(msg("Could not update")),
           description:
-            error instanceof Error ? error.message : m(msg("An unexpected error occurred.")),
+            error instanceof Error ? error.message : messages(msg("An unexpected error occurred.")),
         }),
       );
     }

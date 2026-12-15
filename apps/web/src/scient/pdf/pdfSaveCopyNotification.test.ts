@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ describe("announcePdfSaveCopyResult", () => {
   it("offers a compact native reveal action after a confirmed save", async () => {
     mocks.revealSavedAsset.mockResolvedValue(undefined);
 
-    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" });
+    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" }, mSource);
 
     expect(mocks.toastAdd).toHaveBeenCalledOnce();
     const notification = mocks.toastAdd.mock.calls[0]?.[0];
@@ -45,7 +46,7 @@ describe("announcePdfSaveCopyResult", () => {
   it("reports a native reveal failure without changing the successful save result", async () => {
     mocks.revealSavedAsset.mockRejectedValue(new Error("The file was moved."));
 
-    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" });
+    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" }, mSource);
     mocks.toastAdd.mock.calls[0]?.[0].actionProps.onClick();
 
     await vi.waitFor(() =>
@@ -60,7 +61,7 @@ describe("announcePdfSaveCopyResult", () => {
   it("omits the reveal action when the app host does not advertise it", () => {
     mocks.revealAvailable = false;
 
-    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" });
+    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" }, mSource);
 
     expect(mocks.toastAdd).toHaveBeenCalledWith({
       type: "success",

@@ -1,6 +1,6 @@
 import { AutomaticThreadPlacementSettings } from "../../scient/sections/AutomaticThreadPlacementSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { NotificationSettings } from "./NotificationSettings";
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -307,7 +307,7 @@ function AboutVersionSection() {
             title: gt`Could not check for updates`,
             description:
               error instanceof Error
-                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                ? (thrownErrorMessage(error, messages) ?? error.message)
                 : gt`Update check failed.`,
           }),
         );

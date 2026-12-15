@@ -1,8 +1,6 @@
 import type { ContextMenuItem, EnvironmentId, ProjectDirectoryEntry } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useRef, type RefObject } from "react";
-
-import { m } from "~/i18n/messages";
 
 import type { OpenFileOptions } from "~/rightPanelStore";
 import type { NewDocumentFormat } from "~/scient/documents/documentTemplates";
@@ -37,6 +35,7 @@ export function useScientFolderActions(input: {
   ) => void;
 }) {
   const lastSelectionRef = useRef<string | null>(null);
+  const m = useMessages();
   const createNewDocument = useCreateNewDocument();
   const openPodcast = useOpenPodcast();
   const overleafConnect = useOverleafConnectDialog({

@@ -3,7 +3,7 @@
 import type { ContextMenuItem, WorkspaceOpenWithApps } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const OPEN_APP_PREFIX = "files:open-app:";
 const OPEN_APP_CHOOSER = "files:open-app-chooser";
@@ -37,7 +37,7 @@ export async function cachedOpenWithApps(
 export function withOpenWithApps(
   items: ReadonlyArray<ContextMenuItem>,
   offered: WorkspaceOpenWithApps | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ContextMenuItem[] {
   const existing = items.find((item) => item.id === "open-with");
   const editors = existing?.children ?? [];

@@ -1,5 +1,5 @@
 import type { MessageId, ScopedThreadRef, WhatsAppTalkStatus } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { CheckIcon, HouseIcon, MessageCircleIcon, SendIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -58,6 +58,7 @@ function SendPopover({
   readonly conversations: readonly Conversation[];
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const label = gt`Send to WhatsApp`;
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -77,7 +78,7 @@ function SendPopover({
     });
     setSending(false);
     if (result._tag !== "Success") {
-      setError(whatsAppFailureMessage(result));
+      setError(whatsAppFailureMessage(result, messages));
       return;
     }
     setOpen(false);

@@ -15,10 +15,9 @@ import { secureRandom, strongPassword } from "@t3tools/shared/scientStrongPasswo
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { readThreadPreviewState } from "~/previewStateStore";
 import { runtimeTab, stillShows } from "./accountAutofill";
 import { accountsState } from "./accountsState";
@@ -219,6 +218,7 @@ export async function fillStrongPassword(
   const pendingId = reserved._tag === "Success" ? reserved.value.pendingId : undefined;
   if (!pendingId) {
     const error = reserved._tag === "Failure" ? Cause.squash(reserved.cause) : undefined;
+    const m = await getMessages();
     toastManager.add({
       type: "error",
       title: isAccountsError(error)

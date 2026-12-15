@@ -49,12 +49,12 @@ export function PackageImportsDialog(props: {
         }
       })
       .catch((cause: unknown) => {
-        if (active) setError(sourcesErrorMessage(cause));
+        if (active) setError(sourcesErrorMessage(cause, m));
       });
     return () => {
       active = false;
     };
-  }, [environmentId, root]);
+  }, [environmentId, root, m]);
 
   const undo = async (importId: string) => {
     setWorking(true);
@@ -75,7 +75,7 @@ export function PackageImportsDialog(props: {
           setImports(listed.packageImports ?? []);
           setDiagnostics(listed.packageImportDiagnostics ?? []);
         } catch (cause) {
-          setError(sourcesErrorMessage(cause));
+          setError(sourcesErrorMessage(cause, m));
         }
       },
       () => setWorking(false),

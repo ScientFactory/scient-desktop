@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 /** Commands are editor independent. Templates use | for an empty caret slot,
  * and @ for the current selection. Neither marker is written to the document. */
@@ -283,7 +283,7 @@ export function matchingMathCommands(
   const needle = query.replace(/^\\/u, "").toLowerCase();
   return MATH_COMMANDS.filter(
     ({ label, completion }) =>
-      `${mFallback(label)} ${completion ?? ""}`.toLowerCase().includes(needle) ||
+      `${mSource(label)} ${completion ?? ""}`.toLowerCase().includes(needle) ||
       (translate?.(label).toLowerCase().includes(needle) ?? false),
   );
 }

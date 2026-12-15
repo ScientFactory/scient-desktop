@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import {
   ACCOUNTS_PROTOCOL_2,
   type AccountId,
@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import { toastManager } from "~/components/ui/toast";
 import { randomUUID } from "~/lib/utils";
-import { m } from "~/i18n/messages";
 import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 
@@ -56,6 +55,7 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
   const remove = useAccountCommand(accountsState.remove, environmentId);
   const restore = useAccountCommand(accountsState.restore, environmentId);
   const undo = (useAccounts(environmentId).data?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2;
+  const m = useMessages();
   const undoRemoval = async (receipts: ReadonlyArray<Receipt>): Promise<void> => {
     const results = await Promise.all(receipts.map((receipt) => restore(receipt)));
     const failed = receipts.filter((_, i) => !results[i]?.ok);

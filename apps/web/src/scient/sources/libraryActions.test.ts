@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -36,7 +37,12 @@ describe("changeProjectSources", () => {
       citationKey: record.citationKey,
     }));
 
-    const outcome = await changeProjectSources({ environmentId, root: "/project", changes });
+    const outcome = await changeProjectSources({
+      environmentId,
+      root: "/project",
+      changes,
+      m: mSource,
+    });
 
     expect(mocks.organizeScientSources).toHaveBeenCalledTimes(1);
     expect(mocks.organizeScientSources).toHaveBeenCalledWith(environmentId, {
@@ -80,6 +86,7 @@ describe("changeProjectSources", () => {
         { action: "pin", sourceId: "src_a" },
         { action: "pin", sourceId: "src_b" },
       ],
+      m: mSource,
     });
     expect(outcome).toEqual({
       changed: 0,

@@ -1076,6 +1076,27 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  // regression: #17225 macOS privacy grants are keyed to the launch agent's program path
+  // SCIENT-FORK: Scient's agent starts the service's Node with the fixed launcher copy.
+  it.effect("keeps the launch agent program at one path across version updates", () =>
+    Effect.gen(function* () {
+      const { service, makeService, fs } = yield* makeHarness("darwin");
+      const plan = yield* service.install();
+      const unitBefore = yield* fs.readFileString(plan.unitPath);
+      const program = BootService.bootServiceProgramOf(unitBefore);
+
+      const newer = yield* makeService(undefined, "1.2.4");
+      const newerPlan = yield* newer.install();
+      const unitAfter = yield* fs.readFileString(plan.unitPath);
+
+      expect(program).toBe(plan.nodePath);
+      expect(BootService.bootServiceProgramOf(unitAfter)).toBe(program);
+      expect(newerPlan.launcherPath).toBe(plan.launcherPath);
+      expect(unitAfter).toBe(unitBefore);
+      expect((yield* newer.status).current).toBe(true);
+    }),
+  );
+
   it.effect("installs, reports a stopped launcher, and uninstalls on Windows", () =>
     Effect.gen(function* () {
       const { service, fs, statePath, commands, control } = yield* makeHarness("win32");

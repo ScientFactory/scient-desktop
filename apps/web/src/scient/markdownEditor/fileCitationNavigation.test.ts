@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type FileCitation } from "@t3tools/contracts";
 import {
@@ -28,7 +29,7 @@ const citation: FileCitation = {
   suffix: "",
 };
 const open = (value: FileCitation, cwd = value.cwd) =>
-  openFileCitation(value, cwd, (_surfaceId, run) => run());
+  openFileCitation(value, cwd, (_surfaceId, run) => run(), mSource);
 
 describe("file citation navigation", () => {
   it("round-trips copied routes without depending on the current environment or basename", () => {
@@ -80,7 +81,7 @@ describe("file citation navigation", () => {
   it("defers source navigation through the existing pending-save policy", () => {
     const navigate = vi.spyOn(useRightPanelStore.getState(), "openFile");
     const guard = vi.fn<(surfaceId: string, run: () => void) => void>();
-    openFileCitation(citation, citation.cwd, guard);
+    openFileCitation(citation, citation.cwd, guard, mSource);
     expect(navigate).not.toHaveBeenCalled();
     expect(guard.mock.calls[0]?.[0]).toBe(`file:${citation.path}`);
     guard.mock.calls[0]![1]();

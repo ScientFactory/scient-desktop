@@ -59,7 +59,7 @@ import {
 import { DiagnosticsSettingsLink } from "./DiagnosticsSettingsLink";
 import { providerSignInPageState, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 
 type PendingAction =
@@ -91,7 +91,7 @@ const ANTIGRAVITY_ACTION_FAILURES = {
 
 function runtimeStage(
   operation: ProviderRuntimeOperation | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (operation?.status) {
     case "preparing":
@@ -837,7 +837,7 @@ export function AntigravityInlineSetup(props: {
   }
 
   if (updateOffer) {
-    const issue = providerUpdateIssue(props.provider, updateOffer, localError);
+    const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
     return (
       <AssistedSetupFrame>
         <AssistedSetupUpdateStatus

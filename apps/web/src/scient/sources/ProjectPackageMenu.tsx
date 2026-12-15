@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import type { EnvironmentId, ScientSourcesOrganizeResult } from "@t3tools/contracts";
 import { ArchiveRestore, Package, PackagePlus } from "lucide-react";
 import { useState } from "react";
@@ -83,6 +83,7 @@ function useProjectPackage(props: {
   readonly onShowSources?: (sourceIds: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [working, setWorking] = useState(false);
   // A chosen folder names this computer's files, so only the local environment can use one.
   const local = props.environmentId === usePrimaryEnvironmentId();
@@ -102,7 +103,7 @@ function useProjectPackage(props: {
           toastManager.add({
             type: "error",
             title: failure,
-            description: sourcesErrorMessage(cause),
+            description: sourcesErrorMessage(cause, m),
           });
         }
       },

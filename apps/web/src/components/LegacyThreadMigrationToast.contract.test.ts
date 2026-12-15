@@ -22,6 +22,7 @@ vi.mock("../rpc/atomRegistry", () => ({
 }));
 vi.mock("../state/server", () => ({ primaryServerLegacyThreadMigrationAtom: {} }));
 vi.mock("./ui/toast", () => ({ toastManager: { add: state.add, close: state.close } }));
+import { mSource } from "gt-react";
 import { startLegacyThreadMigrationToast } from "./LegacyThreadMigrationToast";
 
 async function _setupFixture0(_fixture: _Fixture) {
@@ -35,7 +36,7 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 async function publish(_fixture: _Fixture, migration: ServerLifecycleLegacyThreadMigrationPayload) {
   state.migration = migration;
-  if (!_fixture.stop) _fixture.stop = startLegacyThreadMigrationToast();
+  if (!_fixture.stop) _fixture.stop = startLegacyThreadMigrationToast(mSource);
   else state.listener?.(migration);
 }
 

@@ -28,7 +28,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { NativeSelect } from "../../components/ui/select";
 import { toastManager } from "../../components/ui/toast";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { ApiKeyAccountPicker, keyOptions } from "../accounts/ApiKeyAccountPicker";
 import { accountsState } from "../accounts/accountsState";
@@ -126,7 +126,7 @@ function validateAddConnectorDraft(
   draft: Draft,
   entry: DiscoverEntry | null,
   accounts: ReadonlyArray<AccountSummary>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
   anotherAccount = false,
 ): AddConnectorErrors {
   const errors: AddConnectorErrors = {};
@@ -411,7 +411,7 @@ function RemoteConnectorDialog({
     });
     setSubmitting(false);
     if (result._tag === "Failure") {
-      setServerError(commandFailureMessage(result));
+      setServerError(commandFailureMessage(result, messages));
       return;
     }
     toastManager.add({
@@ -440,7 +440,7 @@ function RemoteConnectorDialog({
     const result = await add({ environmentId, input });
     setSubmitting(false);
     if (result._tag === "Failure") {
-      const message = commandFailureMessage(result);
+      const message = commandFailureMessage(result, messages);
       if (message === null) return;
       setMovedTo(entry ? null : commandFailureMove(result));
       // Only where sending the key again could help.
@@ -469,7 +469,7 @@ function RemoteConnectorDialog({
         environmentId,
         input: { connectorId: connector.connectorId, callbackOrigin },
       });
-      setSignInError(commandFailureMessage(result));
+      setSignInError(commandFailureMessage(result, messages));
       return result._tag === "Success" ? result.value.authorizationUrl : null;
     }).finally(() => setSigningIn(false));
     if (opening.outcome === "opened") finish(connector);

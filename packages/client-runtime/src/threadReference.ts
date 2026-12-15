@@ -12,7 +12,7 @@ import { scientThreadCopyLink } from "@t3tools/shared/scientThreadLinks";
 // SCIENT-FORK:END
 
 import { resolveThreadCurrentPullRequestLink } from "./threadPullRequests.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export interface ThreadReferenceCopyTarget {
@@ -36,7 +36,7 @@ export function threadChipCopyTarget(
   threadRef: ScopedThreadRef,
   title: string,
   hostedAppUrl?: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadReferenceCopyTarget {
   const record = threadContextRecord(threadRef, title);
   return {
@@ -63,7 +63,7 @@ export function resolveThreadReferenceCopyTarget(
     // SCIENT-FORK: undefined until Scient names a hosted origin.
     readonly hostedAppUrl?: string | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadReferenceCopyTarget | null {
   if (input.openPanelPullRequestUrl === null) return null;
   const pullRequestUrl =

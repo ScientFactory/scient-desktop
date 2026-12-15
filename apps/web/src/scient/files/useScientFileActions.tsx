@@ -26,7 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, select, part, plural } from "gt-react";
+import { msg, T, useGT, useMessages, select, part, plural } from "gt-react";
 import {
   use,
   useEffect,
@@ -39,7 +39,6 @@ import {
 } from "react";
 
 import { folderDropTarget } from "~/components/chat/folderDrop";
-import { m } from "~/i18n/messages";
 import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
 import {
   AlertDialog,
@@ -274,6 +273,7 @@ export function useScientFileActions(input: {
   readonly quietSelection: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, cwd } = input;
   const enabled = !input.hostFolder;
   const key = workspaceKey(environmentId, cwd);
@@ -1068,7 +1068,7 @@ export function useScientFileActions(input: {
         (items.find((item) => item.id === "open-with")?.children ?? []).map((item) => item.label),
       );
       menuAppsRef.current = { path, offered, editorNames };
-      return withOpenWithApps(items, offered);
+      return withOpenWithApps(items, offered, m);
     },
     /** Acts on a choice from `menuItems` or Open With; false when it is not one of them. */
     handleMenuChoice: (clicked: string) => {

@@ -1,7 +1,7 @@
 import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import {
   sameScientSourceText,
@@ -58,7 +58,7 @@ export function scientSourceSections(
   sources: ReadonlyArray<SourceSummary>,
   sort: ScientSourceSort,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<ScientSourceSection> {
   let headingOf: (source: SourceSummary) => string;
   // Journals the sort counts as equal (case, accents) share the first one's heading.

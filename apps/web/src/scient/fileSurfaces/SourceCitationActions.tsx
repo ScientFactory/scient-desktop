@@ -1,12 +1,11 @@
 import type { FileSelectionActions } from "~/scient/chat/CitationActionBar";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
 import type { Editor } from "@pierre/diffs/edit";
 import type { FileCitation } from "@t3tools/contracts";
 import { useEffect, useRef, useId } from "react";
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import type { CitationDestination } from "../chat/sideChatCitation";
@@ -54,6 +53,7 @@ export function SourceCitationActions<Annotation>({
   staticSource?: string | undefined;
   caretQuote?: SourceCaretQuote | undefined;
 }) {
+  const m = useMessages();
   const { environmentId, threadId, cwd, path, latexRootRelativePath } = target;
   const ownerId = useId();
   const currentStaticSource = useRef(staticSource);
@@ -157,7 +157,7 @@ export function SourceCitationActions<Annotation>({
         title: m(msg("The quoted source has changed")),
         description: m(msg("Showing its recorded line. Its exact location could not be verified.")),
       });
-  }, [editor, reveal, revealId, ready, staticSource, viewport]);
+  }, [editor, reveal, revealId, ready, staticSource, viewport, m]);
   if (!onCite) return null;
   const cite = (
     citation: FileCitation,
