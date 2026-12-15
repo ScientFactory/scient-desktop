@@ -282,6 +282,11 @@ export function providerAvailable(provider: ServerProvider): boolean {
   );
 }
 
+/** Local inventory remains readable even when the store account is signed out. */
+export function installedStorePlugin(provider: ServerProvider, id: string) {
+  return provider.plugins?.find((plugin) => plugin.id === id || plugin.name === id);
+}
+
 /** The Codex store is backed by a ChatGPT account, even for local plugin installs. */
 export function codexStoreReady(provider: ServerProvider): boolean {
   return (

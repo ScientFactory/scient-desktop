@@ -334,3 +334,48 @@ it("offers device sign-in directly when the browser method is unavailable", asyn
   expect(screen.getByRole("button", { name: "Sign in with device code" }).query()).toBeTruthy();
   expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
 });
+
+it("keeps a shared local copy visible without prompting to replace the current sign-in", async () => {
+  const pluginHomes = { codex: "/shared" };
+  const agent = {
+    ...base,
+    driver: "scient",
+    instanceId: "scient",
+    displayName: "Scient Agent",
+    pluginHomes,
+    usesCodexPlugins: true,
+    usesCodexRemotePlugins: true,
+  };
+  const plugin = { id: "capture@openai-curated-remote", name: "capture", enabled: true };
+  const local = { ...apiKey, pluginHomes, plugins: [plugin] };
+  await using screen = await render(captureWith(local, agent));
+  for (const name of ["Codex", "Scient Agent"])
+    expect(rowOf(screen, name).textContent).toContain("Added");
+  expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
+  await screen.rerender(
+    captureWith({ ...signedOut, pluginHomes, plugins: [{ ...plugin, enabled: false }] }, agent),
+  );
+  for (const name of ["Codex", "Scient Agent"])
+    expect(rowOf(screen, name).textContent).toContain("Turned off");
+  await screen.rerender(
+    <Current value={[local]}>
+      <ProviderStoreDetailPage instanceId="codex" entryId={plugin.id} />
+    </Current>,
+  );
+  expect(screen.getByRole("link", { name: "Manage plugin" }).query()).toBeTruthy();
+  expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
+});
+
+it("leaves working alternatives alone and never offers to enable a disabled Codex", async () => {
+  const message = ACCOUNT_SERVICES.find((service) => service.id === "imessage")!;
+  await using screen = await render(
+    <Current value={[missing, providers[1]]}>
+      <ServiceAgents service={message} />
+    </Current>,
+  );
+  expect(screen.container.textContent).toContain("Add to Claude Code");
+  expect(screen.container.textContent).not.toMatch(/Requires Codex|Install Codex/);
+  await screen.rerender(captureWith({ ...missing, enabled: false }));
+  expect(screen.container.textContent).toContain("Requires Codex");
+  expect(screen.container.querySelector("button")).toBeNull();
+});

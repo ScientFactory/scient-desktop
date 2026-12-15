@@ -27,7 +27,13 @@ import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { providerLabel } from "./extensionsView";
 
 /** A saved listing belongs to one instance. A service can use any ready Codex home. */
-export function CodexPluginSetup({ instance }: { readonly instance?: ServerProvider }) {
+export function CodexPluginSetup({
+  instance,
+  optional = false,
+}: {
+  readonly instance?: ServerProvider;
+  readonly optional?: boolean;
+}) {
   const { environmentId, providers, providerInventory } = useExtensionsEnvironment();
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   if (providerInventory.readDenied) return <MutedLine>{providerInventory.errors[0]}</MutedLine>;
@@ -37,7 +43,9 @@ export function CodexPluginSetup({ instance }: { readonly instance?: ServerProvi
         <T>This connection cannot manage agents.</T>
       </MutedLine>
     );
-  const candidates = instance ? [instance] : providers.filter((item) => item.driver === "codex");
+  const candidates = (instance ? [instance] : providers).filter(
+    (item) => item.driver === "codex" && item.enabled,
+  );
   if (!candidates.length)
     return (
       <MutedLine>
@@ -50,7 +58,7 @@ export function CodexPluginSetup({ instance }: { readonly instance?: ServerProvi
         <SetupRow
           key={JSON.stringify([environmentId, provider.instanceId])}
           provider={provider}
-          named={candidates.length > 1}
+          named={optional || candidates.length > 1}
         />
       ))}
     </div>
@@ -77,7 +85,6 @@ function SetupRow({
   const installed = isProviderRuntimePresentedAsInstalled(provider);
   // Keep the existing progress, device code, cancellation and recovery controls while needed.
   if (
-    !provider.enabled ||
     needsManagedRuntimeRecovery(provider) ||
     isActiveProviderRuntimeOperation(runtime?.operation) ||
     isActiveProviderConnectionOperation(operation)

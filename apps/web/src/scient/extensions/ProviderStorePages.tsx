@@ -37,7 +37,12 @@ import {
 } from "./extensionsState";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { CodexPluginSetup } from "./CodexPluginSetup";
-import { codexStoreReady, codexPluginCompatibility, storeMatches } from "./extensionsView";
+import {
+  codexStoreReady,
+  codexPluginCompatibility,
+  installedStorePlugin,
+  storeMatches,
+} from "./extensionsView";
 import {
   type AccountService,
   isAccountServiceStoreEntry,
@@ -301,21 +306,8 @@ export function ProviderStoreShelves({
   readonly shown?: HomeRows;
 }) {
   const { providers } = useExtensionsEnvironment();
-  const messages = useMessages();
   return (["shared", "codex", "antigravity"] as const).map((kind) => {
     const targets = storeProviders(providers, kind);
-    if (
-      !query &&
-      kind === "codex" &&
-      !targets.length &&
-      providers.some((p) => p.driver === "codex")
-    ) {
-      return (
-        <ExtensionsSection key={kind} title={storeTitle(kind, messages)}>
-          <CodexPluginSetup />
-        </ExtensionsSection>
-      );
-    }
     return targets.length ? (
       <StoreList
         key={kind + ":" + query}
@@ -428,16 +420,39 @@ function StoreDetail(props: { readonly instanceId: string; readonly entryId: str
   const provider = providers.find((item) => item.instanceId === props.instanceId);
   if (!provider) return <MutedLine>{gt`Loading plugin…`}</MutedLine>;
   // A saved store link can outlive the sign-in needed to read its listing.
-  if (provider.driver === "codex" && !codexStoreReady(provider))
+  if (provider.driver === "codex" && !codexStoreReady(provider)) {
+    const plugin = installedStorePlugin(provider, props.entryId);
     return (
       <DetailLayout
         back="discover"
-        header={<DetailHeader name={props.entryId.split("@")[0] ?? props.entryId} actions={null} />}
+        header={
+          <DetailHeader
+            name={
+              plugin?.displayName ?? plugin?.name ?? props.entryId.split("@")[0] ?? props.entryId
+            }
+            actions={
+              plugin ? (
+                <MutedLine>{plugin.enabled === false ? gt`Turned off` : gt`Added`}</MutedLine>
+              ) : null
+            }
+          />
+        }
       >
-        <CodexPluginSetup instance={provider} />
+        {plugin ? (
+          <Link
+            className="text-sm text-primary hover:underline"
+            to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
+            params={{ instanceId: provider.instanceId, pluginId: plugin.id }}
+          >
+            <T>Manage plugin</T>
+          </Link>
+        ) : (
+          <CodexPluginSetup instance={provider} />
+        )}
         <AboutCard rows={[[gt`Works with`, codexPluginCompatibility(props.entryId, messages)]]} />
       </DetailLayout>
     );
+  }
   return <ConnectedStoreDetail provider={provider} entryId={props.entryId} />;
 }
 

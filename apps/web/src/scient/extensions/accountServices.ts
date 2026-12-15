@@ -14,6 +14,7 @@ import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   audienceReaches,
   codexStoreReady,
+  installedStorePlugin,
   providerAvailable,
   providerLabel,
   providerStoreAudience,
@@ -799,7 +800,7 @@ function storeRoute(
   // Antigravity reports its plugins once its store answers; until then nothing is claimed.
   if (family === "antigravity-store" && provider.plugins === undefined)
     return { ...route, state: "checking" };
-  const plugin = (provider.plugins ?? []).find((entry) => entry.id === id || entry.name === id);
+  const plugin = installedStorePlugin(provider, id);
   if (plugin?.enabled === false)
     return {
       ...route,
@@ -869,13 +870,17 @@ function accountServiceRoutesFromInventory(
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
         // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
+        const home = provider.pluginHomes?.codex;
+        if (!codexId || !home || !scientAgentLoadsCodexPlugin(provider, codexId)) return [];
+        // Reading an existing copy needs no store session. Only new installs need one.
         const codex =
-          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
-            ? storeInstallTarget(provider, "codex", providers)
-            : undefined;
-        return codex && codexId
-          ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)]
-          : [];
+          live.find(
+            (item) =>
+              item.driver === "codex" &&
+              item.pluginHomes?.codex === home &&
+              installedStorePlugin(item, codexId),
+          ) ?? storeInstallTarget(provider, "codex", providers);
+        return codex ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)] : [];
       }
       const chatgpt = chatgptRoute(appId);
       const chatGptSignedIn = (provider.connection?.accounts ?? []).some(
@@ -910,8 +915,12 @@ function accountServiceRoutesFromInventory(
       return [chatgptApp(chatgpt, scientHas(provider, service))];
     }
     if (provider.driver === "codex") {
-      if (appId === undefined)
-        return codexStoreReady(provider) ? fromStore("codex-store", service.stores?.codex) : [];
+      if (appId === undefined) {
+        const id = service.stores?.codex;
+        return id && (installedStorePlugin(provider, id) || codexStoreReady(provider))
+          ? fromStore("codex-store", id)
+          : [];
+      }
       const chatgpt = chatgptRoute(appId);
       if (provider.auth.status !== "authenticated" || provider.auth.type !== "chatgpt")
         return [

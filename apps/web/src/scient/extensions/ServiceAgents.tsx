@@ -50,7 +50,7 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
-import { areStoreTwins, codexStoreReady } from "./extensionsView";
+import { areStoreTwins } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import {
   primaryServesRoute,
@@ -542,11 +542,11 @@ export function ServiceAgents({
     useAccountService(service);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const served = servedRouteIds(routes, providers, primary);
-  const setup =
-    service.stores?.codex && !service.chatgptAppId && !providers.some(codexStoreReady) ? (
-      <CodexPluginSetup />
-    ) : null;
-  if (!routes.length && setup) return setup;
+  if (!routes.length && service.stores?.codex && !service.chatgptAppId) {
+    const alternative = Boolean(service.stores.claude || service.stores.antigravity);
+    if (!alternative || providers.some((item) => item.driver === "codex" && item.enabled))
+      return <CodexPluginSetup optional={alternative} />;
+  }
   if (routes.length === 0)
     return (
       <MutedLine>
@@ -575,7 +575,6 @@ export function ServiceAgents({
           : route.reason;
   return (
     <div className="grid min-w-0 gap-2">
-      {setup}
       {blocked ? (
         <MutedLine>
           <T>

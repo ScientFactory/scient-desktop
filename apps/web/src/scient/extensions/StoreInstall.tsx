@@ -12,7 +12,12 @@ import { PrimaryAction } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { actOnProviderPlugin } from "./extensionsState";
-import { codexStoreReady, providerAvailable, storeInstallTarget } from "./extensionsView";
+import {
+  codexStoreReady,
+  installedStorePlugin,
+  providerAvailable,
+  storeInstallTarget,
+} from "./extensionsView";
 
 /**
  * The agents reading one store; Claude's marketplaces serve Claude and Scient Agent alike, while
@@ -94,9 +99,7 @@ export function useStoreInstall(
   const ready =
     entry.kind !== "codex" ||
     providers.some((item) => item.instanceId === target.instanceId && codexStoreReady(item));
-  const plugin = target.plugins?.find(
-    (plugin) => plugin.id === entry.id || plugin.name === entry.id,
-  );
+  const plugin = installedStorePlugin(target, entry.id);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const act = useAtomCommand(actOnProviderPlugin);
   const lock = useActionLock(JSON.stringify(["store", provider.instanceId, entry.id]));
