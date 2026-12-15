@@ -45,6 +45,7 @@ import {
 // SCIENT-FORK:END
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
+import { ownerSignInLink } from "../scient/accounts/agent/ownerSignInLink.ts";
 import { makeHarness } from "../scient/accounts/Accounts.testkit.ts";
 import { findProfiles } from "../scient/accounts/agent/findProfiles.ts";
 import { personRunSession } from "../scient/accounts/agent/browserOperations.ts";
@@ -110,6 +111,10 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       }
       contexts.push(context);
       return context as unknown as BrowserContext;
+    }
+    async signInContext() {
+      if (!realContextOverride) throw new Error("Expected a new context");
+      return realContextOverride;
     }
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
@@ -1697,6 +1702,87 @@ it.live(
         expect(yield* agent(theirs, "recordingStop")).not.toEqual(refused);
         yield* Effect.promise(() => ownedPage!.goto("https://example.com/home"));
         expect(yield* agent(owned, "close")).toEqual({ answer: {} });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "keeps a new sign-in isolated until Finish and saves only the chosen site's cookies with access off",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const launched = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            chromium.launch({ headless: true, args: ["--host-resolver-rules=MAP * ~NOTFOUND"] }),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const source = yield* Effect.promise(() => launched.newContext());
+        const target = yield* Effect.promise(() => launched.newContext());
+        realContextOverride = source;
+        const url = "https://journal.example.org/login";
+        source.on(
+          "page",
+          (page) =>
+            void page.route("**/*", (route) =>
+              route.request().url() === url
+                ? route.fulfill({ contentType: "text/html", body: "<input type=password>" })
+                : route.abort(),
+            ),
+        );
+        const browser = yield* ServerBrowser.ServerBrowser;
+        yield* browserHostReady;
+        const { service } = yield* makeHarness();
+        const { privateSignIns } = yield* service.signInAttempts;
+        privateSignIns.configure(Effect.succeed("lab.example.org"), "Lab");
+        const start = (url: string) =>
+          ownerSignInLink(service, browser, { action: "new", url }, Effect.succeed(true));
+        for (const bad of [
+          "https://localhost",
+          "http://example.org",
+          "https://name@example.org",
+          "https://127.0.0.1/",
+        ]) {
+          expect(yield* start(bad)).toEqual({ state: "unavailable" });
+        }
+        const invitation = yield* start(url);
+        if (invitation.state !== "ready") throw new Error("Expected invitation");
+        const input = {
+          locator: new URL(invitation.url).hash.slice(1),
+          browserKey: "a".repeat(43),
+        };
+        const claim = yield* privateSignIns.guest({ ...input, action: "claim" });
+        if (claim.state !== "claimed") throw new Error("Expected claim");
+        expect(source.pages()[0]?.url()).toBe(url);
+        expect(desktopConnections).toHaveLength(0);
+        yield* Effect.promise(() =>
+          source.addCookies([
+            { name: "session", value: "ok", url, httpOnly: true },
+            { name: "identity", value: "other", url: "https://login.example.net" },
+          ]),
+        );
+        expect(yield* Effect.promise(() => target.cookies())).toHaveLength(0);
+        realContextOverride = target;
+        expect(yield* privateSignIns.guest({ ...input, action: "finish" })).toEqual({
+          state: "finished",
+        });
+        const result = yield* ownerSignInLink(
+          service,
+          browser,
+          { action: "status", handoffId: invitation.handoffId },
+          Effect.succeed(true),
+        );
+        if (result.state !== "saved") throw new Error("Expected a saved profile");
+        expect((yield* service.snapshot).profiles).toContainEqual(
+          expect.objectContaining({ profileId: result.profileId, access: "off" }),
+        );
+        expect(yield* Effect.promise(() => target.cookies())).toEqual([
+          expect.objectContaining({ name: "session", value: "ok", httpOnly: true }),
+        ]);
+        expect(privateSignIns.protected(claim.tabId)).toBe(false);
+        expect(yield* privateSignIns.guest({ ...input, action: "finish" })).toEqual({
+          state: "unavailable",
+        });
       }),
     ).pipe(Effect.provide(layer)),
 );

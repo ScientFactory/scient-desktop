@@ -21,6 +21,8 @@ import { RemoteComputers } from "./RemoteComputers";
 import { RemovedBand } from "./RemovedBand";
 
 const state = vi.hoisted(() => ({
+  link: vi.fn(),
+  clipboard: vi.fn(),
   open: vi.fn(),
   external: vi.fn(),
   settings: {} as Partial<ClientSettings>,
@@ -84,6 +86,10 @@ vi.mock("~/hooks/useHandleNewThread", () => ({
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => async () => ({ _tag: "Success", value: {} }),
 }));
+vi.mock("~/hooks/useCopyToClipboard", async (original) => ({
+  ...(await original<typeof import("~/hooks/useCopyToClipboard")>()),
+  writeTextToClipboard: state.clipboard,
+}));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
     data: { accountsProtocol: state.protocol, accounts: [], profiles: [], agentAccess: true },
@@ -91,6 +97,7 @@ vi.mock("./useAccounts", () => ({
     refresh: state.refresh,
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
+    if (command.label === "accounts:signInLink") return state.link(input);
     state.calls.push(["record", input]);
     if (
       input &&
@@ -924,4 +931,106 @@ it("offers no one-click Remove on a server that can't undo it", async () => {
   // Each login opened in place still has Edit, where removing asks first.
   expect(page.getByRole("button", { name: "Edit", exact: true }).elements()).toHaveLength(2);
   expect(page.getByRole("button", { name: /^Remove/ }).elements()).toHaveLength(0);
+});
+
+it.each([false, true])(
+  "keeps the server profile once, even after leaving Accounts (already listed: %s)",
+  async (listed) => {
+    const profile = { id: "remote", name: "Work", kind: "persistent" as const };
+    state.settings = { browserProfiles: [{ ...profile, id: listed ? "remote" : "existing" }] };
+    const handoffId = "synthetic-new";
+    const url = "https://example.org/finish#synthetic-only";
+    const saved = Promise.withResolvers<unknown>();
+    state.clipboard.mockReset().mockResolvedValue(true);
+    state.link
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { state: "ready", handoffId, url, expiresAt: "2099-10-27T00:03:00Z" },
+      })
+      .mockReturnValueOnce(saved.promise);
+    await using screen = await render(
+      <BrowserProfiles
+        environmentId={EnvironmentId.make("synthetic")}
+        snapshot={{ profiles: [], accounts: [] } as unknown as AccountsSnapshot}
+        canWrite
+        onImport={() => undefined}
+        renderSignIn={() => null}
+      />,
+    );
+    await page.getByRole("button", { name: "Add profile" }).click();
+    await page.getByRole("menuitem", { name: /Sign in on another device/ }).click();
+    const address = page.getByLabelText("Public HTTPS sign-in page");
+    const create = page.getByRole("button", { name: "Create and copy link" });
+    for (const invalid of [
+      "http://example.org",
+      "https://127.0.0.1/login",
+      "https://lab.internal/login",
+      "https://example.org:8080/login",
+      "https://name@example.org",
+    ]) {
+      await address.fill(invalid);
+      await expect.element(create).toBeDisabled();
+    }
+    await address.fill("https://example.org/login");
+    expect(state.link).not.toHaveBeenCalled();
+    await create.click();
+    expect(state.clipboard).toHaveBeenCalledWith(url);
+    expect(state.link.mock.calls).toEqual([
+      [{ action: "new", url: "https://example.org/login" }],
+      [{ action: "status", handoffId }],
+    ]);
+    await screen.unmount();
+    const before = state.settings.browserProfiles;
+    saved.resolve({ ok: true, value: { state: "saved", profileId: "remote", name: "Work" } });
+    await expect
+      .poll(() => state.settings.browserProfiles?.filter(({ id }) => id === "remote"))
+      .toEqual([{ ...profile, name: listed ? "Work" : "Work 2" }]);
+    expect(state.settings.browserProfiles?.[0]).toEqual(before?.[0]);
+    expect(state.settings.browserProfiles).toHaveLength(listed ? 1 : 2);
+  },
+);
+
+it("lets the owner revoke after a failed copy, ignoring a late status reply", async () => {
+  state.settings = { browserProfiles: [] };
+  const handoffId = "synthetic-revoked";
+  const status = Promise.withResolvers<unknown>();
+  state.clipboard.mockReset().mockRejectedValue(new Error("Clipboard unavailable"));
+  state.link
+    .mockReset()
+    .mockResolvedValueOnce({
+      ok: true,
+      value: {
+        state: "ready",
+        handoffId,
+        url: "https://example.org/finish#synthetic-only",
+        expiresAt: "2099-10-27T00:03:00Z",
+      },
+    })
+    .mockReturnValueOnce(status.promise)
+    .mockResolvedValueOnce({ ok: true, value: { state: "cancelled" } });
+  await using screen = await render(
+    <BrowserProfiles
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ profiles: [], accounts: [] } as unknown as AccountsSnapshot}
+      canWrite
+      onImport={() => undefined}
+      renderSignIn={() => null}
+    />,
+  );
+  await page.getByRole("button", { name: "Add profile" }).click();
+  await page.getByRole("menuitem", { name: /Sign in on another device/ }).click();
+  await page.getByLabelText("Public HTTPS sign-in page").fill("https://example.org/login");
+  await page.getByRole("button", { name: "Create and copy link" }).click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Couldn't copy the link. Try again.");
+  await page.getByRole("button", { name: "Close" }).click();
+  await screen.getByRole("button", { name: "Review" }).click();
+  await page.getByRole("button", { name: "Revoke link" }).click();
+  expect(state.link).toHaveBeenLastCalledWith({ action: "cancel", handoffId });
+  status.resolve({ ok: true, value: { state: "saved", profileId: "late", name: "Work" } });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Review" })).not.toBeInTheDocument();
+  expect(state.settings.browserProfiles).toEqual([]);
 });

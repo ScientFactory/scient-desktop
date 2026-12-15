@@ -19,6 +19,10 @@ its fragment before routing or telemetry. ServerBrowserStream and the
 client keep the viewer proof in the opening message. Preserve revocation
 on the live stream and the HTTP file routes. Run the FinishSignIn browser,
 private viewer, client permissions and stream tests after upstream changes.
+On managed hosts the same route must stay outside authenticated startup.
+Keep guest approval separate from the locator. A new-profile invitation
+uses a separate, temporary Chromium process and the public-only proxy.
+Preserve both the network boundary and the explicit Finish step.
 
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,

@@ -144,6 +144,12 @@ import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 // SCIENT-FORK:START — Temporary human intervention on built-in tabs.
 import { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
+import { publicProxy } from "../htmlRender/publicProxy.ts";
+import {
+  saveSiteCookies,
+  signInSite,
+  type IsolatedSignIn,
+} from "../scient/browser/IsolatedSignIn.ts";
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { HumanControl } from "../scient/browser/HumanControl.ts";
 // SCIENT-FORK:END
@@ -178,7 +184,8 @@ type ServerBrowserContextsLike = Pick<
   | "checkBinding"
   | "boundContext"
   // SCIENT-FORK:END
->;
+> &
+  Partial<Pick<ServerBrowserContexts, "signInContext">>;
 
 interface ServerBrowserContextsFactory {
   readonly create: (
@@ -538,6 +545,10 @@ export class ServerBrowser extends Context.Service<
       readonly downloadId: string;
     }) => Effect.Effect<Option.Option<{ readonly path: string; readonly fileName: string }>>;
 
+    // SCIENT-FORK:START — Owner-requested private sign-in links.
+    readonly canShareSignIn?: (threadId: string, tabId: string) => boolean;
+    readonly openIsolatedSignIn?: (url: string) => Effect.Effect<IsolatedSignIn | undefined>;
+    // SCIENT-FORK:END
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
     // SCIENT-FORK:START — Scient Accounts: one profile's jar, for copies from another computer.
     readonly profileCookies?: (
@@ -934,6 +945,8 @@ const make = Effect.gen(function* () {
   >();
 
   const closedPendingTabs = new Set<string>();
+  // SCIENT-FORK: A temporary browser is owned only by its invitation.
+  const isolatedSignIns = new Map<string, BrowserContext>();
   const adoptedPages = new Map<
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
@@ -1742,6 +1755,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     // SCIENT-FORK:START — Scient Browser: a keyed tab is made only in its bound server store.
     const context =
+      isolatedSignIns.get(snapshot.threadId) ??
       adopted?.page.context() ??
       desktop?.page.context() ??
       (bound
@@ -1793,7 +1807,8 @@ const make = Effect.gen(function* () {
       control,
       // SCIENT-FORK:START
       human: new HumanControl(control),
-      privateSignIn: () => privateSignIns.protected(snapshot.tabId),
+      privateSignIn: () =>
+        isolatedSignIns.has(snapshot.threadId) || privateSignIns.protected(snapshot.tabId),
       activityLifetime: new AbortController(),
       temporaryViewer: null,
       guardInput: constVoid,
@@ -2086,7 +2101,12 @@ const make = Effect.gen(function* () {
       };
       broadcastControl(tab);
     });
-    page.on("download", (download) => void saveDownload(tab, download));
+    // SCIENT-FORK: Guest sign-in can never publish a download or create another tab.
+    page.on("download", (download) =>
+      isolatedSignIns.has(tab.threadId)
+        ? void download.cancel().catch(constVoid)
+        : void saveDownload(tab, download),
+    );
     updateFileChooserInterception(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
@@ -2120,7 +2140,9 @@ const make = Effect.gen(function* () {
     }
     // SCIENT-FORK:END
     page.on("close", () => dropTab(tab, true));
-    page.on("crash", () => reopenCrashedTab(tab));
+    page.on("crash", () =>
+      isolatedSignIns.has(tab.threadId) ? dropTab(tab, true) : reopenCrashedTab(tab),
+    );
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
@@ -2483,7 +2505,7 @@ const make = Effect.gen(function* () {
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
-    if (opener.closing) {
+    if (opener.closing || isolatedSignIns.has(opener.threadId)) {
       await popup.close().catch(constVoid);
       return;
     }
@@ -5409,7 +5431,91 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // SCIENT-FORK:START — An invitation cannot expose a desktop window or an existing jar.
+  const signInScope = yield* Effect.scope;
+  const reservations = new Set<string>();
+  const openIsolatedSignIn = Effect.fn("ServerBrowser.isolatedSignIn")(function* (url: string) {
+    const site = signInSite(url);
+    if (!site || !contexts.signInContext || reservations.size >= 3) return undefined;
+    const threadId = ThreadId.make("sign-in-" + NodeCrypto.randomUUID());
+    // Bound simultaneous launches as well as live sessions. Shutting down the server
+    // also releases the proxy if the guest never returns to the invitation.
+    reservations.add(threadId);
+    const scope = yield* Scope.fork(signInScope);
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.sync(() => {
+        reservations.delete(threadId);
+        isolatedSignIns.delete(threadId);
+      }),
+    );
+    let tab: ServerTab | undefined;
+    const discard = () => {
+      if (tab) dropTab(tab, true);
+      isolatedSignIns.delete(threadId);
+      runFork(Scope.close(scope, Exit.void));
+    };
+    const launch = contexts.signInContext.bind(contexts);
+    const attempt = <T>(start: () => Promise<T>) =>
+      Effect.tryPromise({ try: start, catch: (cause) => new ServerBrowserLaunchError({ cause }) });
+    return yield* Effect.gen(function* () {
+      const proxy = yield* publicProxy;
+      const context = yield* Effect.acquireRelease(
+        attempt(() => launch(proxy.port)),
+        (ctx) => Effect.promise(() => ctx.close().catch(constVoid)),
+      );
+      isolatedSignIns.set(threadId, context);
+      yield* attempt(() =>
+        context.route("**/*", (route) => {
+          const target = URL.parse(route.request().url());
+          return target?.protocol === "https:" && !target.port ? route.continue() : route.abort();
+        }),
+      );
+      const opened = yield* openTab({
+        threadId,
+        runtime: "server",
+        profileId: INCOGNITO_BROWSER_PROFILE_ID,
+        headless: true,
+        automationOwner: threadId,
+        reveal: false,
+      });
+      tab = opened;
+      yield* attempt(() => opened.page.goto(url, { waitUntil: "commit", timeout: 15_000 }));
+      const active = () =>
+        !opened.closing && !opened.page.isClosed() && isolatedSignIns.get(threadId) === context;
+      return {
+        threadId,
+        tabId: opened.tabId,
+        active,
+        discard,
+        save: (id: string) =>
+          attempt(() => saveSiteCookies(opened.page, site, () => contexts.contextFor(id))).pipe(
+            Effect.orElseSucceed(() => false),
+          ),
+      } satisfies IsolatedSignIn;
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onError(() => Effect.sync(discard)),
+      Effect.orElseSucceed(() => undefined),
+    );
+  }, Effect.uninterruptible);
+
+  // SCIENT-FORK:END
+
   return ServerBrowser.of({
+    // SCIENT-FORK:START — Share only tabs that are already running on this server.
+    openIsolatedSignIn,
+    canShareSignIn: (threadId, tabId) => {
+      const tab = tabs.get(tabKey(threadId, tabId));
+      return (
+        !!tab &&
+        !tab.desktop &&
+        !tab.closing &&
+        !tab.page.isClosed() &&
+        !isolatedSignIns.has(threadId)
+      );
+    },
+    // SCIENT-FORK:END
     exportDocumentPdf,
     navigateDocument,
     attachViewer,

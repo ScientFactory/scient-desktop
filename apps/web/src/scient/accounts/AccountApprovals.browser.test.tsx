@@ -1,3 +1,4 @@
+import "../../index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { AccountId, EnvironmentId, ThreadId, type AccountHandoff } from "@t3tools/contracts";
@@ -6,6 +7,8 @@ import { AccountHandoffs } from "./AccountApprovals";
 import { accountsState } from "./accountsState";
 
 const state = vi.hoisted(() => ({
+  link: vi.fn(),
+  clipboard: vi.fn(),
   cancel: vi.fn(),
   show: vi.fn(),
   insert: vi.fn(),
@@ -26,16 +29,22 @@ vi.mock("~/browser/previewRuntime", async (original) => ({
   useRendersServerTabNatively: () => false,
 }));
 vi.mock("~/browser/ServerBrowserSurface", () => ({ ServerBrowserSurface: () => null }));
+vi.mock("~/hooks/useCopyToClipboard", async (original) => ({
+  ...(await original<typeof import("~/hooks/useCopyToClipboard")>()),
+  writeTextToClipboard: state.clipboard,
+}));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({ data: { accountsProtocol: state.protocol }, canWrite: true }),
   useAccountCommand: (command: unknown) =>
-    command === accountsState.cancelHandoff
-      ? state.cancel
-      : command === accountsState.insertHandoffCode
-        ? state.insert
-        : command === accountsState.typeSavedInHandoff
-          ? state.typeSaved
-          : state.show,
+    command === accountsState.signInLink
+      ? state.link
+      : command === accountsState.cancelHandoff
+        ? state.cancel
+        : command === accountsState.insertHandoffCode
+          ? state.insert
+          : command === accountsState.typeSavedInHandoff
+            ? state.typeSaved
+            : state.show,
 }));
 
 it("inserts the code the person picks, by its id, when Scient couldn't be sure which", async () => {
@@ -105,4 +114,63 @@ it("sends the card's own revision with Use saved, and offers none without one", 
   await expect
     .element(page.getByRole("button", { name: "Use saved dana" }))
     .not.toBeInTheDocument();
+});
+
+it("shares a live tab only on request and approves the typed code for that handoff", async () => {
+  const handoff: AccountHandoff = {
+    handoffId: "synthetic-sign-in",
+    tabId: "synthetic-tab",
+    threadId: ThreadId.make("synthetic-thread"),
+    accountId: AccountId.make("acc_synthetic01"),
+    accountName: "Synthetic account",
+    site: "example.org",
+    kind: "other",
+    startedAt: "2026-10-27T00:00:00Z",
+    expiresAt: "2026-10-27T00:03:00Z",
+  };
+  const { handoffId } = handoff;
+  const url = "https://example.org/finish#synthetic-only";
+  state.clipboard.mockResolvedValue(true);
+  state.link
+    .mockResolvedValueOnce({
+      ok: true,
+      value: { state: "ready", handoffId, url, expiresAt: handoff.expiresAt },
+    })
+    .mockResolvedValueOnce({ ok: true, value: { state: "unavailable" } })
+    .mockResolvedValueOnce({ ok: true, value: { state: "approved" } })
+    .mockResolvedValueOnce({ ok: true, value: { state: "cancelled" } });
+  const card = (canWrite: boolean) => (
+    <AccountHandoffs
+      environmentId={EnvironmentId.make("synthetic")}
+      handoffs={[handoff]}
+      canWrite={canWrite}
+    />
+  );
+  await using screen = await render(card(false));
+  const open = page.getByRole("button", { name: "Sign in on another device" });
+  await expect.element(open).toBeDisabled();
+  await screen.rerender(card(true));
+  await open.click();
+  expect(state.link).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Copy link" }).click();
+  expect(state.link).toHaveBeenCalledWith({ action: "share", handoffId }, { quiet: true });
+  expect(state.clipboard).toHaveBeenCalledWith(url);
+  expect(document.body.textContent).not.toContain(url);
+  const code = page.getByLabelText("8-digit code");
+  const approve = page.getByRole("button", { name: "Approve device" });
+  await code.fill("1234567a");
+  await expect.element(approve).toBeDisabled();
+  await code.fill("12345678");
+  await approve.click();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(code).toHaveValue("");
+  await code.fill("0123 4567");
+  await approve.click();
+  expect(state.link).toHaveBeenLastCalledWith(
+    { action: "approve", handoffId, code: "01234567" },
+    { quiet: true },
+  );
+  await expect.element(code).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Revoke link" }).click();
+  expect(state.link).toHaveBeenLastCalledWith({ action: "cancel", handoffId }, { quiet: true });
 });

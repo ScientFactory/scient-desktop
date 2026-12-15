@@ -1389,6 +1389,64 @@ export const AccountHandoffAccess = Schema.Union([
   }),
 ]);
 export type AccountHandoffAccess = typeof AccountHandoffAccess.Type;
+/** The owner creates the link or confirms a particular browser on the live card. */
+const approvalCode = Schema.String.check(Schema.isPattern(/^\d{8}$/));
+export const AccountSignInLinkInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("new"),
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+  }),
+  Schema.Struct({
+    action: Schema.Literals(["share", "cancel", "status"]),
+    handoffId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("approve"),
+    handoffId: TrimmedNonEmptyString,
+    code: approvalCode,
+  }),
+]);
+export type AccountSignInLinkInput = typeof AccountSignInLinkInput.Type;
+export const AccountSignInLinkResult = Schema.Union([
+  Schema.Struct({ state: Schema.Literals(["unavailable", "approved", "cancelled"]) }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    handoffId: TrimmedNonEmptyString,
+    url: TrimmedNonEmptyString,
+    expiresAt: IsoDateTime,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("saved"),
+    profileId: BrowserProfileId,
+    name: TrimmedNonEmptyString,
+  }),
+]);
+export type AccountSignInLinkResult = typeof AccountSignInLinkResult.Type;
+const guestKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
+export const GuestSignInInput = Schema.Struct({
+  locator: guestKey,
+  browserKey: guestKey,
+  action: Schema.Literals(["inspect", "claim", "release", "finish"]),
+});
+export type GuestSignInInput = typeof GuestSignInInput.Type;
+export const GuestSignInResult = Schema.Union([
+  Schema.Struct({ state: Schema.Literals(["unavailable", "busy", "finished"]) }),
+  Schema.Struct({
+    state: Schema.Literal("pending"),
+    site: TrimmedNonEmptyString,
+    computer: TrimmedNonEmptyString,
+    kind: Schema.Literals(["whatsapp", "existing", "new"]),
+    expiresAt: IsoDateTime,
+  }),
+  Schema.Struct({ state: Schema.Literal("approval"), code: approvalCode }),
+  Schema.Struct({
+    state: Schema.Literal("claimed"),
+    viewerKey: guestKey,
+    threadId: ThreadId,
+    tabId: PreviewTabId,
+  }),
+]);
+export type GuestSignInResult = typeof GuestSignInResult.Type;
 export const AccountHandoffUseSavedInput = Schema.Struct({
   handoffId: TrimmedNonEmptyString,
   /** The `useSavedRevision` of the card clicked. */

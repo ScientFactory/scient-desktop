@@ -474,6 +474,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsHandoffCancel]: "accounts",
   [WS_METHODS.accountsHandoffUseSaved]: "accounts",
   [WS_METHODS.accountsHandoffShow]: "accounts",
+  [WS_METHODS.accountsSignInLink]: "accounts",
   [WS_METHODS.accountsHandoffAccess]: "accounts",
   [WS_METHODS.accountsHandoffInsertCode]: "accounts",
   [WS_METHODS.accountsNeedsYouDismiss]: "accounts",

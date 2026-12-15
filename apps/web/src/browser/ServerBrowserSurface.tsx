@@ -205,6 +205,7 @@ export function ServerBrowserSurface(props: {
   readonly visible: boolean;
   // SCIENT-FORK: A private sign-in viewer is limited to interactions inside the page.
   readonly privateSignIn?: string;
+  readonly guestSignIn?: boolean;
   /** Epoch-scoped identity used only for document navigation under this live viewer lease. */
   readonly documentRuntimeTabId?: string;
   readonly followSize?: boolean;
@@ -238,6 +239,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   // SCIENT-FORK: Keep the claim in memory and exclude general browser surfaces.
   const privateViewer = privateSignIn !== undefined;
+  const guest = privateViewer && props.guestSignIn === true;
   const pdfUrl = privateViewer ? null : (props.pdfUrl ?? null);
   const gt = useGT();
   const resolve = useMessages();
@@ -305,7 +307,7 @@ export function ServerBrowserSurface(props: {
     getDocumentHidden,
     getServerDocumentHidden,
   );
-  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
+  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied, guest });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
@@ -697,6 +699,10 @@ export function ServerBrowserSurface(props: {
         onHostSetup: setHostSetup,
         onUnavailable: setUnavailable,
         onUnauthorized: () => {
+          if (guest) {
+            setAccessDenied(true);
+            return;
+          }
           const refusals = ++unauthorizedRef.current;
           if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
             inputRef.current?.blur();
@@ -741,6 +747,7 @@ export function ServerBrowserSurface(props: {
     // SCIENT-FORK
     privateSignIn,
     privateViewer,
+    guest,
     tabId,
     threadId,
     unavailable,
@@ -1349,7 +1356,7 @@ export function ServerBrowserSurface(props: {
             onClick={() => {
               unauthorizedRef.current = 0;
               setAccessDenied(false);
-              refreshPreviewStreamAccess(environmentId);
+              if (!guest) refreshPreviewStreamAccess(environmentId);
             }}
           >
             <T>Reconnect</T>

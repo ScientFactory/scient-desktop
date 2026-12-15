@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { Clock, Context, Effect, Layer, Queue } from "effect";
 import { HttpBody, HttpClient, HttpRouter, HttpServer } from "effect/http";
+import { WebSocket as OriginSocket } from "undici";
 import * as TestClock from "effect/testing/TestClock";
 import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
@@ -106,11 +107,18 @@ const fixture = Effect.gen(function* () {
     first?: unknown,
     extra = "",
     input: unknown[] = [],
+    guest = false,
   ) {
     const url =
       base.replace(/^http/u, "ws") + "/ws" + query + (first ? "&privateSignIn=1" : "") + extra;
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(url)),
+      Effect.sync(() =>
+        guest
+          ? (new OriginSocket(url.replace("&wsTicket=test", "") + "&guestSignIn=1", {
+              headers: { origin: new URL(base).origin.replace("http:", "https:") },
+            }) as unknown as WebSocket)
+          : new WebSocket(url),
+      ),
       (ws) => Effect.sync(() => ws.close()),
     );
     const events: string[] = [];
@@ -155,6 +163,9 @@ const fixture = Effect.gen(function* () {
       }),
     );
     return {
+      locator,
+      job,
+      invitationId: invite!.id,
       take,
       release: signIns.access({ action: "release", locator }, device),
       finish: tab.finish,
@@ -163,6 +174,8 @@ const fixture = Effect.gen(function* () {
   const client = Context.get(services, HttpClient.HttpClient);
   return {
     claim,
+    base,
+    client,
     protectDuringAuth: () => {
       // Both checks of the tab alone would say ordinary. The lease must remember the change.
       duringAuth = Effect.map(claim, ({ finish }) => finish());
@@ -181,6 +194,40 @@ const fixture = Effect.gen(function* () {
     }),
   };
 });
+
+it.effect("limits a ticketless link to the approved guest on this HTTPS origin", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const { locator, job, invitationId, finish } = yield* f.claim;
+    const origin = new URL(f.base).origin.replace("http:", "https:");
+    const post = (action: string, from = origin, browserKey = "a".repeat(43)) =>
+      Effect.gen(function* () {
+        const response = yield* f.client.post("/api/preview-stream/sign-in", {
+          headers: { origin: from },
+          body: HttpBody.jsonUnsafe({ action, browserKey, locator }),
+        });
+        if (response.status !== 200) return { status: response.status };
+        expect(response.headers["cache-control"]).toBe("no-store");
+        return (yield* response.json) as { state: string; code?: string; viewerKey?: string };
+      });
+    expect(yield* post("claim", "https://other.example")).toEqual({ status: 403 });
+    expect(yield* post("claim", origin, "short")).toEqual({ status: 400 });
+    expect(yield* post("inspect")).toMatchObject({ state: "pending" });
+    const result = yield* post("claim");
+    if (!("code" in result) || !result.code) throw new Error("Missing approval");
+    expect(yield* f.signIns.approve(job, result.code, invitationId)).toBe(true);
+    const guest = yield* post("claim");
+    if (!("viewerKey" in guest) || !guest.viewerKey) throw new Error("Missing viewer");
+    expect(typeof (yield* f.connect(proof("w".repeat(43)), "", [], true)).result).toBe("number");
+    const live = yield* f.connect(proof(guest.viewerKey), "", [typed], true);
+    expect(live.result).toEqual(frame);
+    yield* f.accepted;
+    expect(live.events).toEqual(["frameCapSupported"]);
+    finish();
+    yield* live.closed;
+    expect(yield* post("inspect")).toEqual({ state: "unavailable" });
+  }),
+);
 
 it.effect("requires a claimed session and the first-message proof before any private frame", () =>
   Effect.gen(function* () {

@@ -5287,6 +5287,7 @@ export const layer = Layer.effect(
       removeHandoff: Effect.fn("AccountsService.removeHandoff")((handoffId) =>
         locked(
           Effect.gen(function* () {
+            signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
             handoffReveals.delete(handoffId);
             cancelledHandoffs.delete(handoffId);
@@ -5474,6 +5475,7 @@ export const layer = Layer.effect(
             if (!handoffs.has(handoffId))
               return yield* fail("not-found", "The sign-in is no longer waiting.");
             cancelledHandoffs.add(handoffId);
+            signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
             forgetSaved(handoffId);
             yield* publish(false);

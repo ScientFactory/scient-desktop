@@ -925,7 +925,7 @@ automatically, including filling a stored authenticator code after phone approva
 show a confidently detected phone match number. A client with no view of the tab gets an
 "Open browser" button instead.
 Codes are never requested in chat. Unattended sign-ins normally return
-`needs-user`. A live personal job can offer its owner a private handoff
+`needs-user`. A live personal job or a scheduled task can offer its owner a private handoff
 in the server browser.
 Hand-offs live only in memory and disappear on completion, cancellation, timeout or interruption;
 only the account name, host, challenge kind and optional match number reach the card.
@@ -943,6 +943,21 @@ tab and device again. The stream needs the matching session and an
 in-memory viewer key sent in its first message. Page input is allowed.
 Clipboard, popups, uploads and downloads are unavailable. A new claim,
 revocation or expiry ends the old stream. A restart invalidates the link.
+
+A computer with a managed HTTPS endpoint can serve its own `/finish` page.
+The guest page starts no workspace connection. It posts the locator and a
+random per-page key to the same host. Opening a link for a live server tab
+requires a separate eight-digit approval in the original handoff or a
+direct reply to the matching invitation in Message Yourself. The viewer
+key is confined to the resulting browser and goes in the first socket frame.
+The connected-device path remains available.
+
+An owner can also invite someone to a fresh server profile. The host starts
+a separate Chromium process through the public-only rendering proxy.
+At Finish it closes input, checks the requested site and saves only that
+site's cookies in a new profile with agent access off. Cancellation and
+expiry discard the temporary context. A cookie does not prove a successful
+login. Cross-site identity provider cookies and page storage stay behind.
 
 `preview_open` and `preview_navigate` can run this automatically. Only a
 new, unpinned internal tab with no explicit profile or account selection can

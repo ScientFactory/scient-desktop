@@ -1063,7 +1063,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             ),
         }
       : {}),
-    ...(job && bindings?.keyed
+    ...((job || session.scheduledTaskId) && bindings?.keyed
       ? {
           privatePage: (tabId, profileId, profileName) => {
             const allowed = Effect.gen(function* () {
@@ -1083,7 +1083,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               );
             }).pipe(Effect.orElseSucceed(() => false));
             personal = privateSignIns.protect({
-              job,
+              ...(job ? { job } : {}),
               threadId: invocation.threadId,
               tabId,
               profileName,

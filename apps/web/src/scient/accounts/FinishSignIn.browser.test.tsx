@@ -7,6 +7,7 @@ import { captureFinishSignInLink, initialSignInRequest } from "~/lib/finishSignI
 import { FinishSignIn } from "./FinishSignIn";
 
 const fixture = vi.hoisted(() => ({
+  change: () => {},
   access: vi.fn(),
   stream: vi.fn(),
   stop: vi.fn(),
@@ -16,9 +17,21 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("~/hostedPairing", () => ({ isHostedStaticApp: () => true }));
 vi.mock("~/hooks/useSettings", () => ({ useClientSettings: () => "24-hour" }));
-vi.mock("~/state/environments", () => ({
-  useEnvironments: () => ({ isReady: true, environments: fixture.computers }),
-}));
+vi.mock("~/state/environments", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (changed: () => void) => {
+    fixture.change = changed;
+    return () => {
+      fixture.change = () => {};
+    };
+  };
+  return {
+    useEnvironments: () => ({
+      isReady: true,
+      environments: useSyncExternalStore(subscribe, () => fixture.computers),
+    }),
+  };
+});
 vi.mock("~/state/session", async (original) => ({
   ...(await original<typeof import("~/state/session")>()),
   useEnvironmentsWithScope: () => new Set(["home", "lab", "no-accounts", "offline"]),
@@ -133,11 +146,11 @@ it("sends nothing until review and opens only the confirmed computer's private t
     expect(window.location.href).not.toContain(value);
   }
   fixture.computers = [];
-  await screen.rerender(app());
+  await act(() => fixture.change());
   await expect.element(screen.getByText("Reconnecting…")).toBeVisible();
   expect(screen.container.querySelector("canvas")).toBeNull();
   fixture.computers = [lab];
-  await screen.rerender(app());
+  await act(() => fixture.change());
   await vi.waitFor(() => expect(screen.container.querySelector("canvas")).not.toBeNull());
   expect(fixture.access).toHaveBeenLastCalledWith({
     environmentId: "lab",

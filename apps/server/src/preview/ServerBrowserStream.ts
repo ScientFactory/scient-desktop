@@ -25,6 +25,9 @@ import * as Socket from "effect/socket/Socket";
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 // SCIENT-FORK:START — A private sign-in is visible only to its claimed viewer.
+import { guestSignInHttp, sameHost } from "../scient/accounts/agent/guestSignInHttp.ts";
+import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
+import * as NodeOS from "node:os";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import type { PrivateSignIns } from "../scient/accounts/agent/PrivateSignIns.ts";
 import {
@@ -130,10 +133,16 @@ const makeHandler = Effect.fnUntraced(function* (
   ) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
-  const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+  // SCIENT-FORK: An unpaired recipient can only attach to a private claim on this host.
   const params = url.value.searchParams;
+  const guest = params.get("guestSignIn") === "1";
+  if (guest && (params.get("privateSignIn") !== "1" || !sameHost(request)))
+    return HttpServerResponse.empty({ status: 403 });
+  const session = guest ? undefined : yield* authenticateMediaRequest(AuthOrchestrationReadScope);
   const canOperate =
-    session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+    (guest || session?.scopes.includes(AuthPreviewOperateScope) === true) &&
+    params.get("interactive") !== "false";
+  // SCIENT-FORK:END
   const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
@@ -172,11 +181,15 @@ const makeHandler = Effect.fnUntraced(function* (
       const permit = yield* Effect.acquireRelease(
         privatePage && !viewerKey
           ? Effect.undefined
-          : signIns.view(
-              threadId,
-              tabId,
-              viewerKey ? { sessionId: session.sessionId, viewerKey } : undefined,
-            ),
+          : !session
+            ? viewerKey
+              ? signIns.guestView(threadId, tabId, viewerKey)
+              : Effect.undefined
+            : signIns.view(
+                threadId,
+                tabId,
+                viewerKey ? { sessionId: session.sessionId, viewerKey } : undefined,
+              ),
         (current) => Effect.sync(() => current?.close()),
       );
       if (!permit || permit.signal.aborted) {
@@ -392,6 +405,8 @@ const makeHandler = Effect.fnUntraced(function* (
     }),
     Effect.orElseSucceed(() => HttpServerResponse.empty()),
   );
+  // SCIENT-FORK: The private claim owns guest socket expiry and revocation.
+  if (!session) return yield* stream;
   return yield* Effect.raceFirst(
     stream,
     sessions.awaitInvalidation(session.sessionId).pipe(
@@ -519,6 +534,20 @@ export const routeLayer = HttpRouter.use((router) =>
     >();
     // SCIENT-FORK:START — Same lifetime as Accounts and the authenticated RPC.
     const { privateSignIns } = yield* (yield* AccountsService).signInAttempts;
+    const endpoint = yield* Effect.serviceOption(CloudManagedEndpointRuntime);
+    if (Option.isSome(endpoint))
+      privateSignIns.configure(
+        endpoint.value.inspectConnector.pipe(
+          Effect.map((facts) => facts?.hostname ?? null),
+          Effect.orElseSucceed(() => null),
+        ),
+        NodeOS.hostname(),
+      );
+    yield* router.add(
+      "POST",
+      `${PREVIEW_STREAM_ROUTE_PREFIX}/sign-in`,
+      guestSignInHttp(privateSignIns),
+    );
     const handler = makeHandler(browser, privateSignIns).pipe(Effect.provideContext(platform));
     // SCIENT-FORK:END
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);

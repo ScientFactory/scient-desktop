@@ -181,6 +181,7 @@ export const accountsState = {
   mainFolded: lanedCommand("mainFolded", WS_METHODS.accountsMainFolded),
   sessionsQualify: command("sessionsQualify", WS_METHODS.accountsSessionsQualify),
   showHandoff: lanedCommand("showHandoff", WS_METHODS.accountsHandoffShow),
+  signInLink: command("signInLink", WS_METHODS.accountsSignInLink),
   accessHandoff: command("accessHandoff", WS_METHODS.accountsHandoffAccess),
   cancelHandoff: lanedCommand("cancelHandoff", WS_METHODS.accountsHandoffCancel),
   dismissNeedsYou: lanedCommand("dismissNeedsYou", WS_METHODS.accountsNeedsYouDismiss),

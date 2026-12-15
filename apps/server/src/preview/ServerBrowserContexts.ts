@@ -217,6 +217,39 @@ export class ServerBrowserContexts {
     }
   }
 
+  // SCIENT-FORK:START — Guest sign-in never shares a process, profile or network route.
+  async signInContext(port: number) {
+    const { executable, ...options } = await this.launchOptions();
+    const browser = await this.launch(executable, (executablePath) =>
+      this.chromium().launch({
+        ...options,
+        executablePath,
+        args: [
+          ...options.args,
+          "--block-new-web-contents",
+          "--disable-quic",
+          "--proxy-server=socks5://127.0.0.1:" + port,
+          "--proxy-bypass-list=<-loopback>",
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ],
+      }),
+    );
+    try {
+      const context = await browser.newContext({
+        acceptDownloads: false,
+        serviceWorkers: "block",
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor: 2,
+      });
+      context.once("close", () => void browser.close().catch(constVoid));
+      return context;
+    } catch (error) {
+      await browser.close().catch(constVoid);
+      throw error;
+    }
+  }
+  // SCIENT-FORK:END
+
   private sharedBrowser() {
     if (!this.browser) {
       const launched = this.launchOptions().then(async ({ executable, ...options }) => {

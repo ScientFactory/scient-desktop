@@ -194,6 +194,24 @@ To check a page in specific profiles, ask the agent to try them in order, for ex
 check up to eight Allowed profiles per call. A page can open for several accounts, so
 check the signed-in identity before making changes.
 
+### Sign in from another browser
+
+When a sign-in is waiting on this computer, you can still finish it in Scient.
+For a server browser tab, you can also copy a sign-in link from the card. Open
+it in your other browser and confirm the eight digits on the original card.
+Approve only a browser you opened. Revoke the link to disconnect it.
+
+To start with an empty profile, open **Browser profiles** and choose the
+sign-in link option under **Add profile**. Enter the public HTTPS sign-in
+address and copy the link. This requires a running computer with a managed
+HTTPS connection. The link expires after three minutes.
+
+The person opening a new profile link should check the computer and site.
+Choosing **Finish** lets the computer keep the website's cookies in a separate
+profile. Agent access starts off. Return to Browser profiles to choose its access.
+Sites that require popups or keep sign-in only in page storage may need a
+regular sign-in instead.
+
 ## Use Chrome profiles
 
 Scient uses its own browser by default. Once you share a Chrome profile, agents can

@@ -36802,5 +36802,64 @@
   "1008240682a35e1a": "Logowanie niedostępne",
   "5c759a3be3dd77e7": "Aby sprawdzić prośbę o logowanie, wybierz komputer, na którym działa Twoje zadanie.",
   "e39a57514be028e9": "Sprawdź",
-  "c388d952a3779de7": "Sesja zakończona"
+  "c388d952a3779de7": "Sesja zakończona",
+  "c38f1721f6418ae4": "Zaloguj się na innym urządzeniu…",
+  "f6108edf33ab9122": "Zakończ",
+  "7d69b969d91f1b36": "Zatwierdź tę przeglądarkę",
+  "928372b3cc382cc4": "W WhatsApp otwórz czat ze sobą i odpowiedz tym poleceniem bezpośrednio na pierwotne zaproszenie. Możesz też zatwierdzić kod na komputerze, z którego wysłano prośbę.",
+  "68cd87242be1f694": "Wpisz ten kod w Scient na komputerze, z którego wysłano prośbę o logowanie.",
+  "ad147bfeb488d5ae": "Kontynuuj tylko wtedy, gdy rozpoznajesz witrynę i ufasz temu komputerowi.",
+  "a5c2ab36ac8eff7c": [
+    "Otworzy się osobny profil przeglądarki. Po zalogowaniu wybierz „Zakończ”, aby pozwolić Scient zapisać logowanie na komputerze ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " do późniejszego użytku. Wybierz „Anuluj”, aby je odrzucić."
+  ],
+  "ab0f86e52fd069b2": [
+    "Przejmiesz kontrolę nad stroną logowania na komputerze ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Po zalogowaniu nadal będzie można korzystać z konta na tym komputerze."
+  ],
+  "0f27a4d9030ed030": "Wyraź zgodę i otwórz stronę logowania",
+  "3492cd61a30a33b8": "Użyj już połączonej przeglądarki",
+  "d6478c7d90e612f5": "Zapisywanie logowania…",
+  "85461c663bca90ac": "Zapisano logowanie",
+  "e9ee62b00579ccb3": "Możesz zamknąć tę stronę.",
+  "841ee07a95f8093e": "Sprawdź na komputerze, z którego wysłano prośbę, czy logowanie zostało zapisane.",
+  "72f35100c448e539": "Wróć do Scient, aby sprawdzić stan logowania lub poprosić o nowy link.",
+  "c25008707a4c6648": "Nie udało się skopiować linku. Spróbuj ponownie.",
+  "b3c2cae74bdc264a": "Nie można udostępnić tego logowania. Nadal możesz zalogować się tutaj.",
+  "050e12fa468d957a": "Nie udało się zatwierdzić tego urządzenia. Sprawdź kod i spróbuj ponownie.",
+  "b2d835b9676e397b": "Nie udało się unieważnić linku. Spróbuj ponownie.",
+  "6bc16c2986fda4d3": "Skopiowano link",
+  "e6c7505319e32ebe": "8-cyfrowy kod",
+  "93726cd06509b60e": "To zaproszenie nie jest już ważne.",
+  "bec689afb0f49655": "Nie można utworzyć linku do tej witryny. Sprawdź adres i spróbuj ponownie.",
+  "f05f14a794706c73": "Zapisano logowanie. Nie udało się dodać profilu do tej listy.",
+  "44974ecbe3b56e6f": "Oczekiwanie na logowanie na innym urządzeniu",
+  "b01076ecee918e51": "Utwórz i skopiuj link",
+  "7d638334c27799c2": "Zaloguj się na innym urządzeniu",
+  "56d4f1ca78b1e193": "Udostępnij ten link tylko zaufanej osobie. Będzie mogła zobaczyć tę kartę logowania i nią sterować. Sesja pozostanie na tym komputerze.",
+  "7fdfe741d4e02868": "Zatwierdzono urządzenie. Aby zakończyć dostęp, unieważnij link.",
+  "e1033c7b9d5b4d29": "Zatwierdź urządzenie tylko wtedy, gdy je rozpoznajesz. Wpisz wyświetlony na nim kod.",
+  "1e749700a79cbdcb": "Unieważnij link",
+  "8698b6b4274fd606": "Zatwierdź urządzenie",
+  "3ec6caeb4ff5b83c": "Udostępnij link prywatnie. Jeśli odbiorca wybierze „Zakończ”, możesz używać jego sesji w nowym profilu przeglądarki na tym komputerze. Dostęp agentów jest domyślnie wyłączony.",
+  "df5832874b1f91e7": "Nie udało się dodać zapisanego profilu. Sprawdź, czy na liście profili jest jeszcze miejsce.",
+  "7ecc91290d904871": "Możesz zamknąć to okno dialogowe. Aby unieważnić link, wróć do sekcji „Profile przeglądarki”.",
+  "c92529ee81315ae8": "Publiczna strona logowania przez HTTPS",
+  "9ad99fb3e9e872d7": "Ponów próbę dodania profilu"
 }

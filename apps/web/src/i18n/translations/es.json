@@ -33178,5 +33178,64 @@
   "1008240682a35e1a": "Inicio de sesión no disponible",
   "5c759a3be3dd77e7": "Para revisar el inicio de sesión, elige la computadora en la que se está ejecutando tu tarea.",
   "e39a57514be028e9": "Revisar",
-  "c388d952a3779de7": "La sesión terminó"
+  "c388d952a3779de7": "La sesión terminó",
+  "c38f1721f6418ae4": "Iniciar sesión en otro dispositivo…",
+  "f6108edf33ab9122": "Finalizar",
+  "7d69b969d91f1b36": "Aprobar este navegador",
+  "928372b3cc382cc4": "En WhatsApp, abre el chat contigo mismo y responde directamente a la invitación original con este comando. También puedes aprobar el código en el equipo que solicitó el inicio de sesión.",
+  "68cd87242be1f694": "Introduce este código en Scient en el equipo que solicitó el inicio de sesión.",
+  "ad147bfeb488d5ae": "Continúa solo si reconoces el sitio y confías en este equipo.",
+  "a5c2ab36ac8eff7c": [
+    "Se abrirá un perfil de navegador independiente. Tras iniciar sesión, elige «Finalizar» para que Scient guarde la sesión en ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " y puedas usarla más adelante. Elige «Cancelar» para descartarla."
+  ],
+  "ab0f86e52fd069b2": [
+    "Controlarás una página de inicio de sesión en ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Una vez que inicies sesión, ese equipo podrá seguir usando la cuenta."
+  ],
+  "0f27a4d9030ed030": "Aceptar y abrir la página de inicio de sesión",
+  "3492cd61a30a33b8": "Usar un navegador ya conectado",
+  "d6478c7d90e612f5": "Guardando el inicio de sesión…",
+  "85461c663bca90ac": "Inicio de sesión guardado",
+  "e9ee62b00579ccb3": "Puedes cerrar esta página.",
+  "841ee07a95f8093e": "Comprueba en el equipo que solicitó el inicio de sesión si se guardó la sesión.",
+  "72f35100c448e539": "Vuelve a Scient para comprobar el inicio de sesión o solicitar otro enlace.",
+  "c25008707a4c6648": "No se pudo copiar el enlace. Vuelve a intentarlo.",
+  "b3c2cae74bdc264a": "No se puede compartir este inicio de sesión. Aún puedes iniciar sesión aquí.",
+  "050e12fa468d957a": "No se pudo aprobar este dispositivo. Comprueba el código y vuelve a intentarlo.",
+  "b2d835b9676e397b": "No se pudo revocar el enlace. Vuelve a intentarlo.",
+  "6bc16c2986fda4d3": "Enlace copiado",
+  "e6c7505319e32ebe": "Código de 8 dígitos",
+  "93726cd06509b60e": "Esta invitación ya no está activa.",
+  "bec689afb0f49655": "No se puede crear un enlace para este sitio. Comprueba la dirección y vuelve a intentarlo.",
+  "f05f14a794706c73": "Inicio de sesión guardado. No se pudo añadir el perfil a esta lista.",
+  "44974ecbe3b56e6f": "Esperando a que se inicie sesión en otro dispositivo",
+  "b01076ecee918e51": "Crear y copiar enlace",
+  "7d638334c27799c2": "Iniciar sesión en otro dispositivo",
+  "56d4f1ca78b1e193": "Comparte este enlace solo con alguien de confianza. Esa persona podrá ver y controlar esta pestaña de inicio de sesión. La sesión se queda en este equipo.",
+  "7fdfe741d4e02868": "Dispositivo aprobado. Revoca el enlace para retirar el acceso.",
+  "e1033c7b9d5b4d29": "Aprueba el dispositivo solo si lo reconoces. Introduce el código que aparece en él.",
+  "1e749700a79cbdcb": "Revocar enlace",
+  "8698b6b4274fd606": "Aprobar dispositivo",
+  "3ec6caeb4ff5b83c": "Comparte el enlace en privado. Si la persona que lo recibe elige «Finalizar», podrás usar su sesión en un perfil de navegador nuevo en este equipo. El acceso de los agentes está desactivado de forma predeterminada.",
+  "df5832874b1f91e7": "No se pudo añadir el perfil guardado. Comprueba que quede espacio en tu lista de perfiles.",
+  "7ecc91290d904871": "Puedes cerrar este cuadro de diálogo. Vuelve a «Perfiles del navegador» para revocar el enlace.",
+  "c92529ee81315ae8": "Página pública de inicio de sesión por HTTPS",
+  "9ad99fb3e9e872d7": "Volver a intentar añadir el perfil"
 }

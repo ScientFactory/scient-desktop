@@ -1,6 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- hash the verified job without storing its phone or sender id.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- hash the verified job without storing its phone or sender id.
 import * as NodeCrypto from "node:crypto";
 import {
+  type AccountHandoff,
+  type AccountSignInLinkResult,
+  type GuestSignInInput,
+  type GuestSignInResult,
   type AccountHandoffAccess,
   type AccountHandoffAccessInput,
   type PreviewTabId,
@@ -8,7 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { Clock, DateTime, Effect } from "effect";
+import { Clock, DateTime, Deferred, Effect } from "effect";
 
 /** The listener supplies these from its live Message Yourself jobs, never from an agent argument. */
 interface Job {
@@ -38,19 +42,29 @@ interface Challenge {
   readonly expiresAt: number;
   readonly locator: string;
   readonly invitationId: string;
+  guest?: { browserKey: string; code: string; approved: boolean; failures: number };
   owner?: SignInDevice & { readonly viewerKey: string };
   viewer?: AbortController;
 }
 interface ProtectedTab {
   readonly threadId: ThreadId;
   readonly tabId: PreviewTabId;
-  readonly job: Job;
+  readonly job?: Job;
+  readonly fresh?: FreshSignIn;
+  readonly manual?: true;
+  expiry?: () => void;
   readonly profileName: string;
   readonly permitted: Effect.Effect<boolean>;
   challenge?: Challenge;
   revoked?: true;
 }
 
+export interface FreshSignIn {
+  readonly save: Effect.Effect<Extract<AccountSignInLinkResult, { state: "saved" }> | undefined>;
+  readonly discard: () => void;
+}
+const guestSession = (browserKey: string) =>
+  "guest:" + NodeCrypto.createHash("sha256").update(browserKey).digest("hex");
 const randomKey = () => NodeCrypto.randomBytes(32).toString("base64url");
 // One controller per socket. The claim revokes sockets across multiple Effect scopes.
 const socketLifetime = () => new AbortController();
@@ -74,16 +88,22 @@ export interface PrivateSignIn {
 }
 
 const hide = (tab: ProtectedTab) => {
+  tab.expiry?.();
   tab.challenge?.viewer?.abort();
   delete tab.challenge;
 };
 
-/**
- * One instance per Accounts service. The URL has no environment, account, message, or credential.
- * The fragment only locates a live challenge. A claim additionally needs a trusted, authenticated
- * device. Restarting the host discards every claim; a recovered job must make a fresh challenge.
- */
+/** Each handoff owns at most one stream. A fresh browser must prove the link and
+ * either receive separate confirmation or start in a brand new isolated profile. */
 export class PrivateSignIns {
+  #host: Effect.Effect<string | null> = Effect.succeed(null);
+  #computer = "Scient";
+  readonly #saving = new Map<string, Deferred.Deferred<AccountSignInLinkResult>>();
+  #saved = new Map<string, Extract<AccountSignInLinkResult, { state: "saved" }>>();
+  configure(host: Effect.Effect<string | null>, computer: string) {
+    this.#host = host;
+    this.#computer = computer;
+  }
   #jobs: readonly Job[] = [];
   readonly #tabs = new Map<string, ProtectedTab>();
   readonly #ordinary = new Map<string, Set<AbortController>>();
@@ -91,7 +111,8 @@ export class PrivateSignIns {
   jobs(jobs: readonly Job[]) {
     this.#jobs = jobs;
     for (const tab of this.#tabs.values()) {
-      if (!jobs.some((job) => sameJob(job, tab.job))) {
+      const prior = tab.job;
+      if (prior && !jobs.some((job) => sameJob(job, prior))) {
         tab.revoked = true;
         hide(tab);
       }
@@ -118,12 +139,11 @@ export class PrivateSignIns {
     this.#tabs.set(tabId, tab);
     for (const viewer of this.#ordinary.get(tabId) ?? []) viewer.abort();
     const active = () => {
-      const jobNow = this.job(job);
+      const jobNow = job && this.job(job);
       return (
         !tab.revoked &&
         this.#tabs.get(tabId) === tab &&
-        jobNow !== undefined &&
-        sameJob(jobNow, job)
+        (!job || (jobNow !== undefined && sameJob(jobNow, job)))
       );
     };
     const current: ProtectedTab = tab;
@@ -171,6 +191,8 @@ export class PrivateSignIns {
       if (!deviceTrusted || !allowed || challenge.expiresAt <= now) {
         tab.revoked = true;
         hide(tab);
+        if (tab.manual || tab.fresh) this.#tabs.delete(tab.tabId);
+        tab.fresh?.discard();
         return false;
       }
       return true;
@@ -183,10 +205,18 @@ export class PrivateSignIns {
       const result: { id: string; url: string; expiresAt: number }[] = [];
       for (const tab of this.#tabs.values()) {
         const challenge = tab.challenge;
-        if (!challenge || !sameJob(tab.job, job) || !(yield* this.#live(tab, challenge))) continue;
+        if (
+          !challenge ||
+          !tab.job ||
+          !sameJob(tab.job, job) ||
+          !(yield* this.#live(tab, challenge))
+        )
+          continue;
         result.push({
           id: challenge.invitationId,
-          url: DEFAULT_HOSTED_APP_URL + "/finish#" + challenge.locator,
+          url:
+            (yield* this.link(challenge.locator)) ??
+            DEFAULT_HOSTED_APP_URL + "/finish#" + challenge.locator,
           expiresAt: challenge.expiresAt,
         });
       }
@@ -207,7 +237,7 @@ export class PrivateSignIns {
         (entry) => entry.challenge?.locator === input.locator,
       );
       const challenge = tab?.challenge;
-      if (!tab || !challenge || !(yield* this.#live(tab, challenge))) return gone;
+      if (!tab || tab.fresh || !challenge || !(yield* this.#live(tab, challenge))) return gone;
       const site = {
         site: challenge.site,
         profileName: tab.profileName,
@@ -220,8 +250,10 @@ export class PrivateSignIns {
         delete challenge.viewer;
         delete challenge.owner;
       }
-      if (input.action === "claim" && !challenge.owner)
+      if (input.action === "claim" && !challenge.owner) {
+        delete challenge.guest;
         challenge.owner = { ...device, viewerKey: randomKey() };
+      }
       if (!challenge.owner) return { state: "pending", ...site } as const;
       return {
         state: "claimed",
@@ -232,6 +264,230 @@ export class PrivateSignIns {
       } as const;
     },
   );
+
+  available() {
+    return this.link("check").pipe(Effect.map(Boolean));
+  }
+
+  private link(locator: string) {
+    return Effect.map(this.#host, (host) =>
+      host && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host)
+        ? "https://" + host + "/finish#" + locator
+        : undefined,
+    );
+  }
+
+  private byId(id: string) {
+    return [...this.#tabs.values()].find((t) => t.challenge?.handoffId === id);
+  }
+
+  /** An ordinary chat remains local until the owner asks for a link. */
+  shareCard(
+    card: AccountHandoff,
+    tabId: PreviewTabId,
+    profileName: string,
+    permitted: Effect.Effect<boolean>,
+  ) {
+    if (this.byId(card.handoffId)) return;
+    if (this.#tabs.has(tabId) || card.tabId !== tabId) return;
+    const attempt = this.protect({
+      manual: true,
+      threadId: card.threadId,
+      tabId,
+      profileName,
+      permitted,
+    });
+    attempt.show(card.handoffId, card.site, Date.parse(card.expiresAt));
+  }
+
+  endCard(id: string) {
+    const tab = this.byId(id);
+    if (!tab || tab.fresh) return;
+    hide(tab);
+    if (tab.manual) this.#tabs.delete(tab.tabId);
+  }
+
+  // This invitation outlives the owner's RPC. Release even if neither browser comes back.
+  private expire(id: string) {
+    const timer = setTimeout(() => this.cancel(id), 180_000);
+    timer.unref();
+    return () => clearTimeout(timer);
+  }
+
+  readonly startFresh = Effect.fn("Accounts.startFresh")(
+    { self: this },
+    function* (
+      this: PrivateSignIns,
+      input: Pick<ProtectedTab, "threadId" | "tabId" | "profileName" | "permitted"> & {
+        fresh: FreshSignIn;
+        site: string;
+      },
+    ): Effect.fn.Return<AccountSignInLinkResult> {
+      const id = NodeCrypto.randomUUID();
+      const current: ProtectedTab = { ...input };
+      const attempt = this.protect(current);
+      attempt.show(id, input.site, (yield* Clock.currentTimeMillis) + 180_000);
+      current.expiry = this.expire(id);
+      const result = yield* this.status(id);
+      if (result.state !== "ready") this.cancel(id);
+      return result;
+    },
+  );
+
+  cancel(id: string) {
+    const tab = this.byId(id);
+    if (!tab) return false;
+    tab.revoked = true;
+    hide(tab);
+    if (tab.manual || tab.fresh) this.#tabs.delete(tab.tabId);
+    tab.fresh?.discard();
+    return true;
+  }
+
+  readonly status = Effect.fn("Accounts.linkStatus")(
+    { self: this },
+    function* (this: PrivateSignIns, id: string): Effect.fn.Return<AccountSignInLinkResult> {
+      const saving = this.#saving.get(id);
+      if (saving) return yield* Deferred.await(saving);
+      const saved = this.#saved.get(id);
+      if (saved) return saved;
+      const tab = this.byId(id),
+        challenge = tab?.challenge;
+      if (tab && challenge) {
+        const url = yield* this.link(challenge.locator);
+        if (url && (yield* this.#live(tab, challenge)))
+          return {
+            state: "ready",
+            handoffId: id,
+            url,
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(challenge.expiresAt)),
+          };
+      }
+      // Finish can overtake either of the asynchronous lookups above.
+      const concurrent = this.#saving.get(id);
+      if (concurrent) return yield* Deferred.await(concurrent);
+      return this.#saved.get(id) ?? { state: "unavailable" };
+    },
+  );
+
+  private confirm(tab: ProtectedTab | undefined, code: string) {
+    const challenge = tab?.challenge;
+    const live = this.#live;
+    return Effect.gen(function* () {
+      const guest = challenge?.guest;
+      if (
+        !tab ||
+        !challenge ||
+        !guest ||
+        guest.approved ||
+        challenge.owner ||
+        !(yield* live(tab, challenge)) ||
+        guest !== challenge.guest ||
+        challenge.owner ||
+        guest.approved
+      )
+        return false;
+      if (guest.code !== code) {
+        if (++guest.failures >= 5) delete challenge.guest;
+        return false;
+      }
+      guest.approved = true;
+      return true;
+    });
+  }
+
+  approveCard(id: string, code: string) {
+    return this.confirm(this.byId(id), code);
+  }
+  approve(job: Job, code: string, invitationId: string) {
+    return this.confirm(
+      [...this.#tabs.values()].find(
+        (t) => t.job && sameJob(t.job, job) && t.challenge?.invitationId === invitationId,
+      ),
+      code,
+    );
+  }
+
+  readonly guest = Effect.fn("Accounts.guestSignIn")(
+    { self: this },
+    function* (this: PrivateSignIns, input: GuestSignInInput): Effect.fn.Return<GuestSignInResult> {
+      const gone = { state: "unavailable" } as const;
+      const tab = [...this.#tabs.values()].find((t) => t.challenge?.locator === input.locator);
+      const challenge = tab?.challenge;
+      if (!tab || !challenge || !(yield* this.#live(tab, challenge))) return gone;
+      const { browserKey, action } = input;
+      const sessionId = guestSession(browserKey);
+      if (challenge.owner && challenge.owner.sessionId !== sessionId) return { state: "busy" };
+      if (challenge.guest && challenge.guest.browserKey !== browserKey) return { state: "busy" };
+      if (action === "release") {
+        // Stop viewing consumes this link. It doesn't stop an ongoing sign-in
+        // (the user may still complete it on the original computer).
+        if (challenge.owner && tab.fresh) this.cancel(challenge.handoffId);
+        else if (challenge.owner) this.endCard(challenge.handoffId);
+        else delete challenge.guest;
+        return gone;
+      }
+      if (action === "finish") {
+        if (!tab.fresh || !challenge.owner) return gone;
+        const id = challenge.handoffId;
+        // Consume before the first write. No later input can race the saved profile.
+        const pending = Deferred.makeUnsafe<AccountSignInLinkResult>();
+        this.#saving.set(id, pending);
+        hide(tab);
+        const fresh = tab.fresh;
+        return yield* fresh.save.pipe(
+          Effect.map((saved) => {
+            if (!saved) return gone;
+            if (this.#saved.size >= 32) this.#saved.delete(this.#saved.keys().next().value!);
+            this.#saved.set(id, saved);
+            return { state: "finished" } as const;
+          }),
+          Effect.ensuring(
+            Effect.suspend(() => {
+              this.#saving.delete(id);
+              this.#tabs.delete(tab.tabId);
+              fresh.discard();
+              return Deferred.succeed(pending, this.#saved.get(id) ?? gone);
+            }),
+          ),
+          Effect.uninterruptible,
+        );
+      }
+      if (!challenge.owner && action === "inspect")
+        return {
+          state: "pending",
+          kind: tab.fresh ? "new" : tab.job ? "whatsapp" : "existing",
+          site: challenge.site,
+          computer: this.#computer,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(challenge.expiresAt)),
+        };
+      if (!challenge.owner) {
+        if (!tab.fresh) {
+          const pending = (challenge.guest ??= {
+            browserKey,
+            code: String(NodeCrypto.randomInt(100_000_000)).padStart(8, "0"),
+            approved: false,
+            failures: 0,
+          });
+          if (!pending.approved) return { state: "approval", code: pending.code };
+        }
+        challenge.owner = { sessionId, proofKeyThumbprint: sessionId, viewerKey: randomKey() };
+      }
+      return {
+        state: "claimed",
+        threadId: tab.threadId,
+        tabId: tab.tabId,
+        viewerKey: challenge.owner.viewerKey,
+      };
+    },
+  );
+
+  guestView(threadId: string, tabId: string, viewerKey: string) {
+    const sessionId = this.#tabs.get(tabId)?.challenge?.owner?.sessionId;
+    return sessionId?.startsWith("guest:")
+      ? this.view(threadId, tabId, { sessionId, viewerKey })
+      : Effect.undefined;
+  }
 
   protected(tabId: string) {
     return this.#tabs.has(tabId);

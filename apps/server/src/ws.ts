@@ -64,6 +64,8 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -3672,6 +3674,7 @@ export const layerWsRpc = (
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         // SCIENT-FORK:START — Scient Accounts: share the server-lifetime account owner.
         const accounts = yield* accountsForRpc;
+        const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const accountUserRuns = yield* accountsUserRunsForRpc;
         const accountPlainKeys = yield* makePlainKeys(
           accounts,
@@ -5882,6 +5885,10 @@ export const layerWsRpc = (
             makeAccountsRpcHandlers({
               accounts,
               signInDevice: trustedSignInDevice(currentSession, bootstrapCredentials),
+              ...(currentSession.scopes.includes(AuthPreviewOperateScope) &&
+              currentSession.scopes.includes(AuthOrchestrationReadScope)
+                ? { linkBrowser: serverBrowser }
+                : {}),
               analytics,
               ...(typeof clientAnalyticsProps.surface === "string"
                 ? { surface: clientAnalyticsProps.surface }

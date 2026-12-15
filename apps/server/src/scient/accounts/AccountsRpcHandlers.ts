@@ -142,11 +142,14 @@ const fillDecision = (caller: AccountsCallerSession | undefined, shows: TabShows
 /** The person's own sign-ins and typing; absent where Accounts runs without a browser. */
 const accountAgent = Effect.serviceOption(AccountAgentService);
 
+import { ownerSignInLink, type LinkBrowser } from "./agent/ownerSignInLink.ts";
+
 export const makeAccountsRpcHandlers = ({
   accounts,
   analytics,
   caller,
   signInDevice,
+  linkBrowser,
   observeRpcEffect,
   observeRpcStream,
   check,
@@ -176,6 +179,7 @@ export const makeAccountsRpcHandlers = ({
   /** The socket's authenticated session; another computer's copies are bound to it. */
   readonly caller?: AccountsCallerSession;
   /** A proof-bound owner on this host. Re-evaluate trust for each request. */
+  readonly linkBrowser?: LinkBrowser;
   readonly signInDevice?: Effect.Effect<SignInDevice | undefined>;
   readonly check: (
     input: AccountsCheckInput,
@@ -664,6 +668,21 @@ export const makeAccountsRpcHandlers = ({
       observeEmpty(WS_METHODS.accountsProfileChoose, accounts.chooseProfile(input)),
     [WS_METHODS.accountsHandoffShow]: (input) =>
       observeEmpty(WS_METHODS.accountsHandoffShow, accounts.showHandoff(input.handoffId)),
+    [WS_METHODS.accountsSignInLink]: (input) =>
+      observe(
+        WS_METHODS.accountsSignInLink,
+        Effect.gen(function* () {
+          const device = signInDevice && (yield* signInDevice);
+          if (!linkBrowser || (caller?.subject !== "desktop-bootstrap" && !device))
+            return { state: "unavailable" } as const;
+          return yield* ownerSignInLink(
+            accounts,
+            linkBrowser,
+            input,
+            device?.trusted ?? Effect.succeed(true),
+          );
+        }),
+      ),
     [WS_METHODS.accountsHandoffAccess]: (input) =>
       observe(
         WS_METHODS.accountsHandoffAccess,

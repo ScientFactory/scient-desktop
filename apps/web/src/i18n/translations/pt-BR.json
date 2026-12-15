@@ -33156,5 +33156,64 @@
   "1008240682a35e1a": "Login indisponível",
   "5c759a3be3dd77e7": "Para verificar o login, escolha o computador que está executando sua tarefa.",
   "e39a57514be028e9": "Verificar",
-  "c388d952a3779de7": "Sessão encerrada"
+  "c388d952a3779de7": "Sessão encerrada",
+  "c38f1721f6418ae4": "Entrar em outro dispositivo…",
+  "f6108edf33ab9122": "Concluir",
+  "7d69b969d91f1b36": "Aprovar este navegador",
+  "928372b3cc382cc4": "No WhatsApp, abra a conversa com você mesmo e responda diretamente ao convite original com este comando. Você também pode aprovar o código no computador que fez a solicitação.",
+  "68cd87242be1f694": "Digite este código no Scient no computador que solicitou o login.",
+  "ad147bfeb488d5ae": "Continue apenas se reconhecer o site e confiar neste computador.",
+  "a5c2ab36ac8eff7c": [
+    "Um perfil de navegador separado será aberto. Depois de entrar, selecione “Concluir” para permitir que o Scient salve o login em ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " para uso posterior. Selecione “Cancelar” para descartá-lo."
+  ],
+  "ab0f86e52fd069b2": [
+    "Você controlará uma página de login em ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Esse computador poderá continuar usando a conta depois que você entrar."
+  ],
+  "0f27a4d9030ed030": "Concordar e abrir a página de login",
+  "3492cd61a30a33b8": "Usar um navegador já conectado",
+  "d6478c7d90e612f5": "Salvando login…",
+  "85461c663bca90ac": "Login salvo",
+  "e9ee62b00579ccb3": "Você pode fechar esta página.",
+  "841ee07a95f8093e": "Verifique no computador que solicitou o login se ele foi salvo.",
+  "72f35100c448e539": "Volte ao Scient para verificar o login ou solicitar um novo link.",
+  "c25008707a4c6648": "Não foi possível copiar o link. Tente novamente.",
+  "b3c2cae74bdc264a": "Não é possível compartilhar este login. Você ainda pode entrar aqui.",
+  "050e12fa468d957a": "Não foi possível aprovar este dispositivo. Confira o código e tente novamente.",
+  "b2d835b9676e397b": "Não foi possível revogar o link. Tente novamente.",
+  "6bc16c2986fda4d3": "Link copiado",
+  "e6c7505319e32ebe": "Código de 8 dígitos",
+  "93726cd06509b60e": "Este convite foi encerrado.",
+  "bec689afb0f49655": "Não é possível criar um link para este site. Confira o endereço e tente novamente.",
+  "f05f14a794706c73": "Login salvo. Não foi possível adicionar o perfil a esta lista.",
+  "44974ecbe3b56e6f": "Aguardando login em outro dispositivo",
+  "b01076ecee918e51": "Criar e copiar link",
+  "7d638334c27799c2": "Entrar em outro dispositivo",
+  "56d4f1ca78b1e193": "Compartilhe este link apenas com alguém de confiança. Essa pessoa poderá ver e controlar esta aba de login. A sessão ficará neste computador.",
+  "7fdfe741d4e02868": "Dispositivo aprovado. Revogue o link para interromper o acesso.",
+  "e1033c7b9d5b4d29": "Aprove apenas se reconhecer o dispositivo. Digite o código exibido nele.",
+  "1e749700a79cbdcb": "Revogar link",
+  "8698b6b4274fd606": "Aprovar dispositivo",
+  "3ec6caeb4ff5b83c": "Compartilhe o link em particular. Se a pessoa que o receber selecionar “Concluir”, você poderá usar o login dela em um novo perfil de navegador neste computador. O acesso dos agentes é desativado por padrão.",
+  "df5832874b1f91e7": "Não foi possível adicionar o perfil salvo. Verifique se há espaço na sua lista de perfis.",
+  "7ecc91290d904871": "Você pode fechar esta caixa de diálogo. Volte a “Perfis do navegador” para revogar o link.",
+  "c92529ee81315ae8": "Página pública de login via HTTPS",
+  "9ad99fb3e9e872d7": "Tentar adicionar o perfil novamente"
 }

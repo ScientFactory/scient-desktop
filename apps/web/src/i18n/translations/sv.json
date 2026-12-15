@@ -32547,5 +32547,64 @@
   "1008240682a35e1a": "Inloggningen är inte tillgänglig",
   "5c759a3be3dd77e7": "Välj datorn som kör din uppgift för att granska inloggningen.",
   "e39a57514be028e9": "Granska",
-  "c388d952a3779de7": "Sessionen avslutades"
+  "c388d952a3779de7": "Sessionen avslutades",
+  "c38f1721f6418ae4": "Logga in på en annan enhet…",
+  "f6108edf33ab9122": "Slutför",
+  "7d69b969d91f1b36": "Godkänn den här webbläsaren",
+  "928372b3cc382cc4": "Öppna chatten med dig själv i WhatsApp och svara direkt på den ursprungliga inbjudan med det här kommandot. Du kan också godkänna koden på datorn som skickade begäran.",
+  "68cd87242be1f694": "Ange koden i Scient på den dator som begärde inloggningen.",
+  "ad147bfeb488d5ae": "Fortsätt bara om du känner igen webbplatsen och litar på den här datorn.",
+  "a5c2ab36ac8eff7c": [
+    "En separat webbläsarprofil öppnas. Välj Slutför när du har loggat in för att låta Scient spara inloggningen på ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " för senare bruk. Välj Avbryt om du inte vill spara den."
+  ],
+  "ab0f86e52fd069b2": [
+    "Du kommer att styra en inloggningssida på ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Den datorn kan fortsätta använda kontot efter att du har loggat in."
+  ],
+  "0f27a4d9030ed030": "Godkänn och öppna inloggningssidan",
+  "3492cd61a30a33b8": "Använd en redan ansluten webbläsare",
+  "d6478c7d90e612f5": "Sparar inloggning…",
+  "85461c663bca90ac": "Inloggningen har sparats",
+  "e9ee62b00579ccb3": "Du kan stänga den här sidan.",
+  "841ee07a95f8093e": "Kontrollera på datorn som begärde inloggningen om den sparades.",
+  "72f35100c448e539": "Gå tillbaka till Scient för att kontrollera inloggningen eller begära en ny länk.",
+  "c25008707a4c6648": "Det gick inte att kopiera länken. Försök igen.",
+  "b3c2cae74bdc264a": "Det går inte att dela den här inloggningen. Du kan fortfarande logga in här.",
+  "050e12fa468d957a": "Det gick inte att godkänna enheten. Kontrollera koden och försök igen.",
+  "b2d835b9676e397b": "Det gick inte att återkalla länken. Försök igen.",
+  "6bc16c2986fda4d3": "Länken har kopierats",
+  "e6c7505319e32ebe": "Åttasiffrig kod",
+  "93726cd06509b60e": "Inbjudan gäller inte längre.",
+  "bec689afb0f49655": "Det går inte att skapa en länk för den här webbplatsen. Kontrollera adressen och försök igen.",
+  "f05f14a794706c73": "Inloggningen har sparats. Det gick inte att lägga till profilen i listan.",
+  "44974ecbe3b56e6f": "Väntar på inloggning på en annan enhet",
+  "b01076ecee918e51": "Skapa och kopiera länk",
+  "7d638334c27799c2": "Logga in på en annan enhet",
+  "56d4f1ca78b1e193": "Dela bara länken med någon du litar på. Personen kan se och styra den här inloggningsfliken. Sessionen finns kvar på den här datorn.",
+  "7fdfe741d4e02868": "Enheten har godkänts. Återkalla länken för att stoppa åtkomsten.",
+  "e1033c7b9d5b4d29": "Godkänn bara om du känner igen enheten. Ange koden som visas på enheten.",
+  "1e749700a79cbdcb": "Återkalla länken",
+  "8698b6b4274fd606": "Godkänn enheten",
+  "3ec6caeb4ff5b83c": "Dela länken privat. Om mottagaren väljer Slutför kan du använda mottagarens inloggning i en ny webbläsarprofil på den här datorn. Åtkomst för agenter är avstängd som standard.",
+  "df5832874b1f91e7": "Det gick inte att lägga till den sparade profilen. Kontrollera att det finns plats i profillistan.",
+  "7ecc91290d904871": "Du kan stänga den här dialogrutan. Gå tillbaka till Webbläsarprofiler för att återkalla länken.",
+  "c92529ee81315ae8": "Offentlig inloggningssida via HTTPS",
+  "9ad99fb3e9e872d7": "Försök lägga till profilen igen"
 }

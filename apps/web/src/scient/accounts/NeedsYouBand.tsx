@@ -26,6 +26,7 @@ import {
 import { AccountApprovals } from "./AccountApprovals";
 import { accountsState } from "./accountsState";
 import { accountRepairPrompt, startedOutcome } from "./credentialRepair";
+import { HandoffSignInLink } from "./SignInLink";
 import { HandoffCodeButtons } from "./HandoffCodes";
 import { useAccountCommand } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
@@ -131,6 +132,11 @@ export function NeedsYouBand({
           description={accountHandoffInstruction(handoff, messages)}
           control={
             <span className="flex flex-wrap items-center gap-2">
+              <HandoffSignInLink
+                environmentId={environmentId}
+                handoff={handoff}
+                canWrite={canWrite}
+              />
               <HandoffCodeButtons
                 environmentId={environmentId}
                 handoff={handoff}

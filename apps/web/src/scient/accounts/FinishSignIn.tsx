@@ -1,10 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { T } from "gt-react";
-import { ChevronRightIcon, LockKeyholeIcon, MonitorIcon } from "lucide-react";
+import { ChevronRightIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 
-import { ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "~/components/ui/standalone-page";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -18,7 +17,8 @@ import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomL
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatShortTimestamp } from "~/timestampFormat";
+import { GuestSignIn } from "./GuestSignIn";
+import { SignInDetails, SignInViewer } from "./SignInPage";
 import { accountsState } from "./accountsState";
 import { reviewSignIn, type SignInView } from "./finishSignInSession";
 
@@ -31,7 +31,11 @@ type Computer = { environmentId: EnvironmentId; label: string };
 type Session = ReturnType<typeof reviewSignIn> & Computer;
 
 export function FinishSignIn() {
-  const [request, setRequest] = useState(() => (isHostedStaticApp() ? initialSignInRequest : null));
+  return isHostedStaticApp() ? <HostedSignIn /> : <GuestSignIn />;
+}
+
+function HostedSignIn() {
+  const [request, setRequest] = useState(() => initialSignInRequest);
   const run = useAtomCommand(accountsState.accessHandoff, {
     reportFailure: false,
     reportDefect: false,
@@ -58,7 +62,7 @@ export function FinishSignIn() {
 
   const receive = useEffectEvent((next: SignInRequest | null) => {
     cancel();
-    setRequest(() => (isHostedStaticApp() ? next : null));
+    setRequest(() => next);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the bootstrap link and handle later fragments opened in this tab
   useLayoutEffect(() => watchFinishSignInLinks((next) => receive(next)), []);
@@ -85,33 +89,19 @@ export function FinishSignIn() {
   }
 
   if (session && view?.kind === "viewing" && online) {
-    const { site, profileName, threadId, tabId } = view.details;
+    const { site, profileName } = view.details;
     return (
-      <main className="flex h-full flex-col bg-background pr-safe pb-safe pl-safe text-foreground">
-        <header className="flex items-center gap-3 border-b px-3 py-2">
-          <LockKeyholeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <h1 className="text-sm font-medium wrap-anywhere">
-              <bdi dir="ltr">{site}</bdi>
-            </h1>
-            <p className="truncate text-xs text-muted-foreground">
-              <bdi>{session.label}</bdi> · <bdi>{profileName}</bdi>
-            </p>
-          </div>
-          <Button variant="outline" size="lg" onClick={session.stop}>
-            <T>Stop viewing</T>
-          </Button>
-        </header>
-        <ServerBrowserSurface
-          environmentId={session.environmentId}
-          threadId={threadId}
-          tabId={tabId}
-          privateSignIn={view.details.viewerKey}
-          visible
-          controlPosition="bottom"
-          className="min-h-0 flex-1"
-        />
-      </main>
+      <SignInViewer
+        site={site}
+        computer={session.label}
+        profileName={profileName}
+        environmentId={session.environmentId}
+        claim={view.details}
+      >
+        <Button variant="outline" size="lg" onClick={session.stop}>
+          <T>Stop viewing</T>
+        </Button>
+      </SignInViewer>
     );
   }
 
@@ -145,32 +135,13 @@ export function FinishSignIn() {
             )
           }
         />
-        <dl className="mt-5 grid grid-cols-[fit-content(48%)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm text-muted-foreground">
-          <dt className="col-span-2 sm:col-span-1">
-            <T>Site</T>
-          </dt>
-          <dd className="col-span-2 font-medium wrap-anywhere text-foreground max-sm:-mt-1 max-sm:mb-2 max-sm:text-base sm:col-span-1">
-            <bdi dir="ltr">{site}</bdi>
-          </dd>
-          <dt>
-            <T>Computer</T>
-          </dt>
-          <dd className="wrap-anywhere text-foreground">
-            <bdi>{session.label}</bdi>
-          </dd>
-          <dt>
-            <T>Browser profile</T>
-          </dt>
-          <dd className="wrap-anywhere text-foreground">
-            <bdi>{profileName}</bdi>
-          </dd>
-          <dt>
-            <T>Expires</T>
-          </dt>
-          <dd className="text-foreground">
-            <time dateTime={expiresAt}>{formatShortTimestamp(expiresAt, clock)}</time>
-          </dd>
-        </dl>
+        <SignInDetails
+          site={site}
+          computer={session.label}
+          profileName={profileName}
+          expiresAt={expiresAt}
+          clock={clock}
+        />
         <div className="mt-6 grid grid-cols-1 gap-2 sm:flex sm:flex-row-reverse">
           {view.kind === "busy" ? (
             <Button size="lg" disabled={!online} onClick={() => review(session)}>
