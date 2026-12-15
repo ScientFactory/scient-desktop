@@ -19,6 +19,8 @@ import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+// SCIENT-FORK: explicit offline history recovery.
+import { unpackHistory } from "../orchestration-v2/scient-fork/UnpackHistory.ts";
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
@@ -280,6 +282,39 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   yield* sql`COMMIT`;
   yield* checkMigrations();
 });
+
+// SCIENT-FORK:START — explicit recovery never runs as a recommended repair.
+export const unpackDatabaseHistory = Effect.fn("DatabaseMaintenance.unpackDatabaseHistory")(
+  function* (databasePath: string, file: FileSystem.File.Info) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const resolved = yield* fs.realPath(databasePath);
+    if (!sameDatabase(file, yield* fs.stat(resolved)))
+      return yield* new DatabaseRepairChangedError({ path: databasePath });
+    yield* checkBeforeMaintenance(resolved);
+    const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
+    const directory = path.dirname(resolved);
+    const space = Effect.gen(function* () {
+      // One transaction expands at most one 128 MiB summary or eight 4 MiB outputs.
+      const { freeBytes } = yield* readVolume(directory);
+      const neededBytes = 512 * 1024 * 1024;
+      if (freeBytes < neededBytes)
+        return yield* new DatabaseInsufficientSpaceError({
+          path: databasePath,
+          directory,
+          freeBytes,
+          neededBytes,
+        });
+    });
+    return yield* Effect.gen(function* () {
+      yield* lockExclusively(databasePath);
+      if (!sameDatabase(file, yield* fs.stat(databasePath)))
+        return yield* new DatabaseRepairChangedError({ path: databasePath });
+      return yield* unpackHistory(space);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+  },
+);
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — see removeLegacyDatabase.
 const scientOriginalDatabaseDeletable: boolean = false;

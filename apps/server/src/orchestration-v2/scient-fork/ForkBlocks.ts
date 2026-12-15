@@ -152,3 +152,36 @@ export const shareForkPage = (sql: SqlClient.SqlClient) =>
       return true;
     }),
   );
+
+// Offline recovery, under the exclusive database lock. Restore one span atomically,
+// validating the same identity as the original writer before releasing the block.
+export const unpackForkSpan = (sql: SqlClient.SqlClient) =>
+  sql.withTransaction(
+    Effect.gen(function* () {
+      const [span] = yield* sql<{
+        thread_id: string;
+        base: number;
+        block: number;
+        digest: Uint8Array | null;
+      }>`
+      SELECT s.thread_id,s.base,s.block,b.digest FROM scient_fork_spans s
+      LEFT JOIN scient_fork_blocks b ON b.block=s.block LIMIT 1`;
+      if (!span) return false;
+      const restored = yield* sql<Row>`INSERT INTO scient_fork_history
+      SELECT ${span.thread_id},position,source_thread_id,source_item_id,item_type,message_id,turn_start,user_turn
+      FROM scient_fork_members WHERE block=${span.block} RETURNING *`;
+      const members = [...restored].sort((a, b) => a.position - b.position);
+      if (
+        members.length !== BLOCK ||
+        members.some((row, i) => row.position !== span.base + i) ||
+        !span.digest ||
+        !NodeCrypto.createHash("sha256")
+          .update(encode([span.base, members.map(tuple)]))
+          .digest()
+          .equals(span.digest)
+      )
+        return yield* new MembershipMismatch();
+      yield* sql`DELETE FROM scient_fork_spans WHERE thread_id=${span.thread_id} AND base=${span.base}`;
+      return true;
+    }),
+  );

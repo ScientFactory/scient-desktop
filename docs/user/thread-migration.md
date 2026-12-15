@@ -75,6 +75,18 @@ return that space to the operating system.
 After upgrading, use a server that supports the new format. Pausing does not undo an upgrade.
 Keep a complete recovery copy before upgrading. Restoring an earlier copy would lose later work.
 
+## Unpacking history for recovery
+
+If support asks you to unpack history, first keep a recovery copy as described below. Quit
+the desktop app. Run `scient doctor --unpack-history --dry-run` with the affected profile's
+usual `--base-dir`. Check the profile and free up space before removing `--dry-run`. Unpacked
+history can be much larger. The command pauses the background service while it works.
+
+This restores full tool and handoff records, summaries and individual fork positions. If it
+stops, leave the profile intact and run the same command again after resolving the cause.
+Background optimization stays paused until you choose **Resume**. The command keeps the
+current database version and leaves retired import duplicates out. Use a compatible build.
+
 ## Keeping a recovery copy
 
 Before a major server update, stop the server and copy its entire configured `userdata` directory
