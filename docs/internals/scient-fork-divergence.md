@@ -680,6 +680,15 @@ Leaving the conversation cannot cancel committed server work or let its completi
 
 ## Omitted-history recovery
 
+Migration 155 replaces the handoff reader and resets the handoff scan cursor. It leaves
+existing payloads in place. Background maintenance can pack accepted delivery records over
+4 MiB and up to 8 MiB as ordered 64 KiB frames. Each frame carries a checksum. The envelope
+checks the entire sequence, and the writer compares the decoded bytes with the current row
+before swapping. Pending deliveries and larger records stay intact. The original 4 MiB
+single-frame limit still applies to tools. For future schema rebuilds use the view helpers
+in `155_FramedHandoffs.ts`. Doctor restores the original JSON one receipt at a time and keeps
+the migration ledger, so older servers still refuse the upgraded profile.
+
 A fork's first provider turn receives a bounded transcript, so older items can be omitted. Recovery
 pointers name `scient_thread_inspect`, upstream's `t3_thread_read` under Scient's tool prefix; it
 pages the timeline (`view:"activity"`, `afterPosition`, `itemId`, `textOffset`). Every MCP-injected

@@ -19,7 +19,10 @@ export function installHistoryReader(
       throw new Error("Invalid packed history header");
     const size = new DataView(data.buffer, data.byteOffset).getUint32(1);
     if (!size || size > 4 * 1024 * 1024) throw new Error("Invalid packed history length");
-    const raw = zlib.zstdDecompressSync(data.subarray(37), { maxOutputLength: size });
+    const raw = zlib.zstdDecompressSync(data.subarray(37), {
+      maxOutputLength: size,
+      params: { [zlib.constants.ZSTD_d_windowLogMax]: 22 },
+    });
     if (
       raw.length !== size ||
       !crypto.createHash("sha256").update(raw).digest().equals(data.subarray(5, 37))
@@ -36,6 +39,46 @@ export function installHistoryReader(
   db.function("scient_probe_v1", { deterministic: true }, (data) => {
     try {
       return unpack(data);
+    } catch {
+      return null;
+    }
+  });
+  // Only handoffs can contain v2. The digest covers the ordered length-prefixed
+  // records, including every v1 digest. Check it before decoding any frame.
+  const unpackHandoff = (data: NodeSqlite.SQLOutputValue) => {
+    if (!(data instanceof Uint8Array) || data[0] !== 2) return unpack(data);
+    if (data.length < 37) throw new Error("Invalid handoff header");
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const size = view.getUint32(1);
+    if (size <= 4 * 1024 * 1024 || size > 8 * 1024 * 1024 || data.length >= size)
+      throw new Error("Invalid handoff length");
+    if (
+      !crypto.createHash("sha256").update(data.subarray(37)).digest().equals(data.subarray(5, 37))
+    )
+      throw new Error("Handoff checksum mismatch");
+    const parts: Buffer[] = [];
+    let pos = 37;
+    for (let offset = 0; offset < size; offset += frameBytes) {
+      if (pos + 4 > data.length) throw new Error("Missing handoff frame");
+      const length = view.getUint32(pos);
+      pos += 4;
+      if (
+        length < 38 ||
+        length > 2 * frameBytes ||
+        pos + length > data.length ||
+        view.getUint32(pos + 1) !== Math.min(frameBytes, size - offset)
+      )
+        throw new Error("Invalid handoff frame length");
+      parts.push(unpack(data.subarray(pos, pos + length)));
+      pos += length;
+    }
+    if (pos !== data.length) throw new Error("Trailing handoff data");
+    return Buffer.concat(parts);
+  };
+  db.function("scient_unpack_handoff_v2", { deterministic: true }, unpackHandoff);
+  db.function("scient_probe_handoff_v2", { deterministic: true }, (data) => {
+    try {
+      return unpackHandoff(data);
     } catch {
       return null;
     }

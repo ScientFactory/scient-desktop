@@ -217,6 +217,7 @@ import Migration0152 from "./Migrations/152_EffectOutboxPruneIndex.ts";
 // T3's migration 147 is renumbered to 153 because Scient already recorded 147-152.
 import Migration0153 from "./Migrations/153_WorkflowStepThreadIndex.ts";
 import Migration0154 from "./Migrations/154_PackedHistory.ts";
+import Migration0155 from "./Migrations/155_FramedHandoffs.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
@@ -420,6 +421,7 @@ export const migrationEntries = [
   // T3's migration 147 follows Scient's immutable migration sequence.
   [153, "WorkflowStepThreadIndex", Migration0153],
   [154, "PackedHistory", Migration0154],
+  [155, "FramedHandoffs", Migration0155],
   // SCIENT-FORK:END
 ] as const;
 

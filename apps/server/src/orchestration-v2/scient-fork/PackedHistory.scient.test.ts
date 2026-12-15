@@ -14,7 +14,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import {
   createHistoryViews,
   dropHistoryViews,
-} from "../../persistence/Migrations/154_PackedHistory.ts";
+} from "../../persistence/Migrations/155_FramedHandoffs.ts";
 import { packProjectionPage } from "./PackedHistory.ts";
 
 const command = JSON.stringify({
