@@ -40,14 +40,24 @@ function notesOnly({ eventName, event, head, cwd = process.cwd() }) {
     // A stale event base is insufficient if this isn't GitHub's merge of the PR head.
     let parents = null;
     if (eventName === "pull_request") {
+      if (event.pull_request?.base?.ref !== "main") return false;
       parents = git("rev-list", "--parents", "-n", "1", head, "--").trim().split(" ").slice(1);
       if (parents.length !== 2 || parents[1] !== event.pull_request?.head?.sha) return false;
-    } else if (event.merge_group?.head_sha !== head || !event.merge_group.base_sha) return false;
+    } else if (
+      event.merge_group?.base_ref !== "refs/heads/main" ||
+      event.merge_group.head_sha !== head ||
+      !event.merge_group.base_sha
+    )
+      return false;
     const base = comparisonBase(event, parents);
     if (!/^[a-f0-9]{40}$/.test(base)) return false;
     const diff = git("diff", "--raw", "--no-renames", "-z", base, head, "--").split("\0");
     if (diff.length !== 3 || diff[1] !== CATALOG || !/^:100644 100644 \w+ \w+ M$/.test(diff[0]))
       return false;
+    // HEADGREEN can land earlier entries on this run's result. A catalog-only
+    // diff against a temporary queue commit says nothing about those entries.
+    if (eventName === "merge_group")
+      git("merge-base", "--is-ancestor", base, "refs/remotes/origin/main");
     const before = literalCatalogPrefix(git("show", base + ":" + CATALOG));
     return before !== null && before === literalCatalogPrefix(git("show", head + ":" + CATALOG));
   } catch {

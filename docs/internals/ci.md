@@ -17,12 +17,19 @@ the workflow still reports whitespace and checker-test results without inventing
 work. The full product suite also runs for documentation-only changes so every protected context
 is present and the repository cannot merge around its own branch policy.
 
-A pull request or merge group that changes only literal entries in
+A pull request or merge group targeting `main` that changes only literal entries in
 `apps/web/src/scient/releaseNotes/catalog.ts` runs **Release notes** in place of the workspace,
 web and server test matrices and Windows and remote-server packaging. It tests the shipped catalog,
 dialog and history in Chromium, and the release machinery. Lint, type checking and the desktop
 build still run. A failed or missing focused check blocks the merge. A change to any other file,
 an expression in the catalog, a change outside the array or an uncertain diff keeps normal CI.
+
+The queue can land several entries together when the last one passes (HEADGREEN). Before using
+the shortcut, CI verifies that the queue comparison base has already landed on `main`. An earlier
+entry still in the queue therefore keeps the normal tests even if only the catalog changed on top
+of it. A missing main ref also keeps normal CI. Other target branches, including `release/stable`,
+retain their usual matrix checks.
+
 The existing exact-content reuse rules apply. A focused receipt records no web or server shard
 reports. Nightly runs, manual runs and main pushes without exact queue evidence run the full suite.
 
