@@ -2345,6 +2345,18 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A verified login wakes papers waiting on that account. A person can finish a
   pending login from another conversation in the original tab after Scient checks
   the account, profile and sign-out state. Agents still need the original conversation.
+- Recovery keeps each request's original thread, run and project. A
+  host-local receipt covers the exact queue bytes. A project file alone
+  cannot authorize a restart. A paper waiting its turn checks access again
+  before opening a route. A saved sign-in attempt permits a passive check
+  only, so a restart cannot submit the password a second time. A route has
+  90 seconds, plus at most three minutes for a private handoff and a fresh
+  90 seconds to finish.
+- Before publishing a PDF, save the staged hash and chosen filename,
+  including a collision suffix. On recovery, verify the published or
+  staged copy before requesting more bytes. Filing also checks any
+  separate request to add it to a source or the Library. A stopped
+  personal job cannot publish on a later requester's behalf.
 - Browser-sign-in rows name the profile agents use; the usual Signed out / Sign in again applies.
 - **API keys**: Get a key opens the service's key page in the default browser. A pasted key with a
   known prefix picks its catalogue entry and goes straight into the key input, never into search

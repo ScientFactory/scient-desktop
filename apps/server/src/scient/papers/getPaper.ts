@@ -53,6 +53,9 @@ const agentRequester = Effect.fn("Papers.agentRequester")(function* () {
   const invocation = yield* AgentInvocationContext;
   const accounts = yield* AccountsService;
   const broker = yield* PreviewAutomationBroker;
+  const selfJob = scope.runId
+    ? (yield* accounts.signInAttempts).privateSignIns.jobTag(scope)
+    : undefined;
   const session = yield* accounts.forSession(scope);
   const allowed = session.accounts.filter(
     (account) =>
@@ -94,6 +97,8 @@ const agentRequester = Effect.fn("Papers.agentRequester")(function* () {
     threadId: scope.threadId,
     ...(scope.projectId === undefined ? {} : { projectId: scope.projectId }),
     ...(scope.scheduledTaskId === undefined ? {} : { scheduledTaskId: scope.scheduledTaskId }),
+    ...(scope.runId === undefined ? {} : { runId: scope.runId }),
+    ...(selfJob ? { selfJob } : {}),
     browser: universities.length > 0 || (yield* mayBrowse(undefined)),
   } satisfies PaperRequester;
 });
@@ -365,6 +370,12 @@ export const continueWaitingPapers = Effect.fn("Papers.continueWaiting")(
   Effect.provide(FetchHttpClient.layer),
 );
 
-/** After a restart, what every project's papers wait for shows again. */
+/**
+ * After a restart, what every project's papers wait for shows again, and interrupted ones go on.
+ * The user's requester names the environment only: each paper runs as whoever asked for it.
+ */
 export const showPapersAfterRestart = (environmentId: EnvironmentId) =>
-  showUnfinishedPapers(userRequester(environmentId)).pipe(Effect.ignore);
+  showUnfinishedPapers(userRequester(environmentId)).pipe(
+    Effect.ignore,
+    Effect.provide(FetchHttpClient.layer),
+  );

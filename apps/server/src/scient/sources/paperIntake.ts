@@ -35,7 +35,8 @@ async function attachToSource(input: {
   readonly root: ScientSourceStoreLocation;
   readonly record: ScientSourceRecord;
   readonly paper: ScientSourceCandidate;
-  readonly pdfSha256: string;
+  readonly expectedPdf: { readonly sha256: string; readonly byteLength: number };
+  readonly beforeWrite?: () => void;
   readonly pdfPath: string;
   readonly fileName: string;
   readonly actor: ScientSourceActor;
@@ -43,12 +44,14 @@ async function attachToSource(input: {
 }): Promise<PaperIntakeResult> {
   let record = input.record;
   for (let attempt = 0; attempt < ATTACH_ATTEMPTS; attempt += 1) {
+    input.beforeWrite?.();
     const result = await attachScientSourcePaperPdf({
       root: input.root,
       sourceId: record.sourceId,
       expectedRevision: record.revision,
       paper: input.paper,
-      pdfSha256: input.pdfSha256,
+      pdfSha256: input.expectedPdf.sha256,
+      expectedPdf: input.expectedPdf,
       pdfPath: input.pdfPath,
       fileName: input.fileName,
       actor: input.actor,
@@ -86,6 +89,9 @@ export async function addPaperToLibrary(
     /** Where the source goes; the project's own store when omitted. */
     readonly store?: ScientSourceStoreLocation;
     readonly pdfRelativePath: string;
+    readonly expectedPdf?: { readonly sha256: string; readonly byteLength: number };
+    /** Throws if the request that authorized this filing has ended. */
+    readonly beforeWrite?: () => void;
     readonly doi?: string;
     readonly arxiv?: string;
     readonly actor: ScientSourceActor;
@@ -114,6 +120,12 @@ export async function addPaperToLibrary(
       message: "The paper has no DOI or arXiv ID, so add it with scient_sources_add.",
     };
   const expectedPdf = await inspectScientSourcePdf(pdf.absolutePath);
+  if (
+    input.expectedPdf &&
+    (input.expectedPdf.sha256 !== expectedPdf.sha256 ||
+      input.expectedPdf.byteLength !== expectedPdf.byteLength)
+  )
+    return { outcome: "not-added", message: "The saved PDF changed." };
   // The paper's own identity; registry metadata replaces these only when it is added as new.
   const candidate: ScientSourceCandidate = {
     sourceKey: `paper_${expectedPdf.sha256}`,
@@ -169,7 +181,8 @@ export async function addPaperToLibrary(
       root: store,
       record,
       paper,
-      pdfSha256: expectedPdf.sha256,
+      expectedPdf,
+      ...(input.beforeWrite ? { beforeWrite: input.beforeWrite } : {}),
       pdfPath: pdf.absolutePath,
       fileName: pdf.fileName,
       actor: input.actor,
@@ -183,6 +196,7 @@ export async function addPaperToLibrary(
       pdfPath: pdf.absolutePath,
       pdfFileName: pdf.fileName,
       expectedPdf,
+      ...(input.beforeWrite ? { beforeWrite: input.beforeWrite } : {}),
       claimedTitle: null,
       actor: input.actor,
       intake: "paper",

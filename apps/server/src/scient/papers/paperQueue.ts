@@ -6,8 +6,10 @@ import {
   AccountsError,
   EnvironmentId,
   PaperItem,
+  PaperRoute,
   PaperVersion,
   ProjectId,
+  RunId,
   ThreadId,
   type AccountId,
   type PaperAsked,
@@ -46,10 +48,12 @@ import {
   fetchOnePaper,
   pausedPublishers,
   releaseHolds,
+  type PaperOutcome,
   type PaperRequester,
 } from "./paperAttempt.ts";
 import { ownsPublisherTab, publisherProgress, forgetPublisherTab } from "./paperFetch.ts";
 import { paperFileName, type Paper } from "./paperLookup.ts";
+import { recordQueue, recordedQueue, writeReplacing } from "./paperCheckpoint.ts";
 import { pdfNamesPaper, readPdfFacts } from "./pdfCheck.ts";
 
 export type { PaperRequester } from "./paperAttempt.ts";
@@ -59,6 +63,10 @@ type Need = NonNullable<PaperItem["needed"]>;
 type Publisher = NonNullable<PaperQueueContinueInput["publisher"]>;
 /** The projects with unfinished papers, in the server's state, so a restart finds them. */
 const UNFINISHED_FILE = ["papers", "unfinished.json"] as const;
+/** Which projects each agent run asked for papers in, so its papers can be found after a restart. */
+const RUNS_FILE = ["papers", "runs.json"] as const;
+const MOST_RUNS_KEPT = 200;
+const MOST_RUNS_PER_PAPER = 8;
 const BROWSER_RETRY_GAP = "1 minute";
 const MOST_BROWSER_FAILURES = 5;
 
@@ -67,8 +75,46 @@ const StoredRequester = Schema.Struct({
   threadId: Schema.optionalKey(ThreadId),
   projectId: Schema.optionalKey(ProjectId),
   scheduledTaskId: Schema.optionalKey(Schema.String),
+  runId: Schema.optionalKey(RunId),
+  selfJob: Schema.optionalKey(Schema.String),
   browser: Schema.Boolean,
 });
+/** One agent run that asked for a paper. */
+const RunRef = Schema.Struct({ threadId: ThreadId, runId: RunId });
+export type PaperRunRef = typeof RunRef.Type;
+const StagedPdf = Schema.Struct({
+  file: Schema.String,
+  sha256: Schema.String,
+  byteLength: Schema.Int,
+});
+type StagedPdf = typeof StagedPdf.Type;
+type Fingerprint = Pick<StagedPdf, "sha256" | "byteLength">;
+/** A PDF about to be published or already saved, whose filing may not have finished. */
+const Publishing = Schema.Struct({
+  path: Schema.String,
+  staged: Schema.optionalKey(StagedPdf),
+  route: Schema.Literals(["saved-before", "open-access", ...PaperRoute.literals]),
+  published: Schema.Boolean,
+  version: PaperVersion,
+  through: Schema.optionalKey(Schema.String),
+  paper: Schema.Struct({
+    landingUrl: Schema.String,
+    doi: Schema.optionalKey(Schema.String),
+    arxiv: Schema.optionalKey(Schema.String),
+    title: Schema.optionalKey(Schema.String),
+    firstAuthor: Schema.optionalKey(Schema.String),
+    year: Schema.optionalKey(Schema.Number),
+    pageRange: Schema.optionalKey(Schema.String),
+  }),
+});
+type Publishing = typeof Publishing.Type;
+/** What an attempt left unsettled when it stopped, so the next one never repeats it blindly. */
+const Recovery = Schema.Struct({
+  /** A sign-in may have started: the next try only looks whether it took. */
+  signInStarted: Schema.optionalKey(Schema.Boolean),
+  publishing: Schema.optionalKey(Publishing),
+});
+type Recovery = typeof Recovery.Type;
 /** A PDF the queue saved: which paper it is and which version, for the next request. */
 const SavedFile = Schema.Struct({
   doi: Schema.optionalKey(Schema.String),
@@ -87,6 +133,10 @@ const Stored = Schema.Struct({
   filers: Schema.optional(Schema.Record(Schema.String, StoredRequester)),
   /** Each PDF it saved, by its path in the project. */
   files: Schema.optional(Schema.Record(Schema.String, SavedFile)),
+  /** What an interrupted attempt left unsettled, by paper. */
+  recovery: Schema.optional(Schema.Record(Schema.String, Recovery)),
+  /** The agent runs that asked for each paper, kept once it is saved. */
+  runs: Schema.optional(Schema.Record(Schema.String, Schema.Array(RunRef))),
 });
 const decodeStored = Schema.decodeUnknownOption(Schema.fromJsonString(Stored));
 const encodeStored = Schema.encodeSync(Schema.fromJsonString(Stored));
@@ -107,6 +157,8 @@ interface Queue {
   /** Who added the Library request to a paper someone else asked for. */
   readonly filers: Map<string, PaperRequester>;
   readonly files: Map<string, SavedFile>;
+  readonly recovery: Map<string, Recovery>;
+  readonly runs: Map<string, ReadonlyArray<PaperRunRef>>;
   browserDown: boolean;
   readonly browserFailures: Map<string, number>;
   /** One write of queue.json at a time. */
@@ -114,34 +166,132 @@ interface Queue {
 }
 const queues = new Map<string, Queue>();
 
-const savePdf = Effect.fn("Papers.save")(
-  function* (root: string, paper: Paper, bytes: Uint8Array) {
+const INCOMING = [".scient", "papers", "incoming"] as const;
+const isAccountsError = Schema.is(AccountsError);
+const incomingName = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.pdf$/u;
+const pdfPath = /^papers\/[^/\\:]+\.pdf$/iu;
+const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+const fingerprint = (bytes: Uint8Array): Fingerprint => ({
+  sha256: sha256(bytes),
+  byteLength: bytes.byteLength,
+});
+
+// Do not follow a relocated staging or PDF directory into another project.
+const localDirectory = Effect.fn("Papers.queue.localDirectory")(
+  function* (root: string, parts: readonly string[], create = false) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const folder = path.join(root, "papers");
-    yield* fs.makeDirectory(folder, { recursive: true });
-    const name = paperFileName(paper);
-    for (let copy = 1; ; copy += 1) {
-      const file = copy === 1 ? name : name.replace(/\.pdf$/u, `-${copy}.pdf`);
-      const target = path.join(folder, file);
-      // Exclusive, so two saves of different papers can't take the same name.
-      const created = yield* fs.writeFile(target, bytes, { flag: "wx" }).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.reason._tag === "AlreadyExists",
-          () => Effect.succeed(false),
-        ),
-      );
-      if (created) return `papers/${file}`;
-      // The same paper again reuses its file.
-      if (Buffer.from(yield* fs.readFile(target)).equals(Buffer.from(bytes)))
-        return `papers/${file}`;
+    let dir = root;
+    for (const part of parts) {
+      dir = path.join(dir, part);
+      if (create) yield* fs.makeDirectory(dir, { recursive: true });
+      if ((yield* fs.lstat(dir)).type !== "Directory") return false;
     }
+    return true;
   },
-  Effect.mapError(
-    () => new AccountsError({ reason: "unavailable", message: "The PDF could not be saved." }),
+  Effect.orElseSucceed(() => false),
+);
+
+const savePdf = Effect.fn("Papers.save")(
+  function* (
+    root: string,
+    paper: Paper,
+    bytes: Uint8Array,
+    stage: StagedPdf,
+    preferred: string | undefined,
+    checkpoint: (relative: string) => Effect.Effect<void, AccountsError>,
+    active: () => boolean,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Written whole beside the project first, so a crash never leaves part of a PDF in papers/.
+    const incoming = path.join(root, ...INCOMING);
+    if (
+      !(yield* localDirectory(root, INCOMING, true)) ||
+      !(yield* localDirectory(root, ["papers"], true))
+    )
+      return yield* new AccountsError({
+        reason: "unavailable",
+        message: "The paper directory changed.",
+      });
+    const staged = path.join(incoming, stage.file);
+    if (!preferred) yield* fs.writeFile(staged, bytes, { flag: "wx", mode: 0o600 });
+    const name = paperFileName(paper);
+    return yield* Effect.gen(function* () {
+      for (let copy = preferred ? 0 : 1; ; copy += 1) {
+        const file = copy === 1 ? name : name.replace(/\.pdf$/u, `-${copy}.pdf`);
+        const relative = copy === 0 && preferred ? preferred : `papers/${file}`;
+        const target = path.join(root, relative);
+        if (Option.isSome(yield* fs.lstat(target).pipe(Effect.option))) {
+          if (Option.isSome(yield* localPdf(root, relative, stage))) return relative;
+          continue;
+        }
+        // The host receipt for this exact collision slot must precede either publication method.
+        yield* checkpoint(relative);
+        if (
+          !(yield* localDirectory(root, ["papers"])) ||
+          Option.isNone(yield* stagedPdf(root, stage)) ||
+          !active()
+        )
+          return yield* new AccountsError({
+            reason: "denied",
+            message: "The paper or request changed.",
+          });
+        // Exclusive, so two saves of different papers can't take the same name. A link can't
+        // be made on some drives; writing the name exclusively in place still keeps that rule.
+        const created = yield* fs.link(staged, target).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag !== "AlreadyExists",
+            (error) =>
+              Effect.gen(function* () {
+                if (!(yield* localDirectory(root, ["papers"])) || !active()) return yield* error;
+                yield* fs.writeFile(target, bytes, { flag: "wx", mode: 0o600 });
+              }),
+          ),
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.succeed(false),
+          ),
+        );
+        // A concurrent save can win the name while the checkpoint is being written.
+        if (created || Option.isSome(yield* localPdf(root, relative, stage))) return relative;
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          if (yield* localDirectory(root, INCOMING)) yield* fs.remove(staged).pipe(Effect.ignore);
+        }),
+      ),
+    );
+  },
+  Effect.mapError((error) =>
+    isAccountsError(error)
+      ? error
+      : new AccountsError({ reason: "unavailable", message: "The PDF could not be saved." }),
   ),
 );
+
+/** Copies a crash left half-written; a day old, so no save still under way loses its own. */
+const sweepIncoming = Effect.fn("Papers.queue.sweepIncoming")(function* (queue: Queue) {
+  const { root } = queue;
+  const held = new Set([...queue.recovery.values()].map((r) => r.publishing?.staged?.file));
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const incoming = path.join(root, ...INCOMING);
+  if (!(yield* localDirectory(root, INCOMING))) return;
+  const names = yield* fs.readDirectory(incoming).pipe(Effect.orElseSucceed(() => []));
+  const before = (yield* Clock.currentTimeMillis) - 24 * 60 * 60_000;
+  for (const name of names) {
+    if (!incomingName.test(name) || held.has(name)) continue;
+    const file = path.join(incoming, name);
+    const info = yield* fs.lstat(file).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") continue;
+    const changed = Option.flatMap(info, ({ mtime }) => mtime);
+    if (Option.isSome(changed) && changed.value.getTime() < before)
+      yield* fs.remove(file).pipe(Effect.ignore);
+  }
+});
 
 const unfinished = (queue: Queue) =>
   [...queue.items.values()].some((item) => item.state === "waiting" || item.state === "needs-you");
@@ -179,28 +329,51 @@ const noteUnfinished = Effect.fn("Papers.queue.noteUnfinished")(function* (queue
   yield* writeReplacing(file.value, encodeRoots([...roots]));
 }, unfinishedLock.withPermits(1));
 
-/** Written beside the old file and moved over it, so a crash leaves one or the other whole. */
-const writeReplacing = Effect.fn("Papers.queue.writeReplacing")(function* (
-  file: string,
-  text: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const temporary = `${file}.${NodeCrypto.randomUUID()}.tmp`;
-  yield* fs.writeFileString(temporary, text);
-  yield* fs
-    .rename(temporary, file)
-    .pipe(Effect.onError(() => fs.remove(temporary).pipe(Effect.ignore)));
-});
+const RunRoot = Schema.Struct({ ...RunRef.fields, root: Schema.String });
+const decodeRunRoots = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(RunRoot)));
+const encodeRunRoots = Schema.encodeSync(Schema.fromJsonString(Schema.Array(RunRoot)));
+const runsLock = Semaphore.makeUnsafe(1);
 
-/** The queue survives a restart in the project, next to its sources. */
-const store = Effect.fn("Papers.queue.store")(function* (queue: Queue) {
+/** The projects agent runs asked for papers in, newest last, read from the server's state. */
+const runRoots = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const file = path.join(queue.root, ...QUEUE_FILE);
+  const config = yield* Effect.serviceOption(ServerConfig);
+  if (Option.isNone(config)) return [];
+  const text = yield* fs
+    .readFileString(path.join(config.value.stateDir, ...RUNS_FILE))
+    .pipe(Effect.orElseSucceed(() => "[]"));
+  return Option.getOrElse(decodeRunRoots(text), () => []);
+});
+
+const noteRunRoot = Effect.fn("Papers.queue.noteRunRoot")(function* (
+  run: PaperRunRef,
+  root: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* Effect.serviceOption(ServerConfig);
+  if (Option.isNone(config)) return;
+  const known = yield* runRoots;
+  const same = (entry: typeof RunRoot.Type) =>
+    entry.threadId === run.threadId && entry.runId === run.runId && entry.root === root;
+  const last = known.at(-1);
+  if (last && same(last)) return;
+  const file = path.join(config.value.stateDir, ...RUNS_FILE);
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  yield* writeReplacing(
-    file,
-    encodeStored({
+  const kept = [...known.filter((entry) => !same(entry)), { ...run, root }];
+  yield* writeReplacing(file, encodeRunRoots(kept.slice(-MOST_RUNS_KEPT)));
+}, runsLock.withPermits(1));
+
+/** The queue survives a restart in the project, next to its sources. */
+const store = Effect.fn("Papers.queue.store")(
+  function* (queue: Queue) {
+    const path = yield* Path.Path;
+    const file = path.join(queue.root, ...QUEUE_FILE);
+    if (!(yield* localDirectory(queue.root, [".scient", "papers"], true)))
+      return yield* unreadable();
+    // Capture the current state only after acquiring the write permit.
+    const text = encodeStored({
       ...(queue.threadId === undefined ? {} : { threadId: queue.threadId }),
       items: [...queue.items.values()],
       requesters: Object.fromEntries(
@@ -208,22 +381,49 @@ const store = Effect.fn("Papers.queue.store")(function* (queue: Queue) {
       ),
       filers: Object.fromEntries([...queue.filers].filter(([itemId]) => queue.items.has(itemId))),
       files: Object.fromEntries(queue.files),
-    }),
-  ).pipe(queue.writes.withPermits(1));
-});
+      recovery: Object.fromEntries(
+        [...queue.recovery].filter(([itemId]) => queue.items.has(itemId)),
+      ),
+      runs: Object.fromEntries([...queue.runs].filter(([itemId]) => queue.items.has(itemId))),
+    });
+    yield* writeReplacing(file, text);
+    yield* recordQueue(queue.root, text);
+  },
+  (effect, queue) => effect.pipe(queue.writes.withPermits(1)),
+);
 
 const unreadable = () =>
   new AccountsError({ reason: "unavailable", message: "This project's paper list can't be read." });
 
+const queueText = Effect.fn("Papers.queue.text")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(yield* fs.realPath(root), ...QUEUE_FILE);
+  if ((yield* fs.realPath(file)) !== file || (yield* fs.lstat(file)).type !== "File")
+    return yield* unreadable();
+  return yield* fs.readFileString(file);
+});
+
+/** The stored queue as it is, touching nothing; none when absent or unreadable. */
+const peekStored = Effect.fn("Papers.queue.peek")(function* (root: string) {
+  const text = yield* queueText(root).pipe(Effect.option);
+  if (Option.isNone(text) || !(yield* recordedQueue(root, text.value)))
+    return Option.none<typeof Stored.Type>();
+  return decodeStored(text.value);
+});
+
 /** The stored queue, none when there is no file; a file that can't be read is never replaced. */
-const readStored = Effect.fn("Papers.queue.read")(function* (root: string) {
+const readStored = Effect.fn("Papers.queue.read")(function* (
+  root: string,
+  forWork?: EnvironmentId,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(root, ...QUEUE_FILE);
-  const text = yield* fs.readFileString(file).pipe(
+  const text = yield* queueText(root).pipe(
     Effect.asSome,
     Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
+      (error) => !isAccountsError(error) && error.reason._tag === "NotFound",
       () => Effect.succeed(Option.none<string>()),
     ),
     Effect.mapError(unreadable),
@@ -237,13 +437,39 @@ const readStored = Effect.fn("Papers.queue.read")(function* (root: string) {
       file,
     });
   }
+  if (forWork && Option.isSome(stored)) {
+    const data = stored.value;
+    const sameHost = [data.requesters, data.filers].every((map) =>
+      Object.values(map ?? {}).every((row) => row.environmentId === forWork),
+    );
+    if (!sameHost || !(yield* recordedQueue(root, text.value))) {
+      // Keep the visible list. Never reconstruct account authority or a Library write from
+      // project files alone, even when a sign-in or Activity opens the queue automatically.
+      const items = data.items.map((item): PaperItem => {
+        if (item.state === "saved") return item;
+        const { itemId, doi, url, title } = item;
+        return {
+          itemId,
+          doi,
+          url,
+          title,
+          state: "no-access",
+          message: "Request this paper again on this computer to continue.",
+        };
+      });
+      return Option.some<typeof Stored.Type>({ items });
+    }
+  }
   return stored;
 });
 
 const load = Effect.fn("Papers.queue.load")(function* (root: string, requester: PaperRequester) {
   const known = queues.get(root);
   if (known) return known;
-  const stored = Option.getOrUndefined(yield* readStored(root));
+  const stored = Option.getOrUndefined(yield* readStored(root, requester.environmentId));
+  // Two simultaneous first requests may have waited on the same I/O.
+  const existing = queues.get(root);
+  if (existing) return existing;
   const queue: Queue = {
     root,
     threadId: stored?.threadId,
@@ -256,11 +482,14 @@ const load = Effect.fn("Papers.queue.load")(function* (root: string, requester: 
     requesters: new Map(Object.entries(stored?.requesters ?? {})),
     filers: new Map(Object.entries(stored?.filers ?? {})),
     files: new Map(Object.entries(stored?.files ?? {})),
+    recovery: new Map(Object.entries(stored?.recovery ?? {})),
+    runs: new Map(Object.entries(stored?.runs ?? {})),
     browserDown: false,
     browserFailures: new Map(),
     writes: Semaphore.makeUnsafe(1),
   };
   queues.set(root, queue);
+  yield* sweepIncoming(queue);
   return queue;
 });
 
@@ -352,6 +581,8 @@ const attach = Effect.fn("Papers.attach")(function* (
   relative: string,
   retrieval: ScientSourceAttachmentRetrieval | undefined,
   requester: PaperRequester,
+  expectedPdf: Fingerprint,
+  beforeWrite: () => void,
 ) {
   const path = yield* Path.Path;
   // A request to file a paper was allowed to change the Library when it was made.
@@ -365,18 +596,27 @@ const attach = Effect.fn("Papers.attach")(function* (
     ),
   );
   return yield* Effect.tryPromise({
-    try: async () =>
-      attachSourcePdf({
+    try: async () => {
+      const sourceId = library
+        ? ((await resolveLibrarySourceId(library, source.sourceId)) ?? source.sourceId)
+        : source.sourceId;
+      beforeWrite();
+      const attached = await attachSourcePdf({
         root: library?.store ?? root,
-        sourceId: library
-          ? ((await resolveLibrarySourceId(library, source.sourceId)) ?? source.sourceId)
-          : source.sourceId,
+        sourceId,
+        expectedPdf,
         expectedRevision: source.expectedRevision,
         pdfPath: path.join(root, relative),
         fileName: path.basename(relative),
         actor: actorOf(requester),
         ...(retrieval ? { retrieval } : {}),
-      }),
+      });
+      // A restart can come after this PDF went on the source and before the queue said so.
+      return attached.outcome === "stale" &&
+        attached.record.attachments.some((attachment) => attachment.sha256 === expectedPdf.sha256)
+        ? { ...attached, outcome: "unchanged" as const }
+        : attached;
+    },
     catch: () =>
       new AccountsError({
         reason: "unavailable",
@@ -391,6 +631,8 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
   relative: string,
   retrieval: ScientSourceAttachmentRetrieval | undefined,
   requester: PaperRequester,
+  expectedPdf: Fingerprint,
+  beforeWrite: () => void,
   libraryId?: string,
 ) {
   const resolveIdentifier = yield* keyedIdentifierLookup();
@@ -409,11 +651,14 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
       const target = libraryId
         ? (await scientProjectRootFor(nestedStorage(root, libraryId))).root
         : root;
+      beforeWrite();
       const added = await addPaperToLibrary(
         {
           root,
           ...(library ? { store: library.store } : {}),
           pdfRelativePath: relative,
+          expectedPdf,
+          beforeWrite,
           ...(paper.doi ? { doi: paper.doi } : {}),
           ...(paper.arxiv ? { arxiv: paper.arxiv } : {}),
           actor: actorOf(requester),
@@ -431,6 +676,7 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
       // the Library either way, so a pin that fails does not undo the add.
       if (library && added.outcome !== "not-added") {
         try {
+          beforeWrite();
           const result = await pinScientLibrarySource({
             projectRoot: target,
             library: library.library,
@@ -446,6 +692,7 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
           };
         }
         try {
+          beforeWrite();
           await syncProjectBibliography({ ...library, root: target }, actorOf(requester));
         } catch {
           return {
@@ -460,27 +707,72 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
   }).pipe(Effect.catch(Effect.succeed));
 });
 
-const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+const readLocal = Effect.fn("Papers.queue.readLocal")(
+  function* (root: string, relative: string, expected?: Fingerprint) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(yield* fs.realPath(root), relative);
+    if ((yield* fs.realPath(file)) !== file) return Option.none<Uint8Array>();
+    const info = yield* fs.lstat(file);
+    if (info.type !== "File" || (expected && Number(info.size) !== expected.byteLength))
+      return Option.none<Uint8Array>();
+    const bytes = yield* fs.readFile(file);
+    if (expected && (bytes.byteLength !== expected.byteLength || sha256(bytes) !== expected.sha256))
+      return Option.none<Uint8Array>();
+    return Option.some(bytes);
+  },
+  Effect.orElseSucceed(() => Option.none<Uint8Array>()),
+);
+
+const localPdf = (root: string, relative: string, expected?: Fingerprint) =>
+  pdfPath.test(relative) ? readLocal(root, relative, expected) : Effect.succeedNone;
+const stagedPdf = (root: string, stage: StagedPdf) =>
+  incomingName.test(stage.file)
+    ? readLocal(root, [...INCOMING, stage.file].join("/"), stage)
+    : Effect.succeedNone;
 
 /** Whether a file the queue saved is still the bytes it saved. */
 const intact = Effect.fn("Papers.queue.intact")(function* (queue: Queue, relative: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const recorded = queue.files.get(relative);
-  const bytes = yield* fs.readFile(path.join(queue.root, relative)).pipe(Effect.option);
+  const bytes = yield* localPdf(queue.root, relative);
   return recorded !== undefined && Option.isSome(bytes) && sha256(bytes.value) === recorded.sha256;
 });
 
+/** A crash may leave the destination, the staged bytes, or both. Prefer the published copy. */
+const recoverPdf = Effect.fn("Papers.queue.recoverPdf")(function* (
+  queue: Queue,
+  publishing: Publishing,
+) {
+  const { path, staged } = publishing;
+  if (!pdfPath.test(path)) return;
+  if (!staged) return (yield* intact(queue, path)) ? { path } : undefined;
+  if (Option.isSome(yield* localPdf(queue.root, path, staged))) {
+    // A link may have succeeded just before the crash, leaving its staging name behind.
+    if (Option.isSome(yield* stagedPdf(queue.root, staged))) {
+      const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Path.Path;
+      yield* fs.remove(paths.join(queue.root, ...INCOMING, staged.file)).pipe(Effect.ignore);
+    }
+    return { path };
+  }
+  const bytes = yield* stagedPdf(queue.root, staged);
+  return Option.isSome(bytes) ? { bytes: bytes.value } : undefined;
+});
+
 /** The copy of this paper the queue saved before, or one already in papers/ that names it. */
-const savedBefore = Effect.fn("Papers.queue.savedBefore")(function* (queue: Queue, paper: Paper) {
+const savedBefore = Effect.fn("Papers.queue.savedBefore")(function* (
+  queue: Queue,
+  paper: Paper,
+  replaced?: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const present = (relative: string) =>
     fs.exists(path.join(queue.root, relative)).pipe(Effect.orElseSucceed(() => false));
-  const bytesOf = (relative: string) =>
-    fs.readFile(path.join(queue.root, relative)).pipe(Effect.option);
+  const bytesOf = (relative: string) => localPdf(queue.root, relative);
   const doi = paper.doi?.toLowerCase();
   for (const [relative, file] of queue.files) {
+    if (relative === replaced) continue;
     const same =
       (doi !== undefined && file.doi?.toLowerCase() === doi) ||
       (doi === undefined && file.url !== undefined && file.url === paper.landingUrl);
@@ -490,13 +782,24 @@ const savedBefore = Effect.fn("Papers.queue.savedBefore")(function* (queue: Queu
   }
   // A file the queue didn't record is this paper only if its own text names it.
   const relative = `papers/${paperFileName(paper)}`;
-  if (queue.files.has(relative) || !(yield* present(relative))) return undefined;
+  if (relative === replaced || queue.files.has(relative) || !(yield* present(relative)))
+    return undefined;
   const bytes = yield* bytesOf(relative);
   if (Option.isNone(bytes)) return undefined;
   const facts = yield* readPdfFacts(bytes.value);
   return facts && pdfNamesPaper(paper, facts)
     ? { path: relative, version: "unknown" as const }
     : undefined;
+});
+
+const activeFor = Effect.fn("Papers.queue.activeFor")(function* (requester: PaperRequester) {
+  const { threadId, runId, selfJob } = requester;
+  if (!selfJob) return () => true;
+  const registry = (yield* (yield* AccountsService).signInAttempts).privateSignIns;
+  return () =>
+    threadId !== undefined &&
+    runId !== undefined &&
+    registry.job({ threadId, runId, selfJob }) !== undefined;
 });
 
 const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: PaperItem) {
@@ -510,17 +813,73 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     environmentId: queue.requester.environmentId,
     browser: false,
   };
-  const fetched = yield* fetchOnePaper(item, requester, (paper) =>
-    savedBefore(queue, paper).pipe(
-      Effect.orElseSucceed(() => undefined),
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
+  // On restart the listener may still be verifying the connected account.
+  const active = yield* activeFor(requester);
+  const left = queue.recovery.get(item.itemId);
+  const recovered =
+    left?.publishing && active() ? yield* recoverPdf(queue, left.publishing) : undefined;
+  const publishing = recovered && left?.publishing;
+  const checkpoint = store(queue).pipe(
+    Effect.andThen(noteUnfinished(queue)),
+    Effect.mapError(
+      () =>
+        new AccountsError({
+          reason: "unavailable",
+          message:
+            "Scient couldn't save this paper's progress. No new sign-in or filing was started.",
+        }),
     ),
-  ).pipe(
-    Effect.catch((error) =>
-      Effect.succeed({ state: "no-access" as const, message: error.message, broken: true }),
-    ),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
   );
+  const fetched: PaperOutcome | { state: "no-access"; message: string; broken: true } = !active()
+    ? {
+        state: "no-access",
+        message: "The original WhatsApp request is unavailable. Ask for this paper again.",
+        broken: true,
+      }
+    : publishing
+      ? {
+          state: "saved",
+          paper: { ...publishing.paper, openAccess: [] },
+          ...recovered,
+          route: publishing.route,
+          published: publishing.published,
+          version: publishing.version,
+          ...(publishing.through ? { through: publishing.through } : {}),
+        }
+      : yield* fetchOnePaper(
+          item,
+          requester,
+          (paper) =>
+            savedBefore(queue, paper, left?.publishing?.path).pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
+            ),
+          {
+            // Whether that sign-in went through is unknown: this try looks, and asks if it didn't.
+            passive: left?.signInStarted === true,
+            onSignIn: Effect.suspend(() => {
+              if (!active())
+                return Effect.fail(
+                  new AccountsError({
+                    reason: "denied",
+                    message: "The WhatsApp request has ended.",
+                  }),
+                );
+              queue.recovery.set(item.itemId, {
+                ...queue.recovery.get(item.itemId),
+                signInStarted: true,
+              });
+              return checkpoint;
+            }),
+          },
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.succeed({ state: "no-access" as const, message: error.message, broken: true }),
+          ),
+        );
   // The browser going away says nothing about the paper, so it waits for the browser instead.
   queue.signals.delete(item.itemId);
   const failures = (queue.browserFailures.get(item.itemId) ?? 0) + 1;
@@ -532,6 +891,11 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
   // Another request may have asked meanwhile to file this paper.
   const { itemId, doi, url, source, library, libraryId } = queue.items.get(item.itemId) ?? item;
   const filer = queue.filers.get(itemId) ?? requester;
+  const filerActive = filer === requester ? active : yield* activeFor(filer);
+  const mayFile = () => active() && filerActive();
+  const beforeWrite = () => {
+    if (!mayFile()) throw new Error("The filing request ended.");
+  };
   const base = {
     itemId,
     ...(doi ? { doi } : {}),
@@ -552,23 +916,97 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
             needed: fetched.needed,
           } as const)
         : ({ ...known, state: fetched.state, message: fetched.message } as const);
-    const saved = fetched.path ?? (yield* savePdf(queue.root, fetched.paper, fetched.bytes!));
+    if (!active())
+      return yield* new AccountsError({
+        reason: "denied",
+        message: "The WhatsApp request has ended.",
+      });
     const { version } = fetched;
-    const savedBytes = fetched.bytes ?? (yield* fs.readFile(path.join(queue.root, saved)));
+    const stage =
+      publishing?.staged ??
+      (fetched.bytes
+        ? { file: `${NodeCrypto.randomUUID()}.pdf`, ...fingerprint(fetched.bytes) }
+        : undefined);
+    const remember = (relative: string, staged?: StagedPdf) => {
+      const { doi, arxiv, title, firstAuthor, year, pageRange, landingUrl } = fetched.paper;
+      queue.recovery.set(itemId, {
+        ...queue.recovery.get(itemId),
+        publishing: {
+          path: relative,
+          ...(staged ? { staged } : {}),
+          route: fetched.route,
+          published: fetched.published,
+          version,
+          ...(fetched.through ? { through: fetched.through } : {}),
+          paper: {
+            landingUrl,
+            ...(doi ? { doi } : {}),
+            ...(arxiv ? { arxiv } : {}),
+            ...(title ? { title } : {}),
+            ...(firstAuthor ? { firstAuthor } : {}),
+            ...(year ? { year } : {}),
+            ...(pageRange ? { pageRange } : {}),
+          },
+        },
+      });
+      return checkpoint;
+    };
+    const saved =
+      fetched.path ??
+      (yield* savePdf(
+        queue.root,
+        fetched.paper,
+        fetched.bytes!,
+        stage!,
+        publishing?.path,
+        (relative) => remember(relative, stage),
+        active,
+      ));
+    const bytes = yield* localPdf(queue.root, saved, stage);
+    if (Option.isNone(bytes))
+      return yield* new AccountsError({ reason: "unavailable", message: "The saved PDF changed." });
+    const expectedPdf = stage
+      ? { sha256: stage.sha256, byteLength: stage.byteLength }
+      : fingerprint(bytes.value);
+    const previous = queue.files.get(saved);
+    if (!stage && previous && previous.sha256 !== expectedPdf.sha256)
+      return yield* new AccountsError({ reason: "unavailable", message: "The saved PDF changed." });
     queue.files.set(saved, {
       ...(fetched.paper.doi ? { doi: fetched.paper.doi } : {}),
       url: fetched.paper.landingUrl,
       version,
-      sha256: sha256(savedBytes),
+      sha256: expectedPdf.sha256,
     });
+    // Stored before filing, so a restart files this copy rather than fetching the paper again.
+    if (stage || (!publishing && (source || library))) yield* remember(saved);
+    if (!active())
+      return yield* new AccountsError({
+        reason: "denied",
+        message: "The WhatsApp request has ended.",
+      });
     const retrieval =
       fetched.route === "saved-before" ? undefined : { route: fetched.route, version };
-    const attached = source
-      ? yield* attach(queue.root, source, saved, retrieval, filer)
-      : undefined;
+    const attached =
+      source && mayFile()
+        ? yield* attach(queue.root, source, saved, retrieval, filer, expectedPdf, beforeWrite).pipe(
+            Effect.catchIf(
+              () => !mayFile(),
+              () => Effect.undefined,
+            ),
+          )
+        : undefined;
     const added =
-      !source && library
-        ? yield* intoLibrary(queue.root, fetched.paper, saved, retrieval, filer, libraryId)
+      !source && library && mayFile()
+        ? yield* intoLibrary(
+            queue.root,
+            fetched.paper,
+            saved,
+            retrieval,
+            filer,
+            expectedPdf,
+            beforeWrite,
+            libraryId,
+          )
         : undefined;
     const sourceId =
       attached && attached.outcome !== "stale"
@@ -577,13 +1015,15 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
           ? added.sourceId
           : undefined;
     const message =
-      attached?.outcome === "stale"
-        ? `This source changed meanwhile; attach ${saved} from there.`
-        : added?.outcome === "not-added"
-          ? `The PDF is in ${saved}, but it is not in the Library. ${added.message}`
-          : added && "filingWarning" in added && typeof added.filingWarning === "string"
-            ? added.filingWarning
-            : undefined;
+      (source || library) && !sourceId && !mayFile()
+        ? `The PDF is in ${saved}. The WhatsApp filing request ended. Ask again to file it.`
+        : attached?.outcome === "stale"
+          ? `This source changed meanwhile; attach ${saved} from there.`
+          : added?.outcome === "not-added"
+            ? `The PDF is in ${saved}, but it is not in the Library. ${added.message}`
+            : added && "filingWarning" in added && typeof added.filingWarning === "string"
+              ? added.filingWarning
+              : undefined;
     return {
       ...known,
       state: "saved",
@@ -600,6 +1040,8 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
       Effect.succeed({ ...known, state: "no-access", message: error.message } as const),
     ),
   );
+  // This attempt settled what the last one left open; a saved copy stays in `files` for a retry.
+  queue.recovery.delete(itemId);
   // A request to file it that came while it was being filed runs it again, from the saved copy.
   const latest = queue.items.get(itemId);
   const refiled =
@@ -706,6 +1148,8 @@ export const requestPapers = Effect.fn("Papers.queue.request")(function* (
     queue.items.clear();
     queue.requesters.clear();
     queue.filers.clear();
+    queue.recovery.clear();
+    queue.runs.clear();
   }
   // A saved paper whose file was replaced or removed since is fetched again.
   const gone = new Set<string>();
@@ -748,25 +1192,44 @@ export const requestPapers = Effect.fn("Papers.queue.request")(function* (
         requester.threadId === undefined &&
         existing.state !== "saved" &&
         before?.threadId !== undefined;
+      // A self-chat filing that joins another request does not take over its download.
+      const takesOver =
+        retries &&
+        !claims &&
+        (!before || (before.threadId !== undefined && !(joins && requester.selfJob)));
+      // Repeating the same filing explicitly supplies new authority, including
+      // the source revision. Asking only for the download never transfers it.
+      const renewsFiling =
+        (claims || retries) &&
+        (queue.filers.get(existing.itemId) ?? before)?.selfJob !== undefined &&
+        (existing.source
+          ? asked.source?.sourceId === existing.source.sourceId
+          : existing.library && asked.library);
+      if (renewsFiling) queue.filers.set(existing.itemId, requester);
+      else if (
+        (claims || takesOver) &&
+        before?.selfJob &&
+        (existing.source || existing.library) &&
+        !queue.filers.has(existing.itemId)
+      )
+        queue.filers.set(existing.itemId, before);
       if (claims) {
         queue.requesters.set(existing.itemId, requester);
         queue.signals.get(existing.itemId)?.add("claimed");
       }
-      if (!joins && !retries) return existing;
+      if (!joins && !retries && !renewsFiling) return existing;
       const { needed: _, message: __, ...unanswered } = existing;
       const joined: PaperItem = {
         ...(retries ? { ...unanswered, state: "waiting" as const } : existing),
         ...(existing.needed?.kind === "terms" ? { needed: existing.needed } : {}),
-        ...(addsSource ? { source: addsSource } : {}),
+        ...(addsSource || (renewsFiling && asked.source) ? { source: asked.source } : {}),
         ...(addsLibrary ? { library: true } : {}),
       };
       queue.items.set(existing.itemId, joined);
       // A named source outranks the Library, so a redundant Library request keeps its filer.
       if (joins && (addsSource || existing.source === undefined))
         queue.filers.set(existing.itemId, requester);
-      // It runs as whoever asked last; the user's own request stays theirs.
-      if (retries && !claims && (before === undefined || before.threadId !== undefined))
-        queue.requesters.set(existing.itemId, requester);
+      if (takesOver) queue.requesters.set(existing.itemId, requester);
       return joined;
     }
     const item: PaperItem = { ...asked, itemId: NodeCrypto.randomUUID(), state: "waiting" };
@@ -774,6 +1237,20 @@ export const requestPapers = Effect.fn("Papers.queue.request")(function* (
     queue.requesters.set(item.itemId, requester);
     return item;
   });
+  const { threadId, runId } = requester;
+  if (threadId !== undefined && runId !== undefined) {
+    for (const { itemId } of items) {
+      const runs = queue.runs.get(itemId) ?? [];
+      if (!runs.some((run) => run.threadId === threadId && run.runId === runId))
+        queue.runs.set(itemId, [...runs, { threadId, runId }].slice(-MOST_RUNS_PER_PAPER));
+    }
+    if (items.length > 0)
+      yield* noteRunRoot({ threadId, runId }, root).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Where a run's papers are could not be noted.", { cause }),
+        ),
+      );
+  }
   yield* announce(queue);
   yield* ensureRunning(queue);
   return items;
@@ -800,7 +1277,12 @@ const release = Effect.fn("Papers.queue.release")(function* (
     });
     changed = true;
   }
-  if (!changed) return;
+  if (!changed) {
+    // Papers a restart stopped mid-attempt go on too, each still as whoever asked for it.
+    if (!queue.running && [...queue.items.values()].some((item) => item.state === "waiting"))
+      yield* ensureRunning(queue);
+    return;
+  }
   yield* announce(queue);
   yield* ensureRunning(queue);
 });
@@ -982,12 +1464,42 @@ export const waitingPaperRoots = Effect.fn("Papers.queue.waitingRoots")(function
   return [...loaded, ...stored];
 });
 
-/** After a restart, what every project's papers wait for shows again; they go on when opened. */
+/**
+ * After a restart, what every project's papers wait for shows again, and papers a restart stopped
+ * mid-attempt go on, each as whoever asked for it. `requester` names only the environment.
+ */
 export const showUnfinishedPapers = Effect.fn("Papers.queue.showUnfinished")(function* (
   requester: PaperRequester,
 ) {
   for (const root of yield* unfinishedRoots)
-    yield* load(root, requester).pipe(Effect.flatMap(announce), Effect.ignore);
+    yield* load(root, requester).pipe(
+      Effect.tap(announce),
+      Effect.flatMap(ensureRunning),
+      Effect.ignore,
+    );
+});
+
+/**
+ * Every paper this agent run asked for, as stored, in any project: read only, so asking never
+ * loads, resumes or rewrites a queue. A paper matches only the exact thread and run.
+ */
+export const papersForRun = Effect.fn("Papers.queue.forRun")(function* (run: PaperRunRef) {
+  const isRun = (ref: PaperRunRef) => ref.threadId === run.threadId && ref.runId === run.runId;
+  const roots = new Set((yield* runRoots).filter(isRun).map(({ root }) => root));
+  for (const [root, queue] of queues)
+    for (const runs of queue.runs.values()) if (runs.some(isRun)) roots.add(root);
+  const papers: Array<PaperItem> = [];
+  for (const root of roots) {
+    const known = queues.get(root);
+    const stored = known ? undefined : Option.getOrUndefined(yield* peekStored(root));
+    const items = known ? known.items : new Map(stored?.items.map((item) => [item.itemId, item]));
+    const runs = known ? known.runs : new Map(Object.entries(stored?.runs ?? {}));
+    for (const [itemId, asked] of runs) {
+      const item = items.get(itemId);
+      if (item && asked.some(isRun)) papers.push(item);
+    }
+  }
+  return papers;
 });
 
 export const paperQueueRunning = (root: string) => queues.get(root)?.running === true;

@@ -436,6 +436,8 @@ export async function addAgentSource(
     readonly actor?: ScientSourceActor;
     readonly intake?: ScientSourceOrigin["intake"];
     readonly pdfRetrieval?: ScientSourceAttachmentRetrieval;
+    /** Recheck a pending paper request after metadata lookup and before import. */
+    readonly beforeWrite?: () => void;
   },
   observer?: SourceImportObserver,
 ): Promise<AgentSourceAddResult> {
@@ -520,11 +522,13 @@ export async function addAgentSource(
       const resolved = record
         ? applyResolvedSourceMetadata(input.candidate, record)
         : input.candidate;
+      input.beforeWrite?.();
       const candidate = input.enrich ? await enrichScientSourceCandidate(resolved) : resolved;
       const candidateWithPdfName =
         input.pdfPath && input.pdfFileName
           ? { ...candidate, pdfFileName: input.pdfFileName }
           : candidate;
+      input.beforeWrite?.();
       const imported = await importScientSource({
         root: input.root,
         operationId: `agent_${NodeCrypto.randomUUID()}`,

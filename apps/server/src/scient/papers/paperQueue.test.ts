@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Digests of synthetic saved PDFs.
+import * as NodeCrypto from "node:crypto";
 import { nestedStorage } from "@scientfactory/scient-sources/project-files";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +12,7 @@ import {
   AccountId,
   EnvironmentId,
   PreviewTabId,
+  RunId,
   ThreadId,
   type PaperQueueSummary,
 } from "@t3tools/contracts";
@@ -29,11 +32,16 @@ import type * as PaperAttempt from "./paperAttempt.ts";
 import {
   continuePapers,
   listPapers,
+  paperQueueRunning,
   requestPapers,
   resumePapers,
+  showUnfinishedPapers,
   waitingPaperRoots,
   type PaperRequester,
 } from "./paperQueue.ts";
+import { recordQueue, recordedQueue } from "./paperCheckpoint.ts";
+import { paperJobStatus, waitForPaperJob } from "./paperJobStatus.ts";
+import { attachSourcePdf } from "../sources/ScientSourcesCoordinator.ts";
 import { initializeScientProject } from "@scientfactory/project-init";
 import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
 import { importScientSource, listScientSourceRecords } from "@scientfactory/scient-sources/store";
@@ -56,6 +64,8 @@ import { ScientSourcesBackend } from "../sources/SourcesBackend.ts";
 
 const fetched = vi.hoisted(() => ({
   calls: [] as Array<{ doi: string | undefined; requester: PaperRequester }>,
+  /** Whether each attempt was told only to look, never to start a sign-in. */
+  passive: [] as Array<boolean>,
   /** A paper whose DOI ends in "later" needs the person until this is set. */
   released: false,
   /** A paper whose DOI ends in "slow" says it started, then waits for this. */
@@ -68,9 +78,10 @@ const fetched = vi.hoisted(() => ({
 vi.mock("./paperAttempt.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof PaperAttempt>();
   const { gen, promise } = await import("effect/Effect");
-  const fetchOnePaper: typeof actual.fetchOnePaper = (asked, requester, savedBefore) =>
+  const fetchOnePaper: typeof actual.fetchOnePaper = (asked, requester, savedBefore, options) =>
     gen(function* () {
       fetched.calls.push({ doi: asked.doi, requester });
+      fetched.passive.push(options?.passive === true);
       const paper = { landingUrl: `https://doi.org/${asked.doi}`, openAccess: [] };
       const before = yield* savedBefore({
         ...paper,
@@ -96,11 +107,25 @@ vi.mock("./paperAttempt.ts", async (importOriginal) => {
           published: false,
           version: "preprint" as const,
         };
-      if (asked.doi?.endsWith("slow")) {
+      // A paper whose DOI ends in "signs-in" starts a sign-in, then waits like a slow one.
+      if (asked.doi?.endsWith("signs-in") && !options?.passive) yield* options!.onSignIn!;
+      // Exercise the pre-submit checkpoint without ever creating a network request.
+      if (asked.doi?.endsWith("no-checkpoint") && !options?.passive) {
+        const intent = yield* Effect.isSuccess(options!.onSignIn!);
+        if (intent) fetched.started();
+        return {
+          state: "no-access" as const,
+          message: intent ? "Would have submitted" : "Stopped before submission",
+        };
+      }
+      if (asked.doi?.endsWith("slow") || asked.doi?.endsWith("signs-in")) {
         fetched.started();
         yield* promise(() => fetched.slow);
       }
-      return asked.doi?.endsWith("needs-you") || asked.doi?.endsWith("slow") || later
+      return asked.doi?.endsWith("needs-you") ||
+        asked.doi?.endsWith("slow") ||
+        asked.doi?.endsWith("signs-in") ||
+        later
         ? {
             state: "needs-you" as const,
             paper,
@@ -142,6 +167,7 @@ const restarted = (stored: unknown) =>
     const file = yield* queueFile(root);
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     yield* fs.writeFileString(file, JSON.stringify(stored));
+    yield* recordQueue(root, JSON.stringify(stored));
     return root;
   });
 
@@ -213,6 +239,16 @@ const withServices = <A, E>(
                 Effect.flatMap((done) => (done ? Effect.void : settled(root))),
               )
             : settled(root),
+        ),
+        // A previous summary can arrive after both jobs have changed their in-memory
+        // state. The last worker still owns the receipt directory until its writes finish.
+        Effect.andThen(() =>
+          Effect.promise(() =>
+            vi.waitFor(() => expect(paperQueueRunning(root)).toBe(false), {
+              interval: 10,
+              timeout: 5000,
+            }),
+          ),
         ),
       );
     return yield* test(settled).pipe(
@@ -800,5 +836,593 @@ it.effect("retains the saved record and reports a failed sublibrary pin", () =>
         },
       ]);
     }).pipe(Effect.provideService(SourceIdentifierLookup, foundInRegistry)),
+  ),
+);
+
+/** An agent's request from one run, the identity a WhatsApp continuation is matched by. */
+const runOf = (name: string) => ({
+  threadId: ThreadId.make("thread-fixture"),
+  runId: RunId.make(`run-${name}`),
+});
+const asRun = (name: string): PaperRequester => ({ ...agent, ...runOf(name) });
+
+it.effect.each(["published", "both", "fallback", "staged", "replaced", "damaged"] as const)(
+  "recovers the exact collision destination after an interruption (%s)",
+  (when) =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const original = "papers/A-preprint.pdf";
+        const second = "papers/A-preprint-2.pdf";
+        yield* fs.makeDirectory(path.join(root, "papers"));
+        yield* fs.writeFileString(path.join(root, original), "existing");
+        const file = yield* queueFile(root);
+        let snapshot = "";
+        let recorded = false;
+        let stage = "";
+        // Capture the last durable state at the link or its exclusive-write fallback.
+        const [item] = yield* requestPapers(root, [{ doi: "10.1/preprint" }], agent).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            link: (from, to) =>
+              fs.link(when === "fallback" ? `${from}.missing` : from, to).pipe(
+                Effect.onExit(() =>
+                  Effect.gen(function* () {
+                    stage = path.basename(from);
+                    snapshot = yield* fs.readFileString(file);
+                    recorded = yield* recordedQueue(root, snapshot);
+                  }).pipe(Effect.orDie),
+                ),
+              ),
+          }),
+        );
+        yield* settled(root);
+        expect(recorded).toBe(true);
+        const bytes = yield* fs.readFile(path.join(root, second));
+        const crashed = JSON.parse(snapshot);
+        expect(crashed.recovery[item!.itemId]?.publishing).toMatchObject({
+          path: second,
+          staged: {
+            file: stage,
+            byteLength: bytes.byteLength,
+            sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          },
+        });
+        const fresh = yield* restarted(crashed);
+        yield* fs.makeDirectory(path.join(fresh, "papers"));
+        yield* fs.writeFileString(path.join(fresh, original), "existing");
+        const changed = Buffer.from(bytes);
+        changed[changed.length - 1] = 42;
+        const published = when === "published" || when === "fallback" || when === "both";
+        if (when !== "staged")
+          yield* fs.writeFile(path.join(fresh, second), published ? bytes : changed);
+        const incoming = path.join(fresh, ".scient", "papers", "incoming");
+        if (when === "both") {
+          yield* fs.makeDirectory(incoming);
+          yield* fs.link(path.join(fresh, second), path.join(incoming, stage));
+        } else if (!published) {
+          yield* fs.makeDirectory(incoming);
+          yield* fs.writeFile(path.join(incoming, stage), when === "damaged" ? changed : bytes);
+          // Sweeping old scratch files must spare the copy an interrupted save still needs.
+          yield* fs.utimes(path.join(incoming, stage), 0, 0);
+          yield* TestClock.adjust("2 days");
+        }
+        fetched.calls.length = 0;
+        yield* resumePapers(fresh, user);
+        yield* settled(fresh);
+        const replaced = when === "replaced" || when === "damaged";
+        const expected = replaced ? "papers/A-preprint-3.pdf" : second;
+        expect(fetched.calls).toHaveLength(when === "damaged" ? 1 : 0);
+        expect(yield* listPapers(fresh)).toMatchObject([
+          { state: "saved", path: expected, route: "open-access", version: "preprint" },
+        ]);
+        expect(yield* fs.readFile(path.join(fresh, expected))).toEqual(bytes);
+        expect(yield* fs.readFileString(path.join(fresh, original))).toBe("existing");
+        if (replaced) expect(yield* fs.readFile(path.join(fresh, second))).toEqual(changed);
+        expect(yield* fs.readDirectory(path.join(fresh, "papers"))).toHaveLength(replaced ? 3 : 2);
+        if (when === "both") expect(yield* fs.readDirectory(incoming)).toEqual([]);
+        expect((yield* readQueue(fresh)).recovery).toEqual({});
+      }),
+    ),
+);
+
+it.effect.each(["papers", ".scient/papers/incoming"] as const)(
+  "never publishes a PDF through a redirected %s directory",
+  (folder) =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const outside = yield* fs.makeTempDirectoryScoped();
+        const dir = path.join(root, folder);
+        yield* fs.makeDirectory(path.dirname(dir), { recursive: true });
+        yield* fs.symlink(outside, dir);
+        yield* requestPapers(root, [{ doi: "10.1/preprint" }], agent);
+        yield* settled(root);
+        expect(yield* listPapers(root)).toMatchObject([{ state: "no-access" }]);
+        expect(yield* fs.readDirectory(outside)).toEqual([]);
+      }),
+    ),
+);
+
+it.effect.each(["user", "agent", "download-only", "library"] as const)(
+  "keeps a stopped filing separate unless a new request names it (%s)",
+  (when) =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const registry = (yield* (yield* AccountsService).signInAttempts).privateSignIns;
+        const job = { ...runOf("filer"), storeId: "store", self: "synthetic-owner" };
+        registry.jobs([job]);
+        const filer = { ...asRun("filer"), selfJob: registry.jobTag(job)! };
+        const doi = "10.1/retry-later";
+        const source = when === "library" ? undefined : yield* sourceFor(root, doi);
+        if (!source) yield* Effect.promise(() => initializeScientProject({ root }));
+        const ask = source ? { doi, source } : { doi, library: true };
+        fetched.released = false;
+        yield* requestPapers(root, [ask], filer);
+        yield* settled(root);
+        expect(yield* listPapers(root)).toMatchObject([{ state: "needs-you" }]);
+        registry.jobs([]);
+        fetched.released = true;
+        yield* requestPapers(
+          root,
+          [when === "download-only" ? { doi } : ask],
+          when === "agent" ? otherAgent : user,
+        );
+        yield* settled(root);
+        const [saved] = yield* listPapers(root);
+        expect(saved?.state).toBe("saved");
+        const records = yield* Effect.promise(() => listScientSourceRecords(root));
+        if (when === "download-only") {
+          expect(saved?.message).toContain("filing request");
+          expect(records[0]?.attachments).toHaveLength(0);
+        } else {
+          expect(saved?.sourceId).toBeDefined();
+          expect(records).toMatchObject([
+            {
+              ...(source
+                ? { updatedBy: when === "agent" ? "agent" : "user" }
+                : { origin: { actor: "user", intake: "paper" } }),
+              attachments: [{}],
+            },
+          ]);
+        }
+      }).pipe(Effect.provideService(SourceIdentifierLookup, foundInRegistry)),
+    ),
+);
+
+it.effect("reuses unindexed, byte-identical PDFs at a colliding filename", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const papers = path.join(root, "papers");
+      yield* fs.makeDirectory(papers);
+      yield* fs.writeFileString(path.join(papers, "A-preprint.pdf"), "%PDF-1.7\notherdoc\n");
+      yield* fs.writeFileString(path.join(papers, "A-preprint-2.pdf"), "%PDF-1.7\npreprint\n");
+      yield* requestPapers(root, [{ doi: "10.1/scan-preprint" }], user);
+      yield* settled(root);
+      expect(yield* listPapers(root)).toMatchObject([
+        { state: "saved", path: "papers/A-preprint-2.pdf" },
+      ]);
+      expect((yield* fs.readDirectory(papers)).sort()).toEqual([
+        "A-preprint-2.pdf",
+        "A-preprint.pdf",
+      ]);
+    }),
+  ),
+);
+
+it.effect.each(["live", "stopped", "relinked", "restart", "metadata", "agent"] as const)(
+  "checks a joined self-chat filing separately from its original download (%s)",
+  (when) =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const registry = (yield* (yield* AccountsService).signInAttempts).privateSignIns;
+        const job = { ...runOf("filer"), storeId: "store", self: "synthetic-owner" };
+        registry.jobs([job]);
+        const filer = { ...asRun("filer"), selfJob: registry.jobTag(job)! };
+        const doi = "10.1/joined-later";
+        const source =
+          when === "restart" || when === "metadata" ? undefined : yield* sourceFor(root, doi);
+        if (!source) yield* Effect.promise(() => initializeScientProject({ root }));
+        fetched.released = false;
+        const original = when === "agent" ? otherAgent : user;
+        const [item] = yield* requestPapers(root, [{ doi }], original);
+        yield* settled(root);
+        yield* requestPapers(root, [source ? { doi, source } : { doi, library: true }], filer);
+        yield* settled(root);
+        const stored = yield* readQueue(root);
+        expect(stored.requesters[item!.itemId]).toEqual(original);
+        expect(stored.filers[item!.itemId]).toEqual(filer);
+        const active = when === "restart" ? yield* restarted(stored) : root;
+        if (when === "restart") {
+          yield* Effect.promise(() => initializeScientProject({ root: active }));
+          registry.jobs([]);
+        }
+        if (when === "relinked") registry.jobs([{ ...job, storeId: "another" }]);
+        if (when === "agent") registry.jobs([]);
+        fetched.released = true;
+        fetched.calls.length = 0;
+        let lookedUp = false;
+        yield* continuePapers(active, user).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            link: (from, to) =>
+              fs.link(from, to).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (when === "stopped") registry.jobs([]);
+                  }),
+                ),
+              ),
+          }),
+          Effect.provideService(SourceIdentifierLookup, async (identifiers) => {
+            lookedUp = true;
+            if (when === "metadata") registry.jobs([]);
+            return foundInRegistry(identifiers);
+          }),
+        );
+        yield* settled(active);
+        expect(fetched.calls).toEqual([{ doi, requester: original }]);
+        expect(lookedUp).toBe(when === "metadata");
+        const [saved] = yield* listPapers(active);
+        expect(saved).toMatchObject({ state: "saved", path: "papers/A-preprint.pdf" });
+        if (when === "live") expect(saved!.sourceId).toBe(source!.sourceId);
+        else {
+          expect(saved!.sourceId).toBeUndefined();
+          expect(saved!.message).toContain("filing request");
+          registry.jobs([job]);
+          yield* resumePapers(active, user);
+          expect((yield* readQueue(active)).filers).toEqual({});
+        }
+        const records = yield* Effect.promise(() => listScientSourceRecords(active));
+        if (source) expect(records[0]!.attachments).toHaveLength(when === "live" ? 1 : 0);
+        else expect(records).toHaveLength(0);
+      }),
+    ),
+);
+
+/** A project whose paper was saved and recorded before a restart, its filing unfinished. */
+const savedBeforeRestart = (doi: string, attached: boolean) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
+    const source = yield* sourceFor(root, doi);
+    const relative = "papers/Recovered.pdf";
+    const bytes = Buffer.from("%PDF-1.7\nrecovered\n");
+    yield* fs.makeDirectory(path.join(root, "papers"), { recursive: true });
+    yield* fs.writeFile(path.join(root, relative), bytes);
+    // The crash came after the PDF went on the source, before the queue said so.
+    if (attached)
+      yield* Effect.promise(() =>
+        attachSourcePdf({
+          root,
+          sourceId: source.sourceId,
+          expectedRevision: source.expectedRevision,
+          pdfPath: path.join(root, relative),
+          fileName: "Recovered.pdf",
+          actor: "agent",
+        }),
+      );
+    const file = yield* queueFile(root);
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(
+      file,
+      JSON.stringify({
+        items: [{ itemId: "one", doi, source, state: "waiting" }],
+        requesters: { one: asRun("filing") },
+        files: {
+          [relative]: {
+            doi,
+            url: `https://doi.org/${doi}`,
+            version: "published",
+            sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          },
+        },
+        recovery: {
+          one: {
+            publishing: {
+              path: relative,
+              route: "university",
+              published: true,
+              version: "published",
+              through: "Fixture University",
+              paper: { landingUrl: `https://doi.org/${doi}`, doi, title: "Recovered" },
+            },
+          },
+        },
+      }),
+    );
+    yield* recordQueue(root, yield* fs.readFileString(file));
+    return { root, source, relative };
+  });
+
+it.effect.each([false, true])(
+  "files a copy saved before a restart once, never fetching it again (already attached: %s)",
+  (attached) =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const { root, source, relative } = yield* savedBeforeRestart("10.1/recovered", attached);
+        fetched.calls.length = 0;
+        yield* resumePapers(root, user);
+        yield* settled(root);
+        expect(fetched.calls).toEqual([]);
+        const records = yield* Effect.promise(() => listScientSourceRecords(root));
+        expect(records).toHaveLength(1);
+        expect(records[0]!.attachments).toHaveLength(1);
+        if (!attached)
+          expect(records[0]!.attachments[0]!.retrieval).toEqual({
+            route: "university",
+            version: "published",
+          });
+        const [item] = yield* listPapers(root);
+        // regression: a filing that finished before the crash read as "this source changed".
+        expect(item).toMatchObject({
+          state: "saved",
+          route: "university",
+          through: "Fixture University",
+          path: relative,
+          sourceId: source.sourceId,
+        });
+        expect(item!.message).toBeUndefined();
+        expect((yield* readQueue(root)).recovery).toEqual({});
+      }),
+    ),
+);
+
+it.effect("fetches a paper again when the copy recorded before a restart was replaced", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, relative } = yield* savedBeforeRestart("10.1/recovered", false);
+      yield* fs.writeFileString(path.join(root, relative), "%PDF-1.7\nsomething else\n");
+      fetched.calls.length = 0;
+      yield* resumePapers(root, user);
+      yield* settled(root);
+      expect(fetched.calls).toEqual([{ doi: "10.1/recovered", requester: asRun("filing") }]);
+    }),
+  ),
+);
+
+it.effect("after a restart, a sign-in that may have started is looked at, never typed again", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
+      const slow = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      fetched.slow = slow.promise;
+      fetched.started = started.resolve;
+      fetched.calls.length = 0;
+      fetched.passive.length = 0;
+      const requester = asRun("sign-in");
+      const [item] = yield* requestPapers(root, [{ doi: "10.1/signs-in" }], requester);
+      yield* Effect.promise(() => started.promise);
+      // Stored before the sign-in begins, so a crash during it leaves the mark behind.
+      const crashed = yield* readQueue(root);
+      expect(crashed.recovery).toEqual({ [item!.itemId]: { signInStarted: true } });
+      expect(crashed.requesters[item!.itemId]).toEqual(requester);
+      fetched.slow = Promise.resolve();
+      slow.resolve();
+      yield* settled(root);
+      // Its end settles it.
+      expect((yield* readQueue(root)).recovery).toEqual({});
+      expect(yield* paperJobStatus(runOf("sign-in"))).toMatchObject({
+        state: "needs-you",
+        needs: ["sign-in"],
+      });
+
+      const fresh = yield* restarted(crashed);
+      yield* resumePapers(fresh, user);
+      yield* settled(fresh);
+      // The same run's request, so a handoff can still reach its person, but only looking.
+      expect(fetched.calls).toEqual([
+        { doi: "10.1/signs-in", requester },
+        { doi: "10.1/signs-in", requester },
+      ]);
+      expect(fetched.passive).toEqual([false, true]);
+    }),
+  ),
+);
+
+it.effect("after a restart, an interrupted paper goes on by itself as the run that asked", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* restarted({
+        items: [{ itemId: "one", doi: "10.1/interrupted", state: "waiting" }],
+        requesters: { one: asRun("restart") },
+      });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-state-" });
+      yield* fs.makeDirectory(path.join(stateDir, "papers"));
+      yield* fs.writeFileString(
+        path.join(stateDir, "papers", "unfinished.json"),
+        JSON.stringify([root]),
+      );
+      fetched.calls.length = 0;
+      yield* recordQueue(root, yield* fs.readFileString(yield* queueFile(root))).pipe(
+        Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+      );
+      // The server shows unfinished papers as the user, who names only the environment.
+      yield* showUnfinishedPapers(user).pipe(
+        Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+      );
+      yield* settled(root);
+      expect(fetched.calls).toEqual([{ doi: "10.1/interrupted", requester: asRun("restart") }]);
+    }),
+  ),
+);
+
+it.effect.each(["submits a password", "publishes a PDF"] as const)(
+  "never %s without a host receipt",
+  (what) =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        yield* fs.makeDirectory(path.join(stateDir, "papers"));
+        yield* fs.writeFileString(
+          path.join(stateDir, "papers", "receipts"),
+          "cannot create a directory here",
+        );
+        const submit = vi.fn();
+        fetched.started = submit;
+        const doi = what === "submits a password" ? "10.1/no-checkpoint" : "10.1/preprint";
+        yield* requestPapers(root, [{ doi }], agent).pipe(
+          Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+        );
+        yield* settled(root);
+        expect(submit).not.toHaveBeenCalled();
+        expect(yield* listPapers(root)).toMatchObject([
+          {
+            state: "no-access",
+            message:
+              what === "submits a password"
+                ? "Stopped before submission"
+                : expect.stringContaining("progress"),
+          },
+        ]);
+        if (what === "publishes a PDF")
+          expect(yield* fs.readDirectory(path.join(root, "papers"))).toEqual([]);
+      }),
+    ),
+);
+
+it.effect(
+  "a recovered self-chat paper waits for the original account and store before opening",
+  () =>
+    withServices((settled) =>
+      Effect.gen(function* () {
+        const registry = (yield* (yield* AccountsService).signInAttempts).privateSignIns;
+        const job = { ...runOf("self"), storeId: "original", self: "synthetic-owner" };
+        registry.jobs([job]);
+        const requester = { ...asRun("self"), selfJob: registry.jobTag(job)! };
+        const root = yield* restarted({
+          items: [{ itemId: "one", doi: "10.1/wait-for-account", state: "waiting" }],
+          requesters: { one: requester },
+        });
+        registry.jobs([{ ...job, storeId: "replacement" }]);
+        fetched.calls.length = 0;
+        yield* resumePapers(root, user);
+        yield* TestClock.adjust("30 seconds");
+        expect(fetched.calls).toEqual([]);
+        registry.jobs([job]);
+        yield* TestClock.adjust("1 minute");
+        yield* settled(root);
+        expect(fetched.calls).toEqual([{ doi: "10.1/wait-for-account", requester }]);
+      }),
+    ),
+);
+
+it.effect("an edited, foreign or unrecorded queue cannot start an unattended sign-in", () =>
+  withServices(() =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      fetched.calls.length = 0;
+      for (const how of ["changed", "foreign", "copied"]) {
+        const root = yield* restarted({
+          items: [{ itemId: "one", doi: "10.1/restart", state: "waiting" }],
+          requesters: { one: asRun("proof") },
+        });
+        const file = yield* queueFile(root);
+        const text = yield* fs.readFileString(file);
+        expect(yield* recordedQueue(root, text)).toBe(true);
+        if (how === "changed")
+          yield* fs.writeFileString(file, text.replace("10.1/restart", "10.1/changed"));
+        const resume = resumePapers(
+          root,
+          how === "foreign" ? { ...user, environmentId: EnvironmentId.make("different") } : user,
+        );
+        const restored = yield* how === "copied"
+          ? resume.pipe(
+              Effect.provideService(ServerConfig, {
+                stateDir: yield* fs.makeTempDirectoryScoped(),
+              } as ServerConfig["Service"]),
+            )
+          : resume;
+        expect(restored).toMatchObject([
+          { state: "no-access", message: expect.stringContaining("again") },
+        ]);
+      }
+      expect(fetched.calls).toEqual([]);
+    }),
+  ),
+);
+
+it.effect("reports a run's papers by exact thread and run, never naming them", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });
+      const asked = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-state-" });
+      const run = runOf("status");
+      yield* requestPapers(
+        root,
+        [{ doi: "10.1/status-preprint" }, { doi: "10.1/status-missing" }],
+        asRun("status"),
+      ).pipe(Effect.provideService(ServerConfig, { stateDir: asked } as ServerConfig["Service"]));
+      yield* settled(root);
+      // The server notes where the run asked, for after a restart.
+      expect(JSON.parse(yield* fs.readFileString(path.join(asked, "papers", "runs.json")))).toEqual(
+        [{ ...run, root }],
+      );
+      const status = yield* paperJobStatus(run);
+      expect(status).toMatchObject({
+        state: "issue",
+        papers: 2,
+        saved: 1,
+        unreached: 1,
+        waiting: 0,
+        needsYou: 0,
+        needs: [],
+      });
+      expect(JSON.stringify(status)).not.toMatch(/status-|preprint|doi|papers\/|\.pdf/iu);
+      expect(yield* paperJobStatus({ ...run, runId: RunId.make("run-other") })).toMatchObject({
+        state: "unknown",
+        papers: 0,
+      });
+      expect(
+        yield* paperJobStatus({ ...run, threadId: ThreadId.make("thread-other") }),
+      ).toMatchObject({ state: "unknown" });
+      // Settled, so it answers at once, with the same key: one continuation for it.
+      expect((yield* waitForPaperJob(run, "1 second")).key).toBe(status.key);
+
+      // A restarted server finds a run from its own state, and reads the project without writing.
+      const stored = yield* readQueue(root);
+      const restored = runOf("restored");
+      const fresh = yield* restarted({
+        ...stored,
+        runs: Object.fromEntries(Object.keys(stored.runs).map((itemId) => [itemId, [restored]])),
+      });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-state-" });
+      yield* fs.makeDirectory(path.join(stateDir, "papers"));
+      yield* fs.writeFileString(
+        path.join(stateDir, "papers", "runs.json"),
+        JSON.stringify([{ ...restored, root: fresh }]),
+      );
+      const before = yield* fs.readFileString(yield* queueFile(fresh));
+      yield* recordQueue(fresh, before).pipe(
+        Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+      );
+      const after = yield* paperJobStatus(restored).pipe(
+        Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+      );
+      expect(after).toMatchObject({ state: "issue", saved: 1, unreached: 1 });
+      expect(yield* fs.readFileString(yield* queueFile(fresh))).toBe(before);
+    }),
   ),
 );

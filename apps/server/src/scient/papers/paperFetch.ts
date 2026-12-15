@@ -19,6 +19,7 @@ import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import type { AccountsService } from "../accounts/AccountsService.ts";
 import { isUniversityPage } from "../accounts/signInTabs.ts";
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
+import { persistentOpen } from "../accounts/agent/persistentOpen.ts";
 import { BrowserTabNotes, type BrowserBlock } from "../../telemetry/BrowserTabNotes.ts";
 import type { pdfVerdict } from "./pdfCheck.ts";
 import { isPdf } from "./paperLookup.ts";
@@ -203,8 +204,11 @@ export interface PageRequest {
   /** Who the sign-in on a page that asks for one is for. */
   readonly caller: Extract<SignInCaller, { kind: "paper" }>;
   readonly university?: AccountSummary;
-  readonly verifiedRetry?: boolean;
+  /** A recovered attempt or verified retry can recognize a login but must never submit one. */
+  readonly passive?: boolean;
   readonly admitSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
+  /** Runs once a sign-in is admitted, just before Scient starts it. */
+  readonly beforeSignIn?: Effect.Effect<void, AccountsError>;
   readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
 
@@ -237,16 +241,18 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   const broker = yield* PreviewAutomationBroker;
   const fs = yield* FileSystem.FileSystem;
   const tabNotes = yield* BrowserTabNotes;
+  const { profileId } = request;
+  const persistent = yield* persistentOpen(caller.scope, profileId);
   const invoke = <A>(
     operation: Parameters<typeof broker.invoke>[0]["operation"],
-    input: unknown,
+    input: object,
     tabId?: PreviewTabId,
   ) =>
     broker
       .invoke<A>({
         scope: invocation,
         operation,
-        input,
+        input: { ...input, ...persistent },
         updateCurrentTab: false,
         ...(tabId === undefined ? {} : { tabId }),
       })
@@ -256,7 +262,6 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             new AccountsError({ reason: "unavailable", message: "The page could not be opened." }),
         ),
       );
-  const { profileId } = request;
   const heldTermsTab =
     request.termsTabId && ownsPublisherTab(request.termsTabId, invocation.environmentId, profileId)
       ? yield* invoke<unknown>(
@@ -272,7 +277,10 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         )
       : undefined;
   const open = { url, reuseExistingTab: false, open: false };
-  const opened = yield* invoke<PreviewAutomationStatus>("open", { ...open, profileId });
+  const opened = yield* invoke<PreviewAutomationStatus>("open", {
+    ...open,
+    profileId,
+  });
   const tab = opened.tabId;
   if (!tab) return yield* new AccountsError({ reason: "unavailable", message: "No browser tab." });
   const known = new Set((opened.downloads ?? []).map((item) => item.path));
@@ -444,11 +452,12 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
               ? request.university?.accountId
               : undefined;
           // Only another prompt at the university itself can hold the university.
-          if (request.admitSignIn && !(yield* request.admitSignIn))
+          if (request.passive || (request.admitSignIn && !(yield* request.admitSignIn)))
             return {
               ...stop("needs-sign-in", "sign-in", asks),
-              ...(request.verifiedRetry && expected ? { universityPrompt: expected } : {}),
+              ...(request.passive && expected ? { universityPrompt: expected } : {}),
             };
+          if (request.beforeSignIn) yield* request.beforeSignIn;
           const result = yield* guardedSignIn({
             page: { tabId: tab, url: page.url },
             profileId,
