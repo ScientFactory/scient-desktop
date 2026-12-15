@@ -1,7 +1,11 @@
 import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import {
   ProviderInstanceId,
   RoomParticipantId,
@@ -16,7 +20,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { draftSendState } from "./chat/chatViewSend";
+import {
+  DraftId,
+  composerTargetKey,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import type * as ChatComposerModule from "~/components/chat/ChatComposer";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
@@ -428,6 +438,42 @@ it("keeps Ask the agent's recipient when the server rejects its send", async () 
   });
 });
 
+it("keeps a retried prompt out of the composer when its run arrives but its receipt fails", async () => {
+  const name = "setup-missing-receipt";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await editor.fill("Review the results");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(note).toBeVisible();
+  await updateProviders([CODEX_PROVIDER]);
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  const run = { ...thread.runs[1]!, userMessageId: sentMessages()[0]!.messageId };
+  const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
+  expect(localStorage.getItem(journal)).toContain(run.userMessageId);
+  await emitThreadEvent(thread.id, { type: "run.created", payload: run });
+  await vi.waitFor(() =>
+    expect(readThreadProjection(ref)?.projection.runs.at(-1)?.userMessageId).toBe(
+      run.userMessageId,
+    ),
+  );
+  const sending = draftSendState(scopedThreadKey(ref)).sendInFlight;
+  expect(sending.current).toBe(true);
+  const error = "The host did not confirm the message.";
+  await rejectPendingCommand(error);
+  await vi.waitFor(() => expect(sending.current).toBe(false));
+  expect(localStorage.getItem(journal)).toBeNull();
+  await expect.element(page.getByText(error)).not.toBeInTheDocument();
+  expect(readComposerDraftPrompt(ref)).toBe("");
+  expect(editor.element().textContent).toBe("");
+  expect(sentMessages()).toHaveLength(1);
+});
+
 it("queues a Steer follow-up to the agent while the thread compacts, never to the room", async () => {
   await using _app = await openThread(
     "setup-room-compacting",
@@ -552,4 +598,48 @@ it("keeps the Goal chip when a pending draft checkout resolves into model setup"
   expect(editor.element().textContent).toBe("Check the controls");
   expect(chip.all()).toHaveLength(1);
   expect(sentMessages()).toEqual([]);
+});
+
+it("Undo stops at Send and Up Arrow recalls the sent message", async () => {
+  const name = "history";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER]);
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const text = "Summarize these results";
+  const undo = "{ControlOrMeta>}z{/ControlOrMeta}";
+  await userEvent.click(editor);
+  await userEvent.keyboard(text);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  const messageId = sentMessages()[0]!.messageId;
+  const item = thread.items[2]!;
+  if (item.type !== "user_message") throw new Error("Expected a user prompt");
+  await emitThreadEvent(thread.id, {
+    type: "run.created",
+    payload: { ...thread.runs[1]!, userMessageId: messageId },
+  });
+  await emitThreadEvent(thread.id, {
+    type: "turn-item.updated",
+    payload: { ...item, messageId, text },
+  });
+  await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: thread.items[3]! });
+  await expect.element(page.getByText(`Answer 1 for ${name}.`)).toBeVisible();
+  expect(editor.element().textContent).toBe("");
+  await userEvent.keyboard(undo);
+  expect(readComposerDraftPrompt(ref)).toBe("");
+  expect(editor.element().textContent).toBe("");
+  await userEvent.keyboard("Next");
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  expect(editor.element().textContent).toBe("");
+  await userEvent.keyboard(undo);
+  expect(editor.element().textContent).toBe("Next");
+  await userEvent.keyboard(undo);
+  await userEvent.keyboard(undo);
+  expect(editor.element().textContent).toBe("");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+  expect(editor.element().textContent).toBe("Next");
+  await userEvent.keyboard(undo);
+  await userEvent.keyboard("{ArrowUp}");
+  expect(editor.element().textContent).toBe(text);
+  expect(sentMessages()).toHaveLength(1);
 });

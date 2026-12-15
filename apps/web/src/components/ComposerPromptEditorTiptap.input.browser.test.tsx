@@ -8,6 +8,7 @@ import {
 } from "./chat/composerContextUndo";
 import {
   clearAllComposerDraftHistory,
+  finishSentComposerDraft, // SCIENT-FORK: end history when a draft is sent.
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
 } from "./chat/composerDraftHistoryCache";
@@ -774,7 +775,7 @@ describe("composer context undo lifetime", () => {
     expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
     expect(composer.draft().files[0]?.file).toBe(file.file);
 
-    // Sending clears the draft in the store while this editor keeps its undo history.
+    // SCIENT-FORK: forgetting only the cached state leaves a manual deletion undoable.
     await composer.deleteDraft();
     forgetComposerDraftEditorState("a");
     // Drafts edited in other windows fill the shared cache past its limit meanwhile.
@@ -789,6 +790,24 @@ describe("composer context undo lifetime", () => {
     expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
     expect(composer.draft().files[0]?.file).toBe(file.file);
   });
+
+  // SCIENT-FORK:START — the private mountComposer harness also exercises the live editor cache.
+  it("sending ends chip undo even if the composer remounts", async () => {
+    await using composer = await mountComposer();
+    await composer.deleteDraft();
+    await composer.insertText("Send without the file");
+    expect(composer.retained().files.size).toBe(1);
+    finishSentComposerDraft("a");
+    await composer.setExternalDraft("a", { value: "", files: [] });
+    expect(composer.retained().files.size).toBe(0);
+    await composer.show("b");
+    await composer.show("a", "remounted");
+    await composer.undo();
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("");
+  });
+  // SCIENT-FORK:END
 
   it("isolates undo in another chat and restores the original chat's undo, redo, and deleted chip after returning", async () => {
     await using composer = await mountComposer("Draft B");

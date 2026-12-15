@@ -6,6 +6,7 @@ import {
 import {
   clearComposerDraftHistory,
   clearComposerDraftHistoryWhere,
+  finishSentComposerDraft, // SCIENT-FORK: end undo at Send.
   forgetComposerDraftEditorState,
 } from "./components/chat/composerDraftHistoryCache";
 import { base64Bytes } from "./lib/base64";
@@ -744,7 +745,10 @@ interface ComposerDraftStoreState {
   ) => Promise<void>;
   clearComposerContent: (
     threadRef: ComposerThreadTarget,
-    options?: { readonly keepSavedUntil?: Promise<unknown> },
+    options?: {
+      readonly keepSavedUntil?: Promise<unknown>;
+      readonly sent?: boolean; // SCIENT-FORK: start a fresh undo history for the next message.
+    },
   ) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
@@ -4664,8 +4668,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          forgetComposerDraftEditorState(threadKey);
-          forgetComposerDraftEditorState(composerTargetKey(threadRef));
+          // SCIENT-FORK:START — sends own the history of both the draft id and its thread alias.
+          const forget = options?.sent ? finishSentComposerDraft : forgetComposerDraftEditorState;
+          forget(threadKey);
+          const targetKey = composerTargetKey(threadRef);
+          if (targetKey !== threadKey) forget(targetKey);
+          // SCIENT-FORK:END
           const current = get().draftsByThreadKey[threadKey];
           if (!current) {
             return;
