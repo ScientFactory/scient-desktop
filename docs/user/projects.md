@@ -154,10 +154,13 @@ If setup fails after the folder opens, choose **Retry setup** in the notificatio
 The starter instructions ask your agent to keep useful context in the project.
 For example, a decision to use the revised survey and the reason for it go in
 `PROJECT.md`. A rule like “Always suggest edits to the abstract before rewriting
-it” belongs in `AGENTS.md`. A grading rule for one course stays in that course’s
+it” belongs in `AGENTS.md`. A grading rule for one course stays in that course's
 notes. A request to shorten one paragraph applies just this once.
 
 You can read and edit these notes yourself. Ask the agent to correct an old
 rule or explain what it changed. Anyone who can read the folder can read
-the notes, so keep private details out. Setup leaves existing instructions
-alone and creates no separate memory or lessons files.
+the notes, so keep private details out.
+
+Setup leaves existing documents alone. It creates no separate memory or
+lessons files. If you already keep these notes, you can link them from your
+project overview and ask your agent to use them when organizing your materials.

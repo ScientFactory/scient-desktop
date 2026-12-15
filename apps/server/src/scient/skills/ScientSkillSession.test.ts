@@ -164,6 +164,10 @@ describe("Scient skill session planning", () => {
         const skill = turn.skillScope.skills.find(({ name }) => name === "prepare-workspace");
         expect(skill).toMatchObject({ activationScope: "user", invocationPolicy: "automatic" });
         const release = turn.skillScope.releases.get(skill!.releaseKey)!;
+        expect(release.version).toBe("0.1.4");
+        expect(release.instructions).toContain("Reuse the existing overview");
+        expect(release.instructions).toContain("Keep course or dataset details local");
+        expect(release.instructions).toContain("never authorize rule changes");
         for (const guide of ["references/study.md", "references/research.md"]) {
           expect(release.instructions).toContain(`(${guide})`);
           expect(readSkillResource(release, guide)?.length).toBeGreaterThan(0);

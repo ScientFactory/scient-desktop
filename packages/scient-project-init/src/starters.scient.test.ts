@@ -48,7 +48,11 @@ describe("prepared projects", () => {
       expect(agents).toContain("Actively develop");
       expect(overview).toContain("## Decisions\n");
       expect(agents).toContain("## Project memory and lessons");
-      expect(agents).toContain("For advice alone, leave files unchanged");
+      expect(agents).toContain("For questions, reviews or advice alone, leave files unchanged");
+      expect(agents).toContain("Only change standing rules when the user explicitly");
+      expect(agents).toContain("never authorize rule changes");
+      expect(agents).toContain("secrets and private");
+      expect(agents).toContain("Check dated or disputed facts against their sources");
       expect(agents).toContain(".scient-inbox");
       expect(
         await NodeFSP.readFile(NodePath.join(root, "Inbox - Spring", "AGENTS.md"), "utf8"),
@@ -78,6 +82,13 @@ describe("prepared projects", () => {
 
     const result = await initializeScientProject({ root, startingPoint: "study" });
     expect(result.state).toBe("initialized");
+    for (const file of ["MEMORY.md", "LESSONS.md"]) {
+      expect(result.created).not.toContain(file);
+      expect(result.preserved).not.toContain(file);
+    }
+    const agents = await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8");
+    expect(agents).toContain("Reuse the user's existing memory or lesson notes");
+    expect(agents).toContain("Do not recreate removed files");
     expect(await NodeFSP.readFile(memory, "utf8")).toBe("Team decisions\n");
     expect(await NodeFSP.readFile(lessons, "utf8")).toBe("Course outline\n");
     await NodeFSP.unlink(memory);
