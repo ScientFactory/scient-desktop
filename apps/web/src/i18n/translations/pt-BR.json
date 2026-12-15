@@ -33141,5 +33141,20 @@
   "c7833da883963458": "Escolha uma pasta existente ou crie uma nova. Os arquivos e as instruções de organização permanecerão no lugar.",
   "fd44249bc8afccf1": ["Usar ", ["_gt_1"]],
   "fc09035586a2df51": "Criar uma caixa de entrada",
-  "d7fd5405856262ab": "Caixa de entrada"
+  "d7fd5405856262ab": "Caixa de entrada",
+  "4c15793178058d30": "Parar de visualizar",
+  "6a4c8edee7d78217": "Concluir o login",
+  "d2fa2f0c9ab1c50a": "Abra o link mais recente em um dispositivo conectado ao Scient ou conclua o login no computador.",
+  "483cc5de4d44cc20": "Visualização encerrada",
+  "f7e23bc0879f96e3": "Volte ao Scient para verificar se o login foi concluído.",
+  "ede0f827b6cc61df": "Verificar login",
+  "847915ca5e0fb1cd": "Este login está aberto em outro dispositivo.",
+  "f52bb46e02addf2f": "Abra a página somente se reconhecer esta solicitação.",
+  "bae9800e7c001b03": "Site",
+  "45c4f7021deb9af4": "Computador",
+  "32ef652de613dbd4": "Perfil do navegador",
+  "1008240682a35e1a": "Login indisponível",
+  "5c759a3be3dd77e7": "Para verificar o login, escolha o computador que está executando sua tarefa.",
+  "e39a57514be028e9": "Verificar",
+  "c388d952a3779de7": "Sessão encerrada"
 }

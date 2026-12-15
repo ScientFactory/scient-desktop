@@ -60,12 +60,16 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
       <AppAtomRegistryProvider>
         <AppNotifications router={router} />
         <RouterProvider router={router} />
-        <HtmlPdfLifecycleHost />
-        {/* SCIENT-FORK:START — every window answers the server's editor flush requests. */}
-        <EditorFlushHosts />
+        {/* SCIENT-FORK:START — the standalone sign-in has no editors, previews or desktop commands. */}
+        {router.state.location.pathname !== "/finish" && (
+          <>
+            <HtmlPdfLifecycleHost />
+            <EditorFlushHosts />
+            <ElectronBrowserHost />
+            <QuitHoldOverlay />
+          </>
+        )}
         {/* SCIENT-FORK:END */}
-        <ElectronBrowserHost />
-        <QuitHoldOverlay />
       </AppAtomRegistryProvider>
     </I18nProvider>
   );

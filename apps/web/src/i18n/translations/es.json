@@ -33163,5 +33163,20 @@
   "c7833da883963458": "Elige una carpeta existente o crea una nueva. Los archivos y las instrucciones de clasificación se conservarán.",
   "fd44249bc8afccf1": ["Usar ", ["_gt_1"]],
   "fc09035586a2df51": "Crear una bandeja de entrada",
-  "d7fd5405856262ab": "Bandeja de entrada"
+  "d7fd5405856262ab": "Bandeja de entrada",
+  "4c15793178058d30": "Dejar de ver",
+  "6a4c8edee7d78217": "Terminar de iniciar sesión",
+  "d2fa2f0c9ab1c50a": "Abre el enlace más reciente en un dispositivo conectado a Scient o termina de iniciar sesión en tu computadora.",
+  "483cc5de4d44cc20": "Dejaste de ver la página",
+  "f7e23bc0879f96e3": "Vuelve a Scient para comprobar si se completó el inicio de sesión.",
+  "ede0f827b6cc61df": "Revisar el inicio de sesión",
+  "847915ca5e0fb1cd": "Este inicio de sesión está abierto en otro dispositivo.",
+  "f52bb46e02addf2f": "Abre la página solo si reconoces esta solicitud.",
+  "bae9800e7c001b03": "Sitio",
+  "45c4f7021deb9af4": "Computadora",
+  "32ef652de613dbd4": "Perfil del navegador",
+  "1008240682a35e1a": "Inicio de sesión no disponible",
+  "5c759a3be3dd77e7": "Para revisar el inicio de sesión, elige la computadora en la que se está ejecutando tu tarea.",
+  "e39a57514be028e9": "Revisar",
+  "c388d952a3779de7": "La sesión terminó"
 }

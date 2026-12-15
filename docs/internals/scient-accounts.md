@@ -924,11 +924,25 @@ right there; Scient checks every two seconds for up to three minutes and continu
 automatically, including filling a stored authenticator code after phone approval. The line can
 show a confidently detected phone match number. A client with no view of the tab gets an
 "Open browser" button instead.
-Codes are never requested in chat. Unattended sign-ins return `needs-user` immediately.
+Codes are never requested in chat. Unattended sign-ins normally return
+`needs-user`. A live personal job can offer its owner a private handoff
+in the server browser.
 Hand-offs live only in memory and disappear on completion, cancellation, timeout or interruption;
 only the account name, host, challenge kind and optional match number reach the card.
 Account approvals and hand-offs use the thread notification settings, with desktop notifications
 when the app is unfocused; clicking opens the requesting thread.
+
+A private handoff protects the tab before the first phone connection.
+It cuts off ordinary previews, recordings and file transfers. The guarded
+sign-in can still check the page. The hosted `/finish` page removes the
+random locator from the fragment before routing. It sends it only to the
+computer the person chooses. Inspect, claim and release require a trusted
+personal device with a proof-bound Connect session and both browser
+operation and settings write access. The server checks the job, grants,
+tab and device again. The stream needs the matching session and an
+in-memory viewer key sent in its first message. Page input is allowed.
+Clipboard, popups, uploads and downloads are unavailable. A new claim,
+revocation or expiry ends the old stream. A restart invalidates the link.
 
 `preview_open` and `preview_navigate` can run this automatically. Only a
 new, unpinned internal tab with no explicit profile or account selection can

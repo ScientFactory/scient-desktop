@@ -33,6 +33,9 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
       "src/lib/chunkReloadGuard.ts",
       // SCIENT-FORK: Scient's bootstrap also loads the desktop update save bridge.
       "src/lib/desktopUpdateSaveBridge.ts",
+      // SCIENT-FORK:START — startup strips the private sign-in fragment.
+      "src/lib/finishSignInLink.ts",
+      // SCIENT-FORK:END
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
     }

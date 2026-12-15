@@ -32532,5 +32532,20 @@
   "c7833da883963458": "Välj en befintlig mapp eller skapa en ny. Befintliga filer och sorteringsregler finns kvar.",
   "fd44249bc8afccf1": ["Använd ", ["_gt_1"]],
   "fc09035586a2df51": "Skapa en ny inkorg",
-  "d7fd5405856262ab": "Inkorg"
+  "d7fd5405856262ab": "Inkorg",
+  "4c15793178058d30": "Sluta visa",
+  "6a4c8edee7d78217": "Slutför inloggningen",
+  "d2fa2f0c9ab1c50a": "Öppna den senaste länken på en enhet som är ansluten till Scient eller slutför inloggningen på datorn.",
+  "483cc5de4d44cc20": "Visningen har avslutats",
+  "f7e23bc0879f96e3": "Gå tillbaka till Scient för att kontrollera om inloggningen slutfördes.",
+  "ede0f827b6cc61df": "Granska inloggningen",
+  "847915ca5e0fb1cd": "Den här inloggningen är öppen på en annan enhet.",
+  "f52bb46e02addf2f": "Öppna bara sidan om du känner igen begäran.",
+  "bae9800e7c001b03": "Webbplats",
+  "45c4f7021deb9af4": "Dator",
+  "32ef652de613dbd4": "Webbläsarprofil",
+  "1008240682a35e1a": "Inloggningen är inte tillgänglig",
+  "5c759a3be3dd77e7": "Välj datorn som kör din uppgift för att granska inloggningen.",
+  "e39a57514be028e9": "Granska",
+  "c388d952a3779de7": "Sessionen avslutades"
 }

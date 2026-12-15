@@ -37519,5 +37519,20 @@
   "c7833da883963458": "Choose an existing folder or create a new one. Existing files and filing instructions stay in place.",
   "fd44249bc8afccf1": ["Use ", ["_gt_1"]],
   "fc09035586a2df51": "Create a new Inbox",
-  "d7fd5405856262ab": "Inbox"
+  "d7fd5405856262ab": "Inbox",
+  "4c15793178058d30": "Stop viewing",
+  "6a4c8edee7d78217": "Finish signing in",
+  "d2fa2f0c9ab1c50a": "Open the latest link on a device connected to Scient, or finish signing in on your computer.",
+  "483cc5de4d44cc20": "You stopped viewing",
+  "f7e23bc0879f96e3": "Return to Scient to check whether the sign-in finished.",
+  "ede0f827b6cc61df": "Review sign-in",
+  "847915ca5e0fb1cd": "This sign-in is open on another device.",
+  "f52bb46e02addf2f": "Open the page only if you recognize this request.",
+  "bae9800e7c001b03": "Site",
+  "45c4f7021deb9af4": "Computer",
+  "32ef652de613dbd4": "Browser profile",
+  "1008240682a35e1a": "Sign-in unavailable",
+  "5c759a3be3dd77e7": "Choose the computer running your task to review the sign-in.",
+  "e39a57514be028e9": "Review",
+  "c388d952a3779de7": "Session ended"
 }

@@ -203,6 +203,8 @@ export function ServerBrowserSurface(props: {
   readonly threadId: string;
   readonly tabId: string;
   readonly visible: boolean;
+  // SCIENT-FORK: A private sign-in viewer is limited to interactions inside the page.
+  readonly privateSignIn?: string;
   /** Epoch-scoped identity used only for document navigation under this live viewer lease. */
   readonly documentRuntimeTabId?: string;
   readonly followSize?: boolean;
@@ -221,6 +223,8 @@ export function ServerBrowserSurface(props: {
     threadId,
     tabId,
     visible,
+    // SCIENT-FORK
+    privateSignIn,
     documentRuntimeTabId,
     followSize = true,
     controlPosition = "top",
@@ -230,9 +234,11 @@ export function ServerBrowserSurface(props: {
     onControl,
     onPopup,
     className,
-    pdfUrl = null,
     ref,
   } = props;
+  // SCIENT-FORK: Keep the claim in memory and exclude general browser surfaces.
+  const privateViewer = privateSignIn !== undefined;
+  const pdfUrl = privateViewer ? null : (props.pdfUrl ?? null);
   const gt = useGT();
   const resolve = useMessages();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -243,6 +249,24 @@ export function ServerBrowserSurface(props: {
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
+  // SCIENT-FORK:START — Keep the initiating click and its release together even
+  // if the server's acknowledgement takes longer than the click.
+  const takingRef = useRef(false);
+  const ownsInput = () => controlRef.current?.controller === "you" || takingRef.current;
+  const startGesture = () => {
+    if (ownsInput()) return true;
+    const current = controlRef.current;
+    if (!current?.canOperate || current.controller !== "agent") return false;
+    takingRef.current = Boolean(
+      clientRef.current?.send({
+        type: "takeControl",
+        temporary: true,
+        generation: current.generation,
+      }),
+    );
+    return takingRef.current;
+  };
+  // SCIENT-FORK:END
   const documentControlMount = useRef(Symbol("scient-document-viewer"));
   // Persists across reconnects so an open dialog keeps its draft only for the same instance.
   const dialogIdentityRef = useRef<DialogIdentity | null>(null);
@@ -328,10 +352,19 @@ export function ServerBrowserSurface(props: {
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
+    // SCIENT-FORK:START — Also applies to the imperative navigation handle.
+    if (
+      privateViewer &&
+      ["navigate", "history", "reload", "stopLoading", "viewport", "probe"].includes(input.type)
+    )
+      return;
+    // SCIENT-FORK:END
     clientRef.current?.send(input);
   };
 
   const clearInput = () => {
+    // SCIENT-FORK
+    takingRef.current = false;
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
@@ -358,7 +391,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const releaseHeldKeys = () => {
-    if (controlRef.current?.controller !== "you" || pressedKeysRef.current.size === 0) {
+    // SCIENT-FORK
+    if (!ownsInput() || pressedKeysRef.current.size === 0) {
       pressedKeysRef.current.clear();
       return;
     }
@@ -369,7 +403,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const releaseHeldInput = () => {
-    if (controlRef.current?.controller !== "you") return;
+    // SCIENT-FORK
+    if (!ownsInput()) return;
     let buttons = mouseButtonsRef.current;
     if (buttons !== 0) {
       flushInput();
@@ -411,11 +446,17 @@ export function ServerBrowserSurface(props: {
     scheduleFlush();
   };
 
-  const pagePoint = (clientX: number, clientY: number, clamp: boolean): PagePoint | null => {
+  // SCIENT-FORK:START
+  const pagePoint = (
+    clientX: number,
+    clientY: number,
+    clamp: boolean,
+    starting = false,
+  ): PagePoint | null => {
     const canvas = canvasRef.current;
     const viewport = viewportRef.current;
-    if (!canvas || !viewport || !hasFrameRef.current || controlRef.current?.controller !== "you")
-      return null;
+    if (!canvas || !viewport || !hasFrameRef.current || (!starting && !ownsInput())) return null;
+    // SCIENT-FORK:END
     const rect = canvas.getBoundingClientRect();
     const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const width = canvas.width * fit;
@@ -462,9 +503,10 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
-      canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
+      // SCIENT-FORK: Do not expose a sign-in frame to screenshot commands.
+      canvas: () => (!privateViewer && !pdfUrl && hasFrameRef.current ? canvasRef.current : null),
     }),
-    [pdfUrl, send],
+    [pdfUrl, privateViewer, send],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
@@ -549,6 +591,8 @@ export function ServerBrowserSurface(props: {
         access,
         threadId,
         tabId,
+        // SCIENT-FORK
+        ...(privateSignIn !== undefined ? { privateSignIn } : {}),
         maxWidth: cap.width,
         maxHeight: cap.height,
         paused: getDocumentHidden(),
@@ -574,10 +618,16 @@ export function ServerBrowserSurface(props: {
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
           if (placed) setAgentCursor(placed);
         },
-        onClipboard: (text) => void copyPageText(text),
-        onDownload: (download) => downloadReady(download),
-        onPopup: popupOpened,
-        onFileChooser: setFileChooser,
+        // SCIENT-FORK:START — Never surface clipboard data, files or popups in a sign-in viewer.
+        ...(privateViewer
+          ? {}
+          : {
+              onClipboard: (text: string) => void copyPageText(text),
+              onDownload: (download: PreviewStreamDownload) => downloadReady(download),
+              onPopup: popupOpened,
+              onFileChooser: setFileChooser,
+            }),
+        // SCIENT-FORK:END
         onSelectMenu: setSelectMenu,
         onViewport: (viewport) => {
           viewportRef.current = viewport;
@@ -585,6 +635,8 @@ export function ServerBrowserSurface(props: {
         },
         onControl: (next) => {
           const previous = controlRef.current;
+          // SCIENT-FORK
+          takingRef.current = false;
           controlRef.current = next;
           if (documentRuntimeTabId)
             updateServerBrowserDocumentControl(
@@ -686,6 +738,9 @@ export function ServerBrowserSurface(props: {
     documentRuntimeTabId,
     followSize,
     hostSetup,
+    // SCIENT-FORK
+    privateSignIn,
+    privateViewer,
     tabId,
     threadId,
     unavailable,
@@ -732,10 +787,20 @@ export function ServerBrowserSurface(props: {
   );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (controlRef.current?.controller !== "you") return;
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
     const { type, pointerId, clientX, clientY } = event;
+    // SCIENT-FORK:START — A press inside the actual page can interrupt automation.
+    // Moving over the page, secondary touches and presses in the margins cannot.
+    if (
+      !ownsInput() &&
+      (type !== "pointerdown" ||
+        (event.pointerType === "touch" && !event.isPrimary) ||
+        !pagePoint(clientX, clientY, false, true) ||
+        !startGesture())
+    )
+      return;
+    // SCIENT-FORK:END
     const cancelled = type === "pointercancel";
     const touch = touchRef.current;
     if (cancelled && touch?.pointerId === pointerId) {
@@ -799,7 +864,8 @@ export function ServerBrowserSurface(props: {
       }
       if (!point) return;
       // iOS requires focus during the tap; late probe replies only raise Android's keyboard.
-      if (probe?.editable === true) focusInput();
+      // SCIENT-FORK: Private viewers have no probe. Focus during the tap for mobile typing.
+      if (privateViewer || probe?.editable === true) focusInput();
       else if (probe?.editable === false) inputRef.current?.blur();
       if (probe && !probe.answered) probe.tapped = true;
       else probeRef.current = null;
@@ -900,12 +966,25 @@ export function ServerBrowserSurface(props: {
   const handleClipboard = (key: typeof COPY | typeof CUT, event: ClipboardEvent) => {
     // Keep the sentinel off the clipboard.
     event.preventDefault();
-    if (controlRef.current?.controller !== "you") return;
+    // SCIENT-FORK
+    if (privateViewer || !startGesture()) return;
     sendKeyPress(key, CTRL);
   };
 
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (controlRef.current?.controller !== "you") return;
+    // SCIENT-FORK:START — Permit paste as plain text, never export a sign-in field.
+    if (
+      privateViewer &&
+      (((event.ctrlKey || event.metaKey) &&
+        ["c", "x", "insert"].includes(event.key.toLowerCase())) ||
+        (event.shiftKey && event.key === "Delete"))
+    ) {
+      event.preventDefault();
+      return;
+    }
+    // SCIENT-FORK:END
+    // SCIENT-FORK: A trailing keyup must not start a new gesture.
+    if (action === "down" ? !startGesture() : !ownsInput()) return;
     keySentRef.current = false;
     if (
       event.nativeEvent.isComposing ||
@@ -994,14 +1073,16 @@ export function ServerBrowserSurface(props: {
       onMouseUp={handleMouseUp}
     >
       {/* SCIENT-FORK:START — who drives the page, only when an agent or another window is involved */}
-      <BrowserControlChip
-        control={control}
-        environmentId={environmentId}
-        threadId={threadId}
-        position={controlPosition}
-        onTake={() => send({ type: "takeControl" })}
-        onRelease={() => send({ type: "releaseControl" })}
-      />
+      {!privateViewer && (
+        <BrowserControlChip
+          control={control}
+          environmentId={environmentId}
+          threadId={threadId}
+          position={controlPosition}
+          onTake={() => send({ type: "takeControl" })}
+          onRelease={() => send({ type: "releaseControl" })}
+        />
+      )}
       {/* SCIENT-FORK:END */}
       <div className="relative min-h-0 flex-1">
         {pdfUrl ? (
@@ -1037,7 +1118,11 @@ export function ServerBrowserSurface(props: {
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
-          disabled={pdfUrl !== null || control?.controller !== "you"}
+          disabled={
+            pdfUrl !== null ||
+            (control?.controller !== "you" &&
+              !(control?.canOperate && control.controller === "agent"))
+          }
           defaultValue={INPUT_SENTINEL}
           onFocus={(event) => resetInput(event.currentTarget)}
           onBlur={releaseHeldKeys}
@@ -1045,9 +1130,14 @@ export function ServerBrowserSurface(props: {
           onKeyDown={(event) => handleKey("down", event)}
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
+          onCompositionStart={() => {
+            if (startGesture()) send({ type: "composition", active: true });
+          }}
           onCompositionEnd={(event) => {
             const text = event.data.replace(/^\u200b/, "");
             if (text) send({ type: "text", text });
+            // SCIENT-FORK: Keep the page paused through the composition's final text.
+            send({ type: "composition", active: false });
             resetInput(event.currentTarget);
           }}
           onCopy={(event) => handleClipboard(COPY, event)}
@@ -1055,7 +1145,8 @@ export function ServerBrowserSurface(props: {
           onPaste={(event) => {
             event.preventDefault();
             const text = event.clipboardData.getData("text/plain");
-            if (text) send({ type: "text", text });
+            // SCIENT-FORK
+            if (text && startGesture()) send({ type: "text", text });
           }}
         />
         {selectMenu && control?.controller === "you" ? (
@@ -1100,7 +1191,8 @@ export function ServerBrowserSurface(props: {
             </p>
           </div>
         ) : null}
-        {fileChooser && control?.controller === "you" ? (
+        {/* SCIENT-FORK: Private streams do not offer uploads. */}
+        {!privateViewer && fileChooser && control?.controller === "you" ? (
           <div
             className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"

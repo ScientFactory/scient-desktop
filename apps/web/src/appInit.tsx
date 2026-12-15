@@ -316,6 +316,15 @@ export function startAppServices(): AppRouter {
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
+  // SCIENT-FORK:START — a sign-in viewer needs the paired client, never background task or account actions.
+  if (!isElectron && window.location.pathname === "/finish") {
+    // Start the ordinary app services in a fresh document if navigation leaves this viewer.
+    router.subscribe("onResolved", ({ toLocation }) => {
+      if (toLocation.pathname !== "/finish") window.location.reload();
+    });
+    return router;
+  }
+  // SCIENT-FORK:END
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startClientWordsMigration();

@@ -51,7 +51,11 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+// SCIENT-FORK: Exercise the private sign-in viewer with the same browser fixture.
+async function renderSurface(
+  controller: PreviewStreamControl["controller"],
+  privateSignIn?: string,
+) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
@@ -61,6 +65,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
         environmentId={EnvironmentId.make("environment-copy")}
         threadId="thread-copy"
         tabId="tab-copy"
+        {...(privateSignIn !== undefined ? { privateSignIn } : {})}
         visible
         followSize={false}
         className="flex-1"
@@ -81,6 +86,64 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 }
 
 const keys = () => mocks.sent.filter((input) => input.type === "key");
+
+// SCIENT-FORK:START — Uses this suite's private canvas and stream fixtures.
+it("keeps private sign-in input while excluding transfers, copying and browser controls", async () => {
+  setup();
+  const { screen, canvas, input } = await renderSurface("agent", "synthetic-claim");
+  await using _screen = screen;
+  const [target, handlers] = mocks.createClient.mock.calls.at(-1)!;
+  expect(target).toMatchObject({ privateSignIn: "synthetic-claim" });
+  for (const name of ["onClipboard", "onDownload", "onFileChooser", "onPopup"] as const)
+    expect(handlers[name]).toBeUndefined();
+  expect(canvas.closest("[data-server-browser-surface]")?.querySelector("button")).toBeNull();
+  canvas.width = 400;
+  canvas.height = 300;
+  await act(() => {
+    mocks.painted?.();
+    handlers.onViewport({ width: 400, height: 300 });
+  });
+  await userEvent.click(canvas);
+  expect(mocks.sent).toContainEqual({ type: "takeControl", temporary: true, generation: 1 });
+  await act(() =>
+    handlers.onControl?.({ controller: "you", canOperate: true, generation: 2, dialog: null }),
+  );
+  input.focus();
+  await userEvent.keyboard("a{Control>}c{/Control}{Meta>}x{/Meta}");
+  input.dispatchEvent(new ClipboardEvent("copy", { bubbles: true }));
+  canvas.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 3 }));
+  expect(keys().some((event) => event.key === "a")).toBe(true);
+  expect(keys().some((event) => /^[cx]$/i.test(event.key))).toBe(false);
+  expect(mocks.sent.some((event) => event.type === "history")).toBe(false);
+});
+
+it("reserves control only on a real page press and sends its release before the server answers", async () => {
+  setup();
+  const { screen, canvas } = await renderSurface("agent");
+  await using _screen = screen;
+  const handlers = mocks.createClient.mock.calls.at(-1)![1];
+  canvas.width = 400;
+  canvas.height = 300;
+  await act(() => {
+    mocks.painted?.();
+    handlers.onViewport({ width: 400, height: 300 });
+  });
+  await userEvent.hover(canvas);
+  expect(mocks.sent).toEqual([]);
+  await userEvent.click(canvas);
+  expect(mocks.sent).toMatchObject([
+    { type: "takeControl", temporary: true, generation: 1 },
+    { type: "mouse", action: "down" },
+    { type: "mouse", action: "up" },
+  ]);
+  await act(() =>
+    handlers.onControl?.({ controller: "agent", generation: 2, canOperate: false, dialog: null }),
+  );
+  mocks.sent.length = 0;
+  await userEvent.click(canvas);
+  expect(mocks.sent).toEqual([]);
+});
+// SCIENT-FORK:END
 
 describe("ServerBrowserSurface clipboard commands", () => {
   it("sends a keyboard Copy or Cut once and leaves menu Copy working after any shortcut", async () => {
