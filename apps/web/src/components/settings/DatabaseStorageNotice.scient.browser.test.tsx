@@ -10,6 +10,7 @@ import { SettingsSection, SettingsRow } from "./settingsLayout";
 const state = vi.hoisted(() => ({
   command: vi.fn(async () => ({ _tag: "Success" })),
   activity: "working",
+  mode: "auto",
 }));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
@@ -24,6 +25,18 @@ vi.mock(import("../../state/server"), async (original) => {
     history: {
       get activity() {
         return state.activity;
+      },
+      get pacing() {
+        if (state.mode === "legacy") return undefined;
+        const requested = state.mode === "boost";
+        return {
+          requested,
+          blocked: state.mode === "blocked",
+          speed: requested ? "boost" : "background",
+          phase: requested ? "turn_items" : "history",
+          reclaimed: requested ? 64 * 1024 ** 2 : 0,
+          ...(requested && { minutes: 3 }),
+        };
       },
       packed: 24519,
       removed: 100,
@@ -115,6 +128,59 @@ it.each(["low-space", "checkpoint", "unavailable", "retry"])(
       });
     } finally {
       state.activity = "working";
+    }
+  },
+);
+
+it.each([
+  ["working", "auto", "Optimize now", "boost", "Optimizing history"],
+  ["working", "boost", "Return to automatic", "automatic", "About 3 min left in this step"],
+  ["working", "boost", "Pause", "pause", "64.0 MB returned to disk this session"],
+  ["paused", "auto", "Resume", "optimize", "Paused"],
+  ["complete", "auto", "Rescan", "optimize", "Up to date"],
+  ["unavailable", "blocked", "Pause", "pause", "Waiting for the host’s power settings"],
+  ["complete", "legacy", "Optimize now", "optimize", "Up to date"],
+])(
+  "sends %s / %s / %s to the selected server",
+  async (activity, mode, label, action, description) => {
+    state.activity = activity;
+    state.mode = mode;
+    try {
+      await using screen = await render(
+        <RegistryProvider>
+          <div
+            style={{
+              background: "var(--background)",
+              color: "var(--foreground)",
+              maxWidth: "760px",
+              margin: "0 auto",
+              padding: "16px",
+            }}
+          >
+            <DatabaseStorageNotice
+              environments={[{ environmentId: EnvironmentId.make("host"), label: "This Mac" }]}
+            />
+          </div>
+        </RegistryProvider>,
+      );
+      await expect.element(screen.getByText(description, { exact: false })).toBeVisible();
+      const button = screen.getByRole("button", { name: label, exact: true });
+      const dir = import.meta.env.VITE_SCIENT_STORAGE_SHOTS;
+      if (dir && mode !== "legacy") {
+        for (const width of [360, 820]) {
+          await page.viewport(width, 660);
+          await button.element().focus();
+          await page.screenshot({
+            path: dir + "/" + width + "-" + activity + "-" + action + ".png",
+            element: screen.container,
+          });
+        }
+      }
+      await button.click();
+      expect(state.command).toHaveBeenLastCalledWith({ environmentId: "host", input: { action } });
+    } finally {
+      state.activity = "working";
+      state.mode = "auto";
     }
   },
 );

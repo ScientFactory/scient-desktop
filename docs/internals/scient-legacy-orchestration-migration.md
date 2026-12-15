@@ -60,7 +60,20 @@ The recovery scan probes damaged frames separately so it can identify affected t
 continue checking the rest. Ordinary readers still reject any invalid payload. Keep tool results
 that can own pages, recordings, app documents or historical system messages inline. Attachment
 retention relies on this restriction. An edit or run completion queues earlier rows for the next
-pass. Resume continues the interrupted pass. Optimize now also rescans skipped records.
+pass. Resume continues the interrupted pass. Optimize now requests more throughput until the
+pass ends, the user pauses or the server restarts. Rescan uses the legacy optimize action
+to include skipped rows. Older clients retain their existing behavior.
+
+Only the database host schedules maintenance. A foreground lease or an active run prevents
+automatic acceleration. The host's power policy gates manual and automatic work. The worker
+measures time waiting for a SQLite connection separately from time using the writer. It
+shrinks batches on pressure and yields between writes. A short scan of recent settled tool
+results never advances the main cursor. The page counter reports space returned by incremental
+vacuum in this session. It can differ from net file shrink as other work allocates new pages.
+
+Set `SCIENT_ADAPTIVE_HISTORY=false` on the server and restart to disable acceleration,
+the extra tail scan and the new controls. The bounded queue delay, pressure checks, saved
+progress, existing pause control and recovery format still apply.
 
 Use `scient_read_fork_history` for positional membership, including during a partial conversion.
 Freeze and retention lookups must cover both ordinary rows and shared spans. Preserve the
