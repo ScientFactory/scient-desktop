@@ -31,6 +31,15 @@ it("orders asynchronous closes by intent and prevents a stale window resurrectin
   const second = b.module.useClosedViewStore;
   const later = second.getState().remember(view("later"), 2);
   const earlier = first.getState().remember(view("earlier"), 1);
+  first
+    .getState()
+    .remember(
+      {
+        ...view("earlier"),
+        surface: { kind: "scient", module: "new-tab", id: "scient:new-tab:scratch" },
+      },
+      3,
+    );
   await a.module.reopenInOrder(async () => {
     expect(first.getState().entries.map((e) => e.id)).toEqual([later, earlier]);
     first.getState().remove(later);

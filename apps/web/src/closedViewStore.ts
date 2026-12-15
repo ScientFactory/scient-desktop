@@ -49,6 +49,12 @@ const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
   }
 };
 
+// The launcher is consumed by choosing a tool. It is never a document to restore.
+const isLauncher = (entry: ClosedView) =>
+  entry.kind === "panel-tab" &&
+  entry.surface?.kind === "scient" &&
+  entry.surface.module === "new-tab";
+
 const isPersistentView = (entry: ClosedViewEntry) =>
   entry.kind !== "browser" || entry.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
@@ -179,6 +185,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         entries: [],
         remember: (view, closedAt = closeOrder()) => {
           const id = randomUUID();
+          if (isLauncher(view)) return id;
           set((state) => ({
             entries: ordered([
               { ...view, id, ...(locks ? { closedAt } : {}) },
@@ -215,7 +222,9 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       name: historyKey,
       merge: (saved, current) => {
         const persisted = (saved as Partial<ClosedViewStoreState> | undefined)?.entries;
-        const entries = Array.isArray(persisted) ? persisted : [];
+        const entries = Array.isArray(persisted)
+          ? persisted.filter((entry) => entry && !isLauncher(entry))
+          : [];
         return {
           ...current,
           entries: locks
