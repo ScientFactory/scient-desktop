@@ -9,6 +9,58 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.41",
+    publishedAt: "2026-12-15",
+    format: "paragraphs",
+    headline: "Turn your papers into a podcast 🎙️",
+    highlights: [
+      {
+        id: "podcasts-0641",
+        title: "Listen to your research",
+        description:
+          "Select papers in your Library, choose files from your project or paste some text. Scient can turn them into a podcast with one or two speakers. Choose the language, voices and length, review the script before recording, or generate everything in one click.\n\nFind your episodes, transcripts and original sources in Collections → Podcasts.",
+      },
+      {
+        id: "sublibraries-0641",
+        title: "Organize your papers into sublibraries",
+        description:
+          "Create separate reading lists for different courses, studies or chapters within the same project. A paper can belong to several libraries without duplicating its PDF. Each library keeps its own citation keys, notes and reviews.",
+      },
+      {
+        id: "chrome-profiles-0641",
+        title: "Use your existing Chrome profiles",
+        description:
+          "Connect a Chrome profile and let Scient work with websites you're already signed into. Ask it to download a paper through your university account or continue working in a tab you already have open.\n\nChoose which profiles and projects your agents can access in Settings → Accounts & secrets → Browser profiles.",
+      },
+      {
+        id: "whatsapp-memory-0641",
+        title: "Give your WhatsApp assistant a memory",
+        description:
+          "Your dedicated WhatsApp assistant can remember preferences, corrections and follow-ups across conversations. Choose how quickly it responds, enable a daily review, or use /remember, /memory and /forget to manage what it remembers.",
+      },
+      {
+        id: "project-inbox-0641",
+        title: "Start a project in seconds",
+        description:
+          "Give your project a name, choose an existing folder or import a ZIP. New Study and Research templates help you get organized from the start.\n\nEvery new project also comes with an Inbox. Drop files there and choose Organize with agent when you're ready to sort them.",
+      },
+      {
+        id: "project-accounts-0641",
+        title: "Use different accounts for different projects",
+        description:
+          "Connect multiple accounts for the same service and choose which one each project uses. Keep your university, work and personal accounts separate.",
+      },
+      {
+        id: "automatic-updates-0641",
+        title: "Updates that work around you",
+        description:
+          "Scient downloads updates in the background and can install them when you quit or after 30 minutes of inactivity. It waits while your agents are working. You can change this in Settings → About.\n\nYou can also opt into automatic updates for your AI providers.",
+      },
+    ],
+    alsoIncluded:
+      "Faster long conversations, more efficient storage, cleaner Markdown documents, searchable archived threads, customizable thread groups, improved dictation and read-aloud, more reliable scheduled tasks, and better handling of conversation forks and saved drafts.",
+  },
+  {
     version: "0.6.40",
     publishedAt: "2026-12-13",
     format: "paragraphs",
