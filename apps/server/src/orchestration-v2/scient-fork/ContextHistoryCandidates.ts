@@ -12,6 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { hasHistoricalContext } from "./context/historicalItems.ts";
 
 export interface ContextHistoryCandidate {
@@ -138,6 +139,9 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
   // Eligibility cannot silently discard malformed rows (for example a missing
   // type/id after corruption). Preserve the normal fenced read-failure path.
   yield* decodeCandidateHeaders(rows);
+  const eligible = rows.some((row) => row.fork_position !== null)
+    ? forkContextFilter(yield* readForkContext(sql, threadId))
+    : undefined;
   const generic = new Set([
     "user_message",
     "assistant_message",
@@ -148,6 +152,7 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
     "proposed_plan",
   ]);
   return rows
+    .filter((row) => row.fork_position === null || eligible?.(row.fork_position))
     .filter(
       (row) =>
         generic.has(row.type) ||

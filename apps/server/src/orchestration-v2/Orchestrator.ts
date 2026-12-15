@@ -2438,13 +2438,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // SCIENT-FORK:START — a fork's inherited history is history too, ahead of its own items.
           Effect.filterOrElse(
             () => runIds !== undefined && !runIds.includes(null),
-            (local) =>
-              projectionStore.getForkHistoryItems(threadId).pipe(
-                Effect.map((history) => {
-                  const inherited = new Set<string>(history.map((item) => item.id));
-                  return [...history, ...local.filter((item) => !inherited.has(item.id))];
-                }),
-              ),
+            (local) => projectionStore.getForkHistoryItems(threadId, local),
           ),
           // SCIENT-FORK:END
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),

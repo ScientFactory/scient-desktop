@@ -36,7 +36,11 @@ import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
-import { isLegacyContextHistoryReadable, selectContextHistory } from "./ContextHistorySource.ts";
+import {
+  isLegacyContextHistoryReadable,
+  selectContextHistory,
+  shareLegacyContextHistories,
+} from "./ContextHistorySource.ts";
 import CopyLegacyHandoffSources from "./migrations/028_CopyLegacyHandoffSources.ts";
 
 const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
@@ -405,6 +409,147 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         assert.deepEqual(repeated.messages, []);
         assert.equal(repeated.omittedItems, 0);
       }),
+  );
+
+  it.effect(
+    "ignores queued and never-started legacy resets but honors a started cancellation",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const prompts = [0, 3, 6, 9].map((ordinal, index) => {
+          const row = item(ordinal, "prompt " + index);
+          assert.ok(row.type === "user_message");
+          return { ...row, runId: RunId.make("legacy-" + index), freshContext: true as const };
+        });
+        const { store } = yield* fixture(prompts);
+        const view = ThreadId.make("cancelled-view");
+        for (const [position, row] of prompts.entries()) {
+          const status = position === 0 ? "completed" : position === 1 ? "cancelled" : "queued";
+          yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+          VALUES (${row.runId},${threadId},${position + 1},'codex',${status},'now','{"startedAt":null}')`;
+          yield* sql`INSERT INTO scient_fork_history
+          (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
+          VALUES (${view}, ${position}, ${threadId}, ${row.id}, 'user_message', NULL, 1, 1)`;
+        }
+        const visibleIds = store
+          .getForkHistoryItems(view)
+          .pipe(Effect.map((rows) => rows.map((row) => row.id)));
+        assert.deepEqual(
+          yield* visibleIds,
+          prompts.map((row) => row.id),
+        );
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json='{"startedAt":"2026-10-10T10:10:10Z"}' WHERE run_id='legacy-1'`;
+        assert.deepEqual(
+          yield* visibleIds,
+          prompts.slice(1).map((row) => row.id),
+        );
+      }),
+  );
+
+  it.effect("restricts already captured fork positions and their local copies after a clear", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const old = item(90, "Cleared local copy");
+      const prompt = item(93, "After reset");
+      assert.ok(prompt.type === "user_message");
+      const reset = { ...prompt, freshContext: true };
+      const { store, handoff } = yield* fixture([old, reset]);
+      for (const [position, row] of [old, reset].entries()) {
+        yield* sql`INSERT INTO scient_fork_history
+          (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
+          VALUES (${threadId}, ${position}, ${threadId}, ${row.id}, 'user_message', NULL, 1, 1)`;
+      }
+      const extra = item(96, "Other local item");
+      const history = yield* store.getForkHistoryItems(threadId, [old, reset, extra]);
+      assert.deepEqual(
+        history.map((row) => row.id),
+        [reset.id, extra.id],
+      );
+      const id = ContextHandoffId.make(`${handoff.id}:pending`);
+      yield* store.apply({
+        id: EventId.make("pending-before-clear"),
+        type: "context-handoff.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...handoff,
+          id,
+          historySource: {
+            id,
+            itemCount: 2,
+            entries: [old, reset].map((row, forkPosition) => ({
+              threadId,
+              itemId: row.id,
+              forkPosition,
+            })),
+          },
+        },
+      });
+      const saved = (yield* store.getThreadRecords(threadId, [
+        "contextHandoffs",
+      ])).contextHandoffs.find((candidate) => candidate.id === id)!;
+      const selected = yield* store.resolveContextHistory({
+        handoffs: [saved],
+        coverage: "Existing fork",
+        budget: 4000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      assert.deepEqual(
+        selected.messages.map((row) => row.text),
+        ["After reset"],
+      );
+      const { historySource: _source, history: _history, ...base } = handoff;
+      const messages = [old, reset, extra].map((row) => historicalMessage(row)!);
+      const legacy = {
+        ...base,
+        id: ContextHandoffId.make("legacy-pending"),
+        history: { messages, coverage: "Legacy", omittedItemIds: [], omittedItems: 0 },
+      };
+      const summary = {
+        ...base,
+        id: ContextHandoffId.make("legacy-summary"),
+        summaryText: "Cleared local copy",
+      };
+      for (const payload of [legacy, summary])
+        yield* store.apply({
+          id: EventId.make(`saved:${payload.id}`),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: now,
+          payload,
+        });
+      const archived = (yield* store.getThreadRecords(threadId, [
+        "contextHandoffs",
+      ])).contextHandoffs.filter((row) => row.id === legacy.id || row.id === summary.id);
+      assert.lengthOf(archived, 2);
+      const verify = Effect.fn(function* (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) {
+        const result = yield* store.resolveContextHistory({
+          handoffs,
+          coverage: "Existing fork",
+          budget: 4000,
+          alreadyDeliveredItemIds: new Set(),
+        });
+        assert.deepEqual(
+          result.messages.map((row) => row.text),
+          ["After reset", "Other local item"],
+        );
+        assert.notInclude(result.context, "Cleared local copy");
+      });
+      yield* verify([legacy]);
+      yield* verify(archived);
+      yield* shareLegacyContextHistories(sql, Effect.void);
+      for (const row of archived)
+        assert.deepEqual(
+          yield* sql`SELECT 1 AS shared FROM scient_handoff_shared_sources
+          WHERE source_id=${row.historySource!.id}`,
+          [{ shared: 1 }],
+        );
+      yield* verify(archived);
+      assert.equal(
+        (yield* store.getContextHandoffSummaryPage(threadId, summary.id, 0, 100))?.text,
+        summary.summaryText,
+      );
+    }),
   );
 
   it.effect(

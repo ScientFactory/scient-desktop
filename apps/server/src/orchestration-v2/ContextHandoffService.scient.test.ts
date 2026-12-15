@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { captureForkContext } from "./scient-fork/ForkContextBoundary.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ContextHistoryCandidate } from "./scient-fork/ContextHistoryCandidates.ts";
@@ -54,6 +55,44 @@ const prompt = (runId: string, scheduledTaskId?: string) =>
     ordinal: 1,
     ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
   }) as unknown as OrchestrationV2TurnItem;
+
+it("uses started resets only and preserves earlier cuts and interleaved exclusions in descendants", () => {
+  const runs = [
+    run("before", 1),
+    run("schedule", 2, true),
+    { ...run("queued", 3, true), status: "queued" as const, startedAt: null },
+    { ...run("cancelled", 4, true), status: "cancelled" as const, startedAt: null },
+    run("first", 5, true),
+    run("second", 6, true),
+  ];
+  const items = [
+    prompt("before"),
+    prompt("schedule", "task"),
+    prompt("queued"),
+    prompt("cancelled"),
+    prompt("first"),
+    prompt("before"),
+    prompt("first"),
+    prompt("second"),
+  ];
+  const source = { kind: "settled-run", runId: RunId.make("second") } as const;
+  const parent = captureForkContext(items, { runs, visibleTurnItems: [] }, source);
+  assert.deepEqual(parent.resets, [
+    { start: 4, excluded: [5] },
+    { start: 7, excluded: [] },
+  ]);
+  const inherited = items.map((item) => ({ ...item, runId: null }));
+  const cut = (length: number) =>
+    captureForkContext(
+      inherited.slice(0, length),
+      { runs: [], visibleTurnItems: [] },
+      source,
+      parent,
+    ).resets;
+  assert.deepEqual(cut(7), [{ start: 4, excluded: [5] }]);
+  assert.deepEqual(cut(5), [{ start: 4, excluded: [] }]);
+  assert.deepEqual(cut(4), []);
+});
 
 const readBounded = (scheduledTaskId?: string) => {
   const source = {
@@ -252,7 +291,7 @@ it.effect("portable fork references keep frozen rows and drop removed conversati
   }),
 );
 
-it.effect("a Scient fork's frozen rows are its inherited history, once each", () =>
+it.effect("a Scient fork resolves local copies and frozen rows together", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:frozen-digest-parent");
     const frozen = importedItem({ role: "user", id: "frozen", text: "Frozen", ordinal: 0 });
@@ -269,7 +308,11 @@ it.effect("a Scient fork's frozen rows are its inherited history, once each", ()
     };
     const items = yield* ContextHandoffService.readForkHistoryItems(
       {
-        getForkHistoryItems: () => Effect.succeed([frozen]),
+        getForkHistoryItems: (id, local) => {
+          assert.equal(id, threadId);
+          assert.deepEqual(local, [frozen, imported]);
+          return Effect.succeed([frozen, imported]);
+        },
         // The thread's own runless rows include the copy its history already lists.
         getThreadRecords: () => Effect.succeed({ turnItems: [frozen, imported] }) as never,
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),

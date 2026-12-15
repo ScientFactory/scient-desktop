@@ -538,6 +538,18 @@ These bounded compatibility repairs do not authorize general renumbering or ledg
 
 ## Provider context delivery
 
+A fork keeps the full visible transcript. Automatic context starts at the last started
+`/clear` in the selected prefix, following T3's scheduled-session and cancellation rules.
+The fork stores that position and any interleaved exclusions with its provisioning record.
+A reset prompt opened as a draft starts with empty context. Older forks use retained reset
+markers in their frozen prompts and skip runs known to have been queued or cancelled before
+starting. The server caches these results by database, thread and fork command. Older
+handoffs without positions use item IDs to exclude cleared messages. A summary that cannot
+be split across a reset stays available by explicit read. A later parent reset cannot
+change an earlier selection.
+For a truncated context, use portable delivery because a native end point alone cannot
+prove which earlier turns the provider would include.
+
 `ConversationForkNativeSource` freezes ownership proof into destination metadata. Admission and
 `ProviderTurnStartService` recheck the selected instance, driver, capabilities, source root run,
 accepted attempt, provider thread, and inclusive boundary. Codex requires a strong native turn.

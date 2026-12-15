@@ -180,6 +180,10 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
         item.runId === null ||
         (runOrdinals.get(item.runId) ?? Infinity) <= selectedRun.ordinal,
     );
+  // Reset positions are inherited unchanged. Never silently shift them if
+  // a future visibility rule filters or reorders part of the frozen prefix.
+  if (retained.some((row, at) => row.visibility === "inherited" && row.position !== at))
+    return yield* reject("The selected fork history has inconsistent positions.");
   // The fork shares the retained history by reference (its frozen membership)
   // and owns copies only of what still changes or what it can act on.
   const openRuns = openRunIds(projection.runs);

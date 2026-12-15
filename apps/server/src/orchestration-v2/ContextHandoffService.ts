@@ -346,11 +346,13 @@ export const readForkHistoryItems = Effect.fn(
 ) {
   const own = yield* readOwnHistoryItems(projectionStore, source, throughRun, fork);
   if (own.cleared) return own.items;
-  const inherited = yield* readInheritedHandoffItems(projectionStore, source.thread);
-  // SCIENT-FORK:START — copied frozen rows are also the thread's own runless rows.
-  const inheritedIds = new Set<string>(inherited.map((item) => item.id));
-  return [...inherited, ...own.items.filter((item) => !inheritedIds.has(item.id))];
+  // SCIENT-FORK:START — suppress local copies even when the inherited original is cleared.
+  // A later import can change historyOrigin without removing frozen membership.
+  if (source.thread.forkedFrom == null)
+    return yield* projectionStore.getForkHistoryItems(source.thread.id, own.items);
   // SCIENT-FORK:END
+  const inherited = yield* readRunForkAncestorItems(projectionStore, source.thread);
+  return [...inherited, ...own.items];
 });
 
 // SCIENT-FORK:START — bounded reads take references; delivery reads only the bodies it selects.

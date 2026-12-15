@@ -109,6 +109,7 @@ function withFrozenFacts(input: {
   };
   const conversationFork: ScientConversationFork = {
     commandId: command.commandId,
+    contextBoundary: admission.contextBoundary,
     sourceThreadId: source.id,
     workspaceMode: admission.workspaceMode,
     // History is shared, so only a new worktree still needs setting up.
