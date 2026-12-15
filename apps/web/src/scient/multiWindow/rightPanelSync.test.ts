@@ -123,3 +123,24 @@ it("keeps the desktop preview slot, close and restart layout local to each app w
   using restart = await desktop(false);
   expect(restart.module.getState().byThreadKey[key]?.isOpen ?? false).toBe(false);
 });
+
+it("moves a kept file into the drop slot and ignores a receipt for a replaced tab", async () => {
+  const storage = sharedLocalStorage();
+  using source = await openPanelWindow(storage);
+  const store = source.store;
+  const key = scopedThreadKey(threadA);
+  store.getState().openFile(threadA, "paper.pdf", undefined, "preview");
+  const surface = store.getState().byThreadKey[key]!.surfaces[0]!;
+  store.getState().open(threadB, "diff");
+  store.getState().transferIn(threadB, surface, 0);
+  const received = store.getState().byThreadKey[scopedThreadKey(threadB)]!;
+  expect(received.surfaces.map((item) => item.id)).toEqual(["file:paper.pdf", "diff"]);
+  expect(received.surfaces[0]).not.toHaveProperty("tabMode");
+  expect(received.activeSurfaceId).toBe(surface.id);
+  store.getState().openFile(threadA, "notes.md", undefined, "preview");
+  store.getState().transferOut(threadA, surface);
+  expect(store.getState().byThreadKey[key]!.activeSurfaceId).toBe("file:notes.md");
+  const current = store.getState().byThreadKey[key]!.surfaces[0]!;
+  store.getState().transferOut(threadA, current);
+  expect(store.getState().byThreadKey[key]?.surfaces ?? []).toEqual([]);
+});

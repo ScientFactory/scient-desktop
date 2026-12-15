@@ -148,7 +148,32 @@ export interface ScientDesktopBridge {
    * instead of beside the current one. Resolves whether a window opened.
    */
   readonly additionalAppWindow?: boolean;
-  openNewWindow?: (route?: string, options?: { readonly atCursor?: boolean }) => Promise<boolean>;
+  onPreviewSurfacePress?: (listener: (lease: string) => void) => () => void;
+  previewSurface?: (request: {
+    tabId: string;
+    lease: string;
+    action: "mount" | "layout" | "release" | "focus" | "cover";
+    partition?: string | undefined;
+    src?: string | undefined;
+    layout?:
+      | {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+          left: number;
+          top: number;
+          pageWidth: number;
+          pageHeight: number;
+          scale: number;
+          visible: boolean;
+        }
+      | undefined;
+  }) => Promise<number | string>;
+  openNewWindow?: (
+    route?: string,
+    options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
+  ) => Promise<boolean>;
   /** Scient: another app window saved client settings. */
   onClientSettingsChanged?: (listener: (settings: ClientSettings) => void) => () => void;
   /** Scient: another app window saved the connection catalog; read it again before writing. */

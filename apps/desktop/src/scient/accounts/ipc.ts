@@ -1,3 +1,4 @@
+import { previewOwner } from "../multiWindow/previewHostWindows.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
@@ -1182,7 +1183,7 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   const manager = yield* PreviewManager;
   const windows = yield* ElectronWindow;
   const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
-  const hostWindow = yield* appWindowForSender(windows, event.sender.hostWebContents?.id);
+  const hostWindow = yield* appWindowForSender(windows, previewOwner(event.sender)?.id);
   if (tabId === null || Option.isNone(hostWindow)) return;
   const contents = yield* manager.accountsWebContents(tabId);
   if (contents !== event.sender || !isCaptureGuest(event)) return;
@@ -1455,7 +1456,7 @@ const forwardLoginForm = Effect.fn("DesktopAccounts.forwardLoginForm")(function*
   const manager = yield* PreviewManager;
   const windows = yield* ElectronWindow;
   const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
-  const hostWindow = yield* appWindowForSender(windows, event.sender.hostWebContents?.id);
+  const hostWindow = yield* appWindowForSender(windows, previewOwner(event.sender)?.id);
   if (tabId === null || Option.isNone(hostWindow)) return;
   if ((yield* manager.accountsWebContents(tabId)) !== event.sender) return;
   const form = yield* readLoginForm(tabId);

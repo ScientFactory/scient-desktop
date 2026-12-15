@@ -215,7 +215,10 @@ export interface RightPanelTabsProps {
   onDuplicateSurface?: ((surface: RightPanelSurface) => void) | undefined;
   /** Shows a tab in a new app window; `atCursor` puts the window where a dragged tab was dropped. */
   onOpenSurfaceInNewWindow?:
-    | ((surface: RightPanelSurface, options?: { readonly atCursor?: boolean }) => void)
+    | ((
+        surface: RightPanelSurface,
+        options?: { readonly atCursor?: boolean; readonly dropPoint?: { x: number; y: number } },
+      ) => void)
     | undefined;
   // SCIENT-FORK:END
   onCopyFilePath: (path: FileSurfacePath, format: FilePathCopyFormat) => void;
@@ -1308,7 +1311,7 @@ function SortableTabList(props: {
       }}
       onDragStart={(event) => {
         if (!mounted.current) return;
-        dragHandlers.onDragStart();
+        dragHandlers.onDragStart(event.activatorEvent);
         if (!selectedIds.includes(String(event.active.id))) props.onClearSelection();
       }}
       // SCIENT-FORK:END
@@ -1571,6 +1574,7 @@ function RightPanelTab(
   );
   return (
     <div
+      data-panel-surface={surface.id}
       data-active-tab={props.active}
       dir="auto"
       data-selected-tab={props.selected || undefined}
@@ -1953,7 +1957,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       : entry.snapshot.navStatus.title || entry.snapshot.navStatus.url
                     : entry.surface.kind === "file"
                       ? entry.surface.relativePath
-                      : entry.surface.kind,
+                      : surfaceTitle(entry.surface, {}, props.terminalLabelsById, messages),
               })),
             } as const,
           ]
@@ -2194,6 +2198,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.onAddNewTab ? (showsLauncher ? "launcher" : "content") : undefined
         }
         // SCIENT-FORK:END
+        data-panel-thread={props.selectionScope}
         data-right-panel-tabbar
       >
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">

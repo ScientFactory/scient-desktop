@@ -1,5 +1,12 @@
 import type { BrowserWindow, WebContents } from "electron";
 
+// The guest stays attached to its original embedder when the native view changes windows.
+export const previewOwners = new WeakMap<WebContents, WebContents>();
+export function previewOwner(guest: WebContents | null | undefined): WebContents | null {
+  const host = guest?.hostWebContents;
+  return host ? (previewOwners.get(host) ?? host) : null;
+}
+
 /**
  * The app windows that host browser preview guests, and the window hosting each tab's guest. A
  * tab's host is recorded when its guest registers, because a guest can be destroyed before its
@@ -42,7 +49,7 @@ export class PreviewHostWindows {
   hostOf(guest: WebContents | null | undefined): BrowserWindow | undefined {
     if (!guest || guest.isDestroyed()) return undefined;
     return [...this.#windows].find(
-      (window) => !window.isDestroyed() && guest.hostWebContents === window.webContents,
+      (window) => !window.isDestroyed() && previewOwner(guest) === window.webContents,
     );
   }
 

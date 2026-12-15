@@ -141,9 +141,12 @@ export function followPreviewSessions(
   // moved tab, or open every browser in every window. Only surface new arrivals here.
   const independent =
     typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
-  const acceptsNew = !independent || document.hasFocus();
-  const baseline =
-    independent && (window.desktopBridge?.additionalAppWindow || previous?.listLoaded);
+  // A user-opened tab is inserted by the window that requested it. Focus can
+  // change while the shared response is in flight, so only auto-add agent reveals.
+  const automatic =
+    independent && previous?.listLoaded && document.hasFocus()
+      ? new Set(freshlyRevealedServerTabs(previous, state).map((session) => session.tabId))
+      : undefined;
   // A closed popup returns to the tab that opened it, while that tab is still open.
   const openerTabIds = new Map<string, string>();
   for (const closed of Object.values(previous?.sessions ?? {})) {
@@ -163,10 +166,7 @@ export function followPreviewSessions(
         .filter(
           (session) =>
             isHiddenFromPanel(session, state.closingTabIds) ||
-            (independent &&
-              (!acceptsNew ||
-                (baseline &&
-                  (!previous?.listLoaded || previous.sessions[session.tabId] !== undefined)))),
+            (independent && !automatic?.has(session.tabId)),
         )
         .map((session) => session.tabId),
     ),

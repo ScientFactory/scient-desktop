@@ -48,6 +48,7 @@ import {
 import { useBrowserVisibleTime } from "~/scient/analytics/browserVisibleTime";
 // SCIENT-FORK:END
 
+import { attachNativePreview } from "~/scient/multiWindow/nativePreview";
 interface ElectronWebview extends HTMLElement {
   src: string;
   partition: string;
@@ -96,7 +97,8 @@ export function HostedBrowserWebview(props: {
   const [initialSrc] = useState(() => initialUrl ?? "about:blank");
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const webviewRef = useRef<ElectronWebview | null>(null);
+  const webviewRef = useRef<HTMLElement | null>(null);
+  const nativeSurface = window.desktopBridge?.previewSurface;
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
@@ -175,7 +177,7 @@ export function HostedBrowserWebview(props: {
   }, [config]);
   // SCIENT-FORK:END
   const setWebviewRef = (node: HTMLElement | null) => {
-    webviewRef.current = node as ElectronWebview | null;
+    webviewRef.current = node;
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the webview's webContents with the desktop bridge and listens for crashes and focus
@@ -186,6 +188,7 @@ export function HostedBrowserWebview(props: {
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
     let registeredWebContentsId: number | null = null;
+    let native: ReturnType<typeof attachNativePreview> | undefined;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -194,13 +197,31 @@ export function HostedBrowserWebview(props: {
           // Tab creation and webview attachment use separate effects; wait to avoid PreviewTabNotFoundError.
           await lease.ready;
           if (disposed || webviewRef.current !== webview) return;
-          const webContentsId = webview.getWebContentsId();
+          if (nativeSurface)
+            native ??= attachNativePreview(
+              nativeSurface,
+              webview,
+              runtimeTabId,
+              config.partition,
+              webviewGeneration === 0 ? initialSrc : recoverySrc,
+            );
+          const webContentsId = native
+            ? await native.ready
+            : (webview as ElectronWebview).getWebContentsId();
+          if (disposed) return;
+          if (native && !webContentsId) {
+            recoverGuest();
+            return;
+          }
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
             await bridge.registerWebview(runtimeTabId, webContentsId);
             registeredWebContentsId = webContentsId;
+            webview.dataset.previewReady = "";
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
           }
-        } catch {}
+        } catch {
+          if (native && !disposed) recoverGuest();
+        }
       })();
     };
     const recoverGuest = () => {
@@ -242,6 +263,7 @@ export function HostedBrowserWebview(props: {
     return () => {
       disposed = true;
       if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
+      native?.release();
       unsubscribeState();
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
@@ -253,7 +275,9 @@ export function HostedBrowserWebview(props: {
     clientSettingsHydrated,
     config,
     runtimeTabId,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
+    nativeSurface,
+    initialSrc,
+    recoverySrc,
     webviewGeneration,
   ]);
 
@@ -414,6 +438,7 @@ export function HostedBrowserWebview(props: {
     hiddenSize: { width: hiddenWidth, height: hiddenHeight },
   });
 
+  const Page = nativeSurface ? "div" : "webview";
   return (
     <div
       ref={wrapperRef}
@@ -448,14 +473,17 @@ export function HostedBrowserWebview(props: {
             transformStyle: viewportTransform && fullDetail ? "preserve-3d" : undefined,
           }}
         >
-          <webview
+          <Page
             ref={setWebviewRef}
-            // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
-            {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
-            src={webviewGeneration === 0 ? initialSrc : recoverySrc}
-            partition={config.partition}
-            webpreferences={config.webPreferences}
-            {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
+            {...(nativeSurface
+              ? { tabIndex: -1, "data-workspace-keyboard-focus": "" }
+              : {
+                  allowpopups: "true" as unknown as boolean,
+                  src: webviewGeneration === 0 ? initialSrc : recoverySrc,
+                  partition: config.partition,
+                  webpreferences: config.webPreferences,
+                  ...(config.preloadUrl ? { preload: config.preloadUrl } : {}),
+                })}
             data-preview-tab={runtimeTabId}
             data-preview-server-tab={tabId}
             data-preview-viewport-mode={effectiveViewport._tag}

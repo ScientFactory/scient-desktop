@@ -1,3 +1,4 @@
+import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
 import { app, BrowserWindow, session, systemPreferences } from "electron";
@@ -350,7 +351,7 @@ const encodeScopeForDigest = (scope: string): Uint8Array =>
 // Webview guests have no window; use their embedding page.
 const previewHostWindow = (guest: WebContents | null): BrowserWindow | undefined => {
   if (guest === null || guest.isDestroyed()) return undefined;
-  const host = guest.hostWebContents ?? guest;
+  const host = previewOwner(guest) ?? guest;
   if (host.isDestroyed()) return undefined;
   return BrowserWindow.fromWebContents(host) ?? undefined;
 };

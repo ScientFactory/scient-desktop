@@ -1,0 +1,178 @@
+// @effect-diagnostics globalTimers:off -- A detached native view lives across IPC requests until reclaimed or expired.
+import type { DesktopBridge } from "@t3tools/contracts";
+import * as Electron from "electron";
+import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
+import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
+import { previewOwners } from "./previewHostWindows.ts";
+
+type Request = Parameters<NonNullable<DesktopBridge["previewSurface"]>>[0];
+interface Surface {
+  view: Electron.WebContentsView;
+  partition: string;
+  owner: Electron.BrowserWindow;
+  lease: string;
+  ready: Promise<Electron.WebContents>;
+  guest?: Electron.WebContents;
+  expiry?: ReturnType<typeof setTimeout> | undefined;
+  closed: () => void;
+}
+const surfaces = new Map<string, Surface>();
+
+export function disposePreviewSurface(tabId: string) {
+  const current = surfaces.get(tabId);
+  if (!current) return;
+  surfaces.delete(tabId);
+  clearTimeout(current.expiry);
+  current.owner.off("closed", current.closed);
+  if (!current.owner.isDestroyed()) current.owner.contentView.removeChildView(current.view);
+  if (!current.view.webContents.isDestroyed()) current.view.webContents.close();
+}
+
+// Electron destroys a <webview> with its embedding document. Move the sandboxed document
+// between native windows so the guest, its debugger and its navigation stack stay alive.
+function createSurface(
+  owner: Electron.BrowserWindow,
+  tabId: string,
+  lease: string,
+  partition: string,
+  src: string,
+): Surface {
+  const view = new Electron.WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      webviewTag: true,
+      backgroundThrottling: false,
+    },
+  });
+  view.setVisible(false);
+  const frame = view.webContents;
+  const closed = () => disposePreviewSurface(tabId);
+  const { promise, resolve, reject } = Promise.withResolvers<Electron.WebContents>();
+  const current: Surface = { view, partition, owner, lease, ready: promise, closed };
+  surfaces.set(tabId, current);
+  owner.once("closed", closed);
+  owner.contentView.addChildView(view);
+  previewOwners.set(frame, owner.webContents);
+  frame.setWindowOpenHandler(() => ({ action: "deny" }));
+  frame.on("will-navigate", (event) => event.preventDefault());
+  frame.once("destroyed", () => reject(new Error("Browser container closed")));
+  frame.on("will-attach-webview", (event, preferences, params) => {
+    if (current.guest || current.owner.isDestroyed() || params.partition !== partition) {
+      event.preventDefault();
+    } else {
+      // Apply exactly the same partition checks, preload, zoom and passkey policy.
+      current.owner.webContents.emit("will-attach-webview", event, preferences, params);
+    }
+    if (event.defaultPrevented) reject(new Error("Browser attachment declined"));
+  });
+  frame.once("did-attach-webview", (event, guest) => {
+    current.guest = guest;
+    guest.on("input-event", (_event, input) => {
+      if (input.type === "mouseDown" && current.lease && !current.owner.isDestroyed()) {
+        current.owner.webContents.send(PREVIEW_SURFACE_CHANNEL, current.lease);
+      }
+    });
+    current.owner.webContents.emit("did-attach-webview", event, guest);
+    guest.once("render-process-gone", () => {
+      if (surfaces.get(tabId) === current) closed();
+    });
+    resolve(guest);
+  });
+  // The host is static. No app preload or user-provided HTML runs here.
+  const html =
+    '<body style="margin:0;overflow:hidden"><webview allowpopups style="position:absolute;inset:0;transform-origin:top left;width:100%;height:100%"></webview></body>';
+  void frame
+    .loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html))
+    .then(() =>
+      frame.executeJavaScript(`{
+     const page=document.querySelector("webview");
+     page.setAttribute("webpreferences",${JSON.stringify(PREVIEW_WEBVIEW_PREFERENCES)});
+     page.partition=${JSON.stringify(partition)};
+     page.src=${JSON.stringify(src)};
+     void 0;
+   }`),
+    )
+    .catch(reject);
+  return current;
+}
+
+export async function updatePreviewSurface(
+  owner: Electron.BrowserWindow,
+  request: Request,
+): Promise<number | string> {
+  const { tabId, action, lease, partition, src, layout } = request;
+  let current = surfaces.get(tabId);
+  if (action === "mount" && partition && src) {
+    if (
+      current &&
+      (current.partition !== partition ||
+        current.guest?.isDestroyed() ||
+        current.view.webContents.isDestroyed())
+    ) {
+      disposePreviewSurface(tabId);
+      current = undefined;
+    }
+    current ??= createSurface(owner, tabId, lease, partition, src);
+    clearTimeout(current.expiry);
+    current.lease = lease;
+    if (current.owner !== owner) {
+      current.owner.off("closed", current.closed);
+      current.view.setVisible(false);
+      if (!current.owner.isDestroyed()) current.owner.contentView.removeChildView(current.view);
+      current.owner = owner;
+      owner.once("closed", current.closed);
+      previewOwners.set(current.view.webContents, owner.webContents);
+      owner.contentView.addChildView(current.view);
+    }
+    try {
+      const guest = await current.ready;
+      return current.lease === lease && !guest.isDestroyed() ? guest.id : 0;
+    } catch {
+      if (surfaces.get(tabId) === current) disposePreviewSurface(tabId);
+      return 0;
+    }
+  }
+  // Old layout observers and cleanup can race the destination's mount.
+  if (!current || current.owner !== owner || current.lease !== lease) return 0;
+  const { view, guest } = current;
+  if (action === "release") {
+    current.lease = "";
+    view.setVisible(false);
+    current.expiry = setTimeout(current.closed, 15000);
+  } else if (action === "cover" && view.getVisible()) {
+    // Keep the last frame behind renderer overlays, only in the owning renderer and in memory.
+    const image = await view.webContents.capturePage();
+    if (current.owner !== owner || current.lease !== lease || surfaces.get(tabId) !== current)
+      return 0;
+    return image.isEmpty()
+      ? 0
+      : image.resize({ width: Math.min(1600, image.getSize().width) }).toDataURL();
+  } else if (action === "focus") {
+    if (guest && !guest.isDestroyed()) guest.focus();
+  } else if (layout && action === "layout") {
+    const zoom = owner.webContents.getZoomFactor();
+    const px = (value: number) => Math.round(value * zoom);
+    view.setBounds({
+      x: px(layout.x),
+      y: px(layout.y),
+      width: Math.max(1, px(layout.width)),
+      height: Math.max(1, px(layout.height)),
+    });
+    const style = {
+      left: px(layout.left) + "px",
+      top: px(layout.top) + "px",
+      width: px(layout.pageWidth) + "px",
+      height: px(layout.pageHeight) + "px",
+      transform: "scale(" + layout.scale + ")",
+    };
+    void view.webContents
+      .executeJavaScript(
+        `Object.assign(document.querySelector("webview").style,${JSON.stringify(style)});void 0`,
+      )
+      .catch(() => {});
+    view.setVisible(layout.visible);
+  }
+  return guest && !guest.isDestroyed() ? guest.id : 0;
+}

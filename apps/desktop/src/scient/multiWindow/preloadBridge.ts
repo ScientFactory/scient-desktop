@@ -4,6 +4,7 @@ import type { IpcRenderer } from "electron";
 import {
   CLIENT_SETTINGS_CHANGED_CHANNEL,
   CONNECTION_CATALOG_CHANGED_CHANNEL,
+  PREVIEW_SURFACE_CHANNEL,
   OPEN_NEW_WINDOW_CHANNEL,
 } from "../../ipc/channels.ts";
 
@@ -11,12 +12,29 @@ export function makeMultiWindowBridge(
   ipc: Pick<IpcRenderer, "invoke" | "on" | "removeListener">,
 ): Pick<
   DesktopBridge,
-  "additionalAppWindow" | "openNewWindow" | "onClientSettingsChanged" | "onConnectionCatalogChanged"
+  | "onPreviewSurfacePress"
+  | "previewSurface"
+  | "additionalAppWindow"
+  | "openNewWindow"
+  | "onClientSettingsChanged"
+  | "onConnectionCatalogChanged"
 > {
   return {
+    onPreviewSurfacePress: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, lease: unknown) => {
+        if (typeof lease === "string") listener(lease);
+      };
+      ipc.on(PREVIEW_SURFACE_CHANNEL, handler);
+      return () => ipc.removeListener(PREVIEW_SURFACE_CHANNEL, handler);
+    },
+    previewSurface: (request) => ipc.invoke(PREVIEW_SURFACE_CHANNEL, request),
     additionalAppWindow: process.argv.includes("--scient-additional-window"),
     openNewWindow: (route, options) =>
-      ipc.invoke(OPEN_NEW_WINDOW_CHANNEL, { route, atCursor: options?.atCursor }),
+      ipc.invoke(OPEN_NEW_WINDOW_CHANNEL, {
+        route,
+        atCursor: options?.atCursor,
+        ...(options?.dropPoint ? { dropPoint: options.dropPoint } : {}),
+      }),
     onClientSettingsChanged: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, settings: unknown) => {
         if (typeof settings !== "object" || settings === null) return;

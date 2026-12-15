@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
 import * as Electron from "electron";
+import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 import { msg } from "gt-i18n";
 
 import {
@@ -115,6 +116,7 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   }
 }
 
+const altMenus = new WeakMap<Electron.WebContents, ReturnType<typeof makeAltMenuTap>>();
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
@@ -206,7 +208,10 @@ export class DesktopWindow extends Context.Service<
      */
     readonly openNewWindow: (
       route?: string,
-      options?: { readonly atCursor?: boolean | undefined },
+      options?: {
+        readonly atCursor?: boolean | undefined;
+        readonly dropPoint?: Electron.Point | undefined;
+      },
     ) => Effect.Effect<boolean, DesktopWindowError>;
     // SCIENT-FORK:END
   }
@@ -830,7 +835,7 @@ export const make = Effect.gen(function* () {
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
     const installContextMenu = (
-      ownerWindow: Electron.BrowserWindow,
+      originalWindow: Electron.BrowserWindow,
       contents: Electron.WebContents,
       isBrowserContents = false,
     ): void => {
@@ -838,7 +843,10 @@ export const make = Effect.gen(function* () {
       contextMenuContents.add(contents);
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
-        if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+        if (contents.isDestroyed()) return;
+        const host = isBrowserContents ? previewOwner(contents) : null;
+        const ownerWindow = host ? Electron.BrowserWindow.fromWebContents(host) : originalWindow;
+        if (!ownerWindow || ownerWindow.isDestroyed()) return;
         // Right-clicking a guest may leave native editing roles targeting the host renderer.
         contents.focus();
 
@@ -1098,18 +1106,20 @@ export const make = Effect.gen(function* () {
             });
           });
     if (altMenuTap) {
+      altMenus.set(window.webContents, altMenuTap);
       window.on("blur", altMenuTap.reset);
       // A focused Browser page receives the keys instead of the app page.
       window.webContents.on("did-attach-webview", (_event, contents) => {
         contents.on("before-input-event", (_inputEvent, input) => {
           // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+          if (!contents.isFocused() || contents.focusedFrame === null) {
             return;
           }
-          altMenuTap.onKey(input);
+          altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
         });
         contents.on("input-event", (_inputEvent, input) => {
-          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
+          if (input.type === "mouseDown" || input.type === "mouseWheel")
+            altMenus.get(previewOwner(contents) ?? contents)?.disarm();
         });
       });
     }
@@ -1757,6 +1767,7 @@ export const make = Effect.gen(function* () {
             route: parseAppWindowRoute(route),
             cascadeFrom: Option.getOrUndefined(source),
             atCursor: options?.atCursor === true,
+            dropPoint: options?.dropPoint,
           });
           if (Option.isNone(window)) return false;
           yield* electronWindow.setMain(window.value);

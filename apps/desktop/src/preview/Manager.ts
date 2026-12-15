@@ -5,7 +5,8 @@ import {
 } from "../scient/accounts/sessionIdentity.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
-import { PreviewHostWindows } from "../scient/multiWindow/previewHostWindows.ts";
+import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
+import { previewOwner, PreviewHostWindows } from "../scient/multiWindow/previewHostWindows.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
 import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
@@ -1777,22 +1778,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
       ) &&
-      ((wc.hostWebContents && shortcutsByHost.get(wc.hostWebContents)) ?? defaultShortcuts).find(
-        ({ shortcut }) =>
-          matchesKeybindingShortcut(
-            keys,
-            shortcut,
-            hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
-            undefined,
-            allowDottedIFallback,
-          ),
+      (shortcutsByHost.get(previewOwner(wc) ?? wc) ?? defaultShortcuts).find(({ shortcut }) =>
+        matchesKeybindingShortcut(
+          keys,
+          shortcut,
+          hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
+          undefined,
+          allowDottedIFallback,
+        ),
       );
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
-      const host = wc.hostWebContents;
+      const host = previewOwner(wc);
       const forwarded =
         input.type === "keyDown" &&
         !input.isComposing &&
@@ -1844,7 +1844,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
     };
     const pageUnhandledShortcut = (_event: unknown, rawKeys?: unknown): void => {
-      const host = wc.hostWebContents;
+      const host = previewOwner(wc);
       if (!host || host.isDestroyed() || !holdsKeyboardFocus(wc)) return;
       const keys = decodePageShortcutKeys(rawKeys);
       if (Option.isNone(keys)) return;
@@ -2141,6 +2141,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     }
     const updatedAt = yield* currentIso;
+    disposePreviewSurface(tabId);
     const closed: PreviewTabState = {
       ...closedTab,
       webContentsId: null,
@@ -3869,7 +3870,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
         );
         const wc = yield* requireWebContents(tabId);
-        const requestWebContents = wc.hostWebContents;
+        const requestWebContents = previewOwner(wc);
         if (requestWebContents === null) {
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
