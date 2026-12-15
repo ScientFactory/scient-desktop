@@ -2122,8 +2122,11 @@ function FilePreviewPanelContent({
     automaticRefreshUnavailable,
     cancelReloadNotice,
     file: queriedFile,
+    editBase,
+    previewBinary,
     handleSaveConfirmed,
     handleSaveFailure,
+    handleSaveRefusalRestored,
     handleSaveResolutionApplied,
     reloadNotice,
     requestManualReload,
@@ -2376,8 +2379,7 @@ function FilePreviewPanelContent({
     setRejectedCompiledReveal(revealRequestId);
   // SCIENT-FORK:END
   // Document and binary file previews render their own actions, including the rendered toggle.
-  const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  const rendersDocumentPreview = !isMedia && !renderBrowserFile && (isDocument || previewBinary);
   // SCIENT-FORK:START — a delimited data file's table is Scient's data grid, which the panel's
   // toggle swaps in like HTML's browser preview, so the panel keeps that toggle.
   const panelChoosesDocumentView =
@@ -2816,24 +2818,24 @@ function FilePreviewPanelContent({
     attachment === undefined &&
     relativePath !== null &&
     ((isHostFile && sourcePending) ||
-      (queriedFile.authoritativeData !== null &&
-        !queriedFile.authoritativeData.truncated &&
-        !queriedFile.authoritativeData.readOnly) ||
+      (editBase !== null && !editBase.truncated && !editBase.readOnly) ||
       queriedFile.failureReason === "not_found");
   const genericSaveCoordinator = useFileSaveCoordinator({
     enabled: genericSaveEnabled,
     environmentId,
     cwd,
     relativePath: relativePath ?? "",
-    revision: queriedFile.authoritativeData?.revision ?? "",
-    initialSource: queriedFile.authoritativeData?.contents ?? "",
-    ...(queriedFile.authoritativeData?.publicationAttention === undefined
+    revision: editBase?.revision ?? "",
+    initialSource: editBase?.contents ?? "",
+    ...(editBase?.publicationAttention === undefined
       ? {}
-      : { publicationAttention: queriedFile.authoritativeData.publicationAttention }),
+      : { publicationAttention: editBase.publicationAttention }),
     onPendingChange: handlePendingChange,
     onSaveFailure: handleSaveFailure,
     onSaveConfirmed: handleSaveConfirmed,
     onSaveResolutionApplied: handleSaveResolutionApplied,
+    onSaveRefusalRestored: handleSaveRefusalRestored,
+    readMissing: queriedFile.failureReason === "not_found",
     saveResolution,
   });
   const publicationAttention = markdownLease
@@ -2908,10 +2910,16 @@ function FilePreviewPanelContent({
     })();
   };
 
+  // The coordinator keeps its create-only guard until a replacement is accepted.
+  // Once the file returns, offer the choices for that copy instead of both notices.
+  const showMissingDraft =
+    !markdownLease &&
+    genericSaveCoordinator.currentMissing &&
+    (file.failureReason === "not_found" || (file.error === null && reloadNotice === null));
   const freshnessNoticeProps = {
     relativePath,
     notice: reloadNotice,
-    readError: isFolder ? null : file.error,
+    readError: isFolder || showMissingDraft ? null : file.error,
     readFailureReason: file.failureReason,
     missingFileChoices: missingFile.paths,
     onOpenFile,
@@ -3290,7 +3298,7 @@ function FilePreviewPanelContent({
       ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
-      {!markdownLease && genericSaveCoordinator.currentMissing ? (
+      {showMissingDraft ? (
         <div
           role="status"
           className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
@@ -3509,10 +3517,7 @@ function FilePreviewPanelContent({
               wordWrap={wordWrap}
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
-          ) : relativePath &&
-            absolutePath &&
-            documentAsset &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
+          ) : relativePath && absolutePath && documentAsset && (isDocument || previewBinary) ? (
             // SCIENT-FORK: an Office reader quotes this file into the panel's conversation, and is
             // kept hidden for a while once left.
             <ShelfItem shelfKey={documentShelfKey}>
@@ -3819,11 +3824,11 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
-                  initialSource={queriedFile.authoritativeData?.contents ?? ""}
-                  revision={queriedFile.authoritativeData?.revision ?? ""}
-                  {...(queriedFile.authoritativeData?.publicationAttention === undefined
+                  initialSource={editBase?.contents ?? ""}
+                  revision={editBase?.revision ?? ""}
+                  {...(editBase?.publicationAttention === undefined
                     ? {}
-                    : { publicationAttention: queriedFile.authoritativeData.publicationAttention })}
+                    : { publicationAttention: editBase.publicationAttention })}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}

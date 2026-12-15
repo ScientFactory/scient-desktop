@@ -65,6 +65,8 @@ export interface FileSaveCoordinatorOptions<A, E> {
   readonly onReviewRequiredChange?: (required: boolean) => void;
   readonly onCurrentMissingChange?: (missing: boolean) => void;
   readonly onResolutionApplied?: (action: FileSaveResolutionAction) => void;
+  /** Unsaved text came back with a refusal that still needs the user's choice. */
+  readonly onRestoredRefusal?: () => void;
 }
 
 export type FileSaveResolutionAction = "discard" | "retry";
@@ -598,6 +600,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
       !this.disposed
     )
       this.schedule(this.debounceMs);
+    if (
+      this.hasPendingChanges &&
+      (this.reviewRequired || this.failureKind === "conflict" || this.missingCurrent)
+    ) {
+      this.options.onRestoredRefusal?.();
+      this.checkMissing();
+    }
   }
 
   get publicationAttention(): ProjectFilePublicationAttention | null {
@@ -928,19 +937,62 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     if (missing) this.options.onPendingChange(true);
   }
 
+  /** Only a refusal that needs recovery holds choices; one proven unchanged ends with the next. */
+  get choiceBlocked(): boolean {
+    return this.requiresRecovery && !this.reviewRequired;
+  }
+
+  /** While a refusal waits for a choice, a file found gone moves to the missing-file review. */
+  checkMissing(): void {
+    if (!this.reviewRequired || !this.hasPendingChanges || !this.options.readForRecovery) return;
+    void this.options.readForRecovery().then(
+      (read) => {
+        if (read.missing === true && read.publicationAttention == null)
+          void this.reviewUnchangedRefusal(null);
+      },
+      () => undefined,
+    );
+  }
+
   private resolvePending(resolution: PendingResolution): void {
-    if (this.requiresRecovery || this.activeRecovery !== null || this.missingCurrent) return;
+    // A choice made while a review runs is applied once the review ends.
+    if (this.activeRecovery !== null) {
+      void this.activeRecovery.then(
+        () => this.resolvePending(resolution),
+        () => undefined,
+      );
+      return;
+    }
+    if (this.choiceBlocked) return;
+    // A choice for a file thought gone applies only once the file is read again at its version.
+    if (this.missingCurrent) {
+      void this.options.readForRecovery?.().then(
+        (current) => {
+          if (!this.missingCurrent || current.missing === true) return;
+          if (current.revision !== resolution.revision) return;
+          this.observedCurrent = { source: current.source, revision: current.revision };
+          this.setCurrentMissing(false);
+          this.resolvePending(resolution);
+        },
+        () => undefined,
+      );
+      return;
+    }
     this.clearTimer();
     if (this.saving) this.pendingResolution = resolution;
     else this.applyResolution(resolution);
   }
 
   private applyResolution(resolution: PendingResolution): void {
-    if (this.requiresRecovery) return;
-    // A transient result does not authorize abandoning or rebasing its exact owned intent.
+    if (this.choiceBlocked) return;
+    // A transient result does not authorize rebasing its exact owned intent. Abandoning it needs
+    // the server's proof that it left the file unchanged.
     if (this.intent !== null && this.failureKind === "transient") {
-      if (resolution._tag === "retry") this.schedule(0);
-      return;
+      if (resolution._tag === "retry") {
+        this.schedule(0);
+        return;
+      }
+      if (!this.unchangedRefusal) return;
     }
     if (this.observedCurrent.revision === resolution.revision)
       this.baselineSource = this.observedCurrent.source;
@@ -950,6 +1002,11 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     this.failureKind = null;
     this.outcome = null;
     this.recoveryAcceptedHold = false;
+    this.setCurrentMissing(false);
+    if (this.unchangedRefusal) {
+      this.unchangedRefusal = false;
+      this.options.onReviewRequiredChange?.(false);
+    }
     if (resolution._tag === "discard") {
       this.latestContents = this.baselineSource;
       this.confirmedEditRevision = this.latestRevision;
@@ -1035,6 +1092,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
         this.intent = null;
         this.failureKind = null;
         this.outcome = null;
+        if (this.unchangedRefusal) {
+          this.unchangedRefusal = false;
+          this.options.onReviewRequiredChange?.(false);
+        }
         await this.checkpoint();
         confirmed = this.options.onConfirmed(intent.contents, result.value) !== false;
       } else {
@@ -1069,7 +1130,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
         (read) => this.observePublicationAttention(read.publicationAttention),
         () => undefined,
       );
-    }
+    } else if (this.requiresRecovery) this.checkMissing();
     if (this.pendingResolution !== null) {
       const resolution = this.pendingResolution;
       this.pendingResolution = null;

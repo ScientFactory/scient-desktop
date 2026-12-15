@@ -144,6 +144,30 @@ describe("pending file surface departures", () => {
     expect(departed).toHaveBeenCalledOnce();
   });
 
+  it("names the failed save, not the notice, while the held file's notice has no working choice", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const root = await mountHost(_fixture);
+    const harness = createDepartureHarness();
+    const noChoice = new Set<string>();
+    const options: PendingSurfaceDepartureOptions = { getNoChoiceSurfaceIds: () => noChoice };
+    await act(
+      async () => await root.rerender(<harness.Harness pending={pending} options={options} />),
+    );
+
+    await act(() => harness.request(() => undefined));
+    expect(mocks.addToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Finishing the file save" }),
+    );
+
+    noChoice.add("file:notes.md");
+    await act(() => harness.request(() => undefined));
+    const held = (mocks.addToast.mock.calls.at(-1) as unknown as [{ title: string }])[0];
+    expect(held).toMatchObject({ type: "warning", title: "Couldn’t save" });
+    expect(JSON.stringify(held)).not.toContain("Resolve the file notice");
+  });
+
   it("cancels a requested departure on attention and does not resume after recovery", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

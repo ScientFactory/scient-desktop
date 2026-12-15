@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- a notebook is held as its bytes, keyed by size and mtime.
+import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -12,6 +13,7 @@ import {
   type NotebookEdit,
   type NotebookFold,
   type NotebookEditInput,
+  type NotebookEditResult,
   type NotebookOutputJson,
   type NotebookReadInput,
   type NotebookReadOutputInput,
@@ -546,6 +548,18 @@ interface EditOutcome {
   readonly expired: ReadonlyArray<string>;
 }
 
+/** Keeps what a batch did under its request ID, so the same request is answered, not applied again. */
+function remember(
+  receipts: Map<string, EditOutcome>,
+  requestId: string | undefined,
+  outcome: EditOutcome,
+) {
+  if (requestId === undefined) return outcome;
+  receipts.set(requestId, outcome);
+  if (receipts.size > MAX_RECEIPTS) receipts.delete(receipts.keys().next().value ?? "");
+  return outcome;
+}
+
 const revisionOf = (notebook: OpenNotebook) =>
   `${serverEpoch}.${notebook.loadId}.${notebook.version}`;
 
@@ -626,7 +640,10 @@ export const makeNotebookStore = Effect.gen(function* () {
   const storeScope = yield* Effect.scope;
   let loads = 0;
 
-  /** Lets go of notebooks nobody is using and nothing is waiting to save. */
+  /**
+   * Lets go of notebooks nobody is using and nothing is waiting to save. Nothing else takes an
+   * open notebook out of memory, so work that waited for one still finds it registered.
+   */
   const evictIdle = () => {
     for (const [path, candidate] of notebooks) {
       if (notebooks.size <= MAX_OPEN_NOTEBOOKS) break;
@@ -638,15 +655,25 @@ export const makeNotebookStore = Effect.gen(function* () {
     }
   };
 
+  const fileBytesNow = (absolutePath: string) =>
+    Effect.tryPromise({
+      try: () => NodeFSP.readFile(absolutePath),
+      catch: (cause) => fail(`This notebook could not be read: ${describe(cause)}`),
+    });
   const fileState = (absolutePath: string) =>
     Effect.tryPromise({
       try: () => NodeFSP.stat(absolutePath),
       catch: (cause) => fail(`This notebook could not be opened: ${describe(cause)}`),
     });
-  const readNotebookFile = (absolutePath: string) =>
+  /**
+   * Bytes that are not UTF-8 would be re-encoded by any edit, so the notebook only opens when they
+   * are. A version restored from history keeps its exact bytes (`editable` false).
+   */
+  const readNotebookFile = (absolutePath: string, editable = true) =>
     Effect.tryPromise({
       try: async () => {
         const fileBytes = await NodeFSP.readFile(absolutePath);
+        if (editable) new TextDecoder("utf-8", { fatal: true }).decode(fileBytes);
         return { fileBytes, index: indexNotebook(fileBytes) };
       },
       catch: (cause) => fail(`This notebook could not be read: ${describe(cause)}`),
@@ -674,10 +701,14 @@ export const makeNotebookStore = Effect.gen(function* () {
     notebook.version += 1;
   });
 
-  const open = Effect.fn("NotebookStore.open")(function* (address: {
-    readonly cwd: string;
-    readonly path: string;
-  }) {
+  /** `look` false skips reading an open notebook again, for work that reads it under its own lock. */
+  const open = Effect.fn("NotebookStore.open")(function* (
+    address: {
+      readonly cwd: string;
+      readonly path: string;
+    },
+    look = true,
+  ) {
     const { absolutePath, relativePath } = yield* workspacePaths
       .resolveRelativePathWithinRoot({ workspaceRoot: address.cwd, relativePath: address.path })
       .pipe(Effect.mapError(() => fail("This notebook is outside the project.")));
@@ -686,6 +717,7 @@ export const makeNotebookStore = Effect.gen(function* () {
       notebooks.delete(absolutePath);
       notebooks.set(absolutePath, existing);
       existing.users += 1;
+      if (!look) return existing;
       yield* existing.lock
         .withPermits(1)(refresh(existing))
         .pipe(Effect.onError(() => Effect.sync(() => (existing.users -= 1))));
@@ -827,14 +859,15 @@ export const makeNotebookStore = Effect.gen(function* () {
       }),
     );
 
+  const releaseNotebook = (notebook: OpenNotebook) =>
+    Effect.sync(() => {
+      notebook.users -= 1;
+      evictIdle();
+    });
+
   /** Opens a notebook for one request, which keeps it in memory until the request ends. */
-  const openFor = (address: { readonly cwd: string; readonly path: string }) =>
-    Effect.acquireRelease(open(address), (notebook) =>
-      Effect.sync(() => {
-        notebook.users -= 1;
-        evictIdle();
-      }),
-    );
+  const openFor = (address: { readonly cwd: string; readonly path: string }, look = true) =>
+    Effect.acquireRelease(open(address, look), releaseNotebook);
 
   yield* Effect.addFinalizer(() =>
     Effect.forEach(
@@ -870,21 +903,100 @@ export const makeNotebookStore = Effect.gen(function* () {
     } satisfies NotebookOutputJson;
   }, Effect.scoped);
 
+  /** Writes a File versions entry back exactly, over the bytes the notebook holds now. */
+  const restoreVersion = Effect.fn("NotebookStore.restoreVersion")(function* (
+    target: { readonly cwd: string; readonly relativePath: string },
+    current: Buffer,
+    versionId: string,
+  ) {
+    const history = yield* workspaceFileSystem
+      .listFileVersions(target)
+      .pipe(Effect.mapError((cause) => fail(describe(cause))));
+    const version = history.versions.find((entry) => entry.versionId === versionId);
+    if (!version) return yield* fail("This retained notebook version is unavailable.");
+    const { fileBytes, index } = yield* readNotebookFile(version.retainedPath, false);
+    if (bytesRevision(fileBytes) !== version.revision)
+      return yield* fail("This retained notebook version changed.");
+    yield* workspaceFileSystem
+      .writeBinaryFile({
+        ...target,
+        bytes: fileBytes,
+        expectedRevision: bytesRevision(current),
+        keepPreviousVersion: true,
+      })
+      .pipe(Effect.mapError((cause) => fail(describe(cause))));
+    return { fileBytes, index };
+  });
+
+  /**
+   * A notebook whose bytes are not UTF-8 never opens for editing, but File versions can still
+   * put another version back over it. If already open, hold it for the edit before releasing
+   * the opening lock. Otherwise idle eviction could force a strict UTF-8 reopen mid-restore.
+   */
+  const prepareRestore = Effect.fn("NotebookStore.prepareRestore")(function* (
+    request: NotebookEditInput,
+    versionId: string,
+  ) {
+    const { absolutePath, relativePath } = yield* workspacePaths
+      .resolveRelativePathWithinRoot({ workspaceRoot: request.cwd, relativePath: request.path })
+      .pipe(Effect.mapError(() => fail("This notebook is outside the project.")));
+    // Nothing opens the notebook while this holds `opening`.
+    return yield* opening.withPermits(1)(
+      Effect.gen(function* () {
+        const notebook = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const existing = notebooks.get(absolutePath);
+            if (existing) existing.users += 1;
+            return existing;
+          }),
+          (existing) => (existing ? releaseNotebook(existing) : Effect.void),
+        );
+        if (notebook) return { notebook };
+        const current = yield* fileBytesNow(absolutePath);
+        if (NodeBuffer.isUtf8(current)) return null;
+        const saved = kept.get(absolutePath) ?? { removed: new Map(), receipts: new Map() };
+        let outcome =
+          request.requestId === undefined ? undefined : saved.receipts.get(request.requestId);
+        if (outcome === undefined) {
+          if (freshRuns.has(absolutePath))
+            return yield* fail("Editing resumes when the fresh run finishes.");
+          yield* restoreVersion({ cwd: request.cwd, relativePath }, current, versionId);
+          saved.removed.clear();
+          outcome = remember(saved.receipts, request.requestId, { refused: [], expired: [] });
+          // The notebook opens with these receipts, so a repeated request is answered.
+          kept.delete(absolutePath);
+          kept.set(absolutePath, saved);
+          if (kept.size > MAX_UNDO_NOTEBOOKS) kept.delete(kept.keys().next().value ?? "");
+        }
+        const restored: NotebookEditResult = {
+          revision: `${serverEpoch}.${(loads += 1)}.0`,
+          refused: outcome.refused,
+          ...(outcome.expired.length === 0 ? {} : { expired: outcome.expired }),
+        };
+        return { restored };
+      }),
+    );
+  });
+
   const edit = Effect.fn("NotebookStore.edit")(function* (request: NotebookEditInput) {
-    const notebook = yield* openFor(request);
+    const [only] = request.edits;
+    const restoring =
+      request.edits.length === 1 &&
+      only?._tag === "restore-file-version" &&
+      isFileHistoryVersion(only.versionId);
+    const prepared = restoring ? yield* prepareRestore(request, only.versionId) : null;
+    if (prepared && "restored" in prepared) return prepared.restored;
+    // The edit reads the file under the same lock it applies under, so nothing gets in between. A
+    // restore reads it itself, as it may be a version that is not UTF-8.
+    const notebook = prepared?.notebook ?? (yield* openFor(request, false));
     const outcome = yield* notebook.lock.withPermits(1)(
       Effect.gen(function* () {
         const pendingBefore = notebook.pending.length;
         const answered =
           request.requestId === undefined ? undefined : notebook.receipts.get(request.requestId);
         if (answered !== undefined) return answered;
-        const remember = (outcome: EditOutcome) => {
-          if (request.requestId === undefined) return outcome;
-          notebook.receipts.set(request.requestId, outcome);
-          if (notebook.receipts.size > MAX_RECEIPTS)
-            notebook.receipts.delete(notebook.receipts.keys().next().value ?? "");
-          return outcome;
-        };
+        const done = (outcome: EditOutcome) =>
+          remember(notebook.receipts, request.requestId, outcome);
         if (
           freshRuns.has(notebook.absolutePath) &&
           request.edits.some((edit) => edit._tag !== "set-fold")
@@ -897,39 +1009,37 @@ export const makeNotebookStore = Effect.gen(function* () {
             return yield* fail("Choose one notebook version from File versions.");
           if (notebook.pending.length > 0)
             return yield* fail("Save pending notebook changes before restoring a version.");
-          yield* refresh(notebook);
-          const target = { cwd: notebook.cwd, relativePath: notebook.relativePath };
-          const history = yield* workspaceFileSystem
-            .listFileVersions(target)
-            .pipe(Effect.mapError((cause) => fail(describe(cause))));
-          const version = history.versions.find(({ versionId }) => versionId === restore.versionId);
-          if (!version) return yield* fail("This retained notebook version is unavailable.");
-          const { fileBytes, index } = yield* readNotebookFile(version.retainedPath);
-          if (bytesRevision(fileBytes) !== version.revision)
-            return yield* fail("This retained notebook version changed.");
-          yield* workspaceFileSystem
-            .writeBinaryFile({
-              ...target,
-              bytes: fileBytes,
-              expectedRevision: bytesRevision(notebook.fileBytes),
-              keepPreviousVersion: true,
-            })
-            .pipe(Effect.mapError((cause) => fail(describe(cause))));
+          const { fileBytes, index } = yield* restoreVersion(
+            { cwd: notebook.cwd, relativePath: notebook.relativePath },
+            yield* fileBytesNow(notebook.absolutePath),
+            restore.versionId,
+          );
           const state = yield* fileState(notebook.absolutePath);
-          notebook.index = index;
+          const editable = NodeBuffer.isUtf8(fileBytes);
+          // The same notebook holds the restored version. One that is not UTF-8 keeps its exact
+          // bytes but is not edited: no state matches, so the next use reads it strictly and fails.
+          if (editable) notebook.index = index;
           notebook.fileBytes = fileBytes;
-          notebook.size = state.size;
-          notebook.mtimeMs = state.mtimeMs;
+          notebook.size = editable ? state.size : -1;
+          notebook.mtimeMs = editable ? state.mtimeMs : -1;
+          notebook.attempted = null;
           notebook.removed.clear();
           notebook.version += 1;
-          return remember({ refused: [], expired: [] });
+          return done({ refused: [], expired: [] });
         }
+        // Work that waited for the lock starts from the file as it is now.
+        yield* refresh(notebook);
         const refused: string[] = [];
         const expired: string[] = [];
         for (const change of request.edits) {
           if (change._tag === "restore-file-version") continue;
-          if (sourceMovedOn(notebook.index, change)) {
-            refused.push((change as Extract<NotebookEdit, { _tag: "set-source" }>).cellId);
+          // Text for a cell that is not here would change nothing, so the writer keeps it.
+          if (
+            change._tag === "set-source" &&
+            (sourceMovedOn(notebook.index, change) ||
+              !notebook.index.cells.some((cell) => cell.id === change.cellId))
+          ) {
+            refused.push(change.cellId);
             continue;
           }
           const record =
@@ -951,7 +1061,7 @@ export const makeNotebookStore = Effect.gen(function* () {
         if (request.edits.length > 0) notebook.version += 1;
         // A worker owns every pending edit before anything can interrupt this request.
         if (notebook.pending.length > pendingBefore) yield* scheduleSave(notebook);
-        return remember({ refused, expired });
+        return done({ refused, expired });
       }).pipe(Effect.uninterruptible),
     );
     const saveProblem = request.durable
@@ -990,6 +1100,7 @@ export const makeNotebookStore = Effect.gen(function* () {
     }).pipe(Effect.mapError((cause) => fail(`A run's output could not be read: ${cause.message}`)));
     const recorded = yield* notebook.lock.withPermits(1)(
       Effect.gen(function* () {
+        yield* refresh(notebook);
         const cell = notebook.index.cells.find((entry) => entry.id === request.cellId);
         const last = cell === undefined ? null : cellRun(cell.fields);
         // The server and an open notebook both record a run, and a result never replaces a newer
@@ -1034,6 +1145,7 @@ export const makeNotebookStore = Effect.gen(function* () {
     const notebook = yield* openFor(request);
     yield* notebook.lock.withPermits(1)(
       Effect.gen(function* () {
+        yield* refresh(notebook);
         const cell = notebook.index.cells.find((entry) => entry.id === request.cellId);
         if (cell === undefined || pendingExecution(cell.fields) !== request.executionId) return;
         const edit: RunResult = {

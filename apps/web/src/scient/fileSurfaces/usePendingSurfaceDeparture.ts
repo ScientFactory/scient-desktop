@@ -4,6 +4,7 @@ import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
+import { failedSaveHoldCopy } from "./pendingSurfaceDepartureCopy";
 
 export function pendingSurfaceBlocksActivation(input: {
   readonly activeSurfaceId: string | null;
@@ -35,6 +36,8 @@ export interface PendingSurfaceDepartureOptions {
   /** Read synchronous persistence truth before React has committed its snapshot. */
   readonly getPendingSurfaceIds?: () => ReadonlySet<string>;
   readonly getAttentionSurfaceIds?: () => ReadonlySet<string>;
+  /** Surfaces whose notice offers no working choice; the hold then names the failed save. */
+  readonly getNoChoiceSurfaceIds?: () => ReadonlySet<string>;
   readonly onFlush?: (surfaceIds: ReadonlyArray<string>) => void;
   readonly onAttention?: (surfaceId: string) => void;
 }
@@ -131,6 +134,12 @@ export function usePendingSurfaceDeparture(
             description: m(msg("Scient will continue when your changes are on disk.")),
           });
         }, 1_000);
+      } else if (
+        surfaceIds.some(
+          (id) => pending.has(id) && options.getNoChoiceSurfaceIds?.().has(id) === true,
+        )
+      ) {
+        noticeIdRef.current = toastManager.add({ type: "warning", ...failedSaveHoldCopy(m) });
       } else {
         noticeIdRef.current = toastManager.add({
           type: "warning",
