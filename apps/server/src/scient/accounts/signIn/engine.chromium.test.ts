@@ -840,5 +840,6 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
     expect([before, key.generate()].some((code) => sent === "test-prefix" + code)).toBe(true);
     expect(result.outcome).toBe("signed-in");
     expect(result).not.toHaveProperty("savedPasswordUsed");
+    expect(result).toHaveProperty("savedHujiUsed", true);
   }),
 );

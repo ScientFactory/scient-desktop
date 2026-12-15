@@ -1061,6 +1061,8 @@ export interface AccountsServiceShape {
   readonly recordUse: (
     entry: Omit<AccountActivityEntry, "at" | "decision"> & {
       readonly savedPasswordUsed?: boolean;
+      /** This attempt submitted the stored HUJI combination. Never proof of the password. */
+      readonly savedHujiUsed?: boolean;
       /**
        * The person's own sign-in: the only outcome that replaces their university sign-out; signed
        * in, it also ends their sign-out of the site.

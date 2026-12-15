@@ -2347,8 +2347,13 @@ it.effect("a refused HUJI code records a code rejection without another password
       refused: true,
     }));
     const reads: string[][] = [];
+    const recorded: Array<Parameters<AccountsService["Service"]["recordUse"]>[0]> = [];
     const service = AccountsService.of({
       ...attempt.service,
+      recordUse: (entry, message, wait) => {
+        recorded.push(entry);
+        return attempt.service.recordUse(entry, message, wait);
+      },
       resolveSecrets: (id, fields) =>
         Effect.sync(() => {
           expect(id).toBe(base.accountId);
@@ -2362,6 +2367,9 @@ it.effect("a refused HUJI code records a code rejection without another password
     });
     yield* attempt.run(rows[0]!, paper("user"), service);
     expect(rows[0]?.signIn?.state).toBe("code-rejected");
+    expect(recorded).toContainEqual(
+      expect.objectContaining({ savedHujiUsed: true, signInOutcome: "code-rejected" }),
+    );
     expect(reads).toEqual([["hujiId", "hujiPin", "hujiKey"]]);
     expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
   }),

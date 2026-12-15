@@ -155,14 +155,14 @@ export const AccountSecretSummary = Schema.Struct({
   copies: Schema.optional(Schema.Array(AccountValueSource)),
   /** Last four characters of a token-like value held by Scient; never for passwords. */
   hint: Schema.optional(Schema.String.check(Schema.isMaxLength(4))),
-  /** Passwords only: when a sign-in with this value last worked. A new value starts without it. */
+  /** Password or HUJI setup (on hujiKey): when this method last worked. A new value starts without it. */
   verifiedAt: Schema.optional(IsoDateTime),
   /** Passwords only: when the browser it was imported from last changed it. */
   changedAt: Schema.optional(IsoDateTime),
   /** Passwords only: when a newer password replaced the one kept for recovery. */
   previousAt: Schema.optional(IsoDateTime),
   /**
-   * Passwords only: when the site refused this value as Scient typed it. Bound to the value: a new
+   * Password or HUJI setup (on hujiKey): when the site refused this method. Bound to the value: a new
    * one starts without it, and only a sign-in where Scient types it again clears it.
    */
   refusedAt: Schema.optional(IsoDateTime),

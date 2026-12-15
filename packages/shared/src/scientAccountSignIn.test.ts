@@ -8,6 +8,8 @@ import {
   type AutomaticSignInCaller,
   refusalCounts,
   signInChoiceLabels,
+  signInHeld,
+  signInHoldEnds,
   signInsForTab,
   signsInAlone,
 } from "./scientAccountSignIn.ts";
@@ -143,6 +145,14 @@ describe("a refused password", () => {
 });
 
 describe("signing in alone", () => {
+  it("holds a refused HUJI key even without generic TOTP and leaves a typed code transient", () => {
+    const signIn = { state: "code-rejected" as const, at: "2026-12-01T00:00:00.000Z" };
+    const later = Date.parse("2026-12-03T00:00:00.000Z");
+    const saved = { signIn, secrets: { hujiKey: { source: { type: "scient" as const } } } };
+    expect(signInHeld(saved, later)).toBe(true);
+    expect(signInHoldEnds(saved)).toBeUndefined();
+    expect(signInHeld({ signIn }, later)).toBe(false);
+  });
   it("answers a recorded 2FA step only while its key is still saved", () => {
     const context = { renewAutomatically: true, factor: "totp" as const, nowMs: 0 };
     const withKey = {

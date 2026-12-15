@@ -2239,7 +2239,12 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
   The login username continues to identify the password and its shared copies.
   Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
-  This path skips password capture and proof, even after a handoff.
+  This path skips password capture and proof, even after a handoff. The engine marks an
+  actual saved HUJI submission separately. For the matching account version, the service
+  records success or refusal on the HUJI key. A reused session proves nothing about the key.
+  Library readiness requires a complete setup, a successful submission and no additional
+  challenge. A refusal holds automatic attempts across restarts and unrelated edits. A
+  successful explicit retry clears the hold. Changing the setup requires fresh proof.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues

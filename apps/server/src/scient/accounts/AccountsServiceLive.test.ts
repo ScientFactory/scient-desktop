@@ -27,7 +27,12 @@ import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
 import { universityPeer } from "@t3tools/shared/scientLoginIdentity";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
-import { attemptKeys, signInHeld } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  signInHeld,
+  signsInAlone,
+  automaticSignInBlocks,
+} from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
@@ -7478,4 +7483,94 @@ it.effect(
         {},
       );
     }),
+);
+
+it.effect("HUJI readiness and refusal follow the tested setup through reload and repair", () =>
+  Effect.gen(function* () {
+    const storage = memoryStore();
+    const { service } = yield* makeHarness({ storage });
+    const origin = "https://idp.cc.huji.ac.il";
+    const details = {
+      ...website().details,
+      sites: ["huji.ac.il", origin],
+      institution: { name: "HUJI", domain: "huji.ac.il", entityId: origin + "/entity" },
+      hujiOtp: 60 as const,
+    };
+    const field = (value: string) => ({ type: "scient" as const, value });
+    const login = { name: "HUJI", details };
+    const pin = field("test-pin");
+    const { accountId } = yield* service.save({
+      ...login,
+      secrets: {
+        hujiId: field("123456789"),
+        hujiPin: pin,
+        hujiKey: field(new TOTP({ period: 60 }).toString()),
+      },
+    });
+    const current = (s: Service) => Effect.map(s.snapshot, (snapshot) => snapshot.accounts[0]!);
+    const tomorrow = (yield* Clock.currentTimeMillis) + 86_400_000;
+    const ready = (row: AccountSummary) =>
+      signsInAlone(row, {
+        rows: [row],
+        factor: "none",
+        renewAutomatically: true,
+        nowMs: tomorrow,
+      });
+    const result = (
+      s: Service,
+      version: string,
+      signInOutcome: "signed-in" | "code-rejected",
+      savedHujiUsed = true,
+    ) =>
+      s.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          byPerson: true,
+          outcome: signInOutcome === "signed-in" ? "ok" : "error",
+          signInOutcome,
+          savedHujiUsed,
+          version,
+        },
+        undefined,
+        true,
+      );
+    const initial = yield* current(service);
+    yield* result(service, initial.updatedAt, "signed-in", false);
+    expect(ready(yield* current(service))).toBe(false);
+    yield* result(service, initial.updatedAt, "signed-in");
+    const verified = yield* current(service);
+    expect(ready(verified)).toBe(true);
+    expect(verified.secrets.password).toBeUndefined();
+    yield* result(service, verified.updatedAt, "code-rejected");
+    const { service: again } = yield* makeHarness({ storage });
+    const blocked = (row: AccountSummary) =>
+      automaticSignInBlocks({
+        account: row,
+        newest: row.signIn,
+        oneSession: false,
+        renewAutomatically: true,
+        caller: "unattended",
+        nowMs: tomorrow,
+      });
+    expect(blocked(yield* current(again))).toContain("code-rejected");
+    yield* again.recordCheck(accountId, { state: "signed-in" });
+    yield* again.save({ ...login, accountId, secrets: { ...website().secrets, hujiPin: pin } });
+    const untouched = yield* current(again);
+    expect(blocked(untouched)).toContain("code-rejected");
+    // Completing the sign-in by hand does not vindicate the rejected setup.
+    yield* result(again, untouched.updatedAt, "signed-in", false);
+    expect(blocked(yield* current(again))).toContain("code-rejected");
+    yield* result(again, untouched.updatedAt, "signed-in");
+    expect(ready(yield* current(again))).toBe(true);
+    yield* result(again, untouched.updatedAt, "code-rejected");
+    yield* again.save({ ...login, accountId, secrets: { hujiPin: field("another-test-pin") } });
+    yield* result(again, untouched.updatedAt, "signed-in");
+    yield* result(again, untouched.updatedAt, "code-rejected");
+    const repaired = yield* current(again);
+    expect(blocked(repaired)).not.toContain("code-rejected");
+    expect(ready(repaired)).toBe(false);
+    yield* result(again, repaired.updatedAt, "signed-in");
+    expect(ready(yield* current(again))).toBe(true);
+  }),
 );

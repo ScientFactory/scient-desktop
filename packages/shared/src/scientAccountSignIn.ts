@@ -5,7 +5,7 @@ import type {
   AccountSummary,
   AutomaticSignInBlock,
 } from "@t3tools/contracts";
-import { loginGroups, loginUserKey } from "./scientLoginIdentity.ts";
+import { hujiAccount, loginGroups, loginUserKey } from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
 import { membershipKeys } from "./scientUniversityGroups.ts";
 import { parseUrl } from "./url.ts";
@@ -18,6 +18,22 @@ const LATER_RETRY_MS = 24 * 60 * 60 * 1000;
 const LOOK_WRITE_MS = 60 * 60 * 1000;
 
 type SignInFields = Pick<AccountSummary, "signIn"> & Partial<Pick<AccountSummary, "secrets">>;
+
+// The dedicated key exists only while this membership uses HUJI codes. A password
+// kept alongside it for ordinary website logins cannot prove or block this method.
+const activePassword = ({ secrets }: SignInFields) =>
+  secrets?.hujiKey ? undefined : secrets?.password;
+
+export function hasSavedSignIn(row: AccountSummary) {
+  const { details, secrets } = row;
+  if (details.kind !== "website" || !details.hujiOtp) return secrets.password !== undefined;
+  return (
+    hujiAccount(details) &&
+    !!secrets.hujiPin &&
+    !!secrets.hujiKey &&
+    (!!secrets.hujiId || /^\d+$/.test(details.username ?? ""))
+  );
+}
 
 /** What a sign-in attempt leaves besides `signed-in`. A look can also find a limit or `needs-you`. */
 const ATTEMPT_STATES: ReadonlySet<AccountSignInState> = new Set([
@@ -41,9 +57,11 @@ export const siteLimiting = (account: Pick<AccountSummary, "signIn">, nowMs: num
  * changes the password or code replaces it; nothing seen on the site does (see `withSignIn`).
  */
 export const signInRefused = (account: SignInFields) =>
+  account.secrets?.hujiKey?.refusedAt !== undefined ||
   account.signIn?.state === "password-rejected" ||
   // A one-time code the user typed says nothing about what's saved, and nothing here can change it.
-  (account.signIn?.state === "code-rejected" && account.secrets?.totp !== undefined);
+  (account.signIn?.state === "code-rejected" &&
+    (account.secrets?.totp !== undefined || account.secrets?.hujiKey !== undefined));
 
 /** A password that worked this recently may be refused once without counting against it. */
 const DOUBT_WITHIN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -99,12 +117,12 @@ export const signInHeld = (account: SignInFields, nowMs: number, attended = fals
   const { signIn } = account;
   // A password the site refused waits for a new one, whatever its sessions show since.
   if (
-    account.secrets?.["password"]?.refusedAt !== undefined ||
-    account.secrets?.["password"]?.silentReturns === 2
+    activePassword(account)?.refusedAt !== undefined ||
+    activePassword(account)?.silentReturns === 2
   )
     return true;
-  if (!signInStopped(signIn)) return false;
   if (signInRefused(account)) return true;
+  if (!signInStopped(signIn)) return false;
   if (signIn!.state === "limited") return within(signIn, LIMITED_PAUSE_MS, nowMs);
   if (signIn!.state === "needs-you") return !attended;
   return within(signIn, (signIn!.failures ?? 1) > 1 ? LATER_RETRY_MS : FIRST_RETRY_MS, nowMs);
@@ -119,8 +137,8 @@ export const signInHoldEnds = (account: SignInFields) => {
   if (
     !signIn ||
     !signInStopped(signIn) ||
-    account.secrets?.["password"]?.refusedAt ||
-    account.secrets?.["password"]?.silentReturns === 2
+    activePassword(account)?.refusedAt ||
+    activePassword(account)?.silentReturns === 2
   )
     return;
   if (signInRefused(account) || signIn.state === "needs-you") return;
@@ -135,7 +153,7 @@ export const signInHoldEnds = (account: SignInFields) => {
 
 /**
  * Whether Scient can sign this login in by itself when a paper needs it, as the engine judges it:
- * saved password, second step `none`, or `totp` with its 2FA key still saved, and nothing in the
+ * proven HUJI setup with no further step, or saved password and second step `none`, or `totp` with its 2FA key still saved, and nothing in the
  * one rule (`automaticSignInBlocks`, unattended) but the login's own tab submit not yet settled,
  * which the person's tab settles. `siteBudget` is the login's unexpired hour (`signInHourOf`).
  */
@@ -151,9 +169,10 @@ export const signsInAlone = (
 ) => {
   if (
     row.details.kind !== "website" ||
-    row.secrets["password"] === undefined ||
-    (context.factor !== "none" && context.factor !== "totp") ||
-    (context.factor === "totp" && row.secrets["totp"] === undefined)
+    !hasSavedSignIn(row) ||
+    (row.details.hujiOtp
+      ? !row.secrets.hujiKey?.verifiedAt || context.factor !== "none"
+      : context.factor !== "none" && !(context.factor === "totp" && row.secrets.totp))
   )
     return false;
   const rows = context.rows.some(({ accountId }) => accountId === row.accountId)
@@ -226,16 +245,17 @@ export function automaticSignInBlocks(input: {
   const blocks: AutomaticSignInBlock[] = [];
   if (loginHeld(account, newest, nowMs, caller !== "unattended"))
     blocks.push(
-      account.secrets?.["password"]?.refusedAt !== undefined ||
-        newest?.state === "password-rejected"
-        ? "password-rejected"
-        : account.secrets?.["password"]?.silentReturns === 2
-          ? "needs-you"
-          : newest?.state === "code-rejected" && signInRefused(login)
-            ? "code-rejected"
-            : newest?.state === "limited" || newest?.state === "needs-you"
-              ? newest.state
-              : "failed",
+      account.secrets?.hujiKey?.refusedAt
+        ? "code-rejected"
+        : activePassword(account)?.refusedAt !== undefined || newest?.state === "password-rejected"
+          ? "password-rejected"
+          : activePassword(account)?.silentReturns === 2
+            ? "needs-you"
+            : newest?.state === "code-rejected" && signInRefused(login)
+              ? "code-rejected"
+              : newest?.state === "limited" || newest?.state === "needs-you"
+                ? newest.state
+                : "failed",
     );
   // Someone at the tab or in the chat may still be using the session another sign-in would end;
   // an agent there asks them itself.

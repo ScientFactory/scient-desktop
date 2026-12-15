@@ -526,9 +526,10 @@ memberships of it. Each line says where the university stands, from the computer
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
 cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
 university whose session has ended says **Ready** while Scient can sign you in again by itself the
-moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
-it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
-session's state beside it, and **Sign in needed** only when it can't.
+moment a paper needs it. This requires **Renew sign-ins automatically**, a saved password or a
+tested HUJI PIN and code, and no pause on sign-in. Any extra step must be one Scient can complete
+with a saved 2FA key. The session state appears beside **Ready**. If you need to help, the menu
+says **Sign in needed**.
 
 When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser
 opens if you need to enter something or approve a step. The university may use a journal
@@ -567,8 +568,13 @@ university entry after your first sign-in. Keep your usual email or username in 
 Choose **University sign-in method**, then the
 **HUJI PIN + code** interval that matches your authenticator. Enter your numeric **HUJI ID**, fixed PIN and
 authenticator setup key in their private fields. Keep the regular password separate. Scient
-combines the PIN with a fresh code only on the HUJI ID and code form. Email sign-in stays manual in this mode. Switching back to
-**Password** and saving removes the dedicated ID, PIN and key.
+combines the PIN with a fresh code only on the HUJI ID and code form. Email sign-in stays manual in
+this mode. Switching back to **Password** and saving removes the dedicated ID, PIN and key.
+
+You can use HUJI codes without saving a regular password. Scient marks this method ready only
+after it has signed in with the saved ID, PIN and code. An open session alone cannot confirm
+the setup. If HUJI rejects the code, automatic attempts pause. Check the setup and choose
+**Sign in** to try again. Editing a regular password leaves the pause in place.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.
 A confirmed sign-in lets waiting papers continue. Your university may provide access to only some

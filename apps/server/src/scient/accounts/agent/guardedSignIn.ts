@@ -1210,7 +1210,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const ran = yield* signIn(session, account, values, resume?.tabId ?? request.page?.tabId, {
       ...options,
       onPasswordReturn: (refused) =>
-        huji
+        huji && (!refused || options.personSubmitted?.())
           ? Effect.void
           : accounts.recordUse(
               {
@@ -1219,7 +1219,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
                 ...where,
                 outcome: "error",
                 byPerson: true,
-                signInOutcome: refused ? "password-rejected" : "failed",
+                signInOutcome: huji ? "code-rejected" : refused ? "password-rejected" : "failed",
+                ...(huji ? { savedHujiUsed: true } : {}),
                 ...(!refused ? { passwordReturned: true } : {}),
                 ...endedOn(lastPage, username),
                 version: account.updatedAt,
@@ -1325,6 +1326,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
                 : {}),
               ...(pinnedSession ? { pinnedSession } : {}),
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
+              ...("savedHujiUsed" in exit.value ? { savedHujiUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
               ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),

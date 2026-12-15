@@ -1685,22 +1685,26 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             }
           : result,
     ),
-    // A sign-in that worked after Scient typed the saved password shows that password works.
-    Effect.map((result) => ({
-      ...result,
-      ...(result.outcome === "signed-in" &&
-      !period &&
-      !correcting &&
-      !options.personSubmitted?.() &&
-      submissions.some(({ fields }) => fields.includes("password"))
-        ? {
-            savedPasswordUsed: true as const,
-            ...(submissions.some(({ fields }) => fields.includes("username"))
-              ? { savedUsernameUsed: true as const }
-              : {}),
-          }
-        : {}),
-      ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
-    })),
+    // An existing session or a correction by the person proves neither saved method.
+    Effect.map((result) => {
+      const submitted = passwordSent() && !correcting && !options.personSubmitted?.();
+      return {
+        ...result,
+        ...(submitted &&
+        period &&
+        (result.outcome === "signed-in" || result.outcome === "password-rejected")
+          ? { savedHujiUsed: true as const }
+          : {}),
+        ...(submitted && !period && result.outcome === "signed-in"
+          ? {
+              savedPasswordUsed: true as const,
+              ...(submissions.some(({ fields }) => fields.includes("username"))
+                ? { savedUsernameUsed: true as const }
+                : {}),
+            }
+          : {}),
+        ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
+      };
+    }),
   );
 });

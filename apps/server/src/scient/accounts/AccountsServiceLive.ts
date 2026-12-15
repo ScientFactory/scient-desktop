@@ -2684,6 +2684,15 @@ export const layer = Layer.effect(
           );
       }
       const period = details.kind === "website" ? details.hujiOtp : undefined;
+      // The ID, PIN, key, interval and membership are one method. An unrelated
+      // password edit (including an update from a linked login) cannot reset it.
+      let hujiChanged =
+        oldWebsite?.hujiOtp !== period ||
+        (period !== undefined &&
+          details.kind === "website" &&
+          (oldWebsite?.username !== details.username ||
+            oldWebsite?.institution?.entityId !== details.institution?.entityId ||
+            oldWebsite?.profileId !== details.profileId));
       if (period !== undefined) {
         const id = input.secrets.hujiId;
         // Older drafts used a numeric username. Keep them usable until the ID is saved separately.
@@ -2783,6 +2792,7 @@ export const layer = Layer.effect(
             Effect.map((value) => Redacted.value(value) === change.value),
             Effect.orElseSucceed(() => false),
           ));
+        if (!unchanged && HUJI_SIGN_IN_FIELDS.some((key) => key === field)) hujiChanged = true;
         if (input.details.kind === "website" && field === "password" && !unchanged)
           previous =
             change.type === "clear"
@@ -2884,6 +2894,18 @@ export const layer = Layer.effect(
           });
         } else secrets[field] = { source: change };
       }
+      if (secrets.hujiKey) {
+        // A save of the identical key also rewrites its summary. Retain the
+        // evidence unless a part of the setup really changed.
+        const priorKey = existing?.summary.secrets.hujiKey;
+        if (hujiChanged) {
+          const { verifiedAt: _verified, refusedAt: _refused, ...fresh } = secrets.hujiKey;
+          secrets.hujiKey = fresh;
+        } else if (priorKey) secrets.hujiKey = priorKey;
+      }
+      const resetAttempt =
+        hujiChanged ||
+        (!period && (input.secrets.password || input.secrets.totp || input.secrets.token));
       const summary = (): AccountSummary => ({
         accountId,
         name: input.name,
@@ -2904,7 +2926,7 @@ export const layer = Layer.effect(
         // A new password, code or key is untried: a held attempt's result no longer applies, and
         // on a website that is the user's reset of the hold, written as an action. A live or
         // ended session is the site's own state and stays.
-        ...(!input.secrets?.password && !input.secrets?.totp && !input.secrets?.token
+        ...(!resetAttempt
           ? existing?.summary.signIn
             ? { signIn: existing.summary.signIn }
             : {}
@@ -2916,7 +2938,7 @@ export const layer = Layer.effect(
                   signIn: {
                     state: "unknown" as const,
                     at: timestamp,
-                    detail: "Password changed",
+                    detail: hujiChanged ? "Sign-in method changed" : "Password changed",
                     by: "action" as const,
                   },
                 }
@@ -9858,6 +9880,7 @@ export const layer = Layer.effect(
         (
           {
             savedPasswordUsed,
+            savedHujiUsed,
             byPerson,
             profileId,
             version,
@@ -10068,6 +10091,20 @@ export const layer = Layer.effect(
                         )
                       : state.signedOut;
                   const { pinnedSession: _previous, ...withoutSession } = account;
+                  const key = account.summary.secrets.hujiKey;
+                  let summary = account.summary;
+                  if (
+                    savedHujiUsed &&
+                    key &&
+                    (entry.signInOutcome === "signed-in" || entry.signInOutcome === "code-rejected")
+                  ) {
+                    const { refusedAt: _refused, ...rest } = key;
+                    const hujiKey =
+                      entry.signInOutcome === "signed-in"
+                        ? { ...rest, verifiedAt: at }
+                        : { ...key, refusedAt: at };
+                    summary = { ...summary, secrets: { ...summary.secrets, hujiKey } };
+                  }
                   const replaced = replaceAccount({
                     ...(entry.signInOutcome === "signed-in" ? withoutSession : account),
                     ...(proven && pinnedSession && entry.signInOutcome === "signed-in"
@@ -10076,7 +10113,7 @@ export const layer = Layer.effect(
                     summary: entry.signInOutcome
                       ? withSignIn(
                           {
-                            ...account.summary,
+                            ...summary,
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
                               ? { secrets: verifiedPassword(account.summary.secrets, at) }
