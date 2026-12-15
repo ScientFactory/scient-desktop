@@ -270,7 +270,7 @@ export const readForkHistoryRows = Effect.fn("ForkHistory.readRows")(function* (
       FROM scient_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen
         ON frozen.thread_id = history.thread_id AND frozen.position = history.position
-      LEFT JOIN orchestration_v2_projection_turn_items AS item
+      LEFT JOIN scient_read_turn_items AS item
         ON item.turn_item_id = history.source_item_id
       WHERE history.thread_id = ${threadId}
         AND history.position BETWEEN ${first} AND ${last}
@@ -567,7 +567,7 @@ export const readLiveToolPageReferences = (sql: SqlClient.SqlClient, ids: Readon
         ),
         pages(thread_id, turn_item_id, payload) AS (
           SELECT thread_id, turn_item_id, lower(payload_json)
-          FROM orchestration_v2_projection_turn_items
+          FROM scient_read_turn_items
           WHERE type = 'dynamic_tool'
             AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%')
         ),
@@ -594,7 +594,7 @@ export const readLiveToolPageReferences = (sql: SqlClient.SqlClient, ids: Readon
         WHERE frozen.thread_id IN (SELECT thread_id FROM live)
           AND (instr(lower(frozen.item_json), wanted.id) > 0
             -- A kept handoff whose summary moved to a shared body keeps its full text there.
-            OR instr(lower((SELECT body.body FROM scient_history_bodies AS body WHERE body.hash =
+            OR instr(lower((SELECT body.body FROM scient_read_history_bodies AS body WHERE body.hash =
               unhex(json_extract(frozen.item_json, '$.scientSummaryBody')))), wanted.id) > 0)
       `.pipe(Effect.map((rows) => new Set(rows.map((row) => row.id))));
 
@@ -617,7 +617,7 @@ export const readForkShownToolPayloads = (
   sql<{ readonly payload_json: string }>`
     SELECT COALESCE(frozen.item_json, item.payload_json) AS payload_json
     FROM scient_fork_history AS history
-    JOIN orchestration_v2_projection_turn_items AS item
+    JOIN scient_read_turn_items AS item
       ON item.turn_item_id = history.source_item_id
     LEFT JOIN scient_fork_frozen_items AS frozen
       ON frozen.thread_id = history.thread_id AND frozen.position = history.position
@@ -640,7 +640,7 @@ export const readLiveForkSharedAttachmentIds = (
       SELECT 1 AS found
       FROM scient_fork_history AS history
       JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = history.thread_id
-      JOIN orchestration_v2_projection_turn_items AS item
+      JOIN scient_read_turn_items AS item
         ON item.turn_item_id = history.source_item_id
       LEFT JOIN scient_fork_frozen_items AS frozen
         ON frozen.thread_id = history.thread_id AND frozen.position = history.position
@@ -649,7 +649,7 @@ export const readLiveForkSharedAttachmentIds = (
         AND fork.deleted_at IS NULL
         AND (instr(lower(COALESCE(frozen.item_json, item.payload_json)), ${id.toLowerCase()}) > 0
           -- A shared handoff summary keeps its full text in its body.
-          OR instr(lower((SELECT body.body FROM scient_history_bodies AS body WHERE body.hash = unhex(
+          OR instr(lower((SELECT body.body FROM scient_read_history_bodies AS body WHERE body.hash = unhex(
             json_extract(COALESCE(frozen.item_json, item.payload_json), '$.scientSummaryBody')))),
             ${id.toLowerCase()}) > 0)
       LIMIT 1

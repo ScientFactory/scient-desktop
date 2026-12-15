@@ -1,3 +1,5 @@
+// SCIENT-FORK: SQL replay uses the same decoder as server connections.
+import { registerHistoryFunctions } from "@t3tools/shared/nodeSqliteClient";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
@@ -2172,6 +2174,7 @@ it.effect("records a new thread and delegates work without reading the parent's 
     // the task and its wake, which walk one index.
     const copyPath = "file:/delegated-task-reads?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(copyPath);
+    registerHistoryFunctions(copy); // SCIENT-FORK
     yield* sql`VACUUM INTO ${copyPath}`;
     const reads = statements.filter(
       ([query]) => /^\s*(SELECT|WITH)\b/.test(query) && !query.includes("COUNT(*)"),

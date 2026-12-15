@@ -1,3 +1,4 @@
+import { summaryChunkSql } from "./SummaryFrames.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- SQLite has no hash function; bodies are addressed by SHA-256.
 /** SCIENT-OWNED. Archived handoff history keeps each exact body once.
  * Hashes are computed over the stored bytes (read as BLOBs), and bodies are copied
@@ -107,7 +108,7 @@ const putBody = Effect.fn("SharedHistory.putBody")(function* (
     SELECT ${hash}, octet_length(body), body FROM (SELECT ${expression} AS body) WHERE body IS NOT NULL
     ON CONFLICT(hash) DO NOTHING`;
   const same = yield* sql<{ readonly same: number | null }>`
-    SELECT (SELECT body FROM scient_history_bodies WHERE hash = ${hash}) = (${expression}) AS same`;
+    SELECT (SELECT body FROM scient_read_history_bodies WHERE hash = ${hash}) = (${expression}) AS same`;
   return same[0]?.same === 1;
 });
 
@@ -290,7 +291,7 @@ export const shareHandoffItemSummary = Effect.fn("SharedHistory.shareItemSummary
     maxChars: HANDOFF_ITEM_SUMMARY_PREFIX_CHARS + 1,
     read: (byteOffset, length) =>
       sql<{ readonly chunk: Uint8Array | null }>`
-        SELECT substr(CAST(body AS BLOB), ${byteOffset + 1}, ${length}) AS chunk
+        SELECT ${summaryChunkSql(sql, byteOffset, length)} AS chunk
         FROM scient_history_bodies WHERE hash = ${digest}`.pipe(
         Effect.map((rows) => rows[0]?.chunk ?? new Uint8Array(0)),
       ),
@@ -318,7 +319,7 @@ export const shareHandoffItemSummary = Effect.fn("SharedHistory.shareItemSummary
       -- concurrent rewrite (even with an equal timestamp and length) is never replaced.
       AND json_type(payload_json, ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}) IS NULL
       AND json_extract(payload_json, '$.summary') = (
-        SELECT json_extract(body, ${`$.${SHARED_SUMMARY_FIELD}`}) FROM scient_history_bodies
+        SELECT json_extract(body, ${`$.${SHARED_SUMMARY_FIELD}`}) FROM scient_read_history_bodies
         WHERE hash = ${digest})
     RETURNING turn_item_id`;
   return changed.length === 1 ? ("converted" as const) : ("skipped" as const);

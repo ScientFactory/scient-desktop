@@ -1,3 +1,5 @@
+// SCIENT-FORK: SQL replay uses the same decoder as server connections.
+import { registerHistoryFunctions } from "@t3tools/shared/nodeSqliteClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as NodeSqlite from "node:sqlite";
 
@@ -5649,6 +5651,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       {
         const pagePath = "file:/history-page-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(pagePath);
+        registerHistoryFunctions(copy); // SCIENT-FORK
         yield* sql`VACUUM INTO ${pagePath}`;
         // Only statements that count positions may grow with the history, and those read an
         // index alone. Every other statement costs the same when the rows below the page are gone.
@@ -6228,6 +6231,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const copyPath = "file:/thread-window-steps?vfs=memdb";
       {
         using copy = new NodeSqlite.DatabaseSync(copyPath);
+        registerHistoryFunctions(copy); // SCIENT-FORK
         yield* sql`VACUUM INTO ${copyPath}`;
         assert.isNotEmpty(windowStatements);
         const windowSteps = () =>
@@ -6321,6 +6325,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       {
         const livePath = "file:/thread-window-live-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(livePath);
+        registerHistoryFunctions(copy); // SCIENT-FORK
         yield* sql`VACUUM INTO ${livePath}`;
         const liveSteps = (statements = liveStatements) =>
           statements.reduce((steps, [query, params]) => {
@@ -6433,6 +6438,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isDefined(candidateQuery);
         const turnFoldPath = "file:/thread-window-turn-fold-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(turnFoldPath);
+        registerHistoryFunctions(copy); // SCIENT-FORK
         yield* sql`VACUUM INTO ${turnFoldPath}`;
         if (userTurnLimit === 1) {
           // No ANALYZE: startup deletes sqlite_stat1, and only the stat-less plan walked every row.
@@ -10657,6 +10663,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(single, targetShell);
         const path = `file:/fork-shell-${sourceRuns}?vfs=memdb`;
         using copy = new NodeSqlite.DatabaseSync(path);
+        registerHistoryFunctions(copy); // SCIENT-FORK
         yield* sql`VACUUM INTO ${path}`;
         const runs = copy
           .prepare(

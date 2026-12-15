@@ -54,11 +54,11 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
         history.source_thread_id <> ${threadId} AS inherited
       FROM scient_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
-      LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
+      LEFT JOIN scient_read_turn_items AS item ON item.turn_item_id = history.source_item_id
       WHERE history.thread_id = ${threadId}
       UNION ALL
       SELECT NULL, item.turn_item_id, ${body}, ${small}, 0
-      FROM orchestration_v2_projection_turn_items AS item
+      FROM scient_read_turn_items AS item
       LEFT JOIN scient_fork_frozen_items AS frozen ON 0
       WHERE item.thread_id = ${threadId} AND NOT EXISTS (
         SELECT 1 FROM scient_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
@@ -92,14 +92,14 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     if (row.small_bytes <= 128_000) {
       const payload = yield* sql<{ readonly payload_json: string }>`
         SELECT ${small} AS payload_json
-        FROM orchestration_v2_projection_turn_items AS item
+        FROM scient_read_turn_items AS item
         LEFT JOIN scient_fork_frozen_items AS frozen
           ON frozen.thread_id = ${threadId} AND frozen.position = ${row.position}
         WHERE item.turn_item_id = ${row.id}
         UNION ALL
         SELECT ${small} AS payload_json
         FROM scient_fork_frozen_items AS frozen
-        LEFT JOIN orchestration_v2_projection_turn_items AS item ON 0
+        LEFT JOIN scient_read_turn_items AS item ON 0
         WHERE frozen.thread_id = ${threadId} AND frozen.position = ${row.position}
           AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${row.id})
         LIMIT 1

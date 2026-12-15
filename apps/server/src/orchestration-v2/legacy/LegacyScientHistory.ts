@@ -445,7 +445,7 @@ export const importLegacyHistory = Effect.fn("LegacyScientHistory.import")(funct
         const prior = alreadyImported
           ? yield* sql<{
               payload_json: string;
-            }>`SELECT payload_json FROM orchestration_v2_projection_turn_items
+            }>`SELECT payload_json FROM scient_read_turn_items
               WHERE thread_id = ${threadId} AND turn_item_id = ${row.item_id}`
           : [];
         const previous = prior[0] ? yield* decodeTurnItemRow(prior[0].payload_json) : undefined;

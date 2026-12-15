@@ -116,10 +116,10 @@ const make = Effect.gen(function* () {
               SELECT ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS body
               FROM scient_fork_history AS history
               LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
-              LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
+              LEFT JOIN scient_read_turn_items AS item ON item.turn_item_id = history.source_item_id
               WHERE history.thread_id = ${threadId}
               UNION ALL
-              SELECT ${turnItemMetadataSql(sql, sql`payload_json`)} FROM orchestration_v2_projection_turn_items AS item
+              SELECT ${turnItemMetadataSql(sql, sql`payload_json`)} FROM scient_read_turn_items AS item
               WHERE item.thread_id = ${threadId} AND NOT EXISTS (
                 SELECT 1 FROM scient_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
               UNION ALL SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId}

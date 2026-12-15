@@ -214,6 +214,7 @@ import Migration0149 from "./Migrations/149_IssueThreadIndex.ts";
 import Migration0150 from "./Migrations/150_ScheduledTaskSendMode.ts";
 import Migration0151 from "./Migrations/151_SubagentResultTransferIndex.ts";
 import Migration0152 from "./Migrations/152_EffectOutboxPruneIndex.ts";
+import Migration0153 from "./Migrations/153_PackedHistory.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
@@ -414,6 +415,7 @@ export const migrationEntries = [
   [150, "ScheduledTaskSendMode", Migration0150],
   [151, "SubagentResultTransferIndex", Migration0151],
   [152, "EffectOutboxPruneIndex", Migration0152],
+  [153, "PackedHistory", Migration0153],
   // SCIENT-FORK:END
 ] as const;
 

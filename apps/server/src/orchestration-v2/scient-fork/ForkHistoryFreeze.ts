@@ -13,7 +13,7 @@ export function prepareHistoryFreeze(sql: SqlClient.SqlClient, event: Orchestrat
     INSERT OR IGNORE INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
     SELECT history.thread_id, history.position, item.payload_json, message.payload_json
     FROM scient_fork_history AS history
-    JOIN orchestration_v2_projection_turn_items AS item
+    JOIN scient_read_turn_items AS item
       ON item.turn_item_id = history.source_item_id
     LEFT JOIN orchestration_v2_projection_messages AS message
       ON message.message_id = history.message_id

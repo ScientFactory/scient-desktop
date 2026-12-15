@@ -669,7 +669,7 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations();
     yield* runScientMigrations(sql);
-    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id = 31`;
+    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id >= 31`;
     yield* sql`DROP TABLE scient_handoff_history_ranges`;
     yield* sql`INSERT INTO scient_fork_history
       (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
@@ -684,7 +684,10 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
       SELECT * FROM (${handoffHistoryRowsSql(sql, sql`${"old"}`)}) ORDER BY position`;
     const before = yield* sql<HandoffHistoryRow>`
       SELECT * FROM scient_handoff_history ORDER BY position`;
-    assert.deepStrictEqual(yield* runScientMigrations(sql), [[31, "fork-handoff-history-ranges"]]);
+    assert.deepStrictEqual(yield* runScientMigrations(sql), [
+      [31, "fork-handoff-history-ranges"],
+      [32, "compact-history"],
+    ]);
     assert.deepStrictEqual(yield* rows, before);
     assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void), {
       ranges: 1,

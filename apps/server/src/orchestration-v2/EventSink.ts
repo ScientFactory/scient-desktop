@@ -1314,7 +1314,7 @@ const layerBase: Layer.Layer<
       return yield* writeIfStoredPayloadMatches(
         sql<{ readonly payload_json: string }>`
           SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
+          FROM scient_read_turn_items
           WHERE turn_item_id = ${input.expected.id}
           LIMIT 1
         `,

@@ -57,7 +57,7 @@ const decodeQuarantinePayload = Schema.decodeSync(QuarantinePayloadEvidence);
 
 const SCIENT_MIGRATION_IDS = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
-  28, 29, 30, 31,
+  28, 29, 30, 31, 32,
 ];
 const SCIENT_MIGRATION_NAMES = [
   "durable-thread-forks",
@@ -91,6 +91,7 @@ const SCIENT_MIGRATION_NAMES = [
   "shared-history-bodies",
   "conversation-fork-records",
   "fork-handoff-history-ranges",
+  "compact-history",
 ];
 const SCIENT_MIGRATIONS_AFTER_BOOTSTRAP = SCIENT_MIGRATION_IDS.slice(2);
 
@@ -129,6 +130,7 @@ it.effect.each(["projection", "event"] as const)(
           [29, "shared-history-bodies"],
           [30, "conversation-fork-records"],
           [31, "fork-handoff-history-ranges"],
+          [32, "compact-history"],
         ]);
         assert.deepEqual(yield* runScientMigrations(sql), []);
         const kept = yield* sql<{ readonly payload_json: string }>`
@@ -207,6 +209,7 @@ it.effect("compacts archived legacy projection handoffs without changing what re
         [29, "shared-history-bodies"],
         [30, "conversation-fork-records"],
         [31, "fork-handoff-history-ranges"],
+        [32, "compact-history"],
       ]);
       yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id >= 26`;
       for (const [id, payload] of Object.entries(rows))
@@ -221,6 +224,7 @@ it.effect("compacts archived legacy projection handoffs without changing what re
         [29, "shared-history-bodies"],
         [30, "conversation-fork-records"],
         [31, "fork-handoff-history-ranges"],
+        [32, "compact-history"],
       ]);
 
       const stored = new Map<string, string>();
@@ -796,6 +800,7 @@ it.effect("only unapplied migrations run in ascending order", () =>
           [29, "shared-history-bodies"],
           [30, "conversation-fork-records"],
           [31, "fork-handoff-history-ranges"],
+          [32, "compact-history"],
         ] as const,
       );
 
@@ -1838,6 +1843,7 @@ it.effect("migration 9 converges a development database that already recorded mi
         [29, "shared-history-bodies"],
         [30, "conversation-fork-records"],
         [31, "fork-handoff-history-ranges"],
+        [32, "compact-history"],
       ]);
       const columns = yield* sql<{
         readonly name: string;
@@ -1887,6 +1893,7 @@ it.effect("reconciles only the exact former import-17 ledger without losing rece
         [29, "shared-history-bodies"],
         [30, "conversation-fork-records"],
         [31, "fork-handoff-history-ranges"],
+        [32, "compact-history"],
       ]);
       const ledger = yield* sql<{
         readonly migration_id: number;
@@ -1981,7 +1988,8 @@ it.effect("a ledger from a newer build (unknown future ID) fails closed", () =>
       yield* sql`INSERT INTO scient_schema_migrations (migration_id, name) VALUES (29, 'shared-history-bodies')`;
       yield* sql`INSERT INTO scient_schema_migrations (migration_id, name) VALUES (30, 'conversation-fork-records')`;
       yield* sql`INSERT INTO scient_schema_migrations (migration_id, name) VALUES (31, 'fork-handoff-history-ranges')`;
-      yield* sql`INSERT INTO scient_schema_migrations (migration_id, name) VALUES (32, 'future-migration')`;
+      yield* sql`INSERT INTO scient_schema_migrations (migration_id, name) VALUES (32, 'compact-history')`;
+      yield* sql`INSERT INTO scient_schema_migrations (migration_id, name) VALUES (33, 'future-migration')`;
 
       const error = yield* Effect.flip(runScientMigrations(sql));
       if (error._tag !== "ScientMigrationError") {
@@ -1989,7 +1997,7 @@ it.effect("a ledger from a newer build (unknown future ID) fails closed", () =>
       } else {
         assert.strictEqual(error.kind, "BadState");
         assert.isTrue(
-          error.message.includes("unknown migration 32"),
+          error.message.includes("unknown migration 33"),
           `Unexpected message: ${error.message}`,
         );
       }
@@ -2000,7 +2008,7 @@ it.effect("a ledger from a newer build (unknown future ID) fails closed", () =>
       `;
       assert.deepStrictEqual(
         ledger.map((row) => row.migration_id),
-        [...SCIENT_MIGRATION_IDS, 32],
+        [...SCIENT_MIGRATION_IDS, 33],
       );
     }),
   ),

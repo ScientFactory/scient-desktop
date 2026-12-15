@@ -40,6 +40,7 @@ import Migration027 from "./migrations/027_BrowserHistory.ts";
 import Migration028 from "./migrations/028_CopyLegacyHandoffSources.ts";
 import Migration029 from "./migrations/029_SharedHistoryBodies.ts";
 import Migration030 from "./migrations/030_ConversationForkRecords.ts";
+import Migration032 from "./migrations/032_CompactHistory.ts";
 import Migration031 from "./migrations/031_ForkHandoffHistoryRanges.ts";
 
 export class ScientMigrationError extends Schema.TaggedError<ScientMigrationError>()(
@@ -104,6 +105,7 @@ export const SCIENT_MIGRATIONS: ReadonlyArray<ScientMigration> = [
   { id: 29, name: "shared-history-bodies", effect: Migration029 },
   { id: 30, name: "conversation-fork-records", effect: Migration030 },
   { id: 31, name: "fork-handoff-history-ranges", effect: Migration031 },
+  { id: 32, name: "compact-history", effect: Migration032 },
 ] as const;
 
 const loader = Migrator.fromRecord(
