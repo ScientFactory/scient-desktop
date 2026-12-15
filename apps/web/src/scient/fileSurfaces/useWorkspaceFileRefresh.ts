@@ -98,6 +98,8 @@ export interface FileReloadNotice {
   readonly revision: string;
   /** Waiting, and the last read failed or the file is not text; the next read may work. */
   readonly readFailed?: true;
+  /** Cancel returns to an unresolved conflict, using the latest read. */
+  readonly returnToConflict?: boolean;
 }
 
 export interface FileSaveErrorNotice {
@@ -438,6 +440,9 @@ export function useWorkspaceFileRefresh(input: {
     if (input.sourcePending && file.data !== null) {
       setReloadNotice({
         kind: "manual-reload",
+        returnToConflict:
+          reloadNotice !== null &&
+          (reloadNotice.kind !== "manual-reload" || reloadNotice.returnToConflict === true),
         relativePath: input.relativePath,
         contents: file.authoritativeData?.contents ?? null,
         revision: file.authoritativeData?.revision ?? file.data.revision,
@@ -454,6 +459,11 @@ export function useWorkspaceFileRefresh(input: {
     if (publicationBlocked) return;
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
+    // Close the comparison while the coordinator verifies the choice. If typing
+    // invalidates it, the review action remains available for the updated draft.
+    if (reloadNotice.kind === "confirm-overwrite") {
+      setReloadNotice({ ...reloadNotice, kind: "external-change" });
+    }
     setSaveResolution({
       id: nextSaveResolutionId(),
       relativePath: input.relativePath,
@@ -465,7 +475,7 @@ export function useWorkspaceFileRefresh(input: {
 
   const cancelReloadNotice = useStableCallback(() => {
     setReloadNotice((current) => {
-      if (current?.kind === "confirm-overwrite") {
+      if (current?.kind === "confirm-overwrite" || current?.returnToConflict) {
         return { ...current, kind: "external-change" };
       }
       return null;
@@ -517,7 +527,10 @@ export function useWorkspaceFileRefresh(input: {
         : noticeWithoutChoice
           ? { ...reloadNotice, readFailed: true as const }
           : reloadNotice,
-    retryRead: refreshViewer,
+    retryRead: () => {
+      fileChanges.refresh();
+      refreshViewer();
+    },
     readableRevision:
       readable && !readable.truncated && !readable.publicationAttention
         ? readable.revision

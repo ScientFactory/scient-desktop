@@ -71,22 +71,27 @@ function ChangedLines({ draft, other }: { draft: string; other: string }) {
   const gt = useGT();
   const changes = diffLines(other, draft, { timeout: 50, maxEditLength: 1000 });
   if (!changes)
-    return <p className="text-xs text-muted-foreground">{gt`File is too large to preview.`}</p>;
+    return <p className="text-xs text-muted-foreground">{gt`Too many changes to preview.`}</p>;
   if (draft === other) return <p className="text-xs text-muted-foreground">{gt`No changes.`}</p>;
   let line = 1;
   const rows: ReactNode[] = [];
   for (const part of changes) {
     if (part.added || part.removed) {
-      rows.push(
-        <div key={line} className="flex gap-2">
-          <span aria-hidden="true" className={part.added ? "text-success" : "text-destructive"}>
-            {part.added ? "+" : "−"}
-          </span>
-          <span dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {part.value}
-          </span>
-        </div>,
-      );
+      // diffLines groups adjacent edits. Give each changed line its own sign,
+      // including empty lines, without marking visual wraps as extra edits.
+      const lines = part.value.replace(/\r?\n$/, "").split(/\r?\n/);
+      for (const [index, value] of lines.entries()) {
+        rows.push(
+          <div key={line + index} className="flex gap-2">
+            <span aria-hidden="true" className={part.added ? "text-success" : "text-destructive"}>
+              {part.added ? "+" : "−"}
+            </span>
+            <span dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {value}
+            </span>
+          </div>,
+        );
+      }
     } else if (rows.length && part !== changes.at(-1)) {
       rows.push(
         <div key={line} className="text-muted-foreground">
@@ -138,6 +143,7 @@ export function FileVersionReview({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
+                focus="edge"
                 className="ms-auto"
                 aria-label={gt`Cancel`}
                 onClick={() => onOpenChange(false)}

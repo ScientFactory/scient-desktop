@@ -627,14 +627,14 @@ describe("a conflict whose requested read failed", () => {
 });
 
 describe("a conflict replayed to a remounted editor", () => {
-  it("High 3: brings the choices back after the notice was dismissed", async () => {
+  it("keeps the conflict actionable after cancelling a manual reload and remounting", async () => {
     await using fixture = await conflictedOn("held");
     await fixture.releaseReads();
     await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     await fixture.click("Reload file");
     await vi.waitFor(() => expect(fixture.visible("Reload and discard edits?")).toBe(true));
     await fixture.click("Cancel");
-    expect(fixture.visible(notice)).toBe(false);
+    expect(fixture.enabled("Review changes")).toBe(true);
     await fixture.remount();
     await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     await fixture.flush();
@@ -683,6 +683,23 @@ describe("an overwrite the server refuses (D3)", () => {
     expect(fixture.button("Use my edits")).toBeNull();
     await fixture.outside(text("outside"));
     await savesWithTwoClicks(fixture, "base mine");
+  });
+
+  it("keeps the choice available when typing invalidates a pending discard", async () => {
+    await using fixture = await refusedOnDeletedFile();
+    await fixture.outside(text("outside"));
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    await fixture.click("Review changes");
+    const reads = fixture.holdReads();
+    await fixture.click("Use disk version");
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0));
+    await fixture.type(" more");
+    await fixture.releaseReads();
+    expect(fixture.pending).toBe(true);
+    expect(fixture.editorText).toBe("base mine more");
+    expect(fixture.button("Recreate file")).toBeNull();
+    expect(fixture.button("Use disk version")).toBeNull();
+    await savesWithTwoClicks(fixture, "base mine more");
   });
 
   it("trigger A: the file comes back, and the choices save over it", async () => {

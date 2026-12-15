@@ -374,6 +374,13 @@ describe("workspace refresh ownership", () => {
     let result = await render(_fixture, { sourcePending: true });
     vi.clearAllMocks();
 
+    await act(() => result.retryRead());
+    result = await render(_fixture, { sourcePending: true });
+    expect(mocks.refreshWatcher).toHaveBeenCalledOnce();
+    expect(mocks.refreshFile).toHaveBeenCalledOnce();
+    expect(result.reloadNotice).toBeNull();
+    expect(mocks.clearFile).not.toHaveBeenCalled();
+
     await act(() => result.requestManualReload());
     result = await render(_fixture, { sourcePending: true });
 

@@ -170,6 +170,8 @@ describe("Markdown persistence feedback", () => {
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
     const write = vi.fn(async () => ({ revision: "written" }));
+    const read = vi.fn(async () => ({ source: "new on disk", revision: "r1" }));
+    read.mockRejectedValueOnce(new Error("connection interrupted"));
     const coordinator = new DocumentPersistenceCoordinator({
       reconcile: reconcileMarkdown,
       source: "base",
@@ -178,10 +180,17 @@ describe("Markdown persistence feedback", () => {
       keepLocalOverConflicts: true,
       initialConflict: { externalSource: "new on disk", externalRevision: "r1" },
       write,
-      read: async () => ({ source: "new on disk", revision: "r1" }),
+      read,
       classifyFailure: () => "terminal",
     });
     const host = await mount(_fixture, coordinator);
+    await act(async () => {
+      await coordinator.refresh();
+    });
+    expect(host.textContent).not.toContain("Couldn’t save");
+    await act(() => click(host, "Retry read"));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(write).not.toHaveBeenCalled();
     await act(() => click(host, "Review changes"));
     const review = document.querySelector<HTMLElement>('[data-slot="popover-popup"]')!;
     expect(review.textContent).toContain("new on disk");

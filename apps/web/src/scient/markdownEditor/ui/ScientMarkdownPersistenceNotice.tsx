@@ -68,7 +68,7 @@ export function ScientMarkdownPersistenceNotice({
     : snapshot.currentMissing
       ? "missing-current"
       : snapshot.error
-        ? snapshot.pending
+        ? snapshot.pending && !snapshot.restoredDraft
           ? "failure"
           : "refresh"
         : null;
@@ -184,7 +184,7 @@ export function ScientMarkdownPersistenceNotice({
               size="xs"
               variant="outline"
               disabled={busy}
-              onClick={() => void run(() => persistence.retry())}
+              onClick={() => void run(() => persistence.refresh())}
             >{gt`Retry read`}</Button>
           )}
           {details.length > 0 || choices.length > 0 ? (
