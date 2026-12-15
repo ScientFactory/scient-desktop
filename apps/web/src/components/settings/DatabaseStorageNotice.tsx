@@ -16,7 +16,7 @@ import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { formatFixed } from "../../lib/formatBytes";
+import { formatBytes, formatFixed } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -39,6 +39,18 @@ const reclaimPermissionsAtom = environmentAtomList(
   serverEnvironment.reclaimDatabaseSpace.permissionAtom,
 );
 
+// SCIENT-FORK:START — share the subscription with the offline reclaim notice.
+const databaseStatuses = environmentAtomList("web-history-storage", (environmentId) =>
+  serverEnvironment.databaseStorage({ environmentId, input: {} }),
+);
+const historyPermissions = environmentAtomList(
+  "web-history-permissions",
+  serverEnvironment.optimizeHistory.permissionAtom,
+);
+// SCIENT-FORK:END
+
+const storageAmount = (bytes: number) =>
+  bytes >= 1024 ** 3 ? formatGiB(bytes) : formatBytes(bytes);
 const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
 
 /** Offers to reclaim the space on every machine whose database still holds at least 1 GiB of freed pages. */
@@ -77,17 +89,41 @@ export function DatabaseStorageNotice({
         recommendation.status.canReclaim === true &&
         permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
-  if (visible.length === 0) return null;
+  // SCIENT-FORK:START
+  const key = environmentIdsKey(environmentIds);
+  const statuses = useAtomValue(databaseStatuses(key));
+  const allowed = useAtomValue(historyPermissions(key));
+  const online = environments.flatMap(({ environmentId, label }, i) => {
+    const result = statuses[i];
+    const status = result?._tag === "Success" ? result.value : null;
+    return status?.history
+      ? [
+          <HistoryRow
+            key={environmentId}
+            environmentId={environmentId}
+            label={label}
+            status={status}
+            history={status.history}
+            allowed={allowed[i] === true}
+          />,
+        ]
+      : [];
+  });
+  if (visible.length === 0 && online.length === 0) return null;
+  // SCIENT-FORK:END
   return (
     <SettingsSection id="storage-database" title={gt`Database`}>
-      <SettingsRow
-        title={gt`Reclaim freed database space`}
-        description={
-          visible.every((recommendation) => recommendation.reclaimable)
-            ? gt`These databases still hold space freed by history cleanup.`
-            : gt`These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.`
-        }
-      />
+      {online}
+      {visible.length > 0 && (
+        <SettingsRow
+          title={gt`Reclaim freed database space`}
+          description={
+            visible.every((recommendation) => recommendation.reclaimable)
+              ? gt`These databases still hold space freed by history cleanup.`
+              : gt`These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.`
+          }
+        />
+      )}
       {visible.map(({ environmentId, status, label, reclaimable }) => {
         const dismiss = (
           <Button
@@ -223,3 +259,77 @@ function ReclaimRow({
     />
   );
 }
+
+// SCIENT-FORK:START
+function HistoryRow({
+  environmentId,
+  label,
+  status,
+  history,
+  allowed,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly status: DatabaseStorageStatus;
+  readonly history: NonNullable<DatabaseStorageStatus["history"]>;
+  readonly allowed: boolean;
+}) {
+  const gt = useGT();
+  const optimize = useAtomCommand(serverEnvironment.optimizeHistory);
+  const [pending, setPending] = useState(false);
+  const working = history.activity === "working";
+  const paused = history.activity === "paused";
+  const change = async () => {
+    setPending(true);
+    try {
+      const result = await optimize({
+        environmentId,
+        input: { action: working ? "pause" : "optimize" },
+      });
+      if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
+        toastManager.add({
+          type: "error",
+          title: gt`Could not change history optimization on ${{ environment: label }}`,
+        });
+    } finally {
+      setPending(false);
+    }
+  };
+  const activity = working
+    ? gt`Optimizing history`
+    : paused
+      ? gt`Paused`
+      : history.activity === "low-space"
+        ? gt`Waiting for free disk space`
+        : history.activity === "checkpoint"
+          ? gt`Waiting for database readers`
+          : history.activity === "unavailable"
+            ? gt`Disk space check unavailable`
+            : history.activity === "retry"
+              ? gt`Some records will retry later`
+              : history.activity === "complete"
+                ? gt`Up to date`
+                : gt`Automatic`;
+  return (
+    <SettingsRow
+      title={gt`History on ${{ environment: label }}`}
+      status={activity}
+      description={
+        <>
+          {gt`${{ size: storageAmount(status.databaseBytes) }} database · ${{ free: storageAmount(status.reclaimableBytes) }} available for reuse`}
+          {history.packed + history.removed > 0 && (
+            <div>{gt`${{ packed: history.packed.toLocaleString() }} records optimized · ${{ removed: history.removed.toLocaleString() }} import duplicates removed`}</div>
+          )}
+        </>
+      }
+      control={
+        allowed ? (
+          <Button focus="edge" disabled={pending} variant="outline" size="xs" onClick={change}>
+            {working ? gt`Pause` : paused ? gt`Resume` : gt`Optimize now`}
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+// SCIENT-FORK:END
