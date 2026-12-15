@@ -6,7 +6,11 @@ import {
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
 import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
-import { previewOwner, PreviewHostWindows } from "../scient/multiWindow/previewHostWindows.ts";
+import {
+  previewOwner,
+  PreviewHostWindows,
+  returnPreviewFocus,
+} from "../scient/multiWindow/previewHostWindows.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
 import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
@@ -1850,6 +1854,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (Option.isNone(keys)) return;
       const forwarded = findForwardedShortcut(keys.value);
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
+      // SCIENT-FORK:START — The native guest keeps focus until the app accepts Find.
+      if (forwarded.command === "preview.find") returnPreviewFocus(wc, host);
+      // SCIENT-FORK:END
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
     yield* Scope.addFinalizer(

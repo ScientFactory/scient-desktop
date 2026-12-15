@@ -1,10 +1,32 @@
 import type { BrowserWindow, WebContents } from "electron";
 
 // The guest stays attached to its original embedder when the native view changes windows.
-export const previewOwners = new WeakMap<WebContents, WebContents>();
+export const previewOwners = new WeakMap<WebContents, BrowserWindow>();
+
+export function activePreviewWindow(guest: WebContents) {
+  const container = guest.hostWebContents;
+  const owner = container && previewOwners.get(container);
+  return owner && !owner.isDestroyed() && owner.isFocused() ? owner : undefined;
+}
+
+/** Focus the app only if this guest still owns the keyboard in the foreground window. */
+export function returnPreviewFocus(guest: WebContents, host: WebContents) {
+  if (guest.isDestroyed() || activePreviewWindow(guest)?.webContents !== host) return;
+  const container = guest.hostWebContents;
+  if (
+    (guest.isFocused() && guest.focusedFrame) ||
+    (container && !container.isDestroyed() && container.isFocused() && container.focusedFrame)
+  ) {
+    host.focus();
+  }
+}
+
 export function previewOwner(guest: WebContents | null | undefined): WebContents | null {
   const host = guest?.hostWebContents;
-  return host ? (previewOwners.get(host) ?? host) : null;
+  if (!host) return null;
+  const owner = previewOwners.get(host);
+  if (!owner) return host;
+  return owner.isDestroyed() ? null : owner.webContents;
 }
 
 /**

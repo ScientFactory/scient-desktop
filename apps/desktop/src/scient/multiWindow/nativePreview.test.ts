@@ -18,6 +18,7 @@ vi.mock("electron", () => ({
     webContents = Object.assign(new NodeEvents.EventEmitter(), {
       close: vi.fn(),
       isDestroyed: () => false,
+      isFocused: () => false,
       setWindowOpenHandler: vi.fn(),
       loadURL: async () => {},
       executeJavaScript: async () => {},
@@ -29,8 +30,12 @@ vi.mock("electron", () => ({
 }));
 function appWindow() {
   return Object.assign(new NodeEvents.EventEmitter(), {
-    webContents: Object.assign(new NodeEvents.EventEmitter(), { getZoomFactor: () => 1.5 }),
+    webContents: Object.assign(new NodeEvents.EventEmitter(), {
+      getZoomFactor: () => 1.5,
+      focus: vi.fn(),
+    }),
     isDestroyed: () => false,
+    isFocused: vi.fn(() => true),
     contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
   }) as unknown as BrowserWindow;
 }
@@ -48,6 +53,9 @@ it("moves a single guest and ignores the old window's delayed release and close"
   const view = mocks.views[0]!;
   const guest = Object.assign(new NodeEvents.EventEmitter(), {
     id: 47,
+    focus: vi.fn(),
+    isFocused: () => true,
+    focusedFrame: {},
     hostWebContents: view.webContents,
     isDestroyed: () => false,
   }) as unknown as WebContents;
@@ -64,30 +72,46 @@ it("moves a single guest and ignores the old window's delayed release and close"
   a.emit("closed");
   expect(view.setVisible).not.toHaveBeenCalled();
   expect(view.webContents.close).not.toHaveBeenCalled();
-  await updatePreviewSurface(b, {
-    ...mount,
-    lease: "b",
-    action: "layout",
-    layout: {
-      visible: false,
-      drawing: true,
-      x: 0,
-      y: 0,
-      width: 200,
-      height: 100,
-      top: 0,
-      left: 0,
-      pageWidth: 200,
-      pageHeight: 100,
-      scale: 1,
-    },
-  });
+  vi.mocked(b.isFocused).mockReturnValue(false);
+  const layout = {
+    visible: false,
+    drawing: true,
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 100,
+    top: 0,
+    left: 0,
+    pageWidth: 200,
+    pageHeight: 100,
+    scale: 1,
+  };
+  const presentation = { ...mount, lease: "b", action: "layout", layout } as const;
+  await updatePreviewSurface(b, presentation);
   expect(view.setBounds).toHaveBeenCalledWith({ x: -300, y: -150, width: 300, height: 150 });
   expect(view.setVisible).toHaveBeenCalledWith(true);
+  expect(b.webContents.focus).not.toHaveBeenCalled();
+  vi.mocked(b.isFocused).mockReturnValue(true);
+  b.emit("focus");
+  expect(b.webContents.focus).toHaveBeenCalledOnce();
+  await updatePreviewSurface(b, { ...mount, action: "focus", lease: "b" });
+  expect(guest.focus).not.toHaveBeenCalled();
   view.setVisible.mockClear();
   b.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
   expect(view.setVisible).not.toHaveBeenCalled();
+  // A canceled external navigation never commits. Layout must still use the same lease.
   b.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  b.webContents.emit("will-navigate", { preventDefault: vi.fn() });
+  expect(view.setVisible).not.toHaveBeenCalled();
+  expect(
+    await updatePreviewSurface(b, { ...presentation, layout: { ...layout, visible: true } }),
+  ).toBe(47);
+  await updatePreviewSurface(b, { ...mount, action: "focus", lease: "b" });
+  expect(guest.focus).toHaveBeenCalledOnce();
+  await updatePreviewSurface(b, presentation);
+  expect(b.webContents.focus).toHaveBeenCalledTimes(2);
+  view.setVisible.mockClear();
+  b.webContents.emit("did-navigate");
   expect(view.setVisible).toHaveBeenCalledWith(false);
   expect(await updatePreviewSurface(b, { ...mount, action: "focus", lease: "b" })).toBe(0);
   expect(await updatePreviewSurface(b, { ...mount, lease: "reloaded" })).toBe(47);

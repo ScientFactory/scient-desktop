@@ -3,7 +3,7 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
-import { previewOwners } from "./previewHostWindows.ts";
+import { activePreviewWindow, previewOwners, returnPreviewFocus } from "./previewHostWindows.ts";
 
 type Request = Parameters<NonNullable<DesktopBridge["previewSurface"]>>[0];
 interface Surface {
@@ -11,6 +11,7 @@ interface Surface {
   partition: string;
   owner: Electron.BrowserWindow;
   lease: string;
+  visible: boolean;
   ready: Promise<Electron.WebContents>;
   guest?: Electron.WebContents;
   expiry?: ReturnType<typeof setTimeout> | undefined;
@@ -22,6 +23,7 @@ const watchedHosts = new WeakSet<Electron.WebContents>();
 
 function releaseSurface(current: Surface) {
   current.lease = "";
+  current.visible = false;
   current.view.setVisible(false);
   clearTimeout(current.expiry);
   current.expiry = setTimeout(current.closed, 15000);
@@ -29,7 +31,8 @@ function releaseSurface(current: Surface) {
 
 // A reload can skip React cleanup. Drop the native layer immediately and let the
 // next document reclaim its live guest during the same grace period as a move.
-function watchRenderer(host: Electron.WebContents) {
+function watchRenderer(owner: Electron.BrowserWindow) {
+  const host = owner.webContents;
   if (watchedHosts.has(host)) return;
   watchedHosts.add(host);
   const release = () => {
@@ -37,8 +40,15 @@ function watchRenderer(host: Electron.WebContents) {
       if (surface.owner.webContents === host && surface.lease) releaseSurface(surface);
     }
   };
-  host.on("did-start-navigation", (event) => {
-    if (event.isMainFrame && !event.isSameDocument) release();
+  // The app cancels external links in will-navigate, after navigation starts.
+  // Only a committed main-frame load invalidates the renderer's leases.
+  host.on("did-navigate", release);
+  owner.on("focus", () => {
+    for (const surface of surfaces.values()) {
+      if (surface.owner === owner && !surface.visible && surface.guest) {
+        returnPreviewFocus(surface.guest, host);
+      }
+    }
   });
   host.on("render-process-gone", release);
 }
@@ -75,11 +85,19 @@ function createSurface(
   const frame = view.webContents;
   const closed = () => disposePreviewSurface(tabId);
   const { promise, resolve, reject } = Promise.withResolvers<Electron.WebContents>();
-  const current: Surface = { view, partition, owner, lease, ready: promise, closed };
+  const current: Surface = {
+    view,
+    partition,
+    owner,
+    lease,
+    visible: false,
+    ready: promise,
+    closed,
+  };
   surfaces.set(tabId, current);
   owner.once("closed", closed);
   owner.contentView.addChildView(view);
-  previewOwners.set(frame, owner.webContents);
+  previewOwners.set(frame, owner);
   frame.setWindowOpenHandler(() => ({ action: "deny" }));
   frame.on("will-navigate", (event) => event.preventDefault());
   frame.once("destroyed", () => reject(new Error("Browser container closed")));
@@ -142,17 +160,18 @@ export async function updatePreviewSurface(
       disposePreviewSurface(tabId);
       current = undefined;
     }
-    watchRenderer(owner.webContents);
+    watchRenderer(owner);
     current ??= createSurface(owner, tabId, lease, partition, src);
     clearTimeout(current.expiry);
     current.lease = lease;
     if (current.owner !== owner) {
       current.owner.off("closed", current.closed);
+      current.visible = false;
       current.view.setVisible(false);
       if (!current.owner.isDestroyed()) current.owner.contentView.removeChildView(current.view);
       current.owner = owner;
       owner.once("closed", current.closed);
-      previewOwners.set(current.view.webContents, owner.webContents);
+      previewOwners.set(current.view.webContents, owner);
       owner.contentView.addChildView(current.view);
     }
     try {
@@ -177,13 +196,16 @@ export async function updatePreviewSurface(
       ? 0
       : image.resize({ width: Math.min(1600, image.getSize().width) }).toDataURL();
   } else if (action === "focus") {
-    if (guest && !guest.isDestroyed()) guest.focus();
+    if (current.visible && guest && !guest.isDestroyed() && activePreviewWindow(guest))
+      guest.focus();
   } else if (layout && action === "layout") {
     const zoom = owner.webContents.getZoomFactor();
     const px = (value: number) => Math.round(value * zoom);
     // Keep the guest compositing for a recording, PiP or background agent.
     // Park it outside the content area so it cannot intercept user input.
     const parked = !layout.visible && layout.drawing;
+    current.visible = layout.visible;
+    if (!layout.visible && guest) returnPreviewFocus(guest, owner.webContents);
     view.setBounds({
       x: parked ? -Math.max(1, px(layout.width)) : px(layout.x),
       y: parked ? -Math.max(1, px(layout.height)) : px(layout.y),

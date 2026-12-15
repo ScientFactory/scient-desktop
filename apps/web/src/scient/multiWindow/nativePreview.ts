@@ -13,6 +13,7 @@ const covers = [
   "[data-detached-tab]",
   "[data-preview-notice]",
   '[data-slot$="-popup"]',
+  '[data-slot$="-backdrop"]',
   '[data-slot="toast"]',
 ].join(",");
 
@@ -99,8 +100,10 @@ export function attachNativePreview(
       agentLabel: panel?.querySelector("[data-preview-agent]")?.textContent ?? undefined,
       pointer: marker
         ? {
-            x: Number(marker.pointerX),
-            y: Number(marker.pointerY),
+            // React already applied scale and scroll in slot coordinates. The
+            // native layer starts at the clipped page inside that slot.
+            x: Number(marker.pointerX) + clip.left - x,
+            y: Number(marker.pointerY) + clip.top - y,
             opacity: Number(marker.pointerOpacity),
             click: Number(marker.pointerClick ?? -1),
           }
