@@ -104,6 +104,7 @@ import { accountsOwner } from "./accountsOwner.ts";
 import { onGoogleActivity, readGoogleSessions } from "./googleSessions.ts";
 import { isPublicHttps, quietVisit } from "./quietVisit.ts";
 import * as Channels from "./protocol.ts";
+import { hasMacPermissionBundle, MacPermissions } from "../../permissions/MacPermissions.ts";
 import { appBundleOf, askForMessages, FULL_DISK_ACCESS_URL } from "./fullDiskAccess.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 
@@ -851,7 +852,7 @@ const browserConnection = Effect.fn("DesktopAccounts.browserConnection")(functio
 
 /**
  * Sign-in codes' one-click way to Full Disk Access, on the Mac that reads them: Messages is asked
- * once so macOS lists Scient, the pane opens, and Finder shows the app to drag in if it isn't.
+ * first so macOS lists Scient. The helper closes once Messages is readable.
  */
 const openFullDiskAccess = Effect.fn("DesktopAccounts.openFullDiskAccess")(function* (
   _raw: unknown,
@@ -859,15 +860,20 @@ const openFullDiskAccess = Effect.fn("DesktopAccounts.openFullDiskAccess")(funct
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!(yield* appWindowSender(event)) || environment.platform !== "darwin") return false;
-  yield* Effect.sync(() => askForMessages());
+  const owner = Electron.BrowserWindow.getFocusedWindow();
+  yield* Effect.promise(() => askForMessages());
   const opened = yield* Effect.promise(() =>
     Electron.shell.openExternal(FULL_DISK_ACCESS_URL).then(
       () => true,
       () => false,
     ),
   );
-  const bundle = appBundleOf(process.execPath);
-  if (bundle !== undefined) yield* Effect.sync(() => Electron.shell.showItemInFolder(bundle));
+  if (opened && hasMacPermissionBundle(environment)) {
+    yield* (yield* MacPermissions).showHelper("full-disk-access", owner, () => askForMessages());
+  } else {
+    const bundle = appBundleOf(process.execPath);
+    if (bundle !== undefined) yield* Effect.sync(() => Electron.shell.showItemInFolder(bundle));
+  }
   return opened;
 });
 

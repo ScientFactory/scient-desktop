@@ -333,9 +333,9 @@ A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
 computer Scient's server runs on; a code an agent reads from your own mail; and you. **Sign-in
 codes** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer. On that Mac,
-**Open Full Disk Access** opens the setting and shows Scient in Finder to drag into the list;
-when you come back it says **Enabled**, with no restart. Elsewhere it names the Mac to allow
-Scient on. It's on unless you turn it off. Texts reach
+select **Open Full Disk Access** and turn on Scient. If it’s missing, select **Can’t find Scient?**
+and drag Scient into the list. When you return, Scient checks access again. Restart only if
+prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
 While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,

@@ -1,3 +1,5 @@
+// SCIENT-FORK: device-local permission assistance.
+import { DesktopPermissions } from "~/scient/permissions/DesktopPermissions";
 import { AutomaticThreadPlacementSettings } from "../../scient/sections/AutomaticThreadPlacementSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -931,6 +933,9 @@ export function GeneralSettingsPanel() {
         {/* SCIENT-FORK: the unread-answer app icon badge. */}
         <AppBadgeSettings />
       </SettingsSection>
+
+      {/* SCIENT-FORK: device permissions are independent of project settings. */}
+      <DesktopPermissions />
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />

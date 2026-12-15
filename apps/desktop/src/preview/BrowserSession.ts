@@ -22,6 +22,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 // SCIENT-FORK:START — Scient Accounts: sign-ins outlive the app.
+import { mediaAccess, openMediaSettings } from "../scient/permissions/mediaSettings.ts";
 import { keepSessionCookies } from "../scient/accounts/keepSessionCookies.ts";
 // SCIENT-FORK:END
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
@@ -215,6 +216,12 @@ const ensureSystemMediaAccess = async (
   platform: NodeJS.Platform,
   devices: ReadonlyArray<MediaDevice>,
 ): Promise<ReadonlyArray<MediaDevice>> => {
+  // SCIENT-FORK: Windows can deny access for all desktop apps. Unknown status still lets capture try.
+  if (platform === "win32")
+    return devices.filter((device) => {
+      const status = mediaAccess(platform, device);
+      return status === "denied" || status === "restricted";
+    });
   if (platform !== "darwin") return [];
   const statuses = devices.map((device) => systemPreferences.getMediaAccessStatus(device));
   const refused = devices.filter(
@@ -823,17 +830,49 @@ ${{ url: truncateForPrompt(url) }}`),
                         .showMessageBox(
                           {
                             type: "info",
-                            buttons: [m(msg("OK"))],
-                            message: mediaBlockedMessage(blocked),
-                            detail: m(
-                              msg(
-                                "Allow Scient in System Settings › Privacy & Security, then restart Scient.",
+                            // SCIENT-FORK:START — a separate user action opens only the refused device.
+                            buttons: [
+                              m(msg("Cancel")),
+                              ...blocked.map((device) =>
+                                device === "camera"
+                                  ? m(msg("Camera settings"))
+                                  : m(msg("Microphone settings")),
                               ),
-                            ),
+                            ],
+                            defaultId: 0,
+                            cancelId: 0,
+                            message:
+                              platform === "win32"
+                                ? m(msg("Windows blocked device access for this site"))
+                                : mediaBlockedMessage(blocked),
+                            detail:
+                              platform === "win32"
+                                ? m(
+                                    msg(
+                                      "Check privacy settings for desktop apps, then try again. Changes apply to other desktop apps too.",
+                                    ),
+                                  )
+                                : m(
+                                    msg(
+                                      "Turn on Scient in Privacy & Security, then try again. Restart Scient if macOS asks.",
+                                    ),
+                                  ),
                           },
-                          previewHostWindow(requester),
+                          platform === "win32" ? undefined : previewHostWindow(requester),
                         )
                         .pipe(
+                          Effect.flatMap(({ response }) => {
+                            const device = blocked[response - 1];
+                            if (!device || isStale()) return Effect.void;
+                            return Effect.promise(() =>
+                              openMediaSettings(
+                                platform,
+                                device,
+                                previewHostWindow(requester) ?? null,
+                              ),
+                            );
+                          }),
+                          // SCIENT-FORK:END
                           Effect.ignore,
                           Effect.ensuring(
                             Effect.sync(() => {
@@ -928,7 +967,10 @@ ${{ url: truncateForPrompt(url) }}`),
                   device !== null &&
                   mediaDecisions.get(mediaKey(origin, device)) === true &&
                   (platform !== "darwin" ||
-                    systemPreferences.getMediaAccessStatus(device) === "granted")
+                    systemPreferences.getMediaAccessStatus(device) === "granted") &&
+                  // SCIENT-FORK: saved site consent never overrides a Windows denial.
+                  (platform !== "win32" ||
+                    !["denied", "restricted"].includes(mediaAccess(platform, device)))
                 );
               }
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
