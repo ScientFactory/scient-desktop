@@ -1,3 +1,4 @@
+import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,6 +8,26 @@ import * as Electron from "electron";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { MacPermissionHelper } from "./MacPermissionHelper.ts";
 import type { MacPermission } from "./MacPermission.ts";
+
+// SCIENT-FORK:START — a managed Mac candidate has a worktree-specific bundle even
+// though its executable is named Electron. Never offer to drag a generic Electron.app.
+export function hasMacPermissionBundle(environment: {
+  readonly platform: NodeJS.Platform;
+  readonly isPackaged: boolean;
+  readonly appUserModelId: string;
+  readonly safetyEnvelopeEnabled: boolean;
+  readonly resourcesPath: string;
+}) {
+  return (
+    environment.platform === "darwin" &&
+    (environment.isPackaged ||
+      (environment.safetyEnvelopeEnabled &&
+        environment.appUserModelId.startsWith(`${SCIENT_DESKTOP_IDENTITY.developmentAppId}.`) &&
+        environment.resourcesPath.includes("/.electron-runtime/") &&
+        environment.resourcesPath.endsWith(".app/Contents/Resources")))
+  );
+}
+// SCIENT-FORK:END
 
 export class MacPermissions extends Context.Service<
   MacPermissions,
@@ -37,7 +58,7 @@ export const layer = Layer.effect(
     yield* Effect.addFinalizer(() => Effect.sync(() => helper.close()));
     return MacPermissions.of({
       showHelper: Effect.fn("MacPermissions.showHelper")(function* (permission, owner, isGranted) {
-        if (environment.platform !== "darwin" || !environment.isPackaged) return;
+        if (!hasMacPermissionBundle(environment)) return;
         yield* Effect.tryPromise({
           try: () =>
             helper.show(

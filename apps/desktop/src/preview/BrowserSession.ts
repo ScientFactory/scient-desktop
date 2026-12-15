@@ -22,6 +22,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 // SCIENT-FORK:START — Scient Accounts: sign-ins outlive the app.
+import { openMediaSettings } from "../scient/permissions/mediaSettings.ts";
 import { keepSessionCookies } from "../scient/accounts/keepSessionCookies.ts";
 // SCIENT-FORK:END
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
@@ -215,6 +216,8 @@ const ensureSystemMediaAccess = async (
   platform: NodeJS.Platform,
   devices: ReadonlyArray<MediaDevice>,
 ): Promise<ReadonlyArray<MediaDevice>> => {
+  // Windows enforces device access at capture. Its privacy status cannot establish
+  // whether this desktop app can capture, so keep it separate from site consent.
   if (platform !== "darwin") return [];
   const statuses = devices.map((device) => systemPreferences.getMediaAccessStatus(device));
   const refused = devices.filter(
@@ -823,17 +826,39 @@ ${{ url: truncateForPrompt(url) }}`),
                         .showMessageBox(
                           {
                             type: "info",
-                            buttons: [m(msg("OK"))],
+                            // SCIENT-FORK:START — a separate user action opens only the refused device.
+                            buttons: [
+                              m(msg("Cancel")),
+                              ...blocked.map((device) =>
+                                device === "camera"
+                                  ? m(msg("Camera settings"))
+                                  : m(msg("Microphone settings")),
+                              ),
+                            ],
+                            defaultId: 0,
+                            cancelId: 0,
                             message: mediaBlockedMessage(blocked),
                             detail: m(
                               msg(
-                                "Allow Scient in System Settings › Privacy & Security, then restart Scient.",
+                                "Turn on Scient in Privacy & Security, then try again. Restart Scient if macOS asks.",
                               ),
                             ),
                           },
                           previewHostWindow(requester),
                         )
                         .pipe(
+                          Effect.flatMap(({ response }) => {
+                            const device = blocked[response - 1];
+                            if (!device || isStale()) return Effect.void;
+                            return Effect.promise(() =>
+                              openMediaSettings(
+                                platform,
+                                device,
+                                previewHostWindow(requester) ?? null,
+                              ),
+                            );
+                          }),
+                          // SCIENT-FORK:END
                           Effect.ignore,
                           Effect.ensuring(
                             Effect.sync(() => {

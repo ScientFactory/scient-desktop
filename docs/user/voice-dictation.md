@@ -7,15 +7,25 @@ resulting transcript text before Scient inserts or sends it.
 2. On first use, choose a model. Scient suggests a local model for your
    language and offers ChatGPT if you are signed in. A local model is downloaded
    once. You can cancel and resume the download later.
-3. Allow microphone access when macOS, Windows, or Linux asks.
+3. Allow microphone access if asked.
 4. While recording, choose cancel, insert the transcript, or transcribe and
    send. `Esc` cancels and `Enter` inserts.
 
-If microphone access was denied on macOS, select **Open Settings** beside the
-voice error, enable Scient under **Privacy & Security → Microphone**, then quit
-and reopen Scient. A downloaded model does not itself grant microphone access.
-If the Mac restricts microphone access through parental controls or device
-management, those restrictions must be resolved before recording can start.
+If access is blocked, select **Microphone settings** beside the microphone.
+You can also open **Settings → General → Permissions → Review access** to
+check access on this computer.
+
+- **macOS** — Turn on Scient under **Privacy & Security → Microphone**.
+  Restart Scient if macOS asks.
+- **Windows** — Turn on microphone access for the device and desktop
+  apps. The desktop setting also affects other apps on this PC.
+- **Linux** — Choose an input under **Sound** and unmute it. Check your
+  desktop’s privacy settings and any permissions for the app package.
+  If Scient cannot open the settings, it shows steps to follow manually.
+
+If your organization locks a setting, contact your administrator.
+Select the microphone again when you want to record. Changing a
+permission never starts a recording.
 
 Dictation continues the current draft without forcing a new line. Existing
 spaces and paragraph breaks you entered are preserved. Speech-recognition

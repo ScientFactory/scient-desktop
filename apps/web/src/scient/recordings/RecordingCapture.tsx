@@ -6,6 +6,7 @@ import {
   type VoiceTranscriptionLanguage,
 } from "@t3tools/contracts";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { MicrophoneHelp } from "../permissions/PermissionHelp";
 import { VoiceLanguagePicker } from "../voice/VoiceLanguagePicker";
 import { useSessionTypeOptions } from "./sessionTypeOptions";
 import { useRouter } from "@tanstack/react-router";
@@ -690,13 +691,17 @@ export function RecordingCapture() {
             {(error || talkError) && (
               <p role="status" className="mt-2 text-sm text-muted-foreground">
                 {talkError ??
-                  (error === "permission"
-                    ? gt`Microphone access was denied. Allow it in system settings to record.`
-                    : error === "save"
-                      ? gt`Could not save the recording. Retrying…`
-                      : error === "marker"
-                        ? gt`Could not save this marker.`
-                        : gt`Could not open the microphone.`)}
+                  (error === "permission" ? (
+                    <MicrophoneHelp
+                      message={gt`Microphone access was denied. Allow it in system settings to record.`}
+                    />
+                  ) : error === "save" ? (
+                    gt`Could not save the recording. Retrying…`
+                  ) : error === "marker" ? (
+                    gt`Could not save this marker.`
+                  ) : (
+                    gt`Could not open the microphone.`
+                  ))}
               </p>
             )}
           </DialogPanel>

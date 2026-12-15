@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- One synchronous read macOS answers with its own prompt.
-import * as NodeFS from "node:fs";
+// @effect-diagnostics nodeBuiltinImport:off -- Check whether macOS lets this app open the database, without reading its contents.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -14,13 +14,15 @@ export function appBundleOf(executablePath: string) {
 }
 
 /**
- * One read of the Messages database. macOS refuses it without Full Disk Access, and lists the app
+ * Check whether Messages is readable. macOS refuses it without Full Disk Access, and lists the app
  * in that pane once it has asked, so the person finds it there to switch on.
  */
-export function askForMessages(home = NodeOS.homedir()) {
+export async function askForMessages(home = NodeOS.homedir()) {
   try {
-    NodeFS.closeSync(NodeFS.openSync(NodePath.join(home, "Library/Messages/chat.db"), "r"));
+    const file = await NodeFSP.open(NodePath.join(home, "Library/Messages/chat.db"), "r");
+    await file.close();
+    return true;
   } catch {
-    // Refused, as expected before the grant; the asking is what counts.
+    return false;
   }
 }

@@ -80,6 +80,12 @@ class Recorder extends EventTarget {
 }
 
 it("records only after explicit start, handles permission denial, and keeps a global indicator through pause and resume", async () => {
+  const openSettings = vi.fn(async () => true);
+  vi.stubGlobal("desktopBridge", {
+    getClientPlatform: () => "darwin",
+    openSystemSettings: openSettings,
+    checkSystemPermission: async () => openSettings.mock.calls.length > 0,
+  });
   vi.stubGlobal("MediaRecorder", Recorder);
   const context = new AudioContext();
   const stream = context.createMediaStreamDestination().stream;
@@ -120,6 +126,10 @@ it("records only after explicit start, handles permission denial, and keeps a gl
     }
     await page.getByRole("button", { name: "Start recording" }).click();
     await expect.element(page.getByText(/Microphone access was denied/)).toBeVisible();
+    await page.getByRole("button", { name: "Open Settings" }).click();
+    expect(openSettings).toHaveBeenCalledWith("microphone");
+    await expect.element(page.getByText("Access allowed. Try again.")).toBeVisible();
+    expect(mocks.microphone).toHaveBeenCalledTimes(1);
     await page.getByRole("button", { name: "Start recording" }).click();
     await expect.element(page.getByRole("meter", { name: "Microphone level" })).toBeVisible();
     expect(mocks.microphone).toHaveBeenLastCalledWith("test-mic");

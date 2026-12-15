@@ -25,7 +25,8 @@ import type {
 
 import { ComposerControl, ComposerControlIcon } from "../../components/chat/ComposerControl.tsx";
 import { Badge } from "../../components/ui/badge.tsx";
-import { Button, InlineButton } from "../../components/ui/button.tsx";
+import { desktopPlatform, MicrophoneHelp } from "../permissions/PermissionHelp";
+import { Button } from "../../components/ui/button.tsx";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover.tsx";
 import {
   Tooltip,
@@ -116,11 +117,17 @@ const VoiceWaveform = memo(function VoiceWaveform({
 
 function VoiceErrorText({
   message,
-  onOpenSettings,
+  permissionDenied,
 }: {
   readonly message: string;
-  readonly onOpenSettings?: () => void;
+  readonly permissionDenied: boolean;
 }): ReactNode {
+  if (permissionDenied && desktopPlatform())
+    return (
+      <span className="text-xs" role="alert">
+        <MicrophoneHelp compact message={message} />
+      </span>
+    );
   return (
     <TooltipProvider delay={40} closeDelay={0} timeout={300}>
       <div
@@ -132,11 +139,6 @@ function VoiceErrorText({
           <TooltipTrigger render={<span className="min-w-0 truncate" />}>{message}</TooltipTrigger>
           <TooltipPopup>{message}</TooltipPopup>
         </Tooltip>
-        {onOpenSettings ? (
-          <InlineButton tone="destructive" onClick={onOpenSettings} type="button">
-            <T>Open Settings</T>
-          </InlineButton>
-        ) : null}
       </div>
     </TooltipProvider>
   );
@@ -353,12 +355,6 @@ export function ScientVoiceComposerControl({
     onTranscript,
     ...(onRequestSubmit ? { onRequestSubmit } : {}),
   });
-  const desktopBridge = typeof window === "undefined" ? undefined : window.desktopBridge;
-  const canOpenMicrophoneSettings =
-    controller.microphonePermissionDenied &&
-    desktopBridge?.getClientPlatform?.() === "darwin" &&
-    desktopBridge.openSystemSettings !== undefined;
-
   const busy =
     controller.phase === "requesting-permission" ||
     controller.phase === "recording" ||
@@ -572,11 +568,7 @@ export function ScientVoiceComposerControl({
           {controller.errorMessage ? (
             <VoiceErrorText
               message={controller.errorMessage}
-              {...(canOpenMicrophoneSettings
-                ? {
-                    onOpenSettings: () => void desktopBridge.openSystemSettings?.("microphone"),
-                  }
-                : {})}
+              permissionDenied={controller.microphonePermissionDenied}
             />
           ) : null}
         </>
