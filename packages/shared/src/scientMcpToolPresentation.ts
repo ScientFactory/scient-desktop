@@ -305,6 +305,7 @@ export const SCIENT_MCP_TOOLS = {
     ["Read", "Reading", "Read", "a saved handoff summary"],
     "thread-read",
   ),
+  t3_project_inbox: tool(["Set up", "Setting up", "Set up", "a project Inbox"], "project-update"),
   // T3's deferred-tool loader, which Scient's server also lists.
   tool_search: tool(["Load", "Loading", "Loaded", "more tools"], "capabilities"),
   tool_call: tool(["Run", "Running", "Ran", "an MCP tool"], "capabilities"),
