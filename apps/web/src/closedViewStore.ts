@@ -9,7 +9,12 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { desktopWindowLocks, runWithWindowLock } from "./scient/multiWindow/windowLocks";
+import {
+  desktopWindowLocks,
+  holdLock,
+  type LockHold,
+  runWithWindowLock,
+} from "./scient/multiWindow/windowLocks";
 import { onStorageKey } from "./scient/multiWindow/crossWindowMerge";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
@@ -163,16 +168,43 @@ const updateHistory = (apply: () => void) => {
     apply();
   });
 };
-export async function reopenInOrder(run: () => Promise<void>) {
-  return runWithWindowLock(locks, historyKey + ":restore", async () => {
-    if (locks)
+type RestoreNavigation = { id: string; navigate: () => Promise<void> };
+const reservation = historyKey + ":navigating:";
+export async function reopenInOrder(
+  run: (reserved: ReadonlySet<string>) => Promise<void | RestoreNavigation>,
+) {
+  // The global lock protects selection and consumption. A navigation blocker must
+  // only reserve its own workflow entry, never hold up unrelated windows.
+  const plan = await runWithWindowLock(locks, historyKey + ":restore", async () => {
+    const reserved = new Set<string>();
+    if (locks) {
       await runWithWindowLock(locks, historyKey, async () => {
         await useClosedViewStore.persist.rehydrate();
       });
-    await run();
-    // Wait for removes queued by the successful restore before another window plans.
-    if (locks) await runWithWindowLock(locks, historyKey, async () => {});
+      const held = await locks.query?.().catch(() => undefined);
+      for (const lock of held?.held ?? [])
+        if (lock.name?.startsWith(reservation)) reserved.add(lock.name.slice(reservation.length));
+    }
+    const next = await run(reserved);
+    let pending: LockHold | undefined;
+    if (locks) {
+      await runWithWindowLock(locks, historyKey, async () => {});
+      if (next && useClosedViewStore.getState().entries.some((e) => e.id === next.id)) {
+        pending = holdLock(locks, reservation + next.id, "exclusive");
+        await pending.granted;
+      }
+    }
+    return { next, pending };
   });
+  if (!plan.next) return;
+  try {
+    await plan.next.navigate();
+  } finally {
+    if (locks && plan.pending) {
+      await runWithWindowLock(locks, historyKey, async () => {});
+      await plan.pending.release();
+    }
+  }
 }
 // SCIENT-FORK:END
 export const useClosedViewStore = create<ClosedViewStoreState>()(
