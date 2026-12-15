@@ -26,11 +26,12 @@ const seedImport = Effect.fn("Storage.fixture")(function* (sql: SqlClient.SqlCli
 
 const seedModern = (
   sql: SqlClient.SqlClient,
+  count = 192,
 ) => sql`INSERT INTO orchestration_v2_projection_turn_items
  (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,inline_work_output)
  SELECT 'tool:'||key,'modern',key,'dynamic_tool','completed','now',
  json_object('id','tool:'||key,'type','dynamic_tool','toolName','read','input','notes','output',
- ${"Example text ☃".repeat(1600)}||key),0 FROM json_each(${JSON.stringify(Array.from({ length: 192 }, (_, i) => i))})`;
+ ${"Example text ☃".repeat(1600)}||key),0 FROM json_each(${JSON.stringify(Array.from({ length: count }, (_, i) => i))})`;
 
 it.effect.each(["legacy", "modern"])(
   "reduces occupied pages, reclaims space and makes the second pass a no-op (%s)",
@@ -287,4 +288,45 @@ it.effect("revisits reused rowids even when the rebuilt projections reach the ol
       ],
     );
   }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect(
+  "visits settled tools at the tail while preserving the backlog cursor and counting each write once",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedModern(sql, 768);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET status='running' WHERE ordinal=512`;
+      let observed = false;
+      const sample = Effect.gen(function* () {
+        if (observed) return;
+        observed = true;
+        assert.deepEqual(
+          yield* sql`SELECT cursor,converted,skipped FROM scient_storage_progress WHERE job='turn_items'`,
+          [{ cursor: 0, converted: 16, skipped: 0 }],
+        );
+        assert.deepEqual(
+          yield* sql`SELECT min(ordinal) AS first FROM orchestration_v2_projection_turn_items WHERE scient_packed IS NOT NULL`,
+          [{ first: 513 }],
+        );
+      });
+      yield* maintainHistory(
+        sql,
+        Effect.succeed("idle"),
+        () => {},
+        undefined,
+        undefined,
+        sample.pipe(Effect.orDie),
+      ).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...(yield* Clock.Clock),
+          sleep: () => Effect.yieldNow,
+        }),
+      );
+      assert.isTrue(observed);
+      assert.deepEqual(
+        yield* sql`SELECT converted,skipped FROM scient_storage_progress WHERE job='turn_items'`,
+        [{ converted: 767, skipped: 0 }],
+      );
+    }).pipe(Effect.provide(layerMemory)),
 );

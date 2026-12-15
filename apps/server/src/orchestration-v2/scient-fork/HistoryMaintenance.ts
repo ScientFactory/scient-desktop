@@ -116,21 +116,71 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
     [
       "context_handoffs",
       Effect.suspend(() =>
-        packProjectionPage(sql, "context_handoffs", attempt, pacing.smallBatches),
+        packProjectionPage(sql, "context_handoffs", attempt, undefined, pacing.smallBatches),
       ),
     ],
     [
       "turn_items",
-      Effect.suspend(() => packProjectionPage(sql, "turn_items", attempt, pacing.smallBatches)),
+      Effect.suspend(() =>
+        packProjectionPage(sql, "turn_items", attempt, undefined, pacing.smallBatches),
+      ),
     ],
     ["forks", Effect.suspend(() => shareForkPage(sql, attempt, pacing.smallBatches))],
     ["imports", retireImportPage(sql, attempt)],
     ["summaries", packSummaryPage(sql, between, attempt)],
   ] as const;
   const pending = new Set(jobs);
+  // A bounded, in-memory head start for newly settled tools. The regular scan
+  // remains authoritative across crashes, edits and reused rowids.
+  let tail: { cursor: number; end: number } | undefined;
+  let refreshAt = 0;
+  let lastEnd = 0;
+  let revisitAt = 0;
+  const recent = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (nowMs >= refreshAt && (!tail || tail.cursor >= tail.end)) {
+      refreshAt = nowMs + 15_000;
+      const [row] = yield* sql<{
+        end: number;
+        cursor: number;
+      }>`SELECT coalesce(max(rowid),0) AS "end",
+      coalesce((SELECT cursor FROM scient_storage_progress WHERE job='turn_items'),0) AS cursor
+      FROM orchestration_v2_projection_turn_items`.pipe(readOnly);
+      // A run can settle without appending a new item. Check unchanged tails less often.
+      tail =
+        row && (row.end !== lastEnd || nowMs >= revisitAt) && row.end - row.cursor > 512
+          ? { cursor: row.end - 256, end: row.end }
+          : undefined;
+      if (tail) revisitAt = nowMs + 60_000;
+      lastEnd = row?.end ?? 0;
+    }
+    if (!tail || tail.cursor >= tail.end) return false;
+    const advanced = yield* packProjectionPage(
+      sql,
+      "turn_items",
+      undefined,
+      tail,
+      pacing.smallBatches,
+    );
+    if (!advanced) tail = undefined;
+    return advanced;
+  });
   let failed = false;
   report("working");
   while (pending.size) {
+    // Never let the optional fast path starve a historical batch or consume
+    // the retry budget of a different record.
+    if (
+      pacing.adaptive &&
+      (yield* recent.pipe(
+        Effect.provideService(MaintenanceTiming, pacing.timing),
+        Effect.catch(() => {
+          tail = undefined;
+          return Effect.succeed(false);
+        }),
+      ))
+    )
+      yield* between;
     for (const job of pending) {
       const [name, page] = job;
       pacing.phase = pending.size === 1 ? name : "history";
