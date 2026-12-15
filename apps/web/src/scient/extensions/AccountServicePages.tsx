@@ -23,7 +23,7 @@ import {
   RELATED_EXTENSION_LINK_CLASS,
   RelatedExtension,
 } from "./ExtensionDetailPages";
-import { codexPluginCompatibility } from "./extensionsView";
+import { codexPluginCompatibility, listLabels } from "./extensionsView";
 import { ExtensionRow } from "./ExtensionRow";
 import { ExtensionsPage, MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { AddServicePlugin, ServiceAgents, useAccountService } from "./ServiceAgents";
@@ -93,8 +93,9 @@ export function accountServicesFor(
 
 function AgentAccountServiceSetup({ service }: { readonly service: AccountService }) {
   const gt = useGT();
-  const { routes, open } = useAccountService(service);
-  if (service.id === "telegram" && routes.length === 0) return null;
+  const { routes, open, providers } = useAccountService(service);
+  if (!routes.length && accountServiceAlternatives(service, providers).length) return null;
+
   const accountRoutes = routes.filter(isAccountRoute);
   const chatgptPage = accountRoutes.find((route) => route.family === "chatgpt")?.page;
   const claudePage = accountRoutes.find((route) => route.family === "claude")?.page;
@@ -214,6 +215,11 @@ function MoreOptions({ service }: { readonly service: AccountService }) {
 function AccountServiceDetail({ service }: { readonly service: AccountService }) {
   const gt = useGT();
   const messages = useMessages();
+  const compatibility = service.stores?.codex
+    ? codexPluginCompatibility(service.stores.codex, messages, Boolean(service.stores.claude))
+    : service.stores?.claude
+      ? listLabels(["Claude Code", "Scient Agent"], messages)
+      : undefined;
   return (
     <DetailLayout
       back="installed"
@@ -228,19 +234,10 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
     >
       <AgentAccountServiceSetup service={service} />
       <MoreOptions service={service} />
-      {service.stores?.codex || service.websiteUrl ? (
+      {compatibility || service.websiteUrl ? (
         <AboutCard
           rows={[
-            service.stores?.codex
-              ? [
-                  gt`Works with`,
-                  codexPluginCompatibility(
-                    service.stores.codex,
-                    messages,
-                    Boolean(service.stores.claude),
-                  ),
-                ]
-              : null,
+            compatibility ? [gt`Works with`, compatibility] : null,
             service.websiteUrl
               ? [gt`Website`, service.websiteUrl.replace(/^https:\/\//, "")]
               : null,

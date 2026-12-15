@@ -36,11 +36,13 @@ import {
   extensionsProviderStorePage,
 } from "./extensionsState";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
-import { CodexPluginSetup } from "./CodexPluginSetup";
+import { PluginSetup } from "./PluginSetup";
 import {
   codexStoreReady,
   codexPluginCompatibility,
   installedStorePlugin,
+  providerAvailable,
+  listLabels,
   storeMatches,
 } from "./extensionsView";
 import {
@@ -321,37 +323,40 @@ export function ProviderStoreShelves({
   });
 }
 
+function storeKind(provider: ServerProvider | undefined): ProviderStoreEntry["kind"] {
+  if (provider?.driver === "codex") return "codex";
+  return provider?.driver === "antigravity" ? "antigravity" : "shared";
+}
+
+function canReadStore(provider: ServerProvider) {
+  return provider.driver === "codex" ? codexStoreReady(provider) : providerAvailable(provider);
+}
+
 function Store({ instanceId }: { readonly instanceId: string }) {
   const gt = useGT();
-  const { providers } = useExtensionsEnvironment();
+  const { environmentId, providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
   const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
-  const { environmentId } = useExtensionsEnvironment();
   const refreshPages = useRef<() => void>(null);
   const act = useAtomCommand(actOnProviderPlugin);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const lock = useActionLock(JSON.stringify(["refresh-store", instanceId]));
+  const kind = storeKind(provider);
   const targets =
-    provider === undefined
-      ? []
-      : provider.driver === "codex" || provider.driver === "antigravity"
+    kind === "shared"
+      ? storeProviders(providers, kind)
+      : provider && canReadStore(provider)
         ? [provider]
-        : storeProviders(providers, "shared");
-  const kind =
-    provider?.driver === "codex"
-      ? "codex"
-      : provider?.driver === "antigravity"
-        ? "antigravity"
-        : "shared";
+        : [];
   const title = storeTitle(kind, useMessages());
   useRememberListPage(title);
-  if (provider?.driver === "codex" && !codexStoreReady(provider))
+  if (provider && !targets.length)
     return (
       <>
         <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
         <ExtensionsSection title={title}>
-          <CodexPluginSetup instance={provider} />
+          <PluginSetup candidates={[provider]} />
         </ExtensionsSection>
       </>
     );
@@ -416,11 +421,20 @@ export function ProviderStorePage({ instanceId }: { readonly instanceId: string 
 function StoreDetail(props: { readonly instanceId: string; readonly entryId: string }) {
   const gt = useGT();
   const messages = useMessages();
-  const { providers } = useExtensionsEnvironment();
+  const { providers, providerInventory } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === props.instanceId);
-  if (!provider) return <MutedLine>{gt`Loading plugin…`}</MutedLine>;
+  if (!provider)
+    return (
+      <MutedLine>
+        {providerInventory.phase === "ready" ? (
+          <T>This agent is no longer available.</T>
+        ) : (
+          gt`Loading plugin…`
+        )}
+      </MutedLine>
+    );
   // A saved store link can outlive the sign-in needed to read its listing.
-  if (provider.driver === "codex" && !codexStoreReady(provider)) {
+  if (!canReadStore(provider)) {
     const plugin = installedStorePlugin(provider, props.entryId);
     return (
       <DetailLayout
@@ -447,13 +461,32 @@ function StoreDetail(props: { readonly instanceId: string; readonly entryId: str
             <T>Manage plugin</T>
           </Link>
         ) : (
-          <CodexPluginSetup instance={provider} />
+          <PluginSetup candidates={[provider]} />
         )}
-        <AboutCard rows={[[gt`Works with`, codexPluginCompatibility(props.entryId, messages)]]} />
+        <AboutCard
+          rows={[
+            [gt`Works with`, storeCompatibility(storeKind(provider), props.entryId, messages)],
+          ]}
+        />
       </DetailLayout>
     );
   }
   return <ConnectedStoreDetail provider={provider} entryId={props.entryId} />;
+}
+
+function storeCompatibility(
+  kind: ProviderStoreEntry["kind"],
+  id: string,
+  messages: ReturnType<typeof useMessages>,
+) {
+  switch (kind) {
+    case "codex":
+      return codexPluginCompatibility(id, messages);
+    case "shared":
+      return listLabels(["Claude Code", "Scient Agent"], messages);
+    case "antigravity":
+      return "Antigravity";
+  }
 }
 
 function ConnectedStoreDetail({
@@ -515,8 +548,8 @@ function ConnectedStoreDetail({
       />
       <AboutCard
         rows={[
-          entry.kind === "codex" && !entry.apps.length
-            ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
+          entry.kind !== "codex" || !entry.apps.length
+            ? [gt`Works with`, storeCompatibility(entry.kind, entry.id, messages)]
             : [
                 // Who this listing's copy reaches; other agents' copies are under Your agents.
                 gt`This version`,

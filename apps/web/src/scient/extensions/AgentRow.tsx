@@ -20,7 +20,7 @@ export function AgentRow({
 }) {
   return (
     <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-      <span className="flex min-w-0 flex-auto items-center gap-3">
+      <span className="flex min-w-0 flex-[1_1_9rem] items-center gap-3">
         <ProviderInstanceIcon
           driverKind={route.driver}
           displayName={route.label}

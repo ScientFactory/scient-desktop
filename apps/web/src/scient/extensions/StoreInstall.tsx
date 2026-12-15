@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/button";
 import { ensureLocalApi } from "../../localApi";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useActionLock, useProviderPluginActions } from "./extensionActions";
+import { AgentSetupLink } from "./PluginSetup";
 import { PrimaryAction } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
@@ -159,6 +160,7 @@ export function StoreInstall({
   const gt = useGT();
   const { target, plugin, allowed, lock, install } = useStoreInstall(provider, entry, refresh);
   const installed = entry.installed || plugin !== undefined;
+  if (entry.storeUnavailable && !installed) return <AgentSetupLink provider={provider} />;
   if (installed && plugin?.canUninstall)
     return <StoreRemove provider={target} plugin={plugin} refresh={refresh} compact={compact} />;
   if (compact && installed)

@@ -19672,12 +19672,9 @@
   "777c47dd1ed98e96": "Scient Agent에 추가",
   "4f4ef6ce8ac1ce80": "claude.ai에서 연결",
   "dc85f6e0c0acf129": "ChatGPT로 로그인",
-  "6a4d366863a4fbaf": "ChatGPT 추가",
   "2b2a670d42a82cb0": "꺼짐",
   "3a9d9e3ceb1a5c3d": "켜는 중…",
-  "252f816401db107f": "이 Antigravity 릴리스는 플러그인을 추가할 수 없습니다. 설정을 열어 다른 릴리스를 선택하세요.",
   "61eb7ef55cd5e77f": "Scient가 Antigravity를 업데이트할 수 없습니다.",
-  "bc85bb8d4aef91a2": "Antigravity 업데이트",
   "d09891e4fd410c3e": ["Scient 관리형 ", ["provider"], " 사용"],
   "e648d91fc3103762": "플러그인을 추가하려면 Antigravity를 업데이트하세요",
   "50725b8242d4085b": "플러그인을 추가하려면 Scient에서 관리하는 Antigravity를 사용하세요",
@@ -19690,7 +19687,6 @@
   "a1bd10b578081f2a": "Through a Codex plugin",
   "a0a941e840d09146": "Antigravity에서 꺼짐",
   "0c984e449a44787a": "설치됨 열기",
-  "e8cd77f5ce9eaf66": ["None of your agents can reach ", { "i": 1, "v": "v" }, "."],
   "beb974eaa5b9779d": [
     "Your browser didn’t open the page.",
     " ",
@@ -19707,13 +19703,7 @@
     "을(를) 신뢰하는 경우에만 추가하세요."
   ],
   "ed196585be6aae93": "이 플러그인은 Google이 아니라 타사 개발자가 만듭니다. 자체 코드를 실행하고 해당 개발자의 서비스에 연결할 수 있습니다. 신뢰하는 경우에만 추가하세요.",
-  "1439dbff8ef014ca": "Codex 필요",
-  "ff4dca9caa6b1c07": "Codex 필요",
   "4f7e65645a6ac512": "Codex만 지원",
-  "c0f48e6f9c8c377a": [
-    ["provider"],
-    " 계정을 ChatGPT로 전환할까요? 같은 Codex 홈을 사용하는 다른 앱의 로그인도 바뀔 수 있습니다."
-  ],
   "3dbeddf1b1b1dcfc": "이 연결로는 에이전트를 관리할 수 없습니다.",
   "aff9a539bbe625d4": "Codex에서 설치를 확인하지 못했습니다. 다시 시도하기 전에 설치됨 목록을 확인하세요.",
   "4cf9085934921654": "Antigravity에 추가",

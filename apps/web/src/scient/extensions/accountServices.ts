@@ -746,9 +746,6 @@ export function accountServiceRoutes(
   });
 }
 
-/** A Scient Agent route's reason when it is signed in to nothing; RouteAction offers ChatGPT. */
-export const NOT_SIGNED_IN_REASON = msg("Not signed in");
-
 function signedInElsewhereReason(
   others: ReadonlyArray<string>,
   service: string,
@@ -908,7 +905,7 @@ function accountServiceRoutesFromInventory(
             reason:
               others.length > 0
                 ? signedInElsewhereReason(others, service.name, resolve)
-                : resolve(NOT_SIGNED_IN_REASON),
+                : resolve(msg("Not signed in")),
           },
         ];
       }

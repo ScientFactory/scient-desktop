@@ -1,15 +1,13 @@
 import "~/index.css";
-import { page } from "vite-plus/test/browser";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { resetProviderSignInOpeningsForTests } from "../providerConnection/providerSignInOpenings";
 import { ACCOUNT_SERVICES, type AccountService } from "./accountServices";
 import { AccountServiceDetailPage } from "./AccountServicePages";
-import { ProviderStoreDetailPage } from "./ProviderStorePages";
+import { ProviderStoreDetailPage, ProviderStorePage } from "./ProviderStorePages";
 import { ServiceAgents } from "./ServiceAgents";
 
 const capture = ACCOUNT_SERVICES.find((service) => service.id === "capture")!;
@@ -55,6 +53,7 @@ const providers = [
     pluginHomes: { claude: "/h/claude" },
   },
 ];
+const NeedsUpdate = createContext(false);
 const entry = Atom.make(() => ({
   data: {
     icons: {},
@@ -66,11 +65,7 @@ const entry = Atom.make(() => ({
   },
 }));
 const Current = createContext<readonly unknown[]>(providers);
-const confirmSwitch = vi.fn();
-vi.mock("../../localApi", async (orig) => ({
-  ...(await orig<typeof import("../../localApi")>()),
-  ensureLocalApi: () => ({ dialogs: { confirm: confirmSwitch } }),
-}));
+const Retained = createContext<readonly unknown[] | null>(null);
 const manage = vi.fn(() => true);
 vi.mock("../../state/session", async (orig) => ({
   ...(await orig<typeof import("../../state/session")>()),
@@ -79,12 +74,19 @@ vi.mock("../../state/session", async (orig) => ({
 vi.mock("./ExtensionsPage", async (orig) => ({
   ...(await orig<typeof import("./ExtensionsPage")>()),
   ExtensionsPage: ({ children }: { children: import("react").ReactNode }) => children,
-  useExtensionsEnvironment: () => ({
-    environmentId: "local",
-    canWrite: true,
-    providers: useContext(Current),
-    providerInventory: { phase: "ready", providers, readDenied: false },
-  }),
+  useExtensionsEnvironment: () => {
+    const current = useContext(Current);
+    return {
+      environmentId: "local",
+      canWrite: true,
+      providers: current,
+      providerInventory: {
+        phase: "ready",
+        providers: useContext(Retained) ?? current,
+        readDenied: false,
+      },
+    };
+  },
 }));
 vi.mock("./useWindowFocusRefresh", () => ({ useWindowFocusRefresh: () => {} }));
 const act = vi.fn();
@@ -98,7 +100,12 @@ vi.mock("../../state/query", async (orig) => {
   const { useAtomValue } = await import("@effect/atom-react");
   return {
     ...(await orig<typeof import("../../state/query")>()),
-    useEnvironmentQuery: () => useAtomValue(entry),
+    useEnvironmentQuery: () => {
+      const value = useAtomValue(entry);
+      return useContext(NeedsUpdate)
+        ? { data: { ...value.data, storeUnavailable: true, storeUnavailableStep: "update" } }
+        : value;
+    },
   };
 });
 
@@ -195,54 +202,128 @@ const apiKey = { ...codex, auth: { status: "authenticated", type: "apiKey" } };
 const signedOut = { ...codex, status: "error", auth: { status: "unauthenticated" } };
 const missing = { ...codex, installed: false, auth: { status: "unknown" } };
 
-it("follows the live Codex setup from missing to signed in, despite a retained inventory", async () => {
-  act
-    .mockReset()
-    .mockResolvedValueOnce(AsyncResult.success({ action: "install", catalogRevision: "v1" }))
-    .mockResolvedValueOnce(AsyncResult.success({ providers: [missing] }));
-  await using screen = await render(captureWith(missing), { container: narrow() });
-  expect(screen.container.textContent).not.toContain("Add to Codex");
-  expect(screen.container.textContent).toContain("Requires Codex");
-  expect(screen.container.textContent).not.toMatch(/Open Providers|desktop app/);
-  expect(screen.container.firstElementChild!.getBoundingClientRect().height).toBeLessThanOrEqual(
-    64,
+function setupTarget(screen: { container: HTMLElement }, instanceId: string) {
+  const target = [...screen.container.querySelectorAll<HTMLAnchorElement>("a[href]")]
+    .map((link) => new URL(link.href))
+    .find((url) => url.searchParams.get("instanceId") === instanceId);
+  expect(target?.pathname).toBe("/settings/providers");
+  expect(target?.searchParams.get("machine")).toBe("local");
+}
+
+it("links to the selected Codex and waits for setup in Providers before offering Add", async () => {
+  act.mockReset();
+  const work = { instanceId: "work", displayName: "Work" };
+  await using screen = await render(captureWith({ ...missing, ...work }), { container: narrow() });
+  const height = rowOf(screen, "Work").offsetHeight;
+  for (const provider of [missing, signedOut, apiKey]) {
+    await screen.rerender(captureWith({ ...provider, ...work }));
+    setupTarget(screen, "work");
+    expect(screen.container.textContent).toContain(
+      provider.installed ? "Sign in with ChatGPT" : "Not installed",
+    );
+    expect(screen.container.querySelector("button")).toBeNull();
+    expect(rowOf(screen, "Work").offsetHeight).toBe(height);
+    expect(rowOf(screen, "Work").scrollWidth).toBeLessThanOrEqual(
+      rowOf(screen, "Work").clientWidth,
+    );
+  }
+  await screen.getByRole("link", { name: "Set up Work" }).click();
+  expect(screen.router?.state.location.pathname).toBe("/settings/providers");
+  expect(act).not.toHaveBeenCalled();
+  await screen.rerender(
+    <Retained value={[{ ...missing, ...work }]}>{captureWith({ ...codex, ...work })}</Retained>,
   );
-  await screen.getByRole("button", { name: "Install Codex" }).click();
-  expect(act.mock.calls.map(([request]) => request.input)).toEqual([
-    { instanceId: "codex", action: "install" },
-    { instanceId: "codex", action: "install", catalogRevision: "v1" },
-  ]);
-  await screen.rerender(captureWith(signedOut));
-  expect(screen.getByRole("button", { name: "Sign in with ChatGPT" }).query()).toBeTruthy();
-  await screen.getByRole("button", { name: "More options" }).click();
-  act.mockResolvedValueOnce(AsyncResult.success({ providers: [codex] }));
-  await page.getByRole("menuitem", { name: "Use device code" }).click();
-  expect(act.mock.calls[2]?.[0].input).toEqual({
-    instanceId: "codex",
-    method: "codex_device_code",
-    signInRequestId: expect.any(String),
-  });
-  await screen.rerender(captureWith(codex));
   expect(screen.getByRole("button", { name: "Add to Codex" }).query()).toBeTruthy();
-  await screen.rerender(captureWith(signedOut));
-  expect(screen.container.textContent).not.toContain("Add to Codex");
+  expect(screen.container.textContent).not.toContain("Set up");
 });
 
-it("requires confirmation before switching from an API key and targets only the chosen instance", async () => {
-  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [apiKey] }));
-  confirmSwitch.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  await using screen = await render(captureWith(apiKey), { container: narrow() });
-  const signIn = screen.getByRole("button", { name: "Sign in with ChatGPT" });
-  expect(screen.container.textContent).not.toContain("Add to Codex");
-  await signIn.click();
-  expect(confirmSwitch).toHaveBeenCalledTimes(1);
+it("offers only compatible setup choices when no agent is ready", async () => {
+  const agents = [
+    missing,
+    ...providers.slice(1).map((provider) => ({ ...provider, installed: false })),
+  ];
+  const show = (id: string) => (
+    <Current value={agents}>
+      <AccountServiceDetailPage serviceId={id} />
+    </Current>
+  );
+  await using screen = await render(show("boltz"));
+  for (const id of ["codex", "claude", "scient"]) setupTarget(screen, id);
+  expect(screen.container.textContent).not.toContain("Antigravity");
+  await screen.rerender(show("capture"));
+  setupTarget(screen, "codex");
+  expect(screen.container.querySelectorAll('a[href*="/settings/providers"]')).toHaveLength(1);
+});
+
+it("names Codex when there is no Codex instance to target", async () => {
+  await using screen = await render(captureWith(providers[3]));
+  const link = screen.getByRole("link", { name: "Set up Codex" }).element() as HTMLAnchorElement;
+  const target = new URL(link.href);
+  expect(target.pathname).toBe("/settings/providers");
+  expect(target.searchParams.get("machine")).toBe("local");
+  expect(target.searchParams.has("instanceId")).toBe(false);
+});
+
+it("keeps provider sign-in in Providers and app connections in Extensions", async () => {
+  const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
+  await using screen = await render(
+    <Current value={[signedOut, providers[1], { ...providers[3], connection: { accounts: [] } }]}>
+      <ServiceAgents service={gmail} />
+    </Current>,
+  );
+  for (const id of ["codex", "claude", "scient"]) setupTarget(screen, id);
+  await screen.rerender(
+    <Current
+      value={[
+        { ...codex, mcpServers: [] },
+        { ...providers[1], accountAppsAvailable: true, mcpServers: [] },
+      ]}
+    >
+      <ServiceAgents service={gmail} />
+    </Current>,
+  );
+  expect(screen.getByRole("button", { name: "Connect in ChatGPT" }).query()).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect on claude.ai" }).query()).toBeTruthy();
+});
+
+it("sends an outdated Antigravity to its settings without starting the update", async () => {
+  act.mockReset();
+  const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
+  await using screen = await render(
+    <Current value={[providers[2]]}>
+      <NeedsUpdate value>
+        <ServiceAgents service={gmail} />
+      </NeedsUpdate>
+    </Current>,
+  );
+  setupTarget(screen, "agy");
+  expect(screen.container.textContent).toContain("Update Antigravity to add its plugins");
+  await screen.getByRole("link", { name: "Set up Antigravity" }).click();
   expect(act).not.toHaveBeenCalled();
-  await signIn.click();
-  expect(act).toHaveBeenCalledTimes(1);
-  expect(act.mock.calls[0]?.[0]).toMatchObject({
-    environmentId: "local",
-    input: { instanceId: "codex", method: "codex_browser", mode: "reauthenticate" },
-  });
+});
+
+it("links unavailable store pages and listings to their own provider", async () => {
+  for (const provider of [
+    missing,
+    { ...providers[1]!, installed: false },
+    { ...providers[2]!, installed: false },
+  ]) {
+    const instanceId = provider.instanceId;
+    await using screen = await render(
+      <Current value={[provider]}>
+        <ProviderStorePage instanceId={instanceId} />
+      </Current>,
+    );
+    setupTarget(screen, instanceId);
+    await screen.rerender(
+      <Current value={[provider]}>
+        <ProviderStoreDetailPage instanceId={instanceId} entryId="kit@store" />
+      </Current>,
+    );
+    setupTarget(screen, instanceId);
+    expect(screen.container.textContent).toContain("Works with");
+    expect(screen.container.querySelector("button")).toBeNull();
+  }
 });
 
 it("uses an existing ChatGPT account without switching the API key", async () => {
@@ -277,13 +358,12 @@ it("uses an existing ChatGPT account without switching the API key", async () =>
 });
 
 it("does not offer unavailable setup actions or attempt an install without permission", async () => {
-  await using screen = await render(captureWith({ ...missing, connection: undefined }));
-  expect(screen.container.textContent).toContain("Assisted installation is not available");
-  expect(screen.getByRole("button", { name: "Install Codex" }).query()).toBeNull();
+  await using screen = await render(captureWith(missing));
+  setupTarget(screen, "codex");
   manage.mockReturnValue(false);
   try {
     await screen.rerender(captureWith(signedOut));
-    expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
+    expect(screen.container.querySelector("a")).toBeNull();
     expect(screen.container.textContent).toContain("This connection cannot manage agents.");
   } finally {
     manage.mockReturnValue(true);
@@ -299,7 +379,7 @@ it("shows compatibility on curated and saved store pages before Codex can read t
   await using screen = await render(detail("zotero"), { container: narrow() });
   expect(screen.getByText("Works with").query()).toBeTruthy();
   expect(screen.getByText("Codex and Scient Agent", { exact: true }).query()).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Install Codex" }).query()).toBeTruthy();
+  setupTarget(screen, "codex");
   await screen.rerender(detail("latex"));
   expect(screen.getByText("Codex only", { exact: true }).query()).toBeTruthy();
   await screen.rerender(
@@ -309,7 +389,7 @@ it("shows compatibility on curated and saved store pages before Codex can read t
   );
   expect(screen.getByText("Works with").query()).toBeTruthy();
   expect(screen.getByText("Codex and Scient Agent", { exact: true }).query()).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Sign in with ChatGPT" }).query()).toBeTruthy();
+  setupTarget(screen, "codex");
   expect(screen.container.textContent).not.toContain("Add to Codex");
 });
 
@@ -324,16 +404,6 @@ it("shows Added after Codex confirms a plugin and leaves no setup or add action"
   expect(screen.container.textContent).not.toMatch(
     /Add to Codex|Install Codex|Sign in with ChatGPT/,
   );
-});
-
-it("offers device sign-in directly when the browser method is unavailable", async () => {
-  const provider = {
-    ...signedOut,
-    connection: { ...signedOut.connection, methods: ["codex_device_code"] },
-  };
-  await using screen = await render(captureWith(provider));
-  expect(screen.getByRole("button", { name: "Sign in with device code" }).query()).toBeTruthy();
-  expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
 });
 
 it("keeps a shared local copy visible without prompting to replace the current sign-in", async () => {
@@ -375,144 +445,8 @@ it("leaves working alternatives alone and never offers to enable a disabled Code
     </Current>,
   );
   expect(screen.container.textContent).toContain("Add to Claude Code");
-  expect(screen.container.textContent).not.toMatch(/Requires Codex|Install Codex/);
+  expect(screen.container.querySelector('a[href*="/settings/providers"]')).toBeNull();
   await screen.rerender(captureWith({ ...missing, enabled: false }));
-  expect(screen.container.textContent).toContain("Requires Codex");
+  expect(screen.container.textContent).toContain("Turned off");
   expect(screen.container.querySelector("button")).toBeNull();
-});
-
-it("keeps the setup row aligned through every Codex install stage and cancels the active operation", async () => {
-  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [missing] }));
-  await using screen = await render(captureWith(missing), { container: narrow() });
-  await document.fonts.ready;
-  const card = () => screen.container.firstElementChild!.getBoundingClientRect();
-  const initial = card();
-  const stages = ["preparing", "downloading", "verifying", "installing", "testing", "activating"];
-  for (const status of stages) {
-    await screen.rerender(
-      captureWith({
-        ...missing,
-        probePending: status === "testing",
-        connection: {
-          ...missing.connection,
-          runtime: {
-            ...missing.connection.runtime,
-            actions: [],
-            source: status === "activating" ? "scient_managed" : "none",
-            operation: { action: "install", status, operationId: "codex-install" },
-          },
-        },
-      }),
-    );
-    expect(card().height, status).toBe(initial.height);
-    const progress = screen.getByRole("status").element().getBoundingClientRect();
-    const cancel = screen
-      .getByRole("button", { name: "Cancel Codex installation" })
-      .element()
-      .getBoundingClientRect();
-    expect(
-      Math.abs((progress.top + progress.bottom - cancel.top - cancel.bottom) / 2),
-    ).toBeLessThan(1);
-    expect(cancel.right).toBeLessThanOrEqual(card().right);
-    expect(screen.container.textContent).not.toContain("Assisted installation");
-  }
-  await screen.getByRole("button", { name: "Cancel Codex installation" }).click();
-  expect(act).toHaveBeenCalledTimes(1);
-  expect(act.mock.calls[0]?.[0].input).toEqual({
-    instanceId: "codex",
-    operationId: "codex-install",
-  });
-  await screen.rerender(captureWith(missing));
-  expect(screen.getByRole("button", { name: "Install Codex" }).query()).toBeTruthy();
-  expect(card().height).toBe(initial.height);
-});
-
-const signInUrl = "https://example.test/codex";
-function duringSignIn(status: string, device = false) {
-  const waiting = status.startsWith("waiting");
-  return captureWith({
-    ...signedOut,
-    probePending: status === "verifying",
-    connection: {
-      ...signedOut.connection,
-      operation: {
-        operationId: "sign-in-1",
-        status,
-        method: device ? "codex_device_code" : "codex_browser",
-        ...(waiting ? { authorizationUrl: signInUrl, authorizationUrlKind: "primary" } : {}),
-        ...(device ? { userCode: "DEMO-1234" } : {}),
-      },
-    },
-  });
-}
-
-it("keeps the same row through the browser handoff, reopening and verification", async () => {
-  const open = vi.fn(async (_url: string) => {}).mockRejectedValueOnce(new Error("blocked"));
-  resetProviderSignInOpeningsForTests(open);
-  try {
-    await using screen = await render(captureWith(signedOut), { container: narrow() });
-    await document.fonts.ready;
-    const card = () => screen.container.firstElementChild!.getBoundingClientRect();
-    const initial = card();
-    expect(initial.height).toBe(58);
-    const start = Promise.withResolvers<unknown>();
-    act.mockReset().mockReturnValueOnce(start.promise);
-    await screen.getByRole("button", { name: "Sign in with ChatGPT" }).click();
-    expect(screen.container.textContent).toContain("Opening…");
-    expect(card().height).toBe(initial.height);
-    start.resolve(AsyncResult.success({ providers: [signedOut] }));
-    const aligned = () => {
-      expect(card().height).toBe(initial.height);
-      const cancel = screen
-        .getByRole("button", { name: "Cancel Codex sign-in" })
-        .element()
-        .getBoundingClientRect();
-      expect(
-        Math.abs((cancel.top + cancel.bottom - initial.top - initial.bottom) / 2),
-      ).toBeLessThan(1);
-      expect(cancel.right).toBeLessThanOrEqual(card().right);
-    };
-    await screen.rerender(duringSignIn("starting"));
-    aligned();
-    await screen.rerender(duringSignIn("waiting_for_browser"));
-    aligned();
-    expect(open).not.toHaveBeenCalled();
-    await screen.getByRole("button", { name: "Open sign-in page" }).click();
-    expect(open).toHaveBeenCalledWith(signInUrl);
-    await expect
-      .element(screen.getByRole("alert"))
-      .toHaveTextContent(
-        "Scient could not open the sign-in page in your browser. Try opening it again.",
-      );
-    aligned();
-    await screen.getByRole("button", { name: "Open sign-in page" }).click();
-    aligned();
-    await screen.getByRole("button", { name: "Finish signing in" }).click();
-    expect(open).toHaveBeenCalledTimes(3);
-    await screen.rerender(duringSignIn("verifying"));
-    aligned();
-    expect(screen.container.textContent).toContain("Checking…");
-    await screen.rerender(captureWith(codex));
-    expect(screen.getByRole("button", { name: "Add to Codex" }).query()).toBeTruthy();
-  } finally {
-    resetProviderSignInOpeningsForTests();
-  }
-});
-
-it("keeps device sign-in compact and cancels the exact operation", async () => {
-  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [signedOut] }));
-  await using screen = await render(captureWith(signedOut), { container: narrow() });
-  const height = () => screen.container.firstElementChild!.getBoundingClientRect().height;
-  const initial = height();
-  await screen.rerender(duringSignIn("waiting_for_device_code", true));
-  expect(height()).toBe(initial);
-  expect(
-    screen.getByRole("button", { name: "Copy Codex device code" }).element().textContent,
-  ).toContain("DEMO-1234");
-  expect(screen.getByRole("button", { name: "Open sign-in page" }).query()).toBeTruthy();
-  await screen.getByRole("button", { name: "Cancel Codex sign-in" }).click();
-  expect(act.mock.calls[0]?.[0].input).toEqual({ instanceId: "codex", operationId: "sign-in-1" });
-  await screen.rerender(duringSignIn("cancelled"));
-  expect(screen.getByRole("button", { name: "Sign in with ChatGPT" }).query()).toBeTruthy();
-  expect(height()).toBe(initial);
 });

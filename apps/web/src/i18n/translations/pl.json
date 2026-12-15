@@ -26295,12 +26295,9 @@
   "777c47dd1ed98e96": "Dodaj do Scient Agent",
   "4f4ef6ce8ac1ce80": "Połącz w claude.ai",
   "dc85f6e0c0acf129": "Zaloguj się przez ChatGPT",
-  "6a4d366863a4fbaf": "Dodaj ChatGPT",
   "2b2a670d42a82cb0": "Wyłączone",
   "3a9d9e3ceb1a5c3d": "Włączanie…",
-  "252f816401db107f": "Ta wersja Antigravity nie może dodawać wtyczek. Otwórz Ustawienia, aby wybrać inną.",
   "61eb7ef55cd5e77f": "Scient nie mógł zaktualizować Antigravity.",
-  "bc85bb8d4aef91a2": "Zaktualizuj Antigravity",
   "d09891e4fd410c3e": ["Użyj ", ["provider"], " zarządzanego przez Scient"],
   "e648d91fc3103762": "Zaktualizuj Antigravity, aby dodać jego wtyczki",
   "50725b8242d4085b": "Użyj Antigravity zarządzanego przez Scient, aby dodać jego wtyczki",
@@ -26313,7 +26310,6 @@
   "a1bd10b578081f2a": "Through a Codex plugin",
   "a0a941e840d09146": "Wyłączone w Antigravity",
   "0c984e449a44787a": "Otwórz Zainstalowane",
-  "e8cd77f5ce9eaf66": ["None of your agents can reach ", { "i": 1, "v": "v" }, "."],
   "beb974eaa5b9779d": [
     "Your browser didn’t open the page.",
     " ",
@@ -26326,14 +26322,7 @@
     ", a nie Google. Może uruchamiać własny kod i łączyć się z usługami tego twórcy. Dodaj ją tylko wtedy, gdy ufasz temu twórcy."
   ],
   "ed196585be6aae93": "Tę wtyczkę tworzy zewnętrzny programista, a nie Google. Może uruchamiać własny kod i łączyć się z usługami tego programisty. Dodaj ją tylko, jeśli mu ufasz.",
-  "1439dbff8ef014ca": "Wymaga Codex",
-  "ff4dca9caa6b1c07": "Wymaga Codex",
   "4f7e65645a6ac512": "Tylko Codex",
-  "c0f48e6f9c8c377a": [
-    "Przełączyć ",
-    ["provider"],
-    " na ChatGPT? Może to zmienić bieżące logowanie w innych aplikacjach korzystających z tego samego katalogu domowego Codex."
-  ],
   "3dbeddf1b1b1dcfc": "To połączenie nie może zarządzać agentami.",
   "aff9a539bbe625d4": "Codex nie potwierdził instalacji. Przed ponowną próbą sprawdź sekcję Zainstalowane.",
   "4cf9085934921654": "Dodaj do Antigravity",

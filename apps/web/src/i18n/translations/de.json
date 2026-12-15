@@ -24158,12 +24158,9 @@
   "777c47dd1ed98e96": "Zu Scient Agent hinzufügen",
   "4f4ef6ce8ac1ce80": "Auf claude.ai verbinden",
   "dc85f6e0c0acf129": "Mit ChatGPT anmelden",
-  "6a4d366863a4fbaf": "ChatGPT hinzufügen",
   "2b2a670d42a82cb0": "Ausgeschaltet",
   "3a9d9e3ceb1a5c3d": "Wird eingeschaltet…",
-  "252f816401db107f": "Diese Antigravity-Version kann keine Plugins hinzufügen. Öffne die Einstellungen, um eine andere zu wählen.",
   "61eb7ef55cd5e77f": "Scient konnte Antigravity nicht aktualisieren.",
-  "bc85bb8d4aef91a2": "Antigravity aktualisieren",
   "d09891e4fd410c3e": ["Von Scient verwaltetes ", ["provider"], " verwenden"],
   "e648d91fc3103762": "Aktualisiere Antigravity, um seine Plugins hinzuzufügen",
   "50725b8242d4085b": "Verwende das von Scient verwaltete Antigravity, um seine Plugins hinzuzufügen",
@@ -24176,7 +24173,6 @@
   "a1bd10b578081f2a": "Through a Codex plugin",
   "a0a941e840d09146": "In Antigravity ausgeschaltet",
   "0c984e449a44787a": "Installiert öffnen",
-  "e8cd77f5ce9eaf66": ["None of your agents can reach ", { "i": 1, "v": "v" }, "."],
   "beb974eaa5b9779d": [
     "Your browser didn’t open the page.",
     " ",
@@ -24192,13 +24188,7 @@
     " vertraust."
   ],
   "ed196585be6aae93": "Ein Drittanbieter entwickelt dieses Plugin, nicht Google. Es kann eigenen Code ausführen und sich mit Diensten dieses Anbieters verbinden. Füge es nur hinzu, wenn du ihm vertraust.",
-  "1439dbff8ef014ca": "Codex erforderlich",
-  "ff4dca9caa6b1c07": "Codex erforderlich",
   "4f7e65645a6ac512": "Nur Codex",
-  "c0f48e6f9c8c377a": [
-    ["provider"],
-    " auf ChatGPT umstellen? Das kann die aktuelle Anmeldung in anderen Apps ersetzen, die dasselbe Codex-Verzeichnis verwenden."
-  ],
   "3dbeddf1b1b1dcfc": "Diese Verbindung kann keine Agenten verwalten.",
   "aff9a539bbe625d4": "Codex hat die Installation nicht bestätigt. Prüfe vor einem neuen Versuch den Bereich „Installiert“.",
   "4cf9085934921654": "Zu Antigravity hinzufügen",
