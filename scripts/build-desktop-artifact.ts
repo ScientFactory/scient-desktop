@@ -3519,7 +3519,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSCalendarsWriteOnlyAccessUsageDescription:
           "Commands you run in Scient may need to add events to your calendars.",
         NSCameraUsageDescription:
-          "Scient lets commands run by terminals and coding agents use the camera.",
+          "Scient lets websites you approve and commands run by terminals and coding agents use the camera.",
         NSAppleEventsUsageDescription:
           "Scient lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription: `${SCIENT_DESKTOP_IDENTITY.baseName} transcribes your dictation on this Mac when you choose Apple Speech.`,

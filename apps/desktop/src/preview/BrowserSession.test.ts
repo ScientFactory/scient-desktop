@@ -528,23 +528,22 @@ describe("BrowserSession", () => {
         checkHandler(null, "media", origin, { mediaType }) as boolean;
 
       showMessageBox.mockReset();
-      showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(1);
+      showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1);
       askForMediaAccess.mockClear();
-      getMediaAccessStatus.mockReturnValue("granted");
+      getMediaAccessStatus.mockClear().mockReturnValue("denied");
       const origin = "https://allowed.test";
-      assert.isTrue(yield* requestMedia(origin, ["audio"]));
-      getMediaAccessStatus.mockReturnValue("denied");
       assert.isFalse(checkMedia(origin, "audio"));
-      assert.isFalse(yield* requestMedia(origin, ["audio"]));
-      assert.deepStrictEqual(showMessageBox.mock.calls[1]?.[0].buttons, [
-        "Cancel",
-        "Microphone settings",
-      ]);
-      assert.strictEqual(showMessageBox.mock.calls[1]?.[0].defaultId, 0);
-      getMediaAccessStatus.mockReturnValue("granted");
+      assert.isTrue(yield* requestMedia(origin, ["audio", "video"]));
+      assert.isTrue(checkMedia(origin, "audio"));
+      assert.isTrue(checkMedia(origin, "video"));
+      getMediaAccessStatus.mockReturnValue("restricted");
       assert.isTrue(yield* requestMedia(origin, ["audio"]));
       assert.isFalse(yield* requestMedia("https://blocked.test", ["audio"]));
+      getMediaAccessStatus.mockReturnValue("granted");
       assert.isFalse(checkMedia("https://blocked.test", "audio"));
+      assert.isFalse(yield* requestMedia("https://blocked.test", ["audio"]));
+      assert.strictEqual(showMessageBox.mock.calls.length, 2);
+      assert.strictEqual(getMediaAccessStatus.mock.calls.length, 0);
       assert.strictEqual(askForMediaAccess.mock.calls.length, 0);
     }).pipe(
       Effect.provide(

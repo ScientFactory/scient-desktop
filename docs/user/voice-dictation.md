@@ -17,7 +17,7 @@ check access on this computer.
 
 - **macOS** — Turn on Scient under **Privacy & Security → Microphone**.
   Restart Scient if macOS asks.
-- **Windows** — Turn on microphone access for the device, apps and desktop
+- **Windows** — Turn on microphone access for the device and desktop
   apps. The desktop setting also affects other apps on this PC.
 - **Linux** — Choose an input under **Sound** and unmute it. Check your
   desktop’s privacy settings and any permissions for the app package.

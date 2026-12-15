@@ -10,7 +10,7 @@ import { escapeHtml } from "./guideText.ts";
 export type MediaDevice = "microphone" | "camera";
 
 export function mediaAccess(platform: NodeJS.Platform, device: MediaDevice) {
-  if (platform !== "darwin" && platform !== "win32") return "unknown";
+  if (platform !== "darwin") return "unknown";
   try {
     return Electron.systemPreferences.getMediaAccessStatus(device);
   } catch {
@@ -62,14 +62,9 @@ function mediaInstructions(platform: NodeJS.Platform, device: MediaDevice, deskt
         : msg("Allow microphone access for desktop apps"),
       why: msg("Windows applies this setting to all desktop apps."),
       steps: camera
-        ? [
-            msg("Turn on “Camera access”."),
-            msg("Turn on “Let apps access your camera”."),
-            msg("Turn on “Let desktop apps access your camera”."),
-          ]
+        ? [msg("Turn on “Camera access”."), msg("Turn on “Let desktop apps access your camera”.")]
         : [
             msg("Turn on “Microphone access”."),
-            msg("Turn on “Let apps access your microphone”."),
             msg("Turn on “Let desktop apps access your microphone”."),
           ],
       help: msg(
@@ -154,7 +149,7 @@ async function guide(
       : Electron.screen.getPrimaryDisplay()
   ).workArea;
   const width = Math.min(area.width, 428);
-  const height = Math.min(area.height, platform === "win32" ? 236 : 144);
+  const height = Math.min(area.height, platform === "win32" ? 200 : 144);
   const panel = new Electron.BrowserWindow({
     title:
       device === "camera" ? m(msg("Scient · Camera access")) : m(msg("Scient · Microphone access")),
@@ -207,7 +202,7 @@ async function guide(
     if (!panel.isVisible()) close();
   }, 180_000);
   owner?.once("closed", close);
-  owner?.once("focus", close);
+  if (platform !== "darwin") owner?.once("focus", close);
   panel.once("closed", () => {
     clearInterval(timer);
     clearInterval(expiry);
