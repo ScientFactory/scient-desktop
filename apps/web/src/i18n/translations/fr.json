@@ -7761,12 +7761,12 @@
   "9d69d2b7f981e80b": "Terminer la configuration",
   "45efa5af5fa7233c": "Configurer un projet Scient",
   "8dfa4e168a42a28a": "Ne reprendre que les fichiers de configuration non modifiés.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     "Créer ",
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    " et une identité locale durable."
+    ", une boîte de réception et une identité locale durable."
   ],
   "54639f477ecb4327": "Ouvrir sans configurer",
   "d62a34e47920cc88": "Continuer à utiliser le dossier comme un projet ordinaire.",
@@ -33232,5 +33232,21 @@
   "edc5e4dcfb337f2c": "Ajout à la bibliothèque effectué",
   "fdb15d5fee7e7a7e": "Retour à la bibliothèque du projet",
   "86c4b6c7d87756c8": "Bibliothèques…",
-  "117c09ed180ece6d": "Ajouter aux bibliothèques…"
+  "117c09ed180ece6d": "Ajouter aux bibliothèques…",
+  "af82f4d98ffa399f": "Ajouter une boîte de réception",
+  "e8d845e7ca7afe71": "Organiser avec l’agent",
+  "1902ed8f5f93c109": "Modifier les consignes de classement",
+  "18984ae52d3f1962": "Ne plus utiliser comme boîte de réception",
+  "2a634de1da5b2efe": "Utiliser comme boîte de réception",
+  "ac208c94e77a4328": "Actualisez la vue des fichiers et réessayez.",
+  "be1d561ee3b91849": ["Boîte de réception définie sur ", ["_gt_1"]],
+  "dea390b557c63478": "Ce dossier ne sert plus de boîte de réception. Vos fichiers et vos consignes restent intacts.",
+  "a5a0d14f14b769ca": "Impossible de mettre à jour la boîte de réception.",
+  "ee7f16fed5069cbd": "Organise la boîte de réception de ce projet. Lis d’abord les consignes de classement. Déplace les éléments dont la destination est évidente, consulte-moi en cas de doute ou avant de créer des dossiers, puis résume ce que tu as déplacé et ce qui reste à classer.",
+  "ade18c813a8a1a26": "Ajouter une boîte de réception",
+  "8f4fea3d37826f49": "Impossible d’ouvrir un brouillon pour ce projet.",
+  "c7833da883963458": "Choisissez un dossier existant ou créez-en un. Les fichiers et les consignes de classement resteront en place.",
+  "fd44249bc8afccf1": ["Utiliser ", ["_gt_1"]],
+  "fc09035586a2df51": "Créer une boîte de réception",
+  "d7fd5405856262ab": "Boîte de réception"
 }

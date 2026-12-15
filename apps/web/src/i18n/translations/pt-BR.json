@@ -7813,12 +7813,12 @@
   "9d69d2b7f981e80b": "Concluir configuração",
   "45efa5af5fa7233c": "Configurar um projeto Scient",
   "8dfa4e168a42a28a": "Continuar apenas com os arquivos de configuração inalterados.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     "Criar ",
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    " e uma identidade local durável."
+    ", uma caixa de entrada e uma identidade local durável."
   ],
   "54639f477ecb4327": "Abrir sem configurar",
   "d62a34e47920cc88": "Continuar usando a pasta como um projeto comum.",
@@ -33026,5 +33026,21 @@
   "edc5e4dcfb337f2c": "Adicionado à biblioteca",
   "fdb15d5fee7e7a7e": "Voltar à biblioteca do projeto",
   "86c4b6c7d87756c8": "Bibliotecas…",
-  "117c09ed180ece6d": "Adicionar às bibliotecas…"
+  "117c09ed180ece6d": "Adicionar às bibliotecas…",
+  "af82f4d98ffa399f": "Adicionar caixa de entrada",
+  "e8d845e7ca7afe71": "Organizar com o agente",
+  "1902ed8f5f93c109": "Editar instruções de organização",
+  "18984ae52d3f1962": "Deixar de usar como caixa de entrada",
+  "2a634de1da5b2efe": "Usar como caixa de entrada",
+  "ac208c94e77a4328": "Atualize a lista de arquivos e tente novamente.",
+  "be1d561ee3b91849": ["Caixa de entrada definida como ", ["_gt_1"]],
+  "dea390b557c63478": "A pasta deixou de ser a caixa de entrada. Seus arquivos e instruções permanecem intactos.",
+  "a5a0d14f14b769ca": "Não foi possível atualizar a caixa de entrada.",
+  "ee7f16fed5069cbd": "Organize a caixa de entrada deste projeto. Leia primeiro as instruções de organização. Mova os itens com destino claro, consulte-me em caso de dúvida ou antes de criar pastas e resuma o que foi movido e o que ainda falta organizar.",
+  "ade18c813a8a1a26": "Adicionar caixa de entrada",
+  "8f4fea3d37826f49": "Não foi possível abrir um rascunho para este projeto.",
+  "c7833da883963458": "Escolha uma pasta existente ou crie uma nova. Os arquivos e as instruções de organização permanecerão no lugar.",
+  "fd44249bc8afccf1": ["Usar ", ["_gt_1"]],
+  "fc09035586a2df51": "Criar uma caixa de entrada",
+  "d7fd5405856262ab": "Caixa de entrada"
 }
