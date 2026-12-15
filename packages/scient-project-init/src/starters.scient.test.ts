@@ -46,6 +46,9 @@ describe("prepared projects", () => {
       expect(agents.includes("Course.md")).toBe(startingPoint === "study");
       expect(agents.includes("research questions")).toBe(startingPoint === "research");
       expect(agents).toContain("Actively develop");
+      expect(overview).toContain("## Decisions\n");
+      expect(agents).toContain("## Project memory and lessons");
+      expect(agents).toContain("For advice alone, leave files unchanged");
       expect(agents).toContain(".scient-inbox");
       expect(
         await NodeFSP.readFile(NodePath.join(root, "Inbox - Spring", "AGENTS.md"), "utf8"),
@@ -64,6 +67,23 @@ describe("prepared projects", () => {
     await NodeFSP.rm(inbox, { recursive: true });
     await initializeScientProject({ root, title: "Spring" });
     expect(await NodeFSP.readdir(root)).not.toContain("Inbox - Spring (2)");
+  });
+
+  it("keeps existing memory and lesson files under the user's control", async () => {
+    const root = await fixture();
+    const memory = NodePath.join(root, "MEMORY.md");
+    const lessons = NodePath.join(root, "LESSONS.md");
+    await NodeFSP.writeFile(memory, "Team decisions\n");
+    await NodeFSP.writeFile(lessons, "Course outline\n");
+
+    const result = await initializeScientProject({ root, startingPoint: "study" });
+    expect(result.state).toBe("initialized");
+    expect(await NodeFSP.readFile(memory, "utf8")).toBe("Team decisions\n");
+    expect(await NodeFSP.readFile(lessons, "utf8")).toBe("Course outline\n");
+    await NodeFSP.unlink(memory);
+    await initializeScientProject({ root });
+    expect(await NodeFSP.readdir(root)).not.toContain("MEMORY.md");
+    expect(await NodeFSP.readFile(lessons, "utf8")).toBe("Course outline\n");
   });
 
   it("preserves guidance and existing material and honors deleted folders on reopen", async () => {

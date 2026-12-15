@@ -148,3 +148,16 @@ In **Add project**, choose **Finish setup** to resume an interrupted setup
 when the files still match the setup record. If there's a conflict, choose
 **Open without setup** to keep working without overwriting your changes.
 If setup fails after the folder opens, choose **Retry setup** in the notification.
+
+## What carries over to the next conversation
+
+The starter instructions ask your agent to keep useful context in the project.
+For example, a decision to use the revised survey and the reason for it go in
+`PROJECT.md`. A rule like “Always suggest edits to the abstract before rewriting
+it” belongs in `AGENTS.md`. A grading rule for one course stays in that course’s
+notes. A request to shorten one paragraph applies just this once.
+
+You can read and edit these notes yourself. Ask the agent to correct an old
+rule or explain what it changed. Anyone who can read the folder can read
+the notes, so keep private details out. Setup leaves existing instructions
+alone and creates no separate memory or lessons files.
