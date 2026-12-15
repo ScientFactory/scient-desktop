@@ -335,7 +335,9 @@ every successful sign-in (even to the same issuer, scopes and client, since it
 may be another account), a sign-in probe that finds the server no longer needs
 auth, and a loss of the grant (a move out of `connected` into needs-auth or
 needs-credential, for example a refresh failure, revocation or an unusable
-stored credential). Token refresh of the same grant, enable/disable, renames,
+stored credential). If OAuth storage was unavailable during agent discovery,
+the next eligible delivery that can read it advances the revision once so the
+agent discards its empty tool list. Token refresh of the same grant, enable/disable, renames,
 availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
@@ -366,7 +368,11 @@ backed by the credential port, following MCP authorization 2025-11-25:
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Rotated refresh tokens
-   are kept in memory if persisting fails.
+   are kept in memory if persisting fails. A failed read of the saved sign-in
+   leaves the connection intact and the next request retries. Older versions
+   could mark an unreadable sign-in as missing. Only that specific error can
+   clear after a successful scheduled renewal for the same grant or a
+   successful Test. Other sign-in requests still require the person.
 7. Disconnect commits removal first. The person's or an agent's removal keeps the grant for
    Undo (see Removed connectors); plugin uninstall and a failed authoring rollback revoke at once,
    best-effort under RFC 7009.

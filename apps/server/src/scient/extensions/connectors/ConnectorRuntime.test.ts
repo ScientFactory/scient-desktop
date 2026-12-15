@@ -29,6 +29,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
 import * as yazl from "yazl";
 
@@ -1410,6 +1412,130 @@ describe("connector proxy", () => {
 });
 
 describe("connector token lifecycle", () => {
+  const missingSignIn = "The saved sign-in is missing. Sign in again.";
+  const signedInOnDisk = (lastError?: string) =>
+    Effect.gen(function* () {
+      const first = yield* makeHarness();
+      const connectorId = yield* first.connectSecure();
+      const revision = (yield* first.runtime.list()).connectors[0]!.authRevision;
+      if (lastError !== undefined) {
+        const state = JSON.parse(
+          yield* Effect.promise(() => NodeFSP.readFile(first.statePath, "utf8")),
+        );
+        Object.assign(state.connectors[0], { status: "needs-auth", lastError });
+        yield* Effect.promise(() => NodeFSP.writeFile(first.statePath, JSON.stringify(state)));
+      }
+      return { connectorId, revision };
+    }).pipe(Effect.scoped);
+
+  it.live(
+    "keeps OAuth connected across a failed cold read and redelivers tools once readable",
+    () =>
+      Effect.gen(function* () {
+        const { connectorId, revision } = yield* signedInOnDisk();
+        let available = false;
+        const restarted = yield* makeHarness({
+          wrapCredentials: (store) => ({
+            ...store,
+            readOwned: (ref, owner) =>
+              available
+                ? store.readOwned(ref, owner)
+                : Effect.fail(
+                    new ExtensionsError({ reason: "state-unavailable", message: "private detail" }),
+                  ),
+          }),
+        });
+        restarted.delivered.add(connectorId);
+        const before = vendor.upstream.length;
+        const discovery = yield* readText(yield* restarted.proxy(connectorId, initialize(1)));
+        expect(discovery).not.toContain("private detail");
+        expect(discovery).toContain("Try again");
+        expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("unreachable");
+        expect(vendor.upstream).toHaveLength(before);
+        const delivery = () => restarted.runtime.resolveDelivery({ projectId: PROJECT });
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision);
+        expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
+          status: "connected",
+          authRevision: revision,
+        });
+        available = true;
+        yield* restarted.runtime.update({ connectorId, enabled: false });
+        expect((yield* delivery()).eligible).toEqual([]);
+        expect((yield* restarted.runtime.list()).connectors[0]?.authRevision).toBe(revision);
+        yield* restarted.runtime.update({ connectorId, enabled: true });
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision + 1);
+        expect((yield* delivery()).eligible[0]?.authRevision).toBe(revision + 1);
+        expect(yield* readJson(yield* restarted.proxy(connectorId, toolCall(2)))).toMatchObject({
+          result: { content: [{ text: "found" }] },
+        });
+        expect(vendor.refreshCount).toBe(0);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("still asks for sign-in when a cold read confirms the credential is absent", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk();
+      const restarted = yield* makeHarness({
+        wrapCredentials: (store) => ({ ...store, readOwned: () => Effect.succeedNone }),
+      });
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
+        status: "needs-auth",
+        lastError: missingSignIn,
+      });
+      expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("repairs a legacy missing sign-in after a successful check, never a refused grant", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk(missingSignIn);
+      const restarted = yield* makeHarness();
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("ok");
+      expect(
+        (yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible,
+      ).toMatchObject([{ connectorId, authRevision: revision + 1 }]);
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* restarted.runtime.test({ connectorId });
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("does not retry a refused OAuth grant even if its credential is still readable", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk("The service no longer accepts this sign-in.");
+      const restarted = yield* makeHarness();
+      const before = vendor.upstream.length;
+      expect((yield* restarted.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+      expect(vendor.upstream).toHaveLength(before);
+      expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("repairs a legacy missing sign-in automatically after the scheduled renewal", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk(missingSignIn);
+      const restarted = yield* makeHarness();
+      const changed = yield* Stream.runHead(restarted.runtime.changes).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 minutes");
+      yield* Fiber.join(changed);
+      expect(vendor.refreshCount).toBe(1);
+      expect((yield* restarted.runtime.list()).connectors[0]).toMatchObject({
+        connectorId,
+        status: "connected",
+        authRevision: revision + 1,
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("refreshes once and replays the request after an upstream 401", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
