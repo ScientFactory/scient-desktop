@@ -351,6 +351,8 @@ describe("workspace refresh ownership", () => {
       contents: "Disk",
       revision: "r1",
     });
+    expect(mocks.clearFile).not.toHaveBeenCalled();
+    await act(() => result.handleSaveResolutionApplied("discard"));
     expect(mocks.clearFile).toHaveBeenCalledWith(
       input.environmentId,
       input.cwd,

@@ -383,6 +383,11 @@ export function useWorkspaceFileRefresh(input: {
     const applied = saveResolutionRef.current;
     setSaveResolution(null);
     setSaveError(null);
+    // Only an accepted choice can retire the optimistic text. A matching disk copy
+    // settles without a click and must also let future watcher reads reach the editor.
+    if (action === "discard" && input.relativePath !== null) {
+      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
+    }
     if (action === "discard" && applied === null) {
       // The shared session verified that disk and draft match, or a sibling view resolved it.
       setReloadNotice(null);
@@ -456,11 +461,6 @@ export function useWorkspaceFileRefresh(input: {
       revision: reloadNotice.revision,
       action,
     });
-    if (action === "discard") {
-      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
-      setReloadNotice(null);
-      refreshViewer();
-    }
   };
 
   const cancelReloadNotice = useStableCallback(() => {

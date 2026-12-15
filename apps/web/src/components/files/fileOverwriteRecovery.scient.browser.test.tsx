@@ -528,9 +528,13 @@ describe("a conflict whose requested read failed", () => {
     expect(fixture.visible(notice)).toBe(false);
     expect(fixture.button("Recreate file")).toBeNull();
     expect(fixture.requests).toHaveLength(writes);
+    // A settled draft must no longer mask the next clean watcher update.
+    await fixture.outside(text("new on disk"));
+    await vi.waitFor(() => expect(fixture.editorText).toBe("new on disk"));
+    expect(fixture.requests).toHaveLength(writes);
     await fixture.type(" next");
     await fixture.flush();
-    expect(fixture.disk).toEqual(text("base mine next"));
+    expect(fixture.disk).toEqual(text("new on disk next"));
   });
 
   it("High 1: after Cancel, a remount writes nothing over the restored file", async () => {
