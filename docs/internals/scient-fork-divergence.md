@@ -681,6 +681,15 @@ outcome retains that identity and the unsent draft; retry reads the durable comm
 provisioning status. Once the server is ready, retry resumes only client handoff/navigation.
 Leaving the conversation cannot cancel committed server work or let its completion steal navigation.
 
+### Deleting a fork
+
+Discovery walks from live threads, pending merge-backs and saved handoffs to their sources
+on a reader. Before each Scient delete batch the writer checks the same graph in reverse,
+starting at the single deleted thread. Scient migration 33 indexes the run fork, shared block
+and legacy handoff lookups. Keep the two traversals in sync when adding an ownership edge.
+Both paths check deletion, pending work and active delegation. A deleted intermediate fork
+can still connect a live thread to its source.
+
 ## Omitted-history recovery
 
 Migration 155 replaces the handoff reader and resets the handoff scan cursor. It leaves
@@ -689,7 +698,9 @@ existing payloads in place. Background maintenance can pack accepted delivery re
 checks the entire sequence, and the writer compares the decoded bytes with the current row
 before swapping. Pending deliveries and larger records stay intact. The original 4 MiB
 single-frame limit still applies to tools. For future schema rebuilds use the view helpers
-in `155_FramedHandoffs.ts`. Doctor restores the original JSON one receipt at a time and keeps
+in `156_PackedHistoryGuards.ts`. Migration 156 rejects direct JSON rewrites that leave a
+packed copy unchanged. Read the full payload through the view and clear `scient_packed`
+in the same update when replacing it. Doctor restores the original JSON one receipt at a time and keeps
 the migration ledger, so older servers still refuse the upgraded profile.
 
 A fork's first provider turn receives a bounded transcript, so older items can be omitted. Recovery

@@ -494,9 +494,16 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         assert.deepEqual((yield* read(4_000)).omittedItemIds, [command.id]);
         assert.include((yield* read(80_000)).messages[0]!.text, "passed");
 
-        // Even matching projection columns cannot vouch for a different decoded type.
-        yield* sql`UPDATE orchestration_v2_projection_turn_items
+        // A direct rewrite must fail. Simulate pre-guard corruption by restoring the
+        // stale bytes separately so the reader still has to catch the type mismatch.
+        const rewrite = sql`UPDATE orchestration_v2_projection_turn_items
           SET type='dynamic_tool', payload_json=json_set(payload_json,'$.type','dynamic_tool')
+          WHERE turn_item_id=${command.id}`;
+        assert.isTrue(yield* Effect.isFailure(rewrite));
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=NULL
+          WHERE turn_item_id=${command.id}`;
+        yield* rewrite;
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=${packed}
           WHERE turn_item_id=${command.id}`;
         assert.isTrue(yield* Effect.isFailure(read(4_000)));
         const malformed = yield* packFrame(Buffer.from('{"type":"dynamic_tool",}'));
