@@ -32,6 +32,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 // SCIENT-FORK:START — saves, creates, renames and the open-file watch.
+import { isProtectedGitPath } from "../scient/workspace/ProtectedGitPath.ts";
 import { workspaceEntryDisposition } from "../scient/workspace/WorkspaceEntryPolicy.ts";
 import { isInSourceFileStore } from "../scient/sources/sourceFileStore.ts";
 import {
@@ -69,12 +70,6 @@ const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
-
-// NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
-const isGitMetadataName = (segment: string) => {
-  const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
-  return name === ".GIT" || name === "GIT~1";
-};
 
 // Windows' native realpath fails with UNKNOWN on some FUSE drives (rclone over WinFsp)
 // whose files open fine; Node's JS realpath walks the path with lstat and resolves them.
@@ -447,25 +442,9 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
-  // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
-  const isInGitFolder = async (absolutePath: string) => {
-    if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
-    for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
-      const [head, commondir, objects, refs, dotGit] = await Promise.all(
-        ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
-          NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
-            // Any other failure leaves the folder unknown, so the write is refused.
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-            throw error;
-          }),
-        ),
-      );
-      // Git recognizes HEAD with commondir or objects/refs as a repository.
-      if (head && (commondir || (objects && refs))) return true;
-      if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
-    }
-  };
+  // SCIENT-FORK:START — share the Git boundary with Inbox assignment.
+  const isInGitFolder = (file: string) => isProtectedGitPath(file, path);
+  // SCIENT-FORK:END
 
   // SCIENT-FORK:START — host and contained reads share dangling-link/absence semantics.
   const canonicalReadTarget = async (

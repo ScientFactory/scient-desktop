@@ -251,6 +251,7 @@ function undoFor(
       if (outcomes.some((outcome) => outcome.restoreId === undefined)) return null;
       return restore;
     }
+    case "inbox":
     case "restore":
       return null;
   }

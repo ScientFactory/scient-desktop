@@ -49,7 +49,13 @@ describe("Scient project initialization", () => {
     const result = await initializeScientProject({ root, title: "My study" });
 
     expect(result.state).toBe("initialized");
-    expect(result.created).toEqual([SCIENT_PROJECT_FILE, SCIENT_AGENTS_FILE, SCIENT_IDENTITY_FILE]);
+    expect(result.created).toEqual([
+      SCIENT_PROJECT_FILE,
+      SCIENT_AGENTS_FILE,
+      "Inbox - My study/AGENTS.md",
+      "Inbox - My study/.scient-inbox",
+      SCIENT_IDENTITY_FILE,
+    ]);
     expect(await NodeFSP.readFile(NodePath.join(root, SCIENT_PROJECT_FILE), "utf8")).toContain(
       "# My study",
     );
@@ -73,7 +79,11 @@ describe("Scient project initialization", () => {
 
     const result = await initializeScientProject({ root });
 
-    expect(result.created).toEqual([SCIENT_IDENTITY_FILE]);
+    expect(result.created).toEqual([
+      `Inbox - ${NodePath.basename(root)}/AGENTS.md`,
+      `Inbox - ${NodePath.basename(root)}/.scient-inbox`,
+      SCIENT_IDENTITY_FILE,
+    ]);
     expect(result.preserved).toEqual([SCIENT_PROJECT_FILE, SCIENT_AGENTS_FILE]);
     expect(await NodeFSP.readFile(NodePath.join(root, SCIENT_PROJECT_FILE), "utf8")).toBe(
       "# Human project\n",
