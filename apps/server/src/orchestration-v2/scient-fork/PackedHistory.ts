@@ -89,11 +89,13 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
   sql: SqlClient.SqlClient,
   job: Job,
   attempt?: Attempt,
+  recent?: { cursor: number; end: number },
+  small = false,
 ) {
   const turn = job === "turn_items";
   const table = sql(`orchestration_v2_projection_${job}`);
   const key = sql(turn ? "turn_item_id" : "context_handoff_id");
-  const old = yield* readCursor(sql, job);
+  const old = recent?.cursor ?? (yield* readCursor(sql, job));
   const settled = turn
     ? sql`type IN ('command_execution','dynamic_tool')
     AND inline_work_output=0 AND status IN ('completed','interrupted','failed','cancelled')
@@ -105,14 +107,20 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
     SELECT rowid AS pos, ${key} AS id, octet_length(payload_json) AS bytes,
       CASE WHEN scient_packed IS NULL AND octet_length(payload_json) BETWEEN 4096 AND ${turn ? MAX_BYTES : MAX_HANDOFF_BYTES}
         AND ${settled} THEN 1 ELSE 0 END AS eligible
-    FROM ${table} AS p WHERE rowid > ${old} ORDER BY rowid LIMIT ${PAGE}`.pipe(readOnly);
+    FROM ${table} AS p WHERE rowid > ${old} ${recent ? sql`AND rowid<=${recent.end}` : sql``} ORDER BY rowid LIMIT ${PAGE}`.pipe(
+    readOnly,
+  );
   if (page.length === 0) return false;
   let cursor = old;
   let bytes = 0;
   const candidates: Candidate[] = [];
   for (const row of page) {
     if (row.eligible) {
-      if (candidates.length > 0 && (bytes + row.bytes > MiB || candidates.length >= 16)) break;
+      if (
+        candidates.length > 0 &&
+        (bytes + row.bytes > MiB || candidates.length >= (small ? 4 : 16))
+      )
+        break;
       candidates.push(row);
       bytes += row.bytes;
     }
@@ -147,6 +155,10 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
     if (packed.length + row.header < row.raw.length * 0.9)
       prepared.push({ id: candidate.id, raw: row.raw, packed });
   }
+  if (recent && prepared.length === 0) {
+    recent.cursor = cursor;
+    return true;
+  }
   yield* sql.withTransaction(
     Effect.gen(function* () {
       let count = 0;
@@ -166,8 +178,14 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
           saved += row.raw.length - result.size;
         }
       }
-      yield* recordProgress(sql, job, cursor, count, saved, candidates.length - count);
+      // A tail visit may count successful writes, but never advance the older scan
+      // or charge skips that the regular pass will account for.
+      if (recent) {
+        if (count > 0)
+          yield* recordProgress(sql, job, yield* readCursor(sql, job), count, saved, 0);
+      } else yield* recordProgress(sql, job, cursor, count, saved, candidates.length - count);
     }),
   );
+  if (recent) recent.cursor = cursor;
   return true;
 });

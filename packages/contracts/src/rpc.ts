@@ -1495,7 +1495,7 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
 
 // SCIENT-FORK:START — online history optimization.
 const WsServerOptimizeHistoryRpc = Rpc.make(WS_METHODS.serverOptimizeHistory, {
-  payload: Schema.Struct({ action: Schema.Literals(["pause", "optimize"]) }),
+  payload: Schema.Struct({ action: Schema.Literals(["pause", "optimize", "boost", "automatic"]) }),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
 });
 // SCIENT-FORK:END
