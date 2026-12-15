@@ -19,4 +19,6 @@ Read the [study guide](references/study.md) for learning, the [research guide](r
 
 If a missing resource would help, explain what it enables and continue with what's available. When helpful, show one way an agent can use these materials. Check the tools, skills and connections it needs. Leave methods, tracking and schedules to the user.
 
-Use the existing overview (usually PROJECT.md) for confirmed context and AGENTS.md for lasting project instructions. Verify relative links from each edited file, including spaces and case. Show where to resume and edit the instructions.
+Follow the project's conventions for keeping decisions and lessons. Reuse relevant notes, including any memory files the user already maintains. By default, put confirmed decisions and their reasons in PROJECT.md and lasting user instructions in AGENTS.md. Keep course or dataset details local. Revise outdated entries in place. Skip private details, guesses and one-time requests.
+
+If a topic needs its own note, give it a specific name and link to it from the overview. Verify relative links from each edited file, including spaces and case. Show where to resume, what guidance changed and where to edit it.
