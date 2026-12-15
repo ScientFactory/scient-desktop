@@ -52,10 +52,10 @@ import type { ProviderNativeInventory } from "../ScientProviderInstanceSeams.ts"
 // SCIENT-FORK:END
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
-  createClaudeAdapterV2,
+  createClaudeAdapter,
   resolveClaudeModeAvailability,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+  type ClaudeAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
@@ -116,7 +116,7 @@ const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilities
 };
 
 export type ClaudeDriverEnv =
-  | ClaudeAdapterV2DriverEnv
+  | ClaudeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -287,7 +287,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
-    const orchestrationAdapter = yield* createClaudeAdapterV2(
+    const orchestrationAdapter = yield* createClaudeAdapter(
       {
         instanceId,
         displayName,

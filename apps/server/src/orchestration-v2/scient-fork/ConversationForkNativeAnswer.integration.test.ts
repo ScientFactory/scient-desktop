@@ -14,17 +14,17 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { AcpRegistryOrchestratorReplayHarness } from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
+import { AcpRegistryOrchestratorReplayHarness } from "../Adapters/AcpRegistryAdapter.testkit.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { layerProviderReplay as makeOrchestratorV2ProviderReplayLayer } from "../testkit/ProviderReplayHarness.ts";
+import { layerProviderReplay as makeOrchestratorV2ProviderReplayLayer } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
-import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
-import { SIMPLE_PROMPT } from "../testkit/fixtures/shared.ts";
+import { materializeReplayTranscriptRuntimeInstructions } from "../../../testkit/ReplayRuntimeInstructions.ts";
+import { SIMPLE_PROMPT } from "../../../testkit/fixtures/shared.ts";
 import { ConversationForkService } from "./ConversationForkService.ts";
-import { forkConversation, conversationForkOf } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation, conversationForkOf } from "../../../testkit/ConversationForkCommand.ts";
 
 it.live("forks an ordinary native ACP answer through its persisted direct-child node", () =>
   Effect.scoped(
@@ -32,7 +32,7 @@ it.live("forks an ordinary native ACP answer through its persisted direct-child 
       const name = "conversation-fork-native-answer";
       const cwd = yield* checkpointWorkspace(name);
       const recorded = yield* readProviderReplayTranscript(
-        new URL("../testkit/fixtures/simple/registry_transcript.ndjson", import.meta.url),
+        new URL("../../../testkit/fixtures/simple/registry_transcript.ndjson", import.meta.url),
       );
       const transcript = yield* AcpRegistryOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptRuntimeInstructions(recorded, {

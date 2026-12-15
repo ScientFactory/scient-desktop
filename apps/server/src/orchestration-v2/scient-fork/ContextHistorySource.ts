@@ -21,6 +21,7 @@ import {
   limitCommandOutput,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
+import { withReplySources } from "../ContextHandoffService.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
 import { decodeTurnItemRow } from "./projectionRowJson.ts";
 import { handoffMetadataSql } from "./ContextHistorySql.ts";
@@ -508,7 +509,8 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         row.fork_position === null || original.threadId === row.view_thread_id
           ? original
           : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
-      const message = historicalMessage(limitCommandOutput(item));
+      // Like T3's own handoffs, a cited reply names where the agent can read it.
+      const message = historicalMessage(limitCommandOutput(withReplySources(item)));
       return message === null
         ? null
         : { ...message, ...(row.run_status === null ? {} : { runStatus: row.run_status }) };

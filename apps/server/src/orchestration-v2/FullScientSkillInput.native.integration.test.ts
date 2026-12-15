@@ -63,19 +63,20 @@ import * as ScientSkillRegistry from "../scient/skills/ScientSkillRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import { makeCodexAdapterV2 } from "./Adapters/CodexAdapterV2.ts";
+import { makeCodexAdapter } from "./Adapters/CodexAdapter.ts";
+import * as CodexSampleUsage from "../usage/CodexSampleUsage.ts";
 import {
   IdAllocatorV2,
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
-import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProjectStoreV2 } from "./ProjectStore.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const jsonSchema = Schema.fromJsonString(Schema.Unknown);
@@ -289,7 +290,7 @@ const runConjunction = () =>
       const settings = yield* decodeSettings({
         binaryPath: process.execPath,
       });
-      const adapter = yield* makeCodexAdapterV2({
+      const adapter = yield* makeCodexAdapter({
         instanceId,
         settings,
         environment: {},
@@ -297,6 +298,10 @@ const runConjunction = () =>
         path,
         idAllocator: allocator,
         serverConfig: config,
+        sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
+          Effect.provide(CodexSampleUsage.layer),
+          Effect.provideService(ServerConfig.ServerConfig, config),
+        ),
         digest: yield* Digest.Digest,
         clientFactory: {
           open: () =>

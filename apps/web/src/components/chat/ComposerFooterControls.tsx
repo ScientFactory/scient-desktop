@@ -146,7 +146,9 @@ export function ComposerPermissionsSection(props: {
           const items = Array.from(
             event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
           );
-          const index = items.findIndex((item) => item === document.activeElement);
+          const index = items.findIndex(
+            (item) => item === event.currentTarget.ownerDocument.activeElement,
+          );
           // SCIENT-FORK:START — the row reads right to left in a right-to-left interface.
           const forward = readingArrowKey(event.key, event.currentTarget) === "ArrowRight";
           // SCIENT-FORK:END

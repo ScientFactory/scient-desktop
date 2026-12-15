@@ -2,7 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { makeOpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server";
 import {
   ProviderAdapterTurnStartError,
-  type ProviderAdapterV2TurnInput,
+  type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnStartErrorKeepingReceipt } from "../orchestration-v2/scient-provider/NativeTurnReceipts.ts";
 import { toMcpCapabilities } from "../mcp/McpInvocationContext.ts";
@@ -20,7 +20,7 @@ export const buildOpenCodeRuntimeGuidance = (capabilities?: ReadonlySet<string>)
   buildScientAwareness(capabilities === undefined ? undefined : toMcpCapabilities(capabilities));
 
 export const mapOpenCodeTurnStartError = (
-  input: Pick<ProviderAdapterV2TurnInput, "threadId" | "providerThread" | "runId">,
+  input: Pick<ProviderAdapterTurnInput, "threadId" | "providerThread" | "runId">,
   cause: unknown,
 ): ProviderAdapterTurnStartError => turnStartErrorKeepingReceipt(OPENCODE_DRIVER, input)(cause);
 

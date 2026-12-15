@@ -21,7 +21,7 @@ import {
   waitForThread,
   waitForEffects,
   withNative,
-} from "./testkit/OmpNativeConjunctions.ts";
+} from "../../testkit/OmpNativeConjunctions.ts";
 
 it.live.each(
   (["stop-first", "cancel-restart"] as const).map((mode) => {

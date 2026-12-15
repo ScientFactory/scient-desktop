@@ -38,7 +38,7 @@ import {
   loadScientSkillForInvocation,
 } from "../../mcp/toolkits/skills/handlers.ts";
 import { formatScientCurrentInput as providerMessageTextWithAttachmentPaths } from "../../orchestration-v2/ScientCurrentInput.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import { makeNativeSessionAdapterV2 } from "../../orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
 import { runDaemonWithOptions } from "../../orchestration-v2/EffectWorker.ts";
 import {
@@ -47,7 +47,7 @@ import {
 } from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { dispatchScientOperation } from "../operations/AgentOperationDispatcher.ts";
@@ -171,7 +171,7 @@ it.live.each(
         instanceId,
         driver: ProviderDriverKind.make(driverName),
         mcpSessionInjection: true,
-        capabilities: AcpProviderCapabilitiesV2,
+        capabilities: AcpProviderCapabilities,
         idAllocator: allocator,
         defaultCwd: cwd,
         continuations: { offer: () => Effect.die("No native continuation in this fixture") },

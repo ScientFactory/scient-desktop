@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import {
   CommandId,
   EventId,
@@ -31,18 +31,18 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import { OrchestratorV2, type OrchestratorV2Error } from "./Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterProtocolError,
-  type ProviderAdapterV2Event,
-  type ProviderAdapterV2TurnInput,
+  type ProviderAdapterEvent,
+  type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { layerFromAdaptersEffect as makeLayerEffect } from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -69,7 +69,7 @@ type WorkOverrides = Omit<
   >;
 };
 
-type Offer = { input: ProviderAdapterV2TurnInput; finish: Effect.Effect<void> };
+type Offer = { input: ProviderAdapterTurnInput; finish: Effect.Effect<void> };
 const withInitiatedWork = <A, E, R>(
   run: (h: {
     orchestrator: OrchestratorV2["Service"];
@@ -122,7 +122,7 @@ const withInitiatedWork = <A, E, R>(
           ),
         ),
       );
-      const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
+      const events = yield* Queue.unbounded<ProviderAdapterEvent>();
       const offers = yield* Queue.unbounded<Offer>();
       const buffered = new Map<string, string>();
       const prompts: string[] = [];
@@ -148,11 +148,11 @@ const withInitiatedWork = <A, E, R>(
       const registry = makeLayerEffect(
         Effect.gen(function* () {
           const continuations = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+          const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
             instanceId,
             driver,
             mcpSessionInjection: true,
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
             openSession: (input) =>
               Effect.gen(function* () {
@@ -187,7 +187,7 @@ const withInitiatedWork = <A, E, R>(
                   status: "ready" as const,
                   cwd,
                   model: selection.model,
-                  capabilities: CodexProviderCapabilitiesV2,
+                  capabilities: CodexProviderCapabilities,
                   createdAt: now,
                   updatedAt: now,
                   lastError: null,

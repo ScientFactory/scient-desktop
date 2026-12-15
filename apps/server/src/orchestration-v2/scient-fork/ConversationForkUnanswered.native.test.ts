@@ -22,17 +22,17 @@ import {
   importFixture,
   PROVIDER_ID,
 } from "../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
-import { forkConversation } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const layer = nativeImportRuntimeTestLayer(
   makeLayer([
     {
       instanceId: PROVIDER_ID,
       driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("Inherited unanswered history must not execute"),
     },

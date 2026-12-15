@@ -229,7 +229,7 @@ NodeTest.test(
       "apps/server/src/textGeneration/__tests__/prompt.ts",
       "apps/web/test/browserSetup.ts",
       "apps/server/src/workspace/knownWorkspaces.testkit.ts",
-      "apps/server/src/orchestration-v2/testkit/fixtures/shared.ts",
+      "apps/server/testkit/fixtures/shared.ts",
       "packages/effect-omp-rpc/test/fixtures/v18.3.1/live-turn.jsonl",
       "apps/desktop/src/__snapshots__/main.test.ts.snap",
       "apps/web/latexPaging.vitest.config.ts",

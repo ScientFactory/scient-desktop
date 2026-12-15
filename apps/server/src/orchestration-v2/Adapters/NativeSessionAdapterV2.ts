@@ -298,7 +298,7 @@ export const nativeSessionFailure = (cause: unknown): NativeSessionOperationErro
 export interface NativeSession {
   /** Join an observed process-loss receipt before owner release can cancel the active turn. */
   readonly beforeOwnerClose?: Effect.Effect<void>;
-  readonly getModelContextWindow?: ProviderAdapter.ProviderAdapterV2SessionRuntime["getModelContextWindow"];
+  readonly getModelContextWindow?: ProviderAdapter.ProviderAdapterSessionRuntime["getModelContextWindow"];
   readonly nativeId: string;
   /** A local session identity is not authority to resume a provider conversation. */
   readonly nativeThreadKnown?: boolean;
@@ -306,13 +306,13 @@ export interface NativeSession {
   /** Establish a fresh transcript when binding a new or portable-fallback thread. */
   readonly ensureFresh?: () => Effect.Effect<void, NativeSessionOperationError>;
   readonly send: (
-    input: ProviderAdapter.ProviderAdapterV2TurnInput,
+    input: ProviderAdapter.ProviderAdapterTurnInput,
     nativeTurnId: string,
   ) => Effect.Effect<void, NativeSessionOperationError>;
   /** Sent as the prompt of a manual continuation by a protocol that cannot continue without one. */
   readonly continuationPrompt?: string;
   readonly steer?: (
-    input: ProviderAdapter.ProviderAdapterV2SteerInput,
+    input: ProviderAdapter.ProviderAdapterSteerInput,
     validateOwner?: () => Effect.Effect<void, NativeSessionOperationError>,
   ) => Effect.Effect<void, NativeSessionOperationError>;
   /**
@@ -343,7 +343,7 @@ export interface NativeSession {
   // SCIENT-FORK:END
   readonly respond: (
     nativeRequestId: string,
-    input: ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput,
+    input: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput,
   ) => Effect.Effect<void, NativeSessionOperationError>;
   readonly resume: (
     nativeId: string,
@@ -367,7 +367,7 @@ export interface NativeSessionAdapterV2Options {
   readonly eventQueueLimits?: NativeEventQueueLimits;
   readonly eventQueueStorage?: NativeEventQueueStorage;
   readonly open: (
-    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     onUpdate: (update: NativeSessionUpdate) => Effect.Effect<void>,
   ) => Effect.Effect<NativeSession, NativeSessionOperationError, Scope.Scope>;
 }
@@ -375,7 +375,7 @@ export interface NativeSessionAdapterV2Options {
 /** Maps real native session lifetimes and events directly to V2 entities, never through V1. */
 export function makeNativeSessionAdapterV2(
   options: NativeSessionAdapterV2Options,
-): ProviderAdapter.ProviderAdapterV2["Service"] {
+): ProviderAdapter.ProviderAdapter["Service"] {
   const { driver, idAllocator } = options;
   const queueBudget = makeNativeEventQueueBudget(options.eventQueueLimits);
   const ref = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
@@ -416,7 +416,7 @@ export function makeNativeSessionAdapterV2(
         let thread: OrchestrationV2ProviderThread | undefined;
         let active:
           | {
-              readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+              readonly input: ProviderAdapter.ProviderAdapterTurnInput;
               turn: OrchestrationV2ProviderTurn;
               nextOrdinal: number;
               interrupted: boolean;
@@ -442,7 +442,7 @@ export function makeNativeSessionAdapterV2(
         }[] = [];
         const items = new Map<string, OrchestrationV2TurnItem>();
         const presentationOwners = new Map<string, NonNullable<typeof active>>();
-        const subagentOwners = new Map<string, ProviderAdapter.ProviderAdapterV2TurnInput>();
+        const subagentOwners = new Map<string, ProviderAdapter.ProviderAdapterTurnInput>();
         const subagents = new Map<string, OrchestrationV2Subagent>();
         // SCIENT-FORK: native subagents' own steps in their child threads, per subagent.
         // Once its steps are final, a subagent keeps only their places, not their content.
@@ -595,7 +595,7 @@ export function makeNativeSessionAdapterV2(
           }),
         );
         const emitBatch = Effect.fn("NativeSessionAdapterV2.emitBatch")(function* (
-          frames: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          frames: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
           control: boolean,
         ): Effect.fn.Return<void> {
           if (frames.length === 0) return;
@@ -603,13 +603,13 @@ export function makeNativeSessionAdapterV2(
             events.offer(frames, charge),
           );
         });
-        const emit = (event: ProviderAdapter.ProviderAdapterV2Event) => emitBatch([event], true);
+        const emit = (event: ProviderAdapter.ProviderAdapterEvent) => emitBatch([event], true);
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         // Best effort, beside the event stream: a prediction never holds up the next turn, and a
         // stale one is dropped because the composer shows it only for the latest completed run.
         // Delegated threads have no one typing, so they never ask.
         const offerPromptSuggestion = Effect.fn("NativeSessionAdapterV2.offerPromptSuggestion")(
-          function* (turn: ProviderAdapter.ProviderAdapterV2TurnInput) {
+          function* (turn: ProviderAdapter.ProviderAdapterTurnInput) {
             if (isDelegatedAppThread(turn.appThread) || !(yield* promptSuggestionsEnabled)) return;
             const native = yield* Deferred.await(nativeReady);
             if (!native.predictNextMessage) return;
@@ -991,8 +991,8 @@ export function makeNativeSessionAdapterV2(
                 (update.type === "terminal" && (active !== undefined || update.broken === true));
               const inspected = control ? { admitted: true } : yield* budget.inspect(update);
               if (!inspected.admitted) return;
-              const frames: ProviderAdapter.ProviderAdapterV2Event[] = [];
-              const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+              const frames: ProviderAdapter.ProviderAdapterEvent[] = [];
+              const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
                 Effect.sync(() => {
                   frames.push(event);
                 });
@@ -1963,7 +1963,7 @@ export function makeNativeSessionAdapterV2(
         // SCIENT-FORK:START — the first later turn's message is where the kept conversation ends.
         const rewind = Effect.fn("NativeSessionAdapterV2.rewind")(function* (
           rewindBefore: NonNullable<NativeSession["rewindBefore"]>,
-          request: ProviderAdapter.ProviderAdapterV2RollbackThreadInput,
+          request: ProviderAdapter.ProviderAdapterRollbackThreadInput,
         ) {
           if (active) return yield* protocolError("A running turn cannot be rewound.");
           // A rewind whose file restore failed left this process on its new file; a retry
@@ -2012,7 +2012,7 @@ export function makeNativeSessionAdapterV2(
         const continuationPrompt = native.continuationPrompt;
         const startTurn = Effect.fn("NativeSessionAdapterV2.startTurn")(
           function* (
-            request: ProviderAdapter.ProviderAdapterV2TurnInput,
+            request: ProviderAdapter.ProviderAdapterTurnInput,
             send: NativeSession["send"],
           ) {
             if (
@@ -2125,7 +2125,7 @@ export function makeNativeSessionAdapterV2(
             effect.pipe(Effect.mapError(turnStartErrorKeepingReceipt(driver, request))),
         );
         const stopSubagent = native.stopSubagent;
-        const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: options.instanceId,
           driver,
           providerSessionId: input.providerSessionId,
@@ -2261,7 +2261,7 @@ export function makeNativeSessionAdapterV2(
           ...(continuationPrompt === undefined
             ? {}
             : {
-                resumeTurn: (request: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) => {
+                resumeTurn: (request: ProviderAdapter.ProviderAdapterResumeTurnInput) => {
                   const turn = ProviderAdapter.resumeTurnInput(request);
                   return startTurn(
                     { ...turn, message: { ...turn.message, text: continuationPrompt } },
@@ -2272,7 +2272,7 @@ export function makeNativeSessionAdapterV2(
           ...(compact === undefined
             ? {}
             : {
-                compactThread: (request: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                compactThread: (request: ProviderAdapter.ProviderAdapterTurnInput) =>
                   startTurn(request, compact),
               }),
           steerTurn: (request) =>

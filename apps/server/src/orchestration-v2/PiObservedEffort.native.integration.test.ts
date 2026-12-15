@@ -23,11 +23,11 @@ import * as Stream from "effect/Stream";
 import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import { makeScientPiAdapterV2 } from "../provider/PiDriverComposition.ts";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProjectStore from "./ProjectStore.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
@@ -35,7 +35,7 @@ import { layerFromAdaptersEffect as makeLayerEffect } from "./ProviderAdapterReg
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

@@ -53,9 +53,9 @@ import {
 import * as GitVcs from "../../vcs/GitVcsDriver.ts";
 import * as VcsRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
 import { EffectOutboxV2 } from "../EffectOutbox.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
@@ -67,7 +67,7 @@ import {
   forkConversation,
   type ConversationForkTestCommand,
   conversationForkOf,
-} from "../testkit/ConversationForkCommand.ts";
+} from "../../../testkit/ConversationForkCommand.ts";
 
 // Forks share history and files by reference, so only a dedicated worktree
 // still needs durable setup: a new-worktree fork is accepted `pending` with a
@@ -136,7 +136,7 @@ const makeRuntime = (
       {
         instanceId,
         driver: ProviderDriverKind.make("codex"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: () => Effect.die("Fork provisioning cannot execute a provider"),
       },
@@ -707,7 +707,7 @@ const importRegistry = makeLayer([
   {
     instanceId: PROVIDER_ID,
     driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("A local fork cannot execute a provider"),
   },

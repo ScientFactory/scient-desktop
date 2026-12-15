@@ -41,7 +41,7 @@ import * as ServerConfig from "../../config.ts";
 import { layer as allocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { nativeOmpSession } from "../testUtils/nativeOmpSession.ts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { SCIENT_CORE_AWARENESS } from "../ScientAwareness.ts";
 import { makeOmpCustomModelsClientFactory } from "./OmpCustomModels.ts";
 import { writeOmpExtensionFiles } from "./OmpExtensionBootstrap.ts";
@@ -492,7 +492,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
                 ),
               ),
           });
-          const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapterEvent>();
           yield* adapter.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,
@@ -514,7 +514,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
             "tools/list",
           ]);
 
-          const completed = yield* Deferred.make<ProviderAdapterV2Event>();
+          const completed = yield* Deferred.make<ProviderAdapterEvent>();
           yield* Stream.fromQueue(events).pipe(
             Stream.runForEach((event) =>
               event.type === "turn.terminal" ? Deferred.succeed(completed, event) : Effect.void,
@@ -634,7 +634,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
                 Effect.tap((started) => Effect.sync(() => (client = started))),
               ),
           });
-          const terminals = yield* Queue.unbounded<ProviderAdapterV2Event>();
+          const terminals = yield* Queue.unbounded<ProviderAdapterEvent>();
           yield* adapter.events.pipe(
             Stream.runForEach((event) =>
               event.type === "turn.terminal" ? Queue.offer(terminals, event) : Effect.void,
@@ -753,7 +753,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
                 ),
               ),
           });
-          const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapterEvent>();
           yield* adapter.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,
@@ -772,7 +772,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
             expect.objectContaining({ provider: customModelProviderId("stub"), id: "stub-model" }),
           );
 
-          const completed = yield* Deferred.make<ProviderAdapterV2Event>();
+          const completed = yield* Deferred.make<ProviderAdapterEvent>();
           yield* Stream.fromQueue(events).pipe(
             Stream.runForEach((event) =>
               event.type === "turn.terminal" ? Deferred.succeed(completed, event) : Effect.void,
@@ -1315,8 +1315,8 @@ describe.runIf(binary)("native OMP ordinary tool activity", () => {
             makeProcess: (options) =>
               factory(options).pipe(Effect.tap((started) => Effect.sync(() => (client = started)))),
           });
-          const events: Array<ProviderAdapterV2Event> = [];
-          const wake = yield* Queue.unbounded<ProviderAdapterV2Event>();
+          const events: Array<ProviderAdapterEvent> = [];
+          const wake = yield* Queue.unbounded<ProviderAdapterEvent>();
           yield* adapter.events.pipe(
             Stream.runForEach((event) =>
               Effect.sync(() => events.push(event)).pipe(Effect.andThen(Queue.offer(wake, event))),
@@ -1324,7 +1324,7 @@ describe.runIf(binary)("native OMP ordinary tool activity", () => {
             Effect.forkScoped,
           );
           const until = Effect.fnUntraced(function* (
-            predicate: (event: ProviderAdapterV2Event) => boolean,
+            predicate: (event: ProviderAdapterEvent) => boolean,
           ) {
             for (;;) {
               const found = events.find(predicate);

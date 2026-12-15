@@ -30,7 +30,7 @@ import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { selectContextHistory } from "./ContextHistorySource.ts";
 import {
   convertForkHandoffHistory,

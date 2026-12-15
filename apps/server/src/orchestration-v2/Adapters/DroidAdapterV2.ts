@@ -40,16 +40,16 @@ import { scientAcpApplicationBridge } from "./ScientAcpApplicationBridge.ts";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import { isDroidAuthenticationRequiredError } from "../../provider/DroidProvider.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2Options,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterOptions,
 } from "@t3tools/provider-acp/server/adapter";
 
-export interface DroidAdapterV2Options extends Omit<AcpAdapterV2Options, "flavor"> {
+export interface DroidAdapterV2Options extends Omit<AcpAdapterOptions, "flavor"> {
   readonly settings: DroidSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly sensitiveEnvironmentValues: ReadonlyArray<string>;
@@ -96,7 +96,7 @@ function idleMessage(watch: DroidPromptWatch, idleMillis: number): string {
 }
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const isAcpProcessExitedError = Schema.is(EffectAcpErrors.AcpProcessExitedError);
-const droidAutonomyModeFor = (policy: ProviderAdapterV2RuntimePolicy) =>
+const droidAutonomyModeFor = (policy: ProviderAdapterRuntimePolicy) =>
   policy.interactionMode === "plan"
     ? "spec"
     : resolveDroidAutonomyModeId(
@@ -122,19 +122,19 @@ export const makeDroidAdapterV2 = Effect.fn("makeDroidAdapterV2")(function (
     environment: options.environment,
     sensitiveValues: options.sensitiveEnvironmentValues,
   });
-  const flavor: AcpAdapterV2Flavor = {
+  const flavor: AcpAdapterFlavor = {
     driver: ProviderDriverKind.make("droid"),
     runtimeHarness: "Droid",
     capabilities: {
-      ...AcpProviderCapabilitiesV2,
+      ...AcpProviderCapabilities,
       sessions: {
-        ...AcpProviderCapabilitiesV2.sessions,
+        ...AcpProviderCapabilities.sessions,
         supportsModelSwitchInSession: true,
         supportsRuntimeModeSwitchInSession: true,
       },
-      tools: { ...AcpProviderCapabilitiesV2.tools, supportsMcpTools: true },
+      tools: { ...AcpProviderCapabilities.tools, supportsMcpTools: true },
       subagents: {
-        ...AcpProviderCapabilitiesV2.subagents,
+        ...AcpProviderCapabilities.subagents,
         supportsSubagents: true,
         emitsSubagentLifecycle: true,
       },
@@ -556,5 +556,5 @@ export const makeDroidAdapterV2 = Effect.fn("makeDroidAdapterV2")(function (
           })
         : makeProviderFailure({ cause, message: redact(String(cause)), class: "provider_error" }),
   };
-  return makeAcpAdapterV2({ ...options, flavor });
+  return makeAcpAdapter({ ...options, flavor });
 });

@@ -18,9 +18,10 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
-  const { level } = useVoiceInputSessionActivity(
+  const level = useVoiceInputSessionActivity(
     hidden || presented ? null : session,
     target?.ownerKey ?? null,
+    (activity) => activity.level,
   );
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
 

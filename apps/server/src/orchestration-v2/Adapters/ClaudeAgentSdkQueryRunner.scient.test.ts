@@ -12,7 +12,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ConnectorSessionDelivery from "../../scient/extensions/ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "../../scient/extensions/ExtensionDeliveryReceipts.ts";
 import { ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag } from "../../scient/extensions/ExtensionsServices.ts";
-import { ClaudeAgentSdkQueryRunner, layerQueryRunner } from "./ClaudeAdapterV2.ts";
+import { ClaudeAgentSdkQueryRunner, layerQueryRunner } from "./ClaudeAdapter.ts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -20,7 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeClaudeDescendantPoll } from "./ClaudeAdapterV2.ts";
+import { makeClaudeDescendantPoll } from "./ClaudeAdapter.ts";
 
 const processRow = (pid: number, ppid: number, startedSecond: number) => ({
   pid,

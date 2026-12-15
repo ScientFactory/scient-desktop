@@ -27,12 +27,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { cursorMcpServers, cursorTurnStartError, makeCursorAdapterV2 } from "./adapter.ts";
+import { cursorMcpServers, cursorTurnStartError, makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-describe("CursorAdapterV2 host first-run copy", () => {
+describe("CursorAdapter host first-run copy", () => {
   it.effect("re-sends host copy when the session's grants change, and after compaction", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -53,12 +53,12 @@ describe("CursorAdapterV2 host first-run copy", () => {
           connectors: [],
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* makeCursorAdapter({
         instanceId,
         environment: { HOME: workspace },
         // A host composer whose text names the grants, as Scient's awareness does.
@@ -223,7 +223,7 @@ describe("Cursor turn start receipts", () => {
   });
 });
 
-describe("CursorAdapterV2 Scient MCP", () => {
+describe("CursorAdapter Scient MCP", () => {
   // The SDK opens and sends only this thread's own Scient MCP credential.
   it.effect.each(
     (["present", "missing", "disabled"] as const).map((mode) => ({
@@ -239,7 +239,7 @@ describe("CursorAdapterV2 Scient MCP", () => {
       const peerThreadId = ThreadId.make(`cursor-mcp-foreign-${mode}`);
       const providerSessionId = ProviderSessionId.make(`cursor-mcp-session-${mode}`);
       const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
@@ -272,7 +272,7 @@ describe("CursorAdapterV2 Scient MCP", () => {
       const sent: Array<Omit<CursorAgentSdk.CursorAgentSdkSendInput<unknown>, "onDelta">> = [];
       const nativeAgentId = `native-cursor-mcp-${mode}`;
       const nativeRunId = `native-cursor-mcp-run-${mode}`;
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* makeCursorAdapter({
         instanceId,
         environment: { HOME: workspace, CURSOR_API_KEY: "synthetic-cursor-api-key" },
       }).pipe(

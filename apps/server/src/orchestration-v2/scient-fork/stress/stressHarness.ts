@@ -25,18 +25,18 @@ import {
   testLease,
   type ImportFixtureOptions,
 } from "../../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilitiesV2 } from "../../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../Adapters/CodexAdapter.ts";
 import { EffectOutboxV2 } from "../../EffectOutbox.ts";
 import { OrchestratorV2 } from "../../Orchestrator.ts";
 import { layerFromAdapters } from "../../ProviderAdapterRegistry.ts";
 import { ProjectionStoreV2 } from "../../ProjectionStore.ts";
-import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../../../testkit/ConversationForkCommand.ts";
 
 export const inertRegistry = layerFromAdapters([
   {
     instanceId: PROVIDER_ID,
     driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Stress history tests must not execute a provider"),
   },

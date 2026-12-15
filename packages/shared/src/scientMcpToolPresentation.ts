@@ -27,7 +27,7 @@ function tool(
  * Scient's MCP server, so one table names them for every provider. Keys use
  * the shared resolver's canonical `t3_` prefix; agents call them `scient_*`.
  */
-export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+export const SCIENT_MCP_TOOLS = {
   // SCIENT-FORK:START — Scient Accounts: name account tools without exposing values.
   t3_accounts_list: tool(["List", "Listing", "Listed", "accounts"], "scient-accounts"),
   t3_account_sign_in: tool(
@@ -308,7 +308,7 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   // T3's deferred-tool loader, which Scient's server also lists.
   tool_search: tool(["Load", "Loading", "Loaded", "more tools"], "capabilities"),
   tool_call: tool(["Run", "Running", "Ran", "an MCP tool"], "capabilities"),
-};
+} satisfies Record<string, T3McpToolDefinition>;
 
 /** A skill's reader-facing name from a skill tool's input: `latex-authoring` → `Latex Authoring`. */
 export function scientSkillDisplayName(input: Record<string, unknown> | null): string | null {

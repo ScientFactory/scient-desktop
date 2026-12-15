@@ -23,7 +23,7 @@ import {
   PROVIDER_ID,
   testLease,
 } from "../../scient/conversationImport/conversationImport.test-fixtures.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import {
@@ -32,13 +32,13 @@ import {
 } from "../threadHistoryPaging.ts";
 import { ConversationForkService } from "./ConversationForkService.ts";
 import { measureEffectBenchmark as measureForkEffect } from "../../testUtils/benchmark.testkit.ts";
-import { forkConversation, conversationForkOf } from "../testkit/ConversationForkCommand.ts";
+import { forkConversation, conversationForkOf } from "../../../testkit/ConversationForkCommand.ts";
 const layer = nativeImportRuntimeTestLayer(
   makeLayer([
     {
       instanceId: PROVIDER_ID,
       driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("A history-only fork cannot execute a provider"),
     },

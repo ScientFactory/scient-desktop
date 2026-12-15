@@ -44,10 +44,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 function createAgentDirectoriesReader(
   threadRef: Parameters<typeof readThreadTurnItems>[0] | null,
   projectedItem: Extract<TimelineRow, { kind: "message" }>["projectedItem"],
+  cwd: string | undefined,
 ) {
   return () =>
-    threadRef && projectedItem
-      ? agentWorkingDirectories(readThreadTurnItems(threadRef), projectedItem)
+    threadRef && projectedItem && cwd
+      ? agentWorkingDirectories(readThreadTurnItems(threadRef), projectedItem, cwd)
       : [];
 }
 
@@ -105,7 +106,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 renderInsights
                 previewMarkdownFences
                 cwd={ctx.markdownCwd}
-                agentDirectories={createAgentDirectoriesReader(ctx.threadRef, row.projectedItem)}
+                agentDirectories={createAgentDirectoriesReader(
+                  ctx.threadRef,
+                  row.projectedItem,
+                  ctx.markdownCwd,
+                )}
                 threadRef={ctx.threadRef ?? undefined}
                 isStreaming={Boolean(row.message.streaming)}
                 streamingId={row.message.id}
@@ -118,6 +123,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 onUseArtifactTemplate={ctx.onUseArtifactTemplate}
                 onRunShellCommand={ctx.onRunShellCommand}
                 onImageExpand={ctx.onImageExpand}
+                mediaSizes={row.message.mediaSizes}
               />
               <ScientChatImageGallery
                 className={messageText.length > 0 ? "mt-3" : undefined}

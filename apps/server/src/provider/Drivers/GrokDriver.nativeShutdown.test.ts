@@ -45,8 +45,8 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { layerProviderRuntimeTestServices } from "../../orchestration-v2/testkit/ProviderRuntimeTestServices.ts";
-import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { layerProviderRuntimeTestServices } from "../../../testkit/ProviderRuntimeTestServices.ts";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
@@ -364,7 +364,7 @@ const seedThread = Effect.fn("GrokShutdown.seedThread")(function* (
   return { input, appThread };
 });
 const turn = Effect.fn("GrokShutdown.turn")(function* (
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   seeded: Effect.Success<ReturnType<typeof seedThread>>,
   ordinal: number,
 ) {

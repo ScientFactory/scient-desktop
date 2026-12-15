@@ -13,7 +13,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 
-import { makeMuseAdapterV2 } from "./adapter.ts";
+import { makeMuseAdapter } from "./adapter.ts";
 import {
   ENABLED_MUSE_SETTINGS,
   MUSE_TEST_LAYER,
@@ -61,7 +61,7 @@ const openAwareMuse = Effect.fn("MuseScientTest.openAware")(function* (
   fake: FakeMuse,
   scientAwareness: (capabilities: ReadonlySet<string>) => string,
 ) {
-  const adapter = yield* makeMuseAdapterV2({
+  const adapter = yield* makeMuseAdapter({
     instanceId: INSTANCE_ID,
     settings: ENABLED_MUSE_SETTINGS,
     environment: { PATH: "/fake/bin" },
@@ -78,7 +78,7 @@ const openAwareMuse = Effect.fn("MuseScientTest.openAware")(function* (
   return { harness, thread };
 });
 
-describe("MuseAdapterV2 Scient", () => {
+describe("MuseAdapter Scient", () => {
   it.effect("sends only runtime info and the user's text when the native MCP channel is on", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -306,7 +306,7 @@ describe("MuseAdapterV2 Scient", () => {
         const fake = yield* makeMuse();
         // This host has no sessionMcp grant: opting out must not attach a credential
         // or require a native capability that this session never requested.
-        const adapter = yield* makeMuseAdapterV2({
+        const adapter = yield* makeMuseAdapter({
           instanceId: INSTANCE_ID,
           settings: ENABLED_MUSE_SETTINGS,
           environment: { PATH: "/fake/bin" },

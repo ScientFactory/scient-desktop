@@ -42,6 +42,7 @@ export interface UpdatesHarnessOptions {
   readonly saveBeforeInstall?: Effect.Effect<boolean>;
   readonly lockBeforeInstall?: Effect.Effect<boolean>;
   readonly releaseAfterInstallFailure?: Effect.Effect<void>;
+  readonly prepareInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly stopBackend?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
@@ -161,6 +162,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     prepareUpdate: (version) => options.prepareUpdate?.(version) ?? Effect.void,
     readyNativeVersion: options.readyNativeVersion ?? Effect.succeed(null),
     authorizedNativeVersion: options.authorizedNativeVersion ?? Effect.succeed(null),
+    prepareInstall: options.prepareInstall ?? Effect.void,
     // SCIENT-FORK:START — verify the native relaunch flag.
     quitAndInstall: ({ isForceRunAfter }) =>
       Effect.sync(() => {

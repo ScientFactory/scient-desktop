@@ -42,12 +42,12 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { makeReplayServerConfig } from "./testkit/ProviderReplayHarness.ts";
-import { layerGitVcsDriverWithoutBranches } from "./testkit/ProviderRuntimeTestServices.ts";
+import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
+import { layerGitVcsDriverWithoutBranches } from "../../testkit/ProviderRuntimeTestServices.ts";
 
 // The barrier delegates to Node's actual open/read/close operations. ESM namespace
 // exports themselves are immutable, so only this fixture's open seam is replaceable.

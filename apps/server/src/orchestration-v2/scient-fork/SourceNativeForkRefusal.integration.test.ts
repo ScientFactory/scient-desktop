@@ -19,8 +19,8 @@ import * as CodexReplay from "effect-codex-app-server/replay";
 import {
   CodexOrchestratorReplayHarness,
   layer as makeCodexProviderAdapterRegistryReplayLayer,
-} from "../Adapters/CodexAdapterV2.testkit.ts";
-import { CODEX_THREAD_CONFIG } from "../Adapters/CodexAdapterV2.ts";
+} from "../Adapters/CodexAdapter.testkit.ts";
+import { CODEX_THREAD_CONFIG } from "../Adapters/CodexAdapter.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import {
@@ -30,7 +30,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
@@ -39,9 +39,9 @@ import {
 import {
   THREAD_FORK_NATIVE_SOURCE_PROMPT,
   THREAD_FORK_NATIVE_TARGET_PROMPT,
-} from "../testkit/fixtures/shared.ts";
-import { forkConversation } from "../testkit/ConversationForkCommand.ts";
-import { liveCodexThreadSetup } from "../testkit/CodexReplayThreadSetup.ts";
+} from "../../../testkit/fixtures/shared.ts";
+import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
+import { liveCodexThreadSetup } from "../../../testkit/CodexReplayThreadSetup.ts";
 
 const encodeFrame = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeFrame = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));

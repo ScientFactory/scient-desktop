@@ -2546,6 +2546,10 @@ function ChatViewContent(props: ChatViewProps) {
     ),
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
+  // A checkout changes files without a workspace mutation, so Files also keys on Git's branch.
+  const filesRefName = gitStatusQuery.data?.refName ?? null;
+  const filesMutationId =
+    filesRefName === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesRefName}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   // SCIENT-FORK:START — Back and Forward for file tabs; stand down in background like other shortcuts
@@ -3127,6 +3131,7 @@ function ChatViewContent(props: ChatViewProps) {
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -4855,7 +4860,7 @@ function ChatViewContent(props: ChatViewProps) {
         composerDraftTarget={composerDraftTarget}
         keybindings={keybindings}
         previewScripts={activeProject ? activeProjectScripts : undefined}
-        workspaceMutationId={workspaceMutationId}
+        workspaceMutationId={filesMutationId}
         workspaceRevision={workspaceRevision.revision}
         getShortcutContext={getShortcutContextStable}
         onSendAnnotation={sendPreviewAnnotationStable}
@@ -5955,7 +5960,7 @@ function ChatViewContent(props: ChatViewProps) {
                 environmentId={activeThreadRef.environmentId}
                 cwd={activeWorkspaceRoot}
                 projectName={activeProjectName}
-                workspaceMutationId={workspaceMutationId}
+                workspaceMutationId={filesMutationId}
                 onOpenFile={openFileSurfaceStable}
                 onOpenFileSource={openFileSourceSurface}
               >

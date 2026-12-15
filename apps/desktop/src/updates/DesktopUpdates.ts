@@ -84,6 +84,7 @@ const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const INSTALL_CHECK_FRESH_MS = 60_000;
 // SCIENT-FORK:START — offered updates download in the background; failures of one release retry
 // on this schedule, and the last delay repeats.
 const AUTO_DOWNLOAD_RETRY_DELAYS = [
@@ -506,6 +507,11 @@ export const make = Effect.gen(function* () {
   const previousHandoff = yield* Ref.make(Option.none<string>());
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
+  const downloadCheckRef = yield* Ref.make<{
+    version: string;
+    channel: DesktopUpdateChannel;
+    checkedAt: number;
+  } | null>(null);
   // SCIENT-FORK:START — the background download loop runs in configure's scope, one at a time.
   const autoDownloadScopeRef = yield* Ref.make(Option.none<Scope.Scope>());
   const autoDownloadRunningRef = yield* Ref.make(false);
@@ -840,6 +846,7 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
+    yield* Ref.set(downloadCheckRef, null);
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     // SCIENT-FORK: a mirror that cannot answer leaves the check to GitHub.
@@ -990,6 +997,16 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
+        if (checked) {
+          const current = yield* Ref.get(updateStateRef);
+          if (current.status === "available" && current.availableVersion !== null) {
+            yield* Ref.set(downloadCheckRef, {
+              version: current.availableVersion,
+              channel: current.channel,
+              checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
+            });
+          }
+        }
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -1392,6 +1409,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  let preparingInstall: { error: Option.Option<unknown> } | undefined;
   // SCIENT-FORK:START — options: startup recovery installs without the save barrier.
   const installDownloadedUpdate = (
     expectedVersion?: string,
@@ -1649,8 +1667,13 @@ export const make = Effect.gen(function* () {
           );
           yield* Ref.set(installRunningBackendsRef, runningInstances);
           yield* restartTiming.shutdownStarted;
-          yield* Effect.all(
+          // Finish stopping the backends even when native staging fails. Recovery restarts them.
+          // SCIENT-FORK: not `preparation`, which already names this install attempt.
+          const staging = { error: Option.none<unknown>() };
+          preparingInstall = staging;
+          const [prepared] = yield* Effect.all(
             [
+              Effect.exit(electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1660,7 +1683,18 @@ export const make = Effect.gen(function* () {
               sshEnvironment.closeAllTunnels,
             ],
             { concurrency: "unbounded" },
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                preparingInstall = undefined;
+              }),
+            ),
           );
+          yield* prepared;
+          if (Option.isSome(staging.error)) {
+            yield* handleUpdaterError(staging.error.value);
+            return { accepted: true, completed: false, failed: true };
+          }
           yield* restartTiming.nativeHandoff;
           // SCIENT-FORK: the installer may end this process before anything else is recorded.
           yield* outcomes.installHandoff;
@@ -1760,6 +1794,15 @@ export const make = Effect.gen(function* () {
     }
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
+    const check = yield* Ref.get(downloadCheckRef);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const freshlyChecked =
+      retained.status === "downloaded" &&
+      check !== null &&
+      check.version === retainedVersion &&
+      check.channel === retained.channel &&
+      now >= check.checkedAt &&
+      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
@@ -1787,6 +1830,7 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: only a caller that named no version accepts a newer release here.
       expectedVersion === undefined &&
       retainsExpectedDownload &&
+      !freshlyChecked &&
       (yield* checkForUpdates(
         "install",
         "acquire",
@@ -2318,7 +2362,9 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateNotAvailable);
       });
       yield* electronUpdater.on("error", (error: unknown) => {
-        runEffect(handleUpdaterError(error));
+        // A forwarded native error must not restart a backend that is still stopping.
+        if (preparingInstall) preparingInstall.error = Option.some(error);
+        else runEffect(handleUpdaterError(error));
       });
       if (manualInstall) return yield* startUpdatePollers;
       yield* electronUpdater.on("download-progress", (progress: unknown) => {

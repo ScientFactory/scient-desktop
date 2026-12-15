@@ -255,7 +255,7 @@ event, which cleared the pending replacement before the test's `change`. The tes
 the input's click. At `SCIENT_TEST_CPU_THROTTLE=6` the case alone failed 4/4 before and passes
 4/4 after.
 
-`ClaudeAdapterV2.test.ts` › ends a subagent's SendMessage with its result when the CLI exits
+`ClaudeAdapter.test.ts` › ends a subagent's SendMessage with its result when the CLI exits
 while the resume waits failed twice on 11-17 with `Claude captured Stop close remains
 unresolved.` (row `claude-captured-stop-close`). The fault was in the test. Exit cleanup
 holds the next start until it has read subagent transcripts from disk, and the test waited a

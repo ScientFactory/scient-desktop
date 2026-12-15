@@ -41,9 +41,9 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
-} from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { forkConversation } from "./testkit/ConversationForkCommand.ts";
+import { forkConversation } from "../../testkit/ConversationForkCommand.ts";
 
 const Audit = Schema.Struct({
   pid: Schema.Int,

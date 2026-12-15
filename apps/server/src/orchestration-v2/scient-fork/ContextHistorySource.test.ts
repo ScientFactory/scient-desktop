@@ -31,7 +31,7 @@ import * as ContextHandoffService from "../ContextHandoffService.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
 import { isLegacyContextHistoryReadable, selectContextHistory } from "./ContextHistorySource.ts";

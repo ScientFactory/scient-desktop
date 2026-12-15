@@ -11,12 +11,12 @@ import type { ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import {
   ProviderAdapterInterruptError,
   ProviderAdapterInterruptTimeoutError,
-  type ProviderAdapterV2SessionRuntime,
-  type ProviderAdapterV2InterruptInput,
+  type ProviderAdapterSessionRuntime,
+  type ProviderAdapterInterruptInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 
 type PumpOwner = {
-  readonly runtime: ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapterSessionRuntime;
   readonly eventPump: {
     readonly fiber: Fiber.Fiber<void, never> | undefined;
     readonly ended: boolean;
@@ -35,8 +35,8 @@ export const disposeRetiredEventConsumer = Effect.fn(
 /** Join this exact sealed pump only after native interruption has released its permits. */
 export const interruptAndJoinRetirement = Effect.fn("SessionRetirement.interruptAndJoinRetirement")(
   function* <E, R>(input: {
-    readonly runtime: ProviderAdapterV2SessionRuntime;
-    readonly request: ProviderAdapterV2InterruptInput;
+    readonly runtime: ProviderAdapterSessionRuntime;
+    readonly request: ProviderAdapterInterruptInput;
     readonly readEntry: Effect.Effect<PumpOwner | undefined>;
     readonly closeTimeoutMs: number;
     /** Bounds the native interrupt alone; the pump/close join keeps its own bound. */
@@ -82,7 +82,7 @@ export const retireUnusableOwner = Effect.fn("SessionRetirement.retireUnusableOw
   E,
   R,
 >(
-  runtime: ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapterSessionRuntime,
   retire: (reason: "runtime_error" | "manual_shutdown") => Effect.Effect<void, E, R>,
 ) {
   const status = runtime.providerSession.status;

@@ -19,7 +19,7 @@ import {
   makeThreadCreatedEvent,
   modelSelection,
   runtimePolicy,
-} from "./testkit/ProviderSessionManagerTestHarness.ts";
+} from "../../testkit/ProviderSessionManagerTestHarness.ts";
 
 it.effect(
   "releases the old native writer after its durable thread is reassigned, without unloading a peer",

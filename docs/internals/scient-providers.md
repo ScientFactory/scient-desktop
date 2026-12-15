@@ -29,7 +29,7 @@ manifest.
 
 Each driver declares its `driverKind`, configuration schema, and scoped instance factory.
 Live execution uses that instance's `orchestrationAdapter`, implementing
-[`ProviderAdapterV2`][adapter]. Provider packages own their adapters where the provider has moved
+[`ProviderAdapter`][adapter]. Provider packages own their adapters where the provider has moved
 there; integrations still owned by the app keep their adapters beside the server driver. Read the
 driver and its adapter together. The V1 `provider/Layers/*Adapter` execution facade and its unused
 service/directory/metrics/queue owners are retired; historical readers and migration contracts
@@ -111,7 +111,7 @@ Each question has a `title` and an optional `options` array of strings. The tool
 without waiting. This is separate from the `item/tool/requestUserInput` server request.
 See the [Codex tool handler](https://github.com/openai/codex/blob/d979df154cf60e13eafb5453e75b6d84f21c67bf/codex-rs/core/src/tools/handlers/request_user_input_async.rs).
 
-`CodexAdapterV2` maps async question items into the native V2 request model with stable IDs
+`CodexAdapter` maps async question items into the native V2 request model with stable IDs
 and message-mode response capability. These are distinct from blocking callback questions.
 Web, desktop, and mobile use their existing question panels.
 
@@ -193,7 +193,7 @@ child-owned user runs, or assign execution authority to imported history.
 A nonretryable adapter error is not a stop receipt: local repair still requires the
 captured session to be absent.
 
-Adding an ordinary driver requires a native `ProviderAdapterV2`, an instance factory, and registration
+Adding an ordinary driver requires a native `ProviderAdapter`, an instance factory, and registration
 in `BUILT_IN_DRIVERS`. Expose capabilities truthfully; new wire behavior may also require contract
 and client work. Production composition is in
 [`runtimeLayer.ts`](../../apps/server/src/orchestration-v2/runtimeLayer.ts).
@@ -537,7 +537,7 @@ home, or undocumented ACP metadata.
 ### Droid (Factory) driver
 
 Droid runs the `@factory/cli` binary over ACP (`droid exec --output-format acp`), using
-`DroidAdapterV2` over the shared `AcpAdapterV2` runtime. Cursor uses its SDK adapter. See [Droid in Scient](../user/providers-droid.md) for the
+`DroidAdapterV2` over the shared `AcpAdapter` runtime. Cursor uses its SDK adapter. See [Droid in Scient](../user/providers-droid.md) for the
 user-facing setup flow. Implementation notes that go beyond the shared runtime:
 
 - `Drivers/DroidDriver.ts` composes the existing adapter with the optional Scient lifecycle seam.
@@ -556,7 +556,7 @@ user-facing setup flow. Implementation notes that go beyond the shared runtime:
   it uses `DROID_DEFAULT_MODEL`, a marker never sent to Droid, so the session keeps the same default.
 - `acp/DroidAcpSupport.ts` owns auth-method selection, model and effort parsing, autonomy mapping,
   and the shared model/effort application used by interactive and headless paths.
-- `orchestration-v2/Adapters/DroidAdapterV2.ts` specializes the shared `AcpAdapterV2` runtime for
+- `orchestration-v2/Adapters/DroidAdapterV2.ts` specializes the shared `AcpAdapter` runtime for
   Droid, including its idle watchdog and failure policy. The shared ACP adapter owns common prompt,
   steering, event, interruption and elicitation mechanics.
 - `scient/providerLifecycle/DroidConnectionActions.ts` invokes device pairing only when the exact
@@ -1131,7 +1131,7 @@ The retained Scient message-boundary fork command is routed to `ConversationFork
 
 `Orchestrator` serializes the thread command, plans state transitions, and commits events, receipt,
 projection and outbox effects through `EventSink`. `EffectWorker` performs the provider call via
-the owning V2 service. Adapters emit `ProviderAdapterV2Event` records; `ProviderEventIngestor`
+the owning V2 service. Adapters emit `ProviderAdapterEvent` records; `ProviderEventIngestor`
 normalizes and persists them. Clients read bounded shell and thread streams, not V1 internal
 commands or an authoritative client-side queue. See [architecture](./01_architecture.md).
 
@@ -1205,7 +1205,7 @@ bound client delivery separately from provider execution and stored history.
 [grok]: ../../packages/provider-grok/src/server/driver.ts
 [opencode]: ../../packages/provider-opencode/src/server/driver.ts
 [antigravity]: ../../apps/server/src/provider/Drivers/AntigravityDriver.ts
-[antigravity-adapter]: ../../apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
+[antigravity-adapter]: ../../apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
 [antigravity-provider]: ../../apps/server/src/provider/AntigravityProvider.ts
 [antigravity-installation]: ../../apps/server/src/provider/AntigravityInstallation.ts
 [antigravity-release]: ../../apps/server/src/provider/antigravityRelease.ts

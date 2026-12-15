@@ -53,7 +53,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly importedMaterial?: "document" | "conversation";
     readonly sharedForkWorkspace?: boolean;
     readonly inject?: (
-      history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
+      history: ProviderAdapter.ProviderAdapterHistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
     readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
     // SCIENT-FORK:START — source membership is immutable; bodies are selected under one budget.

@@ -30,12 +30,12 @@ import {
 } from "../../orchestration-v2/scient-fork/ThreadFileRelease.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   IdAllocatorV2,
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   NativeSessionOperationError,
@@ -75,7 +75,7 @@ import {
   forkConversation,
   conversationForkOf,
   recordConversationFork,
-} from "../../orchestration-v2/testkit/ConversationForkCommand.ts";
+} from "../../../testkit/ConversationForkCommand.ts";
 
 const attemptDirectory = (name = "attempt") =>
   Effect.map(ServerConfig, (config) =>
@@ -116,7 +116,7 @@ class ImportPeer extends Context.Service<
   ImportPeer,
   {
     readonly prompts: string[];
-    readonly sends: ProviderAdapterV2TurnInput[];
+    readonly sends: ProviderAdapterTurnInput[];
     readonly setTime: (time: number) => Effect.Effect<void>;
   }
 >()("t3/scient/conversationImport/ConversationImporterContinuation.native.test/ImportPeer") {}
@@ -135,7 +135,7 @@ const withImporter = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const prompts: string[] = [];
-    const sends: ProviderAdapterV2TurnInput[] = [];
+    const sends: ProviderAdapterTurnInput[] = [];
     let time = options.initialTime ?? Date.parse("2026-09-28T09:30:00.000Z");
     const liveClock = yield* Clock.Clock;
     const clock: Clock.Clock = {
@@ -152,14 +152,14 @@ const withImporter = <A, E, R>(
       prefix: "scient-native-import-peer-",
     });
     const capabilities = {
-      ...AcpProviderCapabilitiesV2,
-      threads: { ...AcpProviderCapabilitiesV2.threads, canRollbackThread: true },
+      ...AcpProviderCapabilities,
+      threads: { ...AcpProviderCapabilities.threads, canRollbackThread: true },
       turns: {
-        ...AcpProviderCapabilitiesV2.turns,
+        ...AcpProviderCapabilities.turns,
         supportsActiveSteering: false,
       },
       checkpointing: {
-        ...AcpProviderCapabilitiesV2.checkpointing,
+        ...AcpProviderCapabilities.checkpointing,
         providerCanRollbackConversation: true,
         providerRollbackReturnsSnapshot: true,
       },

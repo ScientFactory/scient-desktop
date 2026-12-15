@@ -22,7 +22,7 @@ const rebuilt = {
   continuationIdentity: { driverKind: driver, continuationKey: "codex:test" },
   displayName: "Codex",
   enabled: true,
-  orchestrationAdapter: { instanceId, driver } as ProviderAdapter.ProviderAdapterV2["Service"],
+  orchestrationAdapter: { instanceId, driver } as ProviderAdapter.ProviderAdapter["Service"],
 } as unknown as ProviderInstance;
 
 const layerWith = (current: Ref.Ref<ProviderInstance | undefined>) =>

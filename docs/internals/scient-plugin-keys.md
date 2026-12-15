@@ -10,7 +10,7 @@ These are interface/code findings, not live collision or tool-call qualification
 
 ### Claude Code
 
-`ClaudeAdapterV2.claudeMcpQueryOverrides` generates HTTP definitions. Its query
+`ClaudeAdapter.claudeMcpQueryOverrides` generates HTTP definitions. Its query
 runner removes those definitions from the initial SDK options and calls
 `setMcpServers` after checking native inventory. Ordinary connector collisions
 are deliberately withheld. Consequently the current connector path cannot be
@@ -37,7 +37,7 @@ Do not enable plugin-key delivery based on a bare-name collision assumption.
 
 ### Codex
 
-`CodexAdapterV2.codexThreadRuntimeParams` emits one `mcp_servers.<name>` override
+`CodexAdapter.codexThreadRuntimeParams` emits one `mcp_servers.<name>` override
 per connector, keeping other MCP entries. `codex mcp --help` confirms dotted
 configuration overrides. Neither establishes that the same bare name replaces
 a plugin-owned server: plugin transport definitions have a separate owner.

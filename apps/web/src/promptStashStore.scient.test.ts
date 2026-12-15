@@ -44,6 +44,7 @@ describe("prompt stash across app windows", () => {
     });
     second.store.getState().stashEntry(entry("from-second", "2026-10-30T12:01:00.000Z"));
     first.store.getState().finalizeEntryImages("from-first", {
+      sourceImageIds: ["photo"],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: ["photo.png"],
@@ -74,6 +75,7 @@ describe("prompt stash across app windows", () => {
     second.receiveStorageEvent();
     expect(second.store.getState().takeEntry("with-image").entry).not.toBeNull();
     const finished = first.store.getState().finalizeEntryImages("with-image", {
+      sourceImageIds: ["photo"],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: ["photo.png"],

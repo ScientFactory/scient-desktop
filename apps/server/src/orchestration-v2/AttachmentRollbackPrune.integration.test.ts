@@ -47,11 +47,11 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ThreadCommandExecutor, layer as commandsLayer } from "./ThreadCommandExecutor.ts";
-import { makeReplayServerConfig } from "./testkit/ProviderReplayHarness.ts";
-import { recordConversationFork } from "./testkit/ConversationForkCommand.ts";
+import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
+import { recordConversationFork } from "../../testkit/ConversationForkCommand.ts";
 
 const now = DateTime.makeUnsafe("2026-10-05T00:00:00Z");
 const threadId = ThreadId.make("prune-owner");

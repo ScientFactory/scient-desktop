@@ -6,8 +6,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
  * so an ordinary turn with this prompt picks it up. OMP's RPC sends the same prompt itself.
  */
 export const continuationTurnInput = (
-  input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
-): ProviderAdapter.ProviderAdapterV2TurnInput => {
+  input: ProviderAdapter.ProviderAdapterResumeTurnInput,
+): ProviderAdapter.ProviderAdapterTurnInput => {
   const turn = ProviderAdapter.resumeTurnInput(input);
   return { ...turn, message: { ...turn.message, text: "Continue where you left off." } };
 };

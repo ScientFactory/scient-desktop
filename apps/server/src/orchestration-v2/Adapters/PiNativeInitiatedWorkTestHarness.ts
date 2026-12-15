@@ -32,7 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as ServerConfig from "../../config.ts";
-import * as ScientTestProviderHost from "../testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../../testkit/ScientTestProviderHost.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
@@ -41,9 +41,9 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as ProviderInstances from "../../provider/ProviderInstanceRegistry.ts";
 import { OrchestratorProviderWorkDeferredError, OrchestratorV2 } from "../Orchestrator.ts";
 import type {
-  ProviderAdapterV2Event,
-  ProviderAdapterV2,
-  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterEvent,
+  ProviderAdapter,
+  ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { EventSinkV2 } from "../EventSink.ts";
 import { checkpointRefForScopeOrdinal } from "../CheckpointService.ts";
@@ -54,7 +54,7 @@ import {
   type ProviderContinuationRequest,
 } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { makeScientPiAdapterV2 } from "../../provider/PiDriverComposition.ts";
@@ -84,11 +84,9 @@ export interface PiNativeGenerationAdmissionProbe {
   readonly extensionPrelude?: (h: Effect.Success<ReturnType<typeof fixture>>) => string;
   readonly observeConnection?: (connection: PiRpcConnection) => void;
   readonly wrapOpen?: (
-    open: ReturnType<ProviderAdapterV2["Service"]["openSession"]>,
-  ) => ReturnType<ProviderAdapterV2["Service"]["openSession"]>;
-  readonly wrapRuntime?: (
-    runtime: ProviderAdapterV2SessionRuntime,
-  ) => ProviderAdapterV2SessionRuntime;
+    open: ReturnType<ProviderAdapter["Service"]["openSession"]>,
+  ) => ReturnType<ProviderAdapter["Service"]["openSession"]>;
+  readonly wrapRuntime?: (runtime: ProviderAdapterSessionRuntime) => ProviderAdapterSessionRuntime;
   readonly decorateWorkRequest?: (
     request: ProviderContinuationRequest,
   ) => ProviderContinuationRequest;
@@ -164,7 +162,7 @@ export const runNativeInitiatedWorkScenario = (
       const requests: Array<Record<string, unknown>> = [];
       const offers: ProviderContinuationRequest[] = [];
       const wire: PiRpcRecord[] = [];
-      const terminals: Array<Extract<ProviderAdapterV2Event, { type: "turn.terminal" }>> = [];
+      const terminals: Array<Extract<ProviderAdapterEvent, { type: "turn.terminal" }>> = [];
       let latestNativeState: PiRpcRecord | undefined;
       let opens = 0;
       let loads = 0;
@@ -354,7 +352,7 @@ export default function(pi) {
           return [
             {
               ...adapter,
-              openSession: (input: Parameters<ProviderAdapterV2["Service"]["openSession"]>[0]) =>
+              openSession: (input: Parameters<ProviderAdapter["Service"]["openSession"]>[0]) =>
                 Effect.sync(() => opens++).pipe(
                   Effect.andThen(
                     probe?.wrapOpen?.(adapter.openSession(input)) ?? adapter.openSession(input),
@@ -369,9 +367,7 @@ export default function(pi) {
                         }),
                       ),
                     ),
-                    startTurn: (
-                      input: Parameters<ProviderAdapterV2SessionRuntime["startTurn"]>[0],
-                    ) =>
+                    startTurn: (input: Parameters<ProviderAdapterSessionRuntime["startTurn"]>[0]) =>
                       runtime
                         .startTurn(input)
                         .pipe(Effect.tapCause((c) => Effect.logError(Cause.pretty(c)))),
@@ -379,11 +375,11 @@ export default function(pi) {
                       return runtime.providerSession;
                     },
                     ensureThread: (
-                      input: Parameters<ProviderAdapterV2SessionRuntime["ensureThread"]>[0],
+                      input: Parameters<ProviderAdapterSessionRuntime["ensureThread"]>[0],
                     ) =>
                       Effect.sync(() => loads++).pipe(Effect.andThen(runtime.ensureThread(input))),
                     resumeThread: (
-                      input: Parameters<ProviderAdapterV2SessionRuntime["resumeThread"]>[0],
+                      input: Parameters<ProviderAdapterSessionRuntime["resumeThread"]>[0],
                     ) =>
                       Effect.sync(() => loads++).pipe(Effect.andThen(runtime.resumeThread(input))),
                   })),

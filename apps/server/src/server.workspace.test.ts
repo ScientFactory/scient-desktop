@@ -29,13 +29,13 @@ import * as Stream from "effect/Stream";
 import {
   turnEvents as transferV2TurnEvents,
   THREAD_ID as transferV2ThreadId,
-} from "../integration/TransferBudgetV2Fixture.integration.ts";
+} from "../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import { registerAnalysisRpcTests } from "./scient/analysis/AnalysisRpcServerTests.ts";
 import { registerComputeRpcTests } from "./scient/compute/ComputeRpcServerTests.ts";
 import { registerMarkdownTransportTests } from "./scient/markdown/MarkdownTransportServerTests.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { toThreadForkCommand } from "./orchestration-v2/testkit/ConversationForkCommand.ts";
+import { toThreadForkCommand } from "../testkit/ConversationForkCommand.ts";
 import { readConversationFork } from "./orchestration-v2/scient-fork/ConversationForkRecords.ts";
 import {
   NodeHttpServerTest,

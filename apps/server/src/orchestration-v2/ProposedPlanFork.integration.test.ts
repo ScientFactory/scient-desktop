@@ -13,22 +13,22 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
-import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
+import { awaitThreadProjection } from "../../testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
-import { PROPOSED_PLAN_PROMPT } from "./testkit/fixtures/shared.ts";
-import { conversationForkOf, forkConversation } from "./testkit/ConversationForkCommand.ts";
-import { materializeCodexThreadSetup } from "./testkit/CodexReplayThreadSetup.ts";
+import { PROPOSED_PLAN_PROMPT } from "../../testkit/fixtures/shared.ts";
+import { conversationForkOf, forkConversation } from "../../testkit/ConversationForkCommand.ts";
+import { materializeCodexThreadSetup } from "../../testkit/CodexReplayThreadSetup.ts";
 
 it.live(
   "freezes the received partial native proposal and retains its first timestamp through later deltas",
@@ -37,7 +37,7 @@ it.live(
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("inherited-partial-plan");
         const recorded = yield* readProviderReplayTranscript(
-          new URL("./testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
+          new URL("../../testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
         );
         let deltas = 0;
         const gated = {

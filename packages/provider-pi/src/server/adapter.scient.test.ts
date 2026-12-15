@@ -33,7 +33,7 @@ import {
   type FakePi,
   PI_INSTANCE_ID,
   makeFakePi,
-  makePiAdapter,
+  makeFakePiAdapter,
   pi,
   piRef,
 } from "./fakePi.testkit.ts";
@@ -80,7 +80,7 @@ const openPiSession = Effect.fn("PiScientTest.openSession")(function* (
     : undefined;
   const work = makeProviderWorkCapture();
   if (offers !== undefined) fake.queueState({ model: PI_NATIVE_WORK_MODEL });
-  const adapter = yield* makePiAdapter(fake, {
+  const adapter = yield* makeFakePiAdapter(fake, {
     ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
     ...(offers === undefined
       ? {}
@@ -135,7 +135,7 @@ const awaitReadySession = (harness: AdapterHarness.AdapterHarness) => {
   );
 };
 
-describe("PiAdapterV2 (Scient)", () => {
+describe("PiAdapter (Scient)", () => {
   piTest(
     "adds up each model request Pi reports into the provider turn's usage",
     Effect.gen(function* () {
@@ -474,7 +474,7 @@ describe("PiAdapterV2 (Scient)", () => {
     (method) =>
       Effect.gen(function* () {
         const fake = yield* makeFakePi();
-        const adapter = yield* makePiAdapter(fake);
+        const adapter = yield* makeFakePiAdapter(fake);
         const runtime = yield* adapter.openSession({
           threadId: THREAD_ID,
           providerSessionId: SESSION_ID,
@@ -490,7 +490,7 @@ describe("PiAdapterV2 (Scient)", () => {
         const items = new Map<string, OrchestrationV2TurnItem>();
         const completed = yield* Queue.unbounded<OrchestrationV2TurnItem>();
         const responding = yield* runtime.events.pipe(
-          Stream.runForEach((event: ProviderAdapter.ProviderAdapterV2Event) =>
+          Stream.runForEach((event: ProviderAdapter.ProviderAdapterEvent) =>
             Effect.gen(function* () {
               if (event.type === "node.updated") nodes.set(event.node.id, event.node);
               if (event.type === "turn_item.updated") {

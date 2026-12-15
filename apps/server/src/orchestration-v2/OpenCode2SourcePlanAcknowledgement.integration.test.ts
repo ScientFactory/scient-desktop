@@ -30,8 +30,8 @@ import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { openCode2ReplayRuntime } from "./Adapters/OpenCode2AdapterV2.testkit.ts";
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import { openCode2ReplayRuntime } from "./Adapters/OpenCode2Adapter.testkit.ts";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderReplayEntry } from "@t3tools/contracts";
 import { sourcePlanFingerprint } from "./SourcePlan.ts";
 
@@ -314,7 +314,7 @@ it.effect.each(
     ]);
     const resumed = yield* runtime.resumeThread({ providerThread });
     assert.ok(run.userMessageId);
-    const input: ProviderAdapterV2TurnInput = {
+    const input: ProviderAdapterTurnInput = {
       appThread: thread,
       threadId: thread.id,
       runId: run.id,

@@ -3,7 +3,7 @@ import type {
   OrchestrationV2TurnItem,
   RuntimeRequestId,
 } from "@t3tools/contracts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 
 const isQuestion = (
@@ -28,8 +28,8 @@ export const nativeQuestionRequest = <E, R>(
 
 // A listed request must have its question committed, even across a control-event batch barrier.
 export const nativeQuestionFrames = (
-  frames: ReadonlyArray<ProviderAdapterV2Event>,
-): ReadonlyArray<ProviderAdapterV2Event> => {
+  frames: ReadonlyArray<ProviderAdapterEvent>,
+): ReadonlyArray<ProviderAdapterEvent> => {
   const questions = new Set(
     frames.flatMap((frame) =>
       frame.type === "turn_item.updated" && isQuestion(frame.turnItem)
@@ -38,7 +38,7 @@ export const nativeQuestionFrames = (
     ),
   );
   if (questions.size === 0) return frames;
-  const pending = (frame: ProviderAdapterV2Event) =>
+  const pending = (frame: ProviderAdapterEvent) =>
     frame.type === "runtime_request.updated" &&
     frame.runtimeRequest.status === "pending" &&
     questions.has(frame.runtimeRequest.id);

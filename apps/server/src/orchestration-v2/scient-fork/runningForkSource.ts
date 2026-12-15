@@ -15,7 +15,7 @@ import * as Ref from "effect/Ref";
 import type { EventSinkV2Shape } from "../EventSink.ts";
 import {
   ProviderTextSnapshotError,
-  type ProviderAdapterV2Event,
+  type ProviderAdapterEvent,
   type ProviderTextSnapshotBatch,
   type ProviderTextSnapshotConsumerOwner,
   type ProviderTextSnapshotOwner,
@@ -208,7 +208,7 @@ export const makeRunningForkTextSnapshots = (input: {
       }
       return capture;
     }),
-    floor: (deliveredEvent: ProviderAdapterV2Event): ProviderAdapterV2Event | null => {
+    floor: (deliveredEvent: ProviderAdapterEvent): ProviderAdapterEvent | null => {
       const text =
         deliveredEvent.type === "message.updated"
           ? deliveredEvent.message

@@ -96,8 +96,8 @@ const setupNative = Effect.fnUntraced(function* (
     runtimePolicy,
   });
   const initialThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-  const recorded: ProviderAdapter.ProviderAdapterV2Event[] = [];
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+  const recorded: ProviderAdapter.ProviderAdapterEvent[] = [];
   yield* runtime.events.pipe(
     Stream.runForEach((event) =>
       Effect.gen(function* () {
@@ -108,7 +108,7 @@ const setupNative = Effect.fnUntraced(function* (
     Effect.forkScoped,
   );
   const takeUntil = Effect.fnUntraced(function* (
-    predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+    predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
   ) {
     while (true) {
       const event = yield* Queue.take(events);
@@ -251,14 +251,12 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
             runtimePolicy,
           });
           assert.isNull(initialThread.nativeThreadRef);
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* runtime.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,
           );
-          const takeUntil = (
-            predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
-          ) =>
+          const takeUntil = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
             Effect.gen(function* () {
               while (true) {
                 const event = yield* Queue.take(events);
@@ -449,7 +447,7 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
           },
         });
         assert.equal(thread.nativeThreadRef?.nativeId, "stop-resumed-conversation");
-        const replacementEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const replacementEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* replacement.events.pipe(
           Stream.runForEach((event) => Queue.offer(replacementEvents, event)),
           Effect.forkScoped,

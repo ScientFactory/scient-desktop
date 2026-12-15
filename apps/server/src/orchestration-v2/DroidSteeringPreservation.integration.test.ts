@@ -41,7 +41,7 @@ import type { AcpProtocolLogEvent } from "effect-acp/protocol";
 import * as Config from "../config.ts";
 import { createDeterministicAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
-import * as ScientTestProviderHost from "./testkit/ScientTestProviderHost.ts";
+import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";
 import { makeDroidAcpRuntime } from "../provider/acp/DroidAcpSupport.ts";
 import { scriptedDroid } from "../provider/testUtils/scriptedDroid.ts";
 import { AcpTransportError } from "effect-acp/errors";
@@ -56,8 +56,8 @@ import {
 } from "./ThreadCommandExecutor.ts";
 import {
   ProviderAdapterTurnStartError,
-  type ProviderAdapterV2SessionRuntime,
-  type ProviderAdapterV2TurnInput,
+  type ProviderAdapterSessionRuntime,
+  type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { layer as idAllocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
@@ -65,7 +65,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const decodeDroidSettings = Schema.decodeEffect(DroidSettings);
@@ -183,12 +183,12 @@ type NativeHooks = {
   afterCancel?: Effect.Effect<void> | undefined;
   failAfterCancel?: boolean;
   afterStart?: (
-    input: ProviderAdapterV2TurnInput,
+    input: ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapterTurnStartError>;
   ownerConfigured?: Effect.Effect<void>;
   terminalProbe?: (input: {
     attemptId: RunAttemptId;
-    status: Parameters<NonNullable<ProviderAdapterV2SessionRuntime["droidSteerTerminalHeld"]>>[1];
+    status: Parameters<NonNullable<ProviderAdapterSessionRuntime["droidSteerTerminalHeld"]>>[1];
     held: boolean;
   }) => Effect.Effect<void>;
   lockRequested?: Effect.Effect<void>;
@@ -321,7 +321,7 @@ const fixture = Effect.fnUntraced(function* (name: string, variant = "normal") {
   const nativeAdapter = yield* makeDroidAdapterV2(adapterOptions);
   const terminalProbes: Array<{
     attemptId: RunAttemptId;
-    status: Parameters<NonNullable<ProviderAdapterV2SessionRuntime["droidSteerTerminalHeld"]>>[1];
+    status: Parameters<NonNullable<ProviderAdapterSessionRuntime["droidSteerTerminalHeld"]>>[1];
     held: boolean;
   }> = [];
   const adapter = {
@@ -330,7 +330,7 @@ const fixture = Effect.fnUntraced(function* (name: string, variant = "normal") {
       nativeAdapter.openSession(input).pipe(
         Effect.map((runtime) => ({
           ...runtime,
-          startTurn: (turn: ProviderAdapterV2TurnInput) =>
+          startTurn: (turn: ProviderAdapterTurnInput) =>
             runtime
               .startTurn(turn)
               .pipe(Effect.andThen(Effect.suspend(() => hooks.afterStart?.(turn) ?? Effect.void))),
@@ -339,7 +339,7 @@ const fixture = Effect.fnUntraced(function* (name: string, variant = "normal") {
             : {
                 configureDroidSteerOwner: (
                   owner: Parameters<
-                    NonNullable<ProviderAdapterV2SessionRuntime["configureDroidSteerOwner"]>
+                    NonNullable<ProviderAdapterSessionRuntime["configureDroidSteerOwner"]>
                   >[0],
                 ) =>
                   runtime.configureDroidSteerOwner!(owner).pipe(
@@ -352,7 +352,7 @@ const fixture = Effect.fnUntraced(function* (name: string, variant = "normal") {
                 droidSteerTerminalHeld: (
                   attemptId: RunAttemptId,
                   status: Parameters<
-                    NonNullable<ProviderAdapterV2SessionRuntime["droidSteerTerminalHeld"]>
+                    NonNullable<ProviderAdapterSessionRuntime["droidSteerTerminalHeld"]>
                   >[1],
                 ) =>
                   runtime.droidSteerTerminalHeld!(attemptId, status).pipe(

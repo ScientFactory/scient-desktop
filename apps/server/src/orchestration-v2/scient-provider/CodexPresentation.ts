@@ -14,7 +14,7 @@ import type * as CodexSchema from "effect-codex-app-server/schema";
 import { materializeGeneratedImageAttachment } from "../../generatedImageAttachments.ts";
 import type {
   ProviderAdapterProtocolError,
-  ProviderAdapterV2Event,
+  ProviderAdapterEvent,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
@@ -84,9 +84,9 @@ type ImageGenerationItem = Extract<
   CodexSchema.ServerNotification__ThreadItem,
   { readonly type: "imageGeneration" }
 >;
-type NodeUpdated = Extract<ProviderAdapterV2Event, { readonly type: "node.updated" }>;
-type MessageUpdated = Extract<ProviderAdapterV2Event, { readonly type: "message.updated" }>;
-type TurnItemUpdated = Extract<ProviderAdapterV2Event, { readonly type: "turn_item.updated" }>;
+type NodeUpdated = Extract<ProviderAdapterEvent, { readonly type: "node.updated" }>;
+type MessageUpdated = Extract<ProviderAdapterEvent, { readonly type: "message.updated" }>;
+type TurnItemUpdated = Extract<ProviderAdapterEvent, { readonly type: "turn_item.updated" }>;
 
 /** Import a generated image from its authorized Codex homes and present it on the turn. */
 export const emitCodexGeneratedImage = Effect.fn("CodexPresentation.emitCodexGeneratedImage")(
@@ -127,9 +127,7 @@ export const emitCodexGeneratedImage = Effect.fn("CodexPresentation.emitCodexGen
       },
       BuildError
     >;
-    readonly emitProviderEvent: (
-      event: ProviderAdapterV2Event,
-    ) => Effect.Effect<unknown, EmitError>;
+    readonly emitProviderEvent: (event: ProviderAdapterEvent) => Effect.Effect<unknown, EmitError>;
   }) {
     const { context, image, path, toProtocolError, buildAgentMessageArtifacts, emitProviderEvent } =
       input;

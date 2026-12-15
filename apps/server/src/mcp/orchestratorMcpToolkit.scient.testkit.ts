@@ -1,5 +1,5 @@
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.scient.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@effect/vitest";
@@ -61,9 +61,9 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import { emptyMcpReplayPrompt } from "../orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { emptyMcpReplayPrompt } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -72,7 +72,7 @@ import * as ProviderContinuationService from "../orchestration-v2/ProviderContin
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -230,21 +230,21 @@ function makeDeterministicAdapter(input: {
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
-  readonly shouldComplete: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+  readonly shouldComplete: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
   readonly terminalGate?: (
-    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turn: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Deferred.Deferred<void> | undefined;
   readonly beforeAdmissionReturns?: (
-    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turn: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<void>;
   readonly afterTurnCompleted?: (
-    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turn: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<void>;
-  readonly response: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => string;
+  readonly response: (turn: ProviderAdapter.ProviderAdapterTurnInput) => string;
   readonly steerReceived?: (
-    steer: ProviderAdapter.ProviderAdapterV2SteerInput,
+    steer: ProviderAdapter.ProviderAdapterSteerInput,
   ) => Deferred.Deferred<void> | undefined;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+}): ProviderAdapter.ProviderAdapter["Service"] {
   return {
     instanceId: input.instanceId,
     driver: input.driver,
@@ -253,7 +253,7 @@ function makeDeterministicAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const sessionScope = yield* Scope.Scope;
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
@@ -269,12 +269,12 @@ function makeDeterministicAdapter(input: {
           lastError: null,
         };
 
-        const publish = (providerEvents: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        const publish = (providerEvents: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
           Effect.forEach(providerEvents, (event) => PubSub.publish(events, event), {
             discard: true,
           });
         const runOrdinals = new Map<ProviderTurnId, number>();
-        const turnInputs = new Map<ProviderTurnId, ProviderAdapter.ProviderAdapterV2TurnInput>();
+        const turnInputs = new Map<ProviderTurnId, ProviderAdapter.ProviderAdapterTurnInput>();
         const terminalFibers = new Map<ProviderTurnId, Fiber.Fiber<void>>();
 
         return {
@@ -608,6 +608,7 @@ function scheduledTaskFromUpsert(input: ScheduledTaskUpsertInput): ScheduledTask
         : input.schedule,
     projectId: input.projectId,
     threadId: input.threadId ?? null,
+    sendMode: input.sendMode ?? "queue",
     workspaceStrategy: input.workspaceStrategy,
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,
@@ -657,7 +658,7 @@ const makeFixtureState = Effect.gen(function* () {
   };
   const nativeTerminals: NativeTerminal[] = [];
   const nativeTerminalEvents = yield* Queue.unbounded<NativeTerminal>();
-  const recordNativeTerminal = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+  const recordNativeTerminal = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
     Effect.gen(function* () {
       const terminal = { threadId: turn.threadId, messageId: turn.message.messageId };
       nativeTerminals.push(terminal);
@@ -684,15 +685,15 @@ const makeFixtureState = Effect.gen(function* () {
   }
   // Upstream b0b2c4f952: an agent's message reaches the provider after a line naming its sender.
   const withoutSenderNote = (text: string) => text.replace(/^\[Scient: [^\n]*\]\n\n/, "");
-  const claudePrompt = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+  const claudePrompt = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
     claudePrompts.get(withoutSenderNote(turn.message.text)) ?? turn.message.text;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
     makeDeterministicAdapter({
       instanceId: codexInstanceId,
       driver: ProviderDriverKind.make("codex"),
       capabilities: {
-        ...CodexProviderCapabilitiesV2,
-        turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: false },
+        ...CodexProviderCapabilities,
+        turns: { ...CodexProviderCapabilities.turns, supportsActiveSteering: false },
       },
       afterTurnCompleted: recordNativeTerminal,
       capturedTurns,
@@ -716,7 +717,7 @@ const makeFixtureState = Effect.gen(function* () {
     makeDeterministicAdapter({
       instanceId: claudeInstanceId,
       driver: ProviderDriverKind.make("claudeAgent"),
-      capabilities: ClaudeProviderCapabilitiesV2,
+      capabilities: ClaudeProviderCapabilities,
       afterTurnCompleted: recordNativeTerminal,
       capturedTurns,
       shouldComplete: (turn) => claudePrompt(turn) !== cancellationPrompt,
