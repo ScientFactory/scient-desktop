@@ -87,7 +87,7 @@ export function ScientProjectInitializationDialog(props: {
                       <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
                         {recovering
                           ? gt`Continue only the unchanged setup files.`
-                          : gt`Create ${{ projectFile: "PROJECT.md" }}, ${{ agentsFile: "AGENTS.md" }}, and a durable local identity.`}
+                          : gt`Create ${{ projectFile: "PROJECT.md" }}, ${{ agentsFile: "AGENTS.md" }}, an Inbox, and a durable local identity.`}
                       </span>
                     </span>
                   </button>

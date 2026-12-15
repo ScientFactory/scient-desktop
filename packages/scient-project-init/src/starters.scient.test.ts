@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Project setup tests use temporary folders on disk.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -32,7 +33,7 @@ describe("prepared projects", () => {
             ? ["Notes", "Writing"]
             : [];
       expect((await NodeFSP.readdir(root)).sort()).toEqual(
-        [".scient", "PROJECT.md", "AGENTS.md", ...folders].sort(),
+        [".scient", "PROJECT.md", "AGENTS.md", "Inbox - Spring", ...folders].sort(),
       );
       for (const folder of folders)
         expect(await NodeFSP.readdir(NodePath.join(root, folder))).toEqual([]);
@@ -45,8 +46,25 @@ describe("prepared projects", () => {
       expect(agents.includes("Course.md")).toBe(startingPoint === "study");
       expect(agents.includes("research questions")).toBe(startingPoint === "research");
       expect(agents).toContain("Actively develop");
+      expect(agents).toContain(".scient-inbox");
+      expect(
+        await NodeFSP.readFile(NodePath.join(root, "Inbox - Spring", "AGENTS.md"), "utf8"),
+      ).toContain("Leave uncertain items here");
     },
   );
+
+  it("uses a portable, unclaimed name and respects removal", async () => {
+    const root = await fixture();
+    const prior = NodePath.join(root, "Inbox - Spring");
+    await NodeFSP.mkdir(prior);
+    await initializeScientProject({ root, title: "Sp/r:ing." });
+    expect(await NodeFSP.readdir(prior)).toEqual([]);
+    const inbox = NodePath.join(root, "Inbox - Spring (2)");
+    expect(await NodeFSP.readdir(inbox)).toContain(".scient-inbox");
+    await NodeFSP.rm(inbox, { recursive: true });
+    await initializeScientProject({ root, title: "Spring" });
+    expect(await NodeFSP.readdir(root)).not.toContain("Inbox - Spring (2)");
+  });
 
   it("preserves guidance and existing material and honors deleted folders on reopen", async () => {
     const root = await fixture();
@@ -119,6 +137,29 @@ describe("prepared projects", () => {
     });
   });
 
+  it("resumes the recorded Inbox without following a substituted folder link", async () => {
+    const root = await fixture();
+    const outside = await fixture();
+    const folder = NodePath.join(root, "Inbox - Spring");
+    await pendingSetup(root, "study", "Inbox - Spring");
+    await NodeFSP.symlink(outside, folder, "junction");
+    expect((await initializeScientProject({ root })).state).toBe("conflicting");
+    expect(await NodeFSP.readdir(outside)).toEqual([]);
+    await NodeFSP.unlink(folder);
+    expect((await initializeScientProject({ root, title: "Other" })).state).toBe("initialized");
+    expect(await NodeFSP.readFile(NodePath.join(folder, "AGENTS.md"), "utf8")).toBe(
+      "Original rules",
+    );
+    expect(await NodeFSP.readdir(root)).not.toContain("Inbox - Other");
+  });
+
+  it("rejects an Inbox path outside the pending project's root", async () => {
+    const root = await fixture();
+    await pendingSetup(root, "study", "Inbox - Spring/../../outside");
+    expect((await initializeScientProject({ root })).state).toBe("conflicting");
+    expect(await NodeFSP.readdir(root)).toEqual([".scient"]);
+  });
+
   it("does not add a starter to a pending setup that predates starter choices", async () => {
     const root = await fixture();
     await pendingSetup(root);
@@ -138,7 +179,7 @@ describe("prepared projects", () => {
   });
 });
 
-async function pendingSetup(root: string, startingPoint?: string) {
+async function pendingSetup(root: string, startingPoint?: string, inboxFolder?: string) {
   const createdAt = "2026-08-07T08:00:00.000Z";
   const record = {
     schemaVersion: 1,
@@ -146,8 +187,21 @@ async function pendingSetup(root: string, startingPoint?: string) {
     createdAt,
     title: "Spring",
     startingPoint,
-    identity: { projectId: "8ea269ae-77fe-4325-bbb5-7a674e84412b", formatVersion: 1, createdAt },
-    files: [],
+    identity: {
+      projectId: "8ea269ae-77fe-4325-bbb5-7a674e84412b",
+      formatVersion: 1,
+      createdAt,
+      inboxFolder,
+    },
+    files: inboxFolder
+      ? [
+          {
+            path: `${inboxFolder}/AGENTS.md`,
+            content: "Original rules",
+            sha256: NodeCrypto.createHash("sha256").update("Original rules").digest("hex"),
+          },
+        ]
+      : [],
   };
   await NodeFSP.mkdir(NodePath.join(root, ".scient"));
   await NodeFSP.writeFile(

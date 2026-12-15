@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
+  inboxGuidance,
   isStartingPoint,
   renderAgentsTemplate,
   renderProjectTemplate,
@@ -13,6 +14,7 @@ import {
   type StartingPoint,
 } from "./templates.ts";
 
+export const SCIENT_INBOX_MARKER = ".scient-inbox";
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";
@@ -51,6 +53,8 @@ export interface ScientProjectInitializationResult extends ScientProjectInspecti
 export interface ScientProjectIdentity {
   readonly projectId: string;
   readonly formatVersion: 1;
+  /** A lookup hint only. The marker travels with a renamed folder. */
+  readonly inboxFolder?: string;
   readonly createdAt: string;
 }
 
@@ -139,6 +143,29 @@ function parseIdentity(content: string): ScientProjectIdentity | null {
   }
 }
 
+function inboxName(title: string) {
+  const safe = Array.from(title)
+    .filter((c) => c.charCodeAt(0) >= 32 && !/[<>:"/\\|?*]/u.test(c))
+    .slice(0, 48)
+    .join("")
+    .trim()
+    .replace(/[. ]+$/u, "");
+  return `Inbox - ${safe || "Project"}`;
+}
+
+async function availableInbox(root: string, title: string) {
+  const base = inboxName(title);
+  let name = base;
+  for (let index = 2; (await snapshotPath(NodePath.join(root, name))).kind !== "missing"; index++) {
+    name = `${base} (${index})`;
+  }
+  return name;
+}
+
+function setupFolders(starter?: StartingPoint, inbox?: string) {
+  return [...starterFolders(starter), ...(inbox ? [inbox] : [])];
+}
+
 function parseTransaction(content: string): ProjectInitializationTransaction | null {
   try {
     const value: unknown = JSON.parse(content);
@@ -158,12 +185,26 @@ function parseTransaction(content: string): ProjectInitializationTransaction | n
     ) {
       return null;
     }
+    const inbox = (candidate.identity as ScientProjectIdentity).inboxFolder;
+    const allowed = new Set([SCIENT_PROJECT_FILE, SCIENT_AGENTS_FILE]);
+    if (inbox !== undefined) {
+      const base = inboxName(candidate.title);
+      if (
+        typeof inbox !== "string" ||
+        !inbox.startsWith(base) ||
+        !/^(?: \([0-9]+\))?$/u.test(inbox.slice(base.length))
+      )
+        return null;
+      allowed.add(`${inbox}/${SCIENT_AGENTS_FILE}`);
+      allowed.add(`${inbox}/${SCIENT_INBOX_MARKER}`);
+    }
     const paths = new Set<string>();
     for (const entry of candidate.files) {
       if (typeof entry !== "object" || entry === null) return null;
       const file = entry as Record<string, unknown>;
       if (
-        (file.path !== SCIENT_PROJECT_FILE && file.path !== SCIENT_AGENTS_FILE) ||
+        typeof file.path !== "string" ||
+        !allowed.has(file.path) ||
         typeof file.content !== "string" ||
         typeof file.sha256 !== "string" ||
         file.sha256 !== sha256(file.content) ||
@@ -299,7 +340,7 @@ async function inspectResolvedRoot(
   // Only a new setup can choose a starter. Older pending records have no starter.
   if (transaction || !identity) {
     const starter = transaction ? transaction.startingPoint : requestedStarter;
-    for (const folder of starterFolders(starter)) {
+    for (const folder of setupFolders(starter, transaction?.identity.inboxFolder)) {
       const { kind } = await snapshotPath(NodePath.join(root, folder));
       if (kind !== "missing" && kind !== "directory") {
         issues.push({ path: folder, message: "A file or link is in the way of a starter folder." });
@@ -307,7 +348,7 @@ async function inspectResolvedRoot(
     }
   }
 
-  if (transaction) {
+  if (transaction && issues.length === 0) {
     for (const file of transaction.files) {
       const currentPath = NodePath.join(root, file.path);
       const currentSnapshot = await snapshotPath(currentPath);
@@ -426,6 +467,7 @@ async function initializeResolvedRoot(
   const now = new Date().toISOString();
   const identity: ScientProjectIdentity = existingTransaction?.identity ?? {
     projectId: NodeCrypto.randomUUID(),
+    inboxFolder: await availableInbox(root, title),
     formatVersion: PROJECT_SCHEMA_VERSION,
     createdAt: now,
   };
@@ -433,6 +475,15 @@ async function initializeResolvedRoot(
     { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title, startingPoint) },
     { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate(startingPoint) },
   ];
+  if (identity.inboxFolder) {
+    candidateFiles.push(
+      { path: `${identity.inboxFolder}/${SCIENT_AGENTS_FILE}`, content: inboxGuidance },
+      {
+        path: `${identity.inboxFolder}/${SCIENT_INBOX_MARKER}`,
+        content: `${identity.projectId}\n`,
+      },
+    );
+  }
   const files: ReadonlyArray<TransactionFileEntry> =
     existingTransaction?.files ??
     candidateFiles
@@ -456,7 +507,7 @@ async function initializeResolvedRoot(
   }
 
   // A resumed setup must use the original choice, even when Finish setup has no starter.
-  for (const folder of starterFolders(transaction.startingPoint)) {
+  for (const folder of setupFolders(transaction.startingPoint, transaction.identity.inboxFolder)) {
     const path = NodePath.join(root, folder);
     try {
       await NodeFSP.mkdir(path);

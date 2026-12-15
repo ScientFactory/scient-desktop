@@ -183,6 +183,24 @@ describe("Files panel refresh", () => {
     await expect.poll(screen.visiblePaths).toContain("from-elsewhere.tex");
   });
 
+  it("keeps the real Inbox path and updates the badge without expanding the folder", async () => {
+    setup();
+    const inbox = entry("Inbox - Spring", "directory");
+    files.directories[""] = [{ ...inbox, inboxCount: 3 }];
+    await using screen = await renderPanel();
+    await expect.poll(screen.visiblePaths).toEqual(["Inbox - Spring/"]);
+    const decoration = () =>
+      screen.container
+        .querySelector("file-tree-container")!
+        .shadowRoot!.querySelector(
+          '[data-item-path="Inbox - Spring/"] [data-item-section="decoration"]',
+        )?.textContent;
+    await expect.poll(decoration).toBe("Inbox3");
+    files.directories[""] = [{ ...inbox, inboxCount: 0 }];
+    await act(() => refreshProjectFiles(props.environmentId, props.cwd));
+    await expect.poll(decoration).toBe("Inbox");
+  });
+
   it.each(["a folder listing", "coming back to the window"] as const)(
     "keeps naming a new file while %s refreshes the tree",
     async (refresh) => {

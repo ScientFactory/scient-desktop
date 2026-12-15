@@ -42,6 +42,49 @@ export const SCIENT_FILE_BROWSER_TREE_UNSAFE_CSS = `${PIERRE_TREE_UNSAFE_CSS}
   :host {
     --trees-font-size-override: var(--scient-font-size-file-tree, 14px);
   }
+
+  /* Keep the real path for selection, drag, and inline rename. Pierre renders
+     our two text parts in the decoration lane, beside the ordinary chevron. */
+  [data-item-type="folder"]:has([style*="--scient-inbox-label"]):not(:has(input)) {
+    [data-item-section="content"] { display: none; }
+    [data-item-section="decoration"] {
+      flex: 1;
+      width: auto;
+      min-width: 0;
+      color: inherit;
+      font: inherit;
+      > span {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        min-width: 0;
+      }
+      > span::before {
+        content: "";
+        flex: none;
+        width: 16px;
+        height: 16px;
+        background: var(--primary, currentColor);
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linejoin='round' stroke-width='1.8'%3E%3Cpath d='M2 12l4-8h12l4 8v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 12h6l2 3h4l2-3h6'/%3E%3C/svg%3E") center / contain no-repeat;
+      }
+      > span > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+      > span > span:last-child:not(:empty) {
+        margin-inline-start: auto;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 9%, transparent);
+        min-width: 18px;
+        padding-inline: 5px;
+        text-align: center;
+        font-size: 0.82em;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.5;
+      }
+    }
+  }
+  [data-item-type="folder"]:has(input) [data-item-section="decoration"]:has([style*="--scient-inbox-label"]) {
+    display: none;
+  }
 `;
 
 const INITIAL_TREE_SNAPSHOT: LazyWorkspaceTreeSnapshot = {
@@ -68,6 +111,19 @@ export function scientReadOnlyRowDecoration(
       loadingDirectoriesRef.current.has(relativePath)
     ) {
       return { icon: "t3-tree-icon-loading", title: resolve(msg("Loading…")) };
+    }
+    const count = treeEntriesRef.current.get(relativePath)?.inboxCount;
+    if (row.kind === "directory" && count !== undefined) {
+      const label = relativePath.startsWith("Inbox - ") ? resolve(msg("Inbox")) : relativePath;
+      const badge = count > 0 ? String(count) : "";
+      return {
+        text: label + badge,
+        title: relativePath,
+        parts: [
+          { text: label, color: "var(--scient-inbox-label, currentColor)" },
+          { text: badge, color: "var(--trees-fg-muted-override)" },
+        ],
+      };
     }
     if (row.kind === "directory" && overleafFoldersRef?.current.has(relativePath)) {
       return { icon: OVERLEAF_TREE_ICON, title: resolve(msg("Linked to Overleaf")) };

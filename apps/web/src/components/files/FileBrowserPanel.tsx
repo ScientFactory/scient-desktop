@@ -170,6 +170,7 @@ export default function FileBrowserPanel({
     cwd,
     selectedPath,
     entryKinds: entryKindsRef,
+    treeEntries: treeEntriesRef,
     hostFolder,
     onOpenFileSource,
   });
@@ -236,6 +237,9 @@ export default function FileBrowserPanel({
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
+            // SCIENT-FORK:START — put the two Inbox actions first for this folder.
+            ...folderActions.inboxItems(relativePath),
+            // SCIENT-FORK:END
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             // SCIENT-FORK:START — Open with lists every app the computer offers
             ...(await fileActions.withOpenWith(item.path, fileMenuItems)),

@@ -1,5 +1,11 @@
 import type { ContextMenuItem, EnvironmentId, ProjectDirectoryEntry } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { msg, useGT } from "gt-react";
+import { toastManager } from "~/components/ui/toast";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
+import { readProjects, readThreadShell } from "~/state/entities";
 import { useRef, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -29,6 +35,7 @@ export function useScientFolderActions(input: {
   readonly cwd: string;
   readonly selectedPath: string | null;
   readonly entryKinds: RefObject<ReadonlyMap<string, ProjectDirectoryEntry["kind"]>>;
+  readonly treeEntries: RefObject<ReadonlyMap<string, ProjectDirectoryEntry>>;
   readonly hostFolder: boolean;
   readonly onOpenFileSource: (
     relativePath: string,
@@ -36,6 +43,41 @@ export function useScientFolderActions(input: {
     options?: OpenFileOptions,
   ) => void;
 }) {
+  const gt = useGT();
+  const openDraft = useNewThreadHandler();
+  const route = useThreadRouteTarget();
+  const isInbox = (path: string) => input.treeEntries.current.get(path)?.inboxCount !== undefined;
+  const organizeInbox = async () => {
+    const { environmentId, cwd } = input;
+    const project = readProjects().find(
+      (p) => p.environmentId === environmentId && p.workspaceRoot === cwd,
+    );
+    const thread =
+      route?.kind === "server"
+        ? readThreadShell(route.threadRef)
+        : route?.kind === "draft"
+          ? useComposerDraftStore.getState().getDraftSession(route.draftId)
+          : null;
+    const projectId =
+      project?.id ??
+      (thread?.environmentId === environmentId && thread.worktreePath === cwd
+        ? thread.projectId
+        : null);
+    const opened =
+      projectId &&
+      (await openDraft(scopeProjectRef(environmentId, projectId), {
+        freshDraft: true,
+        ...(project
+          ? { worktreePath: null, envMode: "local" }
+          : { worktreePath: cwd, envMode: "worktree" }),
+        prompt: gt`Organize this project's Inbox. Read its filing instructions first. Move clear matches, ask me about uncertain items or new folders, and summarize what moved and what remains.`,
+      }).catch(() => null));
+    if (!opened) {
+      toastManager.add({ type: "error", title: gt`Couldn’t open a draft for this project.` });
+      return;
+    }
+    useComposerDraftStore.getState().setAgentOnly(opened.draftId, true);
+  };
   const lastSelectionRef = useRef<string | null>(null);
   const createNewDocument = useCreateNewDocument();
   const openPodcast = useOpenPodcast();
@@ -98,6 +140,13 @@ export function useScientFolderActions(input: {
         {transcribe.dialog}
       </>
     ),
+    inboxItems: (relativePath: string): ContextMenuItem[] =>
+      !input.hostFolder && isInbox(relativePath)
+        ? [
+            { id: "inbox:organize", label: m(msg("Organize with agent")) },
+            { id: "inbox:edit", label: m(msg("Edit filing instructions")) },
+          ]
+        : [],
     /** Right-click items for a tree entry; `path` ends with "/" for a folder. */
     menuItems: (path: string): ContextMenuItem[] => {
       const relativePath = path.replace(/\/$/, "");
@@ -132,6 +181,13 @@ export function useScientFolderActions(input: {
     },
     /** Acts on a choice from `menuItems`; false when the choice is not one of them. */
     handleMenuChoice: (clicked: string, relativePath: string) => {
+      if (clicked === "inbox:organize" || clicked === "inbox:edit") {
+        if (!input.hostFolder && isInbox(relativePath)) {
+          if (clicked === "inbox:edit") input.onOpenFileSource(`${relativePath}/AGENTS.md`);
+          else void organizeInbox();
+        }
+        return true;
+      }
       if (clicked === "create-podcast" && openPodcast) {
         const path = relativePath.replace(/\/$/, "");
         openPodcast(relativePath.endsWith("/") || isDirectory(path) ? path : { files: [path] });

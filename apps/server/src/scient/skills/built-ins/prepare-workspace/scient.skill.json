@@ -1,7 +1,7 @@
 {
   "apiVersion": "scient.skills/v1alpha1",
   "id": "scient.prepare-workspace",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "category": "Workspace readiness",
   "categoryDescription": "Review and improve a workspace so people and agents can understand it and work safely.",
   "displayOrder": 5,

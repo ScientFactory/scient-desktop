@@ -5,6 +5,11 @@
  * for the selected view, and marks owner-only entries read-only.
  */
 import * as NodeFSP from "node:fs/promises";
+import {
+  readScientProjectIdentity,
+  SCIENT_INBOX_MARKER,
+  SCIENT_AGENTS_FILE,
+} from "@scientfactory/project-init";
 
 import {
   ProjectDirectoryFailure,
@@ -62,6 +67,43 @@ export const WorkspaceEntriesListDirectoryError = Schema.Union([
   WorkspaceDirectoryError,
 ]);
 export type WorkspaceEntriesListDirectoryError = typeof WorkspaceEntriesListDirectoryError.Type;
+
+// Only probe real, visible top-level folders. Never use a path supplied by project metadata.
+async function findInbox(root: string, folders: readonly string[], path: Path.Path) {
+  const identity = await readScientProjectIdentity(root).catch(() => null);
+  if (!identity) return null;
+  const matches = async (folder: string) => {
+    const marker = path.join(root, folder, SCIENT_INBOX_MARKER);
+    try {
+      const stat = await NodeFSP.lstat(marker);
+      return (
+        stat.isFile() &&
+        stat.size <= 64 &&
+        (await NodeFSP.readFile(marker, "utf8")).trim() === identity.projectId
+      );
+    } catch {
+      return false;
+    }
+  };
+  // The common case needs one lookup. For a renamed Inbox, search in bounded batches.
+  const hint = identity.inboxFolder;
+  if (hint && folders.includes(hint) && (await matches(hint))) return hint;
+  const candidates = hint ? folders : folders.filter((name) => name.startsWith("Inbox - "));
+  for (let i = 0; i < candidates.length; i += 16) {
+    const batch = candidates.slice(i, i + 16);
+    const index = (await Promise.all(batch.map(matches))).indexOf(true);
+    if (index >= 0) return batch[index];
+  }
+  return null;
+}
+
+const inboxMetadata = new Set([
+  SCIENT_AGENTS_FILE,
+  SCIENT_INBOX_MARKER,
+  ".DS_Store",
+  "desktop.ini",
+  "Thumbs.db",
+]);
 
 export const makeListDirectory = (deps: {
   readonly path: Path.Path;
@@ -214,6 +256,26 @@ export const makeListDirectory = (deps: {
           disposition.mutation === "owner" ||
           canonicalChildDisposition.mutation === "owner",
       });
+    }
+    if (
+      target.relativePath === "" &&
+      dirents.some((item) => item.name === ".scient" && item.isDirectory())
+    ) {
+      const folders = entries.filter((entry) => entry.kind === "directory");
+      const name = yield* Effect.promise(() =>
+        findInbox(
+          realTargetPath,
+          folders.map((folder) => folder.name),
+          path,
+        ),
+      );
+      const inbox = folders.find((folder) => folder.name === name);
+      if (inbox) {
+        const items = yield* Effect.promise(() =>
+          NodeFSP.readdir(path.join(realTargetPath, inbox.name)).catch(() => null),
+        );
+        if (items) inbox.inboxCount = items.filter((item) => !inboxMetadata.has(item)).length;
+      }
     }
     if (input.includeFileDates) {
       yield* Effect.forEach(

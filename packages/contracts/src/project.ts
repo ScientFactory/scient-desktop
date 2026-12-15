@@ -361,6 +361,9 @@ export const ProjectDirectoryEntry = Schema.Struct({
   name: FilePathString,
   relativePath: FilePathString,
   kind: ProjectDirectoryEntryKind,
+  // SCIENT-FORK:START — present only for a verified project Inbox, including an empty one.
+  inboxCount: Schema.optionalKey(Schema.Number),
+  // SCIENT-FORK:END
   createdAtMs: Schema.optionalKey(Schema.Number),
   readOnly: Schema.Boolean,
 });

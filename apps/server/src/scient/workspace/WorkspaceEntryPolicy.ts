@@ -15,6 +15,7 @@ const internal = (reasonCode: string) =>
   ({ visibility: "internal", mutation: "owner", reasonCode }) satisfies WorkspaceEntryDisposition;
 
 const INTERNAL_SEGMENTS = new Map<string, string>([
+  [".scient-inbox", "scient.inbox-marker"],
   [".git", "tool.git"],
   [".svn", "tool.svn"],
   [".hg", "tool.hg"],
