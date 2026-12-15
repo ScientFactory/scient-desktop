@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
+import { ChatLoadingState } from "../components/ChatLoadingState";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -63,7 +64,8 @@ function WelcomeRouteView() {
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
   if (waitingForCatalog) return null;
-  if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
+  if (!isWelcomeRoute || dismissed) return <ChatLoadingState />;
+  if (environmentId === null) return <NoProjectsHero />;
   return (
     <WelcomePage
       key={environmentId}
