@@ -253,6 +253,12 @@ const prepare = Effect.fn("ForkHandoffRanges.prepare")(function* (threadId: Thre
 const captureAsBefore = (sql: SqlClient.SqlClient, handoff: OrchestrationV2ContextHandoff) =>
   Effect.gen(function* () {
     const source = handoff.historySource!;
+    // Recreate the original physical layout for this reference implementation, including
+    // the old-table update trigger used to simulate a rewrite during conversion.
+    yield* sql`INSERT INTO scient_fork_history
+      SELECT s.thread_id,m.position,m.source_thread_id,m.source_item_id,m.item_type,m.message_id,
+        m.turn_start,m.user_turn FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block`;
+    yield* sql`DELETE FROM scient_fork_spans`;
     yield* sql`DELETE FROM scient_handoff_history WHERE source_id = ${source.id}`;
     yield* sql`DELETE FROM scient_handoff_history_ranges WHERE source_id = ${source.id}`;
     yield* sql`

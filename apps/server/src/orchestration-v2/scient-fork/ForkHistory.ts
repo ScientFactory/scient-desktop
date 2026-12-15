@@ -1,3 +1,4 @@
+import { writeMembership } from "./ForkBlocks.ts";
 import { turnItemMetadataSql } from "./ContextHistorySql.ts";
 /**
  * Freeze membership and order at acceptance so source rollback, deletion, or new turns cannot
@@ -154,29 +155,23 @@ export const writeForkHistory = (
   entries.length === 0
     ? Effect.void
     : Effect.gen(function* () {
-        yield* sql`
-          INSERT INTO scient_fork_history
-            (thread_id, position, source_thread_id, source_item_id, item_type, message_id,
-              turn_start, user_turn)
-          SELECT ${threadId}, CAST(key AS INTEGER), json_extract(value, '$[0]'),
-            json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-            json_extract(value, '$[4]'), json_extract(value, '$[5]')
-          FROM json_each(${encodeJson(
-            entries.map((entry) => [
-              entry.sourceThreadId,
-              entry.sourceItemId,
-              entry.type,
-              entry.messageId,
-              entry.turnStart ? 1 : 0,
-              entry.userTurn ? 1 : 0,
-            ]),
-          )})
-        `;
+        yield* writeMembership(
+          sql,
+          threadId,
+          entries.map((entry) => [
+            entry.sourceThreadId,
+            entry.sourceItemId,
+            entry.type,
+            entry.messageId,
+            entry.turnStart ? 1 : 0,
+            entry.userTurn ? 1 : 0,
+          ]),
+        );
         yield* sql`
           INSERT OR IGNORE INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
           SELECT fork.thread_id, fork.position, kept.item_json, kept.message_json
-          FROM scient_fork_history AS fork
-          JOIN scient_fork_history AS parent
+          FROM scient_read_fork_history AS fork
+          JOIN scient_read_fork_history AS parent
             ON parent.source_thread_id = fork.source_thread_id
             AND parent.source_item_id = fork.source_item_id
           JOIN scient_fork_frozen_items AS kept
@@ -197,7 +192,7 @@ export const writeForkHistory = (
             SELECT COALESCE(json_extract(frozen.message_json, '$.updatedAt'), message.updated_at) AS at,
               json_extract(COALESCE(frozen.message_json, message.payload_json), '$.createdBy') = 'user'
                 AS authored
-            FROM scient_fork_history AS history
+            FROM scient_read_fork_history AS history
             JOIN orchestration_v2_projection_messages AS message
               ON message.message_id = history.message_id
             LEFT JOIN scient_fork_frozen_items AS frozen
@@ -235,9 +230,9 @@ export const readForkHistoryIndex = Effect.fn("ForkHistory.readIndex")(function*
     readonly user_turn: number;
   }>`
     SELECT position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn
-    FROM scient_fork_history
+    FROM scient_read_fork_history
     WHERE thread_id = ${threadId}
-      ${positions === undefined ? sql`` : sql`AND position BETWEEN ${positions[0]} AND ${positions[1]}`}
+      ${positions === undefined ? sql`` : sql`AND block_start BETWEEN ${Math.floor(positions[0] / 32) * 32} AND ${positions[1]} AND position BETWEEN ${positions[0]} AND ${positions[1]}`}
       ${types === undefined ? sql`` : sql`AND item_type IN (SELECT value FROM json_each(${encodeJson(types)}))`}
     ORDER BY position
   `;
@@ -267,13 +262,13 @@ export const readForkHistoryRows = Effect.fn("ForkHistory.readRows")(function* (
   const byPosition = new Map(
     (yield* sql<{ readonly position: number; readonly payload_json: string | null }>`
       SELECT history.position, ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen
         ON frozen.thread_id = history.thread_id AND frozen.position = history.position
       LEFT JOIN scient_read_turn_items AS item
         ON item.turn_item_id = history.source_item_id
       WHERE history.thread_id = ${threadId}
-        AND history.position BETWEEN ${first} AND ${last}
+        AND history.block_start BETWEEN ${Math.floor(first / 32) * 32} AND ${last} AND history.position BETWEEN ${first} AND ${last}
         ${
           scattered
             ? sql`AND history.position IN (SELECT value FROM json_each(${encodeJson(index.map((row) => row.position))}))`
@@ -307,7 +302,7 @@ export const readForkHistoryRows = Effect.fn("ForkHistory.readRows")(function* (
 /** Whether the thread is a fork with a history list. */
 export const hasForkHistory = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
   sql<{ readonly present: number }>`
-    SELECT 1 AS present FROM scient_fork_history WHERE thread_id = ${threadId} LIMIT 1
+    SELECT 1 AS present FROM scient_read_fork_history WHERE thread_id = ${threadId} LIMIT 1
   `.pipe(Effect.map((rows) => rows.length > 0));
 
 /**
@@ -391,7 +386,7 @@ export const readForkCopyIds = (
   itemIds.length === 0
     ? Effect.succeed(new Set<string>())
     : sql<{ readonly source_item_id: string }>`
-        SELECT source_item_id FROM scient_fork_history
+        SELECT source_item_id FROM scient_read_fork_history
         WHERE thread_id = ${threadId} AND source_thread_id = ${threadId}
           AND source_item_id IN (SELECT value FROM json_each(${encodeJson(itemIds)}))
       `.pipe(Effect.map((rows) => new Set(rows.map((row) => row.source_item_id))));
@@ -414,13 +409,13 @@ export const readForkHistoryWindow = Effect.fn("ForkHistory.readWindow")(functio
 ) {
   if (window.rowLimit === 0) return [];
   const [size] = yield* sql<{ readonly size: number | null }>`
-    SELECT MAX(position) + 1 AS size FROM scient_fork_history WHERE thread_id = ${threadId}
+    SELECT MAX(position) + 1 AS size FROM scient_read_fork_history WHERE thread_id = ${threadId}
   `;
   const anchor =
     window.anchorItemId === undefined
       ? undefined
       : (yield* sql<{ readonly position: number }>`
-          SELECT position FROM scient_fork_history
+          SELECT position FROM scient_read_fork_history
           WHERE thread_id = ${threadId} AND source_item_id = ${window.anchorItemId}
         `)[0]?.position;
   const shown = anchor === undefined ? (size?.size ?? 0) : anchor + 1;
@@ -431,7 +426,7 @@ export const readForkHistoryWindow = Effect.fn("ForkHistory.readWindow")(functio
     ...(window.userTurnLimit === undefined
       ? []
       : yield* sql<{ readonly position: number; readonly user_turn: number }>`
-          SELECT position, user_turn FROM scient_fork_history
+          SELECT position, user_turn FROM scient_read_fork_history
           WHERE thread_id = ${threadId} AND turn_start = 1 AND position < ${shown}
           ORDER BY position DESC
           LIMIT ${window.maxRawTurns + 2}
@@ -497,7 +492,7 @@ export const readForkSharedFileIds = (sql: SqlClient.SqlClient, threadId: Thread
     FROM scient_conversation_forks AS fork,
       json_each(fork.fork_json, '$.attachmentCopies') AS copy
     WHERE fork.thread_id = ${threadId}
-      AND EXISTS (SELECT 1 FROM scient_fork_history WHERE thread_id = ${threadId})
+      AND EXISTS (SELECT 1 FROM scient_read_fork_history WHERE thread_id = ${threadId})
   `.pipe(Effect.map((rows) => rows.flatMap((row) => (row.id === null ? [] : [row.id]))));
 
 /**
@@ -543,7 +538,7 @@ export const readLiveForkSharedFileReferences = (
         JOIN scient_conversation_forks AS fork ON fork.thread_id = thread.thread_id,
           json_each(fork.fork_json, '$.attachmentCopies') AS copy
         WHERE thread.deleted_at IS NULL
-          AND EXISTS (SELECT 1 FROM scient_fork_history WHERE thread_id = thread.thread_id)
+          AND EXISTS (SELECT 1 FROM scient_read_fork_history WHERE thread_id = thread.thread_id)
           AND lower(json_extract(copy.value, '$.source.id')) IN (
             SELECT lower(value) FROM json_each(${encodeJson(ids)})
           )
@@ -579,7 +574,7 @@ export const readLiveToolPageReferences = (sql: SqlClient.SqlClient, ids: Readon
         SELECT DISTINCT id FROM named
         WHERE thread_id IN (SELECT thread_id FROM live)
           OR EXISTS (
-            SELECT 1 FROM scient_fork_history AS history
+            SELECT 1 FROM scient_read_fork_history AS history
             WHERE history.source_thread_id = named.thread_id
               AND history.source_item_id = named.turn_item_id
               AND history.thread_id IN (SELECT thread_id FROM live)
@@ -616,7 +611,7 @@ export const readForkShownToolPayloads = (
 ) =>
   sql<{ readonly payload_json: string }>`
     SELECT COALESCE(frozen.item_json, item.payload_json) AS payload_json
-    FROM scient_fork_history AS history
+    FROM scient_read_fork_history AS history
     JOIN scient_read_turn_items AS item
       ON item.turn_item_id = history.source_item_id
     LEFT JOIN scient_fork_frozen_items AS frozen
@@ -638,7 +633,7 @@ export const readLiveForkSharedAttachmentIds = (
   Effect.filter(attachmentIds, (id) =>
     sql<{ readonly found: number }>`
       SELECT 1 AS found
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = history.thread_id
       JOIN scient_read_turn_items AS item
         ON item.turn_item_id = history.source_item_id
@@ -675,7 +670,7 @@ export const readForkHistoryMessageRows = (
 ) =>
   sql<{ readonly message_id: string; readonly payload_json: string | null }>`
     SELECT history.message_id, COALESCE(frozen.message_json, message.payload_json) AS payload_json
-    FROM scient_fork_history AS history
+    FROM scient_read_fork_history AS history
     LEFT JOIN scient_fork_frozen_items AS frozen
       ON frozen.thread_id = history.thread_id AND frozen.position = history.position
     LEFT JOIN orchestration_v2_projection_messages AS message
@@ -714,7 +709,7 @@ export const readForkHistoryMessageRows = (
 /** How many distinct messages the fork's shared history shows. */
 export const countForkHistoryMessages = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
   sql<{ readonly count: number }>`
-    SELECT COUNT(DISTINCT message_id) AS count FROM scient_fork_history
+    SELECT COUNT(DISTINCT message_id) AS count FROM scient_read_fork_history
     WHERE thread_id = ${threadId} AND message_id IS NOT NULL AND source_thread_id <> ${threadId}
   `.pipe(Effect.map((rows) => rows[0]?.count ?? 0));
 

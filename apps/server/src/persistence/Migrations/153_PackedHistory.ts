@@ -21,7 +21,7 @@ export default Effect.gen(function* () {
         ELSE CAST(scient_unpack_v1(scient_packed) AS TEXT) END AS payload_json
     FROM orchestration_v2_projection_context_handoffs`;
   yield* sql`CREATE TABLE scient_storage_progress (
-    job TEXT PRIMARY KEY, cursor INTEGER NOT NULL, converted INTEGER NOT NULL DEFAULT 0,
+    job TEXT PRIMARY KEY, owner TEXT NOT NULL DEFAULT '', cursor INTEGER NOT NULL, converted INTEGER NOT NULL DEFAULT 0,
     saved_bytes INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID`;
 });

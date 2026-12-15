@@ -276,20 +276,21 @@ const captureContextHistory = Effect.fn("ContextHistory.capture")(function* (
   yield* Effect.gen(function* () {
     if (yield* hasHandoffHistory(sql, source.id)) return;
     const rows = yield* sql<HandoffHistoryRow>`
-      SELECT ${source.id} AS source_id, CAST(entry.key AS INTEGER) AS position,
-        json_extract(entry.value, '$.threadId') AS view_thread_id,
-        COALESCE(history.source_thread_id, json_extract(entry.value, '$.threadId')) AS source_thread_id,
-        json_extract(entry.value, '$.itemId') AS source_item_id, history.position AS fork_position,
-        json_extract(entry.value, '$.runStatus') AS run_status, NULL AS body_id
-      FROM json_each(${encodeJson(source.entries)}) AS entry
-      LEFT JOIN scient_fork_history AS history
-        ON history.thread_id = json_extract(entry.value, '$.threadId')
-        AND history.source_item_id = json_extract(entry.value, '$.itemId')
-        AND history.position = COALESCE(json_extract(entry.value, '$.forkPosition'), (
-          SELECT MIN(position) FROM scient_fork_history
-          WHERE thread_id = json_extract(entry.value, '$.threadId')
-            AND source_item_id = json_extract(entry.value, '$.itemId')))
-      ORDER BY CAST(entry.key AS INTEGER)
+      WITH entries AS MATERIALIZED (
+        SELECT CAST(key AS INTEGER) AS position,json_extract(value,'$.threadId') AS view_thread_id,
+          json_extract(value,'$.itemId') AS source_item_id,json_extract(value,'$.runStatus') AS run_status,
+          json_extract(value,'$.forkPosition') AS requested FROM json_each(${encodeJson(source.entries)})
+      ), resolved AS MATERIALIZED (
+        SELECT entries.*, (SELECT MIN(h.position) FROM scient_read_fork_history h
+          WHERE h.thread_id=entries.view_thread_id AND h.source_item_id=entries.source_item_id
+          AND (entries.requested IS NULL OR entries.requested=h.position)) AS fork_position
+        FROM entries
+      )
+      SELECT ${source.id} AS source_id,position,view_thread_id,
+        COALESCE((SELECT h.source_thread_id FROM scient_read_fork_history h
+          WHERE h.thread_id=resolved.view_thread_id AND h.position=resolved.fork_position
+          AND h.block_start=resolved.fork_position/32*32),view_thread_id) AS source_thread_id,
+        source_item_id,fork_position,run_status,NULL AS body_id FROM resolved ORDER BY position
     `;
     yield* writeHandoffHistory(sql, rows);
   }).pipe(sql.withTransaction);
@@ -731,7 +732,7 @@ export const readContextHandoffSummary = Effect.fn("ContextHistory.readHandoffSu
           SELECT ${handoffMetadataSql(sql, sql`context.payload_json`, sql`'legacy-projection:' || context.context_handoff_id`)} AS payload_json
           FROM scient_read_context_handoffs AS context
           WHERE context.context_handoff_id = ${handoffId} AND (context.thread_id = ${threadId} OR EXISTS (
-            SELECT 1 FROM scient_fork_history AS history
+            SELECT 1 FROM scient_read_fork_history AS history
             LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
             LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
             WHERE history.thread_id = ${threadId} AND history.item_type = 'handoff'
@@ -757,7 +758,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
         FROM scient_read_history_bodies AS body WHERE body.hash = unhex(json_extract(
           COALESCE(frozen.item_json, item.payload_json), ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}))),
         octet_length(json_extract(COALESCE(frozen.item_json, item.payload_json), '$.summary'))) AS bytes
-    FROM scient_fork_history AS history
+    FROM scient_read_fork_history AS history
     LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
     LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
     WHERE history.thread_id = ${threadId} AND history.item_type = 'handoff'
@@ -803,7 +804,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
           read: (byteOffset, length) =>
             sql<{ readonly chunk: Uint8Array }>`
           SELECT substr(CAST(COALESCE(frozen.item_json, item.payload_json) AS BLOB), ${byteOffset + 1}, ${length}) AS chunk
-          FROM scient_fork_history AS history
+          FROM scient_read_fork_history AS history
           LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
           LEFT JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = history.source_item_id
           WHERE history.thread_id = ${threadId} AND history.position = ${saved.position}`.pipe(

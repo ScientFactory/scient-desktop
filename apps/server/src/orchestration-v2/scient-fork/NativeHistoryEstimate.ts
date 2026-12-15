@@ -52,7 +52,7 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     WITH shown AS (
       SELECT history.position, history.source_item_id AS id, ${body} AS body, ${small} AS small,
         history.source_thread_id <> ${threadId} AS inherited
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen ON frozen.thread_id = history.thread_id AND frozen.position = history.position
       LEFT JOIN scient_read_turn_items AS item ON item.turn_item_id = history.source_item_id
       WHERE history.thread_id = ${threadId}
@@ -61,7 +61,7 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
       FROM scient_read_turn_items AS item
       LEFT JOIN scient_fork_frozen_items AS frozen ON 0
       WHERE item.thread_id = ${threadId} AND NOT EXISTS (
-        SELECT 1 FROM scient_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
+        SELECT 1 FROM scient_read_fork_history WHERE thread_id = ${threadId} AND source_item_id = item.turn_item_id)
     )
     SELECT id, position, CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.runId') END AS run_id,
       CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.providerThreadId') END AS provider_thread_id,

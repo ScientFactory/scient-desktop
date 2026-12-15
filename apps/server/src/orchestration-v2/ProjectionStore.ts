@@ -6205,7 +6205,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const anchorInHistory =
         anchor !== undefined &&
         (yield* sql<{ readonly present: number }>`
-            SELECT 1 AS present FROM scient_fork_history
+            SELECT 1 AS present FROM scient_read_fork_history
             WHERE thread_id = ${threadId} AND source_item_id = ${anchor} LIMIT 1
           `).length > 0;
       // A page anchored in shared history ends there: none of the fork's own
@@ -7398,7 +7398,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT EXISTS(
                   SELECT 1 FROM (
                     SELECT COALESCE(frozen.message_json, message.payload_json) AS payload_json
-                    FROM scient_fork_history AS history
+                    FROM scient_read_fork_history AS history
                     LEFT JOIN scient_fork_frozen_items AS frozen
                       ON frozen.thread_id = history.thread_id
                         AND frozen.position = history.position
@@ -7479,7 +7479,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ]);
         const answered = new Set(
           (yield* sql<{ readonly position: number }>`
-            SELECT history.position FROM scient_fork_history AS history
+            SELECT history.position FROM scient_read_fork_history AS history
             LEFT JOIN scient_fork_frozen_items AS frozen
               ON frozen.thread_id = history.thread_id AND frozen.position = history.position
             LEFT JOIN scient_read_turn_items AS item
@@ -9068,7 +9068,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               : // SCIENT-FORK: an item a fork shows from its history, as it shows it.
                 sql<{ readonly position: number; readonly payload_json: string | null }>`
                 SELECT history.position, ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
-                FROM scient_fork_history AS history
+                FROM scient_read_fork_history AS history
                 LEFT JOIN scient_fork_frozen_items AS frozen
                   ON frozen.thread_id = history.thread_id AND frozen.position = history.position
                 LEFT JOIN scient_read_turn_items AS item
@@ -12103,7 +12103,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           -- SCIENT-FORK:START - frozen inherited members survive their source's removal.
           UNION ALL
           SELECT thread_id, COUNT(*) AS item_count
-          FROM scient_fork_history
+          FROM scient_read_fork_history
           WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)})) AND source_thread_id <> thread_id
           GROUP BY thread_id
           -- SCIENT-FORK:END
