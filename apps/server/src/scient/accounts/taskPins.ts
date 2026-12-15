@@ -142,7 +142,10 @@ export class ScheduledRunGate extends Context.Service<
     readonly beforeRun: (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) => Effect.Effect<string | typeof AWAITS_PERSON | undefined>;
-    /** Whether the task has a pin, readable or not: a pinned task never becomes webhook-run. */
+    /**
+     * Whether the task has a pin, readable or not: a pinned task never becomes webhook-run, and
+     * its occurrences never steer another prompt's turn.
+     */
     readonly pinned?: (taskId: string) => Effect.Effect<boolean | typeof AWAITS_PERSON>;
     /** Runs a trigger edit as the task's only pin or trigger edit (`withTaskEdit`). */
     readonly withTaskEdit?: <A, E, R>(

@@ -176,3 +176,27 @@ export function steerExecutionThread(input: {
         thread.interactionMode);
   return { executionThread, executionModesChanged };
 }
+
+/** Whether a scheduled task's automatic steer into `targetRunId` would run under other modes
+ * than the turn's, which restarts the turn. Such a send queues: it never stops or restarts the
+ * turn it would join (a person's steer still restarts under the modes they chose). */
+export function unattendedSteerChangesModes(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  targetRunId: RunId,
+  runtimeMode: OrchestrationV2Run["runtimeMode"],
+  interactionMode: OrchestrationV2Run["interactionMode"],
+  notification: OrchestrationV2ConversationMessage["notification"] | undefined,
+): boolean {
+  const targetRun = projection.runs.find((run) => run.id === targetRunId);
+  return (
+    targetRun !== undefined &&
+    steerExecutionThread({
+      thread: projection.thread,
+      targetRun,
+      runtimeMode,
+      interactionMode,
+      delegatedCompletion: undefined,
+      notification,
+    }).executionModesChanged
+  );
+}

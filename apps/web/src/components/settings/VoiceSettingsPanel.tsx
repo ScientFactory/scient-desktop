@@ -1379,6 +1379,8 @@ function TranscriptionTest(props: {
     draftRef.current = draft;
   }, [draft]);
   const speech = useEnvironmentSpeechInput({
+    // SCIENT-FORK: this control draws the microphone level while recording.
+    readsLevel: true,
     environmentId: props.environmentId,
     projectId: props.projectId,
     projectName: props.projectName,

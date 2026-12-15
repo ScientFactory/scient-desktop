@@ -4,16 +4,17 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /**
- * Runs that answer a WhatsApp request after the reply it got: a scheduled task's run, or the
- * caller's turn on a launched thread's completion notice. Read from durable rows, so a restart
- * loses nothing. Only requests whose message came from WhatsApp count; desktop turns never do.
+ * Runs that answer a WhatsApp request after the reply it got: the run a scheduled task's message
+ * went to (its own, or the running turn it steered), or the caller's turn on a launched thread's
+ * completion notice. Read from durable rows, so a restart loses nothing. Only requests whose
+ * message came from WhatsApp count; desktop turns never do.
  */
 export interface TalkUpdate {
   /** The WhatsApp conversation's thread, where the request was made. */
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly origin?: string;
-  /** When the run was requested, in epoch ms. */
+  /** When the run was requested, or a steered message joined it, in epoch ms. */
   readonly at: number;
   readonly kind: "schedule" | "completion";
   /** Where the run happened, when that is not `threadId`: read its answer there. */
@@ -27,9 +28,9 @@ const millis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso))
 export const makeTalkUpdates = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // CROSS JOIN starts with the owner's tasks instead of scanning all runs.
-  // Match migration 132's partial index. Unary + removes the message column's
-  // TEXT affinity so SQLite can seek both keys of the expression index.
+  // CROSS JOIN starts with the owner's tasks instead of scanning all runs. A message's run is the
+  // one that answers it: the run it opened, or the running turn a steer-or-start send joined,
+  // which another prompt opened. A steered message joins later than that run was requested.
   const schedules = (threadIds: readonly ThreadId[], after: string, limit: number) =>
     sql<{
       thread_id: string;
@@ -38,23 +39,23 @@ export const makeTalkUpdates = Effect.gen(function* () {
       origin: string;
       requested_at: string;
     }>`
-      SELECT task.origin_message_id AS origin,task.origin_thread_id AS thread_id, run.run_id, run.thread_id AS run_thread_id,
-        run.requested_at
-      FROM scheduled_tasks AS task
-      CROSS JOIN orchestration_v2_projection_messages AS message
-        ON message.message_id > 'scheduled-task-message:' || task.task_id || ':'
-        AND message.message_id < 'scheduled-task-message:' || task.task_id || ';'
-        AND json_extract(message.payload_json, '$.scheduledTaskId') = task.task_id
-      CROSS JOIN orchestration_v2_projection_runs AS run
-        ON run.thread_id = message.thread_id
-        AND json_valid(run.payload_json)
-        AND json_extract(run.payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*'
-        AND json_extract(run.payload_json, '$.userMessageId') = +message.message_id
-      WHERE ${sql.in("task.origin_thread_id", threadIds)}
-        AND message.message_id NOT GLOB '*:manual'
-        AND task.origin_message_id GLOB ${FROM_WHATSAPP}
-        AND run.requested_at > ${after}
-      ORDER BY run.requested_at, run.run_id
+      SELECT origin, thread_id, run_id, run_thread_id, requested_at FROM (
+        SELECT task.origin_message_id AS origin,task.origin_thread_id AS thread_id, run.run_id, run.thread_id AS run_thread_id,
+          MAX(run.requested_at, message.created_at) AS requested_at
+        FROM scheduled_tasks AS task
+        CROSS JOIN orchestration_v2_projection_messages AS message
+          ON message.message_id > 'scheduled-task-message:' || task.task_id || ':'
+          AND message.message_id < 'scheduled-task-message:' || task.task_id || ';'
+          AND json_extract(message.payload_json, '$.scheduledTaskId') = task.task_id
+        CROSS JOIN orchestration_v2_projection_runs AS run
+          ON run.run_id = message.run_id
+          AND run.thread_id = message.thread_id
+        WHERE ${sql.in("task.origin_thread_id", threadIds)}
+          AND message.message_id NOT GLOB '*:manual'
+          AND task.origin_message_id GLOB ${FROM_WHATSAPP}
+      )
+      WHERE requested_at > ${after}
+      ORDER BY requested_at, run_id
       LIMIT ${limit}
     `;
 

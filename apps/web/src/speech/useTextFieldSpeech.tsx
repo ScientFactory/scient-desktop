@@ -36,6 +36,8 @@ export function useTextFieldSpeech(input: {
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const speech = useEnvironmentSpeechInput({
+    // SCIENT-FORK: this control draws the microphone level while recording.
+    readsLevel: true,
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,

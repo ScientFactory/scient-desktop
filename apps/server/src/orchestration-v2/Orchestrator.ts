@@ -168,6 +168,7 @@ import {
   queuedRunExecutionThread,
   queuedRunStartAttempt,
   steerExecutionThread,
+  unattendedSteerChangesModes,
 } from "./scient-fork/RunStartDecisions.ts";
 import { subscribeDelegatedChildSettlements } from "./scient-fork/DelegatedChildSettlements.ts";
 import { SubagentParentLockHeld } from "./scient-fork/SubagentParentLockHeld.ts";
@@ -9553,12 +9554,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       unattended &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
-      !unattendedSteerAllowed(
+      (!unattendedSteerAllowed(
         projection,
         dispatchMode.targetRunId,
         modelSelection,
         command.attachments.length > 0,
-      )
+      ) ||
+        // SCIENT-FORK:START — a steer under other modes restarts the turn, so it queues.
+        unattendedSteerChangesModes(
+          projection,
+          dispatchMode.targetRunId,
+          command.runtimeMode,
+          command.interactionMode,
+          command.notification,
+        ))
+      // SCIENT-FORK:END
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
@@ -14773,7 +14783,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.targetRunId,
           modelSelection,
           queuedMessage.attachments.length > 0,
+        ) ||
+        // SCIENT-FORK:START — a steer under the queued run's other modes restarts the turn.
+        unattendedSteerChangesModes(
+          projection,
+          command.targetRunId,
+          queuedRun.runtimeMode ?? queuedRun.legacyQueue?.runtimeMode,
+          queuedRun.interactionMode ?? queuedRun.legacyQueue?.interactionMode,
+          undefined,
         ))
+      // SCIENT-FORK:END
     ) {
       return yield* unattendedRefusal;
     }

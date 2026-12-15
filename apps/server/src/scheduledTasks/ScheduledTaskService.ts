@@ -584,6 +584,14 @@ export const layer = Layer.effect(
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     // SCIENT-FORK:START — Scient Accounts: present when Accounts runs beside the scheduler.
     const runGate = yield* Effect.serviceOption(ScheduledRunGate);
+    // A pinned task's occurrence never joins another prompt's turn: Accounts reads a run's pin
+    // from the message that opened it, and a shared turn can't hold two sign-in identities, so a
+    // steered occurrence would run unpinned. It queues for its own turn instead. Pins that can't
+    // be read, or Accounts waiting on the person, count as pinned.
+    const steersUnpinned = (task: ScheduledTask) =>
+      Option.isNone(runGate) || runGate.value.pinned === undefined
+        ? Effect.succeed(true)
+        : runGate.value.pinned(task.id).pipe(Effect.map((pinned) => pinned === false));
     // SCIENT-FORK:END
 
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
@@ -1503,7 +1511,9 @@ export const layer = Layer.effect(
               occurrence.state === "queued" &&
               scheduledTaskThreadMode(active) === "continue" &&
               active.sendMode === "auto" &&
-              !isSlashCommand(occurrence.message);
+              !isSlashCommand(occurrence.message) &&
+              // SCIENT-FORK: Scient Accounts — a pinned occurrence waits for its own turn.
+              (yield* steersUnpinned(active));
             // A pause or edit during the lookup wins over promoting the waiting copy.
             if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
               return { task: active, threadId: null, dispatchFailed: false };
@@ -1641,7 +1651,11 @@ export const layer = Layer.effect(
 
         const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
         // The orchestrator queues a steer-or-start prompt that would not join the running turn as is.
-        const boundMode = scheduledTaskEffectiveSendMode(active);
+        const effectiveMode = scheduledTaskEffectiveSendMode(active);
+        // SCIENT-FORK:START — Scient Accounts: a pinned occurrence runs as its own turn.
+        const boundMode =
+          effectiveMode === "auto" && !(yield* steersUnpinned(active)) ? "queue" : effectiveMode;
+        // SCIENT-FORK:END
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
