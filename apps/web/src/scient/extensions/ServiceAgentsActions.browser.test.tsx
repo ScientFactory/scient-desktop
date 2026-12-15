@@ -379,3 +379,49 @@ it("leaves working alternatives alone and never offers to enable a disabled Code
   expect(screen.container.textContent).toContain("Requires Codex");
   expect(screen.container.querySelector("button")).toBeNull();
 });
+
+it("keeps the setup row aligned through every Codex install stage and cancels the active operation", async () => {
+  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [missing] }));
+  await using screen = await render(captureWith(missing), { container: narrow() });
+  await document.fonts.ready;
+  const card = () => screen.container.firstElementChild!.getBoundingClientRect();
+  const initial = card();
+  const stages = ["preparing", "downloading", "verifying", "installing", "testing", "activating"];
+  for (const status of stages) {
+    await screen.rerender(
+      captureWith({
+        ...missing,
+        probePending: status === "testing",
+        connection: {
+          ...missing.connection,
+          runtime: {
+            ...missing.connection.runtime,
+            actions: [],
+            source: status === "activating" ? "scient_managed" : "none",
+            operation: { action: "install", status, operationId: "codex-install" },
+          },
+        },
+      }),
+    );
+    expect(card().height, status).toBe(initial.height);
+    const progress = screen.getByRole("status").element().getBoundingClientRect();
+    const cancel = screen
+      .getByRole("button", { name: "Cancel Codex installation" })
+      .element()
+      .getBoundingClientRect();
+    expect(
+      Math.abs((progress.top + progress.bottom - cancel.top - cancel.bottom) / 2),
+    ).toBeLessThan(1);
+    expect(cancel.right).toBeLessThanOrEqual(card().right);
+    expect(screen.container.textContent).not.toContain("Assisted installation");
+  }
+  await screen.getByRole("button", { name: "Cancel Codex installation" }).click();
+  expect(act).toHaveBeenCalledTimes(1);
+  expect(act.mock.calls[0]?.[0].input).toEqual({
+    instanceId: "codex",
+    operationId: "codex-install",
+  });
+  await screen.rerender(captureWith(missing));
+  expect(screen.getByRole("button", { name: "Install Codex" }).query()).toBeTruthy();
+  expect(card().height).toBe(initial.height);
+});

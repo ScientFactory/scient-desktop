@@ -8,6 +8,7 @@ import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentScope } from "../../state/session";
 import { AssistedProviderSetupHost } from "../providerConnection/AssistedProviderSetupHost";
 import {
+  cancelRuntimeActionLabel,
   failedRuntimeOperationMessage,
   isActiveProviderConnectionOperation,
   isActiveProviderRuntimeOperation,
@@ -83,11 +84,17 @@ function SetupRow({
   const runtime = provider.connection?.runtime;
   const operation = provider.connection?.operation;
   const installed = isProviderRuntimePresentedAsInstalled(provider);
-  // Keep the existing progress, device code, cancellation and recovery controls while needed.
+  const activeRuntime = isActiveProviderRuntimeOperation(runtime?.operation)
+    ? runtime?.operation
+    : null;
+  const install = activeRuntime?.action === "install" ? activeRuntime : null;
+  // The runtime can withdraw Install and start probing before activation finishes.
+  const installing = !!install || pending === "install";
   if (
-    needsManagedRuntimeRecovery(provider) ||
-    isActiveProviderRuntimeOperation(runtime?.operation) ||
-    isActiveProviderConnectionOperation(operation)
+    !installing &&
+    (needsManagedRuntimeRecovery(provider) ||
+      activeRuntime ||
+      isActiveProviderConnectionOperation(operation))
   ) {
     return (
       <AssistedProviderSetupHost
@@ -114,6 +121,32 @@ function SetupRow({
     });
   const canInstall = runtime?.actions.includes("install");
   const action = () => {
+    if (installing)
+      return (
+        <span className="flex items-center gap-2">
+          <span role="status" className="text-sm text-muted-foreground">
+            {gt`Installing…`}
+          </span>
+          {install ? (
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              aria-label={cancelRuntimeActionLabel(name, install.action, messages)}
+              disabled={pending !== null}
+              onClick={() =>
+                void runProviderSetupAction(
+                  view,
+                  "cancel",
+                  gt`Scient could not cancel Codex setup.`,
+                  () => controller.cancelRuntime(install.operationId),
+                )
+              }
+            >
+              <T>Cancel</T>
+            </Button>
+          ) : null}
+        </span>
+      );
     if (provider.probePending)
       return (
         <MutedLine>
@@ -132,7 +165,7 @@ function SetupRow({
             )
           }
         >
-          {pending === "install" ? gt`Installing Codex` : gt`Install Codex`}
+          {gt`Install Codex`}
         </Button>
       );
     if (!installed || (!browser && !device) || (switching && provider.auth.type === "chatgpt"))
@@ -173,18 +206,23 @@ function SetupRow({
       </span>
     );
   };
-  const failure = installed
-    ? operation?.status === "failed"
-      ? operation.message
-      : null
-    : failedRuntimeOperationMessage(runtime?.operation, "install");
+  const failure = installing
+    ? null
+    : installed
+      ? operation?.status === "failed"
+        ? operation.message
+        : null
+      : failedRuntimeOperationMessage(runtime?.operation, "install");
   return (
     <div>
       <AgentRow
-        route={{ driver: provider.driver, label: !installed && !named ? gt`Requires Codex` : name }}
+        route={{
+          driver: provider.driver,
+          label: !installing && !installed && !named ? gt`Requires Codex` : name,
+        }}
         iconUrl={undefined}
         lines={
-          !installed && !canInstall && !provider.probePending ? (
+          !installing && !installed && !canInstall && !provider.probePending ? (
             <span className="block text-xs text-muted-foreground">
               {gt`Assisted installation is not available for ${{ computer: providerRuntimeComputerLabel(provider, messages) }}. You can use an existing Codex installation.`}
             </span>
