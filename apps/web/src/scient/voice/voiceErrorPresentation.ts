@@ -1,10 +1,11 @@
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
-const voiceOperationFailedMessage = () => m(msg("Voice operation failed. Try again."));
+const voiceOperationFailedMessage = (m: MessageResolver) =>
+  m(msg("Voice operation failed. Try again."));
 
-function sanitizeVoiceErrorMessage(message: string): string {
+function sanitizeVoiceErrorMessage(message: string, m: MessageResolver): string {
   const sanitized = message
     .trim()
     .replace(/\n\s*at\s+[\s\S]*$/u, "")
@@ -18,15 +19,15 @@ function sanitizeVoiceErrorMessage(message: string): string {
     : sanitized;
 }
 
-export function describeVoiceError(error: unknown): string {
+export function describeVoiceError(error: unknown, m: MessageResolver): string {
   if (error !== null && typeof error === "object" && "safeMessage" in error) {
     const safe = (error as { readonly safeMessage?: unknown }).safeMessage;
     if (typeof safe === "string" && safe.trim().length > 0)
-      return sanitizeVoiceErrorMessage(safe) || voiceOperationFailedMessage();
+      return sanitizeVoiceErrorMessage(safe, m) || voiceOperationFailedMessage(m);
   }
   if (error instanceof Error) {
-    const sanitized = sanitizeVoiceErrorMessage(error.message);
+    const sanitized = sanitizeVoiceErrorMessage(error.message, m);
     if (sanitized.length > 0) return sanitized;
   }
-  return voiceOperationFailedMessage();
+  return voiceOperationFailedMessage(m);
 }

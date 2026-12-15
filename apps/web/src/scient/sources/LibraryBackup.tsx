@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { changeLibraryRestore, organizeScientSources, readLibraryBackupStatus } from "./client";
 import { sourcesErrorMessage } from "./errorMessage";
@@ -94,6 +94,7 @@ function finishFollowedCopy(
 function backupEnding(
   environmentId: EnvironmentId,
   backup: ScientSourcesBackupStatus,
+  m: MessageResolver,
 ): LibraryCopyEnding | null {
   if (backup.state === "running") {
     follow(environmentId, "backup", null);
@@ -111,7 +112,7 @@ function backupEnding(
         operationId,
         failed: false,
         title: m(BACKUP_LABELS.done),
-        description: backupDoneLabel(backup),
+        description: backupDoneLabel(backup, m),
       }
     : {
         ...ending,
@@ -125,6 +126,7 @@ function backupEnding(
 function joinEnding(
   environmentId: EnvironmentId,
   join: ScientSourcesJoinStatus,
+  m: MessageResolver,
 ): LibraryCopyEnding | null {
   if (join.state === "running") {
     follow(environmentId, "join", null);
@@ -142,7 +144,7 @@ function joinEnding(
       operationId,
       failed: false,
       title: join.added > 0 ? m(JOIN_LABELS.done) : m(JOIN_LABELS.nothingNew),
-      description: joinDoneLabel(join),
+      description: joinDoneLabel(join, m),
     };
   }
   // Some sources may have arrived before it failed: say so, not "nothing was added".
@@ -153,7 +155,7 @@ function joinEnding(
     operationId,
     failed: true,
     title: join.added > 0 ? m(JOIN_LABELS.stopped) : m(JOIN_LABELS.failed),
-    description: join.added > 0 ? joinStoppedLabel(join) : join.reason,
+    description: join.added > 0 ? joinStoppedLabel(join, m) : join.reason,
   };
 }
 
@@ -161,6 +163,7 @@ function joinEnding(
 function restoreEnding(
   environmentId: EnvironmentId,
   restore: ScientSourcesRestoreStatus,
+  m: MessageResolver,
 ): LibraryCopyEnding | null {
   const once = (id: string) => {
     const key = `${environmentId}\0${id}`;
@@ -185,7 +188,7 @@ function restoreEnding(
       restore.restoreId,
       false,
       restore.putBack ? m(RESTORE_LABELS.putBack) : m(RESTORE_LABELS.restored),
-      restoredLabel(restore),
+      restoredLabel(restore, m),
     );
   }
   if (restore.state === "failed") {
@@ -197,7 +200,7 @@ function restoreEnding(
       restore.refused.failedAt,
       true,
       m(RESTORE_LABELS.failed),
-      restoreRefusedLabel(restore) ?? restore.refused.reason,
+      restoreRefusedLabel(restore, m) ?? restore.refused.reason,
     );
   }
   return null;
@@ -270,9 +273,9 @@ export function useLibraryBackup(input: {
     }));
     // A failed read changes nothing: the last answer stands and the timer asks again.
     if (!next || !show(asked, next)) return;
-    report(backupEnding(input.environmentId, next.backup));
-    report(restoreEnding(input.environmentId, next.restore));
-    const join = joinEnding(input.environmentId, next.join);
+    report(backupEnding(input.environmentId, next.backup, resolve));
+    report(restoreEnding(input.environmentId, next.restore, resolve));
+    const join = joinEnding(input.environmentId, next.join, resolve);
     report(join);
     // New sources are in the Library, also when it stopped part way: the list is read again.
     if (join && next.join.state !== "running" && next.join.state !== "none") {
@@ -312,7 +315,7 @@ export function useLibraryBackup(input: {
 
   /** A request that was refused never ran. */
   const failed = (kind: CopyKind, title: string, operationId: string | null) => (cause: unknown) =>
-    failedNow(kind, title, operationId, sourcesErrorMessage(cause));
+    failedNow(kind, title, operationId, sourcesErrorMessage(cause, resolve));
 
   /**
    * Starts a backup or an addition from another Library. `operationId` names the result-slot
@@ -330,7 +333,7 @@ export function useLibraryBackup(input: {
         // Only the request that started the copy owns its ending. A request while the same kind
         // runs started nothing: said at once, the running one kept.
         if (answer.outcome === `${kind}-running`) {
-          failedNow(kind, m(labels.stillRunning), operationId, m(STILL_RUNNING_HELP));
+          failedNow(kind, resolve(labels.stillRunning), operationId, resolve(STILL_RUNNING_HELP));
           follow(input.environmentId, kind, null);
         } else {
           follow(input.environmentId, kind, operationId);
@@ -340,7 +343,7 @@ export function useLibraryBackup(input: {
         show(asked, kind === "backup" ? { backup: running } : { join: running });
         return load(asked);
       },
-      failed(kind, m(labels.failed), operationId),
+      failed(kind, resolve(labels.failed), operationId),
     );
   };
 
@@ -359,9 +362,9 @@ export function useLibraryBackup(input: {
     return changeLibraryRestore(input.environmentId, { root: input.root, change }).then(
       (restore) => {
         show(asked, { restore });
-        report(restoreEnding(input.environmentId, restore));
+        report(restoreEnding(input.environmentId, restore, resolve));
       },
-      failed("restore", m(RESTORE_LABELS.failed), operationId),
+      failed("restore", resolve(RESTORE_LABELS.failed), operationId),
     );
   };
 
@@ -463,7 +466,7 @@ export interface LibraryBackupActivityInput {
 /** The backup's, addition's and restore's running work, waiting restore and unseen endings. */
 export function libraryBackupActivity(
   backup: LibraryBackupActivityInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<SourcesActivityItem> {
   const items: SourcesActivityItem[] = [];
   if (backup.line) {

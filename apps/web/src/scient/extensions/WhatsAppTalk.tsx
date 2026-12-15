@@ -2,7 +2,7 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { OTPField } from "@base-ui/react/otp-field";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, WhatsAppTalkCommand, WhatsAppTalkStatus } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   TriangleAlertIcon,
   MessageCircleIcon,
@@ -110,6 +110,7 @@ function ThreadPicker({
   readonly onPick: (thread: TalkThread) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [project, setProject] = useState(initial);
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -134,7 +135,7 @@ function ThreadPicker({
         }).then((response) => {
           if (!current) return;
           if (response._tag === "Success") setPage({ query, data: response.value });
-          else setError(whatsAppFailureMessage(response));
+          else setError(whatsAppFailureMessage(response, messages));
         });
       },
       query ? 200 : 0,
@@ -143,7 +144,7 @@ function ThreadPicker({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [environmentId, project, query, offset, send]);
+  }, [environmentId, project, query, offset, send, messages]);
   return (
     <div className="grid gap-3">
       <Picker
@@ -907,6 +908,7 @@ function TalkSetup({
 
 export function WhatsAppTalkSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const messages = useMessages();
   const { canWrite } = useExtensionsEnvironment();
   const allowed = useAtomValue(whatsAppTalk.permissionAtom(environmentId));
   const send = useAtomCommand(whatsAppTalk, { reportFailure: false });
@@ -923,7 +925,7 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
     const result = await send({ environmentId, input });
     setBusy(null);
     if (result._tag !== "Success") {
-      setError(whatsAppFailureMessage(result));
+      setError(whatsAppFailureMessage(result, messages));
       return null;
     }
     if (input.action !== "groups" && input.action !== "test") setTalk(result.value);
@@ -935,9 +937,9 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
     inspected.current = environmentId;
     void send({ environmentId, input: { action: "inspect" } }).then((result) => {
       if (result._tag === "Success") setTalk(result.value);
-      else setError(whatsAppFailureMessage(result));
+      else setError(whatsAppFailureMessage(result, messages));
     });
-  }, [environmentId, permitted, send]);
+  }, [environmentId, permitted, send, messages]);
   const open = async (option: SetupOption = "setup") => {
     if (await run({ action: "setup" })) setEditing(option);
   };

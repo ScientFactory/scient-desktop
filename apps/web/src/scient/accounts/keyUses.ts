@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type { KeyUse } from "./accountsView";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Every holder of an Accounts key, the one list both the API keys list and the key editor show:
@@ -56,7 +56,7 @@ const LIBRARY_LABELS = {
 
 export function referencedKeyUses(
   sources: KeyUseSources,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyMap<string, ReadonlyArray<KeyUse>> {
   const uses = new Map<string, KeyUse[]>();
   const refused = (accountId: string, kind: string, id: string) =>
@@ -181,7 +181,7 @@ export function keyUseLink(use: KeyUse, machine: EnvironmentId) {
 }
 
 /** One use as a short line, e.g. "Voice · Meeting notes · refused". */
-export const keyUseLabel = (use: KeyUse, resolve: MessageResolver = m) =>
+export const keyUseLabel = (use: KeyUse, resolve: MessageResolver) =>
   [
     use.label,
     use.consumerName,

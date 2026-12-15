@@ -23,7 +23,7 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
   yield* validateLedger(sql);
   const [format] = yield* sql`SELECT 1 FROM scient_schema_migrations WHERE migration_id=32
     AND name='compact-history'
-    AND EXISTS (SELECT 1 FROM effect_sql_migrations WHERE migration_id=153 AND name='PackedHistory')`;
+    AND EXISTS (SELECT 1 FROM effect_sql_migrations WHERE migration_id=154 AND name='PackedHistory')`;
   if (!format) return yield* new UnsupportedHistory();
   yield* checkSpace;
   yield* sql`INSERT INTO scient_storage_progress(job,cursor) VALUES ('paused',1)

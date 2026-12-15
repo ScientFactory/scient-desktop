@@ -247,8 +247,8 @@ function homeSectionRows(available: number): number {
 }
 
 // Use the same rows for rendering and for suppressing duplicates on the store shelves.
-function homeSection(section: DiscoverCatalogSection) {
-  const all = accountServicesFor(section.category);
+function homeSection(section: DiscoverCatalogSection, resolve: MessageResolver) {
+  const all = accountServicesFor(section.category, "", resolve);
   if (section.category !== "most-used" && section.total + all.length < 4)
     return { section, preview: null };
   const services = all.filter((service) => !service.categoryPageOnly?.includes(section.category));
@@ -269,7 +269,9 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const { catalog, catalogError, inventory } = useExtensionsEnvironment();
   const prefetchCategory = usePrefetchCategory();
   const sections =
-    !catalogError && showsKind(kind, "plugins") ? (catalog?.sections.map(homeSection) ?? []) : [];
+    !catalogError && showsKind(kind, "plugins")
+      ? (catalog?.sections.map((section) => homeSection(section, messages)) ?? [])
+      : [];
   const builtIns = inventory?.plugins.filter((plugin) => plugin.origin === "built-in") ?? [];
   return (
     <SettingsSearchTarget

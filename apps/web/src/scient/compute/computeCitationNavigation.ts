@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import { msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore, type RightPanelSurface } from "~/rightPanelStore";
 import { scientComputeSurface } from "~/scient/rightPanel/surfaces";
@@ -87,6 +87,7 @@ export function openComputeCitation(
   citation: ComputeCitation,
   currentCwd: string,
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
+  m: MessageResolver,
 ): void {
   const ref: ScopedThreadRef = {
     environmentId: citation.environmentId,

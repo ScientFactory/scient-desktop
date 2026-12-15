@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const TERMINAL_ANALYSIS_RUN_STATUSES = new Set<AnalysisRunSummary["receipt"]["status"]>([
   "succeeded",
@@ -20,7 +20,7 @@ export function isTerminalAnalysisRunStatus(
 
 export function emptyAnalysisRunOutputLabel(
   status: AnalysisRunSummary["receipt"]["status"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return isTerminalAnalysisRunStatus(status)
     ? resolve(msg("No console output."))

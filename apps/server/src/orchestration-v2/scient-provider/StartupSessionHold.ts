@@ -10,7 +10,7 @@ type IdleEntry = {
   readonly runtime: ProviderAdapterSessionRuntime;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
-  readonly idleFiber: Fiber.Fiber<void, never> | null;
+  readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
 };
 
 /**
@@ -50,7 +50,7 @@ export const makeStartupSessionReservations = <Entry extends IdleEntry>(deps: {
   readonly sessions: Ref.Ref<Map<string, Entry>>;
   readonly sessionKey: (providerSessionId: ProviderSessionId) => string;
   readonly isReleasing: (runtime: ProviderAdapterSessionRuntime) => boolean;
-  readonly cancelIdleFiber: (fiber: Fiber.Fiber<void, never> | null) => Effect.Effect<void>;
+  readonly cancelIdleFiber: (fiber: Fiber.Fiber<unknown, unknown> | null) => Effect.Effect<void>;
   /** Forks the manager's ordinary idle timer for exactly this runtime and generation. */
   readonly forkIdleTimer: (input: {
     readonly providerSessionId: ProviderSessionId;

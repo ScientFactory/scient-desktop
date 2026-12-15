@@ -17,7 +17,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { actOnProviderPlugin } from "./extensionsState";
 import { Button } from "../../components/ui/button";
@@ -575,7 +575,7 @@ export function ProviderPluginItem({
 
 export function mcpServerSummary(
   server: ServerProviderMcpServer,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string | undefined {
   return server.toolCount === undefined
     ? undefined

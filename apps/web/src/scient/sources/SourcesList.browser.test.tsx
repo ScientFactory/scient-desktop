@@ -2,6 +2,7 @@ import { render } from "../../../test/render";
 import "../../index.css";
 
 import type { EnvironmentId, ScientSourcesOverviewResult } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -223,7 +224,7 @@ describe("Sources list at Library size", () => {
       snapshotRow.querySelector<HTMLElement>('[aria-label="More source actions"]')!,
     );
 
-    await expect.element(page.getByText(removeSnapshotsLabel(1))).toBeVisible();
+    await expect.element(page.getByText(removeSnapshotsLabel(1, mSource))).toBeVisible();
     expect(mocks.showContextMenu).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ id: "remove-from-project" })]),
       expect.anything(),

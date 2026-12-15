@@ -1,7 +1,11 @@
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { browserControlChipState } from "./BrowserControlChip";
+import { browserControlChipState as chipState } from "./BrowserControlChip";
+
+const browserControlChipState = (control: PreviewStreamControl | null, agentAround: boolean) =>
+  chipState(control, agentAround, mSource);
 
 const control = (
   controller: PreviewStreamControl["controller"],

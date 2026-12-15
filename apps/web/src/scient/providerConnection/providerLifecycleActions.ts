@@ -1,9 +1,10 @@
 import { msg } from "gt-react";
 import type { ProviderManagedRuntimeAction, ServerProvider } from "@t3tools/contracts";
 
+import type { MessageResolver } from "~/i18n/messages";
+
 import { providerLifecycleFailureMessage } from "./providerConnectionPresentation";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m } from "~/i18n/messages";
 
 export function hasManagedProviderUpdate(provider: ServerProvider): boolean {
   return provider.connection?.runtime?.actions.includes("update") ?? false;
@@ -98,7 +99,8 @@ function isForAnEarlierOffer(
 export function providerUpdateIssue(
   provider: ServerProvider,
   offer: ProviderUpdateOffer,
-  localError: string | null = null,
+  localError: string | null,
+  m: MessageResolver,
 ): ProviderUpdateIssue | null {
   if (localError) return { kind: "failed", message: localError };
   if (offer.path === "external") {

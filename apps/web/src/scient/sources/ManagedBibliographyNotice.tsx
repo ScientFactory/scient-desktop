@@ -1,7 +1,7 @@
 import type { ScientManagedBibliographyFileStatus } from "@t3tools/contracts";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "../../components/ui/button";
 import type { SourcesActivityItem } from "./sourcesFeedback";
@@ -132,7 +132,7 @@ function ManagedBibliographyNotice(props: ManagedBibliographyProps) {
  */
 export function managedBibliographyActivity(
   props: ManagedBibliographyProps,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): SourcesActivityItem | null {
   const attention = props.files.filter(needsAttention);
   if (attention.length === 0) return null;

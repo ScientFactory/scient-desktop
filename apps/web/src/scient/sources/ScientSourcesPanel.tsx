@@ -733,7 +733,7 @@ export function ScientSourcesPanel(original: {
         toastManager.add({
           type: "error",
           title: gt`The line was not dismissed`,
-          description: sourcesErrorMessage(cause),
+          description: sourcesErrorMessage(cause, m),
         });
       });
   const selectedSummary = selectedSourceId
@@ -801,15 +801,18 @@ export function ScientSourcesPanel(original: {
         const receipt = { resultId, outcome, referenceFile, target, intake: options.intake };
         // A later start owns the slot; this import's receipt is then not shown. The panel
         // reads the receipt again at render, with its actions.
-        const content = importResultContent({
-          operation: outcome?.operation ?? null,
-          outcome,
-          referenceFile: referenceFile
-            ? { name: referenceFile.file.name, report: referenceFile.report }
-            : null,
-          target,
-          intake: options.intake,
-        });
+        const content = importResultContent(
+          {
+            operation: outcome?.operation ?? null,
+            outcome,
+            referenceFile: referenceFile
+              ? { name: referenceFile.file.name, report: referenceFile.report }
+              : null,
+            target,
+            intake: options.intake,
+          },
+          m,
+        );
         if ((outcome || referenceFile) && result.settle(resultId, content)) {
           setImportReceipt(receipt);
         }
@@ -986,6 +989,7 @@ export function ScientSourcesPanel(original: {
         title: record.title,
         ...(result.alsoPinnedIn ? { alsoPinnedIn: result.alsoPinnedIn } : {}),
         onRestored: sources.refreshOverview,
+        m,
       });
     }
   };
@@ -1037,7 +1041,7 @@ export function ScientSourcesPanel(original: {
           toastManager.add({
             type: "error",
             title: gt`Source could not be moved to Trash`,
-            description: sourcesErrorMessage(cause),
+            description: sourcesErrorMessage(cause, m),
           });
         }),
     });
@@ -1998,10 +2002,11 @@ export function ScientSourcesPanel(original: {
         results,
         scopes?.listed === "library" && !props.scratch
           ? {
-              detail: inLibraryNotProjectLabel(added.length),
+              detail: inLibraryNotProjectLabel(added.length, m),
               ...(addAction ? { actions: addAction } : {}),
             }
           : {},
+        m,
       ),
     );
     void sources.refreshOverview();
@@ -2449,12 +2454,13 @@ export function ScientSourcesPanel(original: {
                     ? {
                         failed: {
                           count: failures.length,
-                          reason: sourcesErrorMessage(failures[0]),
+                          reason: sourcesErrorMessage(failures[0], m),
                         },
                       }
                     : {}),
                   ...(alsoElsewhere > 0 ? { alsoElsewhere } : {}),
                   onRestored: sources.refreshOverview,
+                  m,
                 });
               }}
               {...(scopes
@@ -2572,13 +2578,20 @@ export function ScientSourcesPanel(original: {
             <LibraryGroups
               drop={(root) => {
                 if (!drag.length) return;
-                void filePapers(props.environmentId, [root], drag, nav.refresh, {
-                  added: gt`Added to library`,
-                  undo: gt`Undo`,
-                  failed: gt`Check library memberships`,
-                  unchanged: gt`Changed papers were kept.`,
-                }).catch((error) =>
-                  toastManager.add({ type: "error", title: sourcesErrorMessage(error) }),
+                void filePapers(
+                  props.environmentId,
+                  [root],
+                  drag,
+                  nav.refresh,
+                  {
+                    added: gt`Added to library`,
+                    undo: gt`Undo`,
+                    failed: gt`Check library memberships`,
+                    unchanged: gt`Changed papers were kept.`,
+                  },
+                  m,
+                ).catch((error) =>
+                  toastManager.add({ type: "error", title: sourcesErrorMessage(error, m) }),
                 );
                 setDrag([]);
               }}

@@ -1,7 +1,7 @@
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const INVALID_RESPONSE_PREFIX = "Remote environment endpoint returned an invalid response";
 const ENDPOINT_PREFIX = "Remote environment endpoint";
@@ -28,7 +28,11 @@ export function isLostAnswerError(error: unknown): boolean {
   );
 }
 
-export function scientSourcesErrorMessage(error: unknown, development: boolean): string {
+export function scientSourcesErrorMessage(
+  error: unknown,
+  development: boolean,
+  m: MessageResolver,
+): string {
   if (isLibraryMovingError(error)) return m(LIBRARY_MOVING_MESSAGE);
   if (Predicate.isTagged(error, "RemoteEnvironmentAuthInvalidJsonError")) {
     return development
@@ -66,6 +70,6 @@ export function scientSourcesErrorMessage(error: unknown, development: boolean):
 }
 
 /** The person-facing text for a failed Library request, with details in development. */
-export function sourcesErrorMessage(error: unknown): string {
-  return scientSourcesErrorMessage(error, import.meta.env.DEV);
+export function sourcesErrorMessage(error: unknown, m: MessageResolver): string {
+  return scientSourcesErrorMessage(error, import.meta.env.DEV, m);
 }

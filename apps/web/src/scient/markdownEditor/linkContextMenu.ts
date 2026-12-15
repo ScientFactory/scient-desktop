@@ -1,7 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type ScientMarkdownLinkContextMenuAction =
   | "open"
@@ -33,7 +33,7 @@ function scientMarkdownLinkContextMenuItems(
     ScientMarkdownLinkContextMenuRequest,
     "canCopy" | "canOpen" | "editable" | "fullPath" | "kind"
   >,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): readonly ContextMenuItem<ScientMarkdownLinkContextMenuAction>[] {
   const wikiLink = request.kind === "wiki-link";
   const items: ContextMenuItem<ScientMarkdownLinkContextMenuAction>[] = [];
@@ -69,8 +69,9 @@ export async function showScientMarkdownLinkContextMenu(
     items: readonly ContextMenuItem<ScientMarkdownLinkContextMenuAction>[],
     position: { readonly x: number; readonly y: number },
   ) => Promise<ScientMarkdownLinkContextMenuAction | null>,
+  resolve: MessageResolver,
 ): Promise<ScientMarkdownLinkContextMenuAction | null> {
-  const items = scientMarkdownLinkContextMenuItems(request);
+  const items = scientMarkdownLinkContextMenuItems(request, resolve);
   if (items.length === 0) return null;
   return showContextMenu(items, request.position);
 }

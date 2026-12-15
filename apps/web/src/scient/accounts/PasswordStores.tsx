@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { CliPasswordStoreRow } from "./CliPasswordStores";
 import { type RefObject, useState } from "react";
 import { ACCOUNTS_PROTOCOL_6, type AccountsSnapshot, type EnvironmentId } from "@t3tools/contracts";
@@ -26,7 +26,6 @@ import { ControlsMenu } from "./AccountControls";
 import { MenuItem } from "~/components/ui/menu";
 import { StoreTitle } from "./StoreTitle";
 import { AccountField } from "./AccountDialog";
-import { m } from "~/i18n/messages";
 
 export function OnePasswordDialog({
   environmentId,
@@ -255,6 +254,7 @@ export function PasswordFileInput({
   canWrite: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
+  const m = useMessages();
   const [busy, setBusy] = useState(false);
   const importPasswords = useAccountCommand(accountsState.importPasswords, environmentId);
   const readFiles = async (files: ReadonlyArray<File>) => {

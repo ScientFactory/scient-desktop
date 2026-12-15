@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { EditorState, NodeSelection, type Selection, type Transaction } from "prosemirror-state";
 import { DecorationSet, type EditorView, type NodeView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -101,6 +102,7 @@ describe("persistent nested code editor", () => {
       node,
       view,
       () => 0,
+      () => mSource,
       input.resolveTheme,
       input.registerExternalPresentation,
       undefined,

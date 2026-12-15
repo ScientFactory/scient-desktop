@@ -214,7 +214,9 @@ import Migration0149 from "./Migrations/149_IssueThreadIndex.ts";
 import Migration0150 from "./Migrations/150_ScheduledTaskSendMode.ts";
 import Migration0151 from "./Migrations/151_SubagentResultTransferIndex.ts";
 import Migration0152 from "./Migrations/152_EffectOutboxPruneIndex.ts";
-import Migration0153 from "./Migrations/153_PackedHistory.ts";
+// T3's migration 147 is renumbered to 153 because Scient already recorded 147-152.
+import Migration0153 from "./Migrations/153_WorkflowStepThreadIndex.ts";
+import Migration0154 from "./Migrations/154_PackedHistory.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { scientMigrationLedgerProblem } from "./scientMigrationLedger.ts";
@@ -415,7 +417,9 @@ export const migrationEntries = [
   [150, "ScheduledTaskSendMode", Migration0150],
   [151, "SubagentResultTransferIndex", Migration0151],
   [152, "EffectOutboxPruneIndex", Migration0152],
-  [153, "PackedHistory", Migration0153],
+  // T3's migration 147 follows Scient's immutable migration sequence.
+  [153, "WorkflowStepThreadIndex", Migration0153],
+  [154, "PackedHistory", Migration0154],
   // SCIENT-FORK:END
 ] as const;
 

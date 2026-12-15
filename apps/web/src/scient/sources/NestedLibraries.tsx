@@ -4,7 +4,7 @@ import type {
   EnvironmentId,
   ScientSourcesOverviewResult,
 } from "@t3tools/contracts";
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { ChevronDown, ChevronRight, Folder, Pin, Plus, Pencil } from "lucide-react";
 import { projectEnvironment } from "../../state/projects";
 import { newProjectId } from "../../lib/utils";
@@ -16,6 +16,7 @@ import { Input } from "../../components/ui/input";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Popover, PopoverTrigger, PopoverPopup } from "../../components/ui/popover";
 import { toastManager } from "../../components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { organizeScientSources } from "./client";
 import { sourcesErrorMessage } from "./errorMessage";
 import { SourceRow, type SourceRowContext } from "./SourceRow";
@@ -54,6 +55,7 @@ export async function filePapers(
   ids: readonly string[],
   refresh: () => Promise<unknown>,
   messages: { added: string; undo: string; failed: string; unchanged: string },
+  m: MessageResolver,
 ) {
   const undo: {
     root: string;
@@ -115,7 +117,7 @@ export async function filePapers(
               toastManager.add({
                 type: "error",
                 title: messages.failed,
-                description: sourcesErrorMessage(error),
+                description: sourcesErrorMessage(error, m),
               });
             } finally {
               await refresh();
@@ -249,6 +251,7 @@ export function LibraryNavigator({
   create?: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const [confirm, setConfirm] = useState<"promote" | "move" | null>(null);
   const projects = useProjects().filter(
@@ -286,7 +289,7 @@ export function LibraryNavigator({
       toastManager.add({
         type: "error",
         title: gt`Could not update libraries`,
-        description: sourcesErrorMessage(error),
+        description: sourcesErrorMessage(error, m),
       });
     }
     setBusy(false);
@@ -310,12 +313,19 @@ export function LibraryNavigator({
     });
   const file = (roots: readonly string[]) =>
     run(() =>
-      filePapers(c.environmentId, roots, c.selection, c.refresh, {
-        added: gt`Added to libraries`,
-        undo: gt`Undo`,
-        failed: gt`Check library memberships`,
-        unchanged: gt`Changed papers were kept.`,
-      }),
+      filePapers(
+        c.environmentId,
+        roots,
+        c.selection,
+        c.refresh,
+        {
+          added: gt`Added to libraries`,
+          undo: gt`Undo`,
+          failed: gt`Check library memberships`,
+          unchanged: gt`Changed papers were kept.`,
+        },
+        m,
+      ),
     );
   const destination = c.nodes.find((n) => destinations.has(n.root));
   const move = () =>

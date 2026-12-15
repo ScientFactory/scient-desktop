@@ -8,7 +8,7 @@ import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSummaries } from "../../state/presentation";
@@ -30,7 +30,7 @@ const dismissalKey = (environmentId: EnvironmentId) =>
 
 const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function startDatabaseStorageReminders(router: AnyRouter): () => void {
+export function startDatabaseStorageReminders(router: AnyRouter, m: MessageResolver): () => void {
   const shown = new Set<EnvironmentId>();
   return appAtomRegistry.subscribe(
     reclaimableEnvironmentsAtom,

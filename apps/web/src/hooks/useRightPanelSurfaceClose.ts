@@ -10,7 +10,8 @@ import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
-import { m } from "../i18n/messages";
+import { useMessages } from "gt-react";
+
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
@@ -50,6 +51,7 @@ export function useRightPanelSurfaceClose(input: {
   readonly prepareClose?: (surfaces: readonly RightPanelSurface[]) => Promise<boolean>;
   // SCIENT-FORK:END
 }) {
+  const m = useMessages();
   const { threadRef, terminalLabelsById, prepareClose } = input;
   const view = useOwnerWindow();
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
@@ -121,7 +123,11 @@ export function useRightPanelSurfaceClose(input: {
     toClose: readonly RightPanelSurface[],
     closeSurfaces: () => void,
   ) => {
-    const message = agentControlledBrowserCloseConfirmation(toClose, previewState.desktopByTabId);
+    const message = agentControlledBrowserCloseConfirmation(
+      toClose,
+      previewState.desktopByTabId,
+      m,
+    );
     if (!message) {
       closeSurfaces();
       return;

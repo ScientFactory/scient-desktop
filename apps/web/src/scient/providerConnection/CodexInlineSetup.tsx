@@ -49,7 +49,7 @@ import {
 import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import { browserSignInWaitingView, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type PendingAction =
   | "install"
@@ -65,7 +65,7 @@ type PendingAction =
 
 function runtimeStage(
   operation: ProviderRuntimeOperation | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (operation?.status) {
     case "preparing":
@@ -425,7 +425,7 @@ export function CodexInlineSetup(props: {
 
   if (isAuthenticated) {
     if (updateOffer) {
-      const issue = providerUpdateIssue(props.provider, updateOffer, localError);
+      const issue = providerUpdateIssue(props.provider, updateOffer, localError, messages);
       return (
         <AssistedSetupFrame>
           <AssistedSetupUpdateStatus

@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, part, plural, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { referenceFileNotes } from "./referenceFileSummary";
 
@@ -448,10 +448,7 @@ const REVIEW_NOTES = {
 } as const satisfies Record<Place, Copy>;
 
 /** What a finished import did, counted from its items, with the reference file's exceptions. */
-export function describeImport(
-  input: ImportReceiptInput,
-  resolve: MessageResolver = m,
-): ImportReceipt {
+export function describeImport(input: ImportReceiptInput, resolve: MessageResolver): ImportReceipt {
   const { operation, outcome, referenceFile } = input;
   const target: ImportTarget = !operation
     ? input.target

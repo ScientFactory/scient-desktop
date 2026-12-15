@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { act } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -28,6 +29,7 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 async function mount(_fixture: _Fixture, text: string) {
   const onUserSourceChange = vi.fn();
   const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
     source: text,
     revision: "fixture",
     mode: "write",

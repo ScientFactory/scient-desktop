@@ -1,7 +1,5 @@
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
-
 import { createIndexedDbConnection } from "../../storage/indexedDbConnection";
 import type { PdfOcrPageText } from "./pdfOcrText";
 
@@ -73,10 +71,7 @@ export function createIndexedDbPdfOcrCache(recognizer: string): PdfOcrCache {
   const database = createIndexedDbConnection({
     name: "scient-pdf-ocr",
     version: 1,
-    // Read when the connection is blocked, so it is in the language of that moment.
-    get blockedMessage() {
-      return m(msg("Recognized text storage is blocked."));
-    },
+    blockedMessage: msg("Recognized text storage is blocked."),
     upgrade: (db) => {
       for (const name of [PAGES, ALIASES]) {
         if (!db.objectStoreNames.contains(name)) {

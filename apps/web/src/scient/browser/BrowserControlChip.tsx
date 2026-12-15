@@ -5,7 +5,7 @@ import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 
@@ -20,7 +20,7 @@ export type BrowserControlChipState = {
 export function browserControlChipState(
   control: PreviewStreamControl | null,
   agentAround: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): BrowserControlChipState {
   if (!control) return null;
   if (!control.canOperate) return { label: resolve(msg("View only")), action: null };

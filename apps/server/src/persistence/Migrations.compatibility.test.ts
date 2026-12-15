@@ -128,7 +128,8 @@ for (const previousId of [49, 50, 71] as const) {
               [150, "ScheduledTaskSendMode"],
               [151, "SubagentResultTransferIndex"],
               [152, "EffectOutboxPruneIndex"],
-              [153, "PackedHistory"],
+              [153, "WorkflowStepThreadIndex"],
+              [154, "PackedHistory"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,

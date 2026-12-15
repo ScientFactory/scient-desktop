@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg } from "gt-react";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -55,6 +54,7 @@ interface TimelineRewindInput {
  * the composer).
  */
 export function useTimelineRewind(input: TimelineRewindInput) {
+  const m = useMessages();
   const {
     environmentId,
     routeThreadRef,

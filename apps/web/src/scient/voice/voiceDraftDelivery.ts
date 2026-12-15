@@ -9,10 +9,10 @@ import {
   useComposerDraftStore,
   type ComposerThreadTarget,
 } from "../../composerDraftStore.ts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast.tsx";
-import { m } from "../../i18n/messages.ts";
+import type { MessageResolver } from "../../i18n/messages.ts";
 import { buildVoiceDraftReplacement } from "./voiceComposerInsert.ts";
 
 export interface VoiceDraftOrigin {
@@ -91,6 +91,10 @@ export interface VoiceDraftDeliveryDependencies {
 }
 
 function showVoiceDraftNotice(notice: VoiceDraftNotice): void {
+  void getMessages().then((m) => addVoiceDraftToast(notice, m));
+}
+
+function addVoiceDraftToast(notice: VoiceDraftNotice, m: MessageResolver): void {
   if (notice.kind === "unavailable") {
     toastManager.add(
       stackedThreadToast({

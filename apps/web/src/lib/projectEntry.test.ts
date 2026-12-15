@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { mSource } from "gt-react";
 
 import {
   getAvailableNewFolderName,
@@ -33,6 +34,7 @@ describe("project entry helpers", () => {
           ],
         },
         () => "/Users/me/Study",
+        mSource,
       ),
     ).toEqual({ path: "/Users/me/Study" });
 
@@ -49,6 +51,7 @@ describe("project entry helpers", () => {
           ],
         },
         () => "/Users/me/note.txt",
+        mSource,
       ),
     ).toEqual({ error: "Drop a folder, not a file." });
   });

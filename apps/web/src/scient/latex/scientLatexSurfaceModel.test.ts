@@ -11,6 +11,7 @@ import type {
   ScientLatexDiagnostic,
   ScientLatexToolchainStatus,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -23,12 +24,15 @@ import {
   latexCompiledFromPath,
   latexDiagnosticPath,
   latexSnapshotsEqual,
-  latexStatusStripModel,
+  latexStatusStripModel as statusStripModel,
   normalizeLatexPreviewMode,
   normalizeLatexSplitFraction,
   toolchainsEqual,
   type LatexBuildStatus,
 } from "./scientLatexSurfaceModel";
+
+const latexStatusStripModel = (status: LatexBuildStatus, workspaceRoot: string | null = null) =>
+  statusStripModel(status, workspaceRoot, mSource);
 
 function diagnostic(overrides: Partial<ScientLatexDiagnostic> = {}): ScientLatexDiagnostic {
   return {

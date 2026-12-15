@@ -12,7 +12,7 @@ import {
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface ExternalSkillItem {
   readonly skill: ServerProviderSkill;
@@ -51,7 +51,7 @@ function compactExternalSkillDescription(description: string | undefined): strin
 
 export const externalSkillSourceLabel = (
   source: ProviderSkillSourceKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string => {
   switch (source) {
     case "app":
@@ -71,7 +71,7 @@ export const externalSkillSourceLabel = (
 export function externalSkillStatus(
   skill: Pick<ServerProviderSkill, "canSetEnabled" | "enabled" | "enabledReadOnlyReason">,
   source: ProviderSkillSourceKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return [
     externalSkillSourceLabel(source, resolve),

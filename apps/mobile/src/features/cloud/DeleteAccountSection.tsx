@@ -8,13 +8,12 @@ import {
 import type { RelayAppleSignInRevocationRequest } from "@t3tools/contracts/relay";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Application from "expo-application";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { deleteManagedRelayAccountCommand } from "./managedRelayState";
@@ -61,6 +60,7 @@ async function requestAppleSignInRevocation(): Promise<
 
 export function DeleteAccountSection(props: { readonly accountId: string | null }) {
   const gt = useGT();
+  const m = useMessages();
   const clerk = useClerk();
   const { user } = useUser();
   const usesAppleSignIn =

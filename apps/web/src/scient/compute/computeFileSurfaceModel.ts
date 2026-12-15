@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import type { ComputeContextLifecycle } from "./computeContextStore";
 import { computeScientPart } from "./computeInstallationSettingsModel";
@@ -33,8 +33,8 @@ function computeRuntimeSourceLabel(
 
 export function computeRuntimeDisplayLabel(
   profile: ComputeRuntimeProfile,
-  languageName = "Python",
-  resolve: MessageResolver = m,
+  languageName: string,
+  resolve: MessageResolver,
 ): string {
   return `${computeRuntimeVersionLabel(languageName, profile.languageVersion)} · ${computeRuntimeSourceLabel(profile.source, resolve)}`;
 }
@@ -47,7 +47,7 @@ export function computeRuntimeChoiceLabel(
     readonly profile: ComputeRuntimeProfile;
   },
   runtimes: ReadonlyArray<{ readonly languageId: string }>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const version = runtime.profile.languageVersion.trim();
   // SQL's version is DuckDB's, and a kernel may not report one.
@@ -248,7 +248,7 @@ export type ComputeRuntimeToolbarState =
 
 export function computeRuntimeSetupActionLabel(
   languageName: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return resolve(msg`Set up ${{ language: languageName }}`);
 }
@@ -329,7 +329,7 @@ export function resolveComputeRuntimeToolbarState(
     readonly startingRetryAvailable?: boolean;
     readonly contextLifecycle?: ComputeContextLifecycle;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ComputeRuntimeToolbarState {
   const languageId = input.languageId ?? "python";
   const languageName = input.languageName ?? "Python";

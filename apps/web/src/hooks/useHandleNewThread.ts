@@ -63,8 +63,7 @@ import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { msg, plural, part } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg, plural, part } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 // SCIENT-FORK:START
 import { readCarriedModelSelection } from "../scient/newThread/carriedModelSelection";
@@ -236,13 +235,15 @@ export function createNewThreadHandler(router: AnyRouter) {
         const remainingCount =
           (remainingDraft?.files.length ?? 0) + (remainingDraft?.images.length ?? 0);
         if (remainingCount > 0) {
-          toastManager.add({
-            type: "warning",
-            title: m(
-              msg`${plural({ count: remainingCount }, { one: part`${{ count: remainingCount }} attachment stayed in the original draft`, other: part`${{ count: remainingCount }} attachments stayed in the original draft` })}`,
-            ),
-            description: m(msg("Return to the original draft or attach the files again.")),
-          });
+          void getMessages().then((m) =>
+            toastManager.add({
+              type: "warning",
+              title: m(
+                msg`${plural({ count: remainingCount }, { one: part`${{ count: remainingCount }} attachment stayed in the original draft`, other: part`${{ count: remainingCount }} attachments stayed in the original draft` })}`,
+              ),
+              description: m(msg("Return to the original draft or attach the files again.")),
+            }),
+          );
         }
       }
     };

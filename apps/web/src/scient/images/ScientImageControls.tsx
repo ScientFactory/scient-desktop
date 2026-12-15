@@ -1,4 +1,4 @@
-import { msg, T, useGT, select } from "gt-react";
+import { msg, T, useGT, useMessages, select } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
@@ -12,7 +12,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { VisualCardToolbar } from "../presentation/VisualCardToolbar";
 import { ScientImageActionMenu, type ScientImageAction } from "./ScientImageActionMenu";
@@ -71,6 +70,7 @@ export function ScientImageControls({ ref, ...props }: ScientImageControlsProps)
 
 function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProps) {
   const gt = useGT();
+  const messages = useMessages();
   const [background, setBackground] = useState<ScientImageBackground>("automatic");
   const [expanded, setExpanded] = useState(false);
   const [activeAction, setActiveAction] = useState<string | null>(null);
@@ -92,7 +92,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
     if (!resolveViewerSource) {
       setViewer({
         url: props.imageURL,
-        error: props.imageURL ? null : m(msg("Image unavailable")),
+        error: props.imageURL ? null : messages(msg("Image unavailable")),
         request,
       });
       return;
@@ -109,7 +109,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
           if (!mounted.current || request !== viewerRequest.current) return;
           setViewer({
             url: null,
-            error: cause instanceof Error ? cause.message : m(msg("Image unavailable")),
+            error: cause instanceof Error ? cause.message : messages(msg("Image unavailable")),
             request,
           });
         },
@@ -191,11 +191,14 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
     void Promise.resolve(result)
       .then(
         () => {
-          if (mounted.current && /copy/.test(action.id)) setMessage(m(msg("Copied")));
+          if (mounted.current && /copy/.test(action.id)) setMessage(messages(msg("Copied")));
         },
         (cause: unknown) => {
-          if (mounted.current)
-            setMessage(cause instanceof Error ? cause.message : m(msg("The image action failed.")));
+          if (mounted.current) {
+            setMessage(
+              cause instanceof Error ? cause.message : messages(msg("The image action failed.")),
+            );
+          }
         },
       )
       .finally(() => {
@@ -242,7 +245,9 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
           (cause: unknown) => {
             if (mounted.current)
               setMessage(
-                cause instanceof Error ? cause.message : m(msg("Could not open image actions.")),
+                cause instanceof Error
+                  ? cause.message
+                  : messages(msg("Could not open image actions.")),
               );
           },
         )
@@ -259,7 +264,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
       anchor.removeEventListener("contextmenu", open);
       anchor.removeEventListener("keydown", onKeyDown);
     };
-  }, [actions, props.anchor, props.showContextMenu, run]);
+  }, [actions, messages, props.anchor, props.showContextMenu, run]);
 
   const menu = <ScientImageActionMenu actions={actions} busy={activeAction !== null} run={run} />;
 
@@ -352,7 +357,11 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
               onLoadError={() => {
                 setViewer((current) =>
                   current?.request === viewer.request
-                    ? { ...current, url: null, error: m(msg("Unable to display this image")) }
+                    ? {
+                        ...current,
+                        url: null,
+                        error: messages(msg("Unable to display this image")),
+                      }
                     : current,
                 );
                 props.onLoadError?.();

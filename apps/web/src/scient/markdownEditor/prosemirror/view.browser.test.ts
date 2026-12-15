@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { act } from "../../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -15,6 +16,7 @@ describe("ScientMarkdownEditorView", () => {
     const onWritebackRefusal = vi.fn();
     const source = "# Result [@smith]\n\nTail\n";
     const first = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "r0",
       ariaLabel: "Document",
@@ -41,6 +43,7 @@ describe("ScientMarkdownEditorView", () => {
     const retainedState = first.session.state;
     first.destroy();
     const second = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source,
       revision: "r0",
       ariaLabel: "Document",
@@ -72,6 +75,7 @@ describe("ScientMarkdownEditorView", () => {
   function mountEditor(_fixture: _Fixture) {
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "# Heading\n\n- one\n  - nested\n",
       revision: "sha256:before",
       ariaLabel: "Markdown document",
@@ -92,6 +96,7 @@ describe("ScientMarkdownEditorView", () => {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 8)));
     expect(controller.setLink("Other notes.md")).toBe(true);
     const reopened = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: controller.session.session.draftSource,
       revision: "r1",
       ariaLabel: "Reopened",
@@ -114,6 +119,7 @@ describe("ScientMarkdownEditorView", () => {
     const onUserSourceChange = vi.fn();
     const onImageUploadFailure = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "Before image.\n",
       revision: "sha256:before",
       mode: "write",
@@ -153,6 +159,7 @@ describe("ScientMarkdownEditorView", () => {
     });
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "Original document.\n",
       revision: "r0",
       mode: "write",
@@ -182,6 +189,7 @@ describe("ScientMarkdownEditorView", () => {
 
     const onUserSourceChange = vi.fn();
     const controller = new ScientMarkdownEditorView({
+      messages: () => mSource,
       source: "# One\n\n__two__\n\n-   three\n",
       revision: "sha256:before",
       mode: "write",

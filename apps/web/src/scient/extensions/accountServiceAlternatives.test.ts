@@ -1,13 +1,19 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 
 import {
   ACCOUNT_SERVICES,
   TELEGRAM_BOT_SERVER,
   accountServiceAlternatives,
-  accountServiceRoutes,
+  accountServiceRoutes as routesWith,
   isAccountServiceStoreEntry,
 } from "./accountServices";
+
+const accountServiceRoutes = (
+  service: Parameters<typeof routesWith>[0],
+  providers: Parameters<typeof routesWith>[1],
+) => routesWith(service, providers, () => true, mSource);
 
 const service = (id: string) => ACCOUNT_SERVICES.find((candidate) => candidate.id === id)!;
 const telegram = service("telegram");

@@ -126,10 +126,14 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 });
 
 export function WorkingTimer({ createdAt }: { createdAt: string }) {
+  const m = useMessages();
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
-      ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
+      ref={tickTextContent(
+        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, m),
+        true,
+      )}
       className="tabular-nums"
     />
   );
@@ -820,7 +824,7 @@ export function LiveWorkEntryTimelineRow({
               <LiveStepElapsed
                 startedAt={row.entry.createdAt}
                 formatElapsed={(startedAt) =>
-                  formatWorkingTimerNow(startedAt, ctx.activeThreadEnvironmentId)
+                  formatWorkingTimerNow(startedAt, ctx.activeThreadEnvironmentId, m)
                 }
               />
             </span>
@@ -833,7 +837,7 @@ export function LiveWorkEntryTimelineRow({
             // SCIENT-FORK:END
           )
         }
-        iconName={workEntryIconName(row.entry)}
+        iconName={workEntryIconName(row.entry, m)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}

@@ -33,7 +33,7 @@ import {
 import { hasCloudAccount, useCloudAccount } from "./useCloudAccount";
 import { useCloudStatus } from "./useCloudStatus";
 import { useCloudList } from "./useCloudList";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** Settings → Sharing & access: the computer's cloud copy and the person's shared links. */
 export function CloudSettingsSections({ environmentId }: { environmentId: EnvironmentId | null }) {
@@ -76,7 +76,7 @@ function formatWhen(iso: string): string {
     : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-function statusLine(status: ScientCloudStatus, resolve: MessageResolver = m): string {
+function statusLine(status: ScientCloudStatus, resolve: MessageResolver): string {
   if (!status.enabled) return resolve(msg({ context: "sync is turned off" })`Off`);
   if (status.paused !== null) return status.paused.message;
   switch (status.state) {
@@ -121,7 +121,9 @@ function CloudCopySection({
     try {
       replace(await run());
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : m(msg("That didn't work. Try again.")));
+      setProblem(
+        error instanceof Error ? error.message : messages(msg("That didn't work. Try again.")),
+      );
     }
     setBusy(null);
   };

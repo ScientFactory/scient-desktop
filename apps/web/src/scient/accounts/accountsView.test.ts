@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   BROWSER_PROFILE_NAME_MAX_LENGTH,
@@ -426,9 +427,11 @@ describe("a profile merged into Main", () => {
       accounts: [website("research")],
     };
     const now = Date.parse(at);
-    expect(foldedNotice(snapshot, now)?.text).toBe("Merged into Main: Personal, Research.");
-    expect(foldedNotice(snapshot, now + 8 * 24 * 60 * 60 * 1000)).toBeUndefined();
-    expect(foldedNotice({ profiles: [] }, now)).toBeUndefined();
+    expect(foldedNotice(snapshot, now, mSource)?.text).toBe(
+      "Merged into Main: Personal, Research.",
+    );
+    expect(foldedNotice(snapshot, now + 8 * 24 * 60 * 60 * 1000, mSource)).toBeUndefined();
+    expect(foldedNotice({ profiles: [] }, now, mSource)).toBeUndefined();
     // Still in this client's list while the merge finishes: hidden all the same.
     const listed = mergeProfiles(
       [{ id: "personal", name: "Personal", kind: "persistent" }],
@@ -798,7 +801,7 @@ describe("account status", () => {
       AccountsSnapshot["handoffs"]
     >[number];
     const label = (snapshot: Parameters<typeof signInInterrupted>[1]) =>
-      accountStatusLabel(row, relative, undefined, signInInterrupted(row, snapshot));
+      accountStatusLabel(row, relative, mSource, signInInterrupted(row, snapshot));
     expect(label({ handoffs: [handoff] })).toBe("Needs you");
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
@@ -812,19 +815,19 @@ describe("account status", () => {
       },
     } as unknown as Pick<AccountSummary, "details">;
     expect(
-      accountStatusLabel({ ...university, signIn: { state: "signed-in", at } }, relative),
+      accountStatusLabel({ ...university, signIn: { state: "signed-in", at } }, relative, mSource),
     ).toBe("Signed in");
     const ended = { ...university, signIn: { state: "signed-out" as const, at } };
-    expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
-    expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");
+    expect(accountStatusLabel(ended, relative, mSource)).toBe("Sign in needed");
+    expect(accountStatusLabel(ended, relative, mSource, false, true)).toBe("Ready · Signed out");
     const unknown = { ...university, signIn: { state: "unknown" as const, at } };
-    expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
+    expect(accountStatusLabel(unknown, relative, mSource, false, true)).toBe(
       "Ready · Couldn't check",
     );
     // A failure holds it a while; once Scient can sign in again, the failure is the detail.
     const failed = { ...university, signIn: { state: "failed" as const, at } };
-    expect(accountStatusLabel(failed, relative)).toBe("Sign-in failed · 2h ago");
-    expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
+    expect(accountStatusLabel(failed, relative, mSource)).toBe("Sign-in failed · 2h ago");
+    expect(accountStatusLabel(failed, relative, mSource, false, true)).toBe(
       "Ready · Sign-in failed · 2h ago",
     );
   });
@@ -842,7 +845,7 @@ describe("why Scient won't sign a row in by itself", () => {
       ...patch,
     }) as never as AccountSummary;
   const reason = (account: AccountSummary, renewAutomatically?: boolean) =>
-    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs);
+    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs, mSource);
 
   it("names the hold beside Sign in, and nothing Scient will sign in itself", () => {
     expect(reason(login())).toBeUndefined();
@@ -875,7 +878,7 @@ describe("why Scient won't sign a row in by itself", () => {
         account,
         { accounts: [account], signInHours: [{ accountId: account.accountId, block, until }] },
         nowMs,
-        undefined,
+        mSource,
         (iso) => `clock(${iso})`,
       );
     expect(hour("site-failed", "2026-12-08T12:20:00.000Z")).toBe(
@@ -965,10 +968,13 @@ describe("API keys", () => {
       { file: "/p/.env", name: "OPENAI_API_KEY", kept: true },
     ],
     driverName: () => "Codex",
+    resolve: mSource,
   });
 
   it("shows each key once, with what uses it, and where a key not kept here lives", () => {
-    expect(rows.map((row) => [row.name, row.uses.map((use) => use.label), onlyIn(row)])).toEqual([
+    expect(
+      rows.map((row) => [row.name, row.uses.map((use) => use.label), onlyIn(row, mSource)]),
+    ).toEqual([
       // Custom models keep their keys in Accounts' sealed store: kept, even without an account.
       ["Groq", ["Custom models"], undefined],
       ["Local", ["Custom models"], undefined],
@@ -1233,7 +1239,7 @@ describe("an account's Activity with agents' changes", () => {
       "2026-11-26T10:00:00.000Z",
       "2026-11-26T09:00:00.000Z",
     ]);
-    expect(activityItemLine(items[0]!, "Lab chat")).toBe("Removed by an agent · Lab chat");
+    expect(activityItemLine(items[0]!, "Lab chat", mSource)).toBe("Removed by an agent · Lab chat");
   });
 
   it("names the page a failed sign-in ended on and what it said", () => {
@@ -1248,10 +1254,10 @@ describe("an account's Activity with agents' changes", () => {
       detail: "https://idp.example.edu",
       lastPage: { refused: false, said: "Your session expired." },
     } as const;
-    expect(activityItemLine(failed, undefined)).toBe(
+    expect(activityItemLine(failed, undefined, mSource)).toBe(
       "Password rejected · idp.example.edu · “Your session expired.”",
     );
-    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat")).toBe(
+    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat", mSource)).toBe(
       "Password rejected · idp.example.edu · Lab chat",
     );
   });

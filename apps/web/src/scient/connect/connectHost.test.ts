@@ -1,7 +1,11 @@
 import type { ScientConnectHostStatus } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { describeScientConnectHostWhileSignedOut } from "./connectHost";
+import { describeScientConnectHostWhileSignedOut as describeWhileSignedOut } from "./connectHost";
+
+const describeScientConnectHostWhileSignedOut = (status: ScientConnectHostStatus) =>
+  describeWhileSignedOut(status, mSource);
 
 const status = (overrides: Partial<ScientConnectHostStatus>): ScientConnectHostStatus => ({
   managed: true,

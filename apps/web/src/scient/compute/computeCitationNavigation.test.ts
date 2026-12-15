@@ -5,6 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { mSource } from "gt-react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const panel = vi.hoisted(() => ({
@@ -58,7 +59,7 @@ const quote = (place: ComputeCitation["place"], cwd = "/project"): ComputeCitati
 const run = (path: string | null) =>
   quote({ _tag: "run", sessionId: "session", executionId: "run", path });
 const open = (citation: ComputeCitation, cwd = "/project") =>
-  openComputeCitation(citation, cwd, (_surface, act) => act());
+  openComputeCitation(citation, cwd, (_surface, act) => act(), mSource);
 const consoleTab = {
   id: "console-tab",
   kind: "scient",
@@ -127,7 +128,7 @@ describe("openComputeCitation", () => {
 
   it("waits for a pending save before moving away", () => {
     const pending: Array<() => void> = [];
-    openComputeCitation(run(null), "/project", (_surface, act) => pending.push(act));
+    openComputeCitation(run(null), "/project", (_surface, act) => pending.push(act), mSource);
     expect(panel.openScient).not.toHaveBeenCalled();
     expect(requestReveal).not.toHaveBeenCalled();
     pending[0]!();

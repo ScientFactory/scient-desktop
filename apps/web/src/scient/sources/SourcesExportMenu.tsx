@@ -1,4 +1,4 @@
-import { T, useGT, select, part, plural } from "gt-react";
+import { T, useGT, useMessages, select, part, plural } from "gt-react";
 import type { EnvironmentId, ScientSourcesExportRequest } from "@t3tools/contracts";
 import { Upload } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -52,6 +52,7 @@ export function useSourcesExport(props: {
   readonly scope: SourcesExportScope | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [includeNotes, setIncludeNotes] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -95,7 +96,7 @@ export function useSourcesExport(props: {
           toastManager.add({
             type: "error",
             title: gt`Export failed`,
-            description: sourcesErrorMessage(cause),
+            description: sourcesErrorMessage(cause, m),
           });
         }
       },

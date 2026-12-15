@@ -11,7 +11,7 @@ import { clampScientSplitFraction } from "~/scient/layout/scientSplitFraction";
 
 import { isActiveLatexInstall } from "./latexToolchainSetupModel";
 import { msg, plural, part, type Msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Scient-owned browser storage keeps the `scient.` prefix and a camelCase
@@ -407,8 +407,8 @@ function buildLabel(state: ScientLatexBuildState, resolve: MessageResolver): str
 
 export function latexStatusStripModel(
   status: LatexBuildStatus,
-  workspaceRoot: string | null = null,
-  resolve: MessageResolver = m,
+  workspaceRoot: string | null,
+  resolve: MessageResolver,
 ): LatexStatusStripModel {
   const snapshot = status.snapshot;
   const state = snapshot?.state ?? "idle";

@@ -7,6 +7,7 @@ import type {
   ScientSourceDetailResult,
   ThreadId,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -382,12 +383,19 @@ it("reports partial filing once and only undoes new pins", async () => {
     .mockRejectedValueOnce(new Error("Missing library"))
     .mockResolvedValueOnce({ pinChanges: [] });
   const refresh = vi.fn(async () => {});
-  await filePapers("environment-1" as EnvironmentId, ["/a", "/b"], ["paper"], refresh, {
-    added: "Added",
-    failed: "Check memberships",
-    undo: "Undo",
-    unchanged: "Kept",
-  });
+  await filePapers(
+    "environment-1" as EnvironmentId,
+    ["/a", "/b"],
+    ["paper"],
+    refresh,
+    {
+      added: "Added",
+      failed: "Check memberships",
+      undo: "Undo",
+      unchanged: "Kept",
+    },
+    mSource,
+  );
   expect(mocks.toast).toHaveBeenCalledTimes(1);
   const toast = mocks.toast.mock.calls[0]![0];
   expect(toast).toMatchObject({ type: "error", title: "Check memberships" });

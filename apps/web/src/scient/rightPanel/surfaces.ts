@@ -9,7 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import {
   MAX_COMPUTE_CONTEXT_ID_LENGTH,
@@ -400,7 +400,7 @@ export function normalizeScientRightPanelSurface(value: unknown): ScientRightPan
 
 export function scientRightPanelSurfaceTitle(
   surface: ScientRightPanelSurface,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   switch (surface.module) {
     case "podcast":

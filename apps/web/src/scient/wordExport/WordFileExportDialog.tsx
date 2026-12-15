@@ -1,10 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -24,7 +24,7 @@ import { PandocInstallStatus } from "./PandocInstallControl";
 import { usePandocTool } from "./usePandocTool";
 import { WORD_CITATION_STYLE_STORAGE_KEY, normalizeWordCitationStyle } from "./wordCitationStyle";
 
-function errorMessage(cause: unknown): string {
+function errorMessage(cause: unknown, m: MessageResolver): string {
   return cause instanceof Error && cause.message.length > 0
     ? cause.message
     : m(msg("The file could not be exported to Word."));
@@ -46,6 +46,7 @@ export function WordFileExportDialog(props: {
 }) {
   const { environmentId, cwd, relativePath, rootRelativePath, savedRevision, onClose } = props;
   const gt = useGT();
+  const messages = useMessages();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const startedRef = useRef(false);
@@ -93,7 +94,7 @@ export function WordFileExportDialog(props: {
           const saved = await saveConversationExport(environmentId, result.file);
           if (saved._tag === "cancelled") break completeOperation;
           if (saved._tag === "failed") {
-            setError(saveFailureMessage(saved));
+            setError(saveFailureMessage(saved, messages));
             break completeOperation;
           }
           toastManager.add({
@@ -110,7 +111,7 @@ export function WordFileExportDialog(props: {
           }
           onClose();
         } catch (cause) {
-          setError(errorMessage(cause));
+          setError(errorMessage(cause, messages));
           // A Pandoc that no longer starts is reported as needing a reinstall.
           refreshTool();
         }

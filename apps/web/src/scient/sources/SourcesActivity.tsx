@@ -1,6 +1,6 @@
 import { msg, T, useGT, Var } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { ScientSourceImportOperation } from "@t3tools/contracts";
 import {
   Activity as ActivityIcon,
@@ -273,7 +273,7 @@ export function sourcesStateActivity(
     readonly overviewError: string | null;
     readonly onRetryOverview: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ReadonlyArray<SourcesActivityItem> {
   const items: SourcesActivityItem[] = [];
   if (input.importPreparation) {

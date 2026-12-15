@@ -367,11 +367,6 @@
       "purpose": "Send a finished assistant answer to a WhatsApp chat Talk to Scient uses, after the user picks and sees the destination."
     },
     {
-      "path": "apps/server/testkit/WsRpcTestLayers.ts",
-      "anchor": "recordProviderNativeInventory",
-      "purpose": "Give T3's ws test harness a provider registry double with Scient's plugin inventory and action members."
-    },
-    {
       "path": "apps/server/src/cli/thread.ts",
       "anchor": "ThreadToolSessionConnector",
       "purpose": "T3's thread CLI MCP session hook; its name matches the connector signal but it carries no Scient connector."

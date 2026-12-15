@@ -759,6 +759,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`ebd704cacd718e79e4d211eab29fa52c63daa8ce` is recorded in
+[the 2026-12-15 ebd704cacd7 receipt](docs/internals/t3-upstream-sync-20261215-ebd704cacd7.md), Scient PR #1414.
+Literal merge `0d1c9ff27a9f0fc4da0ab71ac1a36548298aa2e2` retains the 59 official commits after
+`5fd5923c171` from owned base `b9155cfbca6a3f852a010cc75f8faacb82015840`.
+It takes T3's General Translation upgrade, which drops the synchronous message resolver, so
+Scient's own code resolves text through `useMessages()`, `getMessages()` or a caller's resolver.
+Scient's macOS service already runs a fixed program, so T3's launcher copy stays off.
+
+The previous committed alignment through
 `5fd5923c17174c512015a176ae418831e3bfdbc3` is recorded in
 [the 2026-12-15 5fd5923c171 receipt](docs/internals/t3-upstream-sync-20261215-5fd5923c171.md), Scient PR #1408.
 Literal merge `7a4a148326d9ac1b9137fc14ea21f579e223e7aa` retains the 200 official commits after
@@ -2942,9 +2951,11 @@ Scratch. Only Git's "no remote configured" refusal counts as no remote.
 
 A message sent into a thread whose worktree setup failed waits behind T3's `worktreeSetupPending`
 hold until someone retries setup, and T3's scheduled-task wait gave up only after a day. The
-marked wait in `ScheduledTaskService.recordRunFailure` calls
+marked wait in `ScheduledTaskService.recordRunOutcome` calls
 `scient/orchestration/WorktreeSetupHoldReport.ts`, which records that run as failed once it is
-stuck, including when the setup ahead of it fails later. `Orchestrator.ts` only re-exports the
+stuck, including when the setup ahead of it fails later. The scheduler keeps watching that
+message. Once it runs, the setup warning clears and the actual outcome counts. A completed
+one-time task is removed as usual. `Orchestrator.ts` only re-exports the
 predicate. Tested in `ThreadLaunchService.scient.test.ts` and `EmptyRepositoryWorkspace.test.ts`.
 T3 main has the same launch, save and wait code, so this is offered upstream; when T3 takes an
 equal change, use its version and delete the blocks, modules and tests.

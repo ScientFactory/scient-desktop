@@ -13,7 +13,7 @@ import { msg, T, useGT } from "gt-react";
 import { InfoIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 
 const isExtensionsError = Schema.is(ExtensionsError);
@@ -25,7 +25,10 @@ const isSettingsError = Schema.is(ServerSettingsError);
  * interruption. Only the server's typed, user-facing messages are shown;
  * transport and unexpected failures get a generic sentence.
  */
-export function commandFailureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
+export function commandFailureMessage(
+  result: AtomCommandResult<unknown, unknown>,
+  m: MessageResolver,
+): string | null {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
   if (isExtensionsError(error)) return error.message;

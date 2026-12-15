@@ -7,13 +7,16 @@ import { EnvironmentAuthorizationError, WhatsAppError } from "@t3tools/contracts
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const isWhatsAppError = Schema.is(WhatsAppError);
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 /** What a failed WhatsApp command tells the user, or null for success and interruption. */
-export function whatsAppFailureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
+export function whatsAppFailureMessage(
+  result: AtomCommandResult<unknown, unknown>,
+  m: MessageResolver,
+): string | null {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
   if (isWhatsAppError(error)) return error.message;

@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -17,7 +17,7 @@ export interface PromptLinkFormatOptions {
 }
 
 // SCIENT-FORK: the messages name Scient.
-function promptLinkErrorMessage(
+export function promptLinkErrorMessage(
   error: PromptLinkError,
   resolve: M,
   options?: PromptLinkFormatOptions,
@@ -50,7 +50,7 @@ function promptLinkErrorMessage(
 export function parseNewThreadLink(
   search: string,
   sourceControl: PromptLinkSourceControl,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, sourceControl, (error) =>
@@ -61,7 +61,7 @@ export function parseNewThreadLink(
 /** @public */
 export function parseThreadLinkPrompt(
   search: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: PromptLinkFormatOptions,
 ): PromptLinkResult<LinkedPrompt | null> {
   return parseThreadLinkPromptWith(search, (error) =>

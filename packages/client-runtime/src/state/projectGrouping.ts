@@ -10,7 +10,7 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** The English title the server gives a new scratch project; shown translated. */
@@ -474,7 +474,7 @@ function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
 /** A project's title for display: the scratch project's stored English title follows the interface language. */
 export function projectDisplayTitle(
   project: Pick<EnvironmentProject, "title" | "isScratch" | "hasCustomTitle">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return project.isScratch && project.hasCustomTitle !== true
     ? resolve(msg("No project"))
@@ -488,7 +488,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     readonly preferredEnvironmentId?: EnvironmentId | null;
     readonly groupScratchProjects?: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ProjectGroup<TProject>> {
   const resolvedPhysicalProjects = resolvePhysicalProjects(
     input.projects,

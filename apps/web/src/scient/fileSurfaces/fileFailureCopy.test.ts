@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fileReadFailureCopy, readFailureBlocksPreview } from "./fileFailureCopy";
@@ -11,6 +12,7 @@ describe("fileReadFailureCopy", () => {
         osErrorCode,
         hostOs,
         message: null,
+        resolve: mSource,
       }).description;
 
     // A plain permission problem is not a privacy setting, on any system.

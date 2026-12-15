@@ -1,4 +1,5 @@
 import type { ContextMenuItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 
 import type { SectionCreateAnchor } from "./NewSectionPopover";
 
@@ -16,6 +17,7 @@ export function useThreadSectionMenu(
     anchor: SectionCreateAnchor,
   ) => void,
 ) {
+  const m = useMessages();
   const { catalogFor } = useThreadSectionCatalogs();
 
   /** Null when any thread's server can't take sections. */
@@ -28,7 +30,7 @@ export function useThreadSectionMenu(
         readEnvironmentSupportsSections(thread.environmentId) &&
         catalogFor(thread.environmentId) !== null,
     )
-      ? sectionMenuItem(threads.length)
+      ? sectionMenuItem(threads.length, m)
       : null;
 
   /** True when the clicked id was the Section entry. */

@@ -8,7 +8,7 @@ import type { ThreadSection, ThreadSectionId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { manualOrderForPlacement } from "./automaticPlacement";
 
 /**
@@ -20,7 +20,7 @@ export const SidebarViewMode = Schema.Literals(["status", "sections"]);
 export type SidebarViewMode = typeof SidebarViewMode.Type;
 
 /** Names what a new section is for, so threads the user picked are never silently dropped. */
-export function newSectionTitle(threadCount: number, resolve: MessageResolver = m): string {
+export function newSectionTitle(threadCount: number, resolve: MessageResolver): string {
   if (threadCount === 1) return resolve(msg("New section for this thread"));
   return threadCount > 1
     ? resolve(msg`New section for ${{ count: threadCount }} threads`)

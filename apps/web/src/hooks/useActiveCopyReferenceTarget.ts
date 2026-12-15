@@ -8,14 +8,14 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { type M, mSource, useMessages } from "gt-react";
 import { useContext } from "react";
 
 // SCIENT-FORK:START — thread links go through Scient's own origin, never T3's hosted app.
 import { scientHostedThreadOrigin } from "@t3tools/shared/scientThreadLinks";
 // SCIENT-FORK:END
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   resolveActiveReferenceCopyTarget,
   type ActiveReferenceCopyTarget,
@@ -77,6 +77,7 @@ function readActiveCopyReferenceTarget(
     readonly registry?: AtomRegistry.AtomRegistry | undefined;
     readonly resolve?: MessageResolver | undefined;
   },
+  m: M = mSource,
 ): ActiveReferenceCopyTarget | null {
   const registry = options?.registry ?? appAtomRegistry;
   const resolve = options?.resolve ?? m;
@@ -180,7 +181,7 @@ export function useActiveCopyReferenceReader(
 ): () => ActiveReferenceCopyTarget | null {
   const registry = useContext(RegistryContext);
   const messages = useMessages();
-  return () => readActiveCopyReferenceTarget(input, { registry, resolve: messages });
+  return () => readActiveCopyReferenceTarget(input, { registry, resolve: messages }, messages);
 }
 
 /**

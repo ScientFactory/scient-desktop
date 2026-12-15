@@ -6,7 +6,7 @@ import type {
 
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { requestConversationExport } from "./ConversationExportDialog";
 import { copyConversationMarkdown } from "./exportActions";
 import { registeredConversationExportFormats } from "./formatRegistry";
@@ -20,7 +20,7 @@ export type ConversationExportMenuId =
 
 /** The thread menu's Export submenu: one entry per format, each opening its dialog. */
 export function conversationExportMenuItem(
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ContextMenuItem<ConversationExportMenuId> {
   return {
     id: "export-conversation",
@@ -33,24 +33,25 @@ export function conversationExportMenuItem(
   };
 }
 
-/**
- * The Copy submenu entry that copies the conversation as text-only Markdown. Its label is read
- * when the menu is built, so it is in the language of that moment.
- */
-export const COPY_CONVERSATION_MARKDOWN_MENU_ITEM: ContextMenuItem<ConversationExportMenuId> = {
-  id: "copy-conversation-markdown",
-  get label() {
-    return m(msg("Conversation as Markdown"));
-  },
-  icon: "file-text",
-};
+const COPY_CONVERSATION_MARKDOWN_MENU_ID = "copy-conversation-markdown";
+
+/** The Copy submenu entry that copies the conversation as text-only Markdown. */
+export function copyConversationMarkdownMenuItem(
+  resolve: MessageResolver,
+): ContextMenuItem<ConversationExportMenuId> {
+  return {
+    id: COPY_CONVERSATION_MARKDOWN_MENU_ID,
+    label: resolve(msg("Conversation as Markdown")),
+    icon: "file-text",
+  };
+}
 
 /** Handles the export and copy entries for a thread menu; false for any other action. */
 export function handleConversationExportMenuAction(
   action: string | null,
   threadRef: ScopedThreadRef,
 ): boolean {
-  if (action === COPY_CONVERSATION_MARKDOWN_MENU_ITEM.id) {
+  if (action === COPY_CONVERSATION_MARKDOWN_MENU_ID) {
     void copyConversationMarkdown(threadRef);
     return true;
   }

@@ -1,6 +1,10 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
-import { deriveAgentSpawnSummary } from "./agentSpawnSummary";
+import { deriveAgentSpawnSummary as deriveSummary } from "./agentSpawnSummary";
+
+const deriveAgentSpawnSummary = (input: Parameters<typeof deriveSummary>[0]) =>
+  deriveSummary(input, mSource);
 
 const agent = (status: RuntimeSubagent["status"]) => ({ kind: "subagent" as const, status });
 

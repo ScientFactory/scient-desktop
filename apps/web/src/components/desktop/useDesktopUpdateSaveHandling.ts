@@ -1,7 +1,6 @@
-import { msg } from "gt-react";
-import { useEffect } from "react";
+import { msg, useMessages } from "gt-react";
+import { useEffect, useEffectEvent } from "react";
 import { flushComposerDraftPersistence } from "../../composerDraftStore";
-import { m } from "../../i18n/messages";
 import { registerDesktopUpdateSaveHandler } from "../../lib/desktopUpdateSaveBridge";
 import { windowEditors } from "../../scient/editorFlush/EditorFlushHosts";
 import { toastManager } from "../ui/toast";
@@ -23,6 +22,8 @@ async function flushComposerDraftsInTurn(): Promise<void> {
 }
 
 export function useDesktopUpdateSaveHandling(): void {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   // SCIENT-FORK:START — desktop idle restart warning. Any input cancels the countdown.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the desktop countdown
   useEffect(() => {
@@ -31,7 +32,7 @@ export function useDesktopUpdateSaveHandling(): void {
       if (id) toastManager.close(id);
       id = visible
         ? toastManager.add({
-            title: m(
+            title: readMessages()(
               msg(
                 "Scient will restart in 30 seconds to update. Move the pointer or press a key to postpone.",
               ),
@@ -60,8 +61,8 @@ export function useDesktopUpdateSaveHandling(): void {
         if (!saved && !document.hasFocus())
           toastManager.add({
             type: "warning",
-            title: m(msg("Restart paused")),
-            description: m(
+            title: readMessages()(msg("Restart paused")),
+            description: readMessages()(
               msg(
                 "A file or draft in this window could not be saved. Resolve its save notice and try again.",
               ),

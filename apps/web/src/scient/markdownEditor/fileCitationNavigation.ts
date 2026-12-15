@@ -9,10 +9,10 @@ import { formatFileCitationHref, parseFileCitationHref } from "@t3tools/shared/c
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 import type { ParsedLocation } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { cancelComputeQuoteReveal } from "~/scient/compute/computeQuoteReveal";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -68,6 +68,7 @@ export function openFileCitation(
   citation: FileCitation,
   currentCwd: string,
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
+  m: MessageResolver,
 ): void {
   const sameWorkspace =
     normalizeProjectPathForComparison(currentCwd) ===
@@ -143,6 +144,7 @@ export function useFileCitationTarget(
   currentCwd: string | undefined,
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
 ): void {
+  const m = useMessages();
   const citation = locationFileCitation(location.href);
   const handled = useRef<string | null>(null);
   // Leaving the thread abandons the PDF quote this view started, if it is
@@ -192,17 +194,17 @@ export function useFileCitationTarget(
     handled.current = key;
     cancelComputeQuoteReveal();
     if (isPdfCitation(citation)) {
-      started.current = openPdfCitation(citation, currentCwd, runAfterPendingSave);
+      started.current = openPdfCitation(citation, currentCwd, runAfterPendingSave, m);
     } else {
       // A later quote supersedes a PDF quote still waiting for its document.
       supersedePdfCitationNavigation();
       if (isComputeCitation(citation)) {
-        openComputeCitation(citation, currentCwd, runAfterPendingSave);
+        openComputeCitation(citation, currentCwd, runAfterPendingSave, m);
       } else if (isOfficeCitation(citation)) {
         openOfficeCitation(citation, currentCwd, runAfterPendingSave);
       } else {
-        openFileCitation(citation, currentCwd, runAfterPendingSave);
+        openFileCitation(citation, currentCwd, runAfterPendingSave, m);
       }
     }
-  }, [citation, ref, location.href, location.key, currentCwd, runAfterPendingSave]);
+  }, [citation, ref, location.href, location.key, currentCwd, runAfterPendingSave, m]);
 }

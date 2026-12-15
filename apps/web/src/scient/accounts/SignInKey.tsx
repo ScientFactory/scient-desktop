@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 export interface SignInKeyRow {
@@ -19,7 +19,7 @@ export interface SignInKeyRow {
   readonly refused?: boolean | undefined;
 }
 
-const rowLabel = (row: SignInKeyRow, resolve: MessageResolver = m) => {
+const rowLabel = (row: SignInKeyRow, resolve: MessageResolver) => {
   const username = row.username || resolve(msg("No username"));
   return row.profile ? `${username} · ${row.profile}` : username;
 };

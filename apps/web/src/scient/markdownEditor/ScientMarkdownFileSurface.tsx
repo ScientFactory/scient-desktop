@@ -8,7 +8,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useEffect, useRef, useState } from "react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import {
@@ -16,7 +16,6 @@ import {
   useProjectEntriesQuery,
 } from "~/components/files/projectFilesQueryState";
 import { anchoredToastManager, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { assetEnvironment } from "~/state/assets";
@@ -121,6 +120,9 @@ export type ScientMarkdownFileSurfaceProps = (
 
 export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps) {
   const gt = useGT();
+  const m = useMessages();
+  // The read-only editor outlives renders; it reads the current resolver when it draws a label.
+  const readMessages = useStableCallback(() => m);
   const [wordExportOpen, setWordExportOpen] = useState(false);
   const [referenceCheckOpen, setReferenceCheckOpen] = useState(false);
   const onOpenFile = props.onOpenFile;
@@ -559,6 +561,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
       <ReadOnlyMarkdown
         file={props}
         options={{
+          messages: readMessages,
           source: props.readOnlyFile.contents,
           revision: props.readOnlyFile.revision,
           mode: "read",

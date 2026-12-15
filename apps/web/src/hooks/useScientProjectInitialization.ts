@@ -1,10 +1,10 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ScientProjectInspection } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   initializeScientProjectForOpening,
   inspectScientProjectForOpening,
@@ -13,7 +13,7 @@ import {
 import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import { readPreparedConnection } from "../state/session";
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, m: MessageResolver): string {
   return error instanceof Error ? error.message : m(msg("An unexpected error occurred."));
 }
 
@@ -22,6 +22,7 @@ function errorMessage(error: unknown): string {
  * the host project picker only coordinates project registration and navigation.
  */
 export function useScientProjectInitialization() {
+  const m = useMessages();
   const [inspection, setInspection] = useState<ScientProjectInspection | null>(null);
   const decisionRef = useRef<((decision: ScientProjectInitializationDecision) => void) | null>(
     null,
@@ -88,7 +89,7 @@ export function useScientProjectInitialization() {
       toastManager.add({
         type: "error",
         title: m(msg("Project opened without Scient setup")),
-        description: errorMessage(error),
+        description: errorMessage(error, m),
         data: {
           secondaryActionProps: {
             children: m(msg("Retry setup")),
@@ -97,7 +98,7 @@ export function useScientProjectInitialization() {
                 toastManager.add({
                   type: "error",
                   title: m(msg("Scient project setup still needs attention")),
-                  description: errorMessage(retryError),
+                  description: errorMessage(retryError, m),
                 });
               });
             },
@@ -147,7 +148,7 @@ export function useScientProjectInitialization() {
         type: "warning",
         title: m(msg("Scient project setup could not be checked")),
         description: m(
-          msg`${{ error: errorMessage(error) }} The folder will open without changing its files.`,
+          msg`${{ error: errorMessage(error, m) }} The folder will open without changing its files.`,
         ),
       });
       return { root: input.root, initialize: false };

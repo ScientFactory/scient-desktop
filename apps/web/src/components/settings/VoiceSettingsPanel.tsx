@@ -4,7 +4,7 @@ import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -607,6 +607,7 @@ export function CleanupModelRow({
 }
 
 export function useVoiceModels(prepared: PreparedConnection | null) {
+  const m = useMessages();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared?.environmentId ?? null, AuthSettingsWriteScope);
   const [models, setModels] = useState<readonly EnvironmentSpeechModel[]>([]);

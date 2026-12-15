@@ -1,7 +1,7 @@
 import { msg, part, plural } from "gt-react";
 import type { ShareAccess } from "@scientfactory/scient-cloud/api";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export type ExpiryChoice = "never" | "day" | "week" | "month";
 
@@ -34,7 +34,7 @@ export function expiryChoice(expiresAt: string | null, now = Date.now()): Expiry
 }
 
 /** Who a link reaches, in a few words. */
-export function accessLabel(access: ShareAccess, resolve: MessageResolver = m): string {
+export function accessLabel(access: ShareAccess, resolve: MessageResolver): string {
   switch (access.mode) {
     case "link":
       return resolve(msg("Anyone with the link"));

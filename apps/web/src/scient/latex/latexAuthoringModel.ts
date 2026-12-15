@@ -4,7 +4,7 @@ import {
   manualBibliography,
 } from "./latexBibliographyModel";
 import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface LatexReferenceChoice {
   key: string;
@@ -29,9 +29,10 @@ export function withoutComments(source: string) {
 /** An equation's title; the references worker has no catalog, so its choices are re-titled here. */
 export const EQUATION_REFERENCE_TITLE = msg("Equation");
 
+/** Without `resolve` (the references worker), an equation keeps the `msg()` title to re-title. */
 export function documentReferenceChoices(
   source: string,
-  resolve: MessageResolver = m,
+  resolve?: MessageResolver,
 ): LatexReferenceChoice[] {
   const text = withoutComments(source);
   return [...text.matchAll(/\\label\s*\{([^{}]+)\}/gu)].map((match) => {
@@ -71,7 +72,7 @@ export function documentReferenceChoices(
     return {
       key: match[1]!,
       title: equation
-        ? resolve(EQUATION_REFERENCE_TITLE)
+        ? (resolve?.(EQUATION_REFERENCE_TITLE) ?? EQUATION_REFERENCE_TITLE)
         : statementType
           ? [statementType, statementTitle].filter(Boolean).join(": ")
           : (nearest?.[1] ?? match[1]!),

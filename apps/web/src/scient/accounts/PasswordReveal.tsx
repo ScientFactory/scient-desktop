@@ -1,10 +1,9 @@
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import type { AccountId, EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { msg } from "gt-react";
 import { accountsState } from "./accountsState";
 import { useAccountCommand } from "./useAccounts";
@@ -24,6 +23,7 @@ export function PasswordReveal({
   field: "password" | "previous" | "version";
   version?: string;
 }) {
+  const m = useMessages();
   const reveal = useAccountCommand(accountsState.reveal, environmentId);
   const [shown, setShown] = useState<string | null>(null);
   const read = async () => {

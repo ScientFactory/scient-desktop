@@ -1,10 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "../../components/ui/toast";
-import { m } from "../../i18n/messages";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useThreadSectionCatalogs } from "./catalog";
 import {
@@ -115,6 +114,7 @@ export function useEmptySectionCleanup(input: {
           isCurrent: () => current,
         });
         if (removed.length === 0) return;
+        const m = await getMessages();
         toastManager.add({
           type: "success",
           title:

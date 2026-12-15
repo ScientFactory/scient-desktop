@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { BookOpen, ListTree, Plus, Square, Variable } from "lucide-react";
-import { T, useGT, plural, part, n } from "gt-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
 import { useAtomValue } from "@effect/atom-react";
@@ -143,6 +143,7 @@ function useNotebookController(props: {
   const edit = useAtomCommand(computeEnvironment.notebookEdit, { reportFailure: false });
   const recordRun = useAtomCommand(computeEnvironment.notebookRecordRun, { reportFailure: false });
   const { environmentId, cwd, relativePath: path } = props;
+  const m = useStableCallback(useMessages());
   const [controller] = useState(() =>
     createNotebookController({
       read: async (knownRevision) => {
@@ -167,7 +168,7 @@ function useNotebookController(props: {
         const result = await recordRun({ environmentId, input: { cwd, path, ...input } });
         return result._tag === "Success" ? result.value : null;
       },
-      onError: (title) => toastManager.add({ type: "error", title }),
+      onError: (title) => toastManager.add({ type: "error", title: m(title) }),
       onNotice: (title) => toastManager.add({ type: "warning", title }),
     }),
   );

@@ -1,7 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { type M, msg } from "gt-react";
 
 import type { MarkdownFileLinkMeta } from "../../markdown-links";
 import type { RemoteOpenMode } from "../../remoteOpen";
@@ -28,9 +26,10 @@ export function hasMarkdownFilePrimaryAction(input: {
   );
 }
 
-export function markdownFileCopyMenuItems({
-  workspaceRelativePath,
-}: Pick<MarkdownFileLinkMeta, "workspaceRelativePath">) {
+export function markdownFileCopyMenuItems(
+  { workspaceRelativePath }: Pick<MarkdownFileLinkMeta, "workspaceRelativePath">,
+  m: M,
+) {
   const items = [{ id: "copy-full", label: m(msg("Copy full path")) }];
   if (workspaceRelativePath !== null) {
     items.unshift({

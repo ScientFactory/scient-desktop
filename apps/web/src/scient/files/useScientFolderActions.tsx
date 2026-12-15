@@ -22,15 +22,13 @@ import type {
   WorkspaceEntryChange,
 } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { readProjects, readThreadShell } from "~/state/entities";
 import { use, useState, useRef, type RefObject } from "react";
-
-import { m } from "~/i18n/messages";
 
 import type { OpenFileOptions } from "~/rightPanelStore";
 import type { NewDocumentFormat } from "~/scient/documents/documentTemplates";
@@ -68,6 +66,7 @@ export function useScientFolderActions(input: {
   ) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const openDraft = useNewThreadHandler();
   const route = useThreadRouteTarget();
   const threadRef = use(FileMetadataThreadContext);

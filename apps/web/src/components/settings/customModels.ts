@@ -7,10 +7,10 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 import { useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /**
  * Final focus for a dialog that opens programmatically: its invoking control, else the dialog
@@ -42,7 +42,7 @@ export function useOpenerFinalFocus(): () => HTMLElement | true {
 export function modelUnavailableHint(
   driver: string | undefined,
   status: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return driver === "droid"
     ? resolve(msg`${{ status }}. Use Check again to refresh Droid's list`)
@@ -109,7 +109,7 @@ export function modelConnectionStatusKind(
 
 export function modelConnectionStatusLabel(
   kind: ModelConnectionStatusKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (kind) {
     case "disabled":
@@ -200,7 +200,7 @@ const REASONING_LEVEL_NAMES: Readonly<Record<string, string | Msg>> = {
 };
 
 /** A reasoning level's name: "Extra-high" for xhigh; an unknown level is capitalized. */
-export function reasoningLevelName(level: string, resolve: MessageResolver = m): string {
+export function reasoningLevelName(level: string, resolve: MessageResolver = mSource): string {
   const known = REASONING_LEVEL_NAMES[level];
   return known === undefined ? level.charAt(0).toUpperCase() + level.slice(1) : resolve(known);
 }
@@ -252,7 +252,7 @@ export function droidDefaultReasoningNote(
     /** The endpoint's or the manual override's own default level. */
     readonly metadataDefault?: string | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   if (input.defaultLevel === undefined) return undefined;
   const applied = droidDefaultReasoningLevels(input);
@@ -277,7 +277,7 @@ export function droidReasoningNote(
     readonly modelId: string;
     readonly levels: ReadonlyArray<string>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   const levels = input.levels.filter((level) => level !== "off");
   const messages = input.protocol === "anthropic-messages";
@@ -369,7 +369,7 @@ export function namedTestFailure(agentName: string, message: string): string {
  */
 export function modelTestGuidance(
   agentNames: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (agentNames.length === 0)
     return resolve(

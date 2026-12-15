@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages, Var } from "gt-react";
 import type {
   CloudConversation,
   ComputerRecord,
@@ -24,7 +24,7 @@ const isCloudApiError = Schema.is(CloudApiError);
 import { SnapshotConversationView } from "./SnapshotConversationView";
 import { CLOUD_COPY_NEEDED, useContinueHere } from "./useContinueHere";
 import { hasCloudAccount, useCloudAccount } from "./useCloudAccount";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 function ReaderFrame({
   title,
@@ -152,17 +152,12 @@ function useLoaded<T>(load: () => Promise<T>, key: string): [Loaded<T>, () => vo
       (value) => {
         if (!cancelled) setState({ key, loaded: { status: "ready", value } });
       },
-      (error: unknown) => {
+      async (error: unknown) => {
+        const message = isCloudApiError(error)
+          ? error.message
+          : (await getMessages())(msg("Scient Cloud couldn't be read."));
         if (!cancelled) {
-          setState({
-            key,
-            loaded: {
-              status: "failed",
-              message: isCloudApiError(error)
-                ? error.message
-                : m(msg("Scient Cloud couldn't be read.")),
-            },
-          });
+          setState({ key, loaded: { status: "failed", message } });
         }
       },
     );
@@ -190,7 +185,7 @@ function formatWhen(iso: string): string {
 function computerLabel(
   computers: ReadonlyArray<ComputerRecord>,
   environmentId: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return (
     computers.find((computer) => computer.environmentId === environmentId)?.label ??

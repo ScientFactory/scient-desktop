@@ -64,7 +64,7 @@ function NotBrought(props: {
       notBroughtOfImport: props.importId,
     }).then(
       (answer) => setLines(answer.importNotBrought ?? []),
-      (cause: unknown) => setProblem(sourcesErrorMessage(cause)),
+      (cause: unknown) => setProblem(sourcesErrorMessage(cause, m)),
     );
   };
   return (
@@ -168,7 +168,7 @@ export function RecentChangesDialog(props: {
         setListed(result);
         setError(null);
       } catch (cause) {
-        if (asked === latest.current) setError(sourcesErrorMessage(cause));
+        if (asked === latest.current) setError(sourcesErrorMessage(cause, m));
       }
     },
   );
@@ -205,7 +205,7 @@ export function RecentChangesDialog(props: {
         try {
           setNotice(await work());
         } catch (cause) {
-          setNotice(sourcesErrorMessage(cause));
+          setNotice(sourcesErrorMessage(cause, m));
         }
         await props.onChanged().catch(() => undefined);
         await load({ root, limit });
@@ -255,7 +255,7 @@ export function RecentChangesDialog(props: {
                     props.onShowSources(result.importSourceIds ?? []);
                     props.onClose();
                   })
-                  .catch((cause: unknown) => setNotice(sourcesErrorMessage(cause))),
+                  .catch((cause: unknown) => setNotice(sourcesErrorMessage(cause, m))),
               () => setWorking(false),
             );
           },

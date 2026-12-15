@@ -1872,8 +1872,8 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       const current = { ...build, snapshot };
       if (
         !snapshot?.descriptor ||
-        latexStatusStripModel(current, props.cwd).stale ||
-        latexStatusStripModel(current, props.cwd).busy ||
+        latexStatusStripModel(current, props.cwd, messages).stale ||
+        latexStatusStripModel(current, props.cwd, messages).busy ||
         [...prepared.revisions].some(
           ([path, revision]) =>
             isLatexPreviewFile(path) && snapshot.visualSourceRevisions?.[path] !== revision,

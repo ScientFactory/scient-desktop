@@ -1,7 +1,7 @@
 import type { ProviderRuntimeSummary } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 
@@ -12,7 +12,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 export function describeProviderRuntimeCatalog(
   runtime: ProviderRuntimeSummary,
   relativeTime: (iso: string) => string = formatRelativeTimeLabel,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): { readonly text: string; readonly failed: boolean } | null {
   const { catalog } = runtime;
   const managesRuntime =

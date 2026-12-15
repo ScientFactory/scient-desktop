@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import type { PdfSourceDescriptor, PdfTarget } from "@scientfactory/document-artifacts";
 import type { PdfCitation, ScopedThreadRef } from "@t3tools/contracts";
 import { pdfCitationFits } from "@t3tools/shared/pdfCitations";
@@ -14,7 +14,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import type { MessageResolver } from "~/i18n/messages";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { PdfAnnotationActionsContext } from "~/scient/annotations/PdfAnnotationLayer";
 import { CitationActionBar } from "~/scient/chat/CitationActionBar";
@@ -76,7 +77,10 @@ export function PdfQuoteLayer(props: {
   );
 }
 
-function outcomeNotice(outcome: PdfRevealOutcome): { title: string; description: string } | null {
+function outcomeNotice(
+  outcome: PdfRevealOutcome,
+  m: MessageResolver,
+): { title: string; description: string } | null {
   switch (outcome._tag) {
     case "Exact":
       return null;
@@ -110,6 +114,7 @@ function outcomeNotice(outcome: PdfRevealOutcome): { title: string; description:
 function pageNotice(
   label: string,
   match: PdfPageLabelMatch,
+  m: MessageResolver,
 ): { title: string; description?: string } | null {
   switch (match._tag) {
     case "Found":
@@ -136,6 +141,9 @@ function PdfQuoteReveal(props: {
   // Only a request this reader's shell has claimed is shown here.
   const request = useOwnedPdfReveal(revealKey, owner);
   const clearHighlight = useRef<(() => void) | null>(null);
+  const m = useMessages();
+  // A language switch does not locate the quote again; the notice reads the current language.
+  const readMessages = useStableCallback(() => m);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locates and paints the requested quote highlight in the container, aborting on cleanup
   useEffect(() => {
@@ -150,14 +158,14 @@ function PdfQuoteReveal(props: {
           if (controller.signal.aborted || !takePdfReveal(revealKey, request.id)) return;
           const match = pdfPageForLabel(pageLabel, labels, runtime.document.numPages);
           if (match._tag !== "Missing") showPdfPage(runtime, match.page);
-          const notice = pageNotice(pageLabel, match);
+          const notice = pageNotice(pageLabel, match, readMessages());
           if (notice) toastManager.add({ type: "info", ...notice });
         },
         () => {
           if (controller.signal.aborted || !takePdfReveal(revealKey, request.id)) return;
           toastManager.add({
             type: "error",
-            title: m(msg`Couldn't go to page ${{ pageLabel }}`),
+            title: readMessages()(msg`Couldn't go to page ${{ pageLabel }}`),
           });
         },
       );
@@ -171,16 +179,19 @@ function PdfQuoteReveal(props: {
         if (!highlight && outcome._tag !== "Exact" && outcome._tag !== "Relocated") {
           showPdfPage(runtime, outcome.page);
         }
-        const notice = outcomeNotice(outcome);
+        const notice = outcomeNotice(outcome, readMessages());
         if (notice) toastManager.add({ type: "info", ...notice });
       },
       () => {
         if (controller.signal.aborted || !takePdfReveal(revealKey, request.id)) return;
-        toastManager.add({ type: "error", title: m(msg("Couldn't show the quote in this PDF")) });
+        toastManager.add({
+          type: "error",
+          title: readMessages()(msg("Couldn't show the quote in this PDF")),
+        });
       },
     );
     return () => controller.abort();
-  }, [container, ready, request, revealKey, runtimeRef]);
+  }, [container, ready, request, revealKey, runtimeRef, readMessages]);
 
   // The highlight belongs to one document and lasts until the reader is used.
   const highlightedKey = useRef(revealKey);

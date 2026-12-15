@@ -12,7 +12,7 @@ import {
 } from "@t3tools/shared/computeResults";
 import { ResultAttemptStatus } from "./ResultAttemptStatus";
 import { resultErrorMessage, resultParameters, resultTime } from "./resultState";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -33,7 +33,6 @@ import {
 } from "~/components/ui/select";
 import { useEnvironmentQuery } from "~/state/query";
 import { Input } from "~/components/ui/input";
-import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { computeEnvironment } from "~/state/compute";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -80,6 +79,7 @@ export function ResultPicker(props: {
         }),
   );
   const gt = useGT();
+  const messages = useMessages();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the project's results over the environment connection while the picker is open
   useEffect(() => {
@@ -91,7 +91,7 @@ export function ResultPicker(props: {
       });
       if (cancelled) return;
       if (result._tag !== "Success") {
-        setMessage(resultErrorMessage(result, m(msg("The results could not be read."))));
+        setMessage(resultErrorMessage(result, messages(msg("The results could not be read."))));
         setScripts([]);
         return;
       }
@@ -100,7 +100,7 @@ export function ResultPicker(props: {
     return () => {
       cancelled = true;
     };
-  }, [list, props.environmentId, props.cwd]);
+  }, [list, messages, props.environmentId, props.cwd]);
 
   const chooseRevision = async (revision: ComputeResultRevisionId) => {
     setBusy(true);

@@ -86,6 +86,7 @@ const layerGitWorkflowGitOnly = GitWorkflow.layer.pipe(
           createWorktree: (input, options) => git.createWorktree(input, options),
           updateWorktreeSubmodules: (input) => git.updateWorktreeSubmodules(input.worktreePath),
           status: () => unsupported("status"),
+          pullRequestRead: () => unsupported("pullRequestRead"),
           localStatus: () => unsupported("localStatus"),
           remoteStatus: () => unsupported("remoteStatus"),
           branchPullRequest: () => unsupported("branchPullRequest"),

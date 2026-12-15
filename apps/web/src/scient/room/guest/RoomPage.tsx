@@ -1,11 +1,10 @@
 import { GUEST_NAME_MAX_LENGTH, ROOM_PAGE_PARAM, ROOM_PAGE_PATH } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useReducer, useState, type FormEvent } from "react";
 
 import type { MessagesTimelineHistoryControls } from "~/components/chat/MessagesTimeline";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { m } from "~/i18n/messages";
 import { RoomThread } from "./RoomThread";
 import {
   applyRoomStreamEvent,
@@ -41,7 +40,8 @@ export function RoomPage() {
         setAccess(result.access);
         setError(result.error);
       })
-      .catch(() => {
+      .catch(async () => {
+        const m = await getMessages();
         if (controller.signal.aborted) return;
         setError(m(msg("Could not reach the server. Try opening this link again.")));
         setAccess(entry.credential === null ? "none" : "name");
@@ -209,13 +209,16 @@ function RoomSession({ participantId }: { readonly participantId: string }) {
       void fetch(roomUrl("session", participantId), { signal: controller.signal })
         .then(async (response) =>
           response.ok
-            ? m(msg("The room connection ended. Open this link again to reconnect."))
+            ? (await getMessages())(
+                msg("The room connection ended. Open this link again to reconnect."),
+              )
             : roomResponseError(response),
         )
         .then((message) => {
           if (!controller.signal.aborted) setRejected(message);
         })
-        .catch(() => {
+        .catch(async () => {
+          const m = await getMessages();
           if (!controller.signal.aborted)
             setRejected(m(msg("Could not reach the server. Open this link again to reconnect.")));
         });

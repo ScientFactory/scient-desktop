@@ -2,14 +2,11 @@ import { scientSkillDisplayName } from "@t3tools/shared/scientMcpToolPresentatio
 import { resolveT3McpToolName } from "@t3tools/shared/t3McpToolPresentation";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 const scientSkillLoadToolNames: ReadonlySet<string> = new Set(["scient_skill_load"]);
 
-export function scientSkillUsageLabel(
-  itemValue: unknown,
-  resolve: MessageResolver = m,
-): string | null {
+export function scientSkillUsageLabel(itemValue: unknown, resolve: MessageResolver): string | null {
   const item = asRecord(itemValue);
   const tool = asTrimmedString(item?.tool);
   if (!tool || resolveT3McpToolName(tool, scientSkillLoadToolNames) !== "scient_skill_load") {

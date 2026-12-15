@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import type {
   EnvironmentId,
   ProviderConnectionAccount,
@@ -44,7 +44,6 @@ import {
   scientAgentAnswerFor,
   scientAgentAnswerInput,
 } from "./scientAgentAccountList";
-import { m } from "~/i18n/messages";
 
 const ACCOUNT_METHOD = "scient_agent_account";
 
@@ -82,6 +81,7 @@ export function ScientAgentAccounts(props: {
   });
   const onThisDevice = useEnvironmentIsOnThisDevice(props.environmentId);
   const onboarding = useContext(OnboardingSignInContext);
+  const m = useMessages();
   const [query, setQuery] = useState("");
   // What was typed belongs to the sign-in and question it was typed for.
   // Another client can replace that sign-in with one for a different account,

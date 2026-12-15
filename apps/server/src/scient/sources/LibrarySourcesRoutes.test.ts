@@ -9,6 +9,9 @@ import {
   editableMetadataFromRecord,
   type ScientSourceCandidate,
 } from "@scientfactory/scient-sources";
+import * as LibraryBackup from "@scientfactory/scient-sources/library-backup";
+import * as LibraryJoin from "@scientfactory/scient-sources/library-join";
+import * as LibraryRestore from "@scientfactory/scient-sources/library-restore";
 import {
   mergeScientLibrarySources,
   undoScientLibraryMerge,
@@ -131,6 +134,31 @@ const storeFor = (fixture: Fixture, access: ScientSourcesAccess, root = fixture.
     Effect.provideService(ServerConfig, { stateDir: fixture.stateDir } as ServerConfig["Service"]),
     Effect.provideService(ScientSourcesBackend, "library"),
   );
+
+// The routes return before the files have been copied. Observe the real work they
+// start so a slow copy cannot outlive the assertion or the fixture.
+async function backUpLibrary(
+  store: Parameters<typeof organizeLibrarySources>[0],
+  inFolder: string,
+) {
+  using copy = vi.spyOn(LibraryBackup, "backUpScientLibrary");
+  const result = await organizeLibrarySources(store, {
+    change: { action: "back-up-library", inFolder },
+  });
+  expect(result).toEqual({ outcome: "backup-started" });
+  expect(copy).toHaveBeenCalledOnce();
+  await copy.mock.results[0]!.value;
+  const status = libraryBackupStatus(store.library);
+  if (status.state !== "done") throw new Error(`The backup is ${status.state}.`);
+  return status.path;
+}
+
+async function prepareRestore(libraryRoot: string, folder: string) {
+  using prepare = vi.spyOn(LibraryRestore, "prepareScientLibraryRestore");
+  startLibraryRestore(libraryRoot, folder);
+  expect(prepare).toHaveBeenCalledOnce();
+  await prepare.mock.results[0]!.value;
+}
 
 // What a client receives: the HTTP contract keeps only the fields it names.
 const encodeEditAnswer = Schema.encodeSync(ScientSourceMetadataUpdateResult);
@@ -464,14 +492,7 @@ describe("Library routes on the library backend", () => {
       const libraryRoot = scientLibraryRootFor(fixture.stateDir);
       const backup = yield* Effect.promise(async () => {
         await NodeFSP.mkdir(destination);
-        await organizeLibrarySources(store, {
-          change: { action: "back-up-library", inFolder: destination },
-        });
-        const done = await vi.waitFor(() => {
-          const status = libraryBackupStatus(store.library);
-          if (status.state !== "done") throw new Error(`The backup is ${status.state}.`);
-          return status;
-        });
+        const path = await backUpLibrary(store, destination);
         // After the backup the Library changes: one more paper is removed.
         const [live] = await listScientSourceRecords(store.library);
         await removeScientSource({
@@ -480,45 +501,37 @@ describe("Library routes on the library backend", () => {
           expectedRevision: live!.revision,
         });
         expect(await listScientSourceRecords(store.library)).toHaveLength(1);
-        return done.path;
+        return path;
       });
 
       yield* Effect.promise(async () => {
         // A folder that is no backup ends with the reason; nothing waits.
-        startLibraryRestore(libraryRoot, destination);
-        await vi.waitFor(async () =>
-          expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({
-            state: "failed",
-            reason: "This folder is not a finished Scient Library backup.",
-          }),
-        );
+        await prepareRestore(libraryRoot, destination);
+        expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({
+          state: "failed",
+          reason: "This folder is not a finished Scient Library backup.",
+        });
 
-        startLibraryRestore(libraryRoot, backup);
-        await vi.waitFor(async () =>
-          expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({
-            state: "ready",
-            sources: 2,
-          }),
-        );
+        await prepareRestore(libraryRoot, backup);
+        expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({
+          state: "ready",
+          sources: 2,
+        });
         // Waiting changes nothing, and Cancel drops the copy.
         expect(await listScientSourceRecords(store.library)).toHaveLength(1);
         await cancelLibraryRestore(libraryRoot);
         expect(await libraryRestoreStatus(libraryRoot)).toEqual({ state: "none" });
 
-        startLibraryRestore(libraryRoot, backup);
-        await vi.waitFor(async () =>
-          expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({ state: "ready" }),
-        );
+        await prepareRestore(libraryRoot, backup);
+        expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({ state: "ready" });
         // Another folder is asked for and refused: the copy that was ready still waits, and
         // the answer says both.
-        startLibraryRestore(libraryRoot, destination);
-        await vi.waitFor(async () =>
-          expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({
-            state: "ready",
-            sources: 2,
-            refused: { reason: "This folder is not a finished Scient Library backup." },
-          }),
-        );
+        await prepareRestore(libraryRoot, destination);
+        expect(await libraryRestoreStatus(libraryRoot)).toMatchObject({
+          state: "ready",
+          sources: 2,
+          refused: { reason: "This folder is not a finished Scient Library backup." },
+        });
       });
 
       // The next start of the server puts it in place, and keeps the Library that was there.
@@ -600,32 +613,27 @@ describe("Library routes on the library backend", () => {
             actor: "user",
           });
           await NodeFSP.mkdir(destination);
-          await organizeLibrarySources(theirStore, {
-            change: { action: "back-up-library", inFolder: destination },
-          });
-          const backup = await vi.waitFor(() => {
-            const status = libraryBackupStatus(theirStore.library);
-            if (status.state !== "done") throw new Error(`The backup is ${status.state}.`);
-            return status.path;
-          });
+          const backup = await backUpLibrary(theirStore, destination);
 
+          const add = async (fromFolder: string) => {
+            using join = vi.spyOn(LibraryJoin, "joinScientLibrary");
+            const result = await organizeLibrarySources(store, {
+              change: { action: "add-from-library", fromFolder },
+            });
+            expect(result).toEqual({ outcome: "join-started" });
+            expect(join).toHaveBeenCalledOnce();
+            await join.mock.results[0]!.value;
+          };
           // A folder that is no backup ends with the reason and adds nothing.
-          const add = (fromFolder: string) =>
-            organizeLibrarySources(store, { change: { action: "add-from-library", fromFolder } });
-          expect(await add(destination)).toEqual({ outcome: "join-started" });
-          await vi.waitFor(() =>
-            expect(libraryJoinStatus(store.library)).toMatchObject({
-              state: "failed",
-              reason: expect.stringContaining("Choose a Scient Library backup folder."),
-            }),
-          );
-
-          expect(await add(backup)).toEqual({ outcome: "join-started" });
-          const done = await vi.waitFor(() => {
-            const status = libraryJoinStatus(store.library);
-            if (status.state !== "done") throw new Error(`The join is ${status.state}.`);
-            return status;
+          await add(destination);
+          expect(libraryJoinStatus(store.library)).toMatchObject({
+            state: "failed",
+            reason: expect.stringContaining("Choose a Scient Library backup folder."),
           });
+
+          await add(backup);
+          const done = libraryJoinStatus(store.library);
+          if (done.state !== "done") throw new Error(`The join is ${done.state}.`);
           expect(done).toMatchObject({ added: 1, skipped: 0, different: 1 });
 
           // The paper both have is listed with both sides; its note is taken by one request.
