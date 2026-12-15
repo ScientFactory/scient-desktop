@@ -173,7 +173,9 @@ import {
 import { subscribeDelegatedChildSettlements } from "./scient-fork/DelegatedChildSettlements.ts";
 import { SubagentParentLockHeld } from "./scient-fork/SubagentParentLockHeld.ts";
 import {
-  dispatchConversationFork,
+  readConversationForkSource,
+  admitConversationFork,
+  withFrozenFacts,
   ForkAttemptScope,
   RunningForkCapture,
   type ConversationForkCommitPlan,
@@ -2444,13 +2446,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // SCIENT-FORK:START — a fork's inherited history is history too, ahead of its own items.
           Effect.filterOrElse(
             () => runIds !== undefined && !runIds.includes(null),
-            (local) =>
-              projectionStore.getForkHistoryItems(threadId).pipe(
-                Effect.map((history) => {
-                  const inherited = new Set<string>(history.map((item) => item.id));
-                  return [...history, ...local.filter((item) => !inherited.has(item.id))];
-                }),
-              ),
+            (local) => projectionStore.getForkHistoryItems(threadId, local),
           ),
           // SCIENT-FORK:END
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
@@ -7598,84 +7594,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // SCIENT-FORK:START — a conversation fork freezes its boundary in Scient's admission
     // (scient-fork/ConversationForkDispatch.ts); a side chat stays T3's live view.
-    if (command.sideChat !== true)
-      return yield* dispatchConversationFork(
-        {
-          conversationForks,
-          threadForkService,
-          projectionStore,
-          allocateTransferId: mapDispatchError(command)(
-            idAllocator.allocate.contextTransfer({
-              sourceThreadId: command.sourceThreadId,
-              targetThreadId: command.targetThreadId,
-              type: "fork",
-            }),
+    const reject = (cause: unknown) =>
+      new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const conversation =
+      command.sideChat === true
+        ? undefined
+        : yield* readConversationForkSource(projectionStore, command, mapDispatchError, reject);
+    const initialProjection =
+      conversation?.projection ??
+      (yield* projectionStore
+        .getThreadRecords(command.sourceThreadId, [
+          "runs",
+          ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
+          "providerThreads",
+          "providerTurns",
+          "attempts",
+        ])
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorProjectionError({
+                threadId: command.sourceThreadId,
+                cause,
+              }),
           ),
-          mapDispatchError,
-          emit,
-          refuseAboveDispatchModeLimit,
-          threadGroupsEnabled: serverSettings.getSettings.pipe(
-            Effect.map((settings) => settings.threadGroupsEnabled),
-            Effect.orDie,
-          ),
-          reject: (cause) =>
-            new OrchestratorCommandRejectedError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
-            }),
-          fail: (cause) =>
-            new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
-            }),
-          runForSourcePoint: (projection) => runForSourcePoint(projection, command.sourcePoint),
-          runtimeCwd: (projection, run) =>
-            runtimePolicy
-              .resolve({
-                thread: {
-                  ...projection.thread,
-                  runtimeMode: run.runtimeMode ?? projection.thread.runtimeMode,
-                  interactionMode: run.interactionMode ?? projection.thread.interactionMode,
-                },
-                modelSelection: run.modelSelection,
-              })
-              .pipe(
-                Effect.map(
-                  (policy) => policy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
-                ),
-                mapDispatchError(command),
-              ),
-          providerThreadForRun,
-          providerTurnForRun,
-          contextSourcePointForRun,
-        },
-        command,
-        events,
-        effects,
-      );
+        ));
     // SCIENT-FORK:END
-    const sourceProjection = yield* projectionStore
-      .getThreadRecords(command.sourceThreadId, [
-        "runs",
-        ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
-        "providerThreads",
-        "providerTurns",
-        "attempts",
-      ])
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorProjectionError({
-              threadId: command.sourceThreadId,
-              cause,
-            }),
-        ),
-      );
     // Read under the source's lock; validate the modes copied here, not an earlier read.
-    yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceProjection.thread);
-    if (sourceProjection.thread.deletedAt !== null) {
+    yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, initialProjection.thread);
+    if (initialProjection.thread.deletedAt !== null) {
+      // SCIENT-FORK: keep the conversation command's recorded refusal.
+      if (conversation) return yield* reject("The original conversation was deleted.");
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -7685,13 +7638,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.sideChat === true &&
       (orchestrationV2WorktreePending(
-        sourceProjection.thread.worktreePath,
-        sourceProjection.runs,
+        initialProjection.thread.worktreePath,
+        initialProjection.runs,
       ) ||
         (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
     ) {
       const workspaceStatus =
-        sourceProjection.thread.worktreePath === null
+        initialProjection.thread.worktreePath === null
           ? "has no worktree yet"
           : "is still preparing its worktree";
       return yield* new OrchestratorDispatchError({
@@ -7700,17 +7653,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.sourceThreadId} ${workspaceStatus}. Start the side chat once its worktree is set up.`,
       });
     }
-    if ((yield* findThread(command.targetThreadId)) !== null) {
+    // SCIENT-FORK: conversation admission checks the tombstone before reading the source.
+    if (conversation === undefined && (yield* findThread(command.targetThreadId)) !== null) {
       return yield* new OrchestratorThreadAlreadyExistsError({
         commandId: command.commandId,
         threadId: command.targetThreadId,
       });
     }
 
-    const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    // SCIENT-FORK:START — resolve a frozen cut only after the shared runtime checks.
+    const frozen =
+      conversation === undefined
+        ? undefined
+        : yield* admitConversationFork(
+            {
+              conversationForks,
+              ...conversation,
+              reject,
+              fail: (cause) =>
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
+              runForSourcePoint: (projection) => runForSourcePoint(projection, command.sourcePoint),
+              runtimeCwd: (projection, run) =>
+                runtimePolicy
+                  .resolve({
+                    thread: {
+                      ...projection.thread,
+                      runtimeMode: run.runtimeMode ?? projection.thread.runtimeMode,
+                      interactionMode: run.interactionMode ?? projection.thread.interactionMode,
+                    },
+                    modelSelection: run.modelSelection,
+                  })
+                  .pipe(
+                    Effect.map(
+                      (policy) => policy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
+                    ),
+                    mapDispatchError(command),
+                  ),
+            },
+            command,
+            effects,
+          );
+    // Admission can hydrate an imported transcript. Plan from that exact snapshot.
+    const sourceProjection = frozen?.admission.projection ?? initialProjection;
+    const sourceRun =
+      frozen === undefined
+        ? runForSourcePoint(sourceProjection, command.sourcePoint)
+        : frozen.sourceRun;
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
+      frozen === undefined &&
       sourceRun === null &&
       !(command.sideChat === true && command.sourcePoint.type === "latest_stable")
     ) {
@@ -7720,6 +7716,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `No stable source run was found for fork source ${command.sourcePoint.type}.`,
       });
     }
+    // SCIENT-FORK:END
     if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -7743,19 +7740,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const groupsFork =
       command.sideChat !== true &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
-    const sourceGroup = sourceProjection.thread.group ?? undefined;
+    // SCIENT-FORK:START — a captured run can predate a group change. Regroup only the locked row.
+    const groupSource = groupsFork
+      ? yield* projectionStore.findThread(command.sourceThreadId).pipe(mapDispatchError(command))
+      : null;
+    const sourceGroup = groupSource?.group ?? undefined;
     const madeGroup =
-      groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
+      groupSource !== null && sourceGroup === undefined ? newGroupFor(groupSource) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
-    const { targetThread, transfer } = yield* threadForkService
+    const usageRun = frozen?.boundaryRun ?? sourceRun;
+    const sourceTokenUsage =
+      usageRun === null ? undefined : providerTurnForRun(sourceProjection, usageRun)?.tokenUsage;
+    // SCIENT-FORK:END
+    const planned = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
         sourceProviderThread,
-        sourceTokenUsage:
-          sourceRun === null
-            ? undefined
-            : providerTurnForRun(sourceProjection, sourceRun)?.tokenUsage,
+        sourceTokenUsage,
         canonicalSourcePoint:
           sourceRun === null
             ? { threadId: sourceProjection.thread.id }
@@ -7771,6 +7773,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       })
       .pipe(mapDispatchError(command));
 
+    // SCIENT-FORK:START — overlay the frozen facts before emitting T3's events.
+    const facts =
+      frozen === undefined
+        ? undefined
+        : withFrozenFacts({
+            command,
+            admission: frozen.admission,
+            ...planned,
+            sourceTokenUsage,
+          });
+    const { targetThread, transfer } = facts ?? planned;
+    // SCIENT-FORK:END
     yield* emitEvent({
       type: "thread.created",
       threadId: command.targetThreadId,
@@ -7778,22 +7792,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: targetThread,
     });
-    if (madeGroup !== undefined) {
+    // SCIENT-FORK:START — group updates use current metadata. Empty prefixes carry no transfer.
+    if (groupSource !== null && madeGroup !== undefined) {
       yield* emitEvent({
         type: "thread.tags-updated",
-        threadId: sourceProjection.thread.id,
-        providerInstanceId: sourceProjection.thread.providerInstanceId,
+        threadId: groupSource.id,
+        providerInstanceId: groupSource.providerInstanceId,
         occurredAt: now,
-        payload: { ...sourceProjection.thread, group: madeGroup },
+        payload: { ...groupSource, group: madeGroup },
       });
     }
-    yield* emitEvent({
-      type: "context-transfer.created",
-      threadId: command.targetThreadId,
-      providerInstanceId: transfer.sourceProviderInstanceId ?? targetThread.providerInstanceId,
-      occurredAt: now,
-      payload: transfer,
-    });
+    if (facts === undefined || facts.hasContext)
+      yield* emitEvent({
+        type: "context-transfer.created",
+        threadId: command.targetThreadId,
+        providerInstanceId: transfer.sourceProviderInstanceId ?? targetThread.providerInstanceId,
+        occurredAt: now,
+        payload: transfer,
+      });
+    if (frozen && facts) return yield* frozen.finish(facts.conversationFork, now, emitEvent);
+    // SCIENT-FORK:END
   });
 
   const dispatchThreadMergeBack = Effect.fn("orchestrationV2.dispatch.threadMergeBack")(function* (

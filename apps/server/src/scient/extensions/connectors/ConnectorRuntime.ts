@@ -255,7 +255,7 @@ type Credential =
       readonly accountVersion?: Pick<AccountSummary, "updatedAt">;
     }
   | { readonly type: "lost"; readonly message: string }
-  | { readonly type: "failed"; readonly message: string }
+  | { readonly type: "failed"; readonly message: string; readonly vaultUnavailable?: boolean }
   | CredentialRejected;
 
 /**
@@ -281,10 +281,22 @@ type SendOutcome =
     }
   | { readonly type: "lost"; readonly message: string }
   /** `movedTo`: a same-origin move, never followed. */
-  | { readonly type: "failed"; readonly message: string; readonly movedTo?: string }
+  | {
+      readonly type: "failed";
+      readonly message: string;
+      readonly movedTo?: string;
+      readonly vaultUnavailable?: boolean;
+    }
   | CredentialRejected;
 
+const vaultUnavailable = {
+  type: "failed",
+  vaultUnavailable: true,
+  message: "Scient couldn't read the saved sign-in. Try again shortly.",
+} as const;
+
 type RefreshOutcome =
+  | typeof vaultUnavailable
   | { readonly type: "ok"; readonly session: ConnectorOAuthSession }
   | { readonly type: "transient"; readonly session: ConnectorOAuthSession }
   | { readonly type: "lost"; readonly message: string }
@@ -502,6 +514,14 @@ const egressFailed = (
         movedTo,
       };
 };
+
+// Older versions also saved this exact error when the vault could not be opened.
+const MISSING_SIGN_IN = "The saved sign-in is missing. Sign in again.";
+const canRecheckSignIn = (record: ConnectorRecord) =>
+  record.status === "needs-auth" &&
+  record.lastError === MISSING_SIGN_IN &&
+  record.auth.type === "oauth" &&
+  record.auth.credentialRef !== undefined;
 
 const lostGrantMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `${record.displayName} is no longer connected in Scient. Ask the user to reconnect it in Scient Settings → Extensions, then retry.`;
@@ -965,6 +985,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     string,
     { readonly authRevision: number; readonly message: string }
   >();
+  // A provider may have cached an empty tool list while the vault was unavailable.
+  const pendingRediscovery = new Map<string, number>();
   /** SHA-256 fingerprints of rejected non-OAuth secrets so unchanged bad keys stay blocked until updated. */
   const rejectedCredentialFingerprints = new Map<string, string>();
   /**
@@ -1429,7 +1451,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         Effect.gen(function* () {
           const current = yield* findRecord(connectorId);
           if (current === undefined) return;
-          const entry = yield* loadOAuth(current).pipe(Effect.orElseSucceed(() => undefined));
+          const entry = yield* loadOAuth(current);
           if (entry?.material.session?.grantId !== grantId) return;
           yield* markStatus(current, "needs-auth", lastError, refusal);
         }),
@@ -1439,7 +1461,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   /** A borrowed or updated credential is back: bump authRevision so providers refresh stale catalogs. */
   const markConnected = (record: ConnectorRecord) =>
     updateRecord(record.connectorId, (current, updatedAt) =>
-      current.authRevision !== record.authRevision || current.status === "connected"
+      current.authRevision !== record.authRevision ||
+      current.status === "connected" ||
+      (canRecheckSignIn(record) && !canRecheckSignIn(current))
         ? current
         : {
             ...current,
@@ -1502,10 +1526,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (record.auth.type !== "oauth" || record.auth.credentialRef === undefined) {
       return undefined;
     }
-    const stored = yield* credentials.readOwned(record.auth.credentialRef, {
-      type: "connector",
-      connectorId: record.connectorId,
-    });
+    const stored = yield* credentials
+      .readOwned(record.auth.credentialRef, {
+        type: "connector",
+        connectorId: record.connectorId,
+      })
+      .pipe(
+        // A corrupt envelope, like invalid OAuth material below, can only be replaced
+        // by a new sign-in. A vault-open failure must still reach the caller.
+        Effect.catchIf(
+          (error) => error.reason === "invalid-input",
+          () => Effect.succeedNone,
+        ),
+      );
     if (Option.isNone(stored)) return undefined;
     const material = decodeOAuthMaterial(stored.value.material);
     return material === undefined ? undefined : { material, version: stored.value.version };
@@ -1525,6 +1558,30 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     return entry;
   });
+
+  // Retry only the local read. After it succeeds, let the provider discover tools again
+  // (or see a confirmed loss) through the usual authorized request path. Never race a
+  // refresh publishing a refusal for this revision, or wait for it during session setup.
+  const retryDiscovery = (record: ConnectorRecord) =>
+    lifecycle(record.connectorId)
+      .withPermitsIfAvailable(1)(
+        Effect.gen(function* () {
+          if (!oauthCache.has(record.connectorId)) {
+            // Preparing a chat must not bring up a keychain dialog, or queue behind one.
+            if (Option.isSome(accounts) && !(yield* accounts.value.openWithoutPrompt)) return;
+            const loaded = yield* loadOAuth(record).pipe(Effect.timeoutOption("250 millis"));
+            if (Option.isNone(loaded)) return;
+          }
+          yield* updateRecord(record.connectorId, (current, updatedAt) =>
+            current.authRevision !== record.authRevision
+              ? current
+              : { ...current, authRevision: current.authRevision + 1, updatedAt },
+          );
+          if (pendingRediscovery.get(record.connectorId) === record.authRevision)
+            pendingRediscovery.delete(record.connectorId);
+        }),
+      )
+      .pipe(Effect.ignore);
 
   /**
    * Persists a refreshed session of the grant that was read (compare-and-swap
@@ -1598,7 +1655,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         if (record === undefined || record.auth.type !== "oauth" || !isLive(record.connectorId)) {
           return { type: "lost", message: lostGrantMessage(snapshot) } satisfies RefreshOutcome;
         }
-        const entry = yield* loadOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
+        const loaded = yield* loadOAuth(record).pipe(Effect.result);
+        if (Result.isFailure(loaded)) return vaultUnavailable;
+        const entry = loaded.success;
         const session = entry?.material.session;
         if (entry === undefined || session === undefined) {
           return { type: "lost", message: lostGrantMessage(record) } satisfies RefreshOutcome;
@@ -1648,7 +1707,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
           return { type: "lost", message: lostGrantMessage(record) } satisfies RefreshOutcome;
         });
-        if (Exit.isSuccess(refreshed)) return yield* commitRefresh(record, entry, refreshed.value);
+        if (Exit.isSuccess(refreshed)) {
+          const saved = yield* commitRefresh(record, entry, refreshed.value);
+          if (
+            detectedBy === "status_probe" &&
+            canRecheckSignIn(record) &&
+            saved.type === "ok" &&
+            saved.session.grantId === session.grantId &&
+            sessionServes(saved.session, record.url)
+          )
+            yield* markConnected(record);
+          return saved;
+        }
         const failure = Option.getOrUndefined(Exit.findErrorOption(refreshed))?.cause;
         if (isGrantLost(failure)) {
           const lost = yield* loseGrant(
@@ -1776,10 +1846,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         } satisfies Credential;
       }
       case "oauth": {
-        const entry = yield* loadOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
+        const loaded = yield* loadOAuth(record).pipe(Effect.result);
+        if (loaded._tag === "Failure") {
+          // A failed read says nothing about this grant. Do not fall back to another identity.
+          return vaultUnavailable;
+        }
+        const entry = loaded.success;
         let session = entry?.material.session;
         // This app's own sign-in comes first; without one, the dev identity home may lend one.
-        if (session === undefined && devBroker?.binds(record.connectorId, record.url) === true) {
+        if (
+          session === undefined &&
+          (auth.credentialRef === undefined || entry !== undefined) &&
+          !canRecheckSignIn(record) &&
+          devBroker?.binds(record.connectorId, record.url) === true
+        ) {
           return yield* leasedCredential(
             record,
             refusedBorrowedTokens.get(record.connectorId)?.at(-1),
@@ -1787,12 +1867,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         if (session === undefined) {
           if (record.status === "connected") {
-            yield* markStatus(
-              record,
-              "needs-auth",
-              "The saved sign-in is missing. Sign in again.",
-              lostGrantMessage(record),
-            ).pipe(brokenBy(record.connectorId, "connector_call", "unknown"));
+            yield* markStatus(record, "needs-auth", MISSING_SIGN_IN, lostGrantMessage(record)).pipe(
+              brokenBy(record.connectorId, "connector_call", "unknown"),
+            );
           }
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
@@ -1802,7 +1879,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           session.refreshToken !== undefined
         ) {
           const refreshed = yield* refreshSession(record, session.accessToken);
-          if (refreshed.type === "lost" || refreshed.type === "rejected") {
+          if (refreshed.type !== "ok" && refreshed.type !== "transient") {
             return refreshed satisfies Credential;
           }
           session = refreshed.session;
@@ -2169,7 +2246,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       } satisfies SendOutcome;
     }
     const refreshed = yield* refreshSession(record, credential.accessToken);
-    if (refreshed.type === "lost" || refreshed.type === "rejected") {
+    if (refreshed.type !== "ok" && refreshed.type !== "transient") {
       return refreshed satisfies SendOutcome;
     }
     if (refreshed.type === "transient") {
@@ -2196,12 +2273,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       yield* cancelBody(replay.value);
       // Only if the refused grant still owns the connector: a sign-in may have
       // committed while this replay was in flight.
-      yield* markGrantLost(
+      const checked = yield* markGrantLost(
         record.connectorId,
         refreshed.session.grantId,
         "The service no longer accepts this sign-in.",
         lostGrantMessage(record),
-      );
+      ).pipe(Effect.result);
+      if (Result.isFailure(checked)) return vaultUnavailable;
       return { type: "rejected", message: lostGrantMessage(record) } satisfies SendOutcome;
     }
     return {
@@ -2845,6 +2923,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifetimes.delete(connectorId);
     lifecycleLocks.delete(connectorId);
     inFlight.delete(connectorId);
+    pendingRediscovery.delete(connectorId);
     refusedSignIns.delete(connectorId);
   });
 
@@ -2931,8 +3010,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     record: ConnectorRecord,
   ) {
     if (record.auth.type === "oauth") {
-      const stored = yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
-      return stored?.material.session === undefined ? ("needs-auth" as const) : record.status;
+      const stored = yield* readStoredOAuth(record).pipe(Effect.result);
+      if (Result.isFailure(stored)) return record.status;
+      return stored.success?.material.session === undefined
+        ? ("needs-auth" as const)
+        : record.status;
     }
     if (record.auth.type === "credential") {
       const resolved = yield* credentialFor(record);
@@ -3002,7 +3084,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   ...record,
                   status,
                   authRevision: record.authRevision + 1,
-                  lastError: undefined,
+                  lastError: canRecheckSignIn(record) ? MISSING_SIGN_IN : undefined,
                   updatedAt,
                 },
                 { mode: "restore" },
@@ -3448,7 +3530,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       !isAvailableIn(record, input.location.projectId, choiceViewOf(yield* store.read))
     )
       return result("error", "This account is unavailable in this project.");
-    if (record.status === "needs-auth") return result("needs-auth", "Sign in to use this service.");
+    if (record.status === "needs-auth" && !canRecheckSignIn(record))
+      return result("needs-auth", "Sign in to use this service.");
     // Calling its tools is using it: only where a chat would get it (on, eligible, this project).
     if (forCodes && !(yield* isPluginEligible(record)))
       return result(
@@ -3624,10 +3707,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
       return result("error", "The service did not complete the MCP handshake and tool listing.");
     }
-    // The person checked a refused key and the service took it: deliver it again.
+    // Only a successful handshake and tool listing can repair an old missing sign-in here.
     if (
-      record.status === "needs-credential" &&
-      (record.auth.type === "credential" || record.auth.type === "source-control")
+      canRecheckSignIn(record) ||
+      (record.status === "needs-credential" &&
+        (record.auth.type === "credential" || record.auth.type === "source-control"))
     ) {
       rejectedCredentialFingerprints.delete(record.connectorId);
       yield* markConnected(record);
@@ -3941,6 +4025,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ).pipe(Effect.onInterrupt(() => release));
       if (outcome.type !== "response") {
         yield* release;
+        if (
+          outcome.type === "failed" &&
+          outcome.vaultUnavailable &&
+          (rpc.method === "initialize" || rpc.method === "tools/list") &&
+          isLive(record.connectorId)
+        )
+          pendingRediscovery.set(record.connectorId, record.authRevision);
         if (outcome.type === "rejected" && outcome.response !== undefined) {
           const refused = outcome.response;
           // release aborts the socket before best-effort disposal. A vendor may leave its
@@ -4148,7 +4239,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       credential =
         refreshed.type === "ok"
           ? { ...credential, accessToken: refreshed.session.accessToken }
-          : refreshed.type === "transient"
+          : refreshed.type === "transient" || refreshed.type === "failed"
             ? { type: "failed", message: "" }
             : { type: "lost", message: refreshed.message };
     }
@@ -4160,8 +4251,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return yield* lifecycle(record.connectorId).withPermits(1)(
       Effect.gen(function* () {
         const current = yield* findRecord(record.connectorId);
-        const session = (yield* loadOAuth(record).pipe(Effect.orElseSucceed(() => undefined)))
-          ?.material.session;
+        const loaded = yield* loadOAuth(record).pipe(Effect.result);
+        if (Result.isFailure(loaded)) return { status: "unavailable" } as const;
+        const session = loaded.success?.material.session;
         return lendable(current) &&
           current.authRevision === record.authRevision &&
           session !== undefined &&
@@ -4588,9 +4680,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     resolveDelivery: Effect.fn("ConnectorRuntime.resolveDelivery")(function* (input) {
       yield* followSourceControlNow;
       const initial = yield* store.read;
-      // A key refused in this process that changed since under the same reference is delivered
-      // again; an unchanged one waits for the person to update or check it.
       for (const record of initial.connectors) {
+        if (
+          pendingRediscovery.get(record.connectorId) === record.authRevision &&
+          isLive(record.connectorId) &&
+          record.status === "connected" &&
+          record.enabled &&
+          isForAgent(record, input.providerInstanceId) &&
+          isAvailableIn(record, input.projectId, choiceViewOf(initial)) &&
+          (yield* isPluginEligible(record))
+        ) {
+          yield* retryDiscovery(record);
+        }
+        // A key refused in this process that changed since under the same reference is delivered
+        // again; an unchanged one waits for the person to update or check it.
         if (
           record.status === "needs-credential" &&
           record.auth.type === "credential" &&

@@ -14,6 +14,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { ContextHandoffPolicyOverride } from "../ScientContextHandoffPolicy.ts";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
@@ -26,11 +28,39 @@ import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { readForkBoundary } from "./ForkContextBoundary.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 it.live.each(
-  (["stamped", "legacy-unannotated"] as const).map((mode) => ({
-    caseTitle: `preserves ${mode} fork initialization through repeated SQL-frozen forks and source deletion`,
+  (
+    [
+      "stamped",
+      "legacy-unannotated",
+      "control",
+      "clear",
+      "clear-source-deleted",
+      "clear-nested",
+      "clear-draft",
+      "clear-draft-no-handoff",
+      "live-parent",
+      "live-parent-local",
+      "copied-parent",
+      "nested-interleaved",
+      "nested-pre-cut",
+      "clear-switch",
+      "clear-run",
+      "pre-cut",
+      "legacy-clear",
+      "legacy-nested",
+      "clear-byte",
+      "second-clear",
+      "later-switch",
+    ] as const
+  ).map((mode) => ({
+    caseTitle:
+      mode !== "stamped" && mode !== "legacy-unannotated"
+        ? `keeps the selected context at provider send (${mode})`
+        : `preserves ${mode} fork initialization through repeated SQL-frozen forks and source deletion`,
     mode,
   })),
 )("$caseTitle", ({ mode }) =>
@@ -50,7 +80,16 @@ it.live.each(
         makeNativeSessionAdapterV2({
           instanceId,
           driver: ProviderDriverKind.make("omp"),
-          capabilities: AcpProviderCapabilities,
+          capabilities:
+            mode === "clear-draft-no-handoff"
+              ? {
+                  ...AcpProviderCapabilities,
+                  context: {
+                    ...AcpProviderCapabilities.context,
+                    canConsumeHandoffSummaries: false,
+                  },
+                }
+              : AcpProviderCapabilities,
           idAllocator: allocator,
           defaultCwd: cwd,
           continuations: {
@@ -86,7 +125,12 @@ it.live.each(
         { name, runtimePolicyOverride: { cwd } },
         makeLayer([adapter(first), adapter(second)]),
         { configureMcp: false },
-      ).pipe(Layer.provideMerge(SqlitePersistenceMemory));
+      ).pipe(
+        Layer.provideMerge(SqlitePersistenceMemory),
+        Layer.provide(
+          Layer.succeed(ContextHandoffPolicyOverride, mode === "clear-byte" ? "byte" : undefined),
+        ),
+      );
       yield* Effect.gen(function* () {
         const orchestrator = yield* OrchestratorV2;
         const sink = yield* EventSinkV2;
@@ -162,12 +206,14 @@ it.live.each(
           text: string,
           instanceId: ProviderInstanceId,
           ordinal: number,
+          freshContext = false,
         ) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(`handoff-chain:send:${text}`),
             threadId,
-            messageId: MessageId.make(text),
+            messageId: MessageId.make(`m:${threadId}:${ordinal}`),
+            ...(freshContext ? { freshContext: true } : {}),
             text,
             attachments: [],
             modelSelection: model(instanceId),
@@ -195,6 +241,140 @@ it.live.each(
           });
           return yield* orchestrator.getThreadProjection(target);
         });
+        if (mode !== "stamped" && mode !== "legacy-unannotated") {
+          const old = yield* send(sourceId, "BEFORE_SENTINEL", first, 1);
+          const source = yield* send(sourceId, "AFTER_RESET", first, 2, mode !== "control");
+          assert.equal(source.runs[1]!.freshContext === true, mode !== "control");
+          if (mode === "second-clear") yield* send(sourceId, "FUTURE_RESET", first, 3, true);
+          const sql = yield* SqlClient.SqlClient;
+          if (mode === "nested-interleaved") {
+            // Run 2 was queued before the first answer landed.
+            const response = source.turnItems.find((item) => item.type === "assistant_message");
+            const reset = source.turnItems.find(
+              (item) => item.type === "user_message" && item.freshContext,
+            );
+            assert.ok(response && reset);
+            yield* sql`UPDATE orchestration_v2_projection_turn_items SET ordinal=ordinal+1000 WHERE thread_id=${sourceId}`;
+            yield* sql`UPDATE orchestration_v2_projection_turn_items SET ordinal=CASE turn_item_id
+              WHEN ${response.id} THEN ${reset.ordinal} WHEN ${reset.id} THEN ${response.ordinal}
+              ELSE ordinal-1000 END, payload_json=json_set(payload_json,'$.ordinal',CASE turn_item_id
+              WHEN ${response.id} THEN ${reset.ordinal} WHEN ${reset.id} THEN ${response.ordinal}
+              ELSE ordinal-1000 END) WHERE thread_id=${sourceId}`;
+          }
+          const draft = mode === "clear-draft" || mode === "clear-draft-no-handoff";
+          if (draft) {
+            const reset = source.turnItems.find(
+              (item) => item.type === "user_message" && item.freshContext,
+            );
+            assert.ok(reset?.type === "user_message");
+            yield* forkConversation({
+              commandId: CommandId.make("fork-draft"),
+              originThreadId: sourceId,
+              newThreadId: childId,
+              sourceUserMessageId: reset.messageId,
+              workspaceMode: "local",
+            });
+          } else if (mode === "clear-run") {
+            yield* orchestrator.dispatch({
+              type: "thread.fork",
+              commandId: CommandId.make("fork-run"),
+              sourceThreadId: sourceId,
+              targetThreadId: childId,
+              sourcePoint: { type: "latest_stable" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+          } else yield* fork(mode === "pre-cut" ? old : source, childId);
+          const live = mode === "live-parent" || mode === "live-parent-local";
+          if (live || mode === "copied-parent") {
+            // Before frozen membership, T3 read the parent runs and Scient stored local copies.
+            yield* sql`DELETE FROM scient_fork_history WHERE thread_id=${childId}`;
+            yield* sql`DELETE FROM scient_conversation_forks WHERE thread_id=${childId}`;
+            if (live) {
+              yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id=${childId} AND type='fork'`;
+              yield* sql`UPDATE orchestration_v2_projection_threads SET fork_run_ids_json=NULL,
+                payload_json=json_set(json_remove(payload_json,'$.historyOrigin','$.forkLineage'),
+                '$.forkedFrom',json_object('type','run','threadId',${sourceId},'runId',${source.runs[1]!.id}))
+                WHERE thread_id=${childId}`;
+            } else {
+              yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+                (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,inline_work_output)
+                SELECT 'copy:'||turn_item_id,${childId},ordinal,type,status,updated_at,
+                  json_set(payload_json,'$.id','copy:'||turn_item_id,'$.threadId',${childId},
+                  '$.inheritedFrom',json_object('threadId',thread_id,'itemId',turn_item_id,'runId',run_id,'status',status),
+                  '$.runId',NULL,'$.nodeId',NULL,'$.providerThreadId',NULL,'$.providerTurnId',NULL,'$.nativeItemRef',NULL),
+                  inline_work_output FROM orchestration_v2_projection_turn_items WHERE thread_id=${sourceId}`;
+            }
+          }
+          const child =
+            mode === "live-parent-local"
+              ? yield* send(childId, "LOCAL", first, 1)
+              : yield* orchestrator.getThreadProjection(childId);
+          if (draft) assert.isEmpty(child.contextTransfers);
+          assert.isTrue(
+            child.visibleTurnItems.some(
+              ({ item }) => item.type === "user_message" && item.text === "BEFORE_SENTINEL",
+            ),
+          );
+          if (mode === "legacy-clear" || mode === "legacy-nested") {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`UPDATE scient_conversation_forks SET fork_json=json_remove(fork_json,'$.contextBoundary') WHERE thread_id=${childId}`;
+            const firstRead = yield* readForkBoundary(sql, childId);
+            assert.lengthOf(firstRead.resets, 1);
+            assert.strictEqual(yield* readForkBoundary(sql, childId), firstRead);
+          }
+          if (mode === "clear-source-deleted" || mode === "legacy-clear") {
+            yield* orchestrator.dispatch({
+              type: "thread.delete",
+              commandId: CommandId.make("probe-delete"),
+              threadId: sourceId,
+            });
+          }
+          const nested =
+            mode === "clear-nested" || mode === "legacy-nested" || live || mode === "copied-parent";
+          if (nested) {
+            const grand = yield* fork(child, grandId);
+            assert.isTrue(
+              grand.visibleTurnItems.some(
+                ({ item }) => item.type === "user_message" && item.text === "BEFORE_SENTINEL",
+              ),
+            );
+          }
+          const earlier = mode === "nested-pre-cut" || mode === "nested-interleaved";
+          if (earlier) {
+            const answer = child.visibleTurnItems.find(
+              (row) => row.item.type === "assistant_message",
+            );
+            assert.ok(answer?.item.type === "assistant_message");
+            yield* forkConversation({
+              commandId: CommandId.make("fork-before"),
+              originThreadId: childId,
+              newThreadId: grandId,
+              sourceAssistantMessageId: answer.item.messageId,
+              workspaceMode: "local",
+            });
+          }
+          yield* send(
+            nested || earlier ? grandId : childId,
+            "CONTINUE_CHILD",
+            mode === "clear-switch" ? second : first,
+            1,
+          );
+          const delivered = offers.at(-1)!.text;
+          assert.include(delivered, "CONTINUE_CHILD");
+          assert.notInclude(delivered, "FUTURE_RESET");
+          if (draft) assert.equal(delivered, "CONTINUE_CHILD");
+          if (mode === "live-parent-local") assert.include(delivered, "LOCAL");
+          const before = mode === "pre-cut" || earlier;
+          assert.equal(delivered.includes("AFTER_RESET"), !before && !draft);
+          assert.equal(delivered.includes("BEFORE_SENTINEL"), mode === "control" || before);
+          if (mode === "later-switch") {
+            yield* send(childId, "SWITCH_LATER", second, 2);
+            assert.notInclude(offers.at(-1)!.text, "BEFORE_SENTINEL");
+            assert.include(offers.at(-1)!.text, "AFTER_RESET");
+          }
+          return;
+        }
         const source = yield* send(sourceId, "SOURCE", first, 1);
         yield* fork(source, childId);
         const initialized = yield* send(childId, "CHILD", first, 1);

@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ContextHandoff,
   type ScientConversationFork,
 } from "@t3tools/contracts";
+import { forkContextFilter, readForkContext } from "./scient-fork/ForkContextBoundary.ts";
 import { readConversationFork } from "./scient-fork/ConversationForkRecords.ts";
 import {
   readContextHistoryCandidates,
@@ -238,6 +239,7 @@ import {
   presentInheritedMessage,
   readForkHistoryMessageRows,
   countForkHistoryMessages,
+  ForkHistoryReadError,
   readForkHistoryIndex,
   readForkHistoryRows,
   readForkHistoryWindow,
@@ -1078,8 +1080,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<ContextHistoryCandidate>, ProjectionStoreV2Error>;
+  /** Automatic handoff only. Supplying local rows excludes all fork copies, even cleared ones. */
   readonly getForkHistoryItems: (
     threadId: ThreadId,
+    local?: ReadonlyArray<OrchestrationV2TurnItem>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   /**
    * SCIENT-FORK: files the deleted conversations of the thread's lineage name
@@ -6207,6 +6211,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       // A full read shows the whole history; a window reads only what it shows.
       const forkHistory =
         window === undefined ? yield* readForkHistoryIndex(sql, threadId) : undefined;
+      // The full projection renumbers inherited rows before a nested cut. A gap
+      // would move a saved reset onto the wrong item.
+      if (forkHistory?.some((row, index) => row.position !== index))
+        return yield* new ForkHistoryReadError({
+          threadId,
+          detail: "The frozen history has inconsistent positions.",
+        });
       const anchor = window?.historyAnchor?.itemId ?? window?.anchorItemId;
       // Paging into inherited history reads only the inherited rows.
       const anchorInHistory =
@@ -7443,6 +7454,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
         );
 
+    // SCIENT-FORK:START — the fork's full membership fences copies from the local history.
+    const getForkHistoryItems: ProjectionStoreV2Shape["getForkHistoryItems"] = Effect.fn(
+      "ProjectionStore.getForkHistoryItems",
+    )(
+      function* (threadId, local = []) {
+        const index = yield* readForkHistoryIndex(sql, threadId);
+        if (!index.length) return local;
+        const eligible = forkContextFilter(yield* readForkContext(sql, threadId));
+        const history = yield* readForkHistoryRows(
+          sql,
+          threadId,
+          index.filter((row) => eligible(row.position)),
+        );
+        const inherited = new Set(index.map((row) => row.sourceItemId));
+        return [
+          ...history.map((row) => row.item),
+          ...local.filter((item) => !inherited.has(item.id)),
+        ];
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          sql.withTransaction,
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+        ),
+    );
+    // SCIENT-FORK:END
+
     const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = Effect.fn(
       "ProjectionStore.getTurnStartHistory",
     )(
@@ -7495,8 +7533,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               END
           `).map((row) => row.position),
         );
+        const eligible = forkContextFilter(yield* readForkContext(sql, threadId));
         const candidates = index.filter(
-          (row) => row.type !== "user_input_request" || answered.has(row.position),
+          (row) =>
+            eligible(row.position) &&
+            (row.type !== "user_input_request" || answered.has(row.position)),
         );
         // The fork's own copies are listed in its history: shown there, not twice.
         const inherited = yield* readForkCopyIds(
@@ -8731,11 +8772,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : sql<PayloadRow>`SELECT payload_json FROM scient_read_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
-              AND json_extract(payload_json, '$.delivery.status') = 'inline'
+              AND json_extract(header_json, '$.delivery.status') = 'inline'
               AND (
-                json_extract(payload_json, '$.delivery.runId') IN ${sql.in(revertedRunIds)}
+                json_extract(header_json, '$.delivery.runId') IN ${sql.in(revertedRunIds)}
                 OR (
-                  json_extract(payload_json, '$.delivery.runId') IS NULL
+                  json_extract(header_json, '$.delivery.runId') IS NULL
                   AND target_run_id IN ${sql.in(revertedRunIds)}
                 )
               )
@@ -13589,12 +13630,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           sql.withTransaction,
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
         ),
-      getForkHistoryItems: (threadId) =>
-        readForkHistoryIndex(sql, threadId).pipe(
-          Effect.flatMap((index) => readForkHistoryRows(sql, threadId, index)),
-          Effect.map((rows) => rows.map((row) => row.item)),
-          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
-        ),
+      getForkHistoryItems,
       getReleasableFiles,
       getConversationFork: (threadId) =>
         readConversationFork(sql, threadId).pipe(

@@ -29,6 +29,11 @@ const envelopeJson = Schema.fromJsonString(Envelope);
 const encodeEnvelope = Schema.encodeEffect(envelopeJson);
 const decodeEnvelope = Schema.decodeUnknownEffect(envelopeJson);
 const refPattern = /^connector-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const invalidCredential = () =>
+  new ExtensionsError({
+    reason: "invalid-input",
+    message: "The saved connector credential is unreadable.",
+  });
 const unavailable = (cause?: unknown) =>
   new ExtensionsError({
     reason: "state-unavailable",
@@ -59,9 +64,15 @@ export const layer = Layer.effect(
       const legacy = stored.value[0] === 123;
       const bytes = legacy
         ? Redacted.make(stored.value)
-        : yield* vault.decrypt(ref, stored.value).pipe(Effect.mapError(unavailable));
+        : yield* vault
+            .decrypt(ref, stored.value)
+            .pipe(
+              Effect.mapError((error) =>
+                error.reason === "invalid-input" ? invalidCredential() : unavailable(error),
+              ),
+            );
       const envelope = yield* decodeEnvelope(new TextDecoder().decode(Redacted.value(bytes))).pipe(
-        Effect.mapError(unavailable),
+        Effect.mapError(invalidCredential),
       );
       if (legacy) yield* write(ref, envelope);
       return Option.some(envelope);

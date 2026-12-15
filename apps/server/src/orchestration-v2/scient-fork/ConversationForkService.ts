@@ -59,6 +59,7 @@ import {
   type ConversationForkSource,
 } from "./ConversationForkPlan.ts";
 import { makeRunningTurnFork } from "./RunningTurnFork.ts";
+import { captureForkContext, readParentBoundary } from "./ForkContextBoundary.ts";
 import {
   freezeConversationForkNativeSource,
   type ConversationForkNativeSourceDecision,
@@ -92,6 +93,7 @@ export interface ConversationForkAdmission {
   readonly workspaceVerified: boolean;
   readonly checkpointRef: CheckpointRef | null;
   readonly checkpointOid: string | null;
+  readonly contextBoundary: NonNullable<ScientConversationFork["contextBoundary"]>;
   readonly nativeSource: ConversationForkNativeSourceDecision;
 }
 
@@ -572,10 +574,15 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
+    const parent = yield* readParentBoundary(sql, projection, plan.retainedPositions).pipe(
+      sql.withTransaction,
+    );
+    const contextBoundary = captureForkContext(plan.retained, projection, source, parent);
     return {
       projection,
       source,
       plan,
+      contextBoundary,
       markerSource,
       workspaceMode,
       cwd,
@@ -584,12 +591,16 @@ const make = Effect.gen(function* () {
       workspaceVerified: inspected.workspaceVerified,
       checkpointRef,
       checkpointOid,
-      nativeSource: freezeConversationForkNativeSource({
-        projection,
-        retainedSourceItems: plan.retained,
-        boundaryRunId: plan.boundaryRunId,
-        sourceKind: source.kind,
-      }),
+      // An exact end turn alone cannot prove a provider clone starts after /clear.
+      nativeSource:
+        contextBoundary.resets.length > 0
+          ? { strategy: "portable_context", reason: "The fork starts with a fresh context." }
+          : freezeConversationForkNativeSource({
+              projection,
+              retainedSourceItems: plan.retained,
+              boundaryRunId: plan.boundaryRunId,
+              sourceKind: source.kind,
+            }),
     } satisfies ConversationForkAdmission;
   });
 

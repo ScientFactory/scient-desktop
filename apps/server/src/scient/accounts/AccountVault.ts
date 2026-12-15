@@ -495,7 +495,20 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       return yield* useSession((session) => session.encrypt(name, value));
     }),
     decrypt: Effect.fn("AccountVault.decrypt")(function* (name, blob) {
-      return yield* useSession((session) => session.decrypt(name, blob));
+      // Only a failed record check inside an authenticated session indicates bad data.
+      // Opening, reconnecting and checking the vault key can fail independently.
+      return yield* useSession((session) =>
+        session.decrypt(name, blob).pipe(
+          Effect.mapError((error) =>
+            session.native && error !== keychainFailures.invalid
+              ? error
+              : new AccountsError({
+                  reason: "invalid-input",
+                  message: "The vault record could not be verified.",
+                }),
+          ),
+        ),
+      );
     }),
   });
 });

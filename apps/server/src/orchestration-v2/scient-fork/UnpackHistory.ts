@@ -35,10 +35,13 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
     "scient_history_bodies",
   ]) {
     const summaries = name === "scient_history_bodies";
+    const handoffs = name === "orchestration_v2_projection_context_handoffs";
     const eligible = summaries ? sql`typeof(body)='blob'` : sql`scient_packed IS NOT NULL`;
     const restore = summaries
       ? sql`body=(SELECT r.body FROM scient_read_history_bodies r WHERE r.hash=scient_history_bodies.hash)`
-      : sql`payload_json=CAST(scient_unpack_v1(scient_packed) AS TEXT),scient_packed=NULL`;
+      : handoffs
+        ? sql`payload_json=CAST(scient_unpack_handoff_v2(scient_packed) AS TEXT),scient_packed=NULL`
+        : sql`payload_json=CAST(scient_unpack_v1(scient_packed) AS TEXT),scient_packed=NULL`;
     let last: number | undefined;
     for (;;) {
       yield* checkSpace;
@@ -47,7 +50,7 @@ export const unpackHistory = Effect.fn("Storage.unpackHistory")(function* <E, R>
         pos: number;
       }>`UPDATE ${sql(name)} SET ${restore}
         WHERE rowid IN (SELECT rowid FROM ${sql(name)} WHERE ${after} AND ${eligible}
-          ORDER BY rowid LIMIT ${summaries ? 1 : 8}) RETURNING rowid AS pos`;
+          ORDER BY rowid LIMIT ${summaries || handoffs ? 1 : 8}) RETURNING rowid AS pos`;
       if (!rows.length) break;
       count += rows.length;
       last = Math.max(...rows.map((r) => r.pos));
