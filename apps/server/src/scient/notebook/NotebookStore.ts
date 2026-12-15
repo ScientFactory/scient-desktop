@@ -859,14 +859,15 @@ export const makeNotebookStore = Effect.gen(function* () {
       }),
     );
 
+  const releaseNotebook = (notebook: OpenNotebook) =>
+    Effect.sync(() => {
+      notebook.users -= 1;
+      evictIdle();
+    });
+
   /** Opens a notebook for one request, which keeps it in memory until the request ends. */
   const openFor = (address: { readonly cwd: string; readonly path: string }, look = true) =>
-    Effect.acquireRelease(open(address, look), (notebook) =>
-      Effect.sync(() => {
-        notebook.users -= 1;
-        evictIdle();
-      }),
-    );
+    Effect.acquireRelease(open(address, look), releaseNotebook);
 
   yield* Effect.addFinalizer(() =>
     Effect.forEach(
@@ -929,10 +930,10 @@ export const makeNotebookStore = Effect.gen(function* () {
 
   /**
    * A notebook whose bytes are not UTF-8 never opens for editing, but File versions can still
-   * put another version back over it. Null when the notebook is open or its file is UTF-8: then
-   * the ordinary edit restores it, through the open notebook.
+   * put another version back over it. If already open, hold it for the edit before releasing
+   * the opening lock. Otherwise idle eviction could force a strict UTF-8 reopen mid-restore.
    */
-  const restoreUnopened = Effect.fn("NotebookStore.restoreUnopened")(function* (
+  const prepareRestore = Effect.fn("NotebookStore.prepareRestore")(function* (
     request: NotebookEditInput,
     versionId: string,
   ) {
@@ -942,7 +943,15 @@ export const makeNotebookStore = Effect.gen(function* () {
     // Nothing opens the notebook while this holds `opening`.
     return yield* opening.withPermits(1)(
       Effect.gen(function* () {
-        if (notebooks.has(absolutePath)) return null;
+        const notebook = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const existing = notebooks.get(absolutePath);
+            if (existing) existing.users += 1;
+            return existing;
+          }),
+          (existing) => (existing ? releaseNotebook(existing) : Effect.void),
+        );
+        if (notebook) return { notebook };
         const current = yield* fileBytesNow(absolutePath);
         if (NodeBuffer.isUtf8(current)) return null;
         const saved = kept.get(absolutePath) ?? { removed: new Map(), receipts: new Map() };
@@ -964,7 +973,7 @@ export const makeNotebookStore = Effect.gen(function* () {
           refused: outcome.refused,
           ...(outcome.expired.length === 0 ? {} : { expired: outcome.expired }),
         };
-        return restored;
+        return { restored };
       }),
     );
   });
@@ -975,13 +984,11 @@ export const makeNotebookStore = Effect.gen(function* () {
       request.edits.length === 1 &&
       only?._tag === "restore-file-version" &&
       isFileHistoryVersion(only.versionId);
-    if (restoring) {
-      const restored = yield* restoreUnopened(request, only.versionId);
-      if (restored !== null) return restored;
-    }
+    const prepared = restoring ? yield* prepareRestore(request, only.versionId) : null;
+    if (prepared && "restored" in prepared) return prepared.restored;
     // The edit reads the file under the same lock it applies under, so nothing gets in between. A
     // restore reads it itself, as it may be a version that is not UTF-8.
-    const notebook = yield* openFor(request, false);
+    const notebook = prepared?.notebook ?? (yield* openFor(request, false));
     const outcome = yield* notebook.lock.withPermits(1)(
       Effect.gen(function* () {
         const pendingBefore = notebook.pending.length;
