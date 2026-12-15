@@ -28,7 +28,13 @@ import {
   readContextHandoffSummary,
   isLegacyContextHistoryReadable,
 } from "./scient-fork/ContextHistorySource.ts";
-import { handoffMetadataSql, turnItemMetadataSql } from "./scient-fork/ContextHistorySql.ts";
+import {
+  handoffMetadataSql,
+  turnItemMetadataSql,
+  readTurnMetadataSql,
+  recoveryMetadataSql,
+  shownTurnMetadataSql,
+} from "./scient-fork/ContextHistorySql.ts";
 import { handoffHistoryRowsSql } from "./scient-fork/ForkHandoffRanges.ts";
 import {
   readNativeHistoryEstimates,
@@ -3581,6 +3587,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 type = excluded.type,
                 status = excluded.status,
                 updated_at = excluded.updated_at,
+                scient_packed = NULL, -- SCIENT-FORK: a new full payload supersedes any packed version.
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
             `;
@@ -3596,6 +3603,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND node_id IS excluded.node_id
                     AND provider_thread_id IS excluded.provider_thread_id
                     AND provider_turn_id IS excluded.provider_turn_id
+                    AND scient_packed IS NULL -- SCIENT-FORK: active patches cannot retain an old packed payload.
                     AND parent_item_id IS excluded.parent_item_id
                     AND ordinal IS excluded.ordinal
                     AND type IS excluded.type
@@ -3747,6 +3755,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 strategy = excluded.strategy,
                 status = excluded.status,
                 updated_at = excluded.updated_at,
+                scient_packed = NULL, -- SCIENT-FORK: a new full payload supersedes any packed version.
                 payload_json = excluded.payload_json
             `);
               break;
@@ -4973,7 +4982,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 LIMIT 1
               `
                 : yield* sql<PayloadRow>`
-                SELECT ${turnItemMetadataSql(sql, sql`payload_json`)} AS payload_json
+                SELECT CASE WHEN scient_packed IS NOT NULL THEN CAST(scient_unpack_v1(scient_packed) AS TEXT) ELSE ${turnItemMetadataSql(sql, sql`payload_json`)} END AS payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
                   filter?.turnItemTypes === undefined &&
@@ -4994,7 +5003,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
                 -- rowid through selection to avoid a second string-key index lookup.
-                SELECT ${turnItemMetadataSql(sql, sql`item.payload_json`)} AS payload_json,
+                SELECT CASE WHEN item.scient_packed IS NOT NULL THEN CAST(scient_unpack_v1(item.scient_packed) AS TEXT) ELSE ${turnItemMetadataSql(sql, sql`item.payload_json`)} END AS payload_json,
                   tail.turn_item_id AS work_last_id,
                   deferred.last_ordinal AS work_last_ordinal, deferred.item_count AS work_item_count
                 FROM retained
@@ -5838,7 +5847,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
-                SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`)} AS payload_json FROM orchestration_v2_projection_context_handoffs
+                SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`, sql`header_json`)} AS payload_json FROM scient_read_context_handoffs
                 WHERE thread_id = ${threadId} ORDER BY rowid ASC
               `
               : sql<PayloadRow>`
@@ -6203,7 +6212,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const anchorInHistory =
         anchor !== undefined &&
         (yield* sql<{ readonly present: number }>`
-            SELECT 1 AS present FROM scient_fork_history
+            SELECT 1 AS present FROM scient_read_fork_history
             WHERE thread_id = ${threadId} AND source_item_id = ${anchor} LIMIT 1
           `).length > 0;
       // A page anchored in shared history ends there: none of the fork's own
@@ -6358,7 +6367,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               AND node_id IN (SELECT value FROM json_each(${named("nodeId", projection.nodes)}))
           `,
         sql<PayloadRow>`
-            SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`)} AS payload_json FROM orchestration_v2_projection_context_handoffs
+            SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`, sql`header_json`)} AS payload_json FROM scient_read_context_handoffs
             WHERE thread_id = ${threadId}
               AND context_handoff_id IN (
                 SELECT value FROM json_each(${named("contextHandoffId", projection.contextHandoffs)})
@@ -7115,8 +7124,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             decode: (payload) => decodeContextTransferPayload(payload),
           },
         ];
-        const pageSize = 500;
         for (const table of tables) {
+          // SCIENT-FORK: Bound expanded frames before SQLite materializes the window.
+          const pageSize =
+            table.name === "turn_items" || table.name === "context_handoffs" ? 16 : 500;
           let afterRowId = 0;
           while (true) {
             const rows = yield* sql<{
@@ -7129,17 +7140,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WITH page AS (SELECT rowid AS row_id, ${sql(table.id)} AS entity_id,
                 ${sql(table.name === "context_transfers" ? "source_thread_id" : "thread_id")} AS thread_id,
                 ${table.name === "context_transfers" ? sql`target_thread_id` : sql`NULL`} AS target_thread_id,
-                ${
-                  table.name === "context_handoffs"
-                    ? handoffMetadataSql(
-                        sql,
-                        sql`payload_json`,
-                        sql`'legacy-projection:' || context_handoff_id`,
-                      )
-                    : table.name === "turn_items"
-                      ? turnItemMetadataSql(sql, sql`payload_json`)
-                      : sql`payload_json`
-                } AS payload_json
+                ${recoveryMetadataSql(sql, table.name)} AS payload_json
               FROM ${sql(`orchestration_v2_projection_${table.name}`)}
               WHERE rowid > ${afterRowId}
               ORDER BY rowid ASC LIMIT ${pageSize}), sized AS (
@@ -7245,6 +7246,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               json_extract(context.payload_json, '$.historySource.id'), 'legacy-projection:' || context.context_handoff_id))
         `;
         const verifiedLegacy = new Map<string, boolean>();
+        const verifiedBodies = new Map<string, boolean>();
         for (const owner of legacyOwners) {
           const key = `${owner.source_id}:${owner.item_count}:${owner.summary_only}`;
           let readable = verifiedLegacy.get(key);
@@ -7254,6 +7256,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ContextHandoffId.make(owner.source_id),
               owner.item_count,
               owner.summary_only === 1,
+              verifiedBodies,
             );
             verifiedLegacy.set(key, readable);
           }
@@ -7335,7 +7338,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE thread_id = ${threadId} AND scope_id IN ${sql.in(nodes.flatMap((node) => (node.checkpointScopeId === null ? [] : [node.checkpointScopeId])))} ORDER BY ordinal_within_parent ASC, scope_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeCheckpointScopePayload, threadId)));
             const contextHandoffs = yield* sql<PayloadRow>`
-              SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`)} AS payload_json FROM orchestration_v2_projection_context_handoffs
+              SELECT ${handoffMetadataSql(sql, sql`payload_json`, sql`'legacy-projection:' || context_handoff_id`, sql`header_json`)} AS payload_json FROM scient_read_context_handoffs
               WHERE thread_id = ${threadId} ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
             // The fork into this thread and the transfers its handoffs came from, not the thousands of delegated results.
@@ -7349,7 +7352,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextTransferPayload, threadId)));
             const turnItems = yield* sql<PayloadRow>`
-              SELECT ${turnItemMetadataSql(sql, sql`payload_json`)} AS payload_json FROM orchestration_v2_projection_turn_items
+              SELECT CASE WHEN scient_packed IS NOT NULL THEN CAST(scient_unpack_v1(scient_packed) AS TEXT) ELSE ${turnItemMetadataSql(sql, sql`payload_json`)} END AS payload_json FROM orchestration_v2_projection_turn_items
               -- Look up one run's items by key, not by walking the thread's whole history in ordinal order.
               INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
               WHERE thread_id = ${threadId} AND run_id = ${runId} ORDER BY ordinal ASC, turn_item_id ASC
@@ -7396,7 +7399,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT EXISTS(
                   SELECT 1 FROM (
                     SELECT COALESCE(frozen.message_json, message.payload_json) AS payload_json
-                    FROM scient_fork_history AS history
+                    FROM scient_read_fork_history AS history
                     LEFT JOIN scient_fork_frozen_items AS frozen
                       ON frozen.thread_id = history.thread_id
                         AND frozen.position = history.position
@@ -7448,7 +7451,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           return [];
         }
         const rows = yield* sql<PayloadRow>`
-          SELECT item.payload_json FROM orchestration_v2_projection_turn_items AS item
+          SELECT CASE WHEN item.scient_packed IS NULL THEN item.payload_json ELSE CAST(scient_unpack_v1(item.scient_packed) AS TEXT) END AS payload_json FROM orchestration_v2_projection_turn_items AS item
           ${runIds === undefined ? sql`` : sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx`}
           WHERE item.thread_id = ${threadId}
             AND (item.type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
@@ -7477,10 +7480,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ]);
         const answered = new Set(
           (yield* sql<{ readonly position: number }>`
-            SELECT history.position FROM scient_fork_history AS history
+            SELECT history.position FROM scient_read_fork_history AS history
             LEFT JOIN scient_fork_frozen_items AS frozen
               ON frozen.thread_id = history.thread_id AND frozen.position = history.position
-            LEFT JOIN orchestration_v2_projection_turn_items AS item
+            LEFT JOIN scient_read_turn_items AS item
               ON item.turn_item_id = history.source_item_id
             WHERE history.thread_id = ${threadId}
               AND history.item_type = 'user_input_request'
@@ -7543,7 +7546,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   }>`
                     SELECT turn_item_id,
                       CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json
-                    FROM orchestration_v2_projection_turn_items
+                    FROM scient_read_turn_items
                     WHERE thread_id = ${threadId}
                     ORDER BY ordinal ASC, turn_item_id ASC
                   `
@@ -7553,7 +7556,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   }>`
                     SELECT turn_item_id,
                       CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json
-                    FROM orchestration_v2_projection_turn_items
+                    FROM scient_read_turn_items
                     WHERE thread_id = ${threadId}
                       AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
                     ORDER BY +ordinal ASC, turn_item_id ASC
@@ -8633,7 +8636,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 FROM orchestration_v2_projection_runs AS source
                 JOIN orchestration_v2_projection_runs AS destination
                   ON destination.thread_id = source.thread_id AND destination.ordinal = source.ordinal + 1
-                JOIN orchestration_v2_projection_context_handoffs AS handoff
+                JOIN scient_read_context_handoffs AS handoff
                   ON handoff.context_handoff_id = json_extract(destination.payload_json, '$.contextHandoffId')
                 WHERE source.thread_id = ${threadId} AND source.ordinal = ${targetOrdinal}
                   AND source.status = 'failed' AND handoff.thread_id = source.thread_id
@@ -8721,7 +8724,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND type = 'user_input_request' AND status = 'completed'`,
               revertedRunIds.length === 0
                 ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+                : sql<PayloadRow>`SELECT payload_json FROM scient_read_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
               AND json_extract(payload_json, '$.delivery.status') = 'inline'
@@ -8937,7 +8940,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     ) =>
       sql<{ bytes: number }>`
         WITH tool_rows AS (
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          SELECT payload_json FROM scient_read_turn_items
           WHERE thread_id = ${threadId}
             AND (
               type = 'dynamic_tool'
@@ -9055,8 +9058,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getTurnItem: ProjectionStoreV2Shape["getTurnItem"] = ({ threadId, itemId, ownOnly }) =>
       sql<{
         payload_json: string;
-      }>`SELECT ${turnItemMetadataSql(sql, sql`payload_json`)} AS payload_json
-        FROM orchestration_v2_projection_turn_items
+      }>`SELECT ${readTurnMetadataSql(sql)} AS payload_json
+        FROM scient_read_turn_items
         WHERE turn_item_id = ${itemId} AND thread_id = ${threadId}`.pipe(
         Effect.flatMap((rows) =>
           rows[0] !== undefined
@@ -9065,11 +9068,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ? Effect.succeed(null)
               : // SCIENT-FORK: an item a fork shows from its history, as it shows it.
                 sql<{ readonly position: number; readonly payload_json: string | null }>`
-                SELECT history.position, ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
-                FROM scient_fork_history AS history
+                SELECT history.position, ${shownTurnMetadataSql(sql)} AS payload_json
+                FROM scient_read_fork_history AS history
                 LEFT JOIN scient_fork_frozen_items AS frozen
                   ON frozen.thread_id = history.thread_id AND frozen.position = history.position
-                LEFT JOIN orchestration_v2_projection_turn_items AS item
+                LEFT JOIN scient_read_turn_items AS item
                   ON item.turn_item_id = history.source_item_id
                 WHERE history.thread_id = ${threadId} AND history.source_item_id = ${itemId}
                   AND history.source_thread_id <> ${threadId}
@@ -9140,9 +9143,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     `,
         sql<{ payload_json: string }>`
       SELECT item.payload_json
-      FROM orchestration_v2_projection_turn_items AS item
+      FROM scient_read_turn_items AS item
       WHERE item.thread_id = ${threadId}
-        AND item.type = 'dynamic_tool'
+        AND item.type = 'dynamic_tool' AND NOT item.packed_output
         AND (item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
           OR item.payload_json LIKE '%preview_recording_stop%')
@@ -9237,8 +9240,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ? ids
           : ids.filter((id) => releasable(parseThreadSegmentFromAttachmentId(id)));
       const tools = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND type = 'dynamic_tool'
+          SELECT payload_json FROM scient_read_turn_items
+          WHERE thread_id = ${threadId} AND type = 'dynamic_tool' AND NOT packed_output
             AND (
               payload_json LIKE '%htmlRender%'
               OR payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
@@ -9658,12 +9661,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         );
         const payloads = yield* sql<{ at: number; payload_json: string | null }>`
         SELECT json_extract(wanted.value, '$.at') AS at,
-          ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} AS payload_json
+          ${shownTurnMetadataSql(sql)} AS payload_json
         FROM json_each(${sources}) wanted
         LEFT JOIN scient_fork_frozen_items frozen
           ON frozen.thread_id = ${threadId}
             AND frozen.position = json_extract(wanted.value, '$.historyPosition')
-        LEFT JOIN orchestration_v2_projection_turn_items item
+        LEFT JOIN scient_read_turn_items item
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')
       `;
@@ -10789,7 +10792,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       ELSE 0
                     END AS subagent_bytes
                   FROM json_each(${sources}) AS wanted
-                  CROSS JOIN orchestration_v2_projection_turn_items AS item
+                  CROSS JOIN scient_read_turn_items AS item
                     ON item.turn_item_id = json_extract(wanted.value, '$.id')
                     AND item.thread_id = json_extract(wanted.value, '$.threadId')`,
                 candidateMessageIds.length === 0
@@ -12101,7 +12104,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           -- SCIENT-FORK:START - frozen inherited members survive their source's removal.
           UNION ALL
           SELECT thread_id, COUNT(*) AS item_count
-          FROM scient_fork_history
+          FROM scient_read_fork_history
           WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)})) AND source_thread_id <> thread_id
           GROUP BY thread_id
           -- SCIENT-FORK:END

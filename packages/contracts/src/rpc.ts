@@ -1031,6 +1031,9 @@ export const WS_METHODS = {
   // SCIENT-FORK:START — Scient custom model methods.
   ...SCIENT_CUSTOM_MODEL_WS_METHODS,
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — online history optimization.
+  serverOptimizeHistory: "server.optimizeHistory",
+  // SCIENT-FORK:END
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
@@ -1489,6 +1492,13 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
+
+// SCIENT-FORK:START — online history optimization.
+const WsServerOptimizeHistoryRpc = Rpc.make(WS_METHODS.serverOptimizeHistory, {
+  payload: Schema.Struct({ action: Schema.Literals(["pause", "optimize"]) }),
+  error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+// SCIENT-FORK:END
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
@@ -3361,6 +3371,9 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
   WsServerRemoveCustomModelRpc,
   WsServerTestCustomModelRpc,
   WsServerGetSettingsRpc,
+  // SCIENT-FORK:START — online history optimization.
+  WsServerOptimizeHistoryRpc,
+  // SCIENT-FORK:END
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,

@@ -17645,6 +17645,21 @@
   ],
   "127d03b4d22e1c7e": ["The last attempt failed: ", ["reason"]],
   "2b083cdcf213ce2f": "Reclaim",
+  "418e849ec7331fe3": ["Could not change history optimization on ", ["environment"]],
+  "ed793e98a3efab19": "Optimizing history",
+  "9b22ca3bda39a6fd": "Waiting for free disk space",
+  "32e42b0d5757ea1a": "Waiting for database readers",
+  "e53726eb9a32ff16": "Disk space check unavailable",
+  "69dc2eec98e1b9ec": "Some records will retry later",
+  "fcf4008c19f678f8": ["History on ", ["environment"]],
+  "915c23e70f2195ea": [["size"], " database · ", ["free"], " available for reuse"],
+  "96f5980a15af647d": [
+    ["packed"],
+    " records optimized · ",
+    ["removed"],
+    " import duplicates removed"
+  ],
+  "c060c6db54b478e7": "Optimize now",
   "32441d85d8403ba4": "Copy command",
   "ce4546e7cc603908": [
     "Reclaim ",

@@ -15664,6 +15664,31 @@
   "8bcc9cc94e7de1a0": ["Reinicia Scient allí. Estará sin conexión unos ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["El último intento falló: ", ["reason"]],
   "2b083cdcf213ce2f": "Recuperar",
+  "418e849ec7331fe3": [
+    "No se pudo cambiar la optimización del historial en ",
+    ["environment"],
+    "."
+  ],
+  "ed793e98a3efab19": "Optimizando el historial",
+  "9b22ca3bda39a6fd": "Esperando espacio libre en disco",
+  "32e42b0d5757ea1a": "Esperando a que terminen las lecturas de la base de datos",
+  "e53726eb9a32ff16": "No se puede comprobar el espacio en disco",
+  "69dc2eec98e1b9ec": "Se volverá a intentar con algunos registros más tarde",
+  "fcf4008c19f678f8": ["Historial en ", ["environment"]],
+  "915c23e70f2195ea": [
+    "Base de datos de ",
+    ["size"],
+    " · ",
+    ["free"],
+    " disponibles para reutilizar"
+  ],
+  "96f5980a15af647d": [
+    ["packed"],
+    " registros optimizados · ",
+    ["removed"],
+    " duplicados de importación eliminados"
+  ],
+  "c060c6db54b478e7": "Optimizar ahora",
   "32441d85d8403ba4": "Copiar comando",
   "ce4546e7cc603908": ["¿Recuperar ", { "i": 1, "v": "v" }, " en ", { "i": 2, "v": "v" }, "?"],
   "019579a7bdd9c9cb": [

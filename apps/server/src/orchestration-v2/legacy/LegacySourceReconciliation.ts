@@ -97,7 +97,7 @@ export const writeLegacySourceEvents = Effect.fn("writeLegacySourceEvents")(func
                   }>`SELECT payload_json FROM orchestration_v2_projection_plans WHERE thread_id = ${event.threadId} AND plan_id = ${event.payload.id}`
                 : yield* sql<{
                     payload_json: string;
-                  }>`SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id = ${event.threadId} AND turn_item_id = ${event.payload.id}`;
+                  }>`SELECT payload_json FROM scient_read_turn_items WHERE thread_id = ${event.threadId} AND turn_item_id = ${event.payload.id}`;
           const row = rows[0];
           if (row === undefined) {
             representedGroups.delete(group(event));

@@ -4845,6 +4845,10 @@ export const layerWsRpc = (
           [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
           [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
           [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
+          // SCIENT-FORK:START — online history optimization.
+          [WS_METHODS.serverOptimizeHistory]: ({ action }) =>
+            databaseStorage.optimizeHistory(action),
+          // SCIENT-FORK:END
           [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
           [WS_METHODS.peerLinksList]: (_input) =>
             peerLinks.list.pipe(Effect.map((links) => ({ links }))),

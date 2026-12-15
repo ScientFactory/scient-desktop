@@ -555,7 +555,7 @@ const forkHistoryHitsQuery = (
         COALESCE(frozen.message_json, message.payload_json) AS payload_json,
         COALESCE(json_extract(frozen.message_json, '$.createdAt'), message.created_at)
           AS created_at
-      FROM scient_fork_history AS history
+      FROM scient_read_fork_history AS history
       LEFT JOIN scient_fork_frozen_items AS frozen
         ON frozen.thread_id = history.thread_id AND frozen.position = history.position
       LEFT JOIN orchestration_v2_projection_messages AS message

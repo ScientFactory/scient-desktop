@@ -67,7 +67,12 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
 
 export const runDoctor = Effect.fn("runDoctor")(function* (
   paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
-  options: { readonly fix: boolean; readonly dryRun: boolean; readonly interactive?: boolean },
+  options: {
+    readonly fix: boolean;
+    readonly dryRun: boolean;
+    readonly interactive?: boolean;
+    readonly unpackHistory?: boolean;
+  },
 ) {
   const databasePath = paths.dbPath;
   const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
@@ -76,6 +81,25 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
   yield* Console.log(
     `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
   );
+  // SCIENT-FORK:START — explicit offline recovery is separate from --fix.
+  if (options.unpackHistory) {
+    yield* Console.log(
+      "Unpack compressed history and shared fork positions. This needs additional disk space and pauses automatic optimization. The migration ledger stays in place.",
+    );
+    if (options.dryRun) return;
+    const service = yield* BootService.BootService;
+    const recovered = yield* service.withStopped(
+      lockServerHome(paths).pipe(
+        Effect.andThen(DatabaseMaintenance.unpackDatabaseHistory(databasePath, status.file)),
+        Effect.scoped,
+      ),
+    );
+    yield* Console.log(
+      `Unpacked ${recovered} records and fork spans. History optimization is paused.`,
+    );
+    return;
+  }
+  // SCIENT-FORK:END
   const legacyRecords = status.legacyOnlyRecords;
   if (status.legacyDatabaseBytes !== null) {
     yield* Console.log(
@@ -204,6 +228,14 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
 
 export const doctorCommand = Command.make("doctor", {
   ...projectLocationFlags,
+  // SCIENT-FORK:START — recovery is never implicit.
+  unpackHistory: Flag.Boolean("unpack-history").pipe(
+    Flag.withDescription(
+      "Restore full history rows and pause optimization. Requires extra disk space. Does not downgrade the database.",
+    ),
+    Flag.withDefault(false),
+  ),
+  // SCIENT-FORK:END
   fix: Flag.Boolean("fix").pipe(
     Flag.withDescription("Apply the recommended repairs without prompting."),
     Flag.withDefault(false),
@@ -225,9 +257,11 @@ export const doctorCommand = Command.make("doctor", {
       yield* reportSettingsFile().pipe(
         Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
       );
-      yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
-        Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
-      );
+      yield* runDoctor(config, {
+        fix: flags.fix,
+        dryRun: flags.dryRun,
+        unpackHistory: flags.unpackHistory,
+      }).pipe(Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))));
     }),
   ),
 );

@@ -474,7 +474,7 @@ const make = Effect.gen(function* () {
         message.updated_at,
         item.turn_item_id IS NOT NULL AS imported
       FROM projection_thread_messages AS message
-      LEFT JOIN orchestration_v2_projection_turn_items AS item
+      LEFT JOIN scient_read_turn_items AS item
         ON item.turn_item_id = ${`${IMPORT_EVENT_PREFIX}:turn-item:`} || message.message_id
        AND item.thread_id = message.thread_id
       WHERE message.thread_id = ${threadId}

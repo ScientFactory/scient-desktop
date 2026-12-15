@@ -253,6 +253,12 @@ const prepare = Effect.fn("ForkHandoffRanges.prepare")(function* (threadId: Thre
 const captureAsBefore = (sql: SqlClient.SqlClient, handoff: OrchestrationV2ContextHandoff) =>
   Effect.gen(function* () {
     const source = handoff.historySource!;
+    // Recreate the original physical layout for this reference implementation, including
+    // the old-table update trigger used to simulate a rewrite during conversion.
+    yield* sql`INSERT INTO scient_fork_history
+      SELECT s.thread_id,m.position,m.source_thread_id,m.source_item_id,m.item_type,m.message_id,
+        m.turn_start,m.user_turn FROM scient_fork_spans s JOIN scient_fork_members m ON m.block=s.block`;
+    yield* sql`DELETE FROM scient_fork_spans`;
     yield* sql`DELETE FROM scient_handoff_history WHERE source_id = ${source.id}`;
     yield* sql`DELETE FROM scient_handoff_history_ranges WHERE source_id = ${source.id}`;
     yield* sql`
@@ -669,7 +675,7 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations();
     yield* runScientMigrations(sql);
-    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id = 31`;
+    yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id >= 31`;
     yield* sql`DROP TABLE scient_handoff_history_ranges`;
     yield* sql`INSERT INTO scient_fork_history
       (thread_id, position, source_thread_id, source_item_id, item_type, message_id, turn_start, user_turn)
@@ -684,7 +690,10 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
       SELECT * FROM (${handoffHistoryRowsSql(sql, sql`${"old"}`)}) ORDER BY position`;
     const before = yield* sql<HandoffHistoryRow>`
       SELECT * FROM scient_handoff_history ORDER BY position`;
-    assert.deepStrictEqual(yield* runScientMigrations(sql), [[31, "fork-handoff-history-ranges"]]);
+    assert.deepStrictEqual(yield* runScientMigrations(sql), [
+      [31, "fork-handoff-history-ranges"],
+      [32, "compact-history"],
+    ]);
     assert.deepStrictEqual(yield* rows, before);
     assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void), {
       ranges: 1,

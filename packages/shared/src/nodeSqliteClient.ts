@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- synchronous digest checks inside node:sqlite callbacks.
+// SCIENT-FORK:START — identical history decoding on reader, writer and fallback connections.
+import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
+import { HISTORY_FRAME_BYTES, installHistoryReader } from "./scientSqliteHistory.ts";
+// SCIENT-FORK:END
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
@@ -26,6 +32,12 @@ import * as Client from "effect/sql/SqlClient";
 import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
+
+// SCIENT-FORK:START — raw connections used to replay production SQL need the same functions.
+export { HISTORY_FRAME_BYTES };
+export const registerHistoryFunctions = (db: NodeSqlite.DatabaseSync) =>
+  installHistoryReader(db, NodeZlib, NodeCrypto, HISTORY_FRAME_BYTES);
+// SCIENT-FORK:END
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -229,6 +241,8 @@ try {
     readOnly: workerData.readOnly,
     allowExtension: workerData.allowExtension,
   });
+  // SCIENT-FORK: use the same bounded decoder in bundled workers.
+  (${installHistoryReader.toString()})(next, require("node:zlib"), require("node:crypto"), ${HISTORY_FRAME_BYTES});
   next.exec("PRAGMA busy_timeout = 5000;");
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
@@ -966,6 +980,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
           }),
       }).pipe(Effect.orDie),
     );
+    // SCIENT-FORK: synchronous fallback and memory databases.
+    registerHistoryFunctions(db);
     const statementReaderCache = new WeakMap<NodeSqlite.StatementSync, boolean>();
     const hasRows = (statement: NodeSqlite.StatementSync): boolean => {
       const cached = statementReaderCache.get(statement);

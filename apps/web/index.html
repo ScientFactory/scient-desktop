@@ -744,7 +744,7 @@
         <div id="boot-shell-card" aria-label="Scient splash screen">
           <img id="boot-shell-logo" src="/scient-symbol.svg" alt="Scient" />
           <div id="boot-shell-progress" hidden>
-            <p id="boot-shell-progress-title">Finishing update</p>
+            <p id="boot-shell-progress-title">Updating database</p>
             <div id="boot-shell-progress-track" aria-hidden="true">
               <div id="boot-shell-progress-step"></div>
               <div id="boot-shell-progress-done"></div>
@@ -754,7 +754,7 @@
               ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
             </p>
             <p id="boot-shell-progress-hint" hidden>
-              This step can take a while with a lot of chat history. Scient opens when it's done.
+              Large histories can take a few minutes. Keep Scient open to avoid repeating this step.
             </p>
           </div>
         </div>
@@ -796,16 +796,29 @@
           elapsedLabel.textContent = elapsed >= 3000 ? ` · ${formatElapsed(elapsed)}` : "";
           hint.hidden = !progress.long && elapsed < 15000;
         };
-        const updateMigrationProgress = async () => {
+        // SCIENT-FORK:START — keep the clock running if the backend is busy, with one pending read.
+        let lastProgress = null;
+        let reading = false;
+        const updateMigrationProgress = () => {
           if (!migrationPanel.isConnected) return;
-          try {
-            render(await readMigrationProgress());
-          } catch {
-            render(null);
+          render(lastProgress);
+          if (!reading) {
+            reading = true;
+            Promise.resolve()
+              .then(() => readMigrationProgress())
+              .then((progress) => {
+                lastProgress = progress;
+                if (migrationPanel.isConnected) render(progress);
+              })
+              .catch(() => {}) // Keep the last known step through a temporary delay.
+              .finally(() => {
+                reading = false;
+              });
           }
-          if (migrationPanel.isConnected) setTimeout(updateMigrationProgress, 1000);
+          setTimeout(updateMigrationProgress, 1000);
         };
-        void updateMigrationProgress();
+        updateMigrationProgress();
+        // SCIENT-FORK:END
       }
     </script>
     <script type="module" src="/src/bootstrap.ts"></script>

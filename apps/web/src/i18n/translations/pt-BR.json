@@ -15709,6 +15709,31 @@
   ],
   "127d03b4d22e1c7e": ["A última tentativa falhou: ", ["reason"]],
   "2b083cdcf213ce2f": "Recuperar",
+  "418e849ec7331fe3": [
+    "Não foi possível alterar a otimização do histórico em ",
+    ["environment"],
+    "."
+  ],
+  "ed793e98a3efab19": "Otimizando o histórico",
+  "9b22ca3bda39a6fd": "Aguardando espaço livre em disco",
+  "32e42b0d5757ea1a": "Aguardando o fim das leituras do banco de dados",
+  "e53726eb9a32ff16": "Não é possível verificar o espaço em disco",
+  "69dc2eec98e1b9ec": "Alguns registros serão processados novamente mais tarde",
+  "fcf4008c19f678f8": ["Histórico em ", ["environment"]],
+  "915c23e70f2195ea": [
+    "Banco de dados de ",
+    ["size"],
+    " · ",
+    ["free"],
+    " disponíveis para reutilização"
+  ],
+  "96f5980a15af647d": [
+    ["packed"],
+    " registros otimizados · ",
+    ["removed"],
+    " duplicatas de importação removidas"
+  ],
+  "c060c6db54b478e7": "Otimizar agora",
   "32441d85d8403ba4": "Copiar comando",
   "ce4546e7cc603908": ["Recuperar ", { "i": 1, "v": "v" }, " em ", { "i": 2, "v": "v" }, "?"],
   "019579a7bdd9c9cb": [

@@ -11,7 +11,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 // SCIENT-FORK:START — Scient forks and handoffs read their sources' rows by reference.
 import {
-  purgeScientThreadContentBatch,
+  purgeScientThreadBatches,
   scientCandidateSources,
   scientHandoffShownThreads,
   scientHoldsDeletedThreadContent,
@@ -316,7 +316,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreads = (deletedThreadId: string | undefined) =>
       sql<{
         readonly thread_id: string;
       }>`
@@ -434,13 +434,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 // SCIENT-FORK:END
               ])
         }
-    `.pipe(NodeSqliteClient.readOnly);
+    `;
 
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
     ) {
-      const threads = yield* purgeableThreads(deletedThreadId);
+      const threads = yield* purgeableThreads(deletedThreadId).pipe(NodeSqliteClient.readOnly);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
       // Each statement commits on its own, so a huge thread never holds the writer for long.
@@ -506,7 +506,15 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           `);
         }
         // SCIENT-FORK:START
-        yield* drain(purgeScientThreadContentBatch(sql, threadId, PURGE_BATCH_SIZE));
+        for (const batch of purgeScientThreadBatches(
+          sql,
+          threadId,
+          PURGE_BATCH_SIZE,
+          // The original fork may already have released its spans. Start from the
+          // candidate itself and recheck live owners and pending work in the delete.
+          purgeableThreads(threadId),
+        ))
+          yield* drain(batch);
         // SCIENT-FORK:END
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`

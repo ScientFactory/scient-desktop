@@ -4,7 +4,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export const JSON_FIELD_READ_BYTES = 64 * 1024;
+import { HISTORY_FRAME_BYTES } from "@t3tools/shared/nodeSqliteClient";
+
+export const JSON_FIELD_READ_BYTES = HISTORY_FRAME_BYTES;
 export class JsonStringFieldReadError extends Schema.TaggedError<JsonStringFieldReadError>()(
   "JsonStringFieldReadError",
   { field: Schema.String, detail: Schema.String },
@@ -14,6 +16,7 @@ export const readJsonStringFieldPage = Effect.fn("ContextHistory.readStringPage"
   E,
 >(input: {
   readonly field: "summary" | "summaryText" | "text";
+  readonly alignedFrames?: boolean;
   readonly offset: number;
   readonly maxChars: number;
   readonly read: (byteOffset: number, byteLength: number) => Effect.Effect<Uint8Array, E>;
@@ -62,7 +65,11 @@ export const readJsonStringFieldPage = Effect.fn("ContextHistory.readStringPage"
     };
   };
   while (true) {
-    const bytes = yield* input.read(byteOffset, JSON_FIELD_READ_BYTES);
+    // A short final frame cannot be followed by an unaligned frame read.
+    const bytes =
+      input.alignedFrames && byteOffset % JSON_FIELD_READ_BYTES !== 0
+        ? new Uint8Array(0)
+        : yield* input.read(byteOffset, JSON_FIELD_READ_BYTES);
     if (bytes.byteLength === 0)
       return yield* new JsonStringFieldReadError({
         field: input.field,

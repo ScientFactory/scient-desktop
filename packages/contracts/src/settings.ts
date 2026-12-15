@@ -1555,6 +1555,27 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
 export const DATABASE_COMPACTION_RECOMMENDED_BYTES = 1024 ** 3;
 
 export const DatabaseStorageStatus = Schema.Struct({
+  // SCIENT-FORK:START — optional for connections to an older server.
+  history: Schema.optionalKey(
+    Schema.Struct({
+      activity: Schema.Literals([
+        "paused",
+        "active",
+        "idle",
+        "working",
+        "complete",
+        "retry",
+        "low-space",
+        "checkpoint",
+        "unavailable",
+      ]),
+      packed: Schema.Number,
+      removed: Schema.Number,
+      avoided: Schema.Number,
+      skipped: Schema.Number,
+    }),
+  ),
+  // SCIENT-FORK:END
   databaseBytes: Schema.Number,
   /** Free pages inside the file that an offline VACUUM (or incremental auto_vacuum) returns to disk. */
   reclaimableBytes: Schema.Number,

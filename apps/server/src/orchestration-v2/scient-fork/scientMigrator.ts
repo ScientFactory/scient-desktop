@@ -40,6 +40,7 @@ import Migration027 from "./migrations/027_BrowserHistory.ts";
 import Migration028 from "./migrations/028_CopyLegacyHandoffSources.ts";
 import Migration029 from "./migrations/029_SharedHistoryBodies.ts";
 import Migration030 from "./migrations/030_ConversationForkRecords.ts";
+import Migration032 from "./migrations/032_CompactHistory.ts";
 import Migration031 from "./migrations/031_ForkHandoffHistoryRanges.ts";
 
 export class ScientMigrationError extends Schema.TaggedError<ScientMigrationError>()(
@@ -104,6 +105,7 @@ export const SCIENT_MIGRATIONS: ReadonlyArray<ScientMigration> = [
   { id: 29, name: "shared-history-bodies", effect: Migration029 },
   { id: 30, name: "conversation-fork-records", effect: Migration030 },
   { id: 31, name: "fork-handoff-history-ranges", effect: Migration031 },
+  { id: 32, name: "compact-history", effect: Migration032 },
 ] as const;
 
 const loader = Migrator.fromRecord(
@@ -206,7 +208,9 @@ const reconcileFormerImport17 = Effect.fn("reconcileFormerImport17")(function* (
  * The Migrator's high-water mark hides gaps; reject skipped IDs, mismatched names, and future
  * migrations before running anything against incompatible state.
  */
-const validateLedger = Effect.fn("validateScientLedger")(function* (sql: SqlClient.SqlClient) {
+export const validateLedger = Effect.fn("validateScientLedger")(function* (
+  sql: SqlClient.SqlClient,
+) {
   const rows = yield* sql<LedgerRow>`
     SELECT migration_id, name FROM scient_schema_migrations ORDER BY migration_id
   `;

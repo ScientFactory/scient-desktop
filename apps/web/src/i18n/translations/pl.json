@@ -17356,6 +17356,25 @@
   ],
   "127d03b4d22e1c7e": ["Ostatnia próba nie powiodła się: ", ["reason"]],
   "2b083cdcf213ce2f": "Odzyskaj",
+  "418e849ec7331fe3": [
+    "Nie udało się zmienić ustawień optymalizacji historii w środowisku ",
+    ["environment"],
+    "."
+  ],
+  "ed793e98a3efab19": "Optymalizowanie historii",
+  "9b22ca3bda39a6fd": "Oczekiwanie na wolne miejsce na dysku",
+  "32e42b0d5757ea1a": "Oczekiwanie na zakończenie odczytu z bazy danych",
+  "e53726eb9a32ff16": "Nie można sprawdzić miejsca na dysku",
+  "69dc2eec98e1b9ec": "Próba przetworzenia części rekordów zostanie ponowiona później",
+  "fcf4008c19f678f8": ["Historia w środowisku ", ["environment"]],
+  "915c23e70f2195ea": ["Rozmiar bazy danych ", ["size"], " · Do ponownego użycia ", ["free"]],
+  "96f5980a15af647d": [
+    "Zoptymalizowane rekordy ",
+    ["packed"],
+    " · Usunięte duplikaty z importu ",
+    ["removed"]
+  ],
+  "c060c6db54b478e7": "Optymalizuj teraz",
   "32441d85d8403ba4": "Skopiuj polecenie",
   "ce4546e7cc603908": ["Odzyskaj ", { "i": 1, "v": "v" }, " w ", { "i": 2, "v": "v" }, "?"],
   "019579a7bdd9c9cb": [
