@@ -75,7 +75,7 @@ jobs:
 
   # SCIENT-FORK:END
 
-  # SCIENT-FORK:START — test, build and typecheck lanes always run fresh unless reused.
+  # SCIENT-FORK:START — only literal release notes can replace the full test matrices.
   # Changes retains upstream ownership for release smoke and exact native gates.
   # Unknown diffs fail open; the nightly run and a main push that cannot reuse run every lane.
   # SCIENT-FORK:END
@@ -97,6 +97,7 @@ jobs:
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
       # SCIENT-FORK:START — native selectors share this immutable-diff checkout.
+      notes_only: ${{ steps.notes.outcome == 'success' && steps.notes.outputs.notes_only == 'true' }}
       compute_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.changed }}
       real_kernel: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.real_kernel }}
       managed_python: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.managed_python }}
@@ -170,6 +171,11 @@ jobs:
         if: ${{ !cancelled() && steps.macos_overleaf_gate.outcome == 'success' }}
         continue-on-error: true
         run: node .github/scripts/overleaf-macos-ci-gate.mjs
+      - name: Check for a literal release catalog edit
+        id: notes
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        continue-on-error: true
+        run: node .github/scripts/ci-release-notes.cjs
   # SCIENT-FORK:END
 
   # Lint and the desktop build each get a runner so they run side by side.
@@ -347,7 +353,7 @@ jobs:
     name: ${{ matrix.part == 1 && 'Test' || format('Test {0}', matrix.part) }}
     # SCIENT-FORK:END
     needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — retain the measured standard-runner workspace ceiling.
     timeout-minutes: 20
@@ -552,6 +558,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # SCIENT-FORK:START — only an isolated data edit can replace the three test matrices.
+  release_notes:
+    name: Release notes
+    needs: [queue_ci, changes]
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.result == 'success' && needs.changes.outputs.notes_only == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Install Chromium for the release notes dialog
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Test the shipped catalog, dialog, history and release machinery
+        run: vp test run apps/web/src/scient/releaseNotes/ scripts/scient-release-machinery.test.ts
+  # SCIENT-FORK:END
+
   # The web suite is the largest outside the server. In the shared Test job it
   # started last and ran alone for about 40s after everything else finished.
   # Browser tests are bound by the Vite server transforming modules for each
@@ -560,7 +595,7 @@ jobs:
   # SCIENT-FORK:START — duration-balanced hosted shards, JSON reports and performance suites.
   test_web:
     needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     name: Test Web ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — headroom over the slowest web shard (upstream: 10).
@@ -693,7 +728,7 @@ jobs:
   test_server:
     # The organization allows 60 concurrent jobs; twelve runners keep each near four minutes.
     needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     name: Test Server ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — upstream's 20-minute limit; the slowest shard takes about 5 minutes.
@@ -1267,7 +1302,7 @@ jobs:
 
   windows_packaging:
     needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.windows_changed != 'false' }}
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.windows_changed != 'false' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     # SCIENT-FORK:START — the installer job waits on its Linux prerequisites through the API.
     permissions:
       contents: read
@@ -1282,7 +1317,7 @@ jobs:
 
   remote_server_packaging:
     needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.remote_server_changed != 'false' }}
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.remote_server_changed != 'false' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     uses: ./.github/workflows/remote-server-packaging.yml
 
   linux_packaging:
@@ -1302,7 +1337,7 @@ jobs:
         env:
           SOURCE_URL: ${{ needs.queue_ci.outputs.source_url }}
         run: |
-          printf 'All suites passed in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
 
   test_server_reused:
     needs: [queue_ci]
@@ -1315,7 +1350,7 @@ jobs:
         env:
           SOURCE_URL: ${{ needs.queue_ci.outputs.source_url }}
         run: |
-          printf 'All suites passed in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
 
   # SCIENT-FORK:START — release/stable's protection requires these names on the promoted commit.
   # A skipped matrix reports one unexpanded name, so a reused run reports each one here.
@@ -1333,12 +1368,12 @@ jobs:
         env:
           SOURCE_URL: ${{ needs.queue_ci.outputs.source_url }}
         run: |
-          printf 'Passed in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
   # SCIENT-FORK:END
 
   qualification:
     name: Qualification receipt
-    needs: [queue_ci, changes, lint, build, test, test_web, test_server, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
+    needs: [queue_ci, changes, lint, build, release_notes, test, test_web, test_server, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1373,7 +1408,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [queue_ci, changes, lint, build, test, test_web, test_server, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
+    needs: [queue_ci, changes, lint, build, release_notes, test, test_web, test_server, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # SCIENT-FORK:START — the quarantine reads failed jobs' logs.
@@ -1414,8 +1449,10 @@ jobs:
             if (!ok) core.setFailed('A failure matches no open quarantine row; see the summary.');
 
       # A failure accepted by the quarantine above counts as a pass for these gates.
+      # The native scripts also require the workspace matrix. For catalog edits
+      # ci-check enforces the native selectors and the focused replacement directly.
       - name: Require applicable native qualification
-        if: needs.queue_ci.outputs.reused != 'true'
+        if: needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.notes_only != 'true'
         env:
           WORKSPACE_RESULT: ${{ steps.quarantine.outputs.ok == 'true' && needs.test.result == 'failure' && 'success' || needs.test.result }}
           DETECTION_RESULT: ${{ needs.changes.result }}

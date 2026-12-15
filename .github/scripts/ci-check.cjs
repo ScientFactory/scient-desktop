@@ -10,8 +10,15 @@ const GATED = {
   linux_packaging: ["linux_changed"],
 };
 const REPORTERS = ["test_web_reused", "test_server_reused", "stable_contexts_reused"];
-const ALWAYS = ["changes", "lint", "build", "test", "test_web", "test_server"];
-const JOBS = ["queue_ci", ...ALWAYS, ...Object.keys(GATED), ...REPORTERS];
+const STANDARD = ["changes", "lint", "build", "test", "test_web", "test_server"];
+const REPLACED_BY_NOTES = [
+  "test",
+  "test_web",
+  "test_server",
+  "windows_packaging",
+  "remote_server_packaging",
+];
+const JOBS = ["queue_ci", "release_notes", ...STANDARD, ...Object.keys(GATED), ...REPORTERS];
 // Evidence and upkeep only: these run beside the gate and never block a merge.
 const ADVISORY = ["overleaf_macos", "main_caches"];
 
@@ -26,6 +33,7 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     needs.changes?.result === "success"
       ? (needs.changes.outputs ?? {})
       : {};
+  const notesOnly = !reused && gates.notes_only === "true";
   const errors = Object.keys(needs)
     .filter((job) => !expected.includes(job))
     .map((job) => `Unknown CI job: ${job}`);
@@ -44,6 +52,8 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     let skip = false;
     if (job === "queue_ci") skip = !probes;
     else if (job === "qualification") skip = !qualify;
+    else if (job === "release_notes") skip = !notesOnly;
+    else if (notesOnly && REPLACED_BY_NOTES.includes(job)) skip = true;
     else if (reporting) skip = !reused;
     else if (job === "overleaf_windows")
       skip =

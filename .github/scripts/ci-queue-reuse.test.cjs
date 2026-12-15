@@ -627,6 +627,26 @@ function receiptFixture(t, event) {
 const written = (f) =>
   JSON.parse(fs.readFileSync(path.join(f.temp, "ci-queue-reuse/receipt.json"), "utf8"));
 
+test("catalog qualification requires focused tests and records no matrix reports", async (t) => {
+  for (const event of ["pull_request", "merge_group"]) {
+    const f = receiptFixture(t, event);
+    f.needs.changes.outputs = { notes_only: "true" };
+    for (const job of [
+      "test",
+      "test_web",
+      "test_server",
+      "windows_packaging",
+      "remote_server_packaging",
+    ])
+      f.needs[job].result = "skipped";
+    f.needs.release_notes.result = "failure";
+    await assert.rejects(writeReceipt(f), /release_notes: failure/);
+    f.needs.release_notes.result = "success";
+    assert.equal(await writeReceipt(f), true);
+    assert.deepEqual(written(f).reports, { web: false, server: false });
+  }
+});
+
 test("queue receipt requires every lane, including non-required layout and mobile lint", async (t) => {
   const f = receiptFixture(t, "merge_group");
   for (const job of JOBS) {

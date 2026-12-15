@@ -17,8 +17,14 @@ the workflow still reports whitespace and checker-test results without inventing
 work. The full product suite also runs for documentation-only changes so every protected context
 is present and the repository cannot merge around its own branch policy.
 
-Release-note changes run the full lanes like any other change. The Web suite validates the
-shipped catalog (`releaseNotes/model.test.ts`).
+A pull request or merge group that changes only literal entries in
+`apps/web/src/scient/releaseNotes/catalog.ts` runs **Release notes** in place of the workspace,
+web and server test matrices and Windows and remote-server packaging. It tests the shipped catalog,
+dialog and history in Chromium, and the release machinery. Lint, type checking and the desktop
+build still run. A failed or missing focused check blocks the merge. A change to any other file,
+an expression in the catalog, a change outside the array or an uncertain diff keeps normal CI.
+The existing exact-content reuse rules apply. A focused receipt records no web or server shard
+reports. Nightly runs, manual runs and main pushes without exact queue evidence run the full suite.
 
 For every pull request, merge-queue candidate (`merge_group`), and push to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs these quality
 gates (a queue candidate or main push may reuse an exact earlier qualification, described below):
@@ -157,19 +163,15 @@ The receipt certifies all applicable lanes, including web browser tests and mobi
   never ran runs normal CI, and the nightly `schedule` run qualifies main's tip fresh on every
   computer.
 
-Documentation and upstream provenance keep their event-specific checks; required check names and
-branch protections are unchanged. On valid reuse, the expensive jobs are skipped; `Test` reports
-the source qualification and `Transfer report artifact` still verifies the restored measurement.
-A matrix job skipped as a whole reports one unexpanded name, so a reusing queue candidate runs
-small `Test Web N` and `Test Server N` jobs that report the required shard names.
+Documentation and upstream provenance keep their event-specific checks. Required check names and
+branch protections stay the same. When CI reuses a run, the summaries link to the source.
+Small reporting jobs preserve the names required by `release/stable` because GitHub gives a
+skipped matrix only one unexpanded name.
 
-Before confirming reuse, the run validates and republishes `thread-transfer-results` and every
-shard's Vitest JSON report under the normal artifact names, using its own run attempt. It reads
-reports only from a source that ran the same workflow content (the same tree, or for a push the
-same commit), so the source always has the shards this run's matrix names. The reuse job and
-`Test` summaries link to the source run. This preserves the successful main-push baseline
-consumed by the transfer reporter. Native packaging artifacts remain on the linked source run;
-releases still build their own artifacts.
+Before confirming reuse, CI validates and republishes each recorded suite's Vitest shard reports
+under its own run attempt. It restores `thread-transfer-results` when the server suite ran.
+A catalog-only run produces no transfer measurements. Native packaging artifacts remain on
+the linked source run. Releases still build their own artifacts.
 
 A source qualifies through its gates, not its overall result: the newest run of that head must
 be in progress or completed with success or failure, and its latest attempt must hold exactly one
