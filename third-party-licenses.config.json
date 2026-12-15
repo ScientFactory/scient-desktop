@@ -64,6 +64,12 @@
       "noticeFile": "third-party-licenses/sharp-libvips-1.2.4.txt"
     },
     {
+      "name": "@img/sharp-libvips-darwin-x64",
+      "version": "1.2.4",
+      "sourceUrl": "https://www.npmjs.com/package/@img/sharp-libvips-darwin-x64/v/1.2.4",
+      "noticeFile": "third-party-licenses/sharp-libvips-1.2.4.txt"
+    },
+    {
       "name": "@img/sharp-libvips-linux-x64",
       "version": "1.2.4",
       "sourceUrl": "https://www.npmjs.com/package/@img/sharp-libvips-linux-x64/v/1.2.4",
