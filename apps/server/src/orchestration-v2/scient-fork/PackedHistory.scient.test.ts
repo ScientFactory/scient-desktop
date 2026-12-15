@@ -14,7 +14,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import {
   createHistoryViews,
   dropHistoryViews,
-} from "../../persistence/Migrations/155_FramedHandoffs.ts";
+} from "../../persistence/Migrations/156_PackedHistoryGuards.ts";
 import { packProjectionPage } from "./PackedHistory.ts";
 
 const command = JSON.stringify({
@@ -71,6 +71,11 @@ it.effect("preserves the order and duplicates of delivered omission lists", () =
     yield* sql`INSERT INTO orchestration_v2_projection_context_handoffs (context_handoff_id,thread_id,target_run_id,to_provider_thread_id,strategy,status,updated_at,payload_json)
  VALUES ('h','t','r','p','test','ready','now',${payload})`;
     yield* packProjectionPage(sql, "context_handoffs");
+    assert.isTrue(
+      yield* Effect.isFailure(
+        sql`UPDATE orchestration_v2_projection_context_handoffs SET payload_json='{}' WHERE context_handoff_id='h'`,
+      ),
+    );
     assert.deepStrictEqual(
       yield* sql`SELECT json_type(payload_json,'$.delivery.omittedItemIds') AS ids FROM orchestration_v2_projection_context_handoffs`,
       [{ ids: null }],
@@ -137,6 +142,11 @@ it.effect(
         yield* sql`SELECT scient_packed IS NOT NULL AS packed FROM orchestration_v2_projection_turn_items`,
         [{ packed: 1 }],
       );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          sql`UPDATE orchestration_v2_projection_turn_items SET payload_json='{}' WHERE turn_item_id='old'`,
+        ),
+      );
       assert.deepEqual(yield* snapshot, original);
       yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -144,6 +154,11 @@ it.effect(
           yield* sql`ALTER TABLE orchestration_v2_projection_turn_items ADD COLUMN later TEXT`;
           yield* createHistoryViews(sql);
         }),
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          sql`UPDATE orchestration_v2_projection_turn_items SET payload_json='{}' WHERE turn_item_id='old'`,
+        ),
       );
       assert.deepEqual(yield* snapshot, original);
       assert.equal(yield* store.getTranscriptByteFloor(threadId, 1), before);

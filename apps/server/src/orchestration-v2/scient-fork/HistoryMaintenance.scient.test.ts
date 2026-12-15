@@ -259,3 +259,32 @@ it.effect("retires an exact multi-megabyte insertion on its own and preserves it
     );
   }).pipe(Effect.provide(layerMemory)),
 );
+
+it.effect("revisits reused rowids even when the rebuilt projections reach the old cursor", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const run = maintainHistory(sql, Effect.succeed("idle"), () => {}).pipe(
+      Effect.provideService(Clock.Clock, { ...(yield* Clock.Clock), sleep: () => Effect.yieldNow }),
+    );
+    yield* sql`INSERT INTO scient_storage_progress(job,cursor,next_sweep)
+      VALUES ('turn_items',2,604800000),('context_handoffs',2,604800000)`;
+    const output = "text".repeat(2048);
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,inline_work_output)
+      SELECT value,'parent',key,'dynamic_tool','completed','now',json_object('type','dynamic_tool','output',${output}),0
+      FROM json_each('["a","b","c"]')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_context_handoffs
+      (context_handoff_id,thread_id,target_run_id,to_provider_thread_id,strategy,status,updated_at,payload_json)
+      SELECT value,'parent',value,'p','test','ready','now',${JSON.stringify({ delivery: { status: "injected", omittedItemIds: [output] } })}
+      FROM json_each('["a","b","c"]')`;
+    yield* run;
+    assert.deepEqual(
+      yield* sql`SELECT job,converted FROM scient_storage_progress
+      WHERE job IN ('turn_items','context_handoffs') ORDER BY job`,
+      [
+        { job: "context_handoffs", converted: 3 },
+        { job: "turn_items", converted: 3 },
+      ],
+    );
+  }).pipe(Effect.provide(layerMemory)),
+);

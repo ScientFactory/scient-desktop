@@ -689,7 +689,9 @@ existing payloads in place. Background maintenance can pack accepted delivery re
 checks the entire sequence, and the writer compares the decoded bytes with the current row
 before swapping. Pending deliveries and larger records stay intact. The original 4 MiB
 single-frame limit still applies to tools. For future schema rebuilds use the view helpers
-in `155_FramedHandoffs.ts`. Doctor restores the original JSON one receipt at a time and keeps
+in `156_PackedHistoryGuards.ts`. Migration 156 rejects direct JSON rewrites that leave a
+packed copy unchanged. Read the full payload through the view and clear `scient_packed`
+in the same update when replacing it. Doctor restores the original JSON one receipt at a time and keeps
 the migration ledger, so older servers still refuse the upgraded profile.
 
 A fork's first provider turn receives a bounded transcript, so older items can be omitted. Recovery
