@@ -25,11 +25,31 @@ async function openStashWindow(storage: SharedLocalStorage) {
   };
 }
 
-function storedIds(storage: SharedLocalStorage): string[] {
+function storedEntries(storage: SharedLocalStorage): PromptStashEntry[] {
   const stored = JSON.parse(storage.getItem(PROMPT_STASH_STORAGE_KEY) ?? "{}") as {
     state: { entries: PromptStashEntry[] };
   };
-  return stored.state.entries.map(({ id }) => id);
+  return stored.state.entries;
+}
+
+function storedIds(storage: SharedLocalStorage): string[] {
+  return storedEntries(storage).map(({ id }) => id);
+}
+
+/** `storage`, except that the window's first read of the stash runs `firstRead` instead. */
+function withFirstStashRead(
+  storage: SharedLocalStorage,
+  firstRead: (read: () => string | null) => string | null,
+): SharedLocalStorage {
+  let read = false;
+  return {
+    ...storage,
+    getItem: (key) => {
+      if (key !== PROMPT_STASH_STORAGE_KEY || read) return storage.getItem(key);
+      read = true;
+      return firstRead(() => storage.getItem(key));
+    },
+  };
 }
 
 describe("prompt stash across app windows", () => {
@@ -83,6 +103,77 @@ describe("prompt stash across app windows", () => {
 
     expect(finished.attached).toBe(false);
     expect(storedIds(storage)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "right after this window first read the stash",
+      (read: () => string | null, otherWindowSaves: () => void) => {
+        const before = read();
+        otherWindowSaves();
+        return before;
+      },
+    ],
+    [
+      "but this window's first read of the stash fails",
+      (_read: () => string | null, otherWindowSaves: () => void) => {
+        otherWindowSaves();
+        throw new DOMException("denied", "SecurityError");
+      },
+    ],
+  ])("keeps a prompt another window saves %s", async (_case, firstRead) => {
+    const storage = sharedLocalStorage();
+    const otherWindowSaves = () =>
+      storage.setItem(
+        PROMPT_STASH_STORAGE_KEY,
+        JSON.stringify({
+          version: 2,
+          state: { entries: [entry("from-other", "2026-10-30T12:00:00.000Z")] },
+        }),
+      );
+    using opened = await openStashWindow(
+      withFirstStashRead(storage, (read) => firstRead(read, otherWindowSaves)),
+    );
+
+    opened.store.getState().stashEntry(entry("from-opened", "2026-10-30T12:01:00.000Z"));
+
+    expect(storedIds(storage)).toEqual(["from-opened", "from-other"]);
+  });
+
+  it("keeps an image's place in a prompt another window is still saving when this window opens", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openStashWindow(storage);
+    const prompt = "Compare ![shot.png](t3-context://v1/image/image_img-1) here";
+    first.store.getState().stashEntry({
+      ...entry("with-image", "2026-10-30T12:00:00.000Z"),
+      prompt,
+      pendingImageCount: 1,
+    });
+    using second = await openStashWindow(storage);
+    second.store.getState().stashEntry(entry("from-second", "2026-10-30T12:01:00.000Z"));
+
+    const image = {
+      id: "img-1",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      dataUrl: "data",
+    };
+    expect(
+      first.store.getState().finalizeEntryImages("with-image", {
+        sourceImageIds: ["img-1"],
+        attachments: [image],
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      }).attached,
+    ).toBe(true);
+
+    const saved = storedEntries(storage).find(({ id }) => id === "with-image");
+    expect(saved?.prompt).toBe(prompt);
+    expect(saved?.attachments).toEqual([image]);
+    expect(saved?.unreadableImageNames ?? []).toEqual([]);
+    second.receiveStorageEvent();
+    expect(second.store.getState().takeEntry("with-image").entry?.prompt).toBe(prompt);
   });
 
   it("refuses a stash from a second window once another window filled the stash", async () => {

@@ -59,7 +59,7 @@ function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   for (const { kind, contextId } of collectComposerContextReferences(entry.prompt)) {
     if (kind === "image") prompt = removeInlineContextReference(prompt, contextId).prompt;
   }
-  return {
+  const cleared = {
     ...entry,
     prompt,
     pendingImageCount: 0,
@@ -71,6 +71,10 @@ function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
       ),
     ],
   };
+  // SCIENT-FORK:START — another app window may still be encoding these images; see orphanCleanups.
+  orphanCleanups.set(entry.id, { stored: entry, cleared });
+  // SCIENT-FORK:END
+  return cleared;
 }
 
 export function partitionStashAttachments(
@@ -113,16 +117,23 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   durable: boolean;
 } {
   try {
+    // SCIENT-FORK:START — another app window may still be encoding an entry cleaned up here.
+    const storedEntries = toStoredEntries(entries);
     baseStashStorage.setItem(
       PROMPT_STASH_STORAGE_KEY,
       JSON.stringify({
         version: PROMPT_STASH_STORAGE_VERSION,
-        state: { entries },
+        state: { entries: storedEntries },
       }),
     );
+    // SCIENT-FORK:END
     unpersistedFinalizedEntryIds.clear();
     // SCIENT-FORK:START — app windows share the stash; what this window holds is now stored.
-    stashWindowSync.didWrite(entries);
+    stashWindowSync.didWrite(storedEntries);
+    const storedIds = new Set(storedEntries.map((entry) => entry.id));
+    for (const id of orphanCleanups.keys()) {
+      if (!storedIds.has(id)) orphanCleanups.delete(id);
+    }
     // SCIENT-FORK:END
     return { written: true, durable: storageIsDurable };
   } catch (error) {
@@ -177,6 +188,31 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
 
 // SCIENT-FORK:START — app windows share the stash, including unsaved removals.
 const stashWindowSync = createPromptStashWindowSync(readStoredEntries);
+
+/**
+ * Pending images cleared on load, keyed by entry id. Encoders do not survive a reload, but the
+ * window that stashed the entry may still be open and about to finish them. The clearing is
+ * only how this window shows the entry: what it stores, and what window sync compares, stays the
+ * stored entry until this window changes or takes it, or the encoding window finishes it.
+ */
+const orphanCleanups = new Map<
+  string,
+  { readonly stored: PromptStashEntry; readonly cleared: PromptStashEntry }
+>();
+
+function toStoredEntries(entries: ReadonlyArray<PromptStashEntry>): PromptStashEntry[] {
+  return entries.map((entry) => {
+    const cleanup = orphanCleanups.get(entry.id);
+    return cleanup?.cleared === entry ? cleanup.stored : entry;
+  });
+}
+
+function fromStoredEntries(entries: ReadonlyArray<PromptStashEntry>): PromptStashEntry[] {
+  return entries.map((entry) => {
+    const cleanup = orphanCleanups.get(entry.id);
+    return cleanup?.stored === entry ? cleanup.cleared : entry;
+  });
+}
 // SCIENT-FORK:END
 
 interface PromptStashStoreState {
@@ -290,16 +326,15 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 // Another window's save is readable here before its storage event arrives.
 function adoptStoredEntries(): void {
   const local = usePromptStashStore.getState().entries;
-  const merged = stashWindowSync.adoptStored(local);
+  const merged = fromStoredEntries(stashWindowSync.adoptStored(toStoredEntries(local)));
   const mergedIds = new Set(merged.map((entry) => entry.id));
   const entries = latestEntries(merged).filter((entry) => mergedIds.has(entry.id));
   if (entries !== local) usePromptStashStore.setState({ entries });
 }
 
-// Memory reflects the stored entries before orphaned pending images were cleared from them;
-// the clearing is this window's own change, so a later adopt must not undo it.
+// Memory was hydrated from one read of storage; mapping its cleanups back gives that read.
 function setStoredBaseline(): void {
-  stashWindowSync.setBaseline(readStoredEntries() ?? usePromptStashStore.getState().entries);
+  stashWindowSync.setBaseline(toStoredEntries(usePromptStashStore.getState().entries));
 }
 
 setStoredBaseline();
