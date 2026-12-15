@@ -18,6 +18,7 @@ interface BranchState {
 }
 
 export interface LazyWorkspaceTreeSnapshot {
+  readonly inbox?: ProjectListDirectoryResult["inbox"];
   readonly entries: ReadonlyMap<string, ProjectDirectoryEntry>;
   readonly failures: ReadonlyArray<{ readonly relativeDirectory: string; readonly error: string }>;
   readonly loadingDirectories: ReadonlySet<string>;
@@ -63,6 +64,7 @@ function errorMessage(error: unknown): string {
 export class LazyWorkspaceTreeController {
   readonly #model: FileTree;
   readonly #loadDirectory: LazyWorkspaceTreeControllerOptions["loadDirectory"];
+  #inbox: ProjectListDirectoryResult["inbox"];
   readonly #onSnapshot: LazyWorkspaceTreeControllerOptions["onSnapshot"];
   readonly #branches = new Map<string, BranchState>();
   readonly #entries = new Map<string, ProjectDirectoryEntry>();
@@ -321,7 +323,13 @@ export class LazyWorkspaceTreeController {
         if (!result.complete) {
           throw new Error("The server returned an incomplete directory listing. Refresh to retry.");
         }
+        const previous = this.#inbox;
+        if (relativeDirectory === "") this.#inbox = result.inbox;
         this.#apply(relativeDirectory, result.entries);
+        // A badge can change without any row being added, renamed or removed.
+        if (previous?.path !== this.#inbox?.path || previous?.count !== this.#inbox?.count) {
+          this.#model.setComposition(this.#model.getComposition());
+        }
         return true;
       })
       .catch((error: unknown) => {
@@ -560,8 +568,15 @@ export class LazyWorkspaceTreeController {
         (entry): entry is [string, BranchState & { error: string }] => entry[1].error !== null,
       )
       .map(([relativeDirectory, branch]) => ({ relativeDirectory, error: branch.error }));
+    const entries = new Map(this.#entries);
+    if (this.#inbox?.path) {
+      const folder = entries.get(this.#inbox.path);
+      if (folder?.kind === "directory")
+        entries.set(folder.relativePath, { ...folder, inboxCount: this.#inbox.count });
+    }
     this.#onSnapshot({
-      entries: new Map(this.#entries),
+      entries,
+      inbox: this.#inbox,
       failures,
       loadingDirectories: new Set(
         [...this.#branches.entries()]

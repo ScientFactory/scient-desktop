@@ -19,6 +19,8 @@ import {
   Project,
   ProjectCreatePayload,
   ProjectUpdatePayload,
+  WorkspaceInboxAction,
+  WorkspaceInboxStatus,
   ProjectId,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
@@ -86,6 +88,18 @@ const ProjectReadTool = Tool.make("scient_project_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const ProjectInboxTool = Tool.make("scient_project_inbox", {
+  ...shared,
+  description:
+    "Inspect a Scient project's Inbox and candidate folders, create one, assign an existing folder or remove its designation. Assign and remove require the project-relative folder. Leaves files and existing rules intact.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: ProjectId,
+    action: WorkspaceInboxAction,
+    folder: Schema.optionalKey(NonBlankString),
+  }),
+  success: WorkspaceInboxStatus,
+}).annotate(Tool.Destructive, true);
 const ProjectCreateTool = Tool.make("scient_project_create", {
   ...shared,
   description:
@@ -264,6 +278,7 @@ export const ProjectToolkit = Toolkit.make(
   ThreadImportTool,
   ProjectListTool,
   ProjectReadTool,
+  ProjectInboxTool,
   ProjectCreateTool,
   ProjectUpdateTool,
   ProjectDeleteTool,

@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { initializeScientProject } from "@scientfactory/project-init";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { WorkspaceEntryChange } from "@t3tools/contracts";
@@ -73,6 +74,86 @@ const change = (project: string, home: string, request: WorkspaceEntryChange) =>
   );
 
 it.layer(layer, { excludeTestServices: true })("changeWorkspaceEntries", (it) => {
+  it.effect(
+    "adds, discovers and unsets a nested Inbox without changing project or folder rules",
+    () =>
+      Effect.gen(function* () {
+        const { project, home, write, read } = yield* fixture;
+        const inbox = (action: "inspect" | "assign" | "remove" | "create", folder?: string) =>
+          change(project, home, { _tag: "inbox", action, ...(folder ? { folder } : {}) });
+        yield* inbox("create").pipe(Effect.flip);
+        yield* Effect.promise(async () => {
+          await initializeScientProject({ root: project, title: "Demo" });
+          await write("life/_inbox/AGENTS.md", "My rules");
+          await write("life/_inbox/talk.pdf");
+          await write("Incoming/.scient-inbox", "different");
+          await write("node_modules/Inbox/file");
+        });
+        const identity = yield* Effect.promise(() => read(".scient/project.json"));
+        yield* inbox("assign", "life/_inbox").pipe(Effect.flip);
+        yield* inbox("remove", "Inbox - Demo");
+        expect((yield* inbox("inspect")).inbox).toMatchObject({
+          path: null,
+          suggestions: expect.arrayContaining(["life/_inbox"]),
+        });
+        for (const folder of [
+          "../bad",
+          "life/../Incoming",
+          "C:\\temp",
+          ".scient",
+          "node_modules/Inbox",
+          "Incoming",
+          "life/_inbox/talk.pdf",
+        ])
+          yield* inbox("assign", folder).pipe(Effect.flip);
+        expect((yield* inbox("assign", "life/_inbox")).inbox).toMatchObject({
+          path: "life/_inbox",
+          count: 1,
+        });
+        yield* Effect.promise(() =>
+          NodeFSP.rename(NodePath.join(project, "life"), NodePath.join(project, "notes")),
+        );
+        expect((yield* inbox("inspect")).inbox?.path).toBe("notes/_inbox");
+        yield* inbox("remove", "life/_inbox").pipe(Effect.flip);
+        yield* inbox("remove", "notes/_inbox");
+        expect((yield* inbox("create")).inbox?.path).toBe("Inbox - project");
+        yield* Effect.promise(async () => {
+          expect(await read("notes/_inbox/AGENTS.md")).toBe("My rules");
+          expect(await read("notes/_inbox/talk.pdf")).toBe("life/_inbox/talk.pdf");
+          expect(await read("notes/_inbox/.scient-inbox")).toBeNull();
+          expect(await read("Incoming/.scient-inbox")).toBe("different");
+          expect(await read(".scient/project.json")).toBe(identity);
+          expect(await read("Inbox - project/AGENTS.md")).toContain("Filing instructions");
+        });
+      }),
+  );
+  it.effect(
+    "offers candidates for a pre-Inbox identity and recognizes the chosen folder after a rename",
+    () =>
+      Effect.gen(function* () {
+        const { project, home, write, read } = yield* fixture;
+        yield* Effect.promise(async () => {
+          await initializeScientProject({ root: project, title: "Older" });
+          const identity = JSON.parse((await read(".scient/project.json"))!);
+          delete identity.inboxFolder;
+          await write(".scient/project.json", JSON.stringify(identity));
+          await NodeFSP.rm(NodePath.join(project, "Inbox - Older"), { recursive: true });
+          await write("Incoming/letter");
+        });
+        const inspect = () => change(project, home, { _tag: "inbox", action: "inspect" });
+        expect((yield* inspect()).inbox).toEqual({
+          path: null,
+          count: 0,
+          suggestions: ["Incoming"],
+        });
+        expect(yield* Effect.promise(() => read("Incoming/AGENTS.md"))).toBeNull();
+        yield* change(project, home, { _tag: "inbox", action: "assign", folder: "Incoming" });
+        yield* Effect.promise(() =>
+          NodeFSP.rename(NodePath.join(project, "Incoming"), NodePath.join(project, "Queue")),
+        );
+        expect((yield* inspect()).inbox).toMatchObject({ path: "Queue", count: 1 });
+      }),
+  );
   describe("move and copy", () => {
     it.effect("moves files and folders, picks free names, and never puts a folder in itself", () =>
       Effect.gen(function* () {
@@ -269,6 +350,34 @@ it.layer(layer, { excludeTestServices: true })("changeWorkspaceEntries", (it) =>
       }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "does not assign an Inbox through a symlink or follow linked instructions",
+      () =>
+        Effect.gen(function* () {
+          const { base, project, home, read } = yield* fixture;
+          yield* Effect.promise(async () => {
+            await initializeScientProject({ root: project, title: "Demo" });
+            await NodeFSP.mkdir(NodePath.join(base, "outside", "incoming"), { recursive: true });
+            await NodeFSP.symlink(
+              NodePath.join(base, "outside"),
+              NodePath.join(project, "linked"),
+              "dir",
+            );
+            await NodeFSP.mkdir(NodePath.join(project, "custom"));
+            await NodeFSP.symlink(
+              NodePath.join(project, "AGENTS.md"),
+              NodePath.join(project, "custom", "AGENTS.md"),
+            );
+          });
+          yield* change(project, home, { _tag: "inbox", action: "remove", folder: "Inbox - Demo" });
+          for (const folder of ["linked/incoming", "custom"]) {
+            yield* change(project, home, { _tag: "inbox", action: "assign", folder }).pipe(
+              Effect.flip,
+            );
+            expect(yield* Effect.promise(() => read(`${folder}/.scient-inbox`))).toBeNull();
+          }
+        }),
+    );
     it.effect.skipIf(!symlinksSupported)("refuses a path through a linked folder", () =>
       Effect.gen(function* () {
         const { base, project, home, write } = yield* fixture;

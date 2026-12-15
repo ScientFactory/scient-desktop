@@ -114,7 +114,9 @@ export function scientReadOnlyRowDecoration(
     }
     const count = treeEntriesRef.current.get(relativePath)?.inboxCount;
     if (row.kind === "directory" && count !== undefined) {
-      const label = relativePath.startsWith("Inbox - ") ? resolve(msg("Inbox")) : relativePath;
+      const label = relativePath.startsWith("Inbox - ")
+        ? resolve(msg("Inbox"))
+        : (relativePath.split("/").at(-1) ?? relativePath);
       const badge = count > 0 ? String(count) : "";
       return {
         text: label + badge,

@@ -166,6 +166,7 @@ export default function FileBrowserPanel({
   const treeSelectionPathRef = useRef<string | null>(null);
   // SCIENT-FORK:START — New document and Connect for a folder (scient/files)
   const folderActions = useScientFolderActions({
+    inbox: treeSnapshot.inbox,
     environmentId,
     cwd,
     selectedPath,
@@ -696,6 +697,7 @@ export default function FileBrowserPanel({
         />
         {folderActions.toolbarButtons}
         <WorkspaceFilesMenu
+          onAddInbox={folderActions.addInbox}
           view={directoryView}
           onViewChange={changeDirectoryView}
           refresh={{

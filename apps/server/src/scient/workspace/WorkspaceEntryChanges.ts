@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
+import { manageProjectInbox } from "./ProjectInbox.ts";
 import { workspaceEntryDisposition } from "./WorkspaceEntryPolicy.ts";
 import {
   moveToTrash,
@@ -343,9 +344,9 @@ export const changeWorkspaceEntries = Effect.fn("WorkspaceEntryChanges.change")(
   const completed: WorkspaceEntryChangeOutcome[] = [];
   const run = (work: () => Promise<void>) =>
     Effect.tryPromise({
-      try: async () => {
+      try: async (): Promise<WorkspaceEntryChangeResult> => {
         await work();
-        return { entries: completed } satisfies WorkspaceEntryChangeResult;
+        return { entries: completed };
       },
       catch: (error) => {
         const partial = (error as { completed?: WorkspaceEntryChangeOutcome[] }).completed;
@@ -355,6 +356,17 @@ export const changeWorkspaceEntries = Effect.fn("WorkspaceEntryChanges.change")(
 
   const change = input.change;
   switch (change._tag) {
+    case "inbox": {
+      // Validate the workspace against the same root resolver as other Files operations.
+      yield* resolve("AGENTS.md");
+      return yield* Effect.tryPromise({
+        try: async (): Promise<WorkspaceEntryChangeResult> => ({
+          entries: [],
+          inbox: await manageProjectInbox(cwd, change),
+        }),
+        catch: (error) => toChangeError(error, []),
+      });
+    }
     case "create-folder":
     case "create-file": {
       const isFolder = change._tag === "create-folder";

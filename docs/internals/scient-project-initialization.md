@@ -57,7 +57,12 @@ Every new setup creates an `Inbox - <project name>/` folder with editable
 `AGENTS.md` and a hidden `.scient-inbox` containing the project ID. Use an
 unused name, adding a number on collision. The optional `inboxFolder` in the
 identity is the original name. Files verifies the marker and can find a renamed
-Inbox at the top level. Existing initialized projects stay unchanged.
+Inbox, including a nested folder. Files and `scient_project_inbox` share
+the same operations. They keep the current location in `.scient/inbox.json`
+after explicit changes, leaving the original identity alone. A null path
+records removal. Recovery searches up to 2,048 folders for a moved marker.
+Names are suggestions only. Existing initialized projects stay unchanged
+until the user asks for an Inbox.
 
 New projects can start with General (only the Inbox), Study (`Courses/`)
 or Research (`Notes/` and `Writing/`). Before writing metadata or creating

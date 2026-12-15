@@ -84,7 +84,7 @@ These instructions are a starting point. Develop them with the user as the proje
 
 ## Inbox
 
-The top-level folder marked by \`.scient-inbox\` holds unsorted material. Check it when relevant to the request and read its \`AGENTS.md\` first. Leave files in place unless the user asks you to organize them.
+Use scient_project_inbox with inspect to locate the Inbox. The folder marked by \`.scient-inbox\` holds unsorted material. Check it when relevant to the request and read its \`AGENTS.md\` first. Leave files in place unless the user asks you to organize them.
 
 ## Keeping the project up to date
 

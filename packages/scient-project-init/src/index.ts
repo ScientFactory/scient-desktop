@@ -153,7 +153,9 @@ function inboxName(title: string) {
   return `Inbox - ${safe || "Project"}`;
 }
 
-async function availableInbox(root: string, title: string) {
+export { inboxGuidance };
+
+export async function availableInbox(root: string, title: string) {
   const base = inboxName(title);
   let name = base;
   for (let index = 2; (await snapshotPath(NodePath.join(root, name))).kind !== "missing"; index++) {

@@ -35,6 +35,7 @@ import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
+import { manageProjectInbox } from "../../../scient/workspace/ProjectInbox.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -918,6 +919,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           message: "The project was not found.",
         });
       return (yield* withSavedProjectSettings)(result.value);
+    }),
+  ),
+  scient_project_inbox: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const projects = yield* access;
+      const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
+      if (Option.isNone(result))
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The project was not found.",
+        });
+      yield* check;
+      return yield* Effect.tryPromise({
+        try: () => manageProjectInbox(result.value.workspaceRoot, input),
+        catch: (error) =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              error instanceof Error ? error.message : "Could not manage this project's Inbox.",
+          }),
+      });
     }),
   ),
   scient_project_create: McpToolAccess.writesEnvironment(

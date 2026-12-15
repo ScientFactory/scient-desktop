@@ -24,7 +24,19 @@ const TransferItems = Schema.Array(WorkspaceEntryTransferItem).check(
   Schema.isMaxLength(MAX_ENTRIES),
 );
 
+export const WorkspaceInboxAction = Schema.Literals(["inspect", "create", "assign", "remove"]);
+export const WorkspaceInboxStatus = Schema.Struct({
+  path: Schema.NullOr(EntryPath),
+  count: Schema.Number,
+  suggestions: Schema.Array(EntryPath),
+});
+export type WorkspaceInboxStatus = typeof WorkspaceInboxStatus.Type;
+
 export const WorkspaceEntryChange = Schema.Union([
+  Schema.TaggedStruct("inbox", {
+    action: WorkspaceInboxAction,
+    folder: Schema.optionalKey(EntryPath),
+  }),
   /** A new empty folder or file; a taken name becomes "name 2", "name 3". */
   Schema.TaggedStruct("create-folder", { relativePath: EntryPath }),
   Schema.TaggedStruct("create-file", { relativePath: EntryPath }),
@@ -79,6 +91,7 @@ export const WorkspaceEntryChangeOutcome = Schema.Struct({
 export type WorkspaceEntryChangeOutcome = typeof WorkspaceEntryChangeOutcome.Type;
 
 export const WorkspaceEntryChangeResult = Schema.Struct({
+  inbox: Schema.optionalKey(WorkspaceInboxStatus),
   entries: Schema.Array(WorkspaceEntryChangeOutcome),
 });
 export type WorkspaceEntryChangeResult = typeof WorkspaceEntryChangeResult.Type;

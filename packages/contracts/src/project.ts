@@ -378,6 +378,11 @@ export const ProjectListDirectoryInput = Schema.Struct({
 export type ProjectListDirectoryInput = typeof ProjectListDirectoryInput.Type;
 
 export const ProjectListDirectoryResult = Schema.Struct({
+  // SCIENT-FORK:START — status for initialized Scient project roots only.
+  inbox: Schema.optionalKey(
+    Schema.Struct({ path: Schema.NullOr(FilePathString), count: Schema.Number }),
+  ),
+  // SCIENT-FORK:END
   entries: Schema.Array(ProjectDirectoryEntry),
   complete: Schema.Boolean,
 });

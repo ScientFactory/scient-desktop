@@ -113,7 +113,14 @@ send it when you're ready. The agent checks the project folders and asks about
 unclear items and new destinations. To change the rules, choose **Edit filing
 instructions**. Dropping a file alone starts no agent.
 
-For an older Scient project, ask your agent to add an Inbox.
+In an existing Scient project without an Inbox, open the **Files** menu and
+choose **Add Inbox**. If Scient finds folders such as `Incoming` or `_inbox`,
+choose one or create a new folder. You can also right-click a folder anywhere
+in the project and choose **Use as Inbox**. Scient keeps its existing instructions.
+
+Each project has one Inbox at a time. To change it, right-click the current
+one and choose **Remove Inbox designation**. Your files and instructions
+stay in place. You can also ask your agent to do any of these steps.
 
 ## Optional Scient project setup
 

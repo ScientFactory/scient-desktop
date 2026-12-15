@@ -1,4 +1,25 @@
-import type { ContextMenuItem, EnvironmentId, ProjectDirectoryEntry } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { refreshProjectFiles } from "~/components/files/projectFilesQueryState";
+import { changeEntriesCommand } from "./changeEntriesCommand";
+import {
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogPanel,
+  DialogFooter,
+} from "~/components/ui/dialog";
+import { Button } from "~/components/ui/button";
+import type {
+  ContextMenuItem,
+  EnvironmentId,
+  ProjectDirectoryEntry,
+  ProjectListDirectoryResult,
+  WorkspaceEntryChange,
+} from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { msg, useGT } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
@@ -6,7 +27,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { readProjects, readThreadShell } from "~/state/entities";
-import { useRef, type RefObject } from "react";
+import { useState, useRef, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
 
@@ -36,6 +57,7 @@ export function useScientFolderActions(input: {
   readonly selectedPath: string | null;
   readonly entryKinds: RefObject<ReadonlyMap<string, ProjectDirectoryEntry["kind"]>>;
   readonly treeEntries: RefObject<ReadonlyMap<string, ProjectDirectoryEntry>>;
+  readonly inbox?: ProjectListDirectoryResult["inbox"];
   readonly hostFolder: boolean;
   readonly onOpenFileSource: (
     relativePath: string,
@@ -47,6 +69,62 @@ export function useScientFolderActions(input: {
   const openDraft = useNewThreadHandler();
   const route = useThreadRouteTarget();
   const isInbox = (path: string) => input.treeEntries.current.get(path)?.inboxCount !== undefined;
+  const writable = useAtomValue(changeEntriesCommand.permissionAtom(input.environmentId));
+  const run = useAtomCommand(changeEntriesCommand, { reportFailure: false });
+  const canAdd = !input.hostFolder && writable && input.inbox?.path === null;
+  const [candidates, setCandidates] = useState<{
+    cwd: string;
+    environmentId: EnvironmentId;
+    paths: readonly string[];
+  } | null>(null);
+  const busy = useRef(false);
+  const manage = async (
+    action: Extract<WorkspaceEntryChange, { _tag: "inbox" }>["action"],
+    folder?: string,
+  ) => {
+    if (busy.current || input.hostFolder || !writable) return;
+    busy.current = true;
+    setCandidates(null);
+    const { environmentId, cwd } = input;
+    try {
+      const request = async (operation: typeof action) => {
+        const result = await run({
+          environmentId,
+          input: {
+            cwd,
+            change: { _tag: "inbox", action: operation, ...(folder ? { folder } : {}) },
+          },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        if (result._tag !== "Success" || !result.value.inbox)
+          throw new Error(gt`Refresh Files and try again.`);
+        return result.value.inbox;
+      };
+      let status = await request(action);
+      if (action === "inspect" && !status.path) {
+        if (status.suggestions.length) {
+          setCandidates({ cwd, environmentId, paths: status.suggestions });
+          return;
+        }
+        status = await request("create");
+      }
+      toastManager.add({
+        type: "success",
+        title: status.path
+          ? gt`Inbox set to ${status.path}`
+          : gt`Inbox designation removed. Your files and instructions are unchanged.`,
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn’t update the Inbox.`,
+        description: error instanceof Error ? error.message : gt`Refresh Files and try again.`,
+      });
+    } finally {
+      busy.current = false;
+      refreshProjectFiles(environmentId, cwd);
+    }
+  };
   const organizeInbox = async () => {
     const { environmentId, cwd } = input;
     const project = readProjects().find(
@@ -106,6 +184,7 @@ export function useScientFolderActions(input: {
     });
 
   return {
+    addInbox: canAdd ? () => void manage("inspect") : undefined,
     /** The tree's latest selection, which the Files bar's New acts on. */
     rememberSelection: (relativePath: string) => {
       lastSelectionRef.current = relativePath;
@@ -136,6 +215,41 @@ export function useScientFolderActions(input: {
     /** The Connect to Overleaf and Transcribe dialogs, rendered once by the Files panel. */
     dialog: (
       <>
+        {canAdd &&
+          candidates?.cwd === input.cwd &&
+          candidates.environmentId === input.environmentId && (
+            <Dialog
+              open
+              onOpenChange={(open) => {
+                if (!open) setCandidates(null);
+              }}
+            >
+              <DialogPopup className="max-w-sm">
+                <DialogHeader>
+                  <DialogTitle>{gt`Add Inbox`}</DialogTitle>
+                  <DialogDescription>{gt`Choose an existing folder or create a new one. Existing files and filing instructions stay in place.`}</DialogDescription>
+                </DialogHeader>
+                <DialogPanel>
+                  <div className="flex flex-col gap-2">
+                    {candidates.paths.map((folder) => (
+                      <Button
+                        key={folder}
+                        variant="outline"
+                        className="h-auto min-h-8 justify-start text-start"
+                        onClick={() => void manage("assign", folder)}
+                      >
+                        <span className="break-all whitespace-normal">{gt`Use ${folder}`}</span>
+                      </Button>
+                    ))}
+                  </div>
+                </DialogPanel>
+                <DialogFooter>
+                  <Button variant="ghost" onClick={() => setCandidates(null)}>{gt`Cancel`}</Button>
+                  <Button onClick={() => void manage("create")}>{gt`Create a new Inbox`}</Button>
+                </DialogFooter>
+              </DialogPopup>
+            </Dialog>
+          )}
         {overleafConnect.dialog}
         {transcribe.dialog}
       </>
@@ -145,8 +259,15 @@ export function useScientFolderActions(input: {
         ? [
             { id: "inbox:organize", label: m(msg("Organize with agent")) },
             { id: "inbox:edit", label: m(msg("Edit filing instructions")) },
+            ...(writable
+              ? [{ id: "inbox:remove", label: m(msg("Remove Inbox designation")) }]
+              : []),
           ]
-        : [],
+        : canAdd &&
+            isDirectory(relativePath) &&
+            !input.treeEntries.current.get(relativePath)?.readOnly
+          ? [{ id: "inbox:assign", label: m(msg("Use as Inbox")) }]
+          : [],
     /** Right-click items for a tree entry; `path` ends with "/" for a folder. */
     menuItems: (path: string): ContextMenuItem[] => {
       const relativePath = path.replace(/\/$/, "");
@@ -181,6 +302,14 @@ export function useScientFolderActions(input: {
     },
     /** Acts on a choice from `menuItems`; false when the choice is not one of them. */
     handleMenuChoice: (clicked: string, relativePath: string) => {
+      if (clicked === "inbox:assign" && canAdd && isDirectory(relativePath)) {
+        void manage("assign", relativePath);
+        return true;
+      }
+      if (clicked === "inbox:remove" && isInbox(relativePath)) {
+        void manage("remove", relativePath);
+        return true;
+      }
       if (clicked === "inbox:organize" || clicked === "inbox:edit") {
         if (!input.hostFolder && isInbox(relativePath)) {
           if (clicked === "inbox:edit") input.onOpenFileSource(`${relativePath}/AGENTS.md`);

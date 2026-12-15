@@ -254,6 +254,7 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
   "scient_project_clone",
   "scient_project_create",
   "scient_project_delete",
+  "scient_project_inbox",
   "scient_project_update",
   "scient_queue",
   "scient_results_run",

@@ -104,6 +104,7 @@ export function workspaceEntryDisposition(relativePath: string): WorkspaceEntryD
   if (segments[1] === "podcasts") return internal("scient.podcast-jobs");
 
   const scientPath = segments.join("/");
+  if (scientPath === ".scient/inbox.json") return internal("scient.inbox-location");
   if (scientPath === ".scient/project.json") {
     return ordinary("scient.project-identity", "owner");
   }
