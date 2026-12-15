@@ -264,7 +264,7 @@ async function setup() {
       sourcePending: dirty,
       workspaceMutationId: null,
     });
-    const file = refresh.file;
+    const { file, editBase } = refresh;
     const handlers = {
       onPendingChange: (_path: string, value: boolean) => setDirty(value),
       onSaveFailure: refresh.handleSaveFailure,
@@ -275,9 +275,9 @@ async function setup() {
     const saving = useFileSaveCoordinator({
       ...target,
       // As the panel: a missing file keeps its save session, so its kept text can come back.
-      enabled: file.authoritativeData !== null || file.failureReason === "not_found",
-      revision: file.authoritativeData?.revision ?? "",
-      initialSource: file.authoritativeData?.contents ?? "",
+      enabled: editBase !== null || file.failureReason === "not_found",
+      revision: editBase?.revision ?? "",
+      initialSource: editBase?.contents ?? "",
       ...handlers,
       onSaveRefusalRestored: refresh.handleSaveRefusalRestored,
       readMissing: file.failureReason === "not_found",
@@ -315,7 +315,7 @@ async function setup() {
         ) : null}
         {file.readError?.failure === "binary_file" ? (
           <p>Couldn't open this file</p>
-        ) : file.data !== null && file.authoritativeData !== null ? (
+        ) : file.data !== null && editBase !== null ? (
           <EditableFileSurface
             key={theme}
             {...target}
@@ -329,8 +329,8 @@ async function setup() {
             onPostRender={() => {}}
             {...handlers}
             contents={file.data.contents}
-            initialSource={file.authoritativeData.contents}
-            revision={file.authoritativeData.revision}
+            initialSource={editBase.contents}
+            revision={editBase.revision}
           />
         ) : null}
       </>

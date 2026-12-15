@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO.
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO or intercept the native open during a save.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -53,6 +54,12 @@ vi.mock("node:fs", async (importOriginal) => {
       ]);
     },
   };
+});
+
+// Interleave an outside write at the real save boundary without changing how reads resolve paths.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return { ...actual, open: vi.fn(actual.open) };
 });
 
 const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";

@@ -32,6 +32,12 @@ use native retained publication.
 4. **Read back.** If the bytes are already on disk the save counts as done, which also
    settles a save whose answer was lost.
 
+Text saves check that the bytes they would replace are valid UTF-8, both at
+admission and at the final revision check. Even **Overwrite disk** cannot
+convert an unreadable file. A version restore may put back the original bytes
+without decoding them. A notebook restored this way must be readable as text
+before the server accepts another cell edit.
+
 A stale revision is refused and leaves the file untouched (`revision_conflict`). Any
 failure that left the target as before is reported as `"unchanged"`, with the system's
 error code. Every mutation advances the workspace mutation epoch, so build fences and
@@ -64,9 +70,6 @@ confirmation paths; they can prevent an immediate flush.
   counts as keeping it. This restored-draft choice is distinct from the
   format-specific recovery and pending-input states below.
 
-Plain text and code files still use the older `fileSaveCoordinator`, with its own
-Try again and conflict question.
-
 Before a document-session write reaches the server, the registry commits the
 exact publication intent to its recovery journal. This applies to Markdown,
 LaTeX and bibliography files. Ordinary draft-copy failures are diagnostic, but
@@ -77,6 +80,20 @@ has a separate recovery workflow that pauses editing while an offer that could
 not be parked awaits comparison and a choice. This includes stored live-slot
 offers and copies that could not be stored; see
 [Visual recovery](scient-latex-visual.md#saving-preparation-and-recovery).
+
+## Plain text and code
+
+The Files panel uses `fileSaveCoordinator`. Several views of the same path
+share a save session. Each choice applies once, even if the view remounts.
+
+- After a failed refresh, keep an unsaved draft and its editing base. A clean
+  editor drops the previous contents so it cannot recreate a deleted file.
+- **Try again** can repeat a request whose reply was lost. Keep its mutation ID
+  and revision. **Reload from disk** can drop a refused write once the server
+  confirms it wrote nothing. A later flush must not send the discarded text.
+- A conflict needs a readable copy. **Use my edits** asks for confirmation
+  against that revision. If another copy arrives, ask again. If the file is
+  missing, **Save it again** creates it only if the name is still free.
 
 ## Overleaf
 

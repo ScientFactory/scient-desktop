@@ -2122,6 +2122,7 @@ function FilePreviewPanelContent({
     automaticRefreshUnavailable,
     cancelReloadNotice,
     file: queriedFile,
+    editBase,
     handleSaveConfirmed,
     handleSaveFailure,
     handleSaveRefusalRestored,
@@ -2817,20 +2818,18 @@ function FilePreviewPanelContent({
     attachment === undefined &&
     relativePath !== null &&
     ((isHostFile && sourcePending) ||
-      (queriedFile.authoritativeData !== null &&
-        !queriedFile.authoritativeData.truncated &&
-        !queriedFile.authoritativeData.readOnly) ||
+      (editBase !== null && !editBase.truncated && !editBase.readOnly) ||
       queriedFile.failureReason === "not_found");
   const genericSaveCoordinator = useFileSaveCoordinator({
     enabled: genericSaveEnabled,
     environmentId,
     cwd,
     relativePath: relativePath ?? "",
-    revision: queriedFile.authoritativeData?.revision ?? "",
-    initialSource: queriedFile.authoritativeData?.contents ?? "",
-    ...(queriedFile.authoritativeData?.publicationAttention === undefined
+    revision: editBase?.revision ?? "",
+    initialSource: editBase?.contents ?? "",
+    ...(editBase?.publicationAttention === undefined
       ? {}
-      : { publicationAttention: queriedFile.authoritativeData.publicationAttention }),
+      : { publicationAttention: editBase.publicationAttention }),
     onPendingChange: handlePendingChange,
     onSaveFailure: handleSaveFailure,
     onSaveConfirmed: handleSaveConfirmed,
@@ -2911,10 +2910,16 @@ function FilePreviewPanelContent({
     })();
   };
 
+  // The coordinator keeps its create-only guard until a replacement is accepted.
+  // Once the file returns, offer the choices for that copy instead of both notices.
+  const showMissingDraft =
+    !markdownLease &&
+    genericSaveCoordinator.currentMissing &&
+    (file.failureReason === "not_found" || (file.error === null && reloadNotice === null));
   const freshnessNoticeProps = {
     relativePath,
     notice: reloadNotice,
-    readError: isFolder ? null : file.error,
+    readError: isFolder || showMissingDraft ? null : file.error,
     readFailureReason: file.failureReason,
     missingFileChoices: missingFile.paths,
     onOpenFile,
@@ -3293,7 +3298,7 @@ function FilePreviewPanelContent({
       ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
-      {!markdownLease && genericSaveCoordinator.currentMissing ? (
+      {showMissingDraft ? (
         <div
           role="status"
           className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
@@ -3822,11 +3827,11 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
-                  initialSource={queriedFile.authoritativeData?.contents ?? ""}
-                  revision={queriedFile.authoritativeData?.revision ?? ""}
-                  {...(queriedFile.authoritativeData?.publicationAttention === undefined
+                  initialSource={editBase?.contents ?? ""}
+                  revision={editBase?.revision ?? ""}
+                  {...(editBase?.publicationAttention === undefined
                     ? {}
-                    : { publicationAttention: queriedFile.authoritativeData.publicationAttention })}
+                    : { publicationAttention: editBase.publicationAttention })}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}

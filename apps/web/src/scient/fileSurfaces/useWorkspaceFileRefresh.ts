@@ -7,6 +7,7 @@ import {
   ProjectFilePublicationAttention,
   type EnvironmentId,
   type ProjectFileWatchEvent,
+  type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -28,7 +29,7 @@ import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh
 const isPublicationAttention = Schema.is(ProjectFilePublicationAttention);
 
 const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
-const NO_FILE_READ_ATOM = Atom.make(AsyncResult.initial<unknown, unknown>(false));
+const NO_FILE_READ_ATOM = Atom.make(AsyncResult.initial<ProjectReadFileResult, unknown>(false));
 const EMPTY_FILE_CHANGES_ATOM = Atom.make(
   AsyncResult.initial<ProjectFileWatchEvent, never>(false),
 ).pipe(Atom.withLabel("scient-file-changes:empty"));
@@ -77,6 +78,9 @@ export function useSessionFileWatch(
 
 /** Every choice gets its own id, so a choice is never mistaken for a later one. */
 let lastSaveResolutionId = 0;
+function nextSaveResolutionId() {
+  return ++lastSaveResolutionId;
+}
 
 export interface FileSaveResolution {
   /** Unique within the page: the session applies each id at most once. */
@@ -139,11 +143,18 @@ export function useWorkspaceFileRefresh(input: {
   /** The notice waits for a read that settles after `from`, the query's result when it began. */
   const [awaitedRead, setAwaitedRead] = useState<{ readonly from: unknown } | null>(null);
   // Every settled read is a new result, also when it reuses the same file data.
-  const readAtom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>> =
-    input.relativePath !== null && file.authoritativeData !== null
+  // Only a pending draft needs its last editing base when the host rejects a refresh.
+  // A clean editor must disappear on deletion so an autosave cannot recreate the file.
+  const keepDraft = input.sourcePending && file.readError != null && !file.isNotFile;
+  const readAtom: Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, unknown>> =
+    input.relativePath !== null && (file.authoritativeData !== null || keepDraft)
       ? getProjectFileQueryAtom(input.environmentId, input.cwd, input.relativePath)
       : NO_FILE_READ_ATOM;
   const readResult = useAtomValue(readAtom);
+  // Keep the editor and its save session together. The previous bytes never authorize a
+  // new save choice. Only a successful read can supply the current revision to a notice.
+  const editBase =
+    file.authoritativeData ?? (keepDraft ? Option.getOrNull(AsyncResult.value(readResult)) : null);
   const saveResolutionRef = useRef<FileSaveResolution | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the save resolution for async save handlers to read
   useLayoutEffect(() => {
@@ -382,16 +393,23 @@ export function useWorkspaceFileRefresh(input: {
     refreshAuthoritativeFile();
   });
 
+  // A transport retry resends the original guarded request, even if the most recent
+  // read failed. A new overwrite or discard still needs the current file.
+  const retryBase =
+    file.authoritativeData ??
+    (saveError !== null && classifyMarkdownPersistenceFailure(saveError.error) === "transient"
+      ? editBase
+      : null);
   const requestRetrySave = () => {
     if (input.relativePath === null || saveError?.relativePath !== input.relativePath) return;
     if (publicationBlocked) return;
-    const authoritative = file.authoritativeData;
+    const authoritative = retryBase;
     if (authoritative === null) {
       refreshAuthoritativeFile();
       return;
     }
     setSaveResolution({
-      id: ++lastSaveResolutionId,
+      id: nextSaveResolutionId(),
       relativePath: input.relativePath,
       contents: authoritative.contents,
       revision: authoritative.revision,
@@ -428,7 +446,7 @@ export function useWorkspaceFileRefresh(input: {
     if (reloadNotice === null || reloadNotice.contents === null || input.relativePath === null)
       return;
     setSaveResolution({
-      id: ++lastSaveResolutionId,
+      id: nextSaveResolutionId(),
       relativePath: input.relativePath,
       contents: reloadNotice.contents,
       revision: reloadNotice.revision,
@@ -479,7 +497,8 @@ export function useWorkspaceFileRefresh(input: {
     // A missing file has nothing to follow, which is not a paused watcher.
     automaticRefreshUnavailable: fileChanges.unavailable && file.failureReason !== "not_found",
     cancelReloadNotice,
-    file,
+    editBase,
+    file: file.data === null && keepDraft && editBase !== null ? { ...file, data: editBase } : file,
     handleExternalConflict,
     handleSaveConfirmed,
     handleSaveFailure,
@@ -498,7 +517,7 @@ export function useWorkspaceFileRefresh(input: {
     resolveReloadNotice,
     saveResolution,
     saveError,
-    saveRetryReady: file.authoritativeData !== null && !publicationBlocked,
+    saveRetryReady: retryBase !== null && !publicationBlocked,
     viewerRefreshKey,
     manualReloadKey,
   };
