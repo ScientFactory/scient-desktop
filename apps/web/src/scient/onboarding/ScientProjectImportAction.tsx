@@ -2,9 +2,10 @@ import {
   AuthOrchestrationOperateScope,
   sessionGrantsScope,
   type ScopedProjectRef,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import { T, useGT, plural, part } from "gt-react";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, ImportIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
 import { usePrimaryEnvironment } from "../../state/environments";
@@ -21,9 +22,20 @@ const ProjectImportStep = lazy(() =>
   })),
 );
 
-export function ScientProjectImportAction({ onImported }: { readonly onImported?: () => void }) {
+export function ScientProjectImportAction({
+  onImported,
+  card,
+  machine,
+  settings,
+}: {
+  readonly settings?: boolean;
+  readonly machine?: { readonly environmentId: EnvironmentId; readonly label: string };
+  readonly onImported?: () => void;
+  readonly card?: boolean;
+}) {
   const gt = useGT();
-  const environment = usePrimaryEnvironment();
+  const primary = usePrimaryEnvironment();
+  const environment = machine ?? primary;
   const session = useEnvironmentSessionState(environment?.environmentId ?? null);
   const openNewThread = useNewThreadHandler();
   const [open, setOpen] = useState(false);
@@ -74,16 +86,36 @@ export function ScientProjectImportAction({ onImported }: { readonly onImported?
 
   return (
     <>
-      <Button
-        disabled={!canImport}
-        onClick={() => setOpen(true)}
-        size="sm"
-        type="button"
-        variant="ghost-muted"
-      >
-        <T>Import projects and conversations</T>
-        <ArrowRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-      </Button>
+      {card ? (
+        <button
+          type="button"
+          disabled={!canImport}
+          onClick={() => setOpen(true)}
+          aria-label={gt`Import previous work`}
+          className="mx-auto mt-5 flex w-full max-w-[23rem] cursor-pointer items-center gap-3 rounded-xl border border-transparent bg-foreground/[0.04] px-3 py-2 text-start outline-none hover:bg-foreground/[0.07] focus-visible:border-primary disabled:cursor-default disabled:opacity-60"
+        >
+          <ImportIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span>
+            <span className="block text-[13px] font-medium">{gt`Import previous work`}</span>
+            <span className="block text-xs text-muted-foreground">{gt`Projects and chats from Codex, Claude Code or Pi`}</span>
+          </span>
+          <ArrowRightIcon
+            aria-hidden
+            className="ms-auto size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+          />
+        </button>
+      ) : (
+        <Button
+          disabled={!canImport}
+          onClick={() => setOpen(true)}
+          size="sm"
+          type="button"
+          variant={settings ? "outline" : "ghost-muted"}
+        >
+          {settings ? gt`Import previous work` : <T>Import projects and conversations</T>}
+          <ArrowRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+        </Button>
+      )}
       {open ? (
         <Dialog
           open

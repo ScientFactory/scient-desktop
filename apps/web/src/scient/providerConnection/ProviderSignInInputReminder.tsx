@@ -11,6 +11,7 @@ import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { m } from "~/i18n/messages";
 import { isConnectionTargetOnThisDevice } from "./environmentLocality";
+import { OnboardingSignInContext, onboardingForRequest } from "./onboardingSignIn";
 import { ProviderConnectionDialog } from "./ProviderConnectionDialog";
 import { providerConnectionInputNeeded } from "./providerConnectionPresentation";
 import { hasOpenedProviderSignInPage, hasProviderSignInSurface } from "./providerSignInOpenings";
@@ -142,14 +143,18 @@ export function ProviderSignInInputReminder() {
     : undefined;
   if (!dialog || !dialogProvider) return null;
   return (
-    <ProviderConnectionDialog
-      environmentId={dialog.environmentId}
-      provider={dialogProvider}
-      displayName={providerName(dialogProvider)}
-      open
-      onOpenChange={(open) => {
-        if (!open) setDialog(null);
-      }}
-    />
+    <OnboardingSignInContext.Provider
+      value={onboardingForRequest(dialogProvider.connection?.operation?.signInRequestId)}
+    >
+      <ProviderConnectionDialog
+        environmentId={dialog.environmentId}
+        provider={dialogProvider}
+        displayName={providerName(dialogProvider)}
+        open
+        onOpenChange={(open) => {
+          if (!open) setDialog(null);
+        }}
+      />
+    </OnboardingSignInContext.Provider>
   );
 }

@@ -717,6 +717,8 @@ const make = Effect.gen(function* () {
       function* (worktreePath: string, scratch = false) {
         const key = pathKey(worktreePath);
         if (
+          // SCIENT-FORK: a retained Scratch move can contain the only copy of later writes.
+          (scratch && path.basename(worktreePath).startsWith(".scient-move-")) ||
           reported.has(key) ||
           referenced.has(key) ||
           referencedAncestors.has(key) ||

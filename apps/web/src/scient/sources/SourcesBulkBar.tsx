@@ -238,7 +238,7 @@ export function SourcesBulkBar(props: {
   const m = useMessages();
   const gt = useGT();
   const { organize, library } = props;
-  const addToProject = library?.listed === "library" ? library.onAddToProject : undefined;
+  const addToProject = library?.onAddToProject;
   const removeFromProject = library?.listed === "project" ? library.onRemoveFromProject : undefined;
   const { progress } = organize;
   const [removing, setRemoving] = useState(false);
@@ -264,6 +264,7 @@ export function SourcesBulkBar(props: {
     });
   };
   const notInProject = selected.filter((record) => record.pinned === false);
+  const addable = notInProject.filter((record) => !record.fromSnapshot);
   // A change in parts reports in this bar, where Stop is, and in its toast: the naming dialog
   // closes as it starts. A smaller change keeps the dialog open until it is answered.
   const named = async (change: Promise<unknown>) => {
@@ -310,13 +311,13 @@ export function SourcesBulkBar(props: {
           {count > 0 || !progress ? gt`${{ count: count.toLocaleString() }} selected` : null}
         </span>
         <div className="flex flex-wrap items-center gap-1 @max-[30rem]/bulk:-order-1 @max-[30rem]/bulk:basis-full">
-          {addToProject && notInProject.length > 0 ? (
+          {addToProject && addable.length > 0 ? (
             <Button
               type="button"
               size="xs"
               variant="ghost"
               disabled={busy}
-              onClick={() => runOnSelection(() => addToProject(notInProject))}
+              onClick={() => runOnSelection(() => addToProject(addable))}
             >
               <FolderPlus />
               {m(LIBRARY_LABELS.addToProject)}
@@ -446,7 +447,7 @@ export function SourcesBulkBar(props: {
               </MenuPopup>
             </Menu>
           ) : null}
-          {removeFromProject ? (
+          {removeFromProject && !notInProject.length ? (
             <ScientTooltip content={m(LIBRARY_LABELS.removeFromProject)}>
               <Button
                 type="button"

@@ -61,6 +61,7 @@ import {
   type ScientSourceStoreLocation,
 } from "@scientfactory/scient-sources/library-root";
 import { withScientLibraryWatchNotices } from "@scientfactory/scient-sources/library-notice-watch";
+import { libraryDocumentsRoot } from "@scientfactory/scient-sources/project-files";
 import { readScientProjectPins } from "@scientfactory/scient-sources/project-pins";
 import {
   bulkUpdateScientSources,
@@ -365,7 +366,7 @@ export async function updateScientSource(
   // Find the documents before the key changes, so a scan failure leaves the old key in place.
   const scan =
     previousKey && previousKey !== input.metadata.citationKey
-      ? await scanCitationKeyRenameDocuments(input.root)
+      ? await scanCitationKeyRenameDocuments(input.root, "rename", previousKey)
       : undefined;
   const result = await updateScientSourceMetadata(input);
   const nextKey = result.record.citationKey;
@@ -2186,7 +2187,9 @@ export async function syncManagedBibliographyWithImports(
   let imported = 0;
   for (const name of importEdited) {
     if (before.files.find((file) => file.name === name)?.state !== "edited") continue;
-    const file = await resolveProjectBibliographyFile(input.root, name);
+    const folder = library ? await libraryDocumentsRoot(input.root) : input.root;
+    if (!folder) throw new Error("This library does not manage a bibliography.");
+    const file = await resolveProjectBibliographyFile(folder, name);
     const result = await importBibliographyFile(
       {
         root: library ?? input.root,

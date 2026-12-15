@@ -70,6 +70,7 @@
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus",
     "sync:repos": "node scripts/sync-reference-repos.ts",
     "dev:app": "node scripts/local-dev-app.mjs run",
+    "dev:app:fresh": "node scripts/local-dev-app.mjs fresh",
     "dev:app:start": "node scripts/local-dev-app.mjs start",
     "dev:app:install": "node scripts/local-dev-app.mjs install",
     "dev:app:logs": "node scripts/local-dev-app.mjs logs",

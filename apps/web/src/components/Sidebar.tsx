@@ -3622,6 +3622,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
+            if (!result) return;
             if (result._tag === "Success") {
               toastManager.add({
                 type: "success",

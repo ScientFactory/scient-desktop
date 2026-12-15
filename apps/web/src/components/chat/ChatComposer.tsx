@@ -563,6 +563,8 @@ export interface ChatComposerProps {
   // SCIENT-FORK:END
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
+  // SCIENT-FORK: a fresh projectless draft can start with a request for help.
+  startPage?: "projectless" | "home" | undefined;
   projectSelectionRequired: boolean;
 
   phase: SessionPhase;
@@ -757,6 +759,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadRuns,
     readPromptHistory,
     forceExpandedOnMobile,
+    startPage,
     projectSelectionRequired,
     phase,
     canInterrupt,
@@ -5190,18 +5193,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 composerMode !== null
                                 ? m(COMPOSER_MODE_PLACEHOLDERS[composerMode])
                                 : // SCIENT-FORK:END
-                                  phase === "disconnected"
-                                  ? m(DISCONNECTED_COMPOSER_PLACEHOLDER)
-                                  : // SCIENT-FORK:START — busy-state placeholder while the agent works.
-                                    (offeredPromptSuggestion ??
-                                    composerWorkingPlaceholder ??
-                                    (composerFiles.some((file) => file.source?._tag === "session")
-                                      ? gt`Ask about this session…`
-                                      : composerFiles.some(
-                                            (file) => file.source?._tag === "recording-transcript",
-                                          )
-                                        ? gt`Ask about this recording…`
-                                        : m(DEFAULT_COMPOSER_PLACEHOLDER)))
+                                  startPage &&
+                                    phase !== "disconnected" &&
+                                    !offeredPromptSuggestion &&
+                                    !composerWorkingPlaceholder &&
+                                    composerFiles.length === 0
+                                  ? startPage === "home"
+                                    ? gt`Ask anything about your project`
+                                    : gt`Ask anything, or ask Scient to help set up a project`
+                                  : phase === "disconnected"
+                                    ? m(DISCONNECTED_COMPOSER_PLACEHOLDER)
+                                    : // SCIENT-FORK:START — busy-state placeholder while the agent works.
+                                      (offeredPromptSuggestion ??
+                                      composerWorkingPlaceholder ??
+                                      (composerFiles.some((file) => file.source?._tag === "session")
+                                        ? gt`Ask about this session…`
+                                        : composerFiles.some(
+                                              (file) =>
+                                                file.source?._tag === "recording-transcript",
+                                            )
+                                          ? gt`Ask about this recording…`
+                                          : m(DEFAULT_COMPOSER_PLACEHOLDER)))
                       // SCIENT-FORK:END
                     }
                     placeholderSuffix={

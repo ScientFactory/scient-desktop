@@ -10,16 +10,16 @@ The automatic flow has at most three steps:
 
 1. **Choose an AI** appears only when no provider instance is canonically ready. It reuses the
    provider registry, readiness projection, permissions, and lifecycle setup surfaces.
-2. **Preferences** stores optional local work kinds and a custom answer when **Other** is selected.
-3. **Start working** hands off to the existing Add Project command, or optionally opens
-   **Import projects and conversations**.
+2. **Your work** saves optional work kinds, fields and roles on this device.
+3. **Start** opens a real Scratch draft when a provider and Scratch are available.
+   Opening the draft completes onboarding without sending a message. If opening fails
+   or Scratch is unavailable, the last card offers Add Project and import.
 
 Already-satisfied steps are omitted when the journey starts, then that short journey stays stable so
 Back remains predictable while readiness changes. **Skip** stays visible on every step, dismissal is
 durable, and existing users with a project or thread are completed silently rather than interrupted.
 Settings → Getting Started provides a manual replay route without resetting provider or project
-state. Project import remains inside the onboarding journey rather than appearing as a duplicate
-action on the General settings page.
+state. Import stays available in General settings and in Projects for the selected machine.
 
 The hosted static environment-connection flow remains authoritative and runs before this gate. The
 getting-started flow begins only after the primary environment, entity shell, session permission,
@@ -31,19 +31,19 @@ getting-started page. Hosted clients retain upstream's connection wizard. An uns
 
 ## Optional project import
 
-The final onboarding step uses `ScientProjectImportAction`, which lazily mounts the upstream
+The Start cards and Settings use `ScientProjectImportAction`, which lazily mounts the upstream
 `ProjectImportStep` only after an explicit click. Merely reaching the final onboarding step does
 not scan history. The Add Project menu is unchanged.
 
 The import step is extracted from T3's wizard, not reimplemented: it uses the same scanner,
 project-creation commands, session importer, bounded reads, deduplication, and partial-failure
 retry behavior. T3's hosted wizard uses that same component. Scient's wrapper supplies the
-primary machine, existing operate permission, modal dismissal, and normal project navigation.
+selected machine, existing operate permission, modal dismissal, and normal project navigation.
 During an import the modal cannot be dismissed; losing permission unmounts the importer and
 prevents it from starting further work. An in-flight command may already have completed on the
 server. Existing project and history state remains authoritative.
 
-An active onboarding presentation stays mounted when an imported project arrives in the shell;
+The fallback onboarding card stays mounted when an imported project arrives in the shell;
 it completes only after navigation succeeds or the user skips setup. Closing import without
 importing does not complete onboarding. On a later launch, existing work still bypasses setup.
 No provider is installed, signed in, or enabled by this import wrapper.
@@ -56,7 +56,7 @@ Only presentation state and optional preferences are new:
 
 - `scient:getting-started:v1` stores `unseen`, `in-progress`, `dismissed`, or `completed`, the last
   step, and timestamps.
-- `scient:personalization:v1` stores versioned work-kind and optional custom-answer values on the current
+- `scient:personalization:v1` stores work kinds, fields, roles and optional custom answers on the current
   device.
 
 Provider readiness, installation, authentication, model discovery, authorization, projects, and

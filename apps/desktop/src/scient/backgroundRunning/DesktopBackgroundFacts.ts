@@ -16,6 +16,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import { analyticsPlatform } from "../startupTiming/DesktopStartupTiming.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
+import * as DesktopBackgroundDefault from "./DesktopBackgroundDefault.ts";
 
 const SUMMARY_INTERVAL = "24 hours";
 /** A requested window not shown by then counts as a failed attempt; the period stays open. */
@@ -105,6 +106,8 @@ export class DesktopBackgroundFacts extends Context.Service<
 
 export const make = Effect.fn("DesktopBackgroundFacts.make")(function* (input: {
   readonly platform: NodeJS.Platform;
+  /** The switch's value while no choice is stored (`DesktopBackgroundDefault`). */
+  readonly enabledByDefault: boolean;
   readonly record: (
     name: "app.background.summary" | "app.background.event",
     properties: DesktopUpdateFacts.DesktopUpdateFactProperties,
@@ -178,7 +181,7 @@ export const make = Effect.fn("DesktopBackgroundFacts.make")(function* (input: {
       platform,
       enabled: DesktopAppSettings.keepsRunningInBackground(
         { keepRunningInBackground: choice },
-        input.platform,
+        input.enabledByDefault,
       ),
       setBy: choice === null ? "default" : "person",
       ...(reason === "launch"
@@ -284,6 +287,7 @@ export const layer = Layer.effect(
     const facts = yield* DesktopUpdateFacts.DesktopUpdateFacts;
     return yield* make({
       platform: (yield* DesktopEnvironment.DesktopEnvironment).platform,
+      enabledByDefault: (yield* DesktopBackgroundDefault.DesktopBackgroundDefault).enabledByDefault,
       record: facts.record,
     });
   }),

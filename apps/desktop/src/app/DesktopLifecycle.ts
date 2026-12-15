@@ -24,6 +24,7 @@ import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import type * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
 
@@ -63,10 +64,11 @@ type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
   | ElectronWindow.ElectronWindow
   // SCIENT-FORK: Scient keeps running in the background.
-  | DesktopAppSettings.DesktopAppSettings;
+  | DesktopAppSettings.DesktopAppSettings
+  | DesktopBackgroundDefault.DesktopBackgroundDefault;
 
 /**
- * @effect-expect-leaking DesktopAppSettings | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopAppSettings | DesktopBackgroundDefault | DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,

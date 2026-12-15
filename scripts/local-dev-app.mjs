@@ -50,9 +50,11 @@ const BACKGROUND_ENVIRONMENT_KEYS = [
   "SSH_AUTH_SOCK",
   "SCIENT_DEV_CODESIGN_IDENTITY",
   "SCIENT_DEV_IDENTITY",
+  "SCIENT_DEV_FRESH_USER",
   "T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT",
   // A loopback feedback service for live checks (infra/scient-feedback/scripts/dev.ts).
   "SCIENT_FEEDBACK_TEST_ENDPOINT",
+  "SCIENT_DEV_SIGN_IN_AGENT",
   "TMPDIR",
   // The standing stable app's launch (scripts/dev-app/controller.mjs).
   "SCIENT_DEV_APP_CHECKOUT",
@@ -1215,6 +1217,48 @@ function uninstallApp() {
   );
 }
 
+// A fresh checkout stays isolated on ordinary restarts. Never recycle a populated profile.
+export function configureFreshUser(paths, create, env) {
+  const root = paths.stateRoot;
+  const marker = NodePath.join(root, ".fresh-user");
+  if (paths.role !== "candidate") {
+    if (create) throw new Error("Fresh user requires a separate development candidate.");
+    return;
+  }
+  if (create) {
+    if (
+      pathExists(root) &&
+      (!NodeFS.lstatSync(root).isDirectory() || NodeFS.readdirSync(root).length > 0)
+    )
+      throw new Error(
+        "Use an unused checkout for a fresh user. Use dev:app:start to resume an existing profile.",
+      );
+    NodeFS.mkdirSync(root, { recursive: true, mode: 0o700 });
+    NodeFS.writeFileSync(marker, "1\n", { flag: "wx", mode: 0o600 });
+    // Start with the same policy as a user who explicitly removed Scient Agent.
+    const background = NodePath.join(root, "provider-runtimes", ".background");
+    NodeFS.mkdirSync(background, { recursive: true, mode: 0o700 });
+    NodeFS.writeFileSync(
+      NodePath.join(background, "scient-agent.json"),
+      JSON.stringify({ userStopped: true }),
+      { flag: "wx", mode: 0o600 },
+    );
+    NodeFS.mkdirSync(NodePath.join(root, "fresh-home"), { mode: 0o700 });
+  }
+  if (!pathExists(marker)) {
+    delete env.SCIENT_DEV_FRESH_USER;
+    return;
+  }
+  if (
+    !NodeFS.lstatSync(root).isDirectory() ||
+    !NodeFS.lstatSync(marker).isFile() ||
+    !NodeFS.lstatSync(NodePath.join(root, "fresh-home")).isDirectory()
+  )
+    throw new Error("Invalid fresh user home.");
+  env.SCIENT_DEV_FRESH_USER = "1";
+  env.SCIENT_DEV_IDENTITY = "off";
+}
+
 async function main() {
   const requiredNodeVersion = JSON.parse(
     NodeFS.readFileSync(NodePath.join(repoRoot, "package.json"), "utf8"),
@@ -1248,8 +1292,10 @@ async function main() {
     }
   }
   await guardIdentityHome(resolveLocalDevAppPaths());
+  if (command === "fresh" || command === "start" || command === "run")
+    configureFreshUser(resolveLocalDevAppPaths(), command === "fresh", process.env);
   if (command === "run") return runApp();
-  if (command === "start")
+  if (command === "start" || command === "fresh")
     return startAppInBackground({
       coldHandoffPath: coldHandoffFlag?.slice("--cold-handoff=".length),
     });
@@ -1259,7 +1305,7 @@ async function main() {
   if (command === "stop") return stopApp();
   if (command === "uninstall") return uninstallApp();
   throw new Error(
-    "Usage: node scripts/local-dev-app.mjs <run|start|install|logs|status|stop|uninstall> [--stable] [--replace]",
+    "Usage: node scripts/local-dev-app.mjs <run|start|fresh|install|logs|status|stop|uninstall> [--stable] [--replace]",
   );
 }
 

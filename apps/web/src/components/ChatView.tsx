@@ -450,6 +450,8 @@ import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
+import { ProjectStartCards } from "~/scient/onboarding/ProjectStartCards";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
@@ -2464,6 +2466,17 @@ function ChatViewContent(props: ChatViewProps) {
     backgroundSubmissionPending,
     hasWorktreeSetupCard: worktreeSetup !== null,
   });
+  // SCIENT-FORK:START — keep the picker in its usual place, directly above the composer.
+  const homeDraft = useLocation({ select: (location) => location.state.scientHomeDraft });
+  const triageDraft = useComposerDraftStore((store) =>
+    draftId && activeProjectIsScratch
+      ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "")
+      : false,
+  );
+  const showHomeCards = isDraftHeroState && !!draftId && homeDraft === draftId && !triageDraft;
+  const hasStartCards =
+    showHomeCards || (isDraftHeroState && activeProjectIsScratch && !triageDraft);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — the draft composer's move always animates, unless motion is reduced.
   const draftHeroMotion = useDraftHeroMotion();
   // SCIENT-FORK:END
@@ -5344,11 +5357,14 @@ function ChatViewContent(props: ChatViewProps) {
               ref={setComposerOverlayElement}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={
-                isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-              }
+              className={cn(
+                "scrollbar-gutter-both",
+                hasStartCards
+                  ? "absolute inset-0 z-20 flex flex-col overflow-y-auto overscroll-contain py-5 *:my-auto *:shrink-0"
+                  : isDraftHeroState
+                    ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                    : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+              )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
@@ -5356,7 +5372,7 @@ function ChatViewContent(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
+                    <div className={hasStartCards ? undefined : "absolute inset-x-0 bottom-full"}>
                       <div
                         className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
                         style={
@@ -5366,6 +5382,7 @@ function ChatViewContent(props: ChatViewProps) {
                         }
                       >
                         <DraftHeroHeadline
+                          home={showHomeCards}
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
@@ -5464,6 +5481,13 @@ function ChatViewContent(props: ChatViewProps) {
                                 readPromptHistory={readPromptHistoryStable}
                                 // SCIENT-FORK:START — conversation fork availability and turned-off skills.
                                 hasConversationMessages={hasConversationMessages}
+                                startPage={
+                                  activeProjectIsScratch && isDraftHeroState
+                                    ? "projectless"
+                                    : showHomeCards
+                                      ? "home"
+                                      : undefined
+                                }
                                 disabledSkills={disabledSkills}
                                 // SCIENT-FORK:END
                                 forceExpandedOnMobile={
@@ -5709,13 +5733,20 @@ function ChatViewContent(props: ChatViewProps) {
                       {isDraftHeroState && composerBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
-                        <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
+                        <div
+                          className={
+                            hasStartCards
+                              ? "flex flex-col gap-1 pt-4"
+                              : "absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static"
+                          }
+                        >
                           <ComposerBannerStack items={composerBannerItems} detached />
                         </div>
                       ) : null}
                     </div>
                     <ComposerSurface.BottomInset />
                   </div>
+                  {showHomeCards ? <ProjectStartCards draftId={draftId} mode="home" /> : null}
                 </div>
               </div>
             </div>

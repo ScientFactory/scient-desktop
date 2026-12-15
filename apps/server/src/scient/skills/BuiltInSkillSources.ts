@@ -820,6 +820,65 @@ For chat-only requests, give the notes in chat and create no file. Otherwise sav
     }),
   }),
   Object.freeze({
+    directoryName: "prepare-workspace",
+    defaultActive: true,
+    files: Object.freeze({
+      "SKILL.md": `---
+name: prepare-workspace
+description: Set up or organize a project, folder or workspace around my materials, or add a course. Skip single deliverables, tooling setup, general Scient help and reproducibility or onboarding reviews and fixes.
+---
+
+# Prepare workspace
+
+Start with the goal, relevant materials and existing guidance. For advice, suggest a concrete change and leave files alone. For setup, do the work. Ask only when the answer changes what to do.
+
+Identify the intended folder first. In a conversation without a project, don't assume the temporary folder is the destination. Create a project only on request, then use its actual folder and show where to continue. Leave Scient initialization to Scient.
+
+Reuse what works. Move or rename originals only when asked. Check affected links, scripts and drafts before moving files. Respect files and folders the user deliberately removed.
+
+Read the [study guide](references/study.md) for learning, the [research guide](references/research.md) for research, or both when relevant. Skip both for other projects.
+
+If a missing resource would help, explain what it enables and continue with what's available. When helpful, show one way an agent can use these materials. Check the tools, skills and connections it needs. Leave methods, tracking and schedules to the user.
+
+Use the existing overview (usually PROJECT.md) for confirmed context and AGENTS.md for lasting project instructions. Verify relative links from each edited file, including spaces and case. Show where to resume and edit the instructions.
+`,
+      "references/research.md": `# Research
+
+Start with the question or intended output. Reuse \`PROJECT.md\` or the existing overview to link working files and distinguish confirmed decisions from open questions.
+
+Fit the structure to the work. A literature project may only need notes and a draft. For analysis, separate original data from derived results. A codebook can clarify units. Attribute a figure or table to a script only when a run record or saved output supports the link. Flag uncertainty when only the values match.
+
+Use the relevant project's Library when available. Otherwise work with existing references and bibliographies. If the project is unclear, clarify it before editing Library records. Reuse comparisons and keep synthesis in notes or the draft.
+`,
+      "references/study.md": `# Study
+
+Follow the learner's own organization. For independent study or exam preparation, use topics or existing materials without assuming a course structure.
+
+For a course, look for its folder and overview even if a link is stale. Reuse them. If several offerings fit, clarify the term or section. For a new course, use a portable folder name under \`Courses/\` with \`Materials/\`, \`Notes/\` and a short \`Course.md\`.
+
+Use the real title and link to sources for dates and requirements. Encode spaces in link destinations, as in \`Courses/Linear%20Algebra/Course.md\`. Keep course preferences local and private judgments out of shared files.
+
+When present, link the overview from \`PROJECT.md\` and use \`AGENTS.md\` for shared guidance on finding courses.
+
+Suggest what fits the learner's goal. A syllabus can connect assignments to lectures. A past exam can clarify the question format.
+`,
+      "scient.skill.json": `{
+  "apiVersion": "scient.skills/v1alpha1",
+  "id": "scient.prepare-workspace",
+  "version": "0.1.1",
+  "category": "Workspace readiness",
+  "categoryDescription": "Review and improve a workspace so people and agents can understand it and work safely.",
+  "displayOrder": 5,
+  "supportedScopes": ["user"],
+  "defaultInvocationPolicy": "automatic",
+  "origin": {
+    "kind": "scient"
+  }
+}
+`,
+    }),
+  }),
+  Object.freeze({
     directoryName: "workspace-readiness-review",
     defaultActive: true,
     files: Object.freeze({

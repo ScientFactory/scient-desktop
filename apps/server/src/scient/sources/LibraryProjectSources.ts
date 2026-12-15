@@ -1,8 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Library-mode Sources read other checkouts' pin files through the Promise-based store.
+import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { ScientSourceActor, ScientSourceReadingStatus } from "@scientfactory/scient-sources";
+import type {
+  ScientSourceRecord,
+  ScientSourceActor,
+  ScientSourceReadingStatus,
+} from "@scientfactory/scient-sources";
 import {
   readScientLibraryAliases,
   resolveScientLibraryAlias,
@@ -40,6 +45,7 @@ import type { ScientSourcesLibraryStore } from "./SourcesBackend.ts";
 export async function listProjectPinnedWorks(
   store: ScientSourcesLibraryStore,
   actor: ScientSourceActor,
+  recordsById?: ReadonlyMap<string, ScientSourceRecord>,
 ): Promise<ReadonlyArray<ScientProjectPinnedWork>> {
   if (store.access === "write") {
     await resolveScientProjectPins({
@@ -50,6 +56,7 @@ export async function listProjectPinnedWorks(
     });
   }
   return listScientProjectPinnedWorks({
+    recordsById: store.access === "write" ? undefined : recordsById,
     projectRoot: store.root,
     library: store.exists ? store.library : null,
   });
@@ -351,7 +358,14 @@ async function projectsNamedBy(
       mode: "read",
       actor: "agent",
     }).catch(() => []);
-    const name = titles.get(instance.path) ?? NodePath.basename(instance.path);
+    const loc = nestedLocation(instance.path);
+    const node = loc
+      ? (await readNestedLibraries(loc.owner).catch(() => [])).find((n) => n.id === loc.id)
+      : null;
+    const name =
+      loc && node
+        ? (titles.get(loc.owner) ?? NodePath.basename(loc.owner)) + " / " + node.name
+        : (titles.get(instance.path) ?? NodePath.basename(instance.path));
     for (const { resolution } of pinned) {
       for (const sourceId of idsOf(resolution)) {
         if (!sourceIds.has(sourceId)) continue;

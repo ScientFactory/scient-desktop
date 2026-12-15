@@ -921,7 +921,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     }),
   ),
   scient_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, ...input }) =>
+    ({ workspaceRoot, startingPoint, parentDirectory, ...input }) =>
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
@@ -941,6 +941,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              ...(startingPoint ? { startingPoint } : {}),
+              ...(parentDirectory ? { parentDirectory } : {}),
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
@@ -965,6 +967,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
         }
+        if (startingPoint || parentDirectory)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Omit workspaceRoot to create a named project with these options.",
+          });
         if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

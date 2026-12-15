@@ -18,7 +18,7 @@ export function codexAuthCallbackPage(
   const title = success ? "You're signed in" : "Sign-in couldn't finish";
   const description = success
     ? destination
-      ? "Returning to Scient. You're ready to continue."
+      ? "Returning to Scient. You can close this tab."
       : "Return to Scient to continue. You can close this tab."
     : "Return to Scient and try signing in again.";
   return `<!doctype html>

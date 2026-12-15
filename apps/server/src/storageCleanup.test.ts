@@ -2655,6 +2655,11 @@ describe("storage cleanup reports and local file policies", () => {
           const leftover = `${scratchRoot}/leftover`;
           yield* fixture.fs.makeDirectory(leftover);
           yield* fixture.fs.utimes(leftover, 1, 1);
+          // SCIENT-FORK:START — recovery copies may hold the only version of later writes.
+          const recovery = `${scratchRoot}/.scient-move-ABCDEF`;
+          yield* fixture.fs.makeDirectory(recovery);
+          yield* fixture.fs.utimes(recovery, 1, 1);
+          // SCIENT-FORK:END
           fixture.setProjectRoots([scratchRoot]);
           fixture.setStoredWorktreePaths([]);
           if (policy !== undefined) fixture.setPolicy(policy);

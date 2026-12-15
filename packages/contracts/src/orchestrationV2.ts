@@ -4441,6 +4441,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    // SCIENT-FORK:START — internal group relocation includes archived and child threads.
+    scratchPromotion: Schema.optionalKey(Schema.Literal(true)),
+    // SCIENT-FORK:END
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({

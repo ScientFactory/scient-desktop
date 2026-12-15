@@ -2937,7 +2937,9 @@ export const layerWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
-          ...(newProjectsRoot === undefined ? {} : { newProjectsRoot }),
+          ...(newProjectsRoot === undefined
+            ? {}
+            : { scientProjectsRoot: newProjectsRoot, scientProjectTransfers: true }),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };

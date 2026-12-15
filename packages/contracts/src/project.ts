@@ -881,6 +881,11 @@ export const ProjectEnsureScratchResult = Schema.Struct({
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
+  // SCIENT-FORK:START
+  parentDirectory: Schema.optionalKey(NonBlankString),
+  zipPath: Schema.optionalKey(NonBlankString),
+  startingPoint: Schema.optionalKey(Schema.Literals(["blank", "study", "research"])),
+  // SCIENT-FORK:END
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
@@ -895,11 +900,19 @@ export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
+  destination: Schema.optionalKey(
+    Schema.Struct({
+      name: ProjectCreateNewInput.fields.name,
+      parentDirectory: ProjectCreateNewInput.fields.parentDirectory,
+      startingPoint: ProjectCreateNewInput.fields.startingPoint,
+    }),
+  ),
 });
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
 
 export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
+  recoveryPath: Schema.optionalKey(NonBlankString),
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
 

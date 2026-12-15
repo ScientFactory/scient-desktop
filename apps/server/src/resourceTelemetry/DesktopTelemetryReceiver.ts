@@ -239,6 +239,17 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
     message: DesktopShellEnvironmentSnapshot,
   ) {
     if (message.platform !== platform) return;
+    // SCIENT-FORK:START — shell discovery must not reintroduce system CLIs or owner credentials.
+    if (
+      environment.SCIENT_DEV_FRESH_USER === "1" &&
+      environment.SCIENT_LOCAL_DEV_APP_MANAGED === "1" &&
+      environment.SCIENT_NEXT_DEVELOPMENT_STATE === "true" &&
+      environment.SCIENT_DEV_IDENTITY === "off"
+    ) {
+      if (message.discovered) delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+      return;
+    }
+    // SCIENT-FORK:END
     // Node's first default-CA enumeration consults process.env, so capture it before the patch.
     if (message.environment.NODE_EXTRA_CA_CERTS !== undefined && baseCertificates === undefined) {
       // Remove only the startup extras, preserving duplicates from bundled or system trust.

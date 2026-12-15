@@ -648,6 +648,7 @@ describe("DesktopWindow", () => {
     const recorded: Array<Readonly<Record<string, string | number | boolean>>> = [];
     const facts = yield* DesktopBackgroundFacts.make({
       platform: "win32",
+      enabledByDefault: true,
       record: (_name, properties) => Effect.sync(() => void recorded.push(properties)),
     });
     return { facts, recorded };

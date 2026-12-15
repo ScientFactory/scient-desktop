@@ -44,6 +44,35 @@ it.effect("files an agent's paper in the Library only with the Sources write gra
   }),
 );
 
+it.effect("files a requested paper only in a live sublibrary with write access", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-paper-get-" });
+    yield* Effect.promise(() => initializeScientProject({ root }));
+    const { updateNestedLibrary } = yield* Effect.promise(
+      () => import("@scientfactory/scient-sources/project-pins"),
+    );
+    const change = { name: "Course", parent: "." };
+    const libraryId = yield* Effect.promise(() => updateNestedLibrary(root, change));
+    const ask = (write: boolean) =>
+      askedForLibrary(root, { doi: "10.1/x", libraryId }).pipe(
+        Effect.provideService(
+          AgentInvocationContext,
+          invocationWith(write ? ["accounts", "sources:write"] : ["accounts"]),
+        ),
+        Effect.provideService(ScientSourcesBackend, "library"),
+      );
+    expect(yield* ask(true)).toEqual({ asked: { doi: "10.1/x", libraryId, library: true } });
+    expect((yield* ask(false)).asked).toEqual({ doi: "10.1/x" });
+    yield* Effect.promise(() =>
+      updateNestedLibrary(root, { ...change, id: libraryId, remove: true }),
+    );
+    expect(yield* ask(true).pipe(Effect.flip)).toMatchObject({
+      message: expect.stringContaining("existing sublibrary"),
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("attaches to a named source at its current revision, or says it is missing", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

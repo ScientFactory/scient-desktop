@@ -11,6 +11,7 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentSessionState } from "../../state/session";
 import { primaryServerConfigAtom } from "../../state/server";
 import { ScientGettingStartedFlow } from "./ScientGettingStartedFlow";
+import { profileChoices } from "./model";
 import { resolveScientOnboardingEntry, shouldAskScientProfile } from "./policy";
 import { useScientOnboardingStorage } from "./storage";
 
@@ -48,11 +49,12 @@ export function ScientGettingStartedGate(props: { readonly fallback: ReactNode }
 
   if (decision === "wait") return null;
   if (decision === "present") return <ScientGettingStartedFlow mode="automatic" />;
+  const { fields, roles } = profileChoices(profile);
   if (
     shouldAskScientProfile({
       status: state.status,
       asked: profile.askedAt !== undefined,
-      answered: profile.field !== undefined || profile.role !== undefined,
+      answered: fields.length > 0 || roles.length > 0,
       shellBootstrapped,
       primaryEnvironmentReady: primaryEnvironmentId !== null && primaryServerConfig !== null,
       operateAccess,

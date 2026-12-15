@@ -934,7 +934,7 @@ export function SourceDetails(props: {
         onBack={props.onBack}
       >
         {library && !inProject ? (
-          library.onAddToProject ? (
+          library.onAddToProject && !record.fromSnapshot ? (
             <Button size="xs" variant="ghost" onClick={() => void library.onAddToProject?.()}>
               <FolderPlus />
               {m(LIBRARY_LABELS.addToProject)}

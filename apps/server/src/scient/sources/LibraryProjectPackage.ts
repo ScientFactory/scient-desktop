@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { ScientSourceActor } from "@scientfactory/scient-sources";
-import { readScientProjectIdentity } from "@scientfactory/project-init";
+import { scientProjectRootFor, nestedLocation } from "@scientfactory/scient-sources/project-files";
 import {
   exportScientProjectPackage,
   importScientProjectPackage,
@@ -49,7 +49,9 @@ const within = (child: string, parent: string) => {
 /** Resolve links before excluding Scient's internal project data for either caller. */
 async function checkedPackagePath(store: ScientSourcesLibraryStore, path: string): Promise<string> {
   const target = await canonicalPath(path);
-  const internal = await canonicalPath(NodePath.join(store.root, ".scient"));
+  const internal = await canonicalPath(
+    NodePath.join(nestedLocation(store.root)?.owner ?? store.root, ".scient"),
+  );
   if (within(target, internal)) {
     throw new Error("A package cannot be saved or read inside the project's .scient folder.");
   }
@@ -65,8 +67,8 @@ export async function exportLibraryProjectPackage(
   }
   const destination =
     input.relativePath !== undefined
-      ? packageFolder(store.root, input.relativePath)
-      : await freshPackageFolder(input.inFolder ?? store.root);
+      ? packageFolder(nestedLocation(store.root)?.owner ?? store.root, input.relativePath)
+      : await freshPackageFolder(input.inFolder ?? nestedLocation(store.root)?.owner ?? store.root);
   await checkedPackagePath(store, destination);
   const exported = await exportScientProjectPackage({
     projectRoot: store.root,
@@ -93,7 +95,10 @@ export async function exportLibraryProjectPackage(
 }
 
 export async function listLibraryProjectPackages(store: ScientSourcesLibraryStore) {
-  return { outcome: "listed" as const, packages: await listScientProjectPackages(store.root) };
+  return {
+    outcome: "listed" as const,
+    packages: await listScientProjectPackages(nestedLocation(store.root)?.owner ?? store.root),
+  };
 }
 
 export async function importLibraryProjectPackage(
@@ -101,7 +106,10 @@ export async function importLibraryProjectPackage(
   input: { readonly relativePath: string },
   actor: ScientSourceActor,
 ) {
-  const requested = packageFolder(store.root, input.relativePath);
+  const requested = packageFolder(
+    nestedLocation(store.root)?.owner ?? store.root,
+    input.relativePath,
+  );
   const folder = await checkedPackagePath(store, requested);
   const imported = await importScientProjectPackage({
     projectRoot: store.root,
@@ -152,7 +160,7 @@ export async function undoLibraryProjectPackageImport(
   input: { readonly importId: string },
   actor: ScientSourceActor,
 ) {
-  const { projectId } = await readScientProjectIdentity(store.root);
+  const { projectId } = await scientProjectRootFor(store.root);
   const undone = await undoScientProjectPackageImport({
     projectRoot: store.root,
     projectId,
@@ -181,7 +189,7 @@ export async function undoLibraryProjectPackageImport(
 }
 
 export async function listLibraryProjectPackageImports(store: ScientSourcesLibraryStore) {
-  const { projectId } = await readScientProjectIdentity(store.root);
+  const { projectId } = await scientProjectRootFor(store.root);
   const listed = await listScientProjectPackageImports({ library: store.library, projectId });
   return {
     outcome: "listed" as const,

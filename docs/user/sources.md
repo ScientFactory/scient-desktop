@@ -146,6 +146,54 @@ cites that this computer's Library has never had, for example one a
 collaborator added, is copied into your Library from those citation details,
 without a PDF or abstract, the next time this project changes the Library.
 
+### Keep separate reading lists in a project
+
+In **Library**, open **More Library actions → Libraries… → New sublibrary**.
+Give it a name and choose its parent. For example, a Medicine project can have
+Cardiology and Neurology libraries, with a seminar inside Cardiology.
+
+Select the library name in the header to switch lists. A parent shows each paper
+once, including papers in its sublibraries. Turn off **Include sublibraries** to
+see only papers filed directly there. Turn on **Group by library** to see the
+same paper under each list that uses it. Select a group heading to collapse it.
+**My Library** still shows the whole collection on this computer.
+
+You can open another project’s Library in the same environment and file papers
+there. The conversation stays in its original project. A chat agent can select
+sublibraries in its own project. To have it edit another project’s lists, open
+a conversation in that project.
+
+Drag papers onto a library or choose **Add to libraries…** in a paper’s menu.
+You can select several destinations. The PDF and personal note stay shared.
+Each library keeps its own citation keys, project notes and reviews. **Undo**
+removes only new memberships that have not changed. **Move instead…** removes
+the original membership after adding the paper to its destination. If the
+paper might still be cited, add it to both lists. Scient skips hidden folders
+when checking for citations. If a LaTeX document includes a file that Scient
+cannot check, the move stops and tells you which file to check.
+
+A sublibrary can stand alone or use an existing folder inside the project.
+Enter a path such as `courses/cardiology` and select **Manage bibliography in
+this folder** to keep references there. Each bibliography uses only papers
+filed directly in that library. Browsing all sublibraries leaves the parent
+bibliography alone. A linked folder without its own bibliography uses the
+nearest enclosing managed bibliography. A document that names a different
+bibliography keeps using it, even after you link its folder. If you edit a
+managed bibliography by hand, import the new entries from its library.
+Document and export paths start at the project folder. The citation style
+applies to the whole project. Changing the linked folder leaves existing files
+in place.
+
+Use the pencil beside a library to rename it, change its parent, or link a
+folder. **Convert to project…** turns a linked library without children into
+a separate project and keeps its papers, notes and reviews. If a chat agent
+converts the library, open the returned folder with **Add project**.
+
+**Export** uses the selected or visible papers. **Save a project package** saves
+one library with its PDFs, notes and reviews. Save each sublibrary separately.
+Moving a paper carries its current note and keeps its citation key when available.
+Earlier versions of the note stay in the original library.
+
 ### Order, headings and cards
 
 Sort the list with the sort button beside the filter button. The order also

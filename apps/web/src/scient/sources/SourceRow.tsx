@@ -20,6 +20,9 @@ type SourceRecord = ScientSourcesOverviewResult["records"][number];
 
 /** What every row of the sources list shares: the panel's state and its handlers. */
 export interface SourceRowContext {
+  readonly membership?: ((id: string) => string) | undefined;
+  readonly drag?: (id: string) => void;
+  readonly stopDrag?: () => void;
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly listed: NonNullable<ScientSourcesOverviewResult["scopes"]>["listed"] | undefined;
@@ -207,6 +210,15 @@ export function SourceRow(props: {
   return (
     <div
       className={`${COLLECTION_ROW} ${row.selection.has(record.sourceId) ? "bg-accent/35" : ""}`}
+      draggable={!!row.drag}
+      onDragStart={(event) => {
+        if (row.drag) {
+          event.dataTransfer.setData("application/x-scient-source", record.sourceId);
+          event.dataTransfer.effectAllowed = "copy";
+          row.drag(record.sourceId);
+        }
+      }}
+      onDragEnd={row.stopDrag}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -238,6 +250,7 @@ export function SourceRow(props: {
                 <span className="mt-0.5 block text-xs text-muted-foreground">
                   {creatorLabel(record, m)}
                   {record.issuedYear ? ` · ${record.issuedYear}` : ""}
+                  {row.membership?.(record.sourceId)}
                   {sourceTrustLabel(record, m)}
                   {record.fromSnapshot ? sourcePinLabel(record, row.listed, m) : null}
                 </span>

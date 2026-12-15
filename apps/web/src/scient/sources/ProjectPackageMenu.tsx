@@ -75,6 +75,7 @@ function parentOf(root: string): string {
 
 /** Package and recovery work for this project; each menu item holds its own while it runs. */
 function useProjectPackage(props: {
+  readonly projectRoot?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly root: string;
   /** The project changed: the list reads it again. */
@@ -124,7 +125,9 @@ function useProjectPackage(props: {
 
   const savePackage = async () => {
     if (!pickFolder) return exportPackage();
-    const folder = await pickFolder({ initialPath: parentOf(props.root) }).catch(() => null);
+    const folder = await pickFolder({
+      initialPath: parentOf(props.projectRoot ?? props.root),
+    }).catch(() => null);
     if (folder) await exportPackage(folder);
   };
 
@@ -210,7 +213,9 @@ function useProjectPackage(props: {
     }, "The project package was not imported");
 
   const importChosen = async (pick: NonNullable<typeof pickFolder>) => {
-    const folder = await pick({ initialPath: parentOf(props.root) }).catch(() => null);
+    const folder = await pick({ initialPath: parentOf(props.projectRoot ?? props.root) }).catch(
+      () => null,
+    );
     if (folder) await importPackage(folder);
   };
 
@@ -239,6 +244,8 @@ function useProjectPackage(props: {
  * scope, so its group says so.
  */
 export function SaveProjectPackageItem(props: {
+  readonly hasSublibraries: boolean;
+  readonly projectRoot?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly root: string;
 }) {
@@ -246,7 +253,11 @@ export function SaveProjectPackageItem(props: {
   return (
     <MenuGroup>
       <MenuGroupLabel>
-        <T>The whole project, with its PDFs and highlights</T>
+        {props.hasSublibraries ? (
+          <T>Only this library, including PDFs and highlights</T>
+        ) : (
+          <T>The whole project, with its PDFs and highlights</T>
+        )}
       </MenuGroupLabel>
       <MenuItem disabled={project.working} onClick={() => void project.savePackage()}>
         <Package />
@@ -258,6 +269,7 @@ export function SaveProjectPackageItem(props: {
 
 /** In Import sources: a package folder in this project, or one chosen on this computer. */
 export function ImportPackageSubmenu(props: {
+  readonly projectRoot?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly onImported: () => Promise<unknown>;

@@ -50,8 +50,11 @@ import {
  * research, output, records, then one submenu for backup and recovery.
  */
 export function SourcesHeaderMenu(props: {
+  readonly onLibraries?: () => void;
   readonly environmentId: EnvironmentId;
   readonly root: string;
+  readonly projectRoot?: string;
+  readonly hasSublibraries: boolean;
   readonly totalCount: number;
   readonly exportScope: SourcesExportScope | null;
   readonly trashedCount: number;
@@ -112,6 +115,11 @@ export function SourcesHeaderMenu(props: {
           {exporter.exporting ? <LoaderCircle className="animate-spin" /> : <MoreHorizontal />}
         </MenuTrigger>
         <MenuPopup align="end" side="bottom" className="min-w-48">
+          {props.onLibraries && (
+            <MenuItem onClick={props.onLibraries}>
+              <T>Libraries…</T>
+            </MenuItem>
+          )}
           <MenuItem onClick={() => setCheckingReferences(true)}>
             <ListChecks />
             <T>Check references</T>
@@ -154,6 +162,8 @@ export function SourcesHeaderMenu(props: {
                 ? {
                     projectPackage: (
                       <SaveProjectPackageItem
+                        hasSublibraries={props.hasSublibraries}
+                        projectRoot={props.projectRoot}
                         environmentId={props.environmentId}
                         root={props.root}
                       />
@@ -242,14 +252,14 @@ export function SourcesHeaderMenu(props: {
       ) : null}
       {pickingStyle ? (
         <CitationStylePicker
-          project={{ environmentId: props.environmentId, root: props.root }}
+          project={{ environmentId: props.environmentId, root: props.projectRoot ?? props.root }}
           onClose={() => setPickingStyle(false)}
         />
       ) : null}
       {checkingReferences ? (
         <ReferenceCheckDialog
           environmentId={props.environmentId}
-          root={props.root}
+          root={props.projectRoot ?? props.root}
           initialTarget={{ kind: "library" }}
           onOpenSource={(sourceId) => {
             setCheckingReferences(false);

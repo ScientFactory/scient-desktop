@@ -4,7 +4,7 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
-  size?: "sm" | "compact" | "default" | "lg" | "inline" | number;
+  size?: "sm" | "compact" | "default" | "lg" | "inline" | "title" | number;
   font?: "default" | "mono";
   unstyled?: boolean;
   nativeInput?: boolean;
@@ -23,6 +23,8 @@ function Input({
     size === "compact" && "h-7 px-[calc(--spacing(2.5)-1px)] text-xs leading-7 sm:h-7 sm:leading-7",
     size === "sm" && "h-7.5 px-[calc(--spacing(2.5)-1px)] leading-7.5 sm:h-6.5 sm:leading-6.5",
     size === "lg" && "h-9.5 leading-9.5 sm:h-8.5 sm:leading-8.5",
+    // SCIENT-FORK: standalone title entry in the new project form.
+    size === "title" && "h-10 text-center text-base leading-10 sm:h-9 sm:leading-9",
     size === "inline" &&
       "h-auto px-0 text-sm font-medium leading-normal text-foreground placeholder:text-muted-foreground",
     props.type === "search" &&
