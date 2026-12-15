@@ -20,6 +20,8 @@ import { decodeTurnItemRow } from "./projectionRowJson.ts";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export interface ForkHistoryEntry {
+  /** Admission only. Identify the exact snapshot when an interleaved turn was removed. */
+  readonly parentPosition?: number;
   /** The conversation that stores the item. */
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
@@ -177,36 +179,52 @@ export const writeForkHistory = (
           ]),
           parent,
         );
-        // A changed block can move an item. Match by owner and item even on a mixed page.
-        // Index only frozen identities, then scan the child once. Expanding both histories
-        // lets SQLite join every frozen version with every item before testing identity.
-        if (parent?.frozen === 1)
+        // Probe the parent by frozen slot, including both its tail and full
+        // blocks. Expanding the entire parent view is expensive for short cuts.
+        if (parent?.frozen === 1) {
+          const moved = entries.flatMap((entry, at) =>
+            entry.parentPosition === undefined ? [] : [[at, entry.parentPosition]],
+          );
           yield* sql`
           INSERT OR IGNORE INTO scient_fork_frozen_items (thread_id, position, item_json, message_json)
           WITH inherited AS MATERIALIZED (
-            SELECT p.source_thread_id, p.source_item_id, p.position
-            FROM scient_read_fork_history AS p
-            JOIN scient_fork_frozen_items AS k ON k.thread_id = p.thread_id AND k.position = p.position
-            WHERE p.thread_id = ${parent.id}
+            SELECT p.source_thread_id, p.source_item_id, k.position
+            FROM scient_fork_frozen_items k
+            CROSS JOIN scient_fork_history p ON p.thread_id=k.thread_id AND p.position=k.position
+            WHERE k.thread_id=${parent.id}
+            UNION ALL
+            SELECT m.source_thread_id, m.source_item_id, k.position
+            FROM scient_fork_frozen_items k
+            CROSS JOIN scient_fork_spans s ON s.thread_id=k.thread_id AND s.base=k.position/32*32
+            CROSS JOIN scient_fork_members m ON m.block=s.block AND m.position=k.position
+            WHERE k.thread_id=${parent.id}
+          ), shifted AS MATERIALIZED (
+            SELECT json_extract(value,'$[0]') AS child, json_extract(value,'$[1]') AS original
+            FROM json_each(${encodeJson(moved)})
           )
           SELECT fork.thread_id, fork.position, kept.item_json, kept.message_json
           FROM scient_read_fork_history AS fork
-          CROSS JOIN inherited
-            ON inherited.source_thread_id = fork.source_thread_id
+          CROSS JOIN inherited ON inherited.source_thread_id = fork.source_thread_id
             AND inherited.source_item_id = fork.source_item_id
           CROSS JOIN scient_fork_frozen_items AS kept
             ON kept.thread_id = ${parent.id} AND kept.position = inherited.position
+          LEFT JOIN shifted ON shifted.child=fork.position
           WHERE fork.thread_id = ${threadId}
-            -- One source item can appear twice with different snapshots. Only
-            -- inherit a moved version if the original slot has a different item.
-            AND (inherited.position = fork.position OR NOT EXISTS (
-              SELECT 1 FROM scient_read_fork_history AS same
-              WHERE same.thread_id = ${parent.id}
-                AND same.block_start = fork.position / 32 * 32 AND same.position = fork.position
-                AND same.source_thread_id = fork.source_thread_id
-                AND same.source_item_id = fork.source_item_id
-            ))
+            -- An explicit cut always names its original slot. For older plans
+            -- allow an identity match only when a different item held this slot.
+            AND CASE WHEN shifted.original IS NOT NULL THEN inherited.position=shifted.original
+              ELSE inherited.position=fork.position OR NOT EXISTS (
+                SELECT 1 FROM scient_fork_history p
+                WHERE p.thread_id=${parent.id} AND p.position=fork.position
+                  AND p.source_thread_id=fork.source_thread_id AND p.source_item_id=fork.source_item_id
+                UNION ALL
+                SELECT 1 FROM scient_fork_spans s
+                CROSS JOIN scient_fork_members m ON m.block=s.block AND m.position=fork.position
+                WHERE s.thread_id=${parent.id} AND s.base=fork.block_start
+                  AND m.source_thread_id=fork.source_thread_id AND m.source_item_id=fork.source_item_id
+              ) END
         `;
+        }
         // The shown history is frozen from here: its latest user times are fixed.
         yield* sql`
           INSERT OR REPLACE INTO scient_fork_inherited_activity

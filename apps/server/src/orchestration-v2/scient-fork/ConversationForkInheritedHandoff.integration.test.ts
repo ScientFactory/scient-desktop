@@ -41,6 +41,11 @@ it.live.each(
       "clear-source-deleted",
       "clear-nested",
       "clear-draft",
+      "clear-draft-no-handoff",
+      "live-parent",
+      "live-parent-local",
+      "copied-parent",
+      "nested-interleaved",
       "nested-pre-cut",
       "clear-switch",
       "clear-run",
@@ -75,7 +80,16 @@ it.live.each(
         makeNativeSessionAdapterV2({
           instanceId,
           driver: ProviderDriverKind.make("omp"),
-          capabilities: AcpProviderCapabilities,
+          capabilities:
+            mode === "clear-draft-no-handoff"
+              ? {
+                  ...AcpProviderCapabilities,
+                  context: {
+                    ...AcpProviderCapabilities.context,
+                    canConsumeHandoffSummaries: false,
+                  },
+                }
+              : AcpProviderCapabilities,
           idAllocator: allocator,
           defaultCwd: cwd,
           continuations: {
@@ -232,7 +246,23 @@ it.live.each(
           const source = yield* send(sourceId, "AFTER_RESET", first, 2, mode !== "control");
           assert.equal(source.runs[1]!.freshContext === true, mode !== "control");
           if (mode === "second-clear") yield* send(sourceId, "FUTURE_RESET", first, 3, true);
-          if (mode === "clear-draft") {
+          const sql = yield* SqlClient.SqlClient;
+          if (mode === "nested-interleaved") {
+            // Run 2 was queued before the first answer landed.
+            const response = source.turnItems.find((item) => item.type === "assistant_message");
+            const reset = source.turnItems.find(
+              (item) => item.type === "user_message" && item.freshContext,
+            );
+            assert.ok(response && reset);
+            yield* sql`UPDATE orchestration_v2_projection_turn_items SET ordinal=ordinal+1000 WHERE thread_id=${sourceId}`;
+            yield* sql`UPDATE orchestration_v2_projection_turn_items SET ordinal=CASE turn_item_id
+              WHEN ${response.id} THEN ${reset.ordinal} WHEN ${reset.id} THEN ${response.ordinal}
+              ELSE ordinal-1000 END, payload_json=json_set(payload_json,'$.ordinal',CASE turn_item_id
+              WHEN ${response.id} THEN ${reset.ordinal} WHEN ${reset.id} THEN ${response.ordinal}
+              ELSE ordinal-1000 END) WHERE thread_id=${sourceId}`;
+          }
+          const draft = mode === "clear-draft" || mode === "clear-draft-no-handoff";
+          if (draft) {
             const reset = source.turnItems.find(
               (item) => item.type === "user_message" && item.freshContext,
             );
@@ -255,7 +285,32 @@ it.live.each(
               creationSource: "web",
             });
           } else yield* fork(mode === "pre-cut" ? old : source, childId);
-          const child = yield* orchestrator.getThreadProjection(childId);
+          const live = mode === "live-parent" || mode === "live-parent-local";
+          if (live || mode === "copied-parent") {
+            // Before frozen membership, T3 read the parent runs and Scient stored local copies.
+            yield* sql`DELETE FROM scient_fork_history WHERE thread_id=${childId}`;
+            yield* sql`DELETE FROM scient_conversation_forks WHERE thread_id=${childId}`;
+            if (live) {
+              yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id=${childId} AND type='fork'`;
+              yield* sql`UPDATE orchestration_v2_projection_threads SET fork_run_ids_json=NULL,
+                payload_json=json_set(json_remove(payload_json,'$.historyOrigin','$.forkLineage'),
+                '$.forkedFrom',json_object('type','run','threadId',${sourceId},'runId',${source.runs[1]!.id}))
+                WHERE thread_id=${childId}`;
+            } else {
+              yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+                (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json,inline_work_output)
+                SELECT 'copy:'||turn_item_id,${childId},ordinal,type,status,updated_at,
+                  json_set(payload_json,'$.id','copy:'||turn_item_id,'$.threadId',${childId},
+                  '$.inheritedFrom',json_object('threadId',thread_id,'itemId',turn_item_id,'runId',run_id,'status',status),
+                  '$.runId',NULL,'$.nodeId',NULL,'$.providerThreadId',NULL,'$.providerTurnId',NULL,'$.nativeItemRef',NULL),
+                  inline_work_output FROM orchestration_v2_projection_turn_items WHERE thread_id=${sourceId}`;
+            }
+          }
+          const child =
+            mode === "live-parent-local"
+              ? yield* send(childId, "LOCAL", first, 1)
+              : yield* orchestrator.getThreadProjection(childId);
+          if (draft) assert.isEmpty(child.contextTransfers);
           assert.isTrue(
             child.visibleTurnItems.some(
               ({ item }) => item.type === "user_message" && item.text === "BEFORE_SENTINEL",
@@ -275,9 +330,18 @@ it.live.each(
               threadId: sourceId,
             });
           }
-          const nested = mode === "clear-nested" || mode === "legacy-nested";
-          if (nested) yield* fork(child, grandId);
-          if (mode === "nested-pre-cut") {
+          const nested =
+            mode === "clear-nested" || mode === "legacy-nested" || live || mode === "copied-parent";
+          if (nested) {
+            const grand = yield* fork(child, grandId);
+            assert.isTrue(
+              grand.visibleTurnItems.some(
+                ({ item }) => item.type === "user_message" && item.text === "BEFORE_SENTINEL",
+              ),
+            );
+          }
+          const earlier = mode === "nested-pre-cut" || mode === "nested-interleaved";
+          if (earlier) {
             const answer = child.visibleTurnItems.find(
               (row) => row.item.type === "assistant_message",
             );
@@ -291,7 +355,7 @@ it.live.each(
             });
           }
           yield* send(
-            nested || mode === "nested-pre-cut" ? grandId : childId,
+            nested || earlier ? grandId : childId,
             "CONTINUE_CHILD",
             mode === "clear-switch" ? second : first,
             1,
@@ -299,8 +363,10 @@ it.live.each(
           const delivered = offers.at(-1)!.text;
           assert.include(delivered, "CONTINUE_CHILD");
           assert.notInclude(delivered, "FUTURE_RESET");
-          const before = mode === "pre-cut" || mode === "nested-pre-cut";
-          assert.equal(delivered.includes("AFTER_RESET"), !before && mode !== "clear-draft");
+          if (draft) assert.equal(delivered, "CONTINUE_CHILD");
+          if (mode === "live-parent-local") assert.include(delivered, "LOCAL");
+          const before = mode === "pre-cut" || earlier;
+          assert.equal(delivered.includes("AFTER_RESET"), !before && !draft);
           assert.equal(delivered.includes("BEFORE_SENTINEL"), mode === "control" || before);
           if (mode === "later-switch") {
             yield* send(childId, "SWITCH_LATER", second, 2);

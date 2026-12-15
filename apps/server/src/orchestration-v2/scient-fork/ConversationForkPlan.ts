@@ -87,6 +87,7 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
           candidate.inheritedFrom?.threadId === selected.inheritedFrom.threadId &&
           candidate.inheritedFrom?.runId === selected.inheritedFrom.runId;
   let end = -1;
+  let inheritedAnswer: OrchestrationV2TurnItem | undefined;
   let boundaryRunId: RunId | null = null;
   // The fork stops inside a run that is still working.
   let cutsOpenRun = false;
@@ -125,7 +126,8 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
     if (clicked < 0)
       return yield* reject("The selected message is no longer in the visible conversation.");
     const item = rows[clicked]!.item;
-    boundaryRunId = item.runId;
+    // A live T3 fork still exposes ancestor run IDs. They are not runs of this thread.
+    boundaryRunId = rows[clicked]!.visibility === "inherited" ? null : item.runId;
     if (source.kind === "user-message") {
       // A steering message belongs to the active run too. Its fork starts
       // before that run, rather than treating unfinished work as a completed prefix.
@@ -134,11 +136,15 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
       );
       end = firstInBoundary < 0 ? clicked - 1 : firstInBoundary - 1;
       boundaryRunId =
-        rows.slice(0, end + 1).findLast(({ item }) => item.runId !== null)?.item.runId ?? null;
+        rows
+          .slice(0, end + 1)
+          .findLast(({ item, visibility }) => visibility === "local" && item.runId !== null)?.item
+          .runId ?? null;
     } else {
       if (item.type !== "assistant_message" || item.streaming || item.status !== "completed") {
         return yield* reject("Choose a completed response, or fork the active run.");
       }
+      if (rows[clicked]!.visibility === "inherited") inheritedAnswer = item;
       const run =
         item.runId === null ? undefined : projection.runs.find((run) => run.id === item.runId);
       const node = projection.nodes.find((node) => node.id === item.nodeId);
@@ -172,22 +178,40 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
   const runOrdinals = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
   // A later request can be recorded before the selected answer finishes.
   // Durable run ownership prevents that overlap from extending this prefix.
-  const retained = rows
-    .slice(0, end + 1)
-    .filter(
-      ({ item }) =>
-        selectedRun === undefined ||
-        item.runId === null ||
-        (runOrdinals.get(item.runId) ?? Infinity) <= selectedRun.ordinal,
-    );
-  // Reset positions are inherited unchanged. Never silently shift them if
-  // a future visibility rule filters or reorders part of the frozen prefix.
-  if (retained.some((row, at) => row.visibility === "inherited" && row.position !== at))
+  const prefix = rows.slice(0, end + 1);
+  if (prefix.some((row, at) => row.visibility === "inherited" && row.position !== at))
     return yield* reject("The selected fork history has inconsistent positions.");
+  // A frozen turn has no local run ordinal. A later turn's prompt may have
+  // arrived before this answer. Keep only turns already present at its start.
+  const owner = (item: OrchestrationV2TurnItem) =>
+    item.runId ?? item.historyTurnId ?? item.inheritedFrom?.runId;
+  const first = new Map<string, number>();
+  if (inheritedAnswer) {
+    for (const row of prefix) {
+      const id = owner(row.item);
+      if (id != null && !first.has(id)) first.set(id, row.position);
+    }
+  }
+  const selectedOwner = inheritedAnswer && owner(inheritedAnswer);
+  const retained = prefix.filter(({ item, visibility }) => {
+    if (visibility === "inherited") {
+      const id = owner(item);
+      return selectedOwner == null || id == null || first.get(id)! <= first.get(selectedOwner)!;
+    }
+    return (
+      selectedRun === undefined ||
+      item.runId === null ||
+      (runOrdinals.get(item.runId) ?? Infinity) <= selectedRun.ordinal
+    );
+  });
   // The fork shares the retained history by reference (its frozen membership)
   // and owns copies only of what still changes or what it can act on.
   const openRuns = openRunIds(projection.runs);
-  const copies = (row: (typeof retained)[number]) => isCopiedForkItem(row.item, openRuns);
+  const copies = (row: (typeof retained)[number]) =>
+    // A synthetic T3 marker has no backing row to reference.
+    row.visibility === "synthetic" ||
+    (row.item.type === "fork" && row.sourceThreadId !== row.item.threadId) ||
+    isCopiedForkItem(row.item, openRuns);
   const copied = retained.filter(copies);
   for (const { item } of retained)
     if (
@@ -223,9 +247,12 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
     return messageIds.get(source) ?? source;
   };
   const history: ReadonlyArray<ForkHistoryEntry> = retained.map(
-    ({ item, sourceThreadId, sourceItemId }) => {
+    ({ item, sourceThreadId, sourceItemId, position }, at) => {
       const copyId = copyIds.get(item.id);
-      if (copyId === undefined) return forkHistoryEntry(sourceThreadId, sourceItemId, item);
+      if (copyId === undefined) {
+        const entry = forkHistoryEntry(sourceThreadId, sourceItemId, item);
+        return position === at ? entry : { ...entry, parentPosition: position };
+      }
       const entry = forkHistoryEntry(targetThreadId, copyId, item);
       return entry.messageId === null
         ? entry
@@ -411,6 +438,8 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
   return {
     /** The retained prefix as the source shows it, in order. */
     retained: retained.map(({ item }) => item),
+    retainedPositions:
+      retained.length === prefix.length ? undefined : retained.map((row) => row.position),
     /** The fork's last retained answer, by the message id the fork shows for it. */
     baselineAssistantMessageId:
       lastAssistant?.type === "assistant_message"

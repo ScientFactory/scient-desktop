@@ -181,7 +181,17 @@ it.effect(
           { position: 32, item_json: "late", message_json: "last" },
         ],
       );
+      yield* fork(sql, "a", "shifted", [{ ...repeated[32]!, parentPosition: 32 }]);
+      assert.deepEqual(
+        yield* sql`SELECT position,item_json FROM scient_fork_frozen_items WHERE thread_id='shifted'`,
+        [{ position: 0, item_json: "late" }],
+      );
       yield* sql`DELETE FROM scient_fork_frozen_items WHERE thread_id='a' AND position=32`;
+      yield* fork(sql, "a", "shifted-unfrozen", [{ ...repeated[32]!, parentPosition: 32 }]);
+      assert.deepEqual(
+        yield* sql`SELECT position FROM scient_fork_frozen_items WHERE thread_id='shifted-unfrozen'`,
+        [],
+      );
       yield* fork(sql, "a", "one-frozen", repeated);
       assert.deepEqual(
         yield* sql`SELECT position FROM scient_fork_frozen_items WHERE thread_id='one-frozen'`,

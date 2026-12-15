@@ -130,7 +130,13 @@ export function withFrozenFacts(input: {
       ? { frozenSource: native.frozenSource }
       : { portableReason: native.reason }),
   };
-  return { targetThread, transfer, conversationFork };
+  const start = admission.contextBoundary.resets.at(-1)?.start ?? 0;
+  return {
+    targetThread,
+    transfer,
+    conversationFork,
+    hasContext: start < admission.plan.history.length,
+  };
 }
 
 export const readConversationForkSource = Effect.fn("ConversationForkDispatch.source")(function* (

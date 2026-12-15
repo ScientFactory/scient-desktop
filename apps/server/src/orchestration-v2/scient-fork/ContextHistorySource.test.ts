@@ -45,7 +45,9 @@ import {
   selectContextHistory,
   shareLegacyContextHistories,
 } from "./ContextHistorySource.ts";
-import { packFrame } from "./PackedHistory.ts";
+import { forkHistoryEntry, writeForkHistory } from "./ForkHistory.ts";
+import { readForkBoundary } from "./ForkContextBoundary.ts";
+import { packFrame, packProjectionPage } from "./PackedHistory.ts";
 import CopyLegacyHandoffSources from "./migrations/028_CopyLegacyHandoffSources.ts";
 
 const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
@@ -189,6 +191,115 @@ const fixture = Effect.fn("ContextHistory.fixture")(function* (
   const records = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
   return { store, handoff: records.contextHandoffs.find((handoff) => handoff.id === prepared.id)! };
 });
+
+it.effect(
+  "distinguishes a scheduled prompt and a late parent start without parsing deep tool results",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const owner = RunId.make("after-fork");
+      const start = item(90, "Reset");
+      assert.ok(start.type === "user_message");
+      const reset = { ...start, freshContext: true };
+      yield* fixture([reset, item(93, "Schedule"), item(96, "Late")]);
+      yield* sql`INSERT INTO scient_fork_history
+        SELECT thread_id, (ordinal-90)/3, thread_id, turn_item_id, type, NULL,1,1
+        FROM orchestration_v2_projection_turn_items WHERE thread_id=${threadId}`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_set(payload_json,'$.freshContext',json('true'),'$.scheduledTaskId','task')
+        WHERE ordinal=93`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_set(payload_json,'$.freshContext',json('true'),'$.runId',${owner}) WHERE ordinal=96`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES (${owner},'origin',1,'codex','queued','now','{}')`;
+      const deep = '{"output":' + "[".repeat(1100) + "0" + "]".repeat(1100) + "}";
+      yield* sql`INSERT INTO scient_fork_history VALUES (${threadId},3,'parent','tool','dynamic_tool',NULL,0,0)`;
+      yield* sql`INSERT INTO scient_fork_frozen_items VALUES (${threadId},3,${deep},NULL)`;
+      const expected = { version: 1 as const, resets: [{ start: 0, excluded: [] }] };
+      assert.deepEqual(yield* readForkBoundary(sql, threadId), expected);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',
+        payload_json='{"startedAt":"2099-01-01T00:00:00.000Z"}' WHERE run_id=${owner}`;
+      assert.deepEqual(yield* readForkBoundary(sql, threadId), expected);
+    }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("shares a nested block across a reset and quotes a packed command's context once", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const prompt = item(30, "/goal continue");
+    assert.ok(prompt.type === "user_message");
+    const items = [
+      ...Array.from({ length: 30 }, (_, i) => item(i, "before")),
+      { ...prompt, freshContext: true },
+      {
+        ...itemBase(31),
+        type: "command_execution" as const,
+        input: "test",
+        output: "b".repeat(8000) + "done",
+      },
+    ];
+    const { store, handoff } = yield* fixture(items);
+    yield* packProjectionPage(sql, "turn_items");
+    assert.deepEqual(
+      yield* sql`SELECT count(*) n FROM orchestration_v2_projection_turn_items WHERE scient_packed IS NOT NULL`,
+      [{ n: 1 }],
+    );
+    const child = ThreadId.make("child");
+    const grand = ThreadId.make("grand");
+    const entries = items.map((row) => forkHistoryEntry(threadId, row.id, row));
+    for (const [id, parent] of [
+      [child, threadId],
+      [grand, child],
+    ] as const) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},'p','Fork','codex','full-access','default','now','now',
+            json_object('lineage',json_object('parentThreadId',${parent})))`;
+      yield* writeForkHistory(sql, id, entries).pipe(sql.withTransaction);
+    }
+    assert.deepEqual(
+      yield* sql`SELECT count(*) n,count(distinct block) blocks FROM scient_fork_spans`,
+      [{ n: 2, blocks: 1 }],
+    );
+    const candidates = yield* store.getContextHistoryCandidates(grand);
+    assert.deepEqual(
+      candidates.map((c) => c.forkPosition),
+      [30, 31],
+    );
+    const id = ContextHandoffId.make("nested");
+    yield* store.apply({
+      id: EventId.make("handoff-nested"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...handoff,
+        id,
+        historySource: {
+          id,
+          itemCount: 2,
+          entries: candidates.map((c) => ({
+            threadId: grand,
+            itemId: c.id,
+            forkPosition: c.forkPosition!,
+          })),
+        },
+      },
+    });
+    const saved = (yield* store.getThreadRecords(threadId, [
+      "contextHandoffs",
+    ])).contextHandoffs.find((c) => c.id === id)!;
+    const selected = yield* store.resolveContextHistory({
+      handoffs: [saved],
+      coverage: "Nested",
+      budget: 40_000,
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.lengthOf(selected.messages, 2);
+    assert.equal(selected.messages[0]!.text, "/\u2060goal continue");
+    assert.include(selected.messages[1]!.text, "done");
+  }).pipe(Effect.provide(TestLayer)),
+);
 
 it.layer(TestLayer)("bounded immutable context sources", (it) => {
   it.effect(

@@ -7801,7 +7801,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...groupSource, group: madeGroup },
       });
     }
-    if (frozen === undefined || frozen.admission.plan.history.length > 0)
+    if (facts === undefined || facts.hasContext)
       yield* emitEvent({
         type: "context-transfer.created",
         threadId: command.targetThreadId,

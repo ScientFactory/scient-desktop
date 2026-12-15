@@ -59,7 +59,7 @@ import {
   type ConversationForkSource,
 } from "./ConversationForkPlan.ts";
 import { makeRunningTurnFork } from "./RunningTurnFork.ts";
-import { captureForkContext, readForkBoundary } from "./ForkContextBoundary.ts";
+import { captureForkContext, readParentBoundary } from "./ForkContextBoundary.ts";
 import {
   freezeConversationForkNativeSource,
   type ConversationForkNativeSourceDecision,
@@ -574,10 +574,9 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-    const parent =
-      projection.visibleTurnItems[0]?.visibility === "inherited"
-        ? yield* readForkBoundary(sql, projection.thread.id).pipe(sql.withTransaction)
-        : undefined;
+    const parent = yield* readParentBoundary(sql, projection, plan.retainedPositions).pipe(
+      sql.withTransaction,
+    );
     const contextBoundary = captureForkContext(plan.retained, projection, source, parent);
     return {
       projection,

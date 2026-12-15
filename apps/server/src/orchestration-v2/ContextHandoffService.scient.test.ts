@@ -94,6 +94,28 @@ it("uses started resets only and preserves earlier cuts and interleaved exclusio
   assert.deepEqual(cut(4), []);
 });
 
+it("keeps the current context for a scheduled fresh prompt opened as a draft", () => {
+  const scheduled = { ...prompt("scheduled", "task"), freshContext: true as const };
+  assert.ok(scheduled.type === "user_message");
+  const result = captureForkContext(
+    [prompt("before")],
+    {
+      runs: [run("before", 1), run("scheduled", 2, true)],
+      visibleTurnItems: [
+        {
+          visibility: "local",
+          position: 1,
+          sourceItemId: scheduled.id,
+          sourceThreadId: threadId,
+          item: scheduled,
+        },
+      ],
+    },
+    { kind: "user-message", messageId: scheduled.messageId },
+  );
+  assert.deepEqual(result.resets, []);
+});
+
 const readBounded = (scheduledTaskId?: string) => {
   const source = {
     thread: {

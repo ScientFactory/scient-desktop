@@ -4,6 +4,8 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { hasForkHistory } from "./ForkHistory.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
@@ -84,6 +86,29 @@ export function captureForkContext(
   return { version: 1, resets };
 }
 
+const encodeOwners = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+// Run IDs can outlive their owner. Only suppress a marker on positive evidence
+// that the run had not started when this thread inherited it.
+const unstarted = Effect.fn("ForkContext.unstarted")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  prompts: readonly { owner: string | null }[],
+) {
+  const owners = prompts.flatMap(({ owner }) => (owner === null ? [] : [owner]));
+  if (!owners.length) return new Set<string>();
+  const rows = yield* sql<{ run_id: string }>`
+    SELECT r.run_id FROM orchestration_v2_projection_runs r
+    LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=${threadId}
+    WHERE r.run_id IN (SELECT value FROM json_each(${encodeOwners(owners)}))
+      AND (r.status='queued' OR CASE WHEN json_valid(r.payload_json) THEN
+        (r.status='cancelled' AND json_extract(r.payload_json,'$.startedAt') IS NULL
+          AND json_extract(r.payload_json,'$.restartContinuationOfRunId') IS NULL)
+        OR julianday(json_extract(r.payload_json,'$.startedAt')) > julianday(t.created_at)
+      END)`;
+  return new Set(rows.map((row) => row.run_id));
+});
+
 // A fork's command and frozen membership never change. Bound the cache per
 // database and only reuse results for the same immutable fork identity.
 const legacy = new WeakMap<
@@ -102,7 +127,7 @@ export const readForkBoundary = Effect.fn("ForkContext.boundary")(function* (
 
   // Old prompts preserve the marker. Ignore unstarted runs when there is explicit
   // evidence. If their owner disappeared, keep the reset rather than leak history.
-  const markers = yield* sql<{ position: number }>`
+  const markers = yield* sql<{ position: number; owner: string | null }>`
     WITH prompts AS (
       SELECT h.position, coalesce(f.item_json,t.payload_json) AS body
       FROM scient_read_fork_history h
@@ -110,23 +135,27 @@ export const readForkBoundary = Effect.fn("ForkContext.boundary")(function* (
       LEFT JOIN orchestration_v2_projection_turn_items t ON t.turn_item_id=h.source_item_id
       WHERE h.thread_id=${threadId} AND h.item_type='user_message'
     )
-    SELECT position FROM prompts
-    WHERE json_extract(body,'$.freshContext') IS 1
-      AND json_extract(body,'$.scheduledTaskId') IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs r
-        WHERE r.run_id=coalesce(json_extract(body,'$.runId'),json_extract(body,'$.inheritedFrom.runId'))
-          AND (r.status='queued' OR (r.status='cancelled'
-            AND json_extract(r.payload_json,'$.startedAt') IS NULL
-            AND json_extract(r.payload_json,'$.restartContinuationOfRunId') IS NULL))
-      )`;
-  const starts = new Set(markers.map((row) => row.position));
+    SELECT position, CASE WHEN json_valid(body) THEN
+      coalesce(json_extract(body,'$.runId'),json_extract(body,'$.inheritedFrom.runId')) END AS owner
+    FROM prompts WHERE CASE WHEN json_valid(body) THEN
+      json_extract(body,'$.freshContext') IS 1 AND json_extract(body,'$.scheduledTaskId') IS NULL
+      ELSE 1 END`;
+  const ignored = yield* unstarted(sql, threadId, markers);
+  const starts = new Set(
+    markers
+      .filter((row) => row.owner === null || !ignored.has(row.owner))
+      .map((row) => row.position),
+  );
   const rows =
     starts.size === 0
       ? []
       : yield* sql<{ position: number; owner: string | null }>`
-    SELECT h.position, coalesce(json_extract(coalesce(f.item_json,t.payload_json),'$.runId'),
-      json_extract(coalesce(f.item_json,t.payload_json),'$.inheritedFrom.runId')) AS owner
+    SELECT h.position, CASE
+      WHEN f.item_json IS NULL AND t.run_id IS NOT NULL THEN t.run_id
+      WHEN json_valid(coalesce(f.item_json,t.payload_json)) THEN
+        coalesce(json_extract(coalesce(f.item_json,t.payload_json),'$.runId'),
+          json_extract(coalesce(f.item_json,t.payload_json),'$.inheritedFrom.runId'))
+      END AS owner
     FROM scient_read_fork_history h
     LEFT JOIN scient_fork_frozen_items f ON f.thread_id=h.thread_id AND f.position=h.position
     LEFT JOIN orchestration_v2_projection_turn_items t ON t.turn_item_id=h.source_item_id
@@ -142,6 +171,50 @@ export const readForkBoundary = Effect.fn("ForkContext.boundary")(function* (
     legacy.set(sql, cache);
   }
   return boundary;
+});
+
+// Live T3 forks and old copied transcripts expose inherited rows without a
+// Scient membership list. Read their prompt markers from the actual projection.
+export const readParentBoundary = Effect.fn("ForkContext.parent")(function* (
+  sql: SqlClient.SqlClient,
+  projection: OrchestrationV2ThreadProjection,
+  retainedPositions: readonly number[] | undefined,
+) {
+  const id = projection.thread.id;
+  const visible = projection.visibleTurnItems;
+  if (!visible.some((row) => row.visibility === "inherited")) return undefined;
+  let boundary: Boundary;
+  if (yield* hasForkHistory(sql, id)) {
+    boundary = yield* readForkBoundary(sql, id);
+  } else {
+    const rows = visible
+      .filter((row) => row.visibility === "inherited")
+      .map(({ position, item }) => ({
+        position,
+        owner: item.runId ?? item.inheritedFrom?.runId ?? null,
+        reset:
+          item.type === "user_message" &&
+          item.freshContext === true &&
+          item.scheduledTaskId === undefined,
+      }));
+    const ignored = yield* unstarted(
+      sql,
+      id,
+      rows.filter((row) => row.reset),
+    );
+    for (const row of rows) if (row.owner !== null && ignored.has(row.owner)) row.reset = false;
+    boundary = { version: 1, resets: frozenResets(rows) };
+  }
+  if (!retainedPositions || !boundary.resets.length) return boundary;
+  // Remap both the reset and its exceptions after removing interleaved later turns.
+  const index = new Map(retainedPositions.map((position, i) => [position, i]));
+  const resets: Reset[] = [];
+  for (const reset of boundary.resets) {
+    const start = index.get(reset.start);
+    if (start !== undefined)
+      resets.push({ start, excluded: reset.excluded.flatMap((pos) => index.get(pos) ?? []) });
+  }
+  return { version: 1 as const, resets };
 });
 
 export const readForkContext = Effect.fn("ForkContext.read")(function* (
