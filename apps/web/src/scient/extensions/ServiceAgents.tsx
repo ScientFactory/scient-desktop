@@ -12,7 +12,6 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { type ReactNode, useContext, useRef, useState } from "react";
 
-import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -39,6 +38,8 @@ import {
   nextAccountServiceStep,
   type StorePluginRoute,
 } from "./accountServices";
+import { AgentRow } from "./AgentRow";
+import { CodexPluginSetup } from "./CodexPluginSetup";
 import { useProviderPluginActions } from "./extensionActions";
 import { DetailSection } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
@@ -49,7 +50,7 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
-import { areStoreTwins } from "./extensionsView";
+import { areStoreTwins, codexStoreReady } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import {
   primaryServesRoute,
@@ -80,9 +81,14 @@ export function useAccountService(service: AccountService) {
   const [blocked, setBlocked] = useState<string | null>(null);
   // Each agent counts once its own inventory arrives; a slow one never holds the others back.
   const messages = useMessages();
+  // A retained scan can predate a Codex install, account change or sign-out.
+  const current =
+    service.stores?.codex || !providerInventory.providers.length
+      ? providers
+      : providerInventory.providers;
   const routes = accountServiceRoutes(
     service,
-    providerInventory.providers.length > 0 ? providerInventory.providers : providers,
+    current,
     serviceInventoryRead(providerInventory.phase),
     messages,
   );
@@ -118,7 +124,7 @@ export function useAccountService(service: AccountService) {
     step,
     environmentId,
     /** The agents as last read, for an inline sign-in or install. */
-    providers: providerInventory.providers.length > 0 ? providerInventory.providers : providers,
+    providers: current,
     /** A sign-in finishes in the browser; returning re-reads the agents. */
     expectReturn,
     blocked,
@@ -187,44 +193,6 @@ function StoreRouteAction({
       </Button>
       <ActionFeedback feedback={lock.feedback} />
     </>
-  );
-}
-
-/**
- * One agent's row: its logo, its name with the lines under it, and its action. When the name and
- * its lines don't fit beside the action, as on a narrow window, the action moves under them
- * instead of cutting the name off.
- */
-function AgentRow({
-  route,
-  iconUrl,
-  lines,
-  action,
-}: {
-  readonly route: AccountServiceRoute;
-  readonly iconUrl: string | undefined;
-  readonly lines?: ReactNode;
-  readonly action: ReactNode;
-}) {
-  return (
-    <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-      <span className="flex min-w-0 flex-auto items-center gap-3">
-        <ProviderInstanceIcon
-          driverKind={route.driver}
-          displayName={route.label}
-          acpRegistryIconUrl={iconUrl}
-          iconClassName="size-6"
-          indicatorBackground="var(--card)"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium [overflow-wrap:anywhere]">{route.label}</span>
-          {lines}
-        </span>
-      </span>
-      {action ? (
-        <span className="ms-auto flex max-w-full shrink-0 flex-col items-end gap-1">{action}</span>
-      ) : null}
-    </div>
   );
 }
 
@@ -574,6 +542,11 @@ export function ServiceAgents({
     useAccountService(service);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const served = servedRouteIds(routes, providers, primary);
+  const setup =
+    service.stores?.codex && !service.chatgptAppId && !providers.some(codexStoreReady) ? (
+      <CodexPluginSetup />
+    ) : null;
+  if (!routes.length && setup) return setup;
   if (routes.length === 0)
     return (
       <MutedLine>
@@ -602,6 +575,7 @@ export function ServiceAgents({
           : route.reason;
   return (
     <div className="grid min-w-0 gap-2">
+      {setup}
       {blocked ? (
         <MutedLine>
           <T>

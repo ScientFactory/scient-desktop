@@ -23842,6 +23842,15 @@
     "."
   ],
   "ed196585be6aae93": "Un développeur tiers crée ce plugin, pas Google. Il peut exécuter son propre code et se connecter aux services de ce développeur. Ajoutez-le seulement si vous lui faites confiance.",
+  "1439dbff8ef014ca": "Nécessite Codex",
+  "ff4dca9caa6b1c07": "Nécessite Codex",
+  "4f7e65645a6ac512": "Codex uniquement",
+  "c0f48e6f9c8c377a": [
+    "Utiliser ChatGPT pour ",
+    ["provider"],
+    " ? Cela peut remplacer la connexion actuelle des autres applications qui utilisent le même répertoire Codex."
+  ],
+  "3dbeddf1b1b1dcfc": "Cette connexion ne peut pas gérer les agents.",
   "aff9a539bbe625d4": "Codex n’a pas confirmé l’installation. Vérifiez la section « Installées » avant de réessayer.",
   "4cf9085934921654": "Ajouter à Antigravity",
   "a9739fecc1607772": "cet agent",

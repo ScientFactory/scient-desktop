@@ -12,7 +12,7 @@ import { PrimaryAction } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { actOnProviderPlugin } from "./extensionsState";
-import { providerAvailable, storeInstallTarget } from "./extensionsView";
+import { codexStoreReady, providerAvailable, storeInstallTarget } from "./extensionsView";
 
 /**
  * The agents reading one store; Claude's marketplaces serve Claude and Scient Agent alike, while
@@ -22,6 +22,7 @@ export function storeProviders(
   providers: ReadonlyArray<ServerProvider>,
   store: ProviderStoreEntry["kind"],
 ): ReadonlyArray<ServerProvider> {
+  if (store === "codex") return providers.filter(codexStoreReady);
   const available = providers.filter(providerAvailable);
   // Claude first: its instance installs a shared plugin for Scient Agent too.
   return store === "shared"
@@ -90,6 +91,9 @@ export function useStoreInstall(
 ) {
   const { environmentId, providers } = useExtensionsEnvironment();
   const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
+  const ready =
+    entry.kind !== "codex" ||
+    providers.some((item) => item.instanceId === target.instanceId && codexStoreReady(item));
   const plugin = target.plugins?.find(
     (plugin) => plugin.id === entry.id || plugin.name === entry.id,
   );
@@ -101,10 +105,11 @@ export function useStoreInstall(
   return {
     target,
     plugin,
-    allowed,
+    allowed: allowed && ready,
     lock,
     install: () =>
       void (async () => {
+        if (!ready) return;
         if (isThirdPartyPlugin(entry) && !(await ensureLocalApi().dialogs.confirm(notice))) return;
         // Codex allows 35s each for checking, installing and verifying, then 30s for
         // inventory. Also bound the wait for a reply on an otherwise live connection.
@@ -118,7 +123,7 @@ export function useStoreInstall(
                 action: {
                   type: "install",
                   entryId: entry.id,
-                  ...(target.instanceId !== provider.instanceId
+                  ...(entry.kind === "shared" && target.instanceId !== provider.instanceId
                     ? { sourceInstanceId: provider.instanceId }
                     : {}),
                 },

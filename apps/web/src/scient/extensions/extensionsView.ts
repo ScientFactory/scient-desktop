@@ -282,6 +282,25 @@ export function providerAvailable(provider: ServerProvider): boolean {
   );
 }
 
+/** The Codex store is backed by a ChatGPT account, even for local plugin installs. */
+export function codexStoreReady(provider: ServerProvider): boolean {
+  return (
+    provider.driver === "codex" &&
+    providerAvailable(provider) &&
+    !provider.probePending &&
+    provider.auth.status === "authenticated" &&
+    provider.auth.type === "chatgpt"
+  );
+}
+
+/** Compatible agents even before they are set up. Actual sharing also needs a matching home. */
+export function codexPluginCompatibility(id: string, resolve: MessageResolver, alsoClaude = false) {
+  if (alsoClaude) return listLabels(["Codex", "Claude Code", "Scient Agent"], resolve);
+  return scientAgentLoadsCodexPlugin({ usesCodexPlugins: true, usesCodexRemotePlugins: true }, id)
+    ? resolve(msg("Codex and Scient Agent"))
+    : resolve(msg("Codex only"));
+}
+
 /** A Scient connector's audience: every agent, or the ones the person chose. */
 export function connectorAudience(connector: Pick<ConnectorSummary, "agents">): ExtensionAudience {
   return connector.agents === undefined
@@ -451,10 +470,7 @@ export function storeInstallTarget(
   const home = provider.pluginHomes?.codex;
   return home === undefined
     ? undefined
-    : providers.find(
-        (item) =>
-          providerAvailable(item) && item.driver === "codex" && codexPluginHome(item) === home,
-      );
+    : providers.find((item) => codexStoreReady(item) && codexPluginHome(item) === home);
 }
 
 /**

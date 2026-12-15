@@ -27411,6 +27411,15 @@
     "."
   ],
   "ed196585be6aae93": "A third-party developer makes this plugin, not Google. It can run its own code and connect to that developer’s services. Add it only if you trust them.",
+  "1439dbff8ef014ca": "Requires Codex",
+  "ff4dca9caa6b1c07": "Requires Codex",
+  "4f7e65645a6ac512": "Codex only",
+  "c0f48e6f9c8c377a": [
+    "Switch ",
+    ["provider"],
+    " to ChatGPT? This can replace the current sign-in for other apps using the same Codex home."
+  ],
+  "3dbeddf1b1b1dcfc": "This connection cannot manage agents.",
   "aff9a539bbe625d4": "Codex didn’t confirm the install. Check Installed before trying again.",
   "4cf9085934921654": "Add to Antigravity",
   "a9739fecc1607772": "this agent",

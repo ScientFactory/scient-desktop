@@ -24192,6 +24192,14 @@
     " vertraust."
   ],
   "ed196585be6aae93": "Ein Drittanbieter entwickelt dieses Plugin, nicht Google. Es kann eigenen Code ausführen und sich mit Diensten dieses Anbieters verbinden. Füge es nur hinzu, wenn du ihm vertraust.",
+  "1439dbff8ef014ca": "Codex erforderlich",
+  "ff4dca9caa6b1c07": "Codex erforderlich",
+  "4f7e65645a6ac512": "Nur Codex",
+  "c0f48e6f9c8c377a": [
+    ["provider"],
+    " auf ChatGPT umstellen? Das kann die aktuelle Anmeldung in anderen Apps ersetzen, die dasselbe Codex-Verzeichnis verwenden."
+  ],
+  "3dbeddf1b1b1dcfc": "Diese Verbindung kann keine Agenten verwalten.",
   "aff9a539bbe625d4": "Codex hat die Installation nicht bestätigt. Prüfe vor einem neuen Versuch den Bereich „Installiert“.",
   "4cf9085934921654": "Zu Antigravity hinzufügen",
   "a9739fecc1607772": "dieser Agent",

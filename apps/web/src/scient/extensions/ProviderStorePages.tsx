@@ -36,7 +36,8 @@ import {
   extensionsProviderStorePage,
 } from "./extensionsState";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
-import { storeMatches } from "./extensionsView";
+import { CodexPluginSetup } from "./CodexPluginSetup";
+import { codexStoreReady, codexPluginCompatibility, storeMatches } from "./extensionsView";
 import {
   type AccountService,
   isAccountServiceStoreEntry,
@@ -300,8 +301,21 @@ export function ProviderStoreShelves({
   readonly shown?: HomeRows;
 }) {
   const { providers } = useExtensionsEnvironment();
+  const messages = useMessages();
   return (["shared", "codex", "antigravity"] as const).map((kind) => {
     const targets = storeProviders(providers, kind);
+    if (
+      !query &&
+      kind === "codex" &&
+      !targets.length &&
+      providers.some((p) => p.driver === "codex")
+    ) {
+      return (
+        <ExtensionsSection key={kind} title={storeTitle(kind, messages)}>
+          <CodexPluginSetup />
+        </ExtensionsSection>
+      );
+    }
     return targets.length ? (
       <StoreList
         key={kind + ":" + query}
@@ -340,6 +354,15 @@ function Store({ instanceId }: { readonly instanceId: string }) {
         : "shared";
   const title = storeTitle(kind, useMessages());
   useRememberListPage(title);
+  if (provider?.driver === "codex" && !codexStoreReady(provider))
+    return (
+      <>
+        <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
+        <ExtensionsSection title={title}>
+          <CodexPluginSetup instance={provider} />
+        </ExtensionsSection>
+      </>
+    );
   return (
     <>
       <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
@@ -398,25 +421,44 @@ export function ProviderStorePage({ instanceId }: { readonly instanceId: string 
     </ExtensionsPage>
   );
 }
-function StoreDetail({
-  instanceId,
+function StoreDetail(props: { readonly instanceId: string; readonly entryId: string }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { providers } = useExtensionsEnvironment();
+  const provider = providers.find((item) => item.instanceId === props.instanceId);
+  if (!provider) return <MutedLine>{gt`Loading plugin…`}</MutedLine>;
+  // A saved store link can outlive the sign-in needed to read its listing.
+  if (provider.driver === "codex" && !codexStoreReady(provider))
+    return (
+      <DetailLayout
+        back="discover"
+        header={<DetailHeader name={props.entryId.split("@")[0] ?? props.entryId} actions={null} />}
+      >
+        <CodexPluginSetup instance={provider} />
+        <AboutCard rows={[[gt`Works with`, codexPluginCompatibility(props.entryId, messages)]]} />
+      </DetailLayout>
+    );
+  return <ConnectedStoreDetail provider={provider} entryId={props.entryId} />;
+}
+
+function ConnectedStoreDetail({
+  provider,
   entryId,
 }: {
-  readonly instanceId: string;
+  readonly provider: ServerProvider;
   readonly entryId: string;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, providers, catalog } = useExtensionsEnvironment();
   const registry = useContext(RegistryContext);
   const atom = extensionsProviderStoreEntry({
     environmentId,
-    input: { instanceId: ProviderInstanceId.make(instanceId), entryId },
+    input: { instanceId: provider.instanceId, entryId },
   });
   const result = useEnvironmentQuery(atom);
   useWindowFocusRefresh(() => registry.refresh(atom));
-  const provider = providers.find((item) => item.instanceId === instanceId);
-  if (!provider || !result.data)
-    return <MutedLine>{result.error ?? gt`Loading plugin…`}</MutedLine>;
+  if (!result.data) return <MutedLine>{result.error ?? gt`Loading plugin…`}</MutedLine>;
   const entry = result.data;
   // The Scient connector for the same service, which every agent gets from one Add.
   const connector = catalog?.sections
@@ -458,14 +500,16 @@ function StoreDetail({
       />
       <AboutCard
         rows={[
-          [
-            // Who this listing's copy reaches; other agents' copies are under Your agents.
-            gt`This version`,
-            <WorksWithValue
-              key="works-with"
-              audience={storeEntryAudience(provider, entry, providers)}
-            />,
-          ],
+          entry.kind === "codex" && !entry.apps.length
+            ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
+            : [
+                // Who this listing's copy reaches; other agents' copies are under Your agents.
+                gt`This version`,
+                <WorksWithValue
+                  key="works-with"
+                  audience={storeEntryAudience(provider, entry, providers)}
+                />,
+              ],
           connector
             ? [
                 gt`Also available`,

@@ -243,7 +243,13 @@ export function PrimaryAction({
   );
 }
 
-function MoreMenu({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+export function MoreMenu({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
   return (
     <Menu>
       <MenuTrigger render={<Button size="icon-sm" variant="ghost-muted" aria-label={label} />}>

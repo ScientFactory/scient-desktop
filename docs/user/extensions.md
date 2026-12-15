@@ -327,7 +327,13 @@ Discover highlights apps you can add. Search also finds installed Codex plugins
 and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
 
-On an app's page, choose **Install in Codex**, then **Connect <app>** when
+On a plugin page, **Works with** lists compatible agents even before setup.
+For a Codex plugin, choose **Install Codex** if needed, then **Sign in with
+ChatGPT** and **Add to Codex**. Signing in to Scient Agent alone does not
+install Codex. If the install takes more than three minutes, check **Installed**
+before trying again.
+
+On an app's page, choose **Add to Codex**, then **Connect <app>** when
 sign-in is required. Complete sign-in on ChatGPT and return to Scient. The
 connection status updates after Codex confirms it. Some apps **connect the
 first time Codex uses them**. Plan and administrator restrictions appear beside
@@ -335,9 +341,9 @@ a disabled action.
 
 A Scient Agent build that supports it also uses the skills and MCP servers of
 the Codex plugins installed and turned on in Codex (in `~/.codex/config.toml`,
-or its `CODEX_HOME`). Codex store plugins and Codex's own plugins in Installed
-then say **Works with Codex and Scient Agent**, when that Codex uses the same
-home. Turning off `codex-plugins` in Scient Agent's disabled sources turns this
+or its `CODEX_HOME`). In **Installed**, the plugin shows which agents
+can use that copy. Codex and Scient Agent need to share the same Codex home.
+Turning off `codex-plugins` in Scient Agent's disabled sources turns this
 off. A Codex plugin server that limits its tools (`enabled_tools` or
 `disabled_tools`) is not loaded, because Scient Agent could not enforce the
 limit. OpenAI's bundled plugins, such as Browser, Computer Use and Messages, need

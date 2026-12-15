@@ -13,6 +13,7 @@ import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   audienceReaches,
+  codexStoreReady,
   providerAvailable,
   providerLabel,
   providerStoreAudience,
@@ -909,7 +910,8 @@ function accountServiceRoutesFromInventory(
       return [chatgptApp(chatgpt, scientHas(provider, service))];
     }
     if (provider.driver === "codex") {
-      if (appId === undefined) return fromStore("codex-store", service.stores?.codex);
+      if (appId === undefined)
+        return codexStoreReady(provider) ? fromStore("codex-store", service.stores?.codex) : [];
       const chatgpt = chatgptRoute(appId);
       if (provider.auth.status !== "authenticated" || provider.auth.type !== "chatgpt")
         return [
@@ -998,6 +1000,7 @@ export function nextAccountServiceStep(
   return (
     pending.find((route) => route.family === "chatgpt") ??
     pending.find((route) => route.family === "claude-store") ??
+    pending.find((route) => route.family === "codex-store" && route.driver === "codex") ??
     pending[0]
   );
 }

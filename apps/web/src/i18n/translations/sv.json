@@ -23294,6 +23294,15 @@
     "."
   ],
   "ed196585be6aae93": "En tredjepartsutvecklare gör det här pluginet, inte Google. Det kan köra egen kod och ansluta till utvecklarens tjänster. Lägg bara till det om du litar på utvecklaren.",
+  "1439dbff8ef014ca": "Kräver Codex",
+  "ff4dca9caa6b1c07": "Kräver Codex",
+  "4f7e65645a6ac512": "Endast Codex",
+  "c0f48e6f9c8c377a": [
+    "Vill du byta till ChatGPT för ",
+    ["provider"],
+    "? Det kan ersätta den aktuella inloggningen i andra appar som använder samma hemkatalog för Codex."
+  ],
+  "3dbeddf1b1b1dcfc": "Den här anslutningen kan inte hantera agenter.",
   "aff9a539bbe625d4": "Codex bekräftade inte installationen. Kontrollera Installerade innan du försöker igen.",
   "4cf9085934921654": "Lägg till i Antigravity",
   "a9739fecc1607772": "den här agenten",

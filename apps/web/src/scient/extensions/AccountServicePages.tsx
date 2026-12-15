@@ -23,6 +23,7 @@ import {
   RELATED_EXTENSION_LINK_CLASS,
   RelatedExtension,
 } from "./ExtensionDetailPages";
+import { codexPluginCompatibility } from "./extensionsView";
 import { ExtensionRow } from "./ExtensionRow";
 import { ExtensionsPage, MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import { AddServicePlugin, ServiceAgents, useAccountService } from "./ServiceAgents";
@@ -227,8 +228,24 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
     >
       <AgentAccountServiceSetup service={service} />
       <MoreOptions service={service} />
-      {service.websiteUrl ? (
-        <AboutCard rows={[[gt`Website`, service.websiteUrl.replace(/^https:\/\//, "")]]} />
+      {service.stores?.codex || service.websiteUrl ? (
+        <AboutCard
+          rows={[
+            service.stores?.codex
+              ? [
+                  gt`Works with`,
+                  codexPluginCompatibility(
+                    service.stores.codex,
+                    messages,
+                    Boolean(service.stores.claude),
+                  ),
+                ]
+              : null,
+            service.websiteUrl
+              ? [gt`Website`, service.websiteUrl.replace(/^https:\/\//, "")]
+              : null,
+          ]}
+        />
       ) : null}
     </DetailLayout>
   );
