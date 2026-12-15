@@ -32,18 +32,46 @@ export function installHistoryReader(
     return crypto.createHash("sha256").update(data).digest();
   });
   db.function("scient_unpack_v1", { deterministic: true }, unpack);
-  db.function("scient_frame_v1", { deterministic: true }, (data, hash, offset, bytes) => {
+  // A recovery scan must continue to the next owner. Normal reads still throw.
+  db.function("scient_probe_v1", { deterministic: true }, (data) => {
+    try {
+      return unpack(data);
+    } catch {
+      return null;
+    }
+  });
+  const frame = (
+    data: NodeSqlite.SQLOutputValue,
+    hash: NodeSqlite.SQLOutputValue,
+    offset: NodeSqlite.SQLOutputValue,
+    bytes: NodeSqlite.SQLOutputValue,
+  ) => {
     const raw = unpack(data);
     if (
       !(hash instanceof Uint8Array) ||
+      hash.byteLength !== 32 ||
       typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset % frameBytes !== 0 ||
       typeof bytes !== "number" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes > 134217728 ||
+      offset >= bytes ||
       raw.length !== 36 + Math.min(frameBytes, bytes - offset) ||
       !raw.subarray(0, 32).equals(hash) ||
       raw.readUInt32BE(32) !== offset
     )
       throw new Error("Invalid history frame position");
     return raw.subarray(36);
+  };
+  db.function("scient_frame_v1", { deterministic: true }, frame);
+  db.function("scient_probe_frame_v1", { deterministic: true }, (data, hash, offset, bytes) => {
+    try {
+      return frame(data, hash, offset, bytes);
+    } catch {
+      return null;
+    }
   });
   db.function("scient_checked_body_v1", { deterministic: true }, (data, hash) => {
     if (

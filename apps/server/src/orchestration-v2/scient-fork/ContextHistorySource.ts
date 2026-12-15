@@ -1,4 +1,4 @@
-import { summaryChunkSql } from "./SummaryFrames.ts";
+import { summaryChunkSql, verifyHistoryBody } from "./SummaryFrames.ts";
 /** SCIENT-OWNED. Immutable handoff membership uses the existing history owners.
  * Bodies are kept only before their owner rewrites them. Legacy payloads remain
  * lossless; routine reads return a reference before SQLite creates JS strings. */
@@ -136,6 +136,7 @@ export const isLegacyContextHistoryReadable = Effect.fn("ContextHistory.validate
   sourceId: ContextHandoffId,
   itemCount: number,
   summaryOnly: boolean,
+  recovery?: Map<string, boolean>,
 ) {
   const shape = yield* legacySourceShape(sql, sourceId);
   if (
@@ -145,8 +146,28 @@ export const isLegacyContextHistoryReadable = Effect.fn("ContextHistory.validate
     shape.count !== itemCount
   )
     return false;
+  const shared = yield* readSharedSource(sql, sourceId);
+  if (shared && recovery && !(yield* verifyHistoryBody(sql, shared.summary_hash, recovery)))
+    return false;
   if (summaryOnly) return true;
-  if ((yield* readSharedSource(sql, sourceId)) !== undefined) {
+  if (shared !== undefined) {
+    if (recovery) {
+      let after = -1;
+      for (;;) {
+        const packed = yield* sql<{
+          position: number;
+          body_hash: Uint8Array;
+        }>`SELECT m.position,m.body_hash
+          FROM scient_handoff_shared_messages m JOIN scient_history_bodies b ON b.hash=m.body_hash
+          WHERE m.source_id=${sourceId} AND m.position>${after} AND typeof(b.body)='blob'
+          ORDER BY m.position LIMIT 128`;
+        if (!packed.length) break;
+        for (const message of packed) {
+          if (!(yield* verifyHistoryBody(sql, message.body_hash, recovery))) return false;
+          after = message.position;
+        }
+      }
+    }
     // Bodies were decoded and verified before conversion; a missing body still fails here.
     const complete = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
       FROM scient_handoff_shared_messages AS message
@@ -436,9 +457,10 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
     }>`${
       shared
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
-            message.item_id, message.role, json_extract(body.body, '$.kind') AS kind
+            message.item_id, message.role, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
+              ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind
           FROM scient_handoff_shared_messages AS message
-          JOIN scient_read_history_bodies AS body ON body.hash = message.body_hash
+          JOIN scient_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
         : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id, role,
             json_extract(payload_json, '$.kind') AS kind
@@ -541,6 +563,7 @@ const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(funct
   if (shared !== undefined)
     return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
       field: SHARED_SUMMARY_FIELD,
+      alignedFrames: true,
       offset,
       maxChars,
       ...(onPage === undefined ? {} : { onPage }),
@@ -754,7 +777,9 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
     }>`
     SELECT history.position,
       json_extract(COALESCE(frozen.item_json, item.payload_json), ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}) AS body_hash,
-      COALESCE((SELECT octet_length(json_extract(body.body, ${`$.${SHARED_SUMMARY_FIELD}`}))
+      COALESCE((SELECT s.summary_bytes FROM scient_handoff_shared_sources s WHERE s.summary_hash=unhex(json_extract(
+          COALESCE(frozen.item_json, item.payload_json), ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`})) LIMIT 1),
+        (SELECT octet_length(json_extract(body.body, ${`$.${SHARED_SUMMARY_FIELD}`}))
         FROM scient_read_history_bodies AS body WHERE body.hash = unhex(json_extract(
           COALESCE(frozen.item_json, item.payload_json), ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}))),
         octet_length(json_extract(COALESCE(frozen.item_json, item.payload_json), '$.summary'))) AS bytes
@@ -775,6 +800,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
           textBytes: saved.bytes,
           ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
             field: SHARED_SUMMARY_FIELD,
+            alignedFrames: true,
             offset,
             maxChars,
             ...(consume === undefined ? {} : { onPage: consume }),

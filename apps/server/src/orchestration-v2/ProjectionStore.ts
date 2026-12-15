@@ -32,6 +32,7 @@ import {
   handoffMetadataSql,
   turnItemMetadataSql,
   readTurnMetadataSql,
+  recoveryMetadataSql,
   shownTurnMetadataSql,
 } from "./scient-fork/ContextHistorySql.ts";
 import { handoffHistoryRowsSql } from "./scient-fork/ForkHandoffRanges.ts";
@@ -7123,8 +7124,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             decode: (payload) => decodeContextTransferPayload(payload),
           },
         ];
-        const pageSize = 500;
         for (const table of tables) {
+          // SCIENT-FORK: Bound expanded frames before SQLite materializes the window.
+          const pageSize =
+            table.name === "turn_items" || table.name === "context_handoffs" ? 16 : 500;
           let afterRowId = 0;
           while (true) {
             const rows = yield* sql<{
@@ -7137,19 +7140,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WITH page AS (SELECT rowid AS row_id, ${sql(table.id)} AS entity_id,
                 ${sql(table.name === "context_transfers" ? "source_thread_id" : "thread_id")} AS thread_id,
                 ${table.name === "context_transfers" ? sql`target_thread_id` : sql`NULL`} AS target_thread_id,
-                ${
-                  table.name === "context_handoffs"
-                    ? handoffMetadataSql(
-                        sql,
-                        sql`payload_json`,
-                        sql`'legacy-projection:' || context_handoff_id`,
-                        sql`header_json`,
-                      )
-                    : table.name === "turn_items"
-                      ? readTurnMetadataSql(sql)
-                      : sql`payload_json`
-                } AS payload_json
-              FROM ${sql(table.name === "turn_items" || table.name === "context_handoffs" ? `scient_read_${table.name}` : `orchestration_v2_projection_${table.name}`)}
+                ${recoveryMetadataSql(sql, table.name)} AS payload_json
+              FROM ${sql(`orchestration_v2_projection_${table.name}`)}
               WHERE rowid > ${afterRowId}
               ORDER BY rowid ASC LIMIT ${pageSize}), sized AS (
                 SELECT *, SUM(octet_length(payload_json)) OVER (ORDER BY row_id) AS batch_bytes FROM page
@@ -7254,6 +7246,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               json_extract(context.payload_json, '$.historySource.id'), 'legacy-projection:' || context.context_handoff_id))
         `;
         const verifiedLegacy = new Map<string, boolean>();
+        const verifiedBodies = new Map<string, boolean>();
         for (const owner of legacyOwners) {
           const key = `${owner.source_id}:${owner.item_count}:${owner.summary_only}`;
           let readable = verifiedLegacy.get(key);
@@ -7263,6 +7256,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ContextHandoffId.make(owner.source_id),
               owner.item_count,
               owner.summary_only === 1,
+              verifiedBodies,
             );
             verifiedLegacy.set(key, readable);
           }

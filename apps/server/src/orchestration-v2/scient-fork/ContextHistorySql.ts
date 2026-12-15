@@ -36,3 +36,17 @@ export const readTurnMetadataSql = (sql: SqlClient.SqlClient) => sql`
 export const shownTurnMetadataSql = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN frozen.item_json IS NULL AND item.packed_output THEN item.payload_json
   ELSE ${turnItemMetadataSql(sql, sql`COALESCE(frozen.item_json, item.payload_json)`)} END`;
+
+// Recovery must see the same metadata as normal reads. Only this scan may
+// translate an invalid frame to a failed schema decode and continue with the next owner.
+export const recoveryMetadataSql = (sql: SqlClient.SqlClient, table: string) => {
+  const packed = sql`CAST(scient_probe_v1(scient_packed) AS TEXT)`;
+  if (table === "context_handoffs") {
+    const body = sql`CASE WHEN scient_packed IS NULL THEN payload_json ELSE ${packed} END`;
+    return sql`coalesce(${handoffMetadataSql(sql, body, sql`'legacy-projection:' || context_handoff_id`, sql`payload_json`)},'null')`;
+  }
+  if (table === "turn_items")
+    return sql`CASE WHEN scient_packed IS NULL THEN ${turnItemMetadataSql(sql, sql`payload_json`)}
+      ELSE coalesce(${packed},'null') END`;
+  return sql`payload_json`;
+};

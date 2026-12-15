@@ -220,6 +220,33 @@ it.layer(TestLayer)("shared archived history bodies", (it) => {
         );
         assert.deepEqual(yield* snapshot, before);
 
+        // Archived messages use the same checked frames and preserve the history index.
+        assert.isTrue(yield* packSummaryPage(sql, Effect.void));
+        assert.deepEqual(
+          yield* sql`SELECT count(*) AS n FROM scient_history_frames WHERE message_kind IS NOT NULL`,
+          [{ n: 1 }],
+        );
+        assert.deepEqual(yield* snapshot, before);
+        // A damaged frame must isolate the affected conversation, even if the body row survives.
+        yield* sql`CREATE TEMP TABLE saved_frames AS SELECT * FROM scient_history_frames`;
+        yield* sql`DELETE FROM scient_history_frames WHERE message_kind IS NOT NULL`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+        yield* sql`INSERT OR REPLACE INTO scient_history_frames SELECT * FROM saved_frames`;
+        yield* sql`DELETE FROM scient_history_frames WHERE offset=0 AND message_kind IS NULL`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+        yield* sql`INSERT OR REPLACE INTO scient_history_frames SELECT * FROM saved_frames`;
+        yield* sql`UPDATE scient_history_frames SET frame=zeroblob(44) WHERE offset=0`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+        yield* sql`INSERT OR REPLACE INTO scient_history_frames SELECT * FROM saved_frames`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=zeroblob(40) WHERE thread_id=${threadId}`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET scient_packed=NULL WHERE thread_id=${threadId}`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
+        yield* sql`UPDATE orchestration_v2_projection_context_handoffs SET scient_packed=zeroblob(40) WHERE thread_id=${threadId}`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+        yield* sql`UPDATE orchestration_v2_projection_context_handoffs SET scient_packed=NULL WHERE thread_id=${threadId}`;
+        assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
         const inline = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM scient_handoff_legacy_sources
         WHERE source_id IN ${sql.in(sources)} AND (payload_json IS NOT NULL OR event_id IS NOT NULL)`;

@@ -296,6 +296,7 @@ export const shareHandoffItemSummary = Effect.fn("SharedHistory.shareItemSummary
   // rewritten (even back to the same text) while this runs.
   const head = yield* readJsonStringFieldPage({
     field: SHARED_SUMMARY_FIELD,
+    alignedFrames: true,
     offset: 0,
     maxChars: HANDOFF_ITEM_SUMMARY_PREFIX_CHARS + 1,
     read: (byteOffset, length) =>

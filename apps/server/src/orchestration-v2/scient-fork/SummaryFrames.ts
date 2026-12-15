@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { JSON_FIELD_READ_BYTES as FRAME } from "./JsonStringFieldPage.ts";
-import { packFrame, readCursor, recordProgress } from "./PackedHistory.ts";
+import { packFrame, readCursor, recordProgress, type Attempt } from "./PackedHistory.ts";
 
 export const summaryChunkSql = (sql: SqlClient.SqlClient, byteOffset: number, length: number) => {
   if (
@@ -28,6 +28,7 @@ const slice = 16 * FRAME;
 export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
   sql: SqlClient.SqlClient,
   between: Effect.Effect<void>,
+  attempt?: Attempt,
 ) {
   // A crash can leave unpublished frames behind, even if a source disappears
   // before the next scan. Only one summary can be in progress per server.
@@ -43,14 +44,14 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
       }),
     );
   const cursor = yield* readCursor(sql, job);
-  const rows = yield* sql<{ pos: number; hash: Uint8Array; bytes: number; eligible: number }>`
- SELECT rowid AS pos,hash,bytes,
- CASE WHEN bytes BETWEEN 65536 AND 134217728 AND typeof(body)='text' AND octet_length(body)=bytes
- THEN CASE WHEN EXISTS(SELECT 1 FROM scient_handoff_shared_sources s WHERE s.summary_hash=b.hash)
- THEN NOT EXISTS(SELECT 1 FROM scient_handoff_shared_messages m WHERE m.body_hash=b.hash)
- ELSE 0 END ELSE 0 END AS eligible
- FROM scient_history_bodies b WHERE rowid>${cursor} ORDER BY rowid LIMIT 128`.pipe(readOnly);
-  const row = rows.find((r) => r.eligible === 1);
+  // Both kinds of shared body are content addressed. A summary has a source
+  // record. Archived messages also carry their role and kind in the original JSON.
+  const rows = yield* sql<{ pos: number; hash: Uint8Array; bytes: number; summary: number | null }>`
+    SELECT rowid AS pos,hash,bytes,CASE WHEN bytes BETWEEN 4096 AND 134217728
+      AND typeof(body)='text' AND octet_length(body)=bytes
+      THEN EXISTS(SELECT 1 FROM scient_handoff_shared_sources s WHERE s.summary_hash=b.hash) END AS summary
+    FROM scient_history_bodies b WHERE rowid>${cursor} ORDER BY rowid LIMIT 128`.pipe(readOnly);
+  const row = rows.find((candidate) => candidate.summary !== null);
   if (!row) {
     const last = rows.at(-1);
     if (!last) return false;
@@ -58,6 +59,23 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
     return true;
   }
   const { hash, bytes, pos } = row;
+  attempt?.(pos, 1);
+  let messageKind: string | null = null;
+  if (!row.summary) {
+    // Indexing a transcript should not need to reassemble every archived message.
+    if (bytes <= 4194304) {
+      const [message] = yield* sql<{ kind: string }>`SELECT json_extract(body,'$.kind') AS kind
+        FROM scient_history_bodies WHERE hash=${hash} AND typeof(body)='text'
+        AND CASE WHEN json_valid(body) THEN json_type(body,'$.kind')='text'
+          AND json_type(body,'$.itemId')='text' AND json_type(body,'$.role')='text'
+          AND json_type(body,'$.text')='text' END`.pipe(readOnly);
+      messageKind = message?.kind ?? null;
+    }
+    if (messageKind === null) {
+      yield* recordProgress(sql, job, pos, 0, 0, 1);
+      return true;
+    }
+  }
   const digest = NodeCrypto.createHash("sha256");
   let stored = 0;
   let checked = 0;
@@ -85,7 +103,7 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
           yield* sql`INSERT INTO scient_storage_progress(job,cursor,owner)
           VALUES ('summary-stage',0,hex(${hash}))`;
         for (const { offset, frame } of frames)
-          yield* sql`INSERT OR REPLACE INTO scient_history_frames(hash,offset,frame) VALUES (${hash},${offset},${frame})`;
+          yield* sql`INSERT OR REPLACE INTO scient_history_frames(hash,offset,frame,message_kind) VALUES (${hash},${offset},${frame},${offset === 0 ? messageKind : null})`;
       }),
     );
     const actual = yield* sql<{
@@ -107,8 +125,7 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
       const changed = verified
         ? yield* sql`UPDATE scient_history_bodies SET body=X''
     WHERE hash=${hash} AND bytes=${bytes} AND typeof(body)='text'
-    AND EXISTS(SELECT 1 FROM scient_handoff_shared_sources WHERE summary_hash=${hash})
-    AND NOT EXISTS(SELECT 1 FROM scient_handoff_shared_messages WHERE body_hash=${hash})
+    AND (${messageKind} IS NOT NULL OR EXISTS(SELECT 1 FROM scient_handoff_shared_sources WHERE summary_hash=${hash}))
     AND (SELECT count(*) FROM scient_history_frames WHERE hash=${hash})=${Math.ceil(bytes / FRAME)}
     RETURNING 1`
         : [];
@@ -127,4 +144,50 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
     }),
   );
   return true;
+});
+
+// Recovery checks every frame and the digest in bounded reads, once per body even if
+// several handoffs share it. A malformed frame is local damage. SQL errors still propagate.
+export const verifyHistoryBody = Effect.fn("SummaryFrames.verify")(function* (
+  sql: SqlClient.SqlClient,
+  hash: Uint8Array,
+  cache: Map<string, boolean>,
+) {
+  const key = Buffer.from(hash).toString("hex");
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const [body] = yield* sql<{
+    bytes: number;
+    packed: number;
+  }>`SELECT bytes,typeof(body)='blob' AS packed
+    FROM scient_history_bodies WHERE hash=${hash}`.pipe(readOnly);
+  if (!body) return false;
+  if (!body.packed) return true;
+  const [size] = yield* sql<{
+    n: number;
+  }>`SELECT count(*) AS n FROM scient_history_frames WHERE hash=${hash}`.pipe(readOnly);
+  if (size?.n !== Math.ceil(body.bytes / FRAME)) return false;
+  const digest = NodeCrypto.createHash("sha256");
+  let offset = 0;
+  while (offset < body.bytes) {
+    const chunks = yield* sql<{
+      offset: number;
+      chunk: Uint8Array | null;
+    }>`SELECT offset,scient_probe_frame_v1(frame,hash,offset,${body.bytes}) AS chunk
+      FROM scient_history_frames WHERE hash=${hash} AND offset>=${offset} ORDER BY offset LIMIT 16`.pipe(
+      readOnly,
+    );
+    if (!chunks.length) break;
+    for (const entry of chunks) {
+      if (entry.offset !== offset || !entry.chunk) {
+        cache.set(key, false);
+        return false;
+      }
+      digest.update(entry.chunk);
+      offset += entry.chunk.length;
+    }
+  }
+  const valid = offset > 0 && offset === body.bytes && digest.digest().equals(hash);
+  cache.set(key, valid);
+  return valid;
 });
