@@ -597,6 +597,30 @@ it("drops queued Chrome writes and masks a human's edit until a fresh owner snap
   expect(released).toEqual([false]);
 });
 
+it("waits outside Chrome's queue and returns a fresh snapshot with the person's focused draft intact", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke, released } = loan;
+  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  await page.locator("#name").click();
+  await page.keyboard.type("draft");
+  const waiting = invoke("status", { waitForQuiet: true });
+  await page.mouse.move(150, 120);
+  clock.mockReturnValue(14_999);
+  expect((await invoke("status")).control?.intervention).toBe("waiting");
+  await expect(
+    invoke("snapshot", { pixelsRequired: false, resumeAfterGesture: true }),
+  ).rejects.toThrow("control");
+  clock.mockReturnValue(15_000);
+  expect((await waiting).control?.intervention).toBe("ready");
+  const fresh = await invoke("snapshot", { pixelsRequired: false, resumeAfterGesture: true });
+  expect(fresh).toMatchObject({ accessibilityTree: expect.stringContaining("draft") });
+  expect(await page.locator("#name").inputValue()).toBe("draft");
+  expect(await page.evaluate("document.activeElement.id")).toBe("name");
+  expect((await invoke("status")).control?.owner).toBe("agent");
+  await invoke("close");
+  expect(released).toEqual([false]);
+});
+
 it("Stop ends a running loan without pressing a key or closing its page", async () => {
   await using loan = await localChromeLoan();
   const { page, invoke, call, tabId, lifetime, released } = loan;

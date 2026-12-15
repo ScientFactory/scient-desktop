@@ -53,6 +53,29 @@ it("requires a successful fresh snapshot after five idle seconds outside an edit
   expect(human.paused).toBe(false);
 });
 
+it("resumes after 15 seconds in a focused editor, restarting on every edit and holding composition", async () => {
+  const { human, advance } = tab();
+  const read = () => human.observe(async () => "draft");
+  human.input({ editable: true });
+  advance(14_999);
+  expect(human.ready).toBe(false);
+  human.input({ editable: true });
+  advance(14_999);
+  expect(human.ready).toBe(false);
+  human.input({ composing: true });
+  advance(30_000);
+  expect(human.ready).toBe(false);
+  human.focus({ composing: false });
+  advance(14_999);
+  await read();
+  expect(human.paused).toBe(true);
+  advance(1);
+  expect(human.ready).toBe(true);
+  expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
+  await read();
+  human.assertWritable();
+});
+
 it("a page change invalidates an old snapshot and cannot undo a real leave or Stop", async () => {
   const { control, human, advance } = tab();
   const read = () => human.observe(async () => "current");
@@ -117,6 +140,18 @@ it("a new gesture, explicit takeover or Stop defeats an observation already in f
   expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
 });
 
+it("rejects a resume snapshot overtaken by a new gesture and waits for the next leave", async () => {
+  const { human } = tab();
+  human.input({ editable: true });
+  human.leave();
+  const pending = human.resume(async () => "old");
+  human.input({ editable: true });
+  await expect(pending).rejects.toThrow(BrowserControlInterrupted);
+  expect(human.paused).toBe(true);
+  human.leave();
+  expect(await human.resume(async () => "current")).toBe("current");
+});
+
 it("drops queued work and does not type the remaining pieces after intervention", async () => {
   const { human, control } = tab();
   const started = Promise.withResolvers<void>();
@@ -164,6 +199,10 @@ it("a streamed paste into an already focused field holds through navigation and 
     await page.keyboard.insertText("synthetic-paste");
     await page.evaluate("true");
     advance(5_000);
+    expect(human.ready).toBe(false);
+    await page.keyboard.insertText("again");
+    await page.evaluate("true");
+    advance(10_000);
     expect(human.ready).toBe(false);
     await page.goto("data:text/html,<p>Done</p>");
     expect(human.ready).toBe(false);

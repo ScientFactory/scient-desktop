@@ -1,6 +1,11 @@
+// @effect-diagnostics globalTimers:off -- A bounded wait for input on one browser tab, outside its action queue.
 import { BrowserControlInterrupted, type SessionControl } from "../../preview/SessionControl.ts";
 
 const IDLE_MS = 5_000;
+const EDITOR_IDLE_MS = 15_000;
+export const QUIET_WAIT_MS = 25_000;
+export const RESUME_GUIDANCE =
+  "Continue from this fresh snapshot without waiting for a message. Preserve the person's edits. Check what already happened and do not replay interrupted actions.";
 
 type Focus = {
   readonly editable?: boolean;
@@ -23,12 +28,17 @@ export class HumanControl {
   private needsSnapshot = false;
   private editable = false;
   private composing = false;
+  private streamedComposition = false;
   private pressed = false;
   private idleAt = 0;
 
   constructor(control: SessionControl, now: () => number = () => performance.now()) {
     this.control = control;
     this.now = now;
+  }
+
+  get usedByPerson() {
+    return this.revision !== 0;
   }
 
   get paused() {
@@ -40,7 +50,7 @@ export class HumanControl {
       this.paused &&
       !this.control.isClosed &&
       !this.changingDocument &&
-      !this.editable &&
+      !this.streamedComposition &&
       !this.composing &&
       !this.pressed &&
       this.now() >= this.idleAt
@@ -49,8 +59,26 @@ export class HumanControl {
 
   get guidance() {
     return this.ready
-      ? "Take a fresh snapshot and check what the person completed before acting."
-      : "A person is using this tab. After they leave or spend five idle seconds outside an editable field, take a fresh snapshot and check what they completed.";
+      ? "Call preview_snapshot now. " + RESUME_GUIDANCE
+      : "A person is using this tab. Call preview_snapshot to wait for them to leave or pause for 5 seconds (15 in a text field). Keep their edits and do not replay actions.";
+  }
+
+  // The status read waits outside the input queue. Check the lease in memory so a
+  // change of owner, leaving the tab or disconnecting ends the wait promptly.
+  async waitForQuiet(canWait: () => boolean, deadline: number) {
+    const end = Math.min(deadline, this.now() + QUIET_WAIT_MS);
+    while (this.paused && !this.control.isClosed && canWait()) {
+      const left = end - this.now();
+      if (left <= 0) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, left)));
+    }
+  }
+
+  // The IME is in the viewer's textarea. Focus reports from the remote page
+  // cannot tell us when that composition ends.
+  composition(active: boolean) {
+    this.streamedComposition = active;
+    this.input();
   }
 
   input(state: Focus = {}) {
@@ -62,6 +90,10 @@ export class HumanControl {
     this.active = true;
     this.changed(state);
     return interrupted;
+  }
+
+  typing(state: Focus) {
+    if (this.active && !this.left && !this.control.isClosed) this.changed(state);
   }
 
   focus(state: Focus) {
@@ -78,7 +110,7 @@ export class HumanControl {
     this.editable = state.editable ?? this.editable;
     this.composing = state.composing ?? this.composing;
     this.pressed = state.pressed ?? this.pressed;
-    this.idleAt = this.now() + IDLE_MS;
+    this.idleAt = this.now() + (this.editable ? EDITOR_IDLE_MS : IDLE_MS);
     this.revision++;
   }
 
@@ -98,6 +130,7 @@ export class HumanControl {
   leave() {
     if (!this.active || this.left) return;
     this.left = true;
+    this.streamedComposition = false;
     this.changingDocument = false;
     this.changed({ editable: false, composing: false, pressed: false });
     this.idleAt = this.now();
@@ -123,6 +156,14 @@ export class HumanControl {
     };
     check();
     return check;
+  }
+
+  async resume<A>(read: () => Promise<A>) {
+    if (!this.ready || this.control.controller !== null) throw new BrowserControlInterrupted();
+    const result = await this.observe(read);
+    // A second gesture or takeover during the read invalidates its refs.
+    this.assertWritable();
+    return result;
   }
 
   async observe<A>(read: () => Promise<A>, forSignIn = false) {

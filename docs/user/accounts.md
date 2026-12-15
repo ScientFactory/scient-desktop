@@ -219,10 +219,16 @@ Agents can see titles and addresses of open web tabs in shared profiles, read
 and change pages, and transfer files using your sign-ins. Private windows and
 discarded tabs stay separate. The relay trusts processes on this computer.
 
-You can step in to click or type in Chrome or Scient. The agent pauses on
-that tab. Once you leave, or after five quiet seconds outside a text field,
-it can read the page again and continue. It leaves tabs you used open,
-even if it opened them.
+You can watch or move the pointer without interrupting the agent in Chrome
+or Scient. Click or type to pause it on that tab. It waits five seconds
+after a click, or 15 seconds after your last edit if the cursor stays in
+a text field. It waits while you compose text. Leave the tab to end the
+pause immediately.
+
+The agent reads the page again and continues from your edits. You don't
+need to send a message. If you choose **Take over**, the agent waits
+until you choose **Hand back**. Chrome tabs you used stay open, even if the
+agent opened them.
 
 To take back a tab for good, cancel debugging in Chrome. To stop sharing a profile, choose
 **Connect Chrome → Manage in Chrome → Turn off access**. Sharing lasts until you

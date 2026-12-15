@@ -121,6 +121,8 @@ export const PreviewAutomationStatus = Schema.Struct({
       owner: PreviewAutomationTabOwner,
       ownedByCaller: Schema.Boolean,
       generation: Schema.Number,
+      // SCIENT-FORK: Only the acting agent may resume after a temporary gesture.
+      intervention: Schema.optional(Schema.Literals(["waiting", "ready"])),
     }),
   ),
   dialog: Schema.optional(

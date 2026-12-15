@@ -1105,6 +1105,7 @@ it.live("the agent that owns a tab still reads it while a person drives", () =>
         input: {},
       });
       expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
+      expect(status.control?.intervention).toBeUndefined();
       const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
         scope,
         tabId,
@@ -1195,6 +1196,55 @@ it.live(
         expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
         yield* snapshot();
         yield* write;
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "an owner waiting for a streamed gesture sees a leave immediately but cannot take over a manual lease",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        const status = (waitForQuiet = false) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope,
+            tabId,
+            operation: "status",
+            input: { waitForQuiet },
+          });
+        const resume = broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: { resumeAfterGesture: true },
+        });
+        const take = Effect.gen(function* () {
+          yield* viewer.input({
+            type: "takeControl",
+            temporary: true,
+            generation: (yield* status()).control!.generation,
+          });
+          yield* viewer.input({ type: "composition", active: true });
+        });
+        yield* take;
+        expect((yield* status()).control?.intervention).toBe("waiting");
+        const waiting = yield* status(true).pipe(Effect.forkChild);
+        yield* viewer.setPaused(true);
+        expect((yield* Fiber.join(waiting)).control?.intervention).toBe("ready");
+        yield* resume;
+        expect((yield* status()).control?.owner).toBe("agent");
+        yield* viewer.setPaused(false);
+        yield* take;
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.setPaused(true);
+        expect((yield* status(true)).control?.intervention).toBeUndefined();
+        yield* resume.pipe(Effect.flip);
+        expect((yield* status()).control?.owner).toBe("human");
+        yield* viewer.input({ type: "releaseControl" });
+        yield* resume;
+        expect((yield* status()).control?.owner).toBe("agent");
       }),
     ).pipe(Effect.provide(layer)),
 );

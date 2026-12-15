@@ -96,12 +96,19 @@ function status(tabId: string, loan: Loan, forSignIn = false): Status {
     loading: false,
     accountsNote: loan.human.paused
       ? loan.human.guidance + " Closing now only releases the tab."
-      : loan.created
+      : loan.created && !loan.human.usedByPerson
         ? "This task created the tab. scient_preview_close closes it."
-        : "Borrowed tab. scient_preview_close releases it and keeps it open.",
+        : "scient_preview_close releases this tab and keeps it open.",
     profiles: [profile],
     tabs: [{ tabId, url, profileId: profile.id, owner, ownedByCaller: true }],
-    control: { owner, ownedByCaller: !loan.human.paused, generation: loan.control.generation },
+    control: {
+      owner,
+      ownedByCaller: !loan.human.paused,
+      generation: loan.control.generation,
+      ...(loan.human.paused && !dialog && !chooser
+        ? { intervention: loan.human.ready ? "ready" : "waiting" }
+        : {}),
+    },
     dialog: dialog
       ? {
           type: dialog.type(),
@@ -747,14 +754,29 @@ export class ChromeTabs {
       if (loan.human.paused) return status(tabId, loan);
       return visible;
     };
-    if (operation === "status") return safeStatus();
+    if (operation === "status") {
+      if ((request.input as { waitForQuiet?: boolean })?.waitForQuiet) {
+        await loan.human.waitForQuiet(
+          () => !stop.aborted && !loan.dialog && !loan.chooser && !loan.human.ready,
+          deadline - 1000,
+        );
+        stop.throwIfAborted();
+        // This internal preflight needs the current origin for the Accounts
+        // decision. Keep public status masked until the snapshot succeeds.
+        if (loan.human.ready)
+          return statusOffPrivateHistory([{ tabId, page: loan.page, cdp: loan.cdp }], async () =>
+            status(tabId, loan, loan.human.ready),
+          );
+      }
+      return safeStatus();
+    }
     if (operation === "close") {
       this.loans.delete(tabId);
       void loan.control.close();
       const cancel = () => loan.lifetime.abort();
       stop.addEventListener("abort", cancel, { once: true });
       try {
-        await loan.release(loan.created && !loan.human.paused);
+        await loan.release(loan.created && !loan.human.usedByPerson);
       } finally {
         stop.removeEventListener("abort", cancel);
         cancel();
@@ -824,7 +846,9 @@ export class ChromeTabs {
           if (check) loan.input.check = check;
           const run = () => safe(() => runWithPicker(loan, request, deadline, check));
           if (operation === "snapshot" && !request.guardedSignIn)
-            return await loan.human.observe(run);
+            return await ((request.input as { resumeAfterGesture?: boolean })?.resumeAfterGesture
+              ? loan.human.resume(run)
+              : loan.human.observe(run));
           if (accountDetection(request)) return await loan.human.observe(run, true);
           return await run();
         } finally {

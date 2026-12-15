@@ -55,7 +55,7 @@ const PRELOAD = `(() => {
   listen("beforeinput", event => {
     // A paste sent through Input.insertText into an already focused editor
     // produces neither a keydown nor a focus transition.
-    send(event.inputType === "insertReplacementText" ? "edit" : "focus", event);
+    send(event.inputType === "insertReplacementText" ? "edit" : "typing", event);
   });
   listen("compositionstart", event => {
     if (event.isTrusted) { composing = true; send("edit", event); }
@@ -235,7 +235,11 @@ export class BrowserActivity {
       else if (kind === "restored") human.documentChanged({ editable, composing });
       else if (kind === "frameGone")
         human.focus({ editable: false, composing: false, pressed: false });
-      else if (kind === "focus") human.focus({ editable, composing });
+      else if (kind === "typing") {
+        // insertText is also used by automation. Only extend an existing
+        // gesture here, including repeated mobile edits without key presses.
+        human.typing({ editable, composing });
+      } else if (kind === "focus") human.focus({ editable, composing });
       else if (kind === "released") human.focus({ editable, composing, pressed: false });
       else if (
         ["keydown", "pointerdown", "edit", "paste", "cut", "drop"].includes(kind) &&

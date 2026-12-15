@@ -2908,6 +2908,27 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
+  // SCIENT-FORK:START — A temporary viewer can hand a tab back only after finishing input.
+  const intervention = (tab: ServerTab, agentSessionId?: string) => {
+    const viewer = tab.temporaryViewer;
+    if (
+      !tab.human.paused ||
+      !tab.control.agentMayAct(agentSessionId ?? "") ||
+      tab.privateSignIn?.() ||
+      tab.dialog ||
+      tab.fileChooser ||
+      (tab.control.controller !== null && !viewer)
+    )
+      return undefined;
+    return tab.human.ready &&
+      !viewer?.selectMenu &&
+      !viewer?.pressedButtons.size &&
+      !viewer?.pressedKeys.size
+      ? ("ready" as const)
+      : ("waiting" as const);
+  };
+  // SCIENT-FORK:END
+
   // SCIENT-FORK:START — Scient Accounts: no address or title read where a code Scient typed may show.
   const statusWithTitle = (
     tab: ServerTab | undefined,
@@ -2972,6 +2993,8 @@ const make = Effect.gen(function* () {
         owner: tabOwner(tab),
         ownedByCaller: tab.control.agentId === agentSessionId,
         generation: tab.control.generation,
+        // SCIENT-FORK
+        intervention: intervention(tab, agentSessionId),
       },
       dialog: dialogStatus(tab),
       fileChooser: tab.fileChooser
@@ -3562,6 +3585,12 @@ const make = Effect.gen(function* () {
             return statusWithTitle(undefined, request.agentSessionId);
           await checkTabBinding(current, request);
         }
+        // SCIENT-FORK: Wait only for the interrupted tool, never inside the tab queue.
+        if (current && asRecord(input)?.waitForQuiet === true)
+          await current.human.waitForQuiet(
+            () => intervention(current, request.agentSessionId) === "waiting",
+            deadlineMs - 1000,
+          );
         return statusWithTitle(current, request.agentSessionId);
       }
       // SCIENT-FORK:END
@@ -3811,6 +3840,9 @@ const make = Effect.gen(function* () {
           await temporary.returnControl();
       });
     }
+    const resume = request.operation === "snapshot" && asRecord(input)?.resumeAfterGesture === true;
+    if (resume && !tab.control.agentCanActNow(request.agentSessionId!))
+      throw new BrowserControlInterrupted();
     // SCIENT-FORK:END
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
@@ -3897,6 +3929,7 @@ const make = Effect.gen(function* () {
             });
           // A failed or withheld snapshot cannot hand the page back.
           if (signInInspection) return await tab.human.observe(execute, true);
+          if (resume) return await tab.human.resume(execute);
           return await (request.operation === "snapshot" && !accountsOwnRequest(request)
             ? tab.human.observe(execute)
             : execute());
@@ -4969,7 +5002,7 @@ const make = Effect.gen(function* () {
               await viewer.returnControl();
             } else if (message.type === "composition") {
               if (tab.temporaryViewer === viewer && typeof message.active === "boolean")
-                tab.human.input({ composing: message.active });
+                tab.human.composition(message.active);
               // SCIENT-FORK:END
             } else if (
               message.type === "dialog" &&

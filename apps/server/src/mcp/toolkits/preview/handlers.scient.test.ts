@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   PreviewAutomationTimeoutError,
+  PreviewAutomationControlInterruptedError,
   ProviderInstanceId,
   ThreadId,
   type PreviewAutomationOperation,
@@ -43,6 +44,120 @@ const previewServer = (prefix: string) =>
     Layer.build,
     Effect.map(Layer.succeedContext),
   );
+
+it.effect(
+  "an interrupted action returns a fresh page without replay, except on takeover, Stop or revocation",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("intervention");
+      const environmentId = EnvironmentId.make("intervention");
+      const tabId = "work-tab";
+      const url = "https://example.test/";
+      const { service } = yield* makeHarness();
+      const requestLog: PreviewAutomationInvokeInput[] = [];
+      const checking = Deferred.makeUnsafe<void>();
+      const proceed = Deferred.makeUnsafe<void>();
+      let scenario: "resume" | "takeover" | "stop" | "revoke" = "resume";
+      const dependencies = Layer.mergeAll(
+        liveThreadsLayer,
+        yield* previewServer("intervention-"),
+        Layer.succeed(McpInvocationContext, {
+          environmentId,
+          requestNamespace: "intervention",
+          issuedAt: 0,
+          client: undefined,
+          capabilities: new Set(["preview"] as const),
+          thread: {
+            threadId,
+            providerSessionId: "intervention",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        }),
+        Layer.succeed(AccountsService, service),
+        Layer.mock(ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed(idleThreadProjection(liveThreadShell(threadId))),
+        }),
+        Layer.mock(PreviewAutomationBroker)({
+          invoke: <A>(request: PreviewAutomationInvokeInput) =>
+            Effect.gen(function* () {
+              requestLog.push(request);
+              if (request.operation === "type")
+                return yield* new PreviewAutomationControlInterruptedError({
+                  environmentId,
+                  threadId,
+                  clientId: "server-browser",
+                  connectionId: "browser",
+                  requestId: "request",
+                  operation: request.operation,
+                  tabId,
+                  timeoutMs: 15000,
+                  reason: "humanControl",
+                  remoteTag: "BrowserControlInterrupted",
+                  remoteMessageLength: 0,
+                  cause: undefined,
+                });
+              if (request.operation === "snapshot")
+                return { url, title: "Draft", accessibilityTree: "textbox: human draft" } as A;
+              const waiting = (request.input as { waitForQuiet?: boolean }).waitForQuiet;
+              if (waiting && scenario === "stop") {
+                yield* Deferred.succeed(checking, undefined);
+                yield* Deferred.await(proceed);
+              }
+              if (waiting && scenario === "revoke")
+                yield* service.setAgentAccess(false).pipe(Effect.orDie);
+              return {
+                tabId,
+                available: true,
+                visible: true,
+                url,
+                title: "Draft",
+                loading: false,
+                profiles: [{ id: "default", name: "Main" }],
+                tabs: [{ tabId, profileId: "default", url }],
+                control: {
+                  owner: "human",
+                  ownedByCaller: true,
+                  generation: 1,
+                  ...(scenario === "takeover"
+                    ? {}
+                    : { intervention: waiting ? "ready" : "waiting" }),
+                },
+              } as A;
+            }),
+        }),
+      );
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+        ),
+      );
+      const act = toolkit
+        .handle("preview_act", { action: "type", text: "stale", clear: true, tabId })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      const result = (yield* act).at(-1)?.encodedResult;
+      expect(result).toMatchObject({
+        interrupted: true,
+        tabId,
+        snapshot: { accessibilityTree: "textbox: human draft" },
+        guidance: expect.stringContaining("Preserve"),
+      });
+      expect(requestLog.map((r) => r.operation)).toEqual(["status", "type", "status", "snapshot"]);
+      expect(requestLog.at(-1)).toMatchObject({
+        tabId,
+        input: { pixelsRequired: false, resumeAfterGesture: true },
+      });
+      scenario = "takeover";
+      expect(yield* act.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      scenario = "stop";
+      const running = yield* act.pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* Fiber.interrupt(running);
+      yield* Deferred.succeed(proceed, undefined);
+      scenario = "revoke";
+      expect(yield* act.pipe(Effect.flip)).toMatchObject({ _tag: "AccountsError" });
+      expect(requestLog.filter((r) => r.operation === "snapshot")).toHaveLength(1);
+    }).pipe(Effect.scoped),
+);
 
 it.effect(
   "revoking an open tab blocks every preview action and hides its current-page metadata without prompting",

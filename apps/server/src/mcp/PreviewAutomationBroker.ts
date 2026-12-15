@@ -575,6 +575,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             threadId: scope.threadId,
             providerSessionId: scope.providerSessionId,
             providerInstanceId: scope.providerInstanceId,
+            ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
             clientId: "chrome",
             connectionId: "chrome",
             requestId,

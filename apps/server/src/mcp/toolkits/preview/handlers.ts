@@ -12,6 +12,11 @@ import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
+import { QUIET_WAIT_MS, RESUME_GUIDANCE } from "../../../scient/browser/HumanControl.ts";
+import type {
+  PreviewAutomationControlInterruptedError,
+  PreviewAutomationExecutionError,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import {
   isChromeProfileId,
@@ -98,6 +103,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   timeoutMs?: number,
   tabId?: PreviewTabId,
   chromeLifetime?: AbortController,
+  // SCIENT-FORK: Preserve the original failure unless a temporary gesture really interrupted it.
+  interrupted?: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
   | import("@t3tools/contracts").PreviewAutomationError
@@ -121,7 +128,11 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   // SCIENT-FORK:END
   let targetTabId = tabId;
   // SCIENT-FORK:START — Scient Accounts: recheck existing-tab profile access before every action.
-  const request = (budgetMs = timeoutMs, persistent?: { readonly scientPersistentKey?: string }) =>
+  const request = (
+    budgetMs = timeoutMs,
+    persistent?: { readonly scientPersistentKey?: string },
+    resumeTab?: PreviewTabId,
+  ) =>
     broker.invoke<A>({
       ...(chromeLifetime ? { chromeLifetime } : {}),
       onTargetTab: (resolvedTabId) => {
@@ -132,22 +143,24 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       input: {
         ...(input as object),
         ...persistent,
+        ...(resumeTab ? { resumeAfterGesture: true } : {}),
         ...(budgetMs !== undefined && OPERATIONS_WITH_INPUT_TIMEOUT.has(operation)
           ? { timeoutMs: budgetMs }
           : {}),
       },
       ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }),
-      ...(tabId === undefined ? {} : { tabId }),
+      ...(resumeTab ? { tabId: resumeTab } : tabId === undefined ? {} : { tabId }),
     });
   // The check spends the action's budget, so the call still ends when the agent asked.
   const budgetMs = timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS;
+  const snapshot = operation === "snapshot";
   const startedAt = yield* monotonicMillis;
   const remainingMs = Effect.map(monotonicMillis, (now) =>
     Math.floor(budgetMs - (now - startedAt)),
   );
   const result = yield* operation === "status" || operation === "open"
     ? request()
-    : withPreviewAccounts(request(), (accountScope) =>
+    : withPreviewAccounts(interrupted ? Effect.fail(interrupted) : request(), (accountScope) =>
         Effect.gen(function* () {
           // Work sent with no time left would act on the page after the agent was told it failed.
           const expired = new PreviewAccountCheckTimeoutError({ operation, timeoutMs: budgetMs });
@@ -156,17 +169,27 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
           const status = yield* broker.invoke<PreviewAutomationStatus>({
             scope,
             operation: "status",
-            input: {},
-            timeoutMs: statusMs,
+            input: snapshot ? { waitForQuiet: true } : {},
+            timeoutMs: snapshot ? statusMs + QUIET_WAIT_MS : statusMs,
             updateCurrentTab: false,
             ...(tabId === undefined ? {} : { tabId }),
           });
+          // Recheck access after waiting, including sign-in privacy and scheduled-task binding.
+          const intervention = status.control?.intervention;
+          if (interrupted && (!intervention || status.tabId !== tabId)) return yield* interrupted;
           const tab = yield* authorizePreviewTab(accountScope, status, tabId);
+          if (snapshot && intervention === "waiting")
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "This person is still editing. Work on other tabs or call preview_snapshot again to wait. Do not repeat the interrupted action or ask for a message.",
+            });
           const persistent = yield* persistentOpen(accountScope, tab.profileId);
-          const leftMs = yield* remainingMs;
+          const resume = snapshot && intervention === "ready";
+          const leftMs = Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
           if (leftMs < 1) return yield* expired;
-          // An omitted tab stays omitted, so the browser still resolves it the usual way.
-          return yield* request(leftMs, persistent);
+          // Only the tab we waited for can supply the new snapshot.
+          return yield* request(leftMs, persistent, resume ? tab.tabId : undefined);
         }),
       );
   // SCIENT-FORK:END
@@ -210,6 +233,52 @@ const invokeTargeted = <A extends object>(
     })),
   );
 };
+
+// SCIENT-FORK:START — Keep an interrupted tool alive through a short gesture.
+// Chrome wraps CDP failures as execution errors. Only a matching tab owner's
+// temporary state may replace either error with a fresh observation.
+const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+  work.pipe(
+    Effect.catchIf(
+      (
+        error,
+      ): error is E &
+        (PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError) =>
+        error instanceof Error &&
+        "_tag" in error &&
+        (error._tag === "PreviewAutomationControlInterruptedError" ||
+          error._tag === "PreviewAutomationExecutionError"),
+      (error) =>
+        Effect.gen(function* () {
+          if (
+            !error.tabId ||
+            (error._tag === "PreviewAutomationControlInterruptedError" &&
+              error.reason !== "humanControl" &&
+              error.reason !== "interrupted")
+          )
+            return yield* error;
+          const { result } = yield* invoke<PreviewAutomationSnapshotMetadata>(
+            "snapshot",
+            { pixelsRequired: false },
+            undefined,
+            error.tabId,
+            undefined,
+            error,
+          );
+          return {
+            interrupted: true as const,
+            tabId: error.tabId,
+            guidance: RESUME_GUIDANCE,
+            snapshot: {
+              url: result.url,
+              title: result.title,
+              accessibilityTree: result.accessibilityTree,
+            },
+          };
+        }),
+    ),
+  );
+// SCIENT-FORK:END
 
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
   Schema.decodeUnknownEffect(schema),
@@ -409,20 +478,23 @@ const handlers = {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Accounts: flag access failures after navigating an existing tab.
   preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const status = yield* invokeTargeted<PreviewAutomationStatus>(
-        "navigate",
-        input,
-        input.timeoutMs,
-      );
-      return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
-        previewProfileFallback(scope, status, {
-          operation: "navigate",
-          requestedUrl: input.url ?? (input.target?.kind === "url" ? input.target.url : undefined),
-          targetsExistingTab: true,
-        }).pipe(Effect.flatMap((checked) => filterPreviewProfiles(scope, checked))),
-      );
-    }),
+    resumeAfterGesture(
+      Effect.gen(function* () {
+        const status = yield* invokeTargeted<PreviewAutomationStatus>(
+          "navigate",
+          input,
+          input.timeoutMs,
+        );
+        return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
+          previewProfileFallback(scope, status, {
+            operation: "navigate",
+            requestedUrl:
+              input.url ?? (input.target?.kind === "url" ? input.target.url : undefined),
+            targetsExistingTab: true,
+          }).pipe(Effect.flatMap((checked) => filterPreviewProfiles(scope, checked))),
+        );
+      }),
+    ),
   ),
   // SCIENT-FORK:END
   preview_resize: McpToolAccess.actsAsCaller((input) =>
@@ -460,20 +532,26 @@ const handlers = {
         )
     ).pipe(
       Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
-          decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+        // SCIENT-FORK
+        resumeAfterGesture(
+          invokeTargeted<object>(
+            action,
+            decoded,
+            "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+          ),
         ),
       ),
     ),
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-      Effect.map(({ result, toolIcon }) => ({
-        value: result ?? null,
-        ...(toolIcon ? { toolIcon } : {}),
-      })),
+    // SCIENT-FORK
+    resumeAfterGesture(
+      invoke<unknown>("evaluate", input, undefined, tabId).pipe(
+        Effect.map(({ result, toolIcon }) => ({
+          value: result ?? null,
+          ...(toolIcon ? { toolIcon } : {}),
+        })),
+      ),
     ),
   ),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>

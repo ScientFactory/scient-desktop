@@ -804,11 +804,16 @@ tab. Both require current sharing, account authorization and exclusive ownership
 a borrowed tab in place. Once a person has used the tab, Desktop leaves it
 open even if it created it.
 
-A gesture interrupts the agent on that tab. In Chrome and Scient, wait for
-the person to leave or spend five quiet seconds outside editable fields.
-A page change starts a fresh quiet period. A successful new snapshot is
-required before the agent can act. An interrupted action is never queued
-for replay. An explicit takeover, Stop or revoked grant still wins.
+A click or edit pauses only that tab. Leaving ends the pause. Otherwise
+allow five quiet seconds, or 15 with an editor focused. Keep waiting during
+composition or a held press. Navigation starts a fresh quiet period.
+
+An interrupted preview action, navigation or evaluation can wait up to
+25 seconds outside the input queue, as can a snapshot. After checking the
+profile and sign-in again, return a fresh page snapshot to the active
+caller. If editing continues, the caller can take another snapshot to wait.
+Never queue the old action for replay or start a new turn. Explicit takeover,
+Stop and revoked access still win.
 
 ### Persistent jobs
 
