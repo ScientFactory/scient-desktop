@@ -55,7 +55,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
-import { hujiAccount, universityPeer } from "@t3tools/shared/scientLoginIdentity";
+import { hujiAccount, universityChoices, samePeer } from "@t3tools/shared/scientLoginIdentity";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -768,6 +768,19 @@ export function AccountDialog({
     );
     setName(entry?.name ?? query.trim());
   };
+  const choices =
+    account && details?.kind === "website" && details.institution
+      ? universityChoices(details, account.accountId, snapshot.accounts)
+      : [];
+  const selectedPeers = details?.kind === "website" ? (details.passwordPeers ?? []) : [];
+  const stalePeers = selectedPeers.filter(
+    (p) =>
+      !choices.some(
+        (group) =>
+          group.some((peer) => samePeer(p, peer)) &&
+          group.every((peer) => selectedPeers.some((s) => samePeer(s, peer))),
+      ),
+  );
   const submit = async () => {
     if (!canWrite || !details || busy) return;
     const fieldSecrets = { ...secrets };
@@ -775,6 +788,10 @@ export function AccountDialog({
       if (input.value) fieldSecrets[field] = { type: "scient", value: input.value };
     }
     if (details.kind === "website" && details.hujiOtp) {
+      if (!/^\d+$/.test(details.username ?? "")) {
+        setError(messages(msg("Use your numeric HUJI ID for PIN and code sign-in.")));
+        return;
+      }
       for (const field of ["hujiPin", "hujiKey"]) {
         if (!fieldSecrets[field] && !account?.secrets[field]) {
           setError(messages(msg("Enter your HUJI PIN and authenticator key.")));
@@ -787,7 +804,7 @@ export function AccountDialog({
       details.passwordPeers?.some(
         (peer) =>
           account?.details.kind !== "website" ||
-          !account.details.passwordPeers?.some((old) => old.accountId === peer.accountId),
+          !account.details.passwordPeers?.some((old) => samePeer(old, peer)),
       ) &&
       fieldSecrets.password?.type !== "scient"
     ) {
@@ -795,6 +812,12 @@ export function AccountDialog({
       return;
     }
     const input = decodeSave({
+      ...(account?.details.kind === "website" &&
+      account.details.hujiOtp &&
+      details.kind === "website" &&
+      !details.hujiOtp
+        ? { removeHujiOtp: true }
+        : {}),
       ...(!account && details.kind === "cli-login" && details.simpleSecret
         ? { controls: { ...defaultAccountControls("cli-login"), access: secretAccess } }
         : {}),
@@ -1200,7 +1223,7 @@ export function AccountDialog({
                         </AccountField>
                         {details.hujiOtp ? (
                           <>
-                            <p className="text-xs text-muted-foreground">{gt`Use the interval shown in your authenticator. Only Scient stores this PIN and key.`}</p>
+                            <p className="text-xs text-muted-foreground">{gt`Use your numeric HUJI ID and the interval in your authenticator. Only Scient stores this PIN and key.`}</p>
                             {(["hujiPin", "hujiKey"] as const).map((field) => (
                               <AccountField
                                 key={field}
@@ -1232,51 +1255,54 @@ export function AccountDialog({
                     {details.hujiOtp ? (
                       <p className="text-xs text-muted-foreground">{gt`Your regular password and 2FA key below stay separate from HUJI codes.`}</p>
                     ) : null}
-                    {details.passwordPeers?.some(
-                      (p) => !snapshot.accounts.some((row) => row.accountId === p.accountId),
-                    ) ? (
+                    {stalePeers.length ? (
                       <Button
                         variant="outline"
                         onClick={() =>
                           setDetails({
                             ...details,
-                            passwordPeers:
-                              details.passwordPeers?.filter((p) =>
-                                snapshot.accounts.some((row) => row.accountId === p.accountId),
-                              ) ?? [],
+                            passwordPeers: selectedPeers.filter((p) => !stalePeers.includes(p)),
                           })
                         }
                       >
-                        <T>Stop sharing with removed logins</T>
+                        <T>Stop sharing with changed or unavailable logins</T>
                       </Button>
                     ) : null}
-                    {snapshot.accounts.map((row) => {
-                      const peer = universityPeer(details, row);
-                      const selected = details.passwordPeers?.find(
-                        (p) => p.accountId === row.accountId,
+                    {choices.map((group) => {
+                      const selected = group.every((peer) =>
+                        selectedPeers.some((s) => samePeer(s, peer)),
                       );
-                      if (!selected && (!peer || account.secrets.password?.copies?.length))
+                      if (
+                        !selected &&
+                        (account.secrets.password?.copies?.length ||
+                          group.some((peer) =>
+                            stalePeers.some((s) => s.accountId === peer.accountId),
+                          ))
+                      )
                         return null;
-                      const profile =
-                        profiles.find((profile) => profile.id === (selected ?? peer)?.profileId)
-                          ?.name ?? gt`Other profile`;
-                      const { origin, tenant } = (selected ?? peer)!;
+                      const profile = group
+                        .map(
+                          (peer) =>
+                            profiles.find((p) => p.id === peer.profileId)?.name ??
+                            gt`Other profile`,
+                        )
+                        .join(", ");
+                      const { origin, tenant } = group[0]!;
                       const site = new URL(origin).host + (tenant === "/" ? "" : tenant);
                       return (
                         <label
-                          key={row.accountId}
+                          key={group[0]!.accountId}
                           className="flex items-center gap-2 text-sm wrap-anywhere"
                         >
                           <Checkbox
-                            checked={!!selected}
+                            checked={selected}
                             onCheckedChange={(checked) => {
-                              const others =
-                                details.passwordPeers?.filter(
-                                  (p) => p.accountId !== row.accountId,
-                                ) ?? [];
+                              const others = selectedPeers.filter(
+                                (s) => !group.some((p) => samePeer(s, p)),
+                              );
                               setDetails({
                                 ...details,
-                                passwordPeers: checked && peer ? [...others, peer] : others,
+                                passwordPeers: checked ? [...others, ...group] : others,
                               });
                             }}
                           />
@@ -1287,7 +1313,7 @@ export function AccountDialog({
                       );
                     })}
                     {details.passwordPeers?.length ? (
-                      <p className="text-xs text-muted-foreground">{gt`Enter the password below to start sharing. Edits update both logins. Sessions stay separate.`}</p>
+                      <p className="text-xs text-muted-foreground">{gt`Enter the password below to share it across the listed profiles. Sessions stay separate.`}</p>
                     ) : null}
                   </>
                 ) : null}

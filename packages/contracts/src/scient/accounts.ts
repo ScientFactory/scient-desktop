@@ -267,7 +267,7 @@ const WebsiteFields = {
         origin: HttpsUrl,
         tenant: Schema.String.check(Schema.isMaxLength(2048)),
         username: Schema.String.check(Schema.isMaxLength(256)),
-        profileId: Schema.String,
+        profileId: BrowserProfileId,
       }),
     ).check(Schema.isMaxLength(100)),
   ),
@@ -2183,6 +2183,8 @@ export const AccountSecretInput = Schema.Union([
 export type AccountSecretInput = typeof AccountSecretInput.Type;
 
 export const AccountSaveInput = Schema.Struct({
+  /** Older editors omit unknown details. Require intent before discarding the PIN and key. */
+  removeHujiOtp: Schema.optional(Schema.Literal(true)),
   /** A phone replacing a rejected key. Both the visible row and the request must still match. */
   keyRepair: Schema.optional(Schema.Struct({ updatedAt: IsoDateTime, since: IsoDateTime })),
   /** Omit to create. */

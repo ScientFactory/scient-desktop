@@ -50,9 +50,7 @@ export function watchPasswordUpdates(
           ambiguous: msg(
             "Signed in. Scient couldn't confirm which password worked. Edit the university login to save it.",
           ),
-          unchanged: msg(
-            "Signed in. The saved university password stayed the same. Check it in Accounts & secrets.",
-          ),
+          unchanged: msg("Signed in. This password was already saved."),
           failed: msg(
             "Signed in, but the password couldn't be saved. Edit the university login in Accounts & secrets.",
           ),
@@ -63,7 +61,10 @@ export function watchPasswordUpdates(
         }[end.passwordUpdate];
         void getMessages().then((m) =>
           toastManager.add({
-            type: end.passwordUpdate === "offered" ? "info" : "warning",
+            type:
+              end.passwordUpdate === "offered" || end.passwordUpdate === "unchanged"
+                ? "info"
+                : "warning",
             title: m(reason),
           }),
         );

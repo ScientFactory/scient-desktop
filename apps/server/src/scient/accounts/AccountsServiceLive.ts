@@ -215,7 +215,9 @@ import {
   isLoginRow,
   loginCandidates,
   passwordCopies,
-  matchesPeer,
+  passwordWritePlan,
+  universityChoices,
+  samePeer,
   hujiAccount,
   loginKeysOf,
   loginSiteKey,
@@ -2619,35 +2621,41 @@ export const layer = Layer.effect(
       const details = input.details;
       const oldWebsite = oldDetails?.kind === "website" ? oldDetails : undefined;
       const peers = details.kind === "website" ? details.passwordPeers : undefined;
+      if (
+        (oldWebsite?.hujiOtp &&
+          !(details.kind === "website" && details.hujiOtp) &&
+          !input.removeHujiOtp) ||
+        (oldWebsite?.passwordPeers?.length && !peers)
+      )
+        return yield* fail(
+          "conflict",
+          "Use an up-to-date Accounts editor to change this university login.",
+        );
       if (peers?.length) {
         const change = input.secrets.password;
-        // A disappeared or disabled destination must not prevent fixing the primary password.
-        for (const peer of peers) {
-          const alreadySelected = oldWebsite?.passwordPeers?.some(
-            (old) =>
-              old.accountId === peer.accountId &&
-              old.origin === peer.origin &&
-              old.username === peer.username &&
-              old.profileId === peer.profileId &&
-              old.tenant === peer.tenant,
+        const old = oldWebsite?.passwordPeers ?? [];
+        // Renames and corrections can keep a stale selection. Changing a selection
+        // requires fresh consent to every current profile of each selected login.
+        const unchanged =
+          peers.length === old.length && peers.every((peer) => old.some((p) => samePeer(peer, p)));
+        if (new Set(peers.map((p) => p.accountId)).size !== peers.length)
+          return yield* fail("conflict", "Review the website logins before sharing this password.");
+        if (!unchanged) {
+          const choices = universityChoices(
+            details,
+            input.accountId ?? "",
+            state.accounts.map((r) => r.summary),
           );
-          if (alreadySelected) continue;
-          const other = findAccount(peer.accountId);
-          if (
-            !existing ||
-            !other ||
-            !matchesPeer(details, other.summary, peer) ||
-            state.accounts.some(
-              ({ summary }) =>
-                summary.accountId !== input.accountId &&
-                summary.details.kind === "website" &&
-                summary.details.passwordPeers?.some((p) => p.accountId === peer.accountId),
-            )
-          )
+          const allowed = choices
+            .filter((group) => group.every((p) => peers.some((s) => samePeer(p, s))))
+            .flat();
+          if (!existing || !peers.every((peer) => allowed.some((p) => samePeer(peer, p))))
             return yield* fail(
               "conflict",
               "Review the website logins before sharing this password.",
             );
+        }
+        if (peers.some((peer) => !old.some((p) => samePeer(p, peer)))) {
           if (change?.type !== "scient")
             return yield* fail(
               "invalid-input",
@@ -2668,11 +2676,12 @@ export const layer = Layer.effect(
       }
       const period = details.kind === "website" ? details.hujiOtp : undefined;
       if (period !== undefined) {
-        if (details.kind !== "website" || !hujiAccount(details) || !details.username?.trim())
-          return yield* fail(
-            "invalid-input",
-            "Choose the HUJI sign-in and enter your email or ID.",
-          );
+        if (
+          details.kind !== "website" ||
+          !hujiAccount(details) ||
+          !/^\d+$/.test(details.username ?? "")
+        )
+          return yield* fail("invalid-input", "Use your numeric HUJI ID for PIN and code sign-in.");
         for (const key of ["hujiPin", "hujiKey"]) {
           const change = input.secrets[key];
           if (
@@ -3195,14 +3204,10 @@ export const layer = Layer.effect(
       const warnings: string[] = [];
       if (change?.type !== "scient") return warnings;
       const rows = state.accounts.map((account) => account.summary);
-      const targets = passwordCopies(rows, accountId);
-      const owner = findAccount(accountId)?.summary.details;
-      if (
-        owner?.kind === "website" &&
-        owner.passwordPeers?.some((p) => !targets.some((t) => t.accountId === p.accountId))
-      )
+      const { copies: targets, incomplete } = passwordWritePlan(rows, accountId);
+      if (incomplete)
         warnings.push(
-          "A website login changed or is unavailable. Review sharing in the university login.",
+          "A shared login changed or is unavailable. Review sharing in the university login.",
         );
       for (const copy of targets) {
         const stored = findAccount(copy.accountId);
@@ -7494,11 +7499,9 @@ export const layer = Layer.effect(
               if (linked === "scient") {
                 if (!typed.origin?.startsWith("https://")) return "dropped" as const;
                 const current = row.values.password;
-                if (
-                  !current ||
-                  Redacted.value(yield* readValue(current)) === Redacted.value(typed.password)
-                )
-                  return "dropped" as const;
+                if (!current) return "dropped" as const;
+                if (Redacted.value(yield* readValue(current)) === Redacted.value(typed.password))
+                  return "unchanged" as const;
                 // Only a directory login has independent session evidence. A newly seen
                 // provider, an unnamed form or an external destination still needs a choice.
                 const sameLogin =
@@ -7547,7 +7550,7 @@ export const layer = Layer.effect(
               undefined,
               true,
             );
-            // A university correction belongs to this membership alone.
+            // Only currently approved website logins share a university correction.
             const warnings = yield* updateCopies(accountId, {
               password: { type: "scient", value: Redacted.value(typed.password) },
             });

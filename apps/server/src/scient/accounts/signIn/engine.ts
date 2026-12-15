@@ -276,12 +276,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const university = universityDetails(details);
   const period = details.hujiOtp;
   const signInDetectionScript = detectionScriptFor(
-    period ? (details.username?.includes("@") ? "mail" : "id") : undefined,
+    period && /^\d+$/.test(details.username ?? "") ? "id" : undefined,
   );
   let hujiSecrets = secrets;
   const canCombine = (page: SignInDetection) =>
     period !== undefined &&
     hujiAccount(details) &&
+    /^\d+$/.test(details.username ?? "") &&
     page.hujiForm === true &&
     page.origin === "https://idp.cc.huji.ac.il" &&
     page.url?.startsWith("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/") === true &&

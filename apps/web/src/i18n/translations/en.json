@@ -24221,6 +24221,9 @@
   "86f568bf61695ae1": "Custom models key",
   "037703b6be1c09cc": "Host",
   "37053d1093dffb10": "User",
+  "0d62c046b7532b33": "Use your numeric HUJI ID for PIN and code sign-in.",
+  "02e94f43020335cf": "Enter your HUJI PIN and authenticator key.",
+  "950f06df259ef5d8": "Enter the university password to start sharing it.",
   "6e21dcc7a115681f": "Check the account fields.",
   "caacb2f66d2b0c56": "Use existing",
   "d253b9898166cedc": "Change",
@@ -24258,6 +24261,17 @@
   "32b3507a584fc205": "Open in Scient browser",
   "b714039bd031b40d": ["Search the web for '", ["query"], "'"],
   "c2f6e98c2983c2c7": "Identifier (optional)",
+  "fc71d1563b7bd211": "University sign-in method",
+  "4f883685dd8d7593": "HUJI PIN + code every 30 seconds",
+  "b3c4964264e6d80f": "HUJI PIN + code every 60 seconds",
+  "40d06d563314e248": "Use your numeric HUJI ID and the interval in your authenticator. Only Scient stores this PIN and key.",
+  "5e7cdf8c5aade27b": "HUJI PIN",
+  "3eff4f183b5b25d3": "HUJI authenticator setup key",
+  "75f0c7a3590df961": "Saved. Type to replace",
+  "4b63e19b9cca49a3": "Saving removes the HUJI PIN and authenticator key.",
+  "71a294af67951912": "Your regular password and 2FA key below stay separate from HUJI codes.",
+  "4da2c5496ce2c269": "Other profile",
+  "0d005bb7ed1b700d": "Enter the password below to share it across the listed profiles. Sessions stay separate.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Remove",
   "99cd5a3b949b87ee": "Note (optional, not secret)",
@@ -24271,6 +24285,19 @@
     " ",
     {
       "i": 1,
+      "v": "v"
+    }
+  ],
+  "293cdb2fc60b1288": "Stop sharing with changed or unavailable logins",
+  "df4a14f678e23753": [
+    "Share password with ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in ",
+    {
+      "i": 2,
       "v": "v"
     }
   ],
@@ -25121,6 +25148,13 @@
   "26acf84fe8bd54e3": "Password copied",
   "71640b309cc4aeb7": "Couldn't copy the password",
   "1cc2c77a4b1e55bd": "Accounts couldn't hold a new password",
+  "7b880f18b4da6167": "Signed in. Update the password in its linked password manager.",
+  "0fd14247d5b981ba": "Signed in after several attempts. Edit the university login to save the right password.",
+  "634df2da6494ce36": "Signed in. Scient couldn't confirm which password worked. Edit the university login to save it.",
+  "4cd096a3c517ed53": "Signed in. This password was already saved.",
+  "ab7084dd583553b2": "Signed in, but the password couldn't be saved. Edit the university login in Accounts & secrets.",
+  "a3a3b10ad6108a0e": "University password saved. Check the website copies in Accounts & secrets.",
+  "c068f393cbb7d851": "Signed in. Review the password update in Accounts & secrets.",
   "516cf9561a2f5225": "Two-factor saved",
   "1faeeb22a8889bf7": "Backup codes saved",
   "9680d5521c1666f5": "Keychain or 1Password kept the newer password",

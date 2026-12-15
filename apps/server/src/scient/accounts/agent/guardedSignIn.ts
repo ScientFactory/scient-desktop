@@ -330,7 +330,7 @@ const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
       ...(learnedSites ? { learnedSites } : {}),
     })
     .pipe(Effect.orElseSucceed(() => "failed" as const));
-  return kept === "dropped" ? ("unchanged" as const) : kept;
+  return kept === "dropped" ? ("failed" as const) : kept;
 });
 
 const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (invocation: Invocation) {
@@ -992,7 +992,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   /** Every code box of the run and who filled it, apart from the one-shot notice. */
   const boxes = codeBoxes();
   /** The last page the sign-in looked at: a failure keeps where it ended and what it said. */
-  let sawPassword = false;
+  let sawUniversityRejection = false;
   let lastPage: Parameters<NonNullable<SignInOptions["onPage"]>>[0] | undefined;
   let sawCodeBox = false;
   /** When the run first met a code step, and the last code that went in: its source and arrival. */
@@ -1113,7 +1113,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     },
     onPage: (page) => {
       lastPage = page;
-      sawPassword ||= page.password;
+      sawUniversityRejection ||=
+        page.password && !!page.refused && !!university?.sites.includes(page.origin);
       const typed = typedIn.get(attemptId);
       if (!typed) return;
       if (page.fields) typed.fieldsSeen.set(page.origin, typed.seen);
@@ -1452,7 +1453,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         university &&
         caller.kind === "person" &&
         keptPassword !== "kept" &&
-        (submitted || (visible && !("savedPasswordUsed" in result) && sawPassword))
+        (submitted || (visible && !("savedPasswordUsed" in result) && sawUniversityRejection))
       )
         passwordUpdate = keptPassword;
     }

@@ -154,7 +154,7 @@ const NOTICE_SELECTOR = [
   "#error",
 ].join(", ");
 
-export const detectionScriptFor = (huji?: "mail" | "id") => String.raw`(() => {
+export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const login = ${loginFieldsKitSource};
   const visible = login.visible;
   // Text as it is matched: compatibility forms folded (NFKC), every kind of space a plain one.
@@ -165,8 +165,8 @@ export const detectionScriptFor = (huji?: "mail" | "id") => String.raw`(() => {
   const fields = login.collect(Array.from(document.querySelectorAll("input")), { refuseNewPasswordPage: true });
   const hujiMode = ${JSON.stringify(huji ?? null)};
   const hujiPage = hujiMode && location.origin==="https://idp.cc.huji.ac.il" && location.pathname.startsWith("/simplesaml/module.php/hujicc/");
-  const hujiUser=hujiPage && document.getElementById(hujiMode==="id"?"hujicc-otp-username":"hujicc-username");
-  const hujiPass=hujiPage && document.getElementById(hujiMode==="id"?"hujicc-otp-password":"hujicc-password-input");
+  const hujiUser=hujiPage && document.getElementById("hujicc-otp-username");
+  const hujiPass=hujiPage && document.getElementById("hujicc-otp-password");
   const hujiPair = hujiUser instanceof HTMLInputElement && hujiPass instanceof HTMLInputElement &&
     hujiPass.type==="password" && hujiPass.autocomplete!=="new-password" &&
     [hujiUser,hujiPass].every(el=>visible(el)&&!el.disabled&&!el.readOnly) &&

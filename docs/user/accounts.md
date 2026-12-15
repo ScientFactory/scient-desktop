@@ -549,16 +549,18 @@ that Scient saved your correction. If Scient couldn’t tell which password work
 university entry in **Settings → Accounts & secrets**.
 
 To use one password for a university and a matching website login, edit the university entry.
-Select **Share password** for each profile you want to update, enter the current password and
-save. This replaces the password on the selected logins. Later password edits work both ways.
-Uncheck a profile and save to stop sharing. Each profile keeps its own session. Only matching
-logins saved in Scient on the university’s sign-in site are eligible.
+Select **Share password** for the website login, check the listed profiles, enter the current
+password and save. This replaces the password in every listed profile. Later password edits
+work both ways. Each profile keeps its own session. Only matching logins saved in Scient on
+the university’s sign-in site are eligible. If the login changes or gains a profile, sharing
+with it pauses. Stop sharing with the changed login and select it again to approve the new list.
+Uncheck a login and save to stop sharing.
 
 For Hebrew University of Jerusalem, if you enrolled in its authenticator service, edit the
-university entry after your first sign-in. Choose **University sign-in method**, then the
+university entry after your first sign-in. Use your numeric HUJI ID. Choose **University sign-in method**, then the
 **HUJI PIN + code** interval that matches your authenticator. Enter the fixed PIN and the
 authenticator setup key in their private fields. Keep the regular password separate. Scient
-combines the PIN with a fresh code only on the matching HUJI form. Switching back to
+combines the PIN with a fresh code only on the HUJI ID and code form. Email sign-in stays manual in this mode. Switching back to
 **Password** and saving removes the dedicated PIN and key.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.

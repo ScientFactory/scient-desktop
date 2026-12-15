@@ -199,32 +199,77 @@ export function universityPeer(details: AccountDetails, row: AccountSummary): Pe
   };
 }
 
-export function matchesPeer(details: AccountDetails, row: AccountSummary, peer: Peer) {
-  const now = universityPeer(details, row);
+export function samePeer(a: Peer, b: Peer) {
   return (
-    now !== undefined &&
-    peer.accountId === now.accountId &&
-    peer.origin === now.origin &&
-    peer.tenant === now.tenant &&
-    peer.username === now.username &&
-    peer.profileId === now.profileId
+    a.accountId === b.accountId &&
+    a.origin === b.origin &&
+    a.username === b.username &&
+    a.profileId === b.profileId &&
+    a.tenant === b.tenant
   );
 }
 
+/** One choice per login. Pin every profile at consent time. Never silently extend a
+ * university password to a new profile, a multi-site alias or a different university. */
+export function universityChoices(
+  details: AccountDetails,
+  id: string,
+  rows: readonly AccountSummary[],
+  groups = loginGroups(rows),
+) {
+  const taken = new Set(
+    rows.flatMap((row) =>
+      row.accountId !== id && row.details.kind === "website"
+        ? (row.details.passwordPeers?.map((p) => p.accountId) ?? [])
+        : [],
+    ),
+  );
+  const choices: Peer[][] = [];
+  for (const group of groups) {
+    const peers: Peer[] = [];
+    for (const row of group) {
+      const peer = universityPeer(details, row);
+      if (!peer || taken.has(row.accountId)) break;
+      peers.push(peer);
+    }
+    if (peers.length === group.length) choices.push(peers);
+  }
+  return choices;
+}
+
 /** Password writes only. This must never join session, authorization, or fallback groups. */
-export function passwordCopies(rows: readonly AccountSummary[], id: string) {
-  const ordinary = loginCopies(rows, id);
-  const copies = new Set(ordinary);
+export function passwordWritePlan(rows: readonly AccountSummary[], id: string) {
+  const groups = loginGroups(rows);
+  const source = groups.find((group) => group.some((row) => row.accountId === id)) ?? [];
+  const copies = new Set(source.filter((row) => row.accountId !== id));
+  let incomplete = false;
   for (const university of rows) {
     const d = university.details;
-    if (d.kind !== "website" || !d.passwordPeers?.length || !localPassword(university)) continue;
-    const peers = rows.filter((row) =>
-      d.passwordPeers!.some(
-        (peer) => peer.accountId === row.accountId && matchesPeer(d, row, peer),
-      ),
-    );
-    if (university.accountId !== id && !peers.some((row) => row.accountId === id)) continue;
-    for (const copy of [university, ...peers]) if (copy.accountId !== id) copies.add(copy);
+    if (d.kind !== "website" || !d.passwordPeers?.length) continue;
+    const selected = d.passwordPeers;
+    const fromUniversity = university.accountId === id;
+    if (
+      !fromUniversity &&
+      !selected.some(
+        (p) => p.accountId === id || source.some((row) => row.accountId === p.accountId),
+      )
+    )
+      continue;
+    const approved = localPassword(university)
+      ? universityChoices(d, university.accountId, rows, groups)
+          .filter((group) => group.every((p) => selected.some((s) => samePeer(p, s))))
+          .flat()
+      : [];
+    if (approved.length !== selected.length) incomplete = true;
+    if (!fromUniversity && !approved.some((p) => p.accountId === id)) continue;
+    if (!fromUniversity) copies.add(university);
+    for (const row of rows)
+      if (row.accountId !== id && approved.some((p) => p.accountId === row.accountId))
+        copies.add(row);
   }
-  return [...copies];
+  return { copies: [...copies], incomplete };
+}
+
+export function passwordCopies(rows: readonly AccountSummary[], id: string) {
+  return passwordWritePlan(rows, id).copies;
 }

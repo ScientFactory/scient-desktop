@@ -780,7 +780,16 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
         expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
       }
       await page.goto(origin + "/simplesaml/module.php/hujicc/login");
-      expect(await page.evaluate(detectionScriptFor("mail"))).toMatchObject({ hujiForm: true });
+      expect(await page.evaluate(detectionScriptFor())).not.toHaveProperty("hujiForm");
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => (form.hidden = true));
+      expect(await page.evaluate(detectionScriptFor("id"))).not.toHaveProperty("hujiForm");
+      await page
+        .locator("form")
+        .last()
+        .evaluate((form) => (form.hidden = false));
       await page
         .locator("form")
         .last()

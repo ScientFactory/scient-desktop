@@ -220,7 +220,7 @@ const world = (
             yield* Deferred.await(gate.open);
           }
         }
-        if (request.operation === "evaluate") return { ...shown(), url } as A;
+        if (request.operation === "evaluate") return { url, ...shown() } as A;
         const other = request.tabId !== undefined && request.tabId !== "tab-fixture";
         return {
           tabId: "tab-fixture",
@@ -2278,6 +2278,41 @@ it.effect("a returned university form stays private and editable until the perso
       notice: "Incorrect username or password.",
     }));
     expect(yield* agent.run(agents[0]!, { kind: "agent", scope })).not.toHaveProperty("siteSaid");
+  }),
+);
+
+it.effect("a refused HUJI code records a code rejection without another password attempt", () =>
+  Effect.gen(function* () {
+    const origin = "https://idp.cc.huji.ac.il";
+    const base = university("codes", origin + "/entity");
+    if (base.details.kind !== "website") throw new Error("fixture");
+    const rows = [
+      { ...base, details: { ...base.details, username: "123456789", hujiOtp: 60 as const } },
+      row("copy"),
+    ];
+    const attempt = world(rows, undefined, new Set(), undefined, "default", () => ({
+      ...signInPage(origin),
+      url: origin + "/simplesaml/module.php/hujicc/login",
+      hujiForm: true,
+      refused: true,
+    }));
+    const reads: string[][] = [];
+    const service = AccountsService.of({
+      ...attempt.service,
+      resolveSecrets: (id, fields) =>
+        Effect.sync(() => {
+          expect(id).toBe(base.accountId);
+          reads.push([...fields]);
+          return {
+            hujiPin: Redacted.make("synthetic-pin"),
+            hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
+          };
+        }),
+    });
+    yield* attempt.run(rows[0]!, paper("user"), service);
+    expect(rows[0]?.signIn?.state).toBe("code-rejected");
+    expect(reads).toEqual([["hujiPin", "hujiKey"]]);
+    expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
   }),
 );
 

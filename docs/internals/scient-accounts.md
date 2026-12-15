@@ -2222,12 +2222,14 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   Protocol 8 reports the disposition of a manual university correction through the person's
   sign-in end. The password receipt with Undo still announces a successful change. Ambiguous,
   failed, linked, pending and partial updates have separate notices.
-  A directory membership can select website rows for password writes (`passwordPeers`).
+  A directory membership can select whole website logins for password writes (`passwordPeers`).
+  All their profiles must match the selection. A change pauses sharing and warns either side.
   `passwordCopies` checks the pinned email or username, profile, origin and local storage on
   each write. It leaves login groups, browser sessions, fallback and permissions alone.
   A new link requires entering the password. Imports do not propagate.
   On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiPin` and
-  `hujiKey` stay in Scient. Only the selected HUJI form receives the combined code.
+  `hujiKey` stay in Scient. Only the HUJI numeric ID and OTP form receives the combined code.
+  Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
   This path skips password capture and proof, even after a handoff.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store
   keeps the choice bound to the login and revision. A different username never replaces it.

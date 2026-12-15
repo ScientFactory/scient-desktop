@@ -153,6 +153,45 @@ it.effect(
         expect(yield* Effect.promise(() => NodeFSP.readFile(result.paths[0]!, "utf8"))).toContain(
           "synthetic-token",
         );
+        // These private fields must never even be requested for an agent credential file.
+        const privateFields = { source: { type: "scient" as const } };
+        const university = fakeAccounts({
+          accounts: [
+            {
+              ...account,
+              details: {
+                kind: "website",
+                username: "123456789",
+                sites: ["huji.ac.il"],
+                hujiOtp: 60,
+                institution: {
+                  domain: "huji.ac.il",
+                  entityId: "https://idp.cc.huji.ac.il/entity",
+                  name: "Example",
+                },
+              },
+              secrets: { password: privateFields, hujiPin: privateFields, hujiKey: privateFields },
+            },
+          ],
+          values: { password: "synthetic-password" },
+        });
+        current = university.service.snapshot;
+        const resolved: string[] = [];
+        const delivered = yield* run({
+          ...university,
+          service: {
+            ...university.service,
+            resolveSecrets: (id, fields, ...rest) => {
+              resolved.push(...fields);
+              return university.service.resolveSecrets(id, fields, ...rest);
+            },
+          },
+        });
+        expect(resolved).toEqual(["password"]);
+        expect(delivered.paths.length).toBeGreaterThan(0);
+        yield* Effect.promise(() =>
+          NodeFSP.rm(NodePath.dirname(delivered.paths[0]!), { recursive: true }),
+        );
         // Turned Off while its store was read: nothing is written out.
         // Each export is its own folder in the conversation's.
         const folder = NodePath.dirname(NodePath.dirname(result.paths[0]!));

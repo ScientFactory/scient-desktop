@@ -254,7 +254,7 @@ it("keeps a university password finding in the editor beside the password", asyn
 it("enables HUJI only on supporting servers and shares just the chosen website password", async () => {
   const details = {
     kind: "website" as const,
-    username: "reader@example.org",
+    username: "123456789",
     sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
     institution: {
       name: "Example",
@@ -277,10 +277,15 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
     accountId: AccountId.make("acc_synthetic02"),
     details: { kind: "website", username: details.username, sites: ["idp.cc.huji.ac.il"] },
   };
+  const copy = {
+    ...other,
+    accountId: AccountId.make("acc_synthetic03"),
+    details: { ...other.details, profileId: "work" },
+  };
   const dialog = (accountsProtocol: number) => (
     <AccountDialog
       environmentId={EnvironmentId.make("synthetic")}
-      snapshot={{ ...emptySnapshot, accountsProtocol, accounts: [account, other] }}
+      snapshot={{ ...emptySnapshot, accountsProtocol, accounts: [account, other, copy] }}
       account={account}
       canWrite
       onClose={() => undefined}
@@ -302,7 +307,10 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await page.getByLabelText("Password", { exact: true }).fill("synthetic-password");
   await save.click();
   expect(browser.saved.at(-1)).toMatchObject({
-    details: { hujiOtp: 60, passwordPeers: [{ accountId: other.accountId }] },
+    details: {
+      hujiOtp: 60,
+      passwordPeers: [{ accountId: other.accountId }, { accountId: copy.accountId }],
+    },
     secrets: {
       password: { value: "synthetic-password" },
       hujiPin: { value: "synthetic-pin" },

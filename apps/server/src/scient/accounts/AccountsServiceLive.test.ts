@@ -5422,7 +5422,7 @@ describe("AccountsService and Main", () => {
             ...candidate,
             password: Redacted.make(input.secrets.password.value),
           }),
-        ).toBe("dropped");
+        ).toBe("unchanged");
         expect((yield* service.snapshot).passwordUpdates).toBeUndefined();
         expect((yield* service.snapshot).pendingSecrets ?? []).toHaveLength(0);
         expect(yield* service.keepTyped(accountId, { ...candidate, username: "another" })).toBe(
@@ -7058,8 +7058,80 @@ it.effect(
       const skipped = yield* again.save({ ...save, secrets: website().secrets });
       expect(skipped.warnings?.[0]).toMatch(/Review sharing/);
       expect(yield* matches(web.accountId, "corrected")).toBe(true);
-      yield* again.save({ ...save, details, secrets: website().secrets });
+      expect((yield* Effect.result(again.save({ ...save, details, secrets: {} })))._tag).toBe(
+        "Failure",
+      );
+      yield* again.save({
+        ...save,
+        details: { ...details, passwordPeers: [] },
+        secrets: website().secrets,
+      });
       expect(yield* matches(web.accountId, "corrected")).toBe(true);
+    }),
+);
+
+it.effect(
+  "sharing covers a whole login, pauses on a new profile, and warns in either direction",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const base = website();
+      const origin = "https://idp.example.com";
+      const details = {
+        ...base.details,
+        sites: ["example.com", origin],
+        institution: { name: "Example", domain: "example.com", entityId: origin + "/entity" },
+      };
+      const uni = yield* service.save({ ...base, details });
+      const add = (profileId: string) => {
+        const login = {
+          ...website(),
+          details: {
+            ...base.details,
+            sites: [origin],
+            profileId: BrowserProfileId.make(profileId),
+          },
+        };
+        return Effect.map(service.save(login), ({ accountId }) => ({ ...login, accountId }));
+      };
+      const a = yield* add("default");
+      const b = yield* add("work");
+      const rows = (yield* service.snapshot).accounts;
+      const peers = [a, b].map((item) =>
+        universityPeer(
+          details,
+          rows.find((row) => row.accountId === item.accountId)!,
+        )!,
+      );
+      const save = {
+        ...base,
+        accountId: uni.accountId,
+        details: { ...details, passwordPeers: peers },
+      };
+      expect(
+        (yield* Effect.result(
+          service.save({ ...save, details: { ...details, passwordPeers: peers.slice(0, 1) } }),
+        ))._tag,
+      ).toBe("Failure");
+      yield* service.save(save);
+      const matches = (id: AccountId, value: string) =>
+        Effect.map(service.resolveSecrets(id, ["password"]), (s) =>
+          secretEquals(s.password, value),
+        );
+      for (const item of [a, b])
+        expect(yield* matches(item.accountId, base.secrets.password.value)).toBe(true);
+      const change = website();
+      yield* service.save({ ...b, secrets: change.secrets });
+      for (const item of [uni, a])
+        expect(yield* matches(item.accountId, change.secrets.password.value)).toBe(true);
+      const c = yield* add("later");
+      const paused = yield* service.save({ ...save, secrets: website().secrets });
+      expect(paused.warnings?.[0]).toMatch(/Review sharing/);
+      expect(yield* matches(c.accountId, c.secrets.password.value)).toBe(true);
+      expect(yield* matches(a.accountId, change.secrets.password.value)).toBe(true);
+      expect((yield* service.save({ ...b, secrets: website().secrets })).warnings?.[0]).toMatch(
+        /Review sharing/,
+      );
     }),
 );
 
@@ -7077,6 +7149,7 @@ it.effect(
           entityId: "https://idp.cc.huji.ac.il/entity",
           name: "HUJI",
         },
+        username: "123456789",
         hujiOtp: 60 as const,
       };
       const key = new TOTP({ period: 60 }).toString();
@@ -7101,7 +7174,16 @@ it.effect(
       const wire = yield* encodeSnapshot(yield* service.snapshot);
       expect(wire.includes(key) || wire.includes("test-pin")).toBe(false);
       const { hujiOtp: _, ...plain } = details;
-      yield* service.save({ ...base, accountId, details: plain });
+      expect(
+        (yield* Effect.result(
+          service.save({ ...input, details: { ...details, username: "reader@example.org" } }),
+        ))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(service.save({ ...base, accountId, details: plain })))._tag,
+      ).toBe("Failure");
+      expect((yield* service.resolveSecrets(accountId, ["hujiPin"])).hujiPin).toBeDefined();
+      yield* service.save({ ...base, accountId, details: plain, removeHujiOtp: true });
       expect(yield* service.resolveSecrets(accountId, ["hujiPin", "hujiKey"])).toEqual({});
     }),
 );

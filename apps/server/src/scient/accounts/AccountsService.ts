@@ -754,7 +754,10 @@ export interface AccountsServiceShape {
       readonly learnedSites?: readonly string[];
       readonly version?: string;
     },
-  ) => Effect.Effect<"kept" | "linked" | "dropped" | "offered" | "partial", AccountsError>;
+  ) => Effect.Effect<
+    "kept" | "linked" | "dropped" | "unchanged" | "offered" | "partial",
+    AccountsError
+  >;
   /**
    * Keeps values Scient found itself (a 2FA key from a setup page or an authenticator's export) on
    * their logins, or on a new login where none is named, with one Undo for all of them. Returns
