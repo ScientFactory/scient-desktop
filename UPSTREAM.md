@@ -759,6 +759,16 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`5fd5923c17174c512015a176ae418831e3bfdbc3` is recorded in
+[the 2026-12-15 5fd5923c171 receipt](docs/internals/t3-upstream-sync-20261215-5fd5923c171.md), Scient PR #1408.
+Literal merge `7a4a148326d9ac1b9137fc14ea21f579e223e7aa` retains the 200 official commits after
+`cf49ef199fa` from owned base `54f6da3ede43b78fe6674b8a6bb311d5520c0e2c`.
+It adds opening threads at the last message, thread group icons and colors, a separate
+"waiting on you" list and steer-or-start scheduled tasks, and takes T3's revert of per-account
+quotas. Scient keeps Ctrl+Tab for side-panel tabs and queues pinned or mode-changing scheduled
+steers.
+
+The previous committed alignment through
 `cf49ef199fad16c35ae0d4db3b05311ba616f1fe` is recorded in
 [the 2026-12-14 cf49ef199fa receipt](docs/internals/t3-upstream-sync-20261214-cf49ef199fa.md), Scient PR #1385.
 Literal merge `a3a25677d7e43e23f072deff87b4ce03cd0e6757` retains the 163 official commits after
