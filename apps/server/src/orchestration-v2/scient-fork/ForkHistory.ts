@@ -199,7 +199,9 @@ export const writeForkHistory = (
             CROSS JOIN scient_fork_members m ON m.block=s.block AND m.position=k.position
             WHERE k.thread_id=${parent.id}
           ), shifted AS MATERIALIZED (
-            SELECT json_extract(value,'$[0]') AS child, json_extract(value,'$[1]') AS original
+            -- Integer affinity lets SQLite index the join instead of scanning
+            -- every shifted position for each frozen item.
+            SELECT CAST(json_extract(value,'$[0]') AS INTEGER) AS child, json_extract(value,'$[1]') AS original
             FROM json_each(${encodeJson(moved)})
           )
           SELECT fork.thread_id, fork.position, kept.item_json, kept.message_json
