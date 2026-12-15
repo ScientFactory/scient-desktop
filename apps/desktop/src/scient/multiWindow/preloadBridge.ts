@@ -5,6 +5,8 @@ import {
   CLIENT_SETTINGS_CHANGED_CHANNEL,
   CONNECTION_CATALOG_CHANGED_CHANNEL,
   PREVIEW_SURFACE_CHANNEL,
+  WINDOW_THREAD_CHANNEL,
+  LOCATE_TAB_DROP_CHANNEL,
   OPEN_NEW_WINDOW_CHANNEL,
 } from "../../ipc/channels.ts";
 
@@ -14,12 +16,19 @@ export function makeMultiWindowBridge(
   DesktopBridge,
   | "onPreviewSurfacePress"
   | "previewSurface"
+  | "setWindowThread"
+  | "receivesPreviewReveal"
+  | "locateTabDrop"
   | "additionalAppWindow"
   | "openNewWindow"
   | "onClientSettingsChanged"
   | "onConnectionCatalogChanged"
 > {
   return {
+    setWindowThread: (key) => ipc.invoke(WINDOW_THREAD_CHANNEL, { key }),
+    receivesPreviewReveal: async (key, request) =>
+      Boolean(await ipc.invoke(WINDOW_THREAD_CHANNEL, { key, request })),
+    locateTabDrop: (point) => ipc.invoke(LOCATE_TAB_DROP_CHANNEL, point),
     onPreviewSurfacePress: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, lease: unknown) => {
         if (typeof lease === "string") listener(lease);

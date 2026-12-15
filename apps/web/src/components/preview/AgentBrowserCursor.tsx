@@ -82,6 +82,12 @@ export function AgentCursorMark(props: {
       }}
       aria-hidden="true"
       data-agent-browser-cursor
+      // SCIENT-FORK:START — Native guests mirror the marker outside the page.
+      data-pointer-x={left}
+      data-pointer-y={top}
+      data-pointer-opacity={agentBrowserCursorOpacity(active, controller)}
+      data-pointer-click={phase === "click" ? sequence : undefined}
+      // SCIENT-FORK:END
     >
       {phase === "click" ? (
         <span

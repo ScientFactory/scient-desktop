@@ -7,7 +7,6 @@ interface Point {
   readonly x: number;
   readonly y: number;
   readonly detached: boolean;
-  readonly screen: { x: number; y: number };
 }
 
 interface TrackedDrag {
@@ -47,7 +46,6 @@ function trackPointer(start: Event): TrackedDrag {
       x: event.clientX,
       y,
       detached,
-      screen: { x: Math.round(event.screenX), y: Math.round(event.screenY) },
     };
     if (detached && tab) {
       if (!shadow.isConnected) document.body.append(shadow);
@@ -124,7 +122,7 @@ export function useTabDragOut(
           onOpen?.(surface, {
             atCursor: true,
             ...(window.desktopBridge?.additionalAppWindow !== undefined
-              ? { dropPoint: point.screen }
+              ? { dropPoint: { x: point.x, y: point.y } }
               : {}),
           });
         else onDragEnd(event);

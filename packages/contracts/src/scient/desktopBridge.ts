@@ -148,6 +148,12 @@ export interface ScientDesktopBridge {
    * instead of beside the current one. Resolves whether a window opened.
    */
   readonly additionalAppWindow?: boolean;
+  setWindowThread?: (key: string | null) => Promise<number>;
+  receivesPreviewReveal?: (key: string, request: string) => Promise<boolean>;
+  locateTabDrop?: (point: { x: number; y: number }) => Promise<{
+    screen: { x: number; y: number };
+    target: { id: number; x: number; y: number } | null;
+  } | null>;
   onPreviewSurfacePress?: (listener: (lease: string) => void) => () => void;
   previewSurface?: (request: {
     tabId: string;
@@ -167,6 +173,9 @@ export interface ScientDesktopBridge {
           pageHeight: number;
           scale: number;
           visible: boolean;
+          drawing: boolean;
+          agentLabel?: string | undefined;
+          pointer?: { x: number; y: number; opacity: number; click: number } | undefined;
         }
       | undefined;
   }) => Promise<number | string>;

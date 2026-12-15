@@ -2565,6 +2565,18 @@ function ChatViewContent(props: ChatViewProps) {
     filesHead === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesHead}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
+  // SCIENT-FORK:START
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop process routes agent-opened pages to a window displaying this thread, even when the app is in the background
+  useEffect(() => {
+    if (embedded || poppedOut || backgroundThread) return;
+    const publish = window.desktopBridge?.setWindowThread;
+    if (!publish) return;
+    void publish(activeThreadKey).catch(() => {});
+    return () => {
+      void publish(null).catch(() => {});
+    };
+  }, [activeThreadKey, embedded, poppedOut, backgroundThread]);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Back and Forward for file tabs; stand down in background like other shortcuts
   useRightPanelTabHistory({
     threadRef: backgroundThread ? null : activeThreadRef,

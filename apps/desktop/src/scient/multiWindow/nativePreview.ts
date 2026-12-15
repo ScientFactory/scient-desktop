@@ -18,6 +18,31 @@ interface Surface {
 }
 const surfaces = new Map<string, Surface>();
 
+const watchedHosts = new WeakSet<Electron.WebContents>();
+
+function releaseSurface(current: Surface) {
+  current.lease = "";
+  current.view.setVisible(false);
+  clearTimeout(current.expiry);
+  current.expiry = setTimeout(current.closed, 15000);
+}
+
+// A reload can skip React cleanup. Drop the native layer immediately and let the
+// next document reclaim its live guest during the same grace period as a move.
+function watchRenderer(host: Electron.WebContents) {
+  if (watchedHosts.has(host)) return;
+  watchedHosts.add(host);
+  const release = () => {
+    for (const surface of surfaces.values()) {
+      if (surface.owner.webContents === host && surface.lease) releaseSurface(surface);
+    }
+  };
+  host.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) release();
+  });
+  host.on("render-process-gone", release);
+}
+
 export function disposePreviewSurface(tabId: string) {
   const current = surfaces.get(tabId);
   if (!current) return;
@@ -82,7 +107,10 @@ function createSurface(
   });
   // The host is static. No app preload or user-provided HTML runs here.
   const html =
-    '<body style="margin:0;overflow:hidden"><webview allowpopups style="position:absolute;inset:0;transform-origin:top left;width:100%;height:100%"></webview></body>';
+    '<body style="margin:0;overflow:hidden"><webview allowpopups style="position:absolute;inset:0;transform-origin:top left;width:100%;height:100%"></webview>' +
+    '<div id="overlay" style="position:absolute;inset:0;pointer-events:none;transform-origin:top left">' +
+    '<span hidden style="position:absolute;top:12px;left:12px;border-radius:18px;background:#202123ed;color:white;padding:6px 10px;font:500 11px system-ui"></span>' +
+    '<svg width="22" height="22" style="opacity:0;transition:transform 150ms ease-out,opacity 150ms ease-out"><path d="M1 1 L8 19 L11 12 L19 8 Z" stroke="#222" stroke-width="1.8" stroke-linejoin="round" fill="white"/></svg></div></body>';
   void frame
     .loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html))
     .then(() =>
@@ -114,6 +142,7 @@ export async function updatePreviewSurface(
       disposePreviewSurface(tabId);
       current = undefined;
     }
+    watchRenderer(owner.webContents);
     current ??= createSurface(owner, tabId, lease, partition, src);
     clearTimeout(current.expiry);
     current.lease = lease;
@@ -138,9 +167,7 @@ export async function updatePreviewSurface(
   if (!current || current.owner !== owner || current.lease !== lease) return 0;
   const { view, guest } = current;
   if (action === "release") {
-    current.lease = "";
-    view.setVisible(false);
-    current.expiry = setTimeout(current.closed, 15000);
+    releaseSurface(current);
   } else if (action === "cover" && view.getVisible()) {
     // Keep the last frame behind renderer overlays, only in the owning renderer and in memory.
     const image = await view.webContents.capturePage();
@@ -154,9 +181,12 @@ export async function updatePreviewSurface(
   } else if (layout && action === "layout") {
     const zoom = owner.webContents.getZoomFactor();
     const px = (value: number) => Math.round(value * zoom);
+    // Keep the guest compositing for a recording, PiP or background agent.
+    // Park it outside the content area so it cannot intercept user input.
+    const parked = !layout.visible && layout.drawing;
     view.setBounds({
-      x: px(layout.x),
-      y: px(layout.y),
+      x: parked ? -Math.max(1, px(layout.width)) : px(layout.x),
+      y: parked ? -Math.max(1, px(layout.height)) : px(layout.y),
       width: Math.max(1, px(layout.width)),
       height: Math.max(1, px(layout.height)),
     });
@@ -167,12 +197,33 @@ export async function updatePreviewSurface(
       height: px(layout.pageHeight) + "px",
       transform: "scale(" + layout.scale + ")",
     };
+    // Paint the app's non-interactive overlays in the sandboxed host, never in
+    // the site. Only plain text and numeric positions cross the boundary.
+    const { pointer, agentLabel } = layout;
     void view.webContents
       .executeJavaScript(
-        `Object.assign(document.querySelector("webview").style,${JSON.stringify(style)});void 0`,
+        `{
+          Object.assign(document.querySelector("webview").style,${JSON.stringify(style)});
+          const overlay = document.getElementById("overlay");
+          overlay.style.transform = "scale(" + ${zoom} + ")";
+          const label = overlay.querySelector("span");
+          label.textContent = ${JSON.stringify(agentLabel ?? "")};
+          label.hidden = !label.textContent;
+          const cursor = overlay.querySelector("svg");
+          const point = ${JSON.stringify(pointer ?? null)};
+          cursor.style.opacity = point?.opacity ?? 0;
+          if (point) {
+            cursor.style.transform = "translate(" + point.x + "px," + point.y + "px)";
+            if (point.click >= 0 && cursor.dataset.click !== String(point.click)) {
+              cursor.dataset.click = String(point.click);
+              cursor.animate([{scale:1},{scale:0.65},{scale:1}], 220);
+            }
+          }
+          void 0;
+        }`,
       )
       .catch(() => {});
-    view.setVisible(layout.visible);
+    view.setVisible(layout.visible || parked);
   }
   return guest && !guest.isDestroyed() ? guest.id : 0;
 }

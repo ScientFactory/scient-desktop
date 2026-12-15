@@ -4,6 +4,56 @@ import type { DesktopBridge } from "@t3tools/contracts";
 
 type Surface = NonNullable<DesktopBridge["previewSurface"]>;
 
+const covers = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[role="tooltip"]',
+  "[data-detached-tab]",
+  "[data-preview-notice]",
+  '[data-slot$="-popup"]',
+  '[data-slot="toast"]',
+].join(",");
+
+/** React portals render the guest outside its dialog. The matching slot, not the
+ * placeholder, identifies the surface's ancestors in the visible UI. */
+export function previewCovered(
+  node: HTMLElement,
+  tabId: string,
+  rect: { x: number; y: number; width: number; height: number },
+) {
+  const { x, y, width, height } = rect;
+  const slots = document.querySelectorAll<HTMLElement>(
+    `[data-browser-surface-slot="${CSS.escape(tabId)}"]`,
+  );
+  const slot = Array.from(slots).find((el) => {
+    const r = el.getBoundingClientRect();
+    return r.right > x && r.left < x + width && r.top < y + height && r.bottom > y;
+  });
+  return Array.from(document.querySelectorAll<HTMLElement>(covers)).some((el) => {
+    if (el.contains(node) || (slot && el.contains(slot))) return false;
+    const r = el.getBoundingClientRect();
+    const right = Math.min(x + width, r.right),
+      bottom = Math.min(y + height, r.bottom);
+    const left = Math.max(x, r.left),
+      top = Math.max(y, r.top);
+    if (right <= left || bottom <= top || getComputedStyle(el).visibility === "hidden")
+      return false;
+    // A pointer-transparent tooltip or dragged tab does not participate in hit testing.
+    if (
+      el.matches(
+        '[data-preview-notice],[data-detached-tab],[role="tooltip"],[data-slot="tooltip-popup"],[data-slot="preview-card-popup"]',
+      )
+    )
+      return true;
+    const layers = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2);
+    const overlayIndex = layers.findIndex((layer) => el.contains(layer));
+    const pageIndex = layers.findIndex((layer) => node.contains(layer));
+    return overlayIndex !== -1 && (pageIndex === -1 || overlayIndex < pageIndex);
+  });
+}
+
 /** The DOM placeholder owns layout. The native page has the same clipped and scaled viewport. */
 export function attachNativePreview(
   send: Surface,
@@ -27,24 +77,13 @@ export function attachNativePreview(
     const height = Math.min(bounds.bottom, clip.bottom, window.innerHeight) - y;
     const visible = !node.hasAttribute("aria-hidden") && width > 0 && height > 0;
     // Native child views paint above the host. Yield to dialogs, menus and the drag preview.
-    const obscured =
-      visible &&
-      Array.from(
-        document.querySelectorAll(
-          '[role="dialog"],[role="menu"],[role="listbox"],[data-detached-tab],[data-base-ui-portal]',
-        ),
-      ).some((el) => {
-        if (el.contains(node)) return false;
-        const r = el.getBoundingClientRect();
-        return (
-          r.width > 0 &&
-          r.height > 0 &&
-          r.right > x &&
-          r.bottom > y &&
-          r.left < x + width &&
-          r.top < y + height
-        );
-      });
+    const obscured = visible && previewCovered(node, tabId, { x, y, width, height });
+    // The cursor coordinates are relative to the slot, even with Find above it.
+    const panel = visible
+      ? document.querySelector<HTMLElement>(`[data-browser-surface-slot="${CSS.escape(tabId)}"]`)
+          ?.parentElement
+      : null;
+    const marker = panel?.querySelector<HTMLElement>("[data-agent-browser-cursor]")?.dataset;
     const layout = {
       x: visible ? x : 0,
       y: visible ? y : 0,
@@ -56,6 +95,16 @@ export function attachNativePreview(
       pageHeight: node.offsetHeight,
       scale: bounds.width / Math.max(1, node.offsetWidth),
       visible: visible && !obscured,
+      drawing: viewport.dataset.previewRendering === "active",
+      agentLabel: panel?.querySelector("[data-preview-agent]")?.textContent ?? undefined,
+      pointer: marker
+        ? {
+            x: Number(marker.pointerX),
+            y: Number(marker.pointerY),
+            opacity: Number(marker.pointerOpacity),
+            click: Number(marker.pointerClick ?? -1),
+          }
+        : undefined,
     };
     const key = JSON.stringify(layout);
     if (last === key) return;
@@ -98,7 +147,22 @@ export function attachNativePreview(
     if (disposed || !guest || typeof guest !== "number") return 0;
     stopResize = observeResize([node, viewport], schedule);
     changes.observe(viewport, { attributes: true, subtree: true });
-    overlays.observe(document.body, { childList: true, subtree: true });
+    overlays.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        "data-pointer-x",
+        "data-pointer-y",
+        "data-pointer-opacity",
+        "data-pointer-click",
+        "data-open",
+        "data-closed",
+        "hidden",
+        "data-starting-style",
+        "data-ending-style",
+      ],
+    });
     viewport.addEventListener("scroll", schedule);
     window.addEventListener("resize", schedule);
     node.addEventListener("focus", focus);

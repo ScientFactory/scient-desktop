@@ -8,7 +8,12 @@ import { installUnreadAnswerBadge } from "../scient/answerAttention/ipc.ts";
 import { noteSpellingSample } from "../scient/spelling/ipc.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
-import { openNewWindow, previewSurface } from "../scient/multiWindow/ipc.ts";
+import {
+  openNewWindow,
+  previewSurface,
+  windowThread,
+  locateTabDrop,
+} from "../scient/multiWindow/ipc.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — conversation files the OS opened with Scient.
 import {
@@ -302,6 +307,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:START — several app windows share one desktop process.
   yield* ipc.handle(openNewWindow);
   yield* ipc.handle(previewSurface);
+  yield* ipc.handle(windowThread);
+  yield* ipc.handle(locateTabDrop);
   // SCIENT-FORK:END
   yield* ipc.handle(allowThreadPopout);
   yield* ipc.handle(revealThreadPopout);

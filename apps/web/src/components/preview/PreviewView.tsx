@@ -1070,6 +1070,10 @@ export function PreviewView({
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  // SCIENT-FORK:START — Native views paint above DOM controls. Leave room for Find.
+  const nativePage = desktopSlotShown && Boolean(window.desktopBridge?.previewSurface);
+  const nativeFind = nativePage && find && canFindInPage && find.tabId === runtimeTabId;
+  // SCIENT-FORK:END
   const pageOverlays = (
     <>
       {runtimeTabId &&
@@ -1084,7 +1088,12 @@ export function PreviewView({
         />
       ) : null}
       {controller === "agent" ? (
-        <div className="pointer-events-none absolute start-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur">
+        <div
+          // SCIENT-FORK:START — Mirror the translated label in the native container.
+          data-preview-agent=""
+          // SCIENT-FORK:END
+          className="pointer-events-none absolute start-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur"
+        >
           <T>Agent controlling browser</T>
         </div>
       ) : null}
@@ -1328,9 +1337,13 @@ export function PreviewView({
               key={runtimeTabId}
               tabId={runtimeTabId}
               visible={showPage && !isUnreachable}
-              className="absolute inset-0 h-full w-full"
+              // SCIENT-FORK:START — Native Find stays in the host, above the page.
+              className={
+                nativeFind ? "absolute inset-x-0 top-14 bottom-0" : "absolute inset-0 h-full w-full"
+              }
             >
-              {pageOverlays}
+              {nativePage ? null : pageOverlays}
+              {/* SCIENT-FORK:END */}
             </BrowserSurfaceSlot>
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">
@@ -1370,7 +1383,9 @@ export function PreviewView({
         {snapshot && desktopOverlay ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
-        {desktopSlotShown ? null : pageOverlays}
+        {/* SCIENT-FORK:START — Native overlays use the full panel, including Find. */}
+        {desktopSlotShown && !nativePage ? null : pageOverlays}
+        {/* SCIENT-FORK:END */}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (
           <div className="absolute inset-0 z-10 bg-background">
             <ServerTabFileNotShown

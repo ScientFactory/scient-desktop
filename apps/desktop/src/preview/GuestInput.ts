@@ -167,7 +167,11 @@ const sendPointerPress = async (
   dispatch: () => Promise<unknown>,
 ) => {
   const host = previewOwner(webContents);
-  if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
+  if (!host || host.isDestroyed()) return dispatch();
+  // A native guest belongs to another renderer, so document.activeElement in
+  // the app can remain on the composer after Chromium transfers keyboard focus.
+  const nativeHost = webContents.hostWebContents !== host;
+  if (nativeHost ? !host.isFocused() : webContents.focusedFrame) return dispatch();
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
@@ -202,6 +206,14 @@ const sendPointerPress = async (
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
+      if (
+        nativeHost &&
+        !webContents.isDestroyed() &&
+        previewOwner(webContents) === host &&
+        (webContents.isFocused() || webContents.hostWebContents?.isFocused())
+      ) {
+        host.focus();
+      }
       // Membership check: a host reload starts a new state without this press.
       await host.executeJavaScript(`(() => {
         const state = ${HOST_FOCUS};

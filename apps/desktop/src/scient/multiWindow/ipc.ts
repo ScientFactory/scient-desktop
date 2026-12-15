@@ -4,7 +4,13 @@ import * as Schema from "effect/Schema";
 
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
 import { updatePreviewSurface } from "./nativePreview.ts";
-import { OPEN_NEW_WINDOW_CHANNEL, PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
+import { locateDrop, receivesReveal, setWindowThread } from "./targets.ts";
+import {
+  WINDOW_THREAD_CHANNEL,
+  LOCATE_TAB_DROP_CHANNEL,
+  OPEN_NEW_WINDOW_CHANNEL,
+  PREVIEW_SURFACE_CHANNEL,
+} from "../../ipc/channels.ts";
 import { makeIpcMethod } from "../../ipc/DesktopIpc.ts";
 import { DesktopWindow } from "../../window/DesktopWindow.ts";
 import { appWindowForSender } from "./appWindows.ts";
@@ -53,6 +59,11 @@ export const previewSurface = makeIpcMethod({
         pageHeight: number,
         scale: number,
         visible: Schema.Boolean,
+        drawing: Schema.Boolean,
+        agentLabel: Schema.optional(Schema.String),
+        pointer: Schema.optional(
+          Schema.Struct({ x: number, y: number, opacity: number, click: number }),
+        ),
       }),
     ),
   }),
@@ -61,5 +72,43 @@ export const previewSurface = makeIpcMethod({
     const owner = yield* appWindowForSender(yield* ElectronWindow, event?.sender.id);
     if (Option.isNone(owner)) return 0;
     return yield* Effect.promise(() => updatePreviewSurface(owner.value, request).catch(() => 0));
+  }),
+});
+
+export const windowThread = makeIpcMethod({
+  channel: WINDOW_THREAD_CHANNEL,
+  payload: Schema.Struct({
+    key: Schema.NullOr(Schema.String),
+    request: Schema.optional(Schema.String),
+  }),
+  result: Schema.Number,
+  handler: Effect.fn("desktop.ipc.window.thread")(function* ({ key, request }, event) {
+    const registry = yield* ElectronWindow;
+    const owner = yield* appWindowForSender(registry, event?.sender.id);
+    if (Option.isNone(owner)) return 0;
+    if (request !== undefined && key !== null) {
+      return receivesReveal(yield* registry.appWindows, owner.value, key, request)
+        ? owner.value.id
+        : 0;
+    }
+    setWindowThread(owner.value, key);
+    return owner.value.id;
+  }),
+});
+
+export const locateTabDrop = makeIpcMethod({
+  channel: LOCATE_TAB_DROP_CHANNEL,
+  payload: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
+  result: Schema.NullOr(
+    Schema.Struct({
+      screen: Schema.Struct({ x: Schema.Int, y: Schema.Int }),
+      target: Schema.NullOr(Schema.Struct({ id: Schema.Int, x: Schema.Finite, y: Schema.Finite })),
+    }),
+  ),
+  handler: Effect.fn("desktop.ipc.window.drop")(function* (point, event) {
+    const registry = yield* ElectronWindow;
+    const owner = yield* appWindowForSender(registry, event?.sender.id);
+    if (Option.isNone(owner)) return null;
+    return locateDrop(yield* registry.appWindows, owner.value, point);
   }),
 });

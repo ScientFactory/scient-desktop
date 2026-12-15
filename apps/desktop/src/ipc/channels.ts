@@ -185,6 +185,8 @@ export const CANCEL_OPENED_CONVERSATION_FILE_UPLOAD_CHANNEL =
 export const RELEASE_OPENED_CONVERSATION_FILE_CHANNEL = "scient:conversation-import:release-opened";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
+export const WINDOW_THREAD_CHANNEL = "scient:window:thread";
+export const LOCATE_TAB_DROP_CHANNEL = "scient:window:locate-tab-drop";
 export const PREVIEW_SURFACE_CHANNEL = "scient:preview:surface";
 export const OPEN_NEW_WINDOW_CHANNEL = "scient:window:open-new";
 export const CLIENT_SETTINGS_CHANGED_CHANNEL = "scient:client-settings:changed";
