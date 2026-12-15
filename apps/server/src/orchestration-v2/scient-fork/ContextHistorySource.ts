@@ -15,13 +15,12 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
+  createHistorySelection,
   historyCost,
-  historyMessageCost,
-  historySelectionOrder,
-  historySelectionContext,
   limitCommandOutput,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
+import { quoteSlashCommands } from "../ContextHandoffDelivery.ts";
 import { withReplySources } from "../ContextHandoffService.ts";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
@@ -674,7 +673,8 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     // Upstream's thread reader cannot return this text, so name the reader that can.
     const pointer = `Saved summary omitted. Read it with scient_handoff_summary_read({threadId:"${handoff.threadId}",contextHandoffId:"${handoff.id}"}), then textOffset=nextTextOffset until null.`;
     const fits = (text: string) => historyCost([], `${coverage}\n${text}`) + 512 <= input.budget;
-    if (summary.nextTextOffset === null && fits(summary.text)) coverage += `\n${summary.text}`;
+    const quoted = quoteSlashCommands(summary.text);
+    if (summary.nextTextOffset === null && fits(quoted)) coverage += `\n${quoted}`;
     else if (fits(pointer)) coverage += `\n${pointer}`;
   }
   const groups = yield* Effect.forEach(input.handoffs, (handoff) =>
@@ -692,63 +692,25 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     seen.add(candidate.itemId);
     return true;
   });
-  const omittedBefore = input.handoffs.reduce(
-    (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
-    0,
-  );
-  // Name the omitted items (newest last, at most 20) so a read targets them.
-  const priorOmittedIds = input.handoffs.flatMap(
-    (handoff) => handoff.history?.omittedItemIds ?? [],
-  );
-  const maxOmitted = omittedBefore + candidates.length;
-  const omittedList = (ids: ReadonlyArray<string>, total: number) =>
-    ids.length === 0
-      ? ""
-      : ` Omitted item IDs, newest last: ${ids.join(", ")}.${total > ids.length ? ` ${total - ids.length} older omitted items are not listed.` : ""}`;
-  // Reserve room for the widest IDs so the final list cannot exceed it; cap it at an eighth of the budget.
-  const widestIds = [...priorOmittedIds, ...candidates.map((candidate) => candidate.itemId)]
-    .toSorted((a, b) => b.length - a.length)
-    .slice(0, 20);
-  while (
-    widestIds.length > 0 &&
-    Buffer.byteLength(encodeJson(omittedList(widestIds, maxOmitted))) > input.budget / 8
-  )
-    widestIds.pop();
-  let remaining =
-    input.budget -
-    historyCost(
-      [],
-      // Plural wording, the longer form, bounds the final text.
-      historySelectionContext(coverage, candidates.length, maxOmitted, "", true) +
-        omittedList(widestIds, maxOmitted),
-    );
-  const selected = new Map<number, OrchestrationV2HistoricalMessage>();
-  for (const at of historySelectionOrder(candidates)) {
-    const candidate = candidates[at]!;
-    if (candidate.bytes > remaining || remaining <= 0) continue;
+  const selection = createHistorySelection({
+    messages: candidates,
+    coverage,
+    budget: input.budget,
+    omittedItems: input.handoffs.reduce(
+      (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+      0,
+    ),
+    omittedItemIds: input.handoffs.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+  });
+  for (const index of selection.order) {
+    const candidate = candidates[index]!;
+    if (!selection.canRead(candidate.bytes)) continue;
     const message = yield* candidate.read();
     if (message === null) continue;
-    const cost = historyMessageCost(message);
-    if (cost > remaining) continue;
-    selected.set(at, message);
-    remaining -= cost;
-    yield* Effect.yieldNow;
+    if (selection.tryAdd(index, { ...message, text: quoteSlashCommands(message.text) }))
+      yield* Effect.yieldNow;
   }
-  const messages = [...selected].sort(([a], [b]) => a - b).map(([, message]) => message);
-  const omittedItemIds = candidates
-    .filter((_, at) => !selected.has(at))
-    .map((candidate) => candidate.itemId);
-  const omittedItems = maxOmitted - messages.length;
-  const listedIds = [...priorOmittedIds, ...omittedItemIds];
-  return {
-    messages,
-    itemIdsByHandoff,
-    omittedItemIds,
-    omittedItems,
-    context:
-      historySelectionContext(coverage, messages.length, omittedItems) +
-      omittedList(widestIds.length === 0 ? [] : listedIds.slice(-widestIds.length), omittedItems),
-  };
+  return { ...selection.finish(), itemIdsByHandoff };
 });
 
 type CapturedContextHistorySelection = Effect.Success<

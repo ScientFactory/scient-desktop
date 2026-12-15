@@ -10,6 +10,9 @@ import {
   ProviderThreadId,
   ProviderDriverKind,
   RunId,
+  RuntimeRequestId,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProviderThread,
   ThreadId,
   TurnItemId,
   OrchestrationV2ContextHandoffJson,
@@ -17,6 +20,7 @@ import {
   ContextHandoffId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { historyCost, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
@@ -95,6 +99,28 @@ const item = (ordinal: number, text: string): OrchestrationV2TurnItem => ({
         text,
         streaming: false,
       }),
+});
+
+const providerThread = (id: ContextHandoffId): OrchestrationV2ProviderThread => ({
+  id: target,
+  driver: ProviderDriverKind.make("codex"),
+  providerInstanceId: instance,
+  providerSessionId: null,
+  appThreadId: threadId,
+  ownerNodeId: null,
+  nativeThreadRef: {
+    driver: ProviderDriverKind.make("codex"),
+    nativeId: "native",
+    strength: "strong",
+  },
+  nativeConversationHeadRef: null,
+  status: "active",
+  firstRunOrdinal: 1,
+  lastRunOrdinal: 1,
+  handoffIds: [id],
+  forkedFrom: null,
+  createdAt: now,
+  updatedAt: now,
 });
 
 const fixture = Effect.fn("ContextHistory.fixture")(function* (
@@ -193,6 +219,8 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
             budget,
           });
           assert.deepEqual(actual.messages, expected.messages);
+          assert.equal(actual.context, expected.context);
+          assert.equal(actual.omittedItems, expected.omittedItems);
           assert.deepEqual(actual.omittedItemIds, expected.omittedItemIds);
           assert.isAtMost(historyCost(actual.messages, actual.context), budget);
         }
@@ -709,6 +737,121 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
       }),
   );
 
+  it.effect("matches eager prompts and receipts through a refused send and retry", () =>
+    Effect.gen(function* () {
+      const items: OrchestrationV2TurnItem[] = [
+        item(600, "Use dataset A."),
+        item(601, "Already delivered"),
+        {
+          ...itemBase(602),
+          type: "command_execution",
+          input: "check",
+          output: "failed".repeat(300),
+          exitCode: 1,
+        },
+        { ...itemBase(603), type: "file_change", fileName: "analysis.ts" },
+        {
+          ...itemBase(604),
+          type: "dynamic_tool",
+          id: TurnItemId.make("server:conversation-import:1:item:604"),
+          toolName: "inspect",
+          input: { kind: "activity", summary: "Imported result", tone: "info", payload: "🧪" },
+        },
+        {
+          ...itemBase(605),
+          type: "user_input_request",
+          requestId: RuntimeRequestId.make("dataset"),
+          questions: [{ id: "q", header: "Data", question: "Which dataset?", options: [] }],
+          questionAnswer: {
+            requestId: "dataset",
+            answers: { q: "B" },
+            attachmentsByQuestionId: {},
+          },
+        },
+        item(606, "Correction /goal use dataset B."),
+        {
+          ...itemBase(607),
+          type: "command_execution",
+          input: "check",
+          output: "passed",
+          exitCode: 0,
+        },
+        item(608, "Which chart should I keep?"),
+      ];
+      const { store, handoff } = yield* fixture(items);
+      const { historySource: _source, ...base } = handoff;
+      const prior = TurnItemId.make("prior-omission");
+      const history = { ...handoff.history!, omittedItems: 1, omittedItemIds: [prior] };
+      const eager = {
+        ...base,
+        history: { ...history, messages: items.map((source) => historicalMessage(source)!) },
+      };
+      const deferred = { ...handoff, history };
+      const run = (budget: number, lazy: boolean) =>
+        Effect.gen(function* () {
+          const receipts: Array<OrchestrationV2ContextHandoff["delivery"]> = [];
+          const offers: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
+          const send = () =>
+            deliverContextHandoffs({
+              handoffs: [lazy ? deferred : eager],
+              providerThread: providerThread(handoff.id),
+              budget,
+              alreadyDeliveredItemIds: new Set([items[1]!.id]),
+              ...(lazy ? { resolveHistory: store.resolveContextHistory } : {}),
+              inject: (offer) =>
+                Effect.sync(() => {
+                  offers.push(offer);
+                  return false;
+                }),
+              persist: (updated) =>
+                Effect.sync(() => {
+                  receipts.push(updated.delivery);
+                }),
+            });
+          const refused = yield* send();
+          yield* refused.unsent;
+          const retried = yield* send();
+          yield* retried.delivered;
+          assert.equal(refused.context, retried.context);
+          assert.deepEqual(offers[0], offers[1]);
+          assert.deepEqual(
+            receipts.map((entry) => entry?.status),
+            ["pending", undefined, "pending", "inline"],
+          );
+          return { context: retried.context, receipts, offer: offers[0]! };
+        });
+      for (const budget of [3_000, 16_000]) {
+        const expected = yield* run(budget, false);
+        const actual = yield* run(budget, true);
+        assert.deepEqual(actual, expected);
+        assert.isAtMost(historyCost(actual.offer.messages, actual.offer.context), budget);
+        assert.include(actual.context, "Correction /\u2060goal use dataset B.");
+        assert.include(actual.context, "Which chart should I keep?");
+        assert.include(actual.context, "passed");
+        assert.include(actual.context, "analysis.ts");
+        assert.notInclude(actual.context, "Already delivered");
+        assert.deepEqual(
+          actual.receipts.at(-1)?.itemIds,
+          actual.offer.messages.map((m) => m.itemId),
+        );
+        assert.deepEqual(actual.receipts.at(-1)?.omittedItemIds, [
+          prior,
+          ...items
+            .filter(
+              (source) =>
+                source !== items[1] && !actual.offer.messages.some((m) => m.itemId === source.id),
+            )
+            .map((source) => source.id),
+        ]);
+        if (budget === 16_000) {
+          assert.include(actual.context, "Answer: B");
+          assert.include(actual.context, "Imported result");
+          assert.include(actual.context, "failed");
+        } else assert.notInclude(actual.context, "failed");
+      }
+    }),
+  );
+
   it.effect(
     "freezes the captured body before an ancestor rewrite and keeps delivery updates small",
     () =>
@@ -726,27 +869,7 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         const delivered: Array<string> = [];
         const result = yield* deliverContextHandoffs({
           handoffs: [handoff],
-          providerThread: {
-            id: target,
-            driver: ProviderDriverKind.make("codex"),
-            providerInstanceId: instance,
-            providerSessionId: null,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
-              driver: ProviderDriverKind.make("codex"),
-              nativeId: "native",
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "active",
-            firstRunOrdinal: 1,
-            lastRunOrdinal: 1,
-            handoffIds: [handoff.id],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          },
+          providerThread: providerThread(handoff.id),
           budget: 384_000,
           alreadyDeliveredItemIds: new Set(),
           resolveHistory: (input) => selectContextHistory(sql, input),

@@ -23,7 +23,7 @@ const encodeSourceOmissions = Schema.encodeEffect(
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 // agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
-const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
+export const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {
@@ -125,15 +125,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     )
       coverage +=
         "\nThis is a partial snapshot of unfinished work. The source may still be running in this same folder; inspect current files before changing them.";
-    const seen = new Set(input.alreadyDeliveredItemIds);
-    const messages = pending
-      .flatMap((handoff) => handoff.history?.messages ?? [])
-      .filter((message) => {
-        if (seen.has(message.itemId)) return false;
-        seen.add(message.itemId);
-        return true;
-      })
-      .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+    const eagerMessages = () => {
+      const seen = new Set(input.alreadyDeliveredItemIds);
+      return pending
+        .flatMap((handoff) => handoff.history?.messages ?? [])
+        .filter((message) => {
+          if (seen.has(message.itemId)) return false;
+          seen.add(message.itemId);
+          return true;
+        })
+        .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+    };
     const oldContext = quoteSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)
@@ -147,7 +149,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected =
       input.resolveHistory === undefined
         ? selectHistory({
-            messages,
+            messages: eagerMessages(),
             coverage: fullCoverage,
             omittedItems: pending.reduce(
               (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
