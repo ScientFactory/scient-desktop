@@ -1,3 +1,4 @@
+import { initializeScientProject } from "@scientfactory/project-init";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@effect/vitest";
@@ -244,7 +245,15 @@ it.effect(
               ),
             ),
           );
-          return (params: Parameters<typeof toolkit.handle<"scient_project_create">>[1]) =>
+          const inbox = (params: Parameters<typeof toolkit.handle<"scient_project_inbox">>[1]) =>
+            toolkit
+              .handle("scient_project_inbox", params)
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
+              );
+          const create = (params: Parameters<typeof toolkit.handle<"scient_project_create">>[1]) =>
             toolkit
               .handle("scient_project_create", params)
               .pipe(
@@ -252,8 +261,17 @@ it.effect(
                 Stream.runCollect,
                 Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
               );
+          const read = (projectId?: ProjectId) =>
+            toolkit
+              .handle("scient_project_read", projectId ? { projectId } : {})
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.provide(folders.pipe(Layer.provideMerge(dependencies))),
+              );
+          return { create, inbox, read };
         });
-      const handle = yield* makeHandler(false);
+      const { create: handle } = yield* makeHandler(false);
 
       for (const extra of [{}, { scripts: [] }, { trackedFolders: [] }]) {
         const result = yield* handle({ title: "Pinball Stats", ...extra });
@@ -284,7 +302,7 @@ it.effect(
         const rejected = yield* handle({ title: "Configured", ...extra });
         expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       }
-      const create = yield* makeHandler(true);
+      const { create, inbox, read } = yield* makeHandler(true);
       const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
       const parentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-mcp-create-" });
       const result = yield* create({
@@ -295,5 +313,52 @@ it.effect(
       const workspaceRoot = yield* fs.realPath(`${parentDirectory}/Pinball Stats`);
       expect(result.at(-1)?.result).toMatchObject({ title: "Pinball Stats", workspaceRoot });
       expect(yield* fs.readFileString(`${workspaceRoot}/PROJECT.md`)).toContain("Research");
+      const projectId = [...stored.values()].find((p) => p.workspaceRoot === workspaceRoot)!.id;
+      const folder = "Inbox - Pinball Stats";
+      expect((yield* read(projectId)).at(-1)?.encodedResult).toMatchObject({
+        inbox: { path: folder, count: 0, root: workspaceRoot },
+      });
+      const originalCaller = { ...caller };
+      Object.assign(caller, {
+        projectId,
+        interactionMode: "plan",
+        runtimeMode: "approval-required",
+      });
+      expect((yield* read()).at(-1)?.encodedResult).toMatchObject({ inbox: { path: folder } });
+      expect((yield* inbox({ action: "remove", folder })).at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+      });
+      const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "scient-inbox-worktree-" });
+      yield* Effect.promise(() =>
+        initializeScientProject({ root: worktreePath, title: "Checkout" }),
+      );
+      Object.assign(caller, { ...originalCaller, projectId, worktreePath });
+      expect((yield* read()).at(-1)?.encodedResult).toMatchObject({
+        inbox: { path: "Inbox - Checkout", root: worktreePath },
+      });
+      expect(
+        (yield* inbox({ action: "remove", folder: "Inbox - Checkout" })).at(-1)?.result,
+      ).toMatchObject({ path: null });
+      expect(yield* fs.exists(`${workspaceRoot}/${folder}/.scient-inbox`)).toBe(true);
+      Object.assign(caller, originalCaller);
+      expect((yield* inbox({ projectId, action: "remove", folder })).at(-1)?.result).toMatchObject({
+        path: null,
+      });
+      yield* fs.makeDirectory(`${workspaceRoot}/Courses/Incoming`, { recursive: true });
+      expect((yield* read(projectId)).at(-1)?.encodedResult).toMatchObject({
+        inbox: {
+          path: null,
+          count: 0,
+          root: workspaceRoot,
+          suggestions: ["Courses/Incoming", folder],
+        },
+      });
+      expect(
+        (yield* inbox({ projectId, action: "assign", folder: "Notes" })).at(-1)?.result,
+      ).toMatchObject({ path: "Notes" });
+      expect(yield* fs.exists(`${workspaceRoot}/Notes/.scient-inbox`)).toBe(true);
+      expect(
+        (yield* inbox({ projectId: ProjectId.make("unknown"), action: "create" })).at(-1)?.result,
+      ).toMatchObject({ code: "invalid_request" });
     }).pipe(Effect.scoped),
 );

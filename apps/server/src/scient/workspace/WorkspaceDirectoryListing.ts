@@ -5,6 +5,7 @@
  * for the selected view, and marks owner-only entries read-only.
  */
 import * as NodeFSP from "node:fs/promises";
+import { inspectProjectInbox } from "./ProjectInbox.ts";
 
 import {
   ProjectDirectoryFailure,
@@ -215,6 +216,15 @@ export const makeListDirectory = (deps: {
           canonicalChildDisposition.mutation === "owner",
       });
     }
+    const inbox =
+      target.relativePath === "" &&
+      dirents.some((item) => item.name === ".scient" && item.isDirectory())
+        ? yield* Effect.promise(() => inspectProjectInbox(realTargetPath).catch(() => undefined))
+        : undefined;
+    const folder =
+      inbox?.path &&
+      entries.find((entry) => entry.kind === "directory" && entry.name === inbox.path);
+    if (folder && inbox) folder.inboxCount = inbox.count;
     if (input.includeFileDates) {
       yield* Effect.forEach(
         entries.filter((entry) => entry.kind === "file"),
@@ -234,6 +244,7 @@ export const makeListDirectory = (deps: {
 
     const kindRank = { directory: 0, file: 1, symlink: 2 } as const;
     return {
+      ...(inbox ? { inbox } : {}),
       entries: entries.toSorted(
         (left, right) =>
           kindRank[left.kind] - kindRank[right.kind] || left.name.localeCompare(right.name),
