@@ -568,8 +568,10 @@ describe("a conflict whose requested read failed", () => {
     await vi.waitFor(() => expect(fixture.button("Overwrite disk")).toBeNull());
     expect(fixture.enabled("Reload from disk")).toBe(false);
     expect(fixture.visible("Couldn't open this file")).toBe(false);
+    const writesBeforeTyping = fixture.requests.length;
     await fixture.type(" kept");
-    expect(fixture.disk).toEqual(latin1);
+    await fixture.flush();
+    expect(fixture.requests).toHaveLength(writesBeforeTyping);
     // The tester restored the file to the bytes it had before.
     await fixture.outside(text("outside"));
     await vi.waitFor(() => expect(fixture.editorText).toBe("base mine kept"));
