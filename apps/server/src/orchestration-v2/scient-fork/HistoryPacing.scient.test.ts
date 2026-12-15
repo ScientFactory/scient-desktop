@@ -54,7 +54,7 @@ it("requires a quiet host for automatic speed and limits manual boosts on constr
 it("accounts for queueing separately, ramps up gradually and drops speed on contention", () => {
   const pace = new HistoryPacing();
   pace.timing.waitMs = 7;
-  assert.equal(pace.delay(10, true), 72);
+  assert.equal(pace.delay(10, true), 147);
   pace.select("boost");
   assert.equal(pace.speed, "background");
   for (let i = 0; i < 4; i++) pace.delay(10, false);
@@ -62,7 +62,9 @@ it("accounts for queueing separately, ramps up gradually and drops speed on cont
   for (let i = 0; i < 8; i++) pace.delay(10, false);
   assert.equal(pace.speed, "boost");
   pace.timing.waitMs = 250;
-  assert.isAtMost(pace.delay(280, true), 250);
+  assert.equal(pace.delay(280, true), 1470);
+  pace.timing.waitMs = 7000;
+  assert.equal(pace.delay(7002, true), 250);
   assert.equal(pace.speed, "background");
   assert.isTrue(pace.smallBatches);
   for (let i = 0; i < 32; i++) pace.delay(3, false);
@@ -92,4 +94,15 @@ it("withdraws a phase estimate after a slowdown, interruption or change of work"
   assert.isUndefined(pace.minutes);
   pace.estimate(90000, 1193);
   assert.isUndefined(pace.minutes);
+});
+
+it("yields in proportion to expensive work even with adaptive speeds disabled", () => {
+  for (const adaptive of [true, false]) {
+    const pace = new HistoryPacing(adaptive);
+    pace.timing.writerMs = 19;
+    assert.equal(pace.delay(19, false), 171);
+    assert.equal(pace.delay(95, true), 4655);
+    assert.equal(pace.delay(150, true), 7350);
+    assert.isTrue(pace.cooling);
+  }
 });

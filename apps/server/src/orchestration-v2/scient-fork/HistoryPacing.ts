@@ -106,7 +106,7 @@ export class HistoryPacing {
   }
 
   get limited() {
-    return this.target === "background";
+    return this.target === "background" || this.cooling;
   }
   get cooling() {
     return this.cooldown > 0;
@@ -132,14 +132,18 @@ export class HistoryPacing {
     const { waitMs } = this.timing;
     const work = Math.max(0, elapsed - waitMs);
     this.observe(this.timing, work);
-    if (this.cooldown > 0) return Math.min(250, Math.max(40, work * 4, waitMs));
+    // Bound the cost of waiting independently. An expensive batch still owes
+    // foreground work a proportional yield, even during cooldown. The 10s
+    // ceiling protects against a suspend or a stalled system clock.
+    const background = Math.min(10_000, Math.max(10, work * (active ? 49 : 9)));
+    if (this.cooling) return Math.max(40, background, Math.min(250, waitMs));
     switch (this.speed) {
       case "boost":
         return Math.min(50, Math.max(1, work * 0.25));
       case "idle":
         return Math.min(100, Math.max(2, work * 1.5));
       case "background":
-        return Math.min(200, Math.max(10, work * (active ? 24 : 9)));
+        return background;
     }
   }
 }

@@ -1238,7 +1238,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       const owner = target.name === "writer" ? connectionOwner(fiber) : undefined;
       // SCIENT-FORK:START
       const timing = fiber.getRef(MaintenanceTiming);
-      let held = 0n;
+      let held: bigint | undefined;
       // SCIENT-FORK:END
       const useConnection = Effect.suspend(() => {
         // SCIENT-FORK:START
@@ -1261,7 +1261,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
           ? Effect.onExit(useConnection, () =>
               Effect.sync(() => {
                 // SCIENT-FORK:START
-                if (timing)
+                if (timing && held !== undefined)
                   timing.writerMs += Number(clock.monotonicTimeNanosUnsafe() - held) / 1e6;
                 // SCIENT-FORK:END
                 if (activeWriter === owner) activeWriter = undefined;

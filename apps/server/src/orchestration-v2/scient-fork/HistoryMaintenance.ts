@@ -85,7 +85,14 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
       yield* sql`DELETE FROM scient_storage_progress WHERE job IN ('rescan','revisit_turn_items','revisit_context_handoffs')`;
     }),
   );
-  let started = yield* Clock.monotonicTimeNanos;
+  // Include bookkeeping writes after an empty or deferred page. They can queue
+  // behind foreground work just like payload updates.
+  const timed = Effect.provideService(MaintenanceTiming, pacing.timing);
+  const startSlice = Effect.gen(function* () {
+    pacing.timing.waitMs = pacing.timing.writerMs = 0;
+    return yield* Clock.monotonicTimeNanos;
+  });
+  let started = yield* startSlice;
   let mode = state;
   const between = Effect.gen(function* () {
     const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e6;
@@ -101,8 +108,8 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
       report(next);
       yield* Effect.sleep(next === "paused" ? "1 second" : "5 seconds");
     }
-    started = yield* Clock.monotonicTimeNanos;
-  });
+    started = yield* startSlice;
+  }).pipe(Effect.provideService(MaintenanceTiming, undefined));
   // Record the actual selection before the first fallible write. A second query
   // after rollback could see different rows, or no rows at all.
   const current: { page?: { cursor: number; count: number; owner: string } } = {};
@@ -147,11 +154,12 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
       coalesce((SELECT cursor FROM scient_storage_progress WHERE job='turn_items'),0) AS cursor
       FROM orchestration_v2_projection_turn_items`.pipe(readOnly);
       // A run can settle without appending a new item. Check unchanged tails less often.
+      const revisit = nowMs >= revisitAt || (row && row.end < lastEnd);
       tail =
-        row && (row.end !== lastEnd || nowMs >= revisitAt) && row.end - row.cursor > 512
-          ? { cursor: row.end - 256, end: row.end }
+        row && (row.end !== lastEnd || revisit) && row.end - row.cursor > 512
+          ? { cursor: revisit ? row.end - 256 : Math.max(lastEnd, row.end - 256), end: row.end }
           : undefined;
-      if (tail) revisitAt = nowMs + 60_000;
+      if (tail && revisit) revisitAt = nowMs + 60_000;
       lastEnd = row?.end ?? 0;
     }
     if (!tail || tail.cursor >= tail.end) return false;
@@ -170,24 +178,24 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
   while (pending.size) {
     // Never let the optional fast path starve a historical batch or consume
     // the retry budget of a different record.
-    if (
-      pacing.adaptive &&
-      (yield* recent.pipe(
-        Effect.provideService(MaintenanceTiming, pacing.timing),
+    if (pacing.adaptive) {
+      const visited = yield* recent.pipe(
+        timed,
         Effect.catch(() => {
           tail = undefined;
           return Effect.succeed(false);
         }),
-      ))
-    )
-      yield* between;
+      );
+      if (visited) yield* between;
+      else started = yield* startSlice;
+    }
     for (const job of pending) {
       const [name, page] = job;
       pacing.phase = pending.size === 1 ? name : "history";
       const work: Effect.Effect<boolean, Effect.Error<typeof page>> = page;
       resetAttempt();
       const result = yield* work.pipe(
-        Effect.provideService(MaintenanceTiming, pacing.timing),
+        timed,
         Effect.match({ onFailure: () => null, onSuccess: (value) => value }),
       );
       if (result !== null) failures.delete(name);
@@ -199,19 +207,23 @@ export const maintainHistory = Effect.fn("HistoryMaintenance.run")(function* (
           failures.set(name, attempts);
           if (attempts >= 3 && current.page) {
             const { cursor, count, owner } = current.page;
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                yield* recordProgress(sql, name, cursor, 0, 0, count);
-                if (name === "forks")
-                  yield* sql`UPDATE scient_storage_progress SET owner=${owner} WHERE job='forks'`;
-              }),
-            );
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* recordProgress(sql, name, cursor, 0, 0, count);
+                  if (name === "forks")
+                    yield* sql`UPDATE scient_storage_progress SET owner=${owner} WHERE job='forks'`;
+                }),
+              )
+              .pipe(timed);
             failures.delete(name);
           }
           yield* Effect.logWarning("Database cleanup deferred a history batch", { job: name });
         } else {
           const done = yield* Clock.currentTimeMillis;
-          yield* sql`UPDATE scient_storage_progress SET next_sweep=${done + WEEK} WHERE job=${name} AND next_sweep=0`;
+          yield* sql`UPDATE scient_storage_progress SET next_sweep=${done + WEEK} WHERE job=${name} AND next_sweep=0`.pipe(
+            timed,
+          );
         }
       }
       yield* between;

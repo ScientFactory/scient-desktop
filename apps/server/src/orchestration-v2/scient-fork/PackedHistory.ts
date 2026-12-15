@@ -155,6 +155,10 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
     if (packed.length + row.header < row.raw.length * 0.9)
       prepared.push({ id: candidate.id, raw: row.raw, packed });
   }
+  if (recent && prepared.length === 0) {
+    recent.cursor = cursor;
+    return true;
+  }
   yield* sql.withTransaction(
     Effect.gen(function* () {
       let count = 0;
