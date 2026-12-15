@@ -6,6 +6,7 @@ import { createContext, useContext } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { resetProviderSignInOpeningsForTests } from "../providerConnection/providerSignInOpenings";
 import { ACCOUNT_SERVICES, type AccountService } from "./accountServices";
 import { AccountServiceDetailPage } from "./AccountServicePages";
 import { ProviderStoreDetailPage } from "./ProviderStorePages";
@@ -424,4 +425,94 @@ it("keeps the setup row aligned through every Codex install stage and cancels th
   await screen.rerender(captureWith(missing));
   expect(screen.getByRole("button", { name: "Install Codex" }).query()).toBeTruthy();
   expect(card().height).toBe(initial.height);
+});
+
+const signInUrl = "https://example.test/codex";
+function duringSignIn(status: string, device = false) {
+  const waiting = status.startsWith("waiting");
+  return captureWith({
+    ...signedOut,
+    probePending: status === "verifying",
+    connection: {
+      ...signedOut.connection,
+      operation: {
+        operationId: "sign-in-1",
+        status,
+        method: device ? "codex_device_code" : "codex_browser",
+        ...(waiting ? { authorizationUrl: signInUrl, authorizationUrlKind: "primary" } : {}),
+        ...(device ? { userCode: "DEMO-1234" } : {}),
+      },
+    },
+  });
+}
+
+it("keeps the same row through the browser handoff, reopening and verification", async () => {
+  const open = vi.fn(async (_url: string) => {}).mockRejectedValueOnce(new Error("blocked"));
+  resetProviderSignInOpeningsForTests(open);
+  try {
+    await using screen = await render(captureWith(signedOut), { container: narrow() });
+    await document.fonts.ready;
+    const card = () => screen.container.firstElementChild!.getBoundingClientRect();
+    const initial = card();
+    expect(initial.height).toBe(58);
+    const start = Promise.withResolvers<unknown>();
+    act.mockReset().mockReturnValueOnce(start.promise);
+    await screen.getByRole("button", { name: "Sign in with ChatGPT" }).click();
+    expect(screen.container.textContent).toContain("Opening…");
+    expect(card().height).toBe(initial.height);
+    start.resolve(AsyncResult.success({ providers: [signedOut] }));
+    const aligned = () => {
+      expect(card().height).toBe(initial.height);
+      const cancel = screen
+        .getByRole("button", { name: "Cancel Codex sign-in" })
+        .element()
+        .getBoundingClientRect();
+      expect(
+        Math.abs((cancel.top + cancel.bottom - initial.top - initial.bottom) / 2),
+      ).toBeLessThan(1);
+      expect(cancel.right).toBeLessThanOrEqual(card().right);
+    };
+    await screen.rerender(duringSignIn("starting"));
+    aligned();
+    await screen.rerender(duringSignIn("waiting_for_browser"));
+    aligned();
+    expect(open).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Open sign-in page" }).click();
+    expect(open).toHaveBeenCalledWith(signInUrl);
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Scient could not open the sign-in page in your browser. Try opening it again.",
+      );
+    aligned();
+    await screen.getByRole("button", { name: "Open sign-in page" }).click();
+    aligned();
+    await screen.getByRole("button", { name: "Finish signing in" }).click();
+    expect(open).toHaveBeenCalledTimes(3);
+    await screen.rerender(duringSignIn("verifying"));
+    aligned();
+    expect(screen.container.textContent).toContain("Checking…");
+    await screen.rerender(captureWith(codex));
+    expect(screen.getByRole("button", { name: "Add to Codex" }).query()).toBeTruthy();
+  } finally {
+    resetProviderSignInOpeningsForTests();
+  }
+});
+
+it("keeps device sign-in compact and cancels the exact operation", async () => {
+  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [signedOut] }));
+  await using screen = await render(captureWith(signedOut), { container: narrow() });
+  const height = () => screen.container.firstElementChild!.getBoundingClientRect().height;
+  const initial = height();
+  await screen.rerender(duringSignIn("waiting_for_device_code", true));
+  expect(height()).toBe(initial);
+  expect(
+    screen.getByRole("button", { name: "Copy Codex device code" }).element().textContent,
+  ).toContain("DEMO-1234");
+  expect(screen.getByRole("button", { name: "Open sign-in page" }).query()).toBeTruthy();
+  await screen.getByRole("button", { name: "Cancel Codex sign-in" }).click();
+  expect(act.mock.calls[0]?.[0].input).toEqual({ instanceId: "codex", operationId: "sign-in-1" });
+  await screen.rerender(duringSignIn("cancelled"));
+  expect(screen.getByRole("button", { name: "Sign in with ChatGPT" }).query()).toBeTruthy();
+  expect(height()).toBe(initial);
 });
