@@ -145,7 +145,7 @@ const withPower = (thermalState: "fair" | "serious") => {
   return layer.pipe(Layer.provideMerge(policy));
 };
 
-it.live("blocks even an explicit boost when the database host is hot", () => {
+it.live("blocks a boost on a hot host and refreshes power status on resume", () => {
   return Effect.gen(function* () {
     const service = yield* DatabaseStorage.DatabaseStorage;
     const sql = yield* SqlClient.SqlClient;
@@ -160,6 +160,15 @@ it.live("blocks even an explicit boost when the database host is hot", () => {
       yield* sql`SELECT job FROM scient_storage_progress WHERE job IN ('rescan','turn_items')`,
     );
     yield* service.optimizeHistory("pause");
+    const monitor = yield* HostPowerMonitor.HostPowerMonitor;
+    yield* monitor.report({
+      ...(yield* monitor.snapshot),
+      thermalState: "nominal",
+      updatedAt: yield* DateTime.now,
+    });
+    yield* service.optimizeHistory("optimize");
+    const resumed = yield* service.status.pipe(Stream.runHead);
+    assert.isTrue(resumed._tag === "Some" && resumed.value?.history?.pacing?.blocked === false);
   }).pipe(Effect.provide(withPower("serious")));
 });
 

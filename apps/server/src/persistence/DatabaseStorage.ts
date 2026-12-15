@@ -136,6 +136,7 @@ const make = Effect.gen(function* () {
     )).length > 0;
   let activity: Activity = paused ? "paused" : "idle";
   const policy = Option.getOrUndefined(yield* Effect.serviceOption(BackgroundPolicy));
+  const hostAllowed = policy?.shouldRunHostWork ?? Effect.succeed(true);
   const adaptive = yield* Config.Boolean("SCIENT_ADAPTIVE_HISTORY").pipe(
     Config.withDefault(true),
     Effect.orElseSucceed(() => false),
@@ -172,7 +173,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(run)) return "unavailable" as const;
       active = run.value;
       snapshot = policy ? yield* policy.snapshot : undefined;
-      pacing.blocked = policy ? !(yield* policy.shouldRunHostWork) : false;
+      pacing.blocked = !(yield* hostAllowed);
       nextSample = now + 500;
     }
     selectSpeed();
@@ -386,6 +387,12 @@ const make = Effect.gen(function* () {
             ON CONFLICT(job) DO UPDATE SET cursor=excluded.cursor`;
           }),
         );
+        if (paused && !stop) {
+          // Power can change while paused. Refresh before publishing Resume,
+          // even if the wake falls inside the previous sampling interval.
+          pacing.blocked = !(yield* hostAllowed);
+          nextSample = 0;
+        }
         paused = stop;
         pacing.requested = false;
         activity = stop ? "paused" : "working";
@@ -472,6 +479,8 @@ const make = Effect.gen(function* () {
         yield* progress;
         if (paused) return false;
       }
+      // A failed batch can exit before delay() consumes its measurements.
+      vacuum.timing.waitMs = vacuum.timing.writerMs = 0;
       const begin = yield* Clock.monotonicTimeNanos;
       const count = yield* reclaimBatch(Math.min(available, vacuum.reclaimBatch), (n) => {
         reclaimedBytes += n * pageSize;
