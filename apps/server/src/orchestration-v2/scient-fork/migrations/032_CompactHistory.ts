@@ -1,11 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-// Only empty structures. Source rows remain authoritative until the worker verifies the replacement.
+// The only existing rows indexed here are one small summary digest per archived source. Source rows remain authoritative until the worker verifies the replacement.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE INDEX IF NOT EXISTS scient_sources_summary ON scient_handoff_shared_sources(summary_hash)`;
   yield* sql`CREATE TABLE IF NOT EXISTS scient_history_frames (
-    hash BLOB NOT NULL, offset INTEGER NOT NULL, frame BLOB NOT NULL,
+    hash BLOB NOT NULL, offset INTEGER NOT NULL, frame BLOB NOT NULL, message_kind TEXT,
     PRIMARY KEY (hash, offset)
   ) WITHOUT ROWID`;
   yield* sql`CREATE TRIGGER IF NOT EXISTS scient_history_frames_cleanup AFTER DELETE ON scient_history_bodies
@@ -26,6 +27,14 @@ export default Effect.gen(function* () {
    source_item_id TEXT NOT NULL,item_type TEXT NOT NULL,message_id TEXT,
    turn_start INTEGER NOT NULL,user_turn INTEGER NOT NULL,PRIMARY KEY(block,position)
  ) WITHOUT ROWID`;
+  // Recursive purge protection needs one edge per distinct source in a block.
+  // Blocks are immutable. Only their last release removes the edges.
+  yield* sql`CREATE TABLE IF NOT EXISTS scient_fork_block_sources(
+    block INTEGER NOT NULL, source_thread_id TEXT NOT NULL,PRIMARY KEY(block,source_thread_id)
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE TRIGGER IF NOT EXISTS scient_fork_block_source AFTER INSERT ON scient_fork_members
+    BEGIN INSERT INTO scient_fork_block_sources VALUES(NEW.block,NEW.source_thread_id) ON CONFLICT DO NOTHING; END`;
+  yield* sql`CREATE INDEX IF NOT EXISTS scient_members_type ON scient_fork_members(block,item_type,position)`;
   yield* sql`CREATE INDEX IF NOT EXISTS scient_members_item ON scient_fork_members(source_item_id,source_thread_id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS scient_members_message ON scient_fork_members(message_id,source_thread_id) WHERE message_id IS NOT NULL`;
   yield* sql`CREATE INDEX IF NOT EXISTS scient_members_turn ON scient_fork_members(block,position) WHERE turn_start=1`;
@@ -37,6 +46,7 @@ export default Effect.gen(function* () {
   yield* sql`CREATE TRIGGER IF NOT EXISTS scient_fork_release AFTER DELETE ON scient_fork_spans
  WHEN NOT EXISTS (SELECT 1 FROM scient_fork_spans WHERE block=OLD.block)
  BEGIN
+   DELETE FROM scient_fork_block_sources WHERE block=OLD.block;
    DELETE FROM scient_fork_members WHERE block=OLD.block;
    DELETE FROM scient_fork_blocks WHERE block=OLD.block;
  END`;

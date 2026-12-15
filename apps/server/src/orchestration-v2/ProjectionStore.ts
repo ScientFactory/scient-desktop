@@ -3602,6 +3602,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND node_id IS excluded.node_id
                     AND provider_thread_id IS excluded.provider_thread_id
                     AND provider_turn_id IS excluded.provider_turn_id
+                    AND scient_packed IS NULL -- SCIENT-FORK: active patches cannot retain an old packed payload.
                     AND parent_item_id IS excluded.parent_item_id
                     AND ordinal IS excluded.ordinal
                     AND type IS excluded.type
@@ -9150,7 +9151,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       SELECT item.payload_json
       FROM scient_read_turn_items AS item
       WHERE item.thread_id = ${threadId}
-        AND item.type = 'dynamic_tool'
+        AND item.type = 'dynamic_tool' AND NOT item.packed_output
         AND (item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
           OR item.payload_json LIKE '%preview_recording_stop%')
@@ -9246,7 +9247,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           : ids.filter((id) => releasable(parseThreadSegmentFromAttachmentId(id)));
       const tools = yield* sql<PayloadRow>`
           SELECT payload_json FROM scient_read_turn_items
-          WHERE thread_id = ${threadId} AND type = 'dynamic_tool'
+          WHERE thread_id = ${threadId} AND type = 'dynamic_tool' AND NOT packed_output
             AND (
               payload_json LIKE '%htmlRender%'
               OR payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}

@@ -54,9 +54,13 @@ it.effect("shares new and upgraded prefixes, preserving tails, edits and reverse
         { thread_id: "b", item_json: null },
       ],
     );
+    const edges = sql`SELECT source_thread_id,count(*) AS n FROM scient_fork_block_sources GROUP BY source_thread_id`;
+    assert.deepEqual(yield* edges, [{ source_thread_id: "parent", n: 9 }]);
     yield* sql`DELETE FROM scient_fork_spans WHERE thread_id='a'`;
+    assert.deepEqual(yield* edges, [{ source_thread_id: "parent", n: 9 }]);
     assert.deepStrictEqual(yield* sql`SELECT count(*) AS n FROM scient_fork_members`, [{ n: 288 }]);
     yield* sql`DELETE FROM scient_fork_spans WHERE thread_id='b'`;
+    assert.deepEqual(yield* edges, []);
     assert.deepStrictEqual(yield* sql`SELECT count(*) AS n FROM scient_fork_members`, [{ n: 0 }]);
   }).pipe(Effect.provide(layerMemory)),
 );

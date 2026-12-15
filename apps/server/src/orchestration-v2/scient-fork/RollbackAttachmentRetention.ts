@@ -33,10 +33,10 @@ export const readRollbackAttachmentOwners = <E>(
       for (const id of input.attachmentIds) {
         const rows = yield* sql<{ readonly thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_messages WHERE instr(lower(payload_json), ${id.toLowerCase()}) > 0
-            UNION SELECT thread_id FROM scient_read_turn_items WHERE instr(lower(payload_json), ${id.toLowerCase()}) > 0
-            UNION SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
-              JOIN scient_read_history_bodies AS body ON body.hash = unhex(json_extract(item.payload_json, '$.scientSummaryBody'))
-              WHERE item.type = 'handoff' AND instr(lower(body.body), ${id.toLowerCase()}) > 0
+            -- Only these item types contribute attachment IDs to retainedRollbackAttachmentIds.
+            UNION SELECT thread_id FROM orchestration_v2_projection_turn_items
+              WHERE type IN ('user_message','assistant_message','user_input_request')
+                AND instr(lower(payload_json), ${id.toLowerCase()}) > 0
             UNION SELECT thread_id FROM orchestration_v2_projection_threads WHERE instr(lower(payload_json), ${id.toLowerCase()}) > 0
             UNION SELECT thread_id FROM scient_conversation_forks WHERE instr(lower(fork_json), ${id.toLowerCase()}) > 0
           `;

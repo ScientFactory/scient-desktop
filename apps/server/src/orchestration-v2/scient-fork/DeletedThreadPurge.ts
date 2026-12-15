@@ -39,7 +39,7 @@ export const scientShownSources = (sql: SqlClient.SqlClient) => sql`
   UNION
   SELECT member.source_thread_id FROM shown
   JOIN scient_fork_spans AS span ON span.thread_id=shown.thread_id
-  JOIN scient_fork_members AS member ON member.block=span.block
+  JOIN scient_fork_block_sources AS member ON member.block=span.block
 `;
 
 /** Recursive `candidate` branches: deleting a Scient fork can release the sources it showed. */
@@ -51,7 +51,7 @@ export const scientCandidateSources = (sql: SqlClient.SqlClient) => sql`
   UNION
   SELECT member.source_thread_id FROM candidate
   JOIN scient_fork_spans AS span ON span.thread_id=candidate.thread_id
-  JOIN scient_fork_members AS member ON member.block=span.block
+  JOIN scient_fork_block_sources AS member ON member.block=span.block
 `;
 
 /**

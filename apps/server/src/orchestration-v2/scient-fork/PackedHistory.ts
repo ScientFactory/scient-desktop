@@ -5,6 +5,8 @@ import * as NodeZlib from "node:zlib";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { HISTORICAL_SYSTEM_MESSAGE_TOOL_NAME } from "../legacy/HistoricalSystemMessage.ts";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 
 class FrameError extends Schema.TaggedError<FrameError>()("FrameError", {
@@ -60,11 +62,14 @@ export const readCursor = (sql: SqlClient.SqlClient, job: string) =>
     readOnly,
   );
 
+export type Attempt = (cursor: number, count: number, owner?: string) => void;
+
 // rowid is a scan hint only. Rewrites, reopened runs and VACUUM can move work behind it.
 // A periodic sweep starts over, and writes always compare the stable ID and original bytes.
 export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
   sql: SqlClient.SqlClient,
   job: Job,
+  attempt?: Attempt,
 ) {
   const turn = job === "turn_items";
   const table = sql(`orchestration_v2_projection_${job}`);
@@ -94,6 +99,7 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
     }
     cursor = row.pos;
   }
+  attempt?.(cursor, candidates.length);
   const path = turn ? "$.output" : "$.delivery.omittedItemIds";
   const prepared: Prepared[] = [];
   // Inspect the original bytes, including escaping and field order. Keep tool name, command
@@ -106,7 +112,12 @@ export const packProjectionPage = Effect.fn("PackedHistory.page")(function* (
         AND CASE WHEN json_valid(payload_json) THEN
           ${
             turn
-              ? sql`json_extract(payload_json,'$.type')=p.type AND json_type(payload_json,'$.output') IS NOT NULL`
+              ? sql`json_extract(payload_json,'$.type')=p.type AND json_type(payload_json,'$.output') IS NOT NULL
+                -- Keep functional documents inline so retention can skip packed tools without decoding them.
+                AND (p.type<>'dynamic_tool' OR (payload_json NOT LIKE '%htmlRender%'
+                  AND payload_json NOT LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
+                  AND payload_json NOT LIKE '%preview_recording_stop%'
+                  AND payload_json NOT LIKE ${`%${HISTORICAL_SYSTEM_MESSAGE_TOOL_NAME}%`}))`
               : sql`json_type(payload_json,'$.delivery.omittedItemIds')='array'
             AND json_extract(payload_json,'$.delivery.status') IN ('inline','injected')`
           } END`.pipe(readOnly);

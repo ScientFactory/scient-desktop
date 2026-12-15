@@ -580,7 +580,7 @@ export const readLiveToolPageReferences = (sql: SqlClient.SqlClient, ids: Readon
         pages(thread_id, turn_item_id, payload) AS (
           SELECT thread_id, turn_item_id, lower(payload_json)
           FROM scient_read_turn_items
-          WHERE type = 'dynamic_tool'
+          WHERE type = 'dynamic_tool' AND NOT packed_output
             AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%')
         ),
         named(id, thread_id, turn_item_id) AS (
@@ -635,6 +635,7 @@ export const readForkShownToolPayloads = (
       ON frozen.thread_id = history.thread_id AND frozen.position = history.position
     WHERE history.thread_id = ${threadId}
       AND history.item_type = 'dynamic_tool'
+      AND (frozen.item_json IS NOT NULL OR NOT item.packed_output)
       AND (
         COALESCE(frozen.item_json, item.payload_json) LIKE '%htmlRender%'
         OR COALESCE(frozen.item_json, item.payload_json) LIKE ${`%${mcpAppOutputKey}%`}
