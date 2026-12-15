@@ -110,6 +110,9 @@ function resolveBaseStorage(): { storage: StateStorage; durable: boolean } {
 const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStorage();
 
 const unpersistedFinalizedEntryIds = new Set<string>();
+// SCIENT-FORK:START — a failed take removes the entry in memory until the next successful save.
+const unpersistedTakenEntryIds = new Set<string>();
+// SCIENT-FORK:END
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
@@ -129,6 +132,7 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
     // SCIENT-FORK:END
     unpersistedFinalizedEntryIds.clear();
     // SCIENT-FORK:START — app windows share the stash; what this window holds is now stored.
+    unpersistedTakenEntryIds.clear();
     stashWindowSync.didWrite(storedEntries);
     const storedIds = new Set(storedEntries.map((entry) => entry.id));
     for (const id of orphanCleanups.keys()) {
@@ -171,17 +175,22 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
   for (const id of unpersistedFinalizedEntryIds) {
     if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
   }
+  // SCIENT-FORK:START — another window can add entries between adoption and this read.
+  // Exclude only takes this window couldn't persist, never an ID missing from the earlier read.
+  for (const id of unpersistedTakenEntryIds) {
+    if (!storedIds.has(id)) unpersistedTakenEntryIds.delete(id);
+  }
+  const remaining = stored.filter((entry) => !unpersistedTakenEntryIds.has(entry.id));
+  // SCIENT-FORK:END
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
-  return stored.map((entry) => {
+  return remaining.map((entry) => {
     const local = memoryById.get(entry.id);
-    if (
-      local &&
-      (local.pendingImageCount ||
-        entry.pendingImageCount ||
-        unpersistedFinalizedEntryIds.has(entry.id))
-    ) {
+    // SCIENT-FORK:START — an adopted pending image can finish in its owning window
+    // between reads. A saved final image supersedes that pending snapshot.
+    if (local && (entry.pendingImageCount || unpersistedFinalizedEntryIds.has(entry.id))) {
       return local;
     }
+    // SCIENT-FORK:END
     return clearOrphanedPendingImages(entry);
   });
 }
@@ -267,7 +276,10 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const entry = entries.find((candidate) => candidate.id === entryId) ?? null;
     if (!entry) return { entry: null, durable: true };
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
-    const { durable } = persistEntries(nextEntries);
+    // SCIENT-FORK:START — retry a failed removal on the next write.
+    const { written, durable } = persistEntries(nextEntries);
+    if (!written) unpersistedTakenEntryIds.add(entryId);
+    // SCIENT-FORK:END
     unpersistedFinalizedEntryIds.delete(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
@@ -327,8 +339,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 function adoptStoredEntries(): void {
   const local = usePromptStashStore.getState().entries;
   const merged = fromStoredEntries(stashWindowSync.adoptStored(toStoredEntries(local)));
-  const mergedIds = new Set(merged.map((entry) => entry.id));
-  const entries = latestEntries(merged).filter((entry) => mergedIds.has(entry.id));
+  const entries = latestEntries(merged);
   if (entries !== local) usePromptStashStore.setState({ entries });
 }
 

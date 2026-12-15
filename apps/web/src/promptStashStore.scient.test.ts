@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   openAppWindow,
@@ -81,6 +81,114 @@ describe("prompt stash across app windows", () => {
 
     first.receiveStorageEvent();
     expect(first.ids()).toEqual(["from-first-again", "from-second"]);
+  });
+
+  it.each(["take", "finalize"])(
+    "keeps another window's stash and removal between reads during %s",
+    async (operation) => {
+      const storage = sharedLocalStorage();
+      const firstStorage = { ...storage };
+      using first = await openStashWindow(firstStorage);
+      using second = await openStashWindow(storage);
+      const target = { ...entry("target", "2026-10-30T12:00:00.000Z"), pendingImageCount: 1 };
+      first.store.getState().stashEntry(target);
+      first.store.getState().stashEntry(entry("removed", "2026-10-30T12:01:00.000Z"));
+
+      const added = {
+        ...entry("added", "2026-10-30T12:02:00.000Z"),
+        prompt: "See ![shot.png](t3-context://v1/image/image_img-1)",
+        pendingImageCount: 1,
+      };
+      firstStorage.getItem = withFirstStashRead(storage, (read) => {
+        const before = read();
+        second.store.getState().takeEntry("removed");
+        second.store.getState().stashEntry(added);
+        return before;
+      }).getItem;
+
+      if (operation === "take") {
+        expect(first.store.getState().takeEntry("target").entry).toEqual(target);
+      } else {
+        expect(
+          first.store.getState().finalizeEntryImages("target", {
+            sourceImageIds: ["photo"],
+            attachments: [],
+            droppedImageNames: [],
+            unreadableImageNames: ["photo.png"],
+          }).attached,
+        ).toBe(true);
+      }
+
+      expect(second.ids()).toEqual(["added", "target"]);
+      const finalized = { ...target, pendingImageCount: 0, unreadableImageNames: ["photo.png"] };
+      expect(storedEntries(storage)).toEqual(operation === "take" ? [added] : [added, finalized]);
+      expect(first.ids()).toEqual(operation === "take" ? ["added"] : ["added", "target"]);
+      expect(first.store.getState().entries[0]).toMatchObject({
+        pendingImageCount: 0,
+        prompt: "See",
+      });
+    },
+  );
+
+  it("keeps an image another window finished between reads while taking a different prompt", async () => {
+    const storage = sharedLocalStorage();
+    const firstStorage = { ...storage };
+    using first = await openStashWindow(firstStorage);
+    using second = await openStashWindow(storage);
+    first.store.getState().stashEntry(entry("other", "2026-10-30T12:00:00.000Z"));
+    const prompt = "Compare ![shot.png](t3-context://v1/image/image_img-1) here";
+    second.store.getState().stashEntry({
+      ...entry("photo", "2026-10-30T12:01:00.000Z"),
+      prompt,
+      pendingImageCount: 1,
+    });
+    const image = {
+      id: "img-1",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      dataUrl: "data",
+    };
+    firstStorage.getItem = withFirstStashRead(storage, (read) => {
+      const before = read();
+      expect(
+        second.store.getState().finalizeEntryImages("photo", {
+          sourceImageIds: ["img-1"],
+          attachments: [image],
+          droppedImageNames: [],
+          unreadableImageNames: [],
+        }),
+      ).toEqual({ attached: true, durable: true });
+      return before;
+    }).getItem;
+
+    expect(first.store.getState().takeEntry("other").durable).toBe(true);
+    expect(storedEntries(storage)).toMatchObject([
+      { id: "photo", prompt, pendingImageCount: 0, attachments: [image] },
+    ]);
+    expect(first.store.getState().entries).toEqual(storedEntries(storage));
+  });
+
+  it("retries a failed local removal without dropping another window's save", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openStashWindow(storage);
+    using second = await openStashWindow(storage);
+    const taken = entry("taken", "2026-10-30T12:00:00.000Z");
+    first.store.getState().stashEntry(taken);
+    {
+      using _error = vi.spyOn(console, "error").mockImplementation(() => {});
+      using _write = vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+      expect(first.store.getState().takeEntry("taken")).toEqual({ entry: taken, durable: false });
+    }
+    expect(storedIds(storage)).toEqual(["taken"]);
+
+    second.store.getState().stashEntry(entry("other", "2026-10-30T12:01:00.000Z"));
+    first.receiveStorageEvent();
+    expect(first.ids()).toEqual(["other"]);
+    first.store.getState().stashEntry(entry("new", "2026-10-30T12:02:00.000Z"));
+    expect(storedIds(storage)).toEqual(["new", "other"]);
   });
 
   it("does not bring back an entry another window took while this window saved its images", async () => {
