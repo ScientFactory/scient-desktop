@@ -355,9 +355,7 @@ export function createHistorySelection<ItemId extends string>(
 }
 // SCIENT-FORK:END
 
-export function historySelectionOrder(
-  messages: ReadonlyArray<{ readonly kind: string }>,
-): Array<number> {
+function historySelectionOrder(messages: ReadonlyArray<{ readonly kind: string }>): Array<number> {
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: { readonly kind: string }) => CONVERSATION_KINDS.has(message.kind);
