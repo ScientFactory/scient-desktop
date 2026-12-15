@@ -13,13 +13,14 @@ import {
   EventBus,
   FindState,
   LinkTarget,
-  PDFFindController,
+  type PDFFindController,
   PDFLinkService,
   PDFViewer,
 } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 
 import { observeResize } from "~/lib/observeResize";
 
+import { ScientPdfFindController } from "./pdfFindController";
 import { createPdfResizeSettlement } from "./pdfResizeSettlement";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -140,7 +141,7 @@ export function createPdfRuntime(input: {
     externalLinkRel: "noopener noreferrer nofollow",
     ignoreDestinationZoom: false,
   });
-  const findController = new PDFFindController({
+  const findController = new ScientPdfFindController({
     eventBus,
     linkService,
     delay: 100,
