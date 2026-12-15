@@ -24,7 +24,7 @@ import * as ContextHandoffService from "../ContextHandoffService.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
-import { packSummaryPage } from "./SummaryFrames.ts";
+import { packSummaryPage, summaryChunkSql } from "./SummaryFrames.ts";
 import { shareLegacyContextHistories } from "./ContextHistorySource.ts";
 
 const TestLayer = Layer.mergeAll(
@@ -201,6 +201,8 @@ it.layer(TestLayer)("shared archived history bodies", (it) => {
         const first = yield* shareLegacyContextHistories(sql, Effect.void);
         assert.deepEqual(first, { converted: 2, skipped: 0, failed: 0, items: 0 });
         assert.deepEqual(yield* snapshot, before);
+        assert.throws(() => summaryChunkSql(sql, 1, 65536), /aligned frame/);
+        assert.throws(() => summaryChunkSql(sql, 0, 10), /aligned frame/);
         // The summary is now paged out of independent, checksummed frames.
         assert.isTrue(yield* packSummaryPage(sql, Effect.void));
         assert.deepStrictEqual(

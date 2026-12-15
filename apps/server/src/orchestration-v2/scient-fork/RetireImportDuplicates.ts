@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
+import { LEGACY_HISTORY_REPAIR_VERSION } from "../legacy/LegacyV1ThreadImporter.ts";
 import { readCursor, recordProgress } from "./PackedHistory.ts";
 
 const job = "imports";
@@ -69,7 +70,7 @@ export const retireImportPage = Effect.fn("Storage.retireImportPage")(function* 
           AND json_type(s.source_token,'$[2]')='integer' AND json_type(s.source_token,'$[3]') IN ('text','null')
           AND json_array_length(s.source_token)=4 END)
       AND EXISTS(SELECT 1 FROM orchestration_v2_legacy_imports i WHERE i.thread_id=c.thread_id
-        AND i.transcript_imported_at IS NOT NULL AND i.history_repair_version=3 AND i.last_error IS NULL)
+        AND i.transcript_imported_at IS NOT NULL AND i.history_repair_version=${LEGACY_HISTORY_REPAIR_VERSION} AND i.last_error IS NULL)
       AND NOT EXISTS(SELECT 1 FROM scient_legacy_reconciliation_changes p
         WHERE p.thread_id=c.thread_id AND p.resolved=0)
       AND ${sql.or(checks)}

@@ -150,7 +150,7 @@ export const isLegacyContextHistoryReadable = Effect.fn("ContextHistory.validate
     // Bodies were decoded and verified before conversion; a missing body still fails here.
     const complete = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
       FROM scient_handoff_shared_messages AS message
-      JOIN scient_history_bodies AS body ON body.hash = message.body_hash
+      JOIN scient_read_history_bodies AS body ON body.hash = message.body_hash
       WHERE message.source_id = ${sourceId}`;
     return complete[0]!.count === itemCount;
   }
@@ -438,7 +438,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
             message.item_id, message.role, json_extract(body.body, '$.kind') AS kind
           FROM scient_handoff_shared_messages AS message
-          JOIN scient_history_bodies AS body ON body.hash = message.body_hash
+          JOIN scient_read_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
         : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id, role,
             json_extract(payload_json, '$.kind') AS kind
@@ -459,7 +459,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         const body = yield* sql<{ readonly payload_json: string }>`${
           shared
             ? sql`SELECT body.body AS payload_json FROM scient_handoff_shared_messages AS message
-                JOIN scient_history_bodies AS body ON body.hash = message.body_hash
+                JOIN scient_read_history_bodies AS body ON body.hash = message.body_hash
                 WHERE message.source_id = ${source.id} AND message.position = ${row.position}`
             : sql`SELECT payload_json FROM scient_handoff_legacy_messages
                 WHERE source_id = ${source.id} AND position = ${row.position}`

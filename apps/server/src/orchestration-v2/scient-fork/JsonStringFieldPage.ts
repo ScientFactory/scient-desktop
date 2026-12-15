@@ -4,7 +4,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export const JSON_FIELD_READ_BYTES = 64 * 1024;
+import { HISTORY_FRAME_BYTES } from "@t3tools/shared/nodeSqliteClient";
+
+export const JSON_FIELD_READ_BYTES = HISTORY_FRAME_BYTES;
 export class JsonStringFieldReadError extends Schema.TaggedError<JsonStringFieldReadError>()(
   "JsonStringFieldReadError",
   { field: Schema.String, detail: Schema.String },

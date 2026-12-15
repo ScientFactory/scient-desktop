@@ -6,14 +6,19 @@ import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { JSON_FIELD_READ_BYTES as FRAME } from "./JsonStringFieldPage.ts";
 import { packFrame, readCursor, recordProgress } from "./PackedHistory.ts";
 
-export const summaryChunkSql = (
-  sql: SqlClient.SqlClient,
-  byteOffset: number,
-  length: number,
-) => sql`
+export const summaryChunkSql = (sql: SqlClient.SqlClient, byteOffset: number, length: number) => {
+  if (
+    !Number.isSafeInteger(byteOffset) ||
+    byteOffset < 0 ||
+    byteOffset % FRAME !== 0 ||
+    length !== FRAME
+  )
+    throw new RangeError("Summary reads must request one aligned frame");
+  return sql`
  CASE WHEN typeof(body)='text' THEN substr(CAST(body AS BLOB), ${byteOffset + 1}, ${length})
  ELSE scient_frame_v1((SELECT frame FROM scient_history_frames AS f
     WHERE f.hash=scient_history_bodies.hash AND f.offset=${byteOffset}),hash,${byteOffset},bytes) END`;
+};
 
 const job = "summaries";
 const slice = 16 * FRAME;
@@ -28,7 +33,9 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
   const rows = yield* sql<{ pos: number; hash: Uint8Array; bytes: number; eligible: number }>`
  SELECT rowid AS pos,hash,bytes,
  CASE WHEN bytes BETWEEN 65536 AND 134217728 AND typeof(body)='text' AND octet_length(body)=bytes
- THEN EXISTS(SELECT 1 FROM scient_handoff_shared_sources s WHERE s.summary_hash=b.hash) ELSE 0 END AS eligible
+ THEN CASE WHEN EXISTS(SELECT 1 FROM scient_handoff_shared_sources s WHERE s.summary_hash=b.hash)
+ THEN NOT EXISTS(SELECT 1 FROM scient_handoff_shared_messages m WHERE m.body_hash=b.hash)
+ ELSE 0 END ELSE 0 END AS eligible
  FROM scient_history_bodies b WHERE rowid>${cursor} ORDER BY rowid LIMIT 128`.pipe(readOnly);
   const row = rows.find((r) => r.eligible === 1);
   if (!row) {
@@ -84,6 +91,8 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
       const changed = verified
         ? yield* sql`UPDATE scient_history_bodies SET body=X''
     WHERE hash=${hash} AND bytes=${bytes} AND typeof(body)='text'
+    AND EXISTS(SELECT 1 FROM scient_handoff_shared_sources WHERE summary_hash=${hash})
+    AND NOT EXISTS(SELECT 1 FROM scient_handoff_shared_messages WHERE body_hash=${hash})
     AND (SELECT count(*) FROM scient_history_frames WHERE hash=${hash})=${Math.ceil(bytes / FRAME)}
     RETURNING 1`
         : [];

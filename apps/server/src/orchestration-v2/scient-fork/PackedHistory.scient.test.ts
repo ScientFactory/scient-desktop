@@ -11,6 +11,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import {
+  createHistoryViews,
+  dropHistoryViews,
+} from "../../persistence/Migrations/153_PackedHistory.ts";
 import { packProjectionPage } from "./PackedHistory.ts";
 
 const command = JSON.stringify({
@@ -116,6 +120,16 @@ it.effect(
       };
       yield* store.apply(event);
       yield* sql`INSERT INTO scient_fork_history VALUES ('child',0,'parent','old','command_execution',NULL,0,0)`;
+      const snapshot = Effect.gen(function* () {
+        return {
+          own: yield* store.getTurnItem({ threadId, itemId: id }),
+          inherited: yield* store.getTurnItem({ threadId: ThreadId.make("child"), itemId: id }),
+          bytes: yield* store.getTranscriptByteFloor(threadId, 1),
+          unreadable: yield* store.getUnreadableThreadIds(),
+        };
+      });
+      const original = yield* snapshot;
+      assert.equal(original.inherited?.type, "command_execution");
       const before = yield* store.getTranscriptByteFloor(threadId, 1);
       assert.equal(before, Buffer.byteLength(item.output!));
       yield* packProjectionPage(sql, "turn_items");
@@ -123,6 +137,15 @@ it.effect(
         yield* sql`SELECT scient_packed IS NOT NULL AS packed FROM orchestration_v2_projection_turn_items`,
         [{ packed: 1 }],
       );
+      assert.deepEqual(yield* snapshot, original);
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* dropHistoryViews(sql);
+          yield* sql`ALTER TABLE orchestration_v2_projection_turn_items ADD COLUMN later TEXT`;
+          yield* createHistoryViews(sql);
+        }),
+      );
+      assert.deepEqual(yield* snapshot, original);
       assert.equal(yield* store.getTranscriptByteFloor(threadId, 1), before);
       assert.deepEqual(yield* store.getTurnItem({ threadId, itemId: id }), item);
       const changed = {

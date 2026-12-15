@@ -1,9 +1,10 @@
-import { summaryChunkSql } from "./SummaryFrames.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- SQLite has no hash function; bodies are addressed by SHA-256.
 /** SCIENT-OWNED. Archived handoff history keeps each exact body once.
  * Hashes are computed over the stored bytes (read as BLOBs), and bodies are copied
  * inside SQLite, so no body is decoded and re-encoded on the way. Equality is checked
  * byte for byte in SQL before a source switches to its shared form. */
+import { readOnly } from "@t3tools/shared/nodeSqliteClient";
+import { summaryChunkSql } from "./SummaryFrames.ts";
 import * as NodeCrypto from "node:crypto";
 import { ContextHandoffId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -106,9 +107,12 @@ const putBody = Effect.fn("SharedHistory.putBody")(function* (
   yield* sql`
     INSERT INTO scient_history_bodies (hash, bytes, body)
     SELECT ${hash}, octet_length(body), body FROM (SELECT ${expression} AS body) WHERE body IS NOT NULL
+      AND NOT EXISTS(SELECT 1 FROM scient_history_bodies WHERE hash=${hash})
     ON CONFLICT(hash) DO NOTHING`;
   const same = yield* sql<{ readonly same: number | null }>`
-    SELECT (SELECT body FROM scient_read_history_bodies WHERE hash = ${hash}) = (${expression}) AS same`;
+    SELECT (SELECT body FROM scient_read_history_bodies WHERE hash = ${hash}) = (${expression}) AS same`.pipe(
+    readOnly,
+  );
   return same[0]?.same === 1;
 });
 
@@ -279,10 +283,15 @@ export const shareHandoffItemSummary = Effect.fn("SharedHistory.shareItemSummary
   if (digest === undefined) return "skipped" as const;
   if (Buffer.compare(Buffer.from(digest), Buffer.from(row.summary_hash)) !== 0)
     return "skipped" as const;
-  const expression = sql`(SELECT ${SUMMARY_PREFIX} || CAST(substr(CAST(payload_json AS BLOB),
-    ${located.start + 1}, ${located.length}) AS TEXT) || ${SUMMARY_SUFFIX}
-    FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId})`;
-  if (!(yield* putBody(sql, digest, expression))) return "skipped" as const;
+  // Compare the verified body on a reader. Keep a fingerprint of the exact item
+  // in that same snapshot so the writer never has to reassemble a framed summary.
+  const [verified] = yield* sql<{ fingerprint: Uint8Array }>`
+    SELECT scient_sha256_v1(CAST(item.payload_json AS BLOB)) AS fingerprint
+    FROM orchestration_v2_projection_turn_items item
+    JOIN scient_read_history_bodies stored ON stored.hash=${digest}
+    WHERE item.turn_item_id=${itemId} AND json_extract(item.payload_json, '$.summary')
+      = json_extract(stored.body, ${`$.${SHARED_SUMMARY_FIELD}`})`.pipe(readOnly);
+  if (!verified) return "skipped" as const;
   // The prefix comes from the immutable verified body, never from the item, which may be
   // rewritten (even back to the same text) while this runs.
   const head = yield* readJsonStringFieldPage({
@@ -318,9 +327,8 @@ export const shareHandoffItemSummary = Effect.fn("SharedHistory.shareItemSummary
       -- The same statement proves the stored summary is still the verified body, so a
       -- concurrent rewrite (even with an equal timestamp and length) is never replaced.
       AND json_type(payload_json, ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}) IS NULL
-      AND json_extract(payload_json, '$.summary') = (
-        SELECT json_extract(body, ${`$.${SHARED_SUMMARY_FIELD}`}) FROM scient_read_history_bodies
-        WHERE hash = ${digest})
+      AND scient_sha256_v1(CAST(payload_json AS BLOB))=${verified.fingerprint}
+      AND EXISTS(SELECT 1 FROM scient_history_bodies WHERE hash=${digest})
     RETURNING turn_item_id`;
   return changed.length === 1 ? ("converted" as const) : ("skipped" as const);
 });
