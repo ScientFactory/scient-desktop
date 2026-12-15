@@ -2621,6 +2621,8 @@ export const AccountRevealResult = Schema.Struct({ value: Schema.String });
 /** The person puts one of a login's earlier passwords (`version`) back as its password. */
 export const AccountUsePasswordInput = Schema.Struct({
   accountId: AccountId,
+  /** The other logins shown for a university restore. The server rechecks the whole set. */
+  sharedWith: Schema.optional(Schema.Array(AccountId).check(Schema.isMaxLength(100))),
   version: Schema.String.check(Schema.isMaxLength(64)),
 });
 export type AccountUsePasswordInput = typeof AccountUsePasswordInput.Type;

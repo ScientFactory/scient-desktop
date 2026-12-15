@@ -24,7 +24,11 @@ import {
   signedOutOnPurpose,
   signInsForPage,
 } from "@t3tools/shared/scientAccountSignIn";
-import { loginCopies } from "@t3tools/shared/scientLoginIdentity";
+import {
+  loginCopies,
+  HUJI_SIGN_IN_FIELDS,
+  universityPassword,
+} from "@t3tools/shared/scientLoginIdentity";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import {
   manualUniversityLogin,
@@ -875,7 +879,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);
   const huji = account.details.kind === "website" && account.details.hujiOtp !== undefined;
-  const fieldsToRead = huji ? ["hujiPin", "hujiKey"] : ["password", "totp"];
+  const fieldsToRead = huji ? [...HUJI_SIGN_IN_FIELDS] : ["password", "totp"];
   const manual = !huji && caller.kind === "person" && manualUniversityLogin(account);
   let visible = caller.kind !== "person" || !caller.onInteraction;
   /** The attempt tab's profile, as the engine opened it. */
@@ -1390,9 +1394,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (!("tabId" in result)) return result;
   const other =
     !huji &&
-    !(university && caller.kind === "person") &&
     !fallback &&
     result.outcome === "password-rejected" &&
+    !university &&
+    !universityPassword(rows, account.accountId) &&
     permitted &&
     !handOver &&
     !resume

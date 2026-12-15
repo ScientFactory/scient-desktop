@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { HUJI_SIGN_IN_FIELDS } from "@t3tools/shared/scientLoginIdentity";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInHeld } from "@t3tools/shared/scientAccountSignIn";
@@ -288,9 +289,9 @@ export const accountAgentOperations = {
             "denied",
             "This account is hidden. The user can make it readable in Settings → Accounts & secrets.",
           );
-        // Recovery codes and the dedicated HUJI pair stay in the sign-in flow.
+        // Recovery codes and the dedicated HUJI fields stay in the sign-in flow.
         const fields = Object.keys(account.secrets).filter(
-          (field) => !["recovery", "hujiPin", "hujiKey"].includes(field),
+          (field) => !["recovery", ...HUJI_SIGN_IN_FIELDS].includes(field),
         );
         const values = yield* accounts.resolveSecrets(accountId, fields);
         if (fields.some((field) => values[field] === undefined))

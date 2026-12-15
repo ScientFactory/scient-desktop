@@ -21225,14 +21225,16 @@
   "fc71d1563b7bd211": "Método de acceso a la universidad",
   "4f883685dd8d7593": "PIN de HUJI + código cada 30 segundos",
   "b3c4964264e6d80f": "PIN de HUJI + código cada 60 segundos",
-  "40d06d563314e248": "Usa tu ID numérico de HUJI y el intervalo del autenticador. Solo Scient guarda este PIN y esta clave.",
+  "11a0c3ae508aaaa3": "Conserva tu nombre de usuario habitual arriba. Solo Scient guarda tu ID de HUJI, PIN y clave de configuración.",
+  "888730bad72ed2b0": "ID de HUJI",
   "5e7cdf8c5aade27b": "PIN de HUJI",
   "3eff4f183b5b25d3": "Clave de configuración del autenticador de HUJI",
   "75f0c7a3590df961": "Guardada. Escribe para sustituirla",
-  "4b63e19b9cca49a3": "Al guardar se eliminarán el PIN y la clave del autenticador de HUJI.",
+  "c0cf4cab7c9e1e61": "Al guardar, se eliminan el ID de HUJI, el PIN y la clave de configuración.",
   "71a294af67951912": "La contraseña habitual y la clave de 2FA de abajo siguen separadas de los códigos de HUJI.",
   "4da2c5496ce2c269": "Otro perfil",
   "0d005bb7ed1b700d": "Introduce la contraseña para compartirla entre los perfiles indicados. Las sesiones siguen separadas.",
+  "312ef1a841c9e94a": "Revisa con quién compartes la contraseña de la universidad antes de restaurarla.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Quitar",
   "99cd5a3b949b87ee": "Nota (opcional, no secreta)",
@@ -21254,6 +21256,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "4456e98b290c46e0": [
+    "Al restaurar una contraseña también se actualiza ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "b4865efd40d28d65": ["Previous password ·", " ", { "i": 1, "v": "v" }],
   "aae00280842c495e": "Contraseña eliminada",

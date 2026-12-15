@@ -55,7 +55,14 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
-import { hujiAccount, universityChoices, samePeer } from "@t3tools/shared/scientLoginIdentity";
+import {
+  hujiAccount,
+  universityChoices,
+  samePeer,
+  HUJI_SIGN_IN_FIELDS,
+  universityPassword,
+  passwordWritePlan,
+} from "@t3tools/shared/scientLoginIdentity";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -772,6 +779,12 @@ export function AccountDialog({
     account && details?.kind === "website" && details.institution
       ? universityChoices(details, account.accountId, snapshot.accounts)
       : [];
+  // History acts on the saved selection, never on unsaved checkbox changes.
+  const restorePlan =
+    account?.secrets.password?.history?.length &&
+    universityPassword(snapshot.accounts, account.accountId)
+      ? passwordWritePlan(snapshot.accounts, account.accountId)
+      : undefined;
   const selectedPeers = details?.kind === "website" ? (details.passwordPeers ?? []) : [];
   const stalePeers = selectedPeers.filter(
     (p) =>
@@ -788,7 +801,8 @@ export function AccountDialog({
       if (input.value) fieldSecrets[field] = { type: "scient", value: input.value };
     }
     if (details.kind === "website" && details.hujiOtp) {
-      if (!/^\d+$/.test(details.username ?? "")) {
+      const id = fieldSecrets.hujiId;
+      if (id ? id.type !== "scient" || !/^\d+$/.test(id.value) : !account?.secrets.hujiId) {
         setError(messages(msg("Use your numeric HUJI ID for PIN and code sign-in.")));
         return;
       }
@@ -828,8 +842,7 @@ export function AccountDialog({
         Object.entries(fieldSecrets).map(([field, input]) => [
           field,
           input.type === "scient" &&
-          field !== "hujiPin" &&
-          field !== "hujiKey" &&
+          !HUJI_SIGN_IN_FIELDS.some((key) => key === field) &&
           !(details.kind === "api-key" && details.speechOnly)
             ? { ...input, saveTo }
             : input,
@@ -1223,19 +1236,22 @@ export function AccountDialog({
                         </AccountField>
                         {details.hujiOtp ? (
                           <>
-                            <p className="text-xs text-muted-foreground">{gt`Use your numeric HUJI ID and the interval in your authenticator. Only Scient stores this PIN and key.`}</p>
-                            {(["hujiPin", "hujiKey"] as const).map((field) => (
+                            <p className="text-xs text-muted-foreground">{gt`Keep your usual username above. Only Scient stores your HUJI ID, PIN and setup key.`}</p>
+                            {HUJI_SIGN_IN_FIELDS.map((field) => (
                               <AccountField
                                 key={field}
                                 label={
-                                  field === "hujiPin"
-                                    ? gt`HUJI PIN`
-                                    : gt`HUJI authenticator setup key`
+                                  field === "hujiId"
+                                    ? gt`HUJI ID`
+                                    : field === "hujiPin"
+                                      ? gt`HUJI PIN`
+                                      : gt`HUJI authenticator setup key`
                                 }
                               >
                                 <Input
                                   type="password"
                                   autoComplete="new-password"
+                                  inputMode={field === "hujiId" ? "numeric" : undefined}
                                   placeholder={
                                     account.secrets[field] ? gt`Saved. Type to replace` : undefined
                                   }
@@ -1248,7 +1264,7 @@ export function AccountDialog({
                             ))}
                           </>
                         ) : account.details.kind === "website" && account.details.hujiOtp ? (
-                          <p className="text-xs text-muted-foreground">{gt`Saving removes the HUJI PIN and authenticator key.`}</p>
+                          <p className="text-xs text-muted-foreground">{gt`Saving removes the HUJI ID, PIN and setup key.`}</p>
                         ) : null}
                       </>
                     ) : null}
@@ -1380,6 +1396,28 @@ export function AccountDialog({
                     (account.secrets.password?.history ||
                       account.secrets.password?.removedVersions) ? (
                       <>
+                        {restorePlan?.incomplete ? (
+                          <p className="text-xs text-muted-foreground">{gt`Review sharing in the university login before restoring a password.`}</p>
+                        ) : restorePlan?.copies.length ? (
+                          <p className="text-xs text-muted-foreground wrap-anywhere">
+                            <T>
+                              Restoring a password also updates{" "}
+                              <Var>
+                                {restorePlan.copies
+                                  .map((row) => {
+                                    const id =
+                                      row.details.kind === "website"
+                                        ? (row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
+                                        : undefined;
+                                    const profile = profiles.find((p) => p.id === id)?.name;
+                                    return profile ? `${row.name} (${profile})` : row.name;
+                                  })
+                                  .join(", ")}
+                              </Var>
+                              .
+                            </T>
+                          </p>
+                        ) : null}
                         {(account.secrets.password?.history ?? []).map((earlier) => (
                           <div
                             key={earlier.version}
@@ -1404,10 +1442,17 @@ export function AccountDialog({
                               <Button
                                 size="xs"
                                 variant="ghost-muted"
-                                disabled={busy}
+                                disabled={busy || restorePlan?.incomplete}
                                 onClick={() =>
                                   void putBack({
                                     accountId: account.accountId,
+                                    ...(restorePlan?.copies.length
+                                      ? {
+                                          sharedWith: restorePlan.copies.map(
+                                            (row) => row.accountId,
+                                          ),
+                                        }
+                                      : {}),
                                     version: earlier.version,
                                   })
                                 }

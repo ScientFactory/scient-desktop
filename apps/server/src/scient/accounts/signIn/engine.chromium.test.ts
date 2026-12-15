@@ -767,7 +767,7 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
     const origin = "https://idp.cc.huji.ac.il";
     const fixture = `<form method="post"><input id="hujicc-username"><input type="password" id="hujicc-password-input"><button>Sign in</button></form>
   <form method="post"><input id="hujicc-otp-username"><input type="password" id="hujicc-otp-password"><button>Sign in</button></form>
-  <script>document.addEventListener("submit",e=>{e.preventDefault();document.title=document.getElementById("hujicc-otp-password").value;document.body.innerHTML="<button>Sign out</button>"})</script>`;
+  <script>document.addEventListener("submit",e=>{e.preventDefault();document.title=document.getElementById("hujicc-otp-username").value==="123456789"&&!document.getElementById("hujicc-username").value?document.getElementById("hujicc-otp-password").value:"wrong login";document.body.innerHTML="<button>Sign out</button>"})</script>`;
     yield* Effect.promise(async () => {
       await page.route("**/*", (route) =>
         route.fulfill({ contentType: "text/html", body: fixture }),
@@ -811,12 +811,16 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
         details: {
           kind: "website",
           sites: ["huji.ac.il", origin],
-          username: "123456789",
+          username: "reader@example.org",
           hujiOtp: 60,
           institution: { name: "Example", domain: "huji.ac.il", entityId: origin + "/entity" },
         },
       },
-      { hujiPin: Redacted.make("test-prefix"), hujiKey: Redacted.make(key.toString()) },
+      {
+        hujiId: Redacted.make("123456789"),
+        hujiPin: Redacted.make("test-prefix"),
+        hujiKey: Redacted.make(key.toString()),
+      },
       "tab-fixture",
       { userRun: true, personTab: true },
     ).pipe(

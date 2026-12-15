@@ -253,7 +253,7 @@ entry two logins could be, and within one import a second address for the same l
 another row. "Don't ask for this site" is kept in Accounts
 (`accounts.neverAsk`), each browser sending its old local list once.
 
-A refused password tries one copy of the same login, under the same attempt lock, that the
+For an independent website login, a refused password tries one copy of the same login, under the same attempt lock, that the
 caller may type without asking and whose password differs (`AccountsService.takeFallback`: one
 fallback per login a day, kept in Accounts state, shared with university and staying). A refusal
 is kept on the password itself (`secrets.password.refusedAt`), bound to the value typed
@@ -2225,10 +2225,15 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A directory membership can select whole website logins for password writes (`passwordPeers`).
   All their profiles must match the selection. A change pauses sharing and warns either side.
   `passwordCopies` checks the pinned email or username, profile, origin and local storage on
-  each write. It leaves login groups, browser sessions, fallback and permissions alone.
+  each write. It leaves login groups, browser sessions and permissions alone.
+  A university or a selected website keeps the chosen password on refusal or late proof of
+  another version. It never retries another copy on that refusal. An explicit history restore
+  rechecks the saved selection under the write lock against the other accounts shown by
+  the editor (`sharedWith`). Incomplete groups and stale selections block the restore.
   A new link requires entering the password. Imports do not propagate.
-  On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiPin` and
-  `hujiKey` stay in Scient. Only the HUJI numeric ID and OTP form receives the combined code.
+  On a HUJI membership `hujiOtp` chooses the enrolled interval. Dedicated `hujiId`, `hujiPin` and
+  `hujiKey` stay in Scient. Only the HUJI ID and OTP form receives the numeric ID and combined code.
+  The login username continues to identify the password and its shared copies.
   Clearing the method requires `removeHujiOtp`. Clearing sharing requires an explicit empty list.
   This path skips password capture and proof, even after a handoff.
   An unchanged value does nothing. An uncertain match, a new origin or a secondary store

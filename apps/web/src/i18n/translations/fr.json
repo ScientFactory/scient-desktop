@@ -21250,14 +21250,16 @@
   "fc71d1563b7bd211": "Mode de connexion à l’université",
   "4f883685dd8d7593": "PIN HUJI + code toutes les 30 secondes",
   "b3c4964264e6d80f": "PIN HUJI + code toutes les 60 secondes",
-  "40d06d563314e248": "Utilisez votre identifiant HUJI numérique et l’intervalle de votre application. Seul Scient conserve ce PIN et cette clé.",
+  "11a0c3ae508aaaa3": "Conservez votre nom d’utilisateur habituel ci-dessus. Seul Scient enregistre votre identifiant HUJI, votre PIN et votre clé de configuration.",
+  "888730bad72ed2b0": "Identifiant HUJI",
   "5e7cdf8c5aade27b": "PIN HUJI",
   "3eff4f183b5b25d3": "Clé de configuration de l’application d’authentification HUJI",
   "75f0c7a3590df961": "Enregistré. Saisissez une valeur pour remplacer",
-  "4b63e19b9cca49a3": "L’enregistrement supprimera le PIN HUJI et la clé d’authentification.",
+  "c0cf4cab7c9e1e61": "L’enregistrement supprime l’identifiant HUJI, le PIN et la clé de configuration.",
   "71a294af67951912": "Le mot de passe habituel et la clé 2FA ci-dessous restent distincts des codes HUJI.",
   "4da2c5496ce2c269": "Autre profil",
   "0d005bb7ed1b700d": "Saisissez le mot de passe à partager entre les profils indiqués. Les sessions restent séparées.",
+  "312ef1a841c9e94a": "Vérifiez le partage du compte universitaire avant de restaurer un mot de passe.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Supprimer",
   "99cd5a3b949b87ee": "Note (facultative, non secrète)",
@@ -21279,6 +21281,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "4456e98b290c46e0": [
+    "La restauration du mot de passe met également à jour ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "b4865efd40d28d65": ["Previous password ·", " ", { "i": 1, "v": "v" }],
   "aae00280842c495e": "Mot de passe supprimé",

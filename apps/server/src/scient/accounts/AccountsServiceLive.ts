@@ -219,6 +219,8 @@ import {
   universityChoices,
   samePeer,
   hujiAccount,
+  HUJI_SIGN_IN_FIELDS,
+  universityPassword,
   loginKeysOf,
   loginSiteKey,
   loginUserKey,
@@ -2676,18 +2678,26 @@ export const layer = Layer.effect(
       }
       const period = details.kind === "website" ? details.hujiOtp : undefined;
       if (period !== undefined) {
+        const id = input.secrets.hujiId;
+        // Older drafts used a numeric username. Keep them usable until the ID is saved separately.
+        const legacyId =
+          oldWebsite?.hujiOtp &&
+          details.kind === "website" &&
+          details.username === oldWebsite.username &&
+          /^\d+$/.test(oldWebsite.username ?? "");
         if (
-          details.kind !== "website" ||
           !hujiAccount(details) ||
-          !/^\d+$/.test(details.username ?? "")
+          (id
+            ? id.type !== "scient" || !/^\d+$/.test(id.value)
+            : !existing?.values.hujiId && !legacyId)
         )
           return yield* fail("invalid-input", "Use your numeric HUJI ID for PIN and code sign-in.");
-        for (const key of ["hujiPin", "hujiKey"]) {
+        for (const key of HUJI_SIGN_IN_FIELDS) {
           const change = input.secrets[key];
           if (
             change
               ? change.type !== "scient" || !change.value.trim() || change.saveTo !== undefined
-              : !existing?.values[key]
+              : !existing?.values[key] && !(key === "hujiId" && legacyId)
           )
             return yield* fail(
               "invalid-input",
@@ -2705,7 +2715,7 @@ export const layer = Layer.effect(
         });
       }
       const permitted = period
-        ? [...ACCOUNT_SECRET_FIELDS.website, "hujiPin", "hujiKey"]
+        ? [...ACCOUNT_SECRET_FIELDS.website, ...HUJI_SIGN_IN_FIELDS]
         : input.details.kind === "cli-login"
           ? input.details.variables
               .filter((variable) => variable.secret)
@@ -4877,7 +4887,8 @@ export const layer = Layer.effect(
       return provenAt === undefined ? password : { ...password, verifiedAt: provenAt };
     };
     /**
-     * A sign-in bound to one of a login's passwords (`ref`, typed as `identity`) only orders the
+     * For universities and their linked logins, results only annotate the chosen version.
+     * For independent website logins, a sign-in bound to a password orders the
      * history. Signed in: proven and held. Refused: marked; if held, the last proven or else newest
      * unrefused one is next; with all refused, the newest is held, refused. Under the write lock.
      */
@@ -4894,12 +4905,18 @@ export const layer = Layer.effect(
       const stamp = yield* now;
       const found = historyOf(accountId).some((entry) => entry.ref === ref);
       if (!found) return;
+      const keepChoice = universityPassword(
+        state.accounts.map((r) => r.summary),
+        accountId,
+      );
       if (outcome === "signed-in") {
         const versions = historyOf(accountId).map((entry) => {
           if (entry.ref !== ref) return entry;
           const { refused: _, ...kept } = entry;
           return { ...kept, provenAt: stamp, usedAt: stamp };
         });
+        if (keepChoice && row.values.password !== ref)
+          return yield* commit({ ...state, passwordHistory: withVersions(accountId, versions) });
         return yield* holdVersion(
           row,
           ref,
@@ -4913,7 +4930,7 @@ export const layer = Layer.effect(
       const versions = historyOf(accountId).map((entry) =>
         entry.ref === ref ? { ...entry, refused: true as const, usedAt: stamp } : entry,
       );
-      if (row.values["password"] !== ref)
+      if (keepChoice || row.values["password"] !== ref)
         return yield* commit({ ...state, passwordHistory: withVersions(accountId, versions) });
       const mine = versions.filter((entry) => entry.identity === identity);
       const next =
@@ -8957,7 +8974,11 @@ export const layer = Layer.effect(
         );
         return { value: Redacted.value(value) };
       }),
-      usePassword: Effect.fn("AccountsService.usePassword")(function* (accountId, version) {
+      usePassword: Effect.fn("AccountsService.usePassword")(function* (
+        accountId,
+        version,
+        sharedWith = [],
+      ) {
         const later: SaveLater = {};
         yield* locked(
           Effect.gen(function* () {
@@ -8965,16 +8986,32 @@ export const layer = Layer.effect(
             if (!row) return yield* missing();
             const chosen = offeredVersions(row).find((entry) => versionIdOf(entry.ref) === version);
             if (!chosen) return yield* fail("not-found", "That password is no longer kept.");
+            // Restore from either side using only the saved and still-approved group.
+            // An older editor or a changed selection cannot silently expand a restore.
+            const rows = state.accounts.map((r) => r.summary);
+            const plan = universityPassword(rows, accountId)
+              ? passwordWritePlan(rows, accountId)
+              : undefined;
+            if (
+              plan?.incomplete ||
+              (plan?.copies.length ?? 0) !== sharedWith.length ||
+              plan?.copies.some((copy) => !sharedWith.includes(copy.accountId))
+            )
+              return yield* fail(
+                "conflict",
+                "Review password sharing in the university login before restoring.",
+              );
             // The person's own save of that very version (its ref, no new value: the history
             // only reorders): held in Scient (a link to the Keychain or 1Password is left), its
             // copies there written with it.
             const value = yield* readValue(chosen.ref);
+            const secrets = { password: { type: "scient" as const, value: Redacted.value(value) } };
             yield* save(
               {
                 accountId,
                 name: row.summary.name,
                 details: row.summary.details,
-                secrets: { password: { type: "scient", value: Redacted.value(value) } },
+                secrets,
               },
               undefined,
               undefined,
@@ -9014,6 +9051,10 @@ export const layer = Layer.effect(
               decision: "allowed",
               detail: "Earlier password put back",
             });
+            if (plan?.copies.length) {
+              const warnings = yield* updateCopies(accountId, secrets);
+              if (warnings.length) return yield* fail("conflict", warnings.join(" "));
+            }
           }),
         );
         // Copies to the Keychain and 1Password are written once the permit is free.

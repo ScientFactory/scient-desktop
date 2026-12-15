@@ -556,12 +556,18 @@ the university’s sign-in site are eligible. If the login changes or gains a pr
 with it pauses. Stop sharing with the changed login and select it again to approve the new list.
 Uncheck a login and save to stop sharing.
 
+If a university or one of its linked logins rejects the password, Scient pauses automatic
+use there and keeps your chosen password. To restore an earlier version, open **Edit**,
+check the list of affected logins and choose **Use this one**. If sharing needs review,
+resolve it in the university entry first.
+
 For Hebrew University of Jerusalem, if you enrolled in its authenticator service, edit the
-university entry after your first sign-in. Use your numeric HUJI ID. Choose **University sign-in method**, then the
-**HUJI PIN + code** interval that matches your authenticator. Enter the fixed PIN and the
+university entry after your first sign-in. Keep your usual email or username in **Username**.
+Choose **University sign-in method**, then the
+**HUJI PIN + code** interval that matches your authenticator. Enter your numeric **HUJI ID**, fixed PIN and
 authenticator setup key in their private fields. Keep the regular password separate. Scient
 combines the PIN with a fresh code only on the HUJI ID and code form. Email sign-in stays manual in this mode. Switching back to
-**Password** and saving removes the dedicated PIN and key.
+**Password** and saving removes the dedicated ID, PIN and key.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.
 A confirmed sign-in lets waiting papers continue. Your university may provide access to only some

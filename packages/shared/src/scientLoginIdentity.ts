@@ -146,6 +146,19 @@ export function loginCopies<Row extends LoginRow>(
 type Website = Extract<AccountDetails, { kind: "website" }>;
 type Peer = NonNullable<Website["passwordPeers"]>[number];
 
+export const HUJI_SIGN_IN_FIELDS = ["hujiId", "hujiPin", "hujiKey"] as const;
+
+/** While a university link is paused it still protects the chosen password.
+ * Only passwordWritePlan can authorize writing any other row. */
+export function universityPassword(rows: readonly AccountSummary[], id: string) {
+  return rows.some(
+    ({ accountId, details }) =>
+      details.kind === "website" &&
+      ((accountId === id && (details.institution || details.proxyUrl)) ||
+        details.passwordPeers?.some((peer) => peer.accountId === id)),
+  );
+}
+
 export function hujiAccount(details: AccountDetails): boolean {
   return (
     details.kind === "website" &&

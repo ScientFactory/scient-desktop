@@ -20712,14 +20712,16 @@
   "fc71d1563b7bd211": "Inloggningsmetod för universitetet",
   "4f883685dd8d7593": "PIN-kod för HUJI + ny kod var 30:e sekund",
   "b3c4964264e6d80f": "PIN-kod för HUJI + ny kod var 60:e sekund",
-  "40d06d563314e248": "Använd ditt numeriska HUJI-id och intervallet i autentiseringsappen. Bara Scient lagrar PIN-koden och nyckeln.",
+  "11a0c3ae508aaaa3": "Behåll ditt vanliga användarnamn ovan. Bara Scient sparar ditt HUJI-id, din PIN-kod och din konfigurationsnyckel.",
+  "888730bad72ed2b0": "HUJI-id",
   "5e7cdf8c5aade27b": "PIN-kod för HUJI",
   "3eff4f183b5b25d3": "Konfigurationsnyckel för HUJI:s autentiseringsapp",
   "75f0c7a3590df961": "Sparat. Skriv för att ersätta",
-  "4b63e19b9cca49a3": "När du sparar tas PIN-koden för HUJI och nyckeln till autentiseringsappen bort.",
+  "c0cf4cab7c9e1e61": "När du sparar tas ditt HUJI-id, din PIN-kod och din konfigurationsnyckel bort.",
   "71a294af67951912": "Det vanliga lösenordet och 2FA-nyckeln nedan hålls åtskilda från HUJI-koderna.",
   "4da2c5496ce2c269": "Annan profil",
   "0d005bb7ed1b700d": "Ange lösenordet nedan för att dela det mellan profilerna i listan. Sessionerna förblir separata.",
+  "312ef1a841c9e94a": "Granska delningen för universitetskontot innan du återställer ett lösenord.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Ta bort",
   "99cd5a3b949b87ee": "Anteckning (valfri, inte hemlig)",
@@ -20741,6 +20743,14 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "4456e98b290c46e0": [
+    "När du återställer lösenordet uppdateras även ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "b4865efd40d28d65": ["Previous password ·", " ", { "i": 1, "v": "v" }],
   "aae00280842c495e": "Lösenordet har tagits bort",

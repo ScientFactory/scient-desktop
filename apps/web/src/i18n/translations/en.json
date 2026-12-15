@@ -24264,14 +24264,16 @@
   "fc71d1563b7bd211": "University sign-in method",
   "4f883685dd8d7593": "HUJI PIN + code every 30 seconds",
   "b3c4964264e6d80f": "HUJI PIN + code every 60 seconds",
-  "40d06d563314e248": "Use your numeric HUJI ID and the interval in your authenticator. Only Scient stores this PIN and key.",
+  "11a0c3ae508aaaa3": "Keep your usual username above. Only Scient stores your HUJI ID, PIN and setup key.",
+  "888730bad72ed2b0": "HUJI ID",
   "5e7cdf8c5aade27b": "HUJI PIN",
   "3eff4f183b5b25d3": "HUJI authenticator setup key",
   "75f0c7a3590df961": "Saved. Type to replace",
-  "4b63e19b9cca49a3": "Saving removes the HUJI PIN and authenticator key.",
+  "c0cf4cab7c9e1e61": "Saving removes the HUJI ID, PIN and setup key.",
   "71a294af67951912": "Your regular password and 2FA key below stay separate from HUJI codes.",
   "4da2c5496ce2c269": "Other profile",
   "0d005bb7ed1b700d": "Enter the password below to share it across the listed profiles. Sessions stay separate.",
+  "312ef1a841c9e94a": "Review sharing in the university login before restoring a password.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Remove",
   "99cd5a3b949b87ee": "Note (optional, not secret)",
@@ -24300,6 +24302,15 @@
       "i": 2,
       "v": "v"
     }
+  ],
+  "4456e98b290c46e0": [
+    "Restoring a password also updates",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
   ],
   "b4865efd40d28d65": [
     "Previous password ·",

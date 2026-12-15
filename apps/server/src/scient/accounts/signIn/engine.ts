@@ -275,14 +275,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const details = account.details;
   const university = universityDetails(details);
   const period = details.hujiOtp;
-  const signInDetectionScript = detectionScriptFor(
-    period && /^\d+$/.test(details.username ?? "") ? "id" : undefined,
-  );
+  const signInDetectionScript = detectionScriptFor(period ? "id" : undefined);
   let hujiSecrets = secrets;
+  // Don't use an email on the ID form, or substitute a username for an unavailable saved ID.
+  const hujiId = () =>
+    hujiSecrets.hujiId
+      ? Redacted.value(hujiSecrets.hujiId)
+      : account.secrets.hujiId
+        ? undefined
+        : details.username;
   const canCombine = (page: SignInDetection) =>
     period !== undefined &&
     hujiAccount(details) &&
-    /^\d+$/.test(details.username ?? "") &&
+    /^\d+$/.test(hujiId() ?? "") &&
     page.hujiForm === true &&
     page.origin === "https://idp.cc.huji.ac.il" &&
     page.url?.startsWith("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/") === true &&
@@ -486,11 +491,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     else if (codeStep === "none" && page.otp !== null && !keyFits) codeStep = "ambiguous";
     observe(page);
     if (university && signInReturn(page.url ?? page.origin)) return { type: "signed-in" } as const;
+    const username = period ? hujiId() : details.username;
     const decision = decideSignIn(page, details.sites, {
-      username: details.username !== undefined,
+      username: username !== undefined,
       password: period ? canCombine(page) : password !== undefined,
       otp: keyFits,
-      ...(details.username === undefined ? {} : { accountName: details.username }),
+      ...(username === undefined ? {} : { accountName: username }),
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
     });
     // Hands off: nothing goes in or out, the username included, until the person acts here.
@@ -1409,7 +1415,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         if (halted !== undefined)
           return { outcome: "needs-user" as const, message: halted, tabId: target };
         const fillTime = period ? yield* Clock.currentTimeMillis : timestamp;
-        if (period && field.field === "password" && !canCombine(page))
+        if (period && !canCombine(page))
           return {
             outcome: "needs-user" as const,
             message: "Finish signing in on the HUJI page.",
@@ -1418,7 +1424,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         const text = yield* Effect.try({
           try: () =>
             field.field === "username"
-              ? details.username!
+              ? period
+                ? hujiId()!
+                : details.username!
               : field.field === "password"
                 ? period
                   ? Redacted.value(hujiSecrets.hujiPin!) +
@@ -1447,7 +1455,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             selector: field.selector,
             text,
             clear: true,
-            ...(field.field === "username" ? {} : { secret: true }),
+            ...(field.field === "username" && !period ? {} : { secret: true }),
             ...(field.field === "otp"
               ? {
                   ...inspected(page),

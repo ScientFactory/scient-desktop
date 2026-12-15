@@ -170,7 +170,12 @@ it.effect(
                   name: "Example",
                 },
               },
-              secrets: { password: privateFields, hujiPin: privateFields, hujiKey: privateFields },
+              secrets: {
+                password: privateFields,
+                hujiId: privateFields,
+                hujiPin: privateFields,
+                hujiKey: privateFields,
+              },
             },
           ],
           values: { password: "synthetic-password" },

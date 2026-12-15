@@ -887,6 +887,7 @@ export interface AccountsServiceShape {
   readonly usePassword: (
     accountId: AccountId,
     version: string,
+    sharedWith?: readonly AccountId[],
   ) => Effect.Effect<void, AccountsError>;
   /**
    * The person removes an earlier password from the login's history (`version`): the only way

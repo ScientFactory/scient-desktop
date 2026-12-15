@@ -254,7 +254,7 @@ it("keeps a university password finding in the editor beside the password", asyn
 it("enables HUJI only on supporting servers and shares just the chosen website password", async () => {
   const details = {
     kind: "website" as const,
-    username: "123456789",
+    username: "reader@example.org",
     sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
     institution: {
       name: "Example",
@@ -301,6 +301,11 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await save.click();
   await expect
     .element(page.getByRole("alert"))
+    .toHaveTextContent("Use your numeric HUJI ID for PIN and code sign-in.");
+  await page.getByLabelText("HUJI ID", { exact: true }).fill("123456789");
+  await save.click();
+  await expect
+    .element(page.getByRole("alert"))
     .toHaveTextContent("Enter your HUJI PIN and authenticator key.");
   await page.getByLabelText("HUJI PIN", { exact: true }).fill("synthetic-pin");
   await page.getByLabelText("HUJI authenticator setup key").fill("synthetic-key");
@@ -308,13 +313,41 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   await save.click();
   expect(browser.saved.at(-1)).toMatchObject({
     details: {
+      username: details.username,
       hujiOtp: 60,
       passwordPeers: [{ accountId: other.accountId }, { accountId: copy.accountId }],
     },
     secrets: {
       password: { value: "synthetic-password" },
+      hujiId: { type: "scient", value: "123456789" },
       hujiPin: { value: "synthetic-pin" },
       hujiKey: { value: "synthetic-key" },
     },
+  });
+  const saved = browser.saved.at(-1) as { details: AccountSummary["details"] };
+  const linked: AccountSummary = {
+    ...account,
+    details: saved.details,
+    secrets: {
+      ...account.secrets,
+      password: { source: { type: "scient" }, history: [{ version: "earlier" }] },
+    },
+  };
+  await screen.rerender(
+    <AccountDialog
+      key="history"
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ ...emptySnapshot, accountsProtocol: 8, accounts: [linked, other, copy] }}
+      account={linked}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  await expect.element(page.getByText(/Restoring a password also updates/)).toBeVisible();
+  await page.getByRole("button", { name: "Use this one", exact: true }).click();
+  expect(browser.saved.at(-1)).toEqual({
+    accountId: account.accountId,
+    version: "earlier",
+    sharedWith: [other.accountId, copy.accountId],
   });
 });

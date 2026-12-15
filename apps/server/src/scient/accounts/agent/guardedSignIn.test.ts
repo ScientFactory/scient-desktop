@@ -944,6 +944,53 @@ it.effect("a connector signs in again once its session outlived the short pause"
   }),
 );
 
+it.effect(
+  "a website sharing a university password never retries a different profile on rejection",
+  () =>
+    Effect.gen(function* () {
+      const lab = row("lab");
+      const other = row("home", {
+        details: {
+          kind: "website",
+          sites: ["example.com"],
+          username: "Fixture-User",
+          profileId: "home",
+        },
+      });
+      const membership = row("uni", {
+        details: {
+          kind: "website",
+          sites: ["example.com", "https://example.com"],
+          username: "Fixture-User",
+          institution: {
+            domain: "example.com",
+            name: "Example",
+            entityId: "https://example.com/idp",
+          },
+          passwordPeers: [
+            {
+              accountId: lab.accountId,
+              origin: "https://example.com",
+              username: "fixture-user",
+              tenant: "/",
+              profileId: "default",
+            },
+          ],
+        },
+      });
+      // The extra profile pauses sharing. Its stale password must not be tried as a fallback.
+      const { run, resolved } = world([lab, other, membership], undefined, new Set(), {
+        [lab.accountId]: "synthetic-current",
+        [other.accountId]: "synthetic-older",
+      });
+      expect(yield* run(lab, check)).toMatchObject({
+        outcome: "password-rejected",
+        accountId: lab.accountId,
+      });
+      expect(resolved).not.toContain(other.accountId);
+    }),
+);
+
 it.effect("a refused password falls back once to a copy whose password differs, once a day", () =>
   Effect.gen(function* () {
     const copy = (id: string, profileId: string) =>
@@ -2287,7 +2334,10 @@ it.effect("a refused HUJI code records a code rejection without another password
     const base = university("codes", origin + "/entity");
     if (base.details.kind !== "website") throw new Error("fixture");
     const rows = [
-      { ...base, details: { ...base.details, username: "123456789", hujiOtp: 60 as const } },
+      {
+        ...base,
+        details: { ...base.details, username: "reader@example.org", hujiOtp: 60 as const },
+      },
       row("copy"),
     ];
     const attempt = world(rows, undefined, new Set(), undefined, "default", () => ({
@@ -2304,6 +2354,7 @@ it.effect("a refused HUJI code records a code rejection without another password
           expect(id).toBe(base.accountId);
           reads.push([...fields]);
           return {
+            hujiId: Redacted.make("123456789"),
             hujiPin: Redacted.make("synthetic-pin"),
             hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
           };
@@ -2311,7 +2362,7 @@ it.effect("a refused HUJI code records a code rejection without another password
     });
     yield* attempt.run(rows[0]!, paper("user"), service);
     expect(rows[0]?.signIn?.state).toBe("code-rejected");
-    expect(reads).toEqual([["hujiPin", "hujiKey"]]);
+    expect(reads).toEqual([["hujiId", "hujiPin", "hujiKey"]]);
     expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
   }),
 );

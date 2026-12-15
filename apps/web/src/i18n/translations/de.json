@@ -21595,14 +21595,16 @@
   "fc71d1563b7bd211": "Anmeldemethode der Hochschule",
   "4f883685dd8d7593": "HUJI-PIN + Code alle 30 Sekunden",
   "b3c4964264e6d80f": "HUJI-PIN + Code alle 60 Sekunden",
-  "40d06d563314e248": "Verwende deine numerische HUJI-ID und das Intervall deiner Authenticator-App. Nur Scient speichert diese PIN und diesen Schlüssel.",
+  "11a0c3ae508aaaa3": "Lass deinen üblichen Benutzernamen oben stehen. Nur Scient speichert deine HUJI-ID, PIN und den Einrichtungsschlüssel.",
+  "888730bad72ed2b0": "HUJI-ID",
   "5e7cdf8c5aade27b": "HUJI-PIN",
   "3eff4f183b5b25d3": "Einrichtungsschlüssel für den HUJI-Authenticator",
   "75f0c7a3590df961": "Gespeichert. Zum Ersetzen tippen",
-  "4b63e19b9cca49a3": "Beim Speichern werden die HUJI-PIN und der Authenticator-Schlüssel entfernt.",
+  "c0cf4cab7c9e1e61": "Beim Speichern werden HUJI-ID, PIN und Einrichtungsschlüssel entfernt.",
   "71a294af67951912": "Dein normales Passwort und der 2FA-Schlüssel unten bleiben von HUJI-Codes getrennt.",
   "4da2c5496ce2c269": "Anderes Profil",
   "0d005bb7ed1b700d": "Gib unten das Passwort für die aufgeführten Profile ein. Die Sitzungen bleiben getrennt.",
+  "312ef1a841c9e94a": "Prüfe die Freigabe in der Universitätsanmeldung, bevor du ein Passwort wiederherstellst.",
   "422b8945ce0dd195": "Use this one",
   "795f6b613f378165": "Entfernen",
   "99cd5a3b949b87ee": "Notiz (optional, nicht geheim)",
@@ -21625,6 +21627,14 @@
       "v": "v"
     },
     " verwenden"
+  ],
+  "4456e98b290c46e0": [
+    "Beim Wiederherstellen des Passworts wird auch ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktualisiert."
   ],
   "b4865efd40d28d65": ["Previous password ·", " ", { "i": 1, "v": "v" }],
   "aae00280842c495e": "Passwort entfernt",
