@@ -2042,6 +2042,11 @@ const make = Effect.gen(function* () {
         }
         return { ...worktree, baseRef: baseRef ?? plainProjectBaseRef ?? "HEAD" };
       }
+      // SCIENT-FORK:START — a repository with nothing to branch from runs at the root, as
+      // `launch` runs it, so a scheduled task saved there stores a root strategy.
+      if (!hasSelectedRepositories && (yield* cannotHoldWorktree(input.projectId, baseRef)))
+        return { type: "root" };
+      // SCIENT-FORK:END
       if (baseRef !== undefined) return { ...worktree, baseRef };
       if (input.commandId !== undefined) {
         const receipt = yield* receipts

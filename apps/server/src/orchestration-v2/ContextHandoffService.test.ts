@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+import { ContextHandoffPolicyOverride } from "./ScientContextHandoffPolicy.ts"; // SCIENT-FORK
 
 const layerTest = ContextHandoffService.layer.pipe(
   Layer.provide(IdAllocator.layer),
@@ -131,7 +132,14 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
   );
 });
 
-it.layer(layerTest)("ContextHandoffService token cap", (it) => {
+// SCIENT-FORK:START — Scient defers merge-back history bodies; assert the byte path T3 selects
+// (the deferred read is covered in scient-fork/ContextHistorySource.test.ts).
+const layerBytePolicy = layerTest.pipe(
+  Layer.provide(Layer.succeed(ContextHandoffPolicyOverride, "byte")),
+);
+// SCIENT-FORK:END
+
+it.layer(layerBytePolicy)("ContextHandoffService token cap", (it) => {
   it.effect("keeps a long answer and its Reply link within the token cap", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;

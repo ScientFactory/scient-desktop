@@ -376,14 +376,24 @@ export class ContextHistoryReadError extends Schema.TaggedError<ContextHistoryRe
 ) {}
 
 /** Body materialization has a separate limit from the receiving context. SQL
- * discards fields the historical formatter never uses before measuring that limit. */
+ * discards fields the historical formatter never uses before measuring that limit;
+ * a user message keeps only its Reply records, which name where the cited answer is read. */
 const contextItemSql = (
   sql: SqlClient.SqlClient,
   payload: import("effect/sql/Statement").Fragment,
 ) => sql`
   CASE json_extract(${payload}, '$.type')
     WHEN 'file_change' THEN json_remove(${payload}, '$.diffStr', '$.oldStr', '$.newStr')
-    WHEN 'user_message' THEN json_remove(${payload}, '$.context')
+    WHEN 'user_message' THEN CASE
+      WHEN EXISTS (
+        SELECT 1 FROM json_each(${payload}, '$.context.records')
+        WHERE json_extract(value, '$.kind') = 'response'
+      )
+      THEN json_set(${payload}, '$.context.records', json((
+        SELECT json_group_array(json(value)) FROM json_each(${payload}, '$.context.records')
+        WHERE json_extract(value, '$.kind') = 'response'
+      )))
+      ELSE json_remove(${payload}, '$.context') END
     WHEN 'assistant_message' THEN json_remove(${payload}, '$.context')
     ELSE ${payload} END
 `;

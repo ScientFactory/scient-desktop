@@ -1,6 +1,8 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ComposerContextId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -641,6 +643,48 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
       }>`SELECT COUNT(*) AS count FROM scient_handoff_frozen_items
         WHERE body_id = 'before:rebuild:changed-after-capture'`;
       assert.equal(bodies[0]!.count, 1);
+    }),
+  );
+
+  it.effect("names where the agent reads a cited reply in deferred history", () =>
+    Effect.gen(function* () {
+      const answer = item(200, "Detailed plan.");
+      const asked = item(201, "[Plan](t3-context://v1/response/plan) Use that.");
+      assert.ok(answer.type === "assistant_message" && asked.type === "user_message");
+      const record = {
+        version: 1,
+        kind: "response",
+        contextId: ComposerContextId.make("plan"),
+        label: "Plan",
+        itemId: answer.id,
+        citation: {
+          version: 1,
+          environmentId: EnvironmentId.make("local"),
+          threadId,
+          messageId: MessageId.make("message:200"),
+          text: "Detailed plan.",
+          start: 0,
+          end: 14,
+          prefix: "",
+          suffix: "",
+        },
+      } as const;
+      const reply = { ...asked, context: { version: 1, records: [record] } as const };
+      const { store, handoff } = yield* fixture([answer, reply]);
+      assert.deepEqual(handoff.history?.messages, []);
+      const read = yield* store.resolveContextHistory({
+        handoffs: [handoff],
+        coverage: "Reply sources",
+        budget: 8_000,
+        alreadyDeliveredItemIds: new Set(),
+      });
+      assert.deepEqual(
+        read.messages.map((message) => message.text),
+        [
+          answer.text,
+          `${reply.text}\n[Reply plan: scient_thread_inspect({"threadId":"${threadId}","environmentId":"local","itemId":"${answer.id}"})]`,
+        ],
+      );
     }),
   );
 });

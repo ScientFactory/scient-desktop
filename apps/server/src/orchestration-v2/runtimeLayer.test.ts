@@ -6602,6 +6602,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             NodeCrypto.layer,
             Layer.mock(PullRequestService.PullRequestService)({
               detail: () => Effect.succeed(detail),
+              // An incomplete remark read restarts from a fresh host view.
+              invalidate: () => Effect.void,
               activity: () =>
                 Effect.succeed({
                   comments:

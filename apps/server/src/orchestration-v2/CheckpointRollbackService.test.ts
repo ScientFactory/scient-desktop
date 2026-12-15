@@ -119,6 +119,8 @@ it.effect.each(["waiting"])(
                 threads: [],
                 archivedThreads: [],
               }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: resolveRuntimePolicy }),
@@ -333,8 +335,8 @@ it.effect.each([
                   : [],
                 archivedThreads: [],
               } as never),
-            getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] } as never),
-            getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             checkCompatible: (input) =>
@@ -574,6 +576,8 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
                   threads: [],
                   archivedThreads: [],
                 }),
+              getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+              getLiveSessionCwds: () => Effect.succeed(new Map()),
             }),
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
               open: () =>

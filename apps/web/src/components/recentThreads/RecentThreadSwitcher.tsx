@@ -155,7 +155,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    takeEvent(event);
+    // SCIENT-FORK:START — Scient's resolveShortcutCommand skips a key already handled
+    // (default-prevented), so the held switcher reads its command before taking the key.
     const command = resolveShortcutCommand(event, registry.get(primaryServerKeybindingsAtom), {
       matchCommand: (candidate) =>
         candidate === "thread.recent.next" || candidate === "thread.recent.previous",
@@ -164,6 +165,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
         editableFocus: isEditableFocused(event.target),
       }),
     });
+    takeEvent(event);
+    // SCIENT-FORK:END
     const switcherEvent = switcherKeyEvent(event, command);
     if (switcherEvent !== null) dispatch(switcherEvent);
     return true;

@@ -35,6 +35,9 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
 } from "./threadDetailsPanelStyles";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
+// SCIENT-FORK:START
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 const WATCH_PREVIEW_LIMIT = 3;
 
@@ -110,7 +113,9 @@ function WatchedPullRequest({
             </span>
             {pr.baseBranch && pr.headBranch ? (
               <span>
-                {pr.baseBranch} ← {pr.headBranch}
+                {/* SCIENT-FORK:START */}
+                {arrowSequence([pr.baseBranch, pr.headBranch], "←")}
+                {/* SCIENT-FORK:END */}
               </span>
             ) : null}
             {pr.author ? <span className="text-muted-foreground">@{pr.author}</span> : null}

@@ -274,7 +274,7 @@ const withHarness = <A, E>(
             transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
           },
         },
-  });
+  }).pipe(Layer.orDie); // SCIENT-FORK: Scient's harness serves these same settings.
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-sign-in" },
     ProviderAdapterRegistry.layerFromAdapters([
@@ -289,6 +289,8 @@ const withHarness = <A, E>(
       databaseLayer: layerDb,
       runEffectWorker: false,
       settings: { providerInstances: { [claude]: { driver, enabled: true } } },
+      // SCIENT-FORK: Scient's harness exports its settings, so it must serve the test's own.
+      layerServerSettings: layerSettings,
     },
   );
   const layerOAuth = Layer.succeed(
@@ -566,7 +568,7 @@ const withToolsHarness = <A, E, R = never>(
         },
       },
     },
-  });
+  }).pipe(Layer.orDie); // SCIENT-FORK: Scient's harness serves these same settings.
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-sign-in-tools" },
     ProviderAdapterRegistry.layerFromAdapters([makeSessionAdapter({})]),
@@ -574,6 +576,8 @@ const withToolsHarness = <A, E, R = never>(
       databaseLayer: layerDb,
       runEffectWorker: false,
       settings: { providerInstances: { [claude]: { driver, enabled: true } } },
+      // SCIENT-FORK: Scient's harness exports its settings, so it must serve the test's own.
+      layerServerSettings: layerSettings,
     },
   );
   const layerOAuth = Layer.succeed(

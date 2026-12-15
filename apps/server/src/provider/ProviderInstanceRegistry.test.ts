@@ -520,6 +520,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           'import * as fs from "node:fs";',
           'import * as readline from "node:readline";',
           'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(0); }',
+          // SCIENT-FORK:START — Scient's readiness check asks the CLI's own auth status first.
+          'if (process.argv[2] === "auth" && process.argv[3] === "status") { process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" }) + "\\n"); process.exit(0); }',
+          // SCIENT-FORK:END
           `const statePath = ${JSON.stringify(probeStatePath)};`,
           `const logPath = ${JSON.stringify(probeLogPath)};`,
           "const lines = readline.createInterface({ input: process.stdin });",
