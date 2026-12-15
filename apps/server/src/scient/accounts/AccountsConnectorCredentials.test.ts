@@ -15,7 +15,10 @@ const make = Effect.fn("AccountsConnectorCredentialsTest.make")(function* (
 ) {
   const opened = yield* makeAccountVault(storage.store, "/synthetic/connector", noKeychain);
   const refuse = () => Effect.fail(new AccountsError({ reason: "unavailable", message: closed! }));
-  const vault = closed === undefined ? opened : { ...opened, encrypt: refuse, decrypt: refuse };
+  const vault =
+    closed === undefined
+      ? opened
+      : { ...opened, protection: refuse(), encrypt: refuse, decrypt: refuse };
   const context = yield* Layer.build(
     EncryptedCredentials.layer.pipe(
       Layer.provide(Layer.succeed(AccountVault, vault)),
@@ -119,12 +122,10 @@ it.effect("refuses tampered or misplaced encrypted connector envelopes", () =>
     });
     const other = VaultSecretRef.make("connector-11111111-1111-4111-8111-111111111111");
     storage.blobs.set(other, storage.blobs.get(ref)!.slice());
-    expect((yield* store.readOwned(other, owner).pipe(Effect.flip)).reason).toBe(
-      "state-unavailable",
-    );
+    expect((yield* store.readOwned(other, owner).pipe(Effect.flip)).reason).toBe("invalid-input");
     const bytes = storage.blobs.get(ref)!;
     bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
-    expect((yield* store.readOwned(ref, owner).pipe(Effect.flip)).reason).toBe("state-unavailable");
+    expect((yield* store.readOwned(ref, owner).pipe(Effect.flip)).reason).toBe("invalid-input");
     expect(Option.isNone(yield* store.readOwned(VaultSecretRef.make("../outside"), owner))).toBe(
       true,
     );
@@ -136,7 +137,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const material = new TextEncoder().encode(syntheticValue());
-      const away = yield* make(memoryStore(), ACCOUNTS_AWAIT_PERSON);
+      const storage = memoryStore();
+      const store = yield* make(storage);
+      const ref = yield* store.put(owner, "oauth-connection", material, { label: "Synthetic" });
+      const away = yield* make(storage, ACCOUNTS_AWAIT_PERSON);
+      expect(yield* Effect.flip(away.readOwned(ref, owner))).toMatchObject({
+        reason: "state-unavailable",
+        message: ACCOUNTS_AWAIT_PERSON,
+      });
       const waiting = yield* Effect.flip(
         away.put(owner, "bearer", material, { label: "Synthetic" }),
       );
