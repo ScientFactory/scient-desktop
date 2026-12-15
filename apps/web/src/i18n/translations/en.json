@@ -8147,12 +8147,12 @@
   "9d69d2b7f981e80b": "Finish setup",
   "45efa5af5fa7233c": "Set up a Scient project",
   "8dfa4e168a42a28a": "Continue only the unchanged setup files.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     "Create ",
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    ", and a durable local identity."
+    ", an Inbox, and a durable local identity."
   ],
   "54639f477ecb4327": "Open without setup",
   "d62a34e47920cc88": "Keep using the folder as an ordinary project.",
@@ -37414,5 +37414,21 @@
   "edc5e4dcfb337f2c": "Added to library",
   "fdb15d5fee7e7a7e": "Back to project library",
   "86c4b6c7d87756c8": "Libraries…",
-  "117c09ed180ece6d": "Add to libraries…"
+  "117c09ed180ece6d": "Add to libraries…",
+  "af82f4d98ffa399f": "Add Inbox",
+  "e8d845e7ca7afe71": "Organize with agent",
+  "1902ed8f5f93c109": "Edit filing instructions",
+  "18984ae52d3f1962": "Remove Inbox designation",
+  "2a634de1da5b2efe": "Use as Inbox",
+  "ac208c94e77a4328": "Refresh Files and try again.",
+  "be1d561ee3b91849": ["Inbox set to ", ["_gt_1"]],
+  "dea390b557c63478": "Inbox designation removed. Your files and instructions are unchanged.",
+  "a5a0d14f14b769ca": "Couldn’t update the Inbox.",
+  "ee7f16fed5069cbd": "Organize this project's Inbox. Read its filing instructions first. Move clear matches, ask me about uncertain items or new folders, and summarize what moved and what remains.",
+  "ade18c813a8a1a26": "Couldn’t open a draft for this project.",
+  "8f4fea3d37826f49": "Add Inbox",
+  "c7833da883963458": "Choose an existing folder or create a new one. Existing files and filing instructions stay in place.",
+  "fd44249bc8afccf1": ["Use ", ["_gt_1"]],
+  "fc09035586a2df51": "Create a new Inbox",
+  "d7fd5405856262ab": "Inbox"
 }

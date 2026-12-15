@@ -1142,6 +1142,15 @@
     "openWorld": false,
     "destructive": true
   },
+  "scient_project_inbox": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
   "scient_project_list": {
     "effect": "read",
     "approval": "none",

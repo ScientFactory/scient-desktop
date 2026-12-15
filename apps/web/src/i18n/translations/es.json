@@ -7787,12 +7787,12 @@
   "9d69d2b7f981e80b": "Terminar la configuración",
   "45efa5af5fa7233c": "Configurar un proyecto de Scient",
   "8dfa4e168a42a28a": "Continuar solo con los archivos de configuración sin cambios.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     "Crear ",
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    " y una identidad local duradera."
+    ", una bandeja de entrada y una identidad local duradera."
   ],
   "54639f477ecb4327": "Abrir sin configurar",
   "d62a34e47920cc88": "Seguir usando la carpeta como un proyecto normal.",
@@ -33048,5 +33048,21 @@
   "edc5e4dcfb337f2c": "Se añadió a la biblioteca",
   "fdb15d5fee7e7a7e": "Volver a la biblioteca del proyecto",
   "86c4b6c7d87756c8": "Bibliotecas…",
-  "117c09ed180ece6d": "Añadir a bibliotecas…"
+  "117c09ed180ece6d": "Añadir a bibliotecas…",
+  "af82f4d98ffa399f": "Añadir bandeja de entrada",
+  "e8d845e7ca7afe71": "Organizar con el agente",
+  "1902ed8f5f93c109": "Editar instrucciones de clasificación",
+  "18984ae52d3f1962": "Quitar la designación de bandeja de entrada",
+  "2a634de1da5b2efe": "Usar como bandeja de entrada",
+  "ac208c94e77a4328": "Actualiza la vista de archivos e inténtalo de nuevo.",
+  "be1d561ee3b91849": ["Bandeja de entrada: ", ["_gt_1"]],
+  "dea390b557c63478": "Se ha quitado la designación de bandeja de entrada. Tus archivos e instrucciones siguen intactos.",
+  "a5a0d14f14b769ca": "No se pudo actualizar la bandeja de entrada.",
+  "ee7f16fed5069cbd": "Organiza la bandeja de entrada de este proyecto. Lee primero las instrucciones de clasificación. Mueve los elementos con un destino claro, consúltame si tienes dudas o necesitas crear carpetas y resume qué has movido y qué queda pendiente.",
+  "ade18c813a8a1a26": "Añadir bandeja de entrada",
+  "8f4fea3d37826f49": "No se pudo abrir un borrador para este proyecto.",
+  "c7833da883963458": "Elige una carpeta existente o crea una nueva. Los archivos y las instrucciones de clasificación se conservarán.",
+  "fd44249bc8afccf1": ["Usar ", ["_gt_1"]],
+  "fc09035586a2df51": "Crear una bandeja de entrada",
+  "d7fd5405856262ab": "Bandeja de entrada"
 }

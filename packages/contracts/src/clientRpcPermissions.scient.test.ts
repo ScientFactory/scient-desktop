@@ -13,6 +13,12 @@ import {
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { WS_METHODS } from "./rpc.ts";
 
+it("requires filesystem write access for Inbox and Files changes", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsChangeEntries, {})).toEqual([
+    AuthFilesystemWriteScope,
+  ]);
+});
+
 it("requires filesystem read access to follow a project's podcast jobs", () => {
   expect(clientRpcRequiredScopes(WS_METHODS.projectsSubscribePodcastJobs, {})).toEqual([
     AuthFilesystemReadScope,

@@ -7642,12 +7642,12 @@
   "9d69d2b7f981e80b": "Slutför konfigurationen",
   "45efa5af5fa7233c": "Konfigurera ett Scient-projekt",
   "8dfa4e168a42a28a": "Fortsätt bara med de oförändrade konfigurationsfilerna.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     "Skapa ",
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    " och en beständig lokal identitet."
+    ", en inkorg och en beständig lokal identitet."
   ],
   "54639f477ecb4327": "Öppna utan konfiguration",
   "d62a34e47920cc88": "Fortsätt använda mappen som ett vanligt projekt.",
@@ -32427,5 +32427,21 @@
   "edc5e4dcfb337f2c": "Tillagt i biblioteket",
   "fdb15d5fee7e7a7e": "Tillbaka till projektbiblioteket",
   "86c4b6c7d87756c8": "Bibliotek…",
-  "117c09ed180ece6d": "Lägg till i bibliotek…"
+  "117c09ed180ece6d": "Lägg till i bibliotek…",
+  "af82f4d98ffa399f": "Lägg till inkorg",
+  "e8d845e7ca7afe71": "Ordna med agenten",
+  "1902ed8f5f93c109": "Redigera sorteringsregler",
+  "18984ae52d3f1962": "Sluta använda som inkorg",
+  "2a634de1da5b2efe": "Använd som inkorg",
+  "ac208c94e77a4328": "Uppdatera fillistan och försök igen.",
+  "be1d561ee3b91849": ["Ny inkorg: ", ["_gt_1"]],
+  "dea390b557c63478": "Mappen används inte längre som inkorg. Filerna och instruktionerna är oförändrade.",
+  "a5a0d14f14b769ca": "Det gick inte att uppdatera inkorgen.",
+  "ee7f16fed5069cbd": "Ordna projektets inkorg. Läs först sorteringsreglerna. Flytta det som har en tydlig plats, fråga mig om du är osäker eller behöver skapa nya mappar och sammanfatta vad som flyttats och vad som återstår.",
+  "ade18c813a8a1a26": "Lägg till inkorg",
+  "8f4fea3d37826f49": "Det gick inte att öppna ett utkast för projektet.",
+  "c7833da883963458": "Välj en befintlig mapp eller skapa en ny. Befintliga filer och sorteringsregler finns kvar.",
+  "fd44249bc8afccf1": ["Använd ", ["_gt_1"]],
+  "fc09035586a2df51": "Skapa en ny inkorg",
+  "d7fd5405856262ab": "Inkorg"
 }

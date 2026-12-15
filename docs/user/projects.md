@@ -106,6 +106,26 @@ project**. Scient makes a new project with the paper in a `paper/` subfolder
 tries to set up the project folder before linking. The setup files stay outside
 the paper folder.
 
+## Sort files with the Inbox
+
+Each new Scient project has an **Inbox** in **Files**. On disk the folder includes
+the project name, so you can tell your Inboxes apart in favorites. Drop files
+or folders there. The badge counts top-level items and skips the filing instructions.
+
+Right-click **Inbox** and choose **Organize with agent**. Review the draft and
+send it when you're ready. The agent checks the project folders and asks about
+unclear items and new destinations. To change the rules, choose **Edit filing
+instructions**. Dropping a file alone starts no agent.
+
+In an existing Scient project without an Inbox, open the **Files** menu and
+choose **Add Inbox**. If Scient finds folders such as `Incoming` or `_inbox`,
+choose one or create a new folder. You can also right-click a folder anywhere
+in the project and choose **Use as Inbox**. Scient keeps its existing instructions.
+
+Each project has one Inbox at a time. To change it, right-click the current
+one and choose **Remove Inbox designation**. Your files and instructions
+stay in place. You can also ask your agent to do any of these steps.
+
 ## Optional Scient project setup
 
 When you add a folder, you can choose **Open without setup**. You can still

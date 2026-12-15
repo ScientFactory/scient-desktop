@@ -34,6 +34,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsPodcastText]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsPodcastJob]: AuthFilesystemWriteScope,
   // SCIENT-FORK:START — transferring a project reads source files and creates a destination.
+  [WS_METHODS.projectsChangeEntries]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsFolderCopyRead]: AuthFilesystemReadScope,
   [WS_METHODS.projectsFolderCopyWrite]: AuthFilesystemWriteScope,
   // SCIENT-FORK:END

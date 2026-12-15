@@ -35,6 +35,7 @@ import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
+import { manageProjectInbox } from "../../../scient/workspace/ProjectInbox.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -237,6 +238,22 @@ const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
 const access = Effect.gen(function* () {
   yield* readCaller();
   return yield* Project.ProjectService;
+});
+
+// Only the caller's recorded checkout can override a registered project root.
+const inboxTarget = Effect.fn("mcp.inboxTarget")(function* (requested: ProjectId | undefined) {
+  const context = yield* readCaller();
+  const projectId = yield* resolveProjectId(context, requested);
+  const projects = yield* Project.ProjectService;
+  const result = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(result))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
+  const project = result.value;
+  const worktree = context.caller?.projectId === projectId ? context.caller.worktreePath : null;
+  return { project, root: worktree ?? project.workspaceRoot };
 });
 
 /** Settings, not the project record, hold the default model and actions that new threads use. */
@@ -910,14 +927,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   scient_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const projects = yield* access;
-      const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
-      if (Option.isNone(result))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The project was not found.",
-        });
-      return (yield* withSavedProjectSettings)(result.value);
+      const { project, root } = yield* inboxTarget(input.projectId);
+      const settings = (yield* withSavedProjectSettings)(project);
+      const inbox = yield* Effect.promise(() =>
+        manageProjectInbox(root, { action: "inspect" }).catch(() => undefined),
+      );
+      return { ...settings, ...(inbox ? { inbox: { ...inbox, root } } : {}) };
+    }),
+  ),
+  scient_project_inbox: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const { project, root } = yield* inboxTarget(input.projectId);
+      yield* check;
+      return yield* Effect.tryPromise({
+        try: () => manageProjectInbox(root, { ...input, title: project.title }),
+        catch: (error) =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              error instanceof Error ? error.message : "Could not manage this project's Inbox.",
+          }),
+      });
     }),
   ),
   scient_project_create: McpToolAccess.writesEnvironment(

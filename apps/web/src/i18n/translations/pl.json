@@ -8808,12 +8808,12 @@
   "9d69d2b7f981e80b": "Zakończ konfigurację",
   "45efa5af5fa7233c": "Skonfiguruj projekt Scient",
   "8dfa4e168a42a28a": "Kontynuuj tylko z niezmienionymi plikami konfiguracji.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     "Utwórz ",
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    " i trwałą lokalną tożsamość."
+    ", skrzynkę odbiorczą i trwałą lokalną tożsamość."
   ],
   "54639f477ecb4327": "Otwórz bez konfiguracji",
   "d62a34e47920cc88": "Dalej używaj folderu jako zwykłego projektu.",
@@ -36672,5 +36672,21 @@
   "edc5e4dcfb337f2c": "Dodano do biblioteki",
   "fdb15d5fee7e7a7e": "Wróć do biblioteki projektu",
   "86c4b6c7d87756c8": "Biblioteki…",
-  "117c09ed180ece6d": "Dodaj do bibliotek…"
+  "117c09ed180ece6d": "Dodaj do bibliotek…",
+  "af82f4d98ffa399f": "Dodaj skrzynkę odbiorczą",
+  "e8d845e7ca7afe71": "Uporządkuj z agentem",
+  "1902ed8f5f93c109": "Edytuj zasady porządkowania",
+  "18984ae52d3f1962": "Usuń oznaczenie skrzynki odbiorczej",
+  "2a634de1da5b2efe": "Użyj jako skrzynki odbiorczej",
+  "ac208c94e77a4328": "Odśwież widok plików i spróbuj ponownie.",
+  "be1d561ee3b91849": ["Skrzynka odbiorcza: ", ["_gt_1"]],
+  "dea390b557c63478": "Usunięto oznaczenie skrzynki odbiorczej. Pliki i instrukcje pozostały bez zmian.",
+  "a5a0d14f14b769ca": "Nie udało się zaktualizować skrzynki odbiorczej.",
+  "ee7f16fed5069cbd": "Uporządkuj skrzynkę odbiorczą tego projektu. Najpierw przeczytaj zasady porządkowania. Przenieś elementy o oczywistym przeznaczeniu. Zapytaj mnie w razie wątpliwości lub przed utworzeniem nowych folderów. Podsumuj, co udało się przenieść i co pozostało.",
+  "ade18c813a8a1a26": "Dodaj skrzynkę odbiorczą",
+  "8f4fea3d37826f49": "Nie udało się otworzyć wersji roboczej dla tego projektu.",
+  "c7833da883963458": "Wybierz istniejący folder lub utwórz nowy. Pliki i zasady porządkowania pozostaną na miejscu.",
+  "fd44249bc8afccf1": ["Użyj folderu ", ["_gt_1"]],
+  "fc09035586a2df51": "Utwórz nową skrzynkę odbiorczą",
+  "d7fd5405856262ab": "Skrzynka odbiorcza"
 }

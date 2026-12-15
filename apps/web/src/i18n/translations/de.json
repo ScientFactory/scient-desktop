@@ -7957,11 +7957,11 @@
   "9d69d2b7f981e80b": "Einrichtung abschließen",
   "45efa5af5fa7233c": "Scient-Projekt einrichten",
   "8dfa4e168a42a28a": "Nur die unveränderten Einrichtungsdateien fortsetzen.",
-  "acee405b65153d39": [
+  "354c8d2ee0929a1a": [
     ["projectFile"],
     ", ",
     ["agentsFile"],
-    " und eine dauerhafte lokale Identität erstellen."
+    ", einen Eingang und eine dauerhafte lokale Identität erstellen."
   ],
   "54639f477ecb4327": "Ohne Einrichtung öffnen",
   "d62a34e47920cc88": "Den Ordner weiter als normales Projekt verwenden.",
@@ -33516,5 +33516,21 @@
   "edc5e4dcfb337f2c": "Zur Bibliothek hinzugefügt",
   "fdb15d5fee7e7a7e": "Zurück zur Projektbibliothek",
   "86c4b6c7d87756c8": "Bibliotheken…",
-  "117c09ed180ece6d": "Zu Bibliotheken hinzufügen…"
+  "117c09ed180ece6d": "Zu Bibliotheken hinzufügen…",
+  "af82f4d98ffa399f": "Eingang hinzufügen",
+  "e8d845e7ca7afe71": "Mit Agent organisieren",
+  "1902ed8f5f93c109": "Ablageregeln bearbeiten",
+  "18984ae52d3f1962": "Zuordnung als Eingang aufheben",
+  "2a634de1da5b2efe": "Als Eingang verwenden",
+  "ac208c94e77a4328": "Aktualisiere die Dateiansicht und versuche es erneut.",
+  "be1d561ee3b91849": ["Neuer Eingang: ", ["_gt_1"]],
+  "dea390b557c63478": "Zuordnung als Eingang aufgehoben. Dateien und Anweisungen bleiben unverändert.",
+  "a5a0d14f14b769ca": "Der Eingang konnte nicht aktualisiert werden.",
+  "ee7f16fed5069cbd": "Organisiere den Eingang dieses Projekts. Lies zuerst die Ablageregeln. Verschiebe eindeutig zuordenbare Dateien, frag mich bei Zweifeln oder vor dem Anlegen neuer Ordner und fasse zusammen, was du verschoben hast und was noch übrig ist.",
+  "ade18c813a8a1a26": "Eingang hinzufügen",
+  "8f4fea3d37826f49": "Für dieses Projekt konnte kein Entwurf geöffnet werden.",
+  "c7833da883963458": "Wähle einen vorhandenen Ordner oder erstelle einen neuen. Vorhandene Dateien und Ablageregeln bleiben erhalten.",
+  "fd44249bc8afccf1": [["_gt_1"], " verwenden"],
+  "fc09035586a2df51": "Neuen Eingang erstellen",
+  "d7fd5405856262ab": "Eingang"
 }

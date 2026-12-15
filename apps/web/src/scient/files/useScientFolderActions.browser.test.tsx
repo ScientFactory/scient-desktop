@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectDirectoryEntry } from "@t3tools/contracts";
+import { FileMetadataThreadContext } from "~/hooks/FileMetadataThreadProvider";
+import type { EnvironmentId, ProjectDirectoryEntry, ScopedThreadRef } from "@t3tools/contracts";
 import { useLayoutEffect } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,6 +8,25 @@ import { OpenPodcastContext } from "~/scient/podcast/podcastEntryPoint";
 import type { PodcastStart } from "~/scient/podcast/threadPodcastDraft";
 import { render } from "../../../test/render";
 
+const openDraft = vi.hoisted(() => vi.fn());
+const setAgentOnly = vi.hoisted(() => vi.fn());
+vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteTarget: () => null }));
+vi.mock("~/hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => openDraft }));
+vi.mock("~/composerDraftStore", () => ({
+  useComposerDraftStore: { getState: () => ({ setAgentOnly }) },
+}));
+vi.mock("~/state/entities", () => ({
+  readThreadShell: () => ({
+    environmentId: "env-1",
+    projectId: "from-popout",
+    worktreePath: "/checkout",
+    branch: "feature",
+  }),
+  readProjects: () => [
+    { id: "other", environmentId: "other", workspaceRoot: "/work" },
+    { id: "project", environmentId: "env-1", workspaceRoot: "/work" },
+  ],
+}));
 const createNewDocument = vi.hoisted(() => vi.fn());
 vi.mock("~/scient/documents/useCreateNewDocument", () => ({
   useCreateNewDocument: () => createNewDocument,
@@ -31,6 +51,7 @@ const kinds = new Map<string, ProjectDirectoryEntry["kind"]>([
 
 async function folderActions(options: {
   readonly hostFolder?: boolean;
+  readonly popout?: boolean;
   readonly selectedPath?: string | null;
   readonly onPodcast?: (start?: PodcastStart) => void;
 }) {
@@ -40,9 +61,23 @@ async function folderActions(options: {
   function Probe() {
     const result = useScientFolderActions({
       environmentId: "env-1" as EnvironmentId,
-      cwd: "/work",
+      cwd: options.popout ? "/checkout" : "/work",
       selectedPath: options.selectedPath ?? null,
       entryKinds: { current: kinds },
+      treeEntries: {
+        current: new Map([
+          [
+            "Intake",
+            {
+              name: "Intake",
+              relativePath: "Intake",
+              kind: "directory",
+              readOnly: false,
+              inboxCount: 0,
+            },
+          ],
+        ]),
+      },
       hostFolder: options.hostFolder ?? false,
       onOpenFileSource,
     });
@@ -53,7 +88,15 @@ async function folderActions(options: {
   }
   const screen = await render(
     <OpenPodcastContext value={options.onPodcast ?? null}>
-      <Probe />
+      <FileMetadataThreadContext
+        value={
+          options.popout
+            ? ({ environmentId: "env-1", threadId: "popout" } as ScopedThreadRef)
+            : null
+        }
+      >
+        <Probe />
+      </FileMetadataThreadContext>
     </OpenPodcastContext>,
     { router: false },
   );
@@ -76,4 +119,44 @@ it("uses the selected file or folder when starting a podcast from New", async ()
   probe.actions().rememberSelection("paper");
   await chooseNew(screen, "^Podcast$");
   expect(onPodcast.mock.calls).toEqual([[{ files: ["paper/main.tex"] }], ["paper"]]);
+});
+
+it("targets only the marked folder, opens its local rules and prepares a fresh agent draft", async () => {
+  openDraft.mockClear();
+  setAgentOnly.mockClear();
+  const probe = await folderActions({});
+  await using _screen = probe.screen;
+  const actions = probe.actions();
+  expect(actions.inboxItems("Inbox - Fake").some((item) => item.id.startsWith("inbox:"))).toBe(
+    false,
+  );
+  expect(actions.inboxItems("Intake").map((item) => item.id)).toEqual(
+    expect.arrayContaining(["inbox:organize", "inbox:edit"]),
+  );
+  actions.handleMenuChoice("inbox:edit", "Intake");
+  expect(probe.onOpenFileSource).toHaveBeenCalledWith("Intake/AGENTS.md");
+  openDraft.mockResolvedValueOnce({ draftId: "draft" });
+  actions.handleMenuChoice("inbox:organize", "Intake");
+  await expect.poll(() => setAgentOnly.mock.calls).toEqual([["draft", true]]);
+  expect(openDraft).toHaveBeenCalledWith(
+    { environmentId: "env-1", projectId: "project" },
+    expect.objectContaining({
+      freshDraft: true,
+      worktreePath: null,
+      prompt: expect.stringContaining("Inbox"),
+    }),
+  );
+});
+
+it("keeps the pop-out thread's worktree and branch in an Inbox draft", async () => {
+  const probe = await folderActions({ popout: true });
+  await using _screen = probe.screen;
+  openDraft.mockResolvedValueOnce({ draftId: "checkout-draft" });
+  probe.actions().handleMenuChoice("inbox:organize", "Intake");
+  await expect
+    .poll(() => openDraft.mock.calls.at(-1))
+    .toMatchObject([
+      { projectId: "from-popout", environmentId: "env-1" },
+      { envMode: "worktree", worktreePath: "/checkout", branch: "feature" },
+    ]);
 });
