@@ -67,7 +67,11 @@ to include skipped rows. Older clients retain their existing behavior.
 Only the database host schedules maintenance. A foreground lease or an active run prevents
 automatic acceleration. The host's power policy gates manual and automatic work. The worker
 measures time waiting for a SQLite connection separately from time using the writer. It
-shrinks batches on pressure and yields between writes. A short scan of recent settled tool
+shrinks batches on pressure and yields between writes. Compression and incremental vacuum
+track slow writes separately. Automatic cleanup keeps up to 4 MiB available for reuse.
+A boost also returns that reserve on databases that support incremental vacuum. A pressure
+stop or the end of a one-minute vacuum slice leaves the request pending.
+A short scan of recent settled tool
 results never advances the main cursor. The page counter reports space returned by incremental
 vacuum in this session. It can differ from net file shrink as other work allocates new pages.
 

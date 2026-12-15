@@ -122,7 +122,7 @@ it.live("keeps a reserve in automatic mode and returns the remaining pages on a 
   }).pipe(Effect.provide(layer)),
 );
 
-it.live("blocks even an explicit boost when the database host is hot", () => {
+const withPower = (thermalState: "fair" | "serious") => {
   const host = Layer.effect(
     HostPowerMonitor.HostPowerMonitor,
     HostPowerMonitor.make({
@@ -132,15 +132,20 @@ it.live("blocks even an explicit boost when the database host is hot", () => {
       onBattery: "false",
       locked: "false",
       lowPowerMode: "false",
-      thermalState: "serious",
+      thermalState,
       suspended: false,
       stale: false,
       updatedAt: DateTime.makeUnsafe(0),
     }),
   );
   const policy = BackgroundPolicy.layer.pipe(
-    Layer.provide(Layer.merge(host, ServerSettings.layerTest({}))),
+    Layer.provideMerge(host),
+    Layer.provide(ServerSettings.layerTest({})),
   );
+  return layer.pipe(Layer.provideMerge(policy));
+};
+
+it.live("blocks even an explicit boost when the database host is hot", () => {
   return Effect.gen(function* () {
     const service = yield* DatabaseStorage.DatabaseStorage;
     const sql = yield* SqlClient.SqlClient;
@@ -155,5 +160,52 @@ it.live("blocks even an explicit boost when the database host is hot", () => {
       yield* sql`SELECT job FROM scient_storage_progress WHERE job IN ('rescan','turn_items')`,
     );
     yield* service.optimizeHistory("pause");
-  }).pipe(Effect.provide(layer.pipe(Layer.provide(policy))));
+  }).pipe(Effect.provide(withPower("serious")));
 });
+
+it.live("retains a boost across thermal pressure and drains past the old 4 MiB limit", () =>
+  Effect.gen(function* () {
+    const service = yield* DatabaseStorage.DatabaseStorage;
+    const monitor = yield* HostPowerMonitor.HostPowerMonitor;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE transient (bytes BLOB)`;
+    yield* sql`INSERT INTO transient VALUES(zeroblob(8388608))`;
+    yield* sql`DROP TABLE transient`;
+    const power = yield* monitor.snapshot;
+    yield* service.optimizeHistory("boost");
+    yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.pacing?.phase === "reclaim"),
+      Stream.runHead,
+    );
+    yield* monitor.report({ ...power, thermalState: "serious", updatedAt: yield* DateTime.now });
+    const held = yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.activity === "unavailable"),
+      Stream.runHead,
+    );
+    assert.isTrue(
+      held._tag === "Some" &&
+        held.value?.history?.pacing?.requested &&
+        held.value.history.pacing.blocked &&
+        held.value.reclaimableBytes > 4 * 1024 * 1024,
+    );
+    yield* service.optimizeHistory("automatic");
+    yield* service.optimizeHistory("boost");
+    const pending = yield* service.status.pipe(Stream.runHead);
+    assert.isTrue(
+      pending._tag === "Some" &&
+        pending.value?.history?.activity === "unavailable" &&
+        pending.value.history.pacing?.requested,
+    );
+    yield* monitor.report({ ...power, updatedAt: yield* DateTime.now });
+    const done = yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.activity === "complete"),
+      Stream.runHead,
+    );
+    assert.isTrue(
+      done._tag === "Some" &&
+        done.value?.reclaimableBytes === 0 &&
+        done.value.history?.pacing?.requested === false,
+    );
+    assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
+  }).pipe(Effect.provide(withPower("fair"))),
+);

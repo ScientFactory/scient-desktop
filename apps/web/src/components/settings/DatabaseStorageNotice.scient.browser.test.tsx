@@ -28,7 +28,7 @@ vi.mock(import("../../state/server"), async (original) => {
       },
       get pacing() {
         if (state.mode === "legacy") return undefined;
-        const requested = state.mode === "boost";
+        const requested = state.mode === "boost" || state.mode === "blocked";
         return {
           requested,
           blocked: state.mode === "blocked",
@@ -133,11 +133,14 @@ it.each(["low-space", "checkpoint", "unavailable", "retry"])(
 );
 
 it.each([
+  ["idle", "auto", "Pause", "pause", "Automatic"],
   ["working", "auto", "Optimize now", "boost", "Optimizing history"],
   ["working", "boost", "Return to automatic", "automatic", "About 3 min left in this step"],
   ["working", "boost", "Pause", "pause", "64.0 MB returned to disk this session"],
   ["paused", "auto", "Resume", "optimize", "Paused"],
+  ["paused", "blocked", "Resume", "optimize", "Paused"],
   ["complete", "auto", "Rescan", "optimize", "Up to date"],
+  ["working", "blocked", "Pause", "pause", "Waiting for the host’s power settings"],
   ["unavailable", "blocked", "Pause", "pause", "Waiting for the host’s power settings"],
   ["complete", "legacy", "Optimize now", "optimize", "Up to date"],
 ])(
@@ -164,6 +167,11 @@ it.each([
         </RegistryProvider>,
       );
       await expect.element(screen.getByText(description, { exact: false })).toBeVisible();
+      if (mode === "blocked") {
+        expect(screen.container.textContent).not.toContain("Accelerated");
+        expect(screen.container.textContent).not.toContain("min left");
+      }
+      if (activity === "idle") expect(screen.container.textContent).not.toContain("Rescan");
       const button = screen.getByRole("button", { name: label, exact: true });
       const dir = import.meta.env.VITE_SCIENT_STORAGE_SHOTS;
       if (dir && mode !== "legacy") {

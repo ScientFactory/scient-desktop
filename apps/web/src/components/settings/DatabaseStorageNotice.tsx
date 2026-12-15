@@ -278,10 +278,12 @@ function HistoryRow({
   const gt = useGT();
   const optimize = useAtomCommand(serverEnvironment.optimizeHistory);
   const [pending, setPending] = useState(false);
-  const working = history.activity === "working";
+  const blocked = history.pacing?.blocked || history.powerBlocked;
+  const working = history.activity === "working" && !blocked;
   const paused = history.activity === "paused";
   const canPause =
-    working ||
+    history.activity === "working" ||
+    history.activity === "idle" ||
     history.activity === "checkpoint" ||
     history.activity === "low-space" ||
     history.activity === "active" ||
@@ -331,15 +333,17 @@ function HistoryRow({
                 : activity;
   const labelText = paused
     ? activity
-    : pace?.blocked
+    : blocked
       ? gt`Waiting for the host’s power settings`
       : working
         ? phase
         : activity;
   const speed = pace?.requested
-    ? pace.speed === "background"
-      ? gt`Running at reduced speed`
-      : gt`Accelerated`
+    ? pace.speed !== "background"
+      ? gt`Accelerated`
+      : pace.limited
+        ? gt`Running at reduced speed`
+        : undefined
     : pace?.speed === "idle"
       ? gt`Faster while idle`
       : undefined;
