@@ -66,8 +66,8 @@ import {
 } from "../orchestration-v2/Orchestrator.ts";
 // SCIENT-FORK:START — report runs that failed worktree setup keeps waiting.
 import {
-  recordWorktreeSetupHold,
-  waitForRunOrWorktreeSetupHold,
+  reportWorktreeSetupHold,
+  WORKTREE_SETUP_HOLD_ERROR,
 } from "../scient/orchestration/WorktreeSetupHoldReport.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Accounts: a task pinned to a sign-in runs only where it works.
@@ -1153,7 +1153,9 @@ export const layer = Layer.effect(
           SET last_run_status = 'succeeded', last_run_error = NULL
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
-            AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
+            AND last_run_status = 'failed' AND (last_run_error = ${HELD_OCCURRENCE_ERROR}
+              -- SCIENT-FORK: and the failed worktree setup that held this run.
+              OR last_run_error = ${WORKTREE_SETUP_HOLD_ERROR})
           RETURNING task_id
         `;
         return cleared.length > 0;
@@ -1217,16 +1219,15 @@ export const layer = Layer.effect(
           if ((!queued && (yield* clearHeldWarning)) || changed) yield* notifyChanged;
         }
         // SCIENT-FORK:START — failed worktree setup holds a queued run until someone acts, and
-        // nothing starts it meanwhile, so report the hold rather than wait out the timeout.
+        // nothing starts it meanwhile, so report the hold rather than wait out the timeout. The
+        // watch goes on: a retried setup or a chosen workspace starts the run, which clears it.
         const worktreeSetupHeld = queued
-          ? waitForRunOrWorktreeSetupHold(threadManagement, {
-              ...thread,
-              runId,
-              timeoutMs: RUN_OUTCOME_WAIT_MS,
-            }).pipe(
-              Effect.flatMap((outcome) =>
-                outcome === null ? Effect.succeed("worktree-setup-held" as const) : Effect.never,
-              ),
+          ? reportWorktreeSetupHold(
+              threadManagement,
+              sql,
+              { ...thread, runId, timeoutMs: RUN_OUTCOME_WAIT_MS },
+              { taskId, startedAtIso, messageId },
+              notifyChanged,
             )
           : Effect.never;
         // SCIENT-FORK:END
@@ -1239,15 +1240,9 @@ export const layer = Layer.effect(
               untilStarted: queued,
             })
             .pipe(Effect.map(({ run }) => run)),
-          // SCIENT-FORK: the setup hold races Send now's move.
+          // SCIENT-FORK: the setup hold is reported while the run waits.
           Effect.raceFirst(movedToNewRun, worktreeSetupHeld),
         );
-        // SCIENT-FORK:START — the message stays queued; a restart watches this run again.
-        if (run === "worktree-setup-held") {
-          if (yield* recordWorktreeSetupHold(sql, { taskId, startedAtIso })) yield* notifyChanged;
-          return;
-        }
-        // SCIENT-FORK:END
         if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
           continue;
         }
@@ -1332,7 +1327,9 @@ export const layer = Layer.effect(
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
             AND (last_run_status = 'succeeded'
-              OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
+              OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR})
+              -- SCIENT-FORK: a run held by failed worktree setup records how it ended.
+              OR (last_run_status = 'failed' AND last_run_error = ${WORKTREE_SETUP_HOLD_ERROR}))
           RETURNING task_id
         `;
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
